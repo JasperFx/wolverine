@@ -83,6 +83,7 @@
     <PackageVersion Include="JsonSchema.Net" Version="9.7.0" />
   </ItemGroup>
   <ItemGroup>
+    <!-- JasperFx 3.18 (jasperfx#1300): specification bodies on the event-model descriptor, GH-6019 -->
     <PackageVersion Include="JasperFx" Version="3.18.0" />
     <PackageVersion Include="JasperFx.Events" Version="3.18.0" />
     <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.18.0" />

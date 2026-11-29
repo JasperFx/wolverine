@@ -165,7 +165,16 @@ public static class SpecManifest5004
 {
     public static IReadOnlyList<SpecificationBindingDescriptor> All { get; } =
     [
-        new("Scheduling a visit/books the slot") { CommandType = TypeDescriptor.For(typeof(ScheduleVisit)) },
+        // GH-6019 (jasperfx#1300): a Bobcat 1.3 manifest also carries the example each specification states
+        new("Scheduling a visit/books the slot")
+        {
+            CommandType = TypeDescriptor.For(typeof(ScheduleVisit)),
+            Body = new SpecificationBody
+            {
+                Act = SpecificationActDescriptor.MessageReceived(nameof(ScheduleVisit), new Dictionary<string, string> { ["PetId"] = "pet-1" }),
+                Outcomes = [SpecificationOutcomeDescriptor.EventEmitted(nameof(VisitScheduled), new Dictionary<string, string> { ["PetId"] = "pet-1" })]
+            }
+        },
         new("Admitting a pet/admits") { CommandType = TypeDescriptor.For(typeof(AdmitPet)) }
     ];
 }
