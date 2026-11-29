@@ -50,7 +50,7 @@ internal class CheckRecoverableOutgoingMessagesOperation : IDatabaseOperation
             ISendingAgent sendingAgent;
             try
             {
-                sendingAgent = _runtime.Endpoints.GetOrBuildSendingAgent(destination);
+                sendingAgent = DestinationRecovery.SendingAgentForRecovery(_runtime, destination);
             }
             catch (Exception e)
             {

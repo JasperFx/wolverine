@@ -37,7 +37,7 @@ public partial class RavenDbDurabilityAgent
     {
         try
         {
-            var sendingAgent = _runtime.Endpoints.GetOrBuildSendingAgent(sender);
+            var sendingAgent = DestinationRecovery.SendingAgentForRecovery(_runtime, sender);
             await DestinationRecovery.RecoverOutgoingAsync(_parent, sendingAgent,
                 _runtime.Options.Durability.AssignedNodeNumber, _logger, _lanes, _combined.Token);
         }
