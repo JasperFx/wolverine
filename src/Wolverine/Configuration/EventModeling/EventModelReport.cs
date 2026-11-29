@@ -207,7 +207,14 @@ public static class EventModelReport
         facts.Add(slice.HandlerType is { } handler
             ? $"handled by: {handler.Name}{(slice.HandlerMethod is { Length: > 0 } method ? "." + method : "")}"
             : "handled by: nothing yet");
-        foreach (var spec in slice.Specifications) facts.Add($"spec: {spec.Identity}");
+        foreach (var spec in slice.Specifications)
+        {
+            facts.Add($"spec: {spec.Identity}");
+
+            // GH-6019 (jasperfx#1300): the example the specification states, when its manifest or its
+            // declaration carries one. A spec with no body is the one line above, as it always was.
+            foreach (var step in steps(spec.Body)) facts.Add($"  {step}");
+        }
 
         // GH-6005 (jasperfx#1299): the fields of what the slice takes in, puts out and produces, when the
         // model carries their shapes
@@ -228,6 +235,24 @@ public static class EventModelReport
     }
 
     private static string names(IReadOnlyList<TypeDescriptor> types) => string.Join(", ", types.Select(x => x.Name));
+
+    /// <summary>
+    ///     GH-6019: a specification body as given / when / then lines, in the one-line forms the descriptors
+    ///     print themselves, after its status (when not normal) and its rule. Nothing for a missing body, and
+    ///     nothing for an empty one with nothing to say about itself.
+    /// </summary>
+    private static IEnumerable<string> steps(SpecificationBody? body)
+    {
+        if (body is null) yield break;
+
+        if (body.Status != SpecificationStatus.Normal) yield return $"status: {body.Status.ToString().ToLowerInvariant()}";
+        if (body.Rule is { Length: > 0 } rule) yield return $"rule: {rule}";
+
+        foreach (var given in body.GivenEvents) yield return $"given: {given}";
+        foreach (var context in body.Context) yield return $"given: {context}";
+        if (body.Act is { } act) yield return $"when: {act}";
+        foreach (var outcome in body.Outcomes) yield return $"then: {outcome}";
+    }
 
     // "SubscriptionState (model) by courseId from CourseId"
     private static string read(BoundaryReadDescriptor read)
