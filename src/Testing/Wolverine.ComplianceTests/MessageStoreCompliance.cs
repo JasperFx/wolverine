@@ -1002,6 +1002,146 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
         one.Count.ShouldBe(limit);
     }
 
+    private static Envelope incomingFor(int ownerId, Uri address, EnvelopeStatus status = EnvelopeStatus.Incoming)
+    {
+        var envelope = ObjectMother.Envelope();
+        envelope.OwnerId = ownerId;
+        envelope.Destination = address;
+        envelope.Status = status;
+        return envelope;
+    }
+
+    /// <summary>
+    /// What a listener's drain does (DurableReceiver.DrainAsync): hand this node's rows for this one listener back to
+    /// any node, and nothing else. See GH-6027 for why the address matters
+    /// </summary>
+    [Fact]
+    public async Task releasing_incoming_releases_only_this_owners_rows_at_this_address()
+    {
+        var localOne = "local://one".ToUri();
+        var localTwo = "local://two".ToUri();
+
+        var released = new[] { incomingFor(5, localOne), incomingFor(5, localOne) };
+        var otherAddress = incomingFor(5, localTwo);
+        var otherOwner = incomingFor(9, localOne);
+        var unowned = incomingFor(TransportConstants.AnyNode, localOne);
+
+        await thePersistence.Inbox.StoreIncomingAsync([..released, otherAddress, otherOwner, unowned]);
+
+        await thePersistence.Inbox.ReleaseIncomingAsync(5, localOne);
+
+        var owners = (await thePersistence.Admin.AllIncomingAsync()).ToDictionary(x => x.Id, x => x.OwnerId);
+        owners[released[0].Id].ShouldBe(TransportConstants.AnyNode);
+        owners[released[1].Id].ShouldBe(TransportConstants.AnyNode);
+        owners[otherAddress.Id].ShouldBe(5);
+        owners[otherOwner.Id].ShouldBe(9);
+        owners[unowned.Id].ShouldBe(TransportConstants.AnyNode);
+    }
+
+    /// <summary>
+    /// What a node does on a clean shutdown, and the durability agent does for a dead node: every row one owner
+    /// holds, incoming and outgoing, goes back to any node. Other owners keep theirs
+    /// </summary>
+    [Fact]
+    public async Task releasing_all_ownership_of_one_owner_leaves_other_owners_alone()
+    {
+        var incomingOfFive = incomingFor(5, "local://one".ToUri());
+        var incomingOfNine = incomingFor(9, "local://one".ToUri());
+        await thePersistence.Inbox.StoreIncomingAsync([incomingOfFive, incomingOfNine]);
+
+        var outgoingOfFive = ObjectMother.Envelope();
+        var outgoingOfNine = ObjectMother.Envelope();
+        await thePersistence.Outbox.StoreOutgoingAsync(outgoingOfFive, 5);
+        await thePersistence.Outbox.StoreOutgoingAsync(outgoingOfNine, 9);
+
+        await thePersistence.Admin.ReleaseAllOwnershipAsync(5);
+
+        var incoming = (await thePersistence.Admin.AllIncomingAsync()).ToDictionary(x => x.Id, x => x.OwnerId);
+        incoming[incomingOfFive.Id].ShouldBe(TransportConstants.AnyNode);
+        incoming[incomingOfNine.Id].ShouldBe(9);
+
+        var outgoing = (await thePersistence.Admin.AllOutgoingAsync()).ToDictionary(x => x.Id, x => x.OwnerId);
+        outgoing[outgoingOfFive.Id].ShouldBe(TransportConstants.AnyNode);
+        outgoing[outgoingOfNine.Id].ShouldBe(9);
+    }
+
+    [Fact]
+    public async Task releasing_all_ownership_releases_every_owners_rows()
+    {
+        await thePersistence.Inbox.StoreIncomingAsync([incomingFor(5, "local://one".ToUri()),
+            incomingFor(9, "local://two".ToUri())]);
+        await thePersistence.Outbox.StoreOutgoingAsync(ObjectMother.Envelope(), 5);
+        await thePersistence.Outbox.StoreOutgoingAsync(ObjectMother.Envelope(), 9);
+
+        await thePersistence.Admin.ReleaseAllOwnershipAsync();
+
+        (await thePersistence.Admin.AllIncomingAsync()).ShouldAllBe(x => x.OwnerId == TransportConstants.AnyNode);
+        (await thePersistence.Admin.AllOutgoingAsync()).ShouldAllBe(x => x.OwnerId == TransportConstants.AnyNode);
+    }
+
+    /// <summary>
+    /// The outbox read outgoing recovery runs per destination (GH-6014): only that destination's rows, each one
+    /// whole enough to send again
+    /// </summary>
+    [Fact]
+    public async Task load_outgoing_reads_only_the_one_destination()
+    {
+        var one = "local://one".ToUri();
+        var two = "local://two".ToUri();
+
+        var forOne = new[] { ObjectMother.Envelope(), ObjectMother.Envelope() };
+        foreach (var envelope in forOne)
+        {
+            envelope.Destination = one;
+            envelope.DeliverBy = DateTimeOffset.UtcNow.AddHours(1);
+        }
+
+        var forTwo = ObjectMother.Envelope();
+        forTwo.Destination = two;
+
+        await thePersistence.Outbox.StoreOutgoingAsync([..forOne, forTwo], 0);
+
+        var loaded = await thePersistence.Outbox.LoadOutgoingAsync(one);
+
+        loaded.Select(x => x.Id).OrderBy(x => x).ShouldBe(forOne.Select(x => x.Id).OrderBy(x => x));
+        foreach (var envelope in loaded)
+        {
+            var original = forOne.Single(x => x.Id == envelope.Id);
+            envelope.Destination.ShouldBe(one);
+            envelope.MessageType.ShouldBe(original.MessageType);
+            envelope.Data.ShouldBe(original.Data);
+            envelope.DeliverBy.ShouldNotBeNull();
+            envelope.DeliverBy!.Value.ShouldBe(original.DeliverBy!.Value, TimeSpan.FromSeconds(1));
+        }
+    }
+
+    /// <summary>
+    /// A real delete, not a mark: the database-backed queue transports rely on the row being gone
+    /// </summary>
+    [Fact]
+    public async Task delete_incoming_envelope_removes_the_row()
+    {
+        var deleted = incomingFor(5, "local://one".ToUri());
+        var kept = incomingFor(5, "local://one".ToUri());
+        await thePersistence.Inbox.StoreIncomingAsync([deleted, kept]);
+
+        await thePersistence.Inbox.DeleteIncomingEnvelopeAsync(deleted);
+
+        (await thePersistence.Admin.AllIncomingAsync()).Select(x => x.Id).ShouldBe([kept.Id]);
+    }
+
+    [Fact]
+    public async Task delete_all_handled_removes_only_handled_rows()
+    {
+        var handled = incomingFor(5, "local://one".ToUri(), EnvelopeStatus.Handled);
+        var incoming = incomingFor(5, "local://one".ToUri());
+        await thePersistence.Inbox.StoreIncomingAsync([handled, incoming]);
+
+        await thePersistence.Admin.DeleteAllHandledAsync();
+
+        (await thePersistence.Admin.AllIncomingAsync()).Select(x => x.Id).ShouldBe([incoming.Id]);
+    }
+
     [Fact]
     public async Task delete_a_single_outgoing_envelope()
     {
@@ -1412,6 +1552,36 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
         var state = await thePersistence.Nodes.LoadNodeAgentStateAsync(CancellationToken.None);
 
         state.Restrictions.Current.OrderBy(x => x.AgentUri.ToString()).ShouldBe([restriction1, restriction2, restriction5, restriction6]);
+    }
+
+    /// <summary>
+    /// GH-6016. A dead letter's execution time is only set when the envelope was scheduled when it failed (a
+    /// ScheduleRetry, say), and no other test here dead letters one, so a store that could not read
+    /// <c>execution_time</c> back -- MySQL, where it is a datetime -- went unnoticed. Both reads, by id and by query
+    /// </summary>
+    [Fact]
+    public async Task a_dead_letters_execution_and_sent_times_round_trip()
+    {
+        var envelope = ObjectMother.Envelope();
+        envelope.Status = EnvelopeStatus.Incoming;
+        envelope.SentAt = DateTimeOffset.UtcNow.AddMinutes(-3);
+        envelope.ScheduledTime = DateTimeOffset.UtcNow.AddMinutes(5);
+        await thePersistence.Inbox.StoreIncomingAsync(envelope);
+
+        await thePersistence.Inbox.MoveToDeadLetterStorageAsync(envelope, new DivideByZeroException("Kaboom!"));
+
+        var byId = await thePersistence.DeadLetters.DeadLetterEnvelopeByIdAsync(envelope.Id);
+        byId.ShouldNotBeNull();
+
+        var byQuery = (await thePersistence.DeadLetters.QueryAsync(new DeadLetterEnvelopeQuery([envelope.Id]),
+            CancellationToken.None)).Envelopes.ShouldHaveSingleItem();
+
+        foreach (var deadLetter in new[] { byId, byQuery })
+        {
+            deadLetter.ExecutionTime.ShouldNotBeNull();
+            deadLetter.ExecutionTime!.Value.ShouldBe(envelope.ScheduledTime!.Value, TimeSpan.FromSeconds(1));
+            deadLetter.SentAt.ShouldBe(envelope.SentAt, TimeSpan.FromSeconds(1));
+        }
     }
 
     [Fact]

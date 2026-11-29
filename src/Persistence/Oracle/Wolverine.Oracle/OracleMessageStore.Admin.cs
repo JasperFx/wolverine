@@ -248,12 +248,10 @@ internal partial class OracleMessageStore
 
         var deleted = 1;
 
-        var sql = $@"DELETE FROM {SchemaName}.{DatabaseConstants.IncomingTable} WHERE id IN (
-    SELECT id FROM {SchemaName}.{DatabaseConstants.IncomingTable}
-    WHERE status = '{EnvelopeStatus.Handled}'
-    ORDER BY id
-    FETCH FIRST 10000 ROWS ONLY
-    FOR UPDATE SKIP LOCKED)";
+        // Oracle refuses ORDER BY, FETCH FIRST and FOR UPDATE inside an IN subquery (ORA-00907), so this never ran.
+        // ROWNUM bounds each batch instead
+        var sql = $@"DELETE FROM {SchemaName}.{DatabaseConstants.IncomingTable}
+    WHERE status = '{EnvelopeStatus.Handled}' AND ROWNUM <= 10000";
 
         try
         {
