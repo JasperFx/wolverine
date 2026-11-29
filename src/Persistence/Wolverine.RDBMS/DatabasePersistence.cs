@@ -197,7 +197,9 @@ public static class DatabasePersistence
         CancellationToken cancellation = default, ILogger? logger = null)
     {
         var id = await reader.GetFieldValueAsync<Guid>(0, cancellation);
-        var executionTime = await reader.IsDBNullAsync(1, cancellation).ConfigureAwait(false) ? null : await reader.GetFieldValueAsync<DateTimeOffset?>(1, cancellation);
+        // GH-6016: read the timestamps tolerantly. MySQL keeps them as datetime, which MySqlConnector hands back as
+        // DateTime and refuses to cast to DateTimeOffset?
+        var executionTime = await ReadNullableTimestampAsync(reader, 1, cancellation).ConfigureAwait(false);
 
         // Read every scalar column BEFORE deserializing the body, so that a body we cannot read still
         // yields a row describing itself. See the placeholder note below.
@@ -211,7 +213,7 @@ public static class DatabasePersistence
         var source = await reader.IsDBNullAsync(5, cancellation) ? string.Empty : await reader.GetFieldValueAsync<string>(5, cancellation);
         var exceptionType = await reader.IsDBNullAsync(6, cancellation) ? string.Empty : await reader.GetFieldValueAsync<string>(6, cancellation);
         var exceptionMessage = await reader.IsDBNullAsync(7, cancellation) ? string.Empty : await reader.GetFieldValueAsync<string>(7, cancellation);
-        var sentAt = await reader.GetFieldValueAsync<DateTimeOffset>(8, cancellation);
+        var sentAt = await ReadNullableTimestampAsync(reader, 8, cancellation) ?? default;
         var replayable = await reader.GetFieldValueAsync<bool>(9, cancellation);
 
         var envelope = await ReadDeadLetterBodyAsync(reader, id, messageType, receivedAt, cancellation, logger);
