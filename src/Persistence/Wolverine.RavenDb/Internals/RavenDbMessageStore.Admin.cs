@@ -10,9 +10,24 @@ namespace Wolverine.RavenDb.Internals;
 
 public partial class RavenDbMessageStore : IMessageStoreAdmin
 {
-    public Task DeleteAllHandledAsync()
+    public async Task DeleteAllHandledAsync()
     {
-        throw new NotSupportedException("This function is not yet supported by RavenDb");
+        // Loaded and deleted through a session a batch at a time, like DeleteExpiredHandledAsync: a delete by query
+        // over a field predicate can be refused against a stale index
+        while (true)
+        {
+            using var session = _store.OpenAsyncSession();
+            var handled = await session.Query<IncomingMessage>()
+                .Customize(x => x.WaitForNonStaleResults())
+                .Where(x => x.Status == EnvelopeStatus.Handled)
+                .Take(1000)
+                .ToListAsync();
+
+            if (handled.Count == 0) return;
+
+            foreach (var document in handled) session.Delete(document);
+            await session.SaveChangesAsync();
+        }
     }
 
     public async Task ClearAllAsync()
