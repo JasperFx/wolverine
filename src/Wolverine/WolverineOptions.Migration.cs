@@ -92,6 +92,10 @@ public sealed partial class WolverineOptions
         // - Durability.DeadLetterQueueExpirationEnabled (on in 7.0)
         // - Durability.InboxStaleTime / OutboxStaleTime (1 hour in 7.0 outside ServerlessWithOutbox, null in 6.x)
 
+        // GH-6002: a scheduled job poll drains due messages batch after batch in 7.0 (Durability.ScheduledJobMaxBatchesPerPoll,
+        // 100), one batch per poll in 6.x. Nothing to assign: the getter reads Durability.V6DefaultsRestored, set above, so
+        // an explicit setting still wins.
+
         // Add one line here for each core default 7.x flips, a row to the 7.0 defaults
         // table in docs/guide/migration.md and an entry to restore_v6_defaults_tests.
         // Defaults owned by extension packages read V6DefaultsRestored instead.

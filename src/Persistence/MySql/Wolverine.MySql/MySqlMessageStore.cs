@@ -439,12 +439,20 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
                $"WHERE status = '{EnvelopeStatus.Scheduled}' AND ({string.Join(" OR ", clauses)})";
     }
 
-    public override async Task PollForScheduledMessagesAsync(IWolverineRuntime runtime, ILogger logger,
+    public override Task PollForScheduledMessagesAsync(IWolverineRuntime runtime, ILogger logger,
+        DurabilitySettings durabilitySettings, CancellationToken cancellationToken)
+    {
+        // GH-6002: batch after batch while they come back full, each in its own short transaction
+        return ScheduledMessageDrain.DrainAsync(runtime, durabilitySettings, Durability.RecoveryBatchSize, logger,
+            token => pollOneScheduledBatchAsync(runtime, durabilitySettings, token), cancellationToken);
+    }
+
+    private async Task<ScheduledBatch> pollOneScheduledBatchAsync(IWolverineRuntime runtime,
         DurabilitySettings durabilitySettings, CancellationToken cancellationToken)
     {
         IReadOnlyList<Envelope> envelopes;
 
-        if (HasDisposed) return;
+        if (HasDisposed) return ScheduledBatch.None;
 
         await using var conn = await MySqlDataSource.OpenConnectionAsync(cancellationToken);
         try
@@ -481,7 +489,7 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
                     await releaseLockCmd.ExecuteScalarAsync(cancellationToken);
 
                     await tx.RollbackAsync(cancellationToken);
-                    return;
+                    return ScheduledBatch.None;
                 }
 
                 await using var reassignCmd = conn.CreateCommand();
@@ -504,7 +512,12 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
                     durabilitySettings.AssignedNodeNumber);
 
                 await runtime.EnqueueDirectlyAsync(envelopes);
+
+                return new ScheduledBatch(envelopes.Count, envelopes);
             }
+
+            // Another node holds the scheduled job lock. Closing the connection ends the transaction
+            return ScheduledBatch.None;
         }
         finally
         {

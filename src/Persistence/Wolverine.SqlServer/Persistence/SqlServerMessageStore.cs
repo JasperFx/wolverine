@@ -674,11 +674,19 @@ group by o.name, ps.index_id, i.name";
             .With("limit", maxRecords);
     }
 
-    public override async Task PollForScheduledMessagesAsync(IWolverineRuntime runtime,
+    public override Task PollForScheduledMessagesAsync(IWolverineRuntime runtime,
         ILogger logger,
         DurabilitySettings durabilitySettings, CancellationToken cancellationToken)
     {
-        if (HasDisposed) return;
+        // GH-6002: batch after batch while they come back full, each in its own short transaction
+        return ScheduledMessageDrain.DrainAsync(runtime, durabilitySettings, Durability.RecoveryBatchSize, logger,
+            token => pollOneScheduledBatchAsync(runtime, durabilitySettings, token), cancellationToken);
+    }
+
+    private async Task<ScheduledBatch> pollOneScheduledBatchAsync(IWolverineRuntime runtime,
+        DurabilitySettings durabilitySettings, CancellationToken cancellationToken)
+    {
+        if (HasDisposed) return ScheduledBatch.None;
 
         IReadOnlyList<Envelope> envelopes;
 
@@ -705,7 +713,7 @@ group by o.name, ps.index_id, i.name";
                 if (!envelopes.Any())
                 {
                     await tx.RollbackAsync(cancellationToken);
-                    return;
+                    return ScheduledBatch.None;
                 }
 
                 // GH-5412: always the inline statement, which matches each selected row by its primary key. The
@@ -730,7 +738,12 @@ group by o.name, ps.index_id, i.name";
 
                 // Judging that there's very little chance of errors here
                 await runtime.EnqueueDirectlyAsync(envelopes);
+
+                return new ScheduledBatch(envelopes.Count, envelopes);
             }
+
+            // Another node holds the scheduled job lock. Closing the connection ends the transaction
+            return ScheduledBatch.None;
         }
         finally
         {

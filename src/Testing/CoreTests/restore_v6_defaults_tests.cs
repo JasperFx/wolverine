@@ -76,6 +76,10 @@ public class restore_v6_defaults_tests
                 }),
 
             // e.g.
+            // GH-6002
+            ["`DurabilitySettings.ScheduledJobMaxBatchesPerPoll`"] = (
+                o => o.Durability.ScheduledJobMaxBatchesPerPoll.ShouldBe(100),
+                o => o.Durability.ScheduledJobMaxBatchesPerPoll.ShouldBe(1)),
             // ["`WolverineOptions.Something`"] = (
             //     o => o.Something.ShouldBe(newValue),
             //     o => o.Something.ShouldBe(oldValue)),
@@ -120,6 +124,20 @@ public class restore_v6_defaults_tests
         if (!restoreFirst) options.RestoreV6Defaults();
 
         options.EnableRelayOfUserName.ShouldBe(relay);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void an_explicit_ScheduledJobMaxBatchesPerPoll_wins_over_RestoreV6Defaults(bool restoreFirst)
+    {
+        // GH-6002: whichever order the two are called in
+        var options = new WolverineOptions();
+        if (restoreFirst) options.RestoreV6Defaults();
+        options.Durability.ScheduledJobMaxBatchesPerPoll = 25;
+        if (!restoreFirst) options.RestoreV6Defaults();
+
+        options.Durability.ScheduledJobMaxBatchesPerPoll.ShouldBe(25);
     }
 
     [Fact]

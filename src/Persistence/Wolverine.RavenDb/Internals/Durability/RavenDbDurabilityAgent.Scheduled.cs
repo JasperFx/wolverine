@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Session;
+using Wolverine.Persistence.Durability;
 
 namespace Wolverine.RavenDb.Internals.Durability;
 
@@ -23,23 +24,14 @@ public partial class RavenDbDurabilityAgent
         
         try
         {
-            using var session = _store.OpenAsyncSession();
-            var incoming = await session.Query<IncomingMessage>()
-                .Where(x => x.Status == EnvelopeStatus.Scheduled && x.ExecutionTime <= DateTimeOffset.UtcNow)
-                .OrderBy(x => x.ExecutionTime)
-                .Take(_settings.RecoveryBatchSize)
-                .ToListAsync(_combined.Token);
-
-            if (!incoming.Any())
-            {
-                return;
-            }
-            
-            await locallyPublishScheduledMessages(incoming, session);
+            // GH-6002: batch after batch while they come back full, all under the one scheduled job lock
+            var batches = 0;
+            await ScheduledMessageDrain.DrainAsync(_runtime, _settings, _settings.RecoveryBatchSize, _logger,
+                token => promoteOneScheduledBatchAsync(++batches > 1, token), _combined.Token);
         }
         catch (Exception e)
         {
-            _logger.LogError(e, "Error while trying to process ");
+            _logger.LogError(e, "Error while trying to process scheduled messages");
         }
         finally
         {
@@ -52,6 +44,38 @@ public partial class RavenDbDurabilityAgent
                 _logger.LogError(e, "Error trying to release the scheduled job lock");
             }
         }
+    }
+
+    private async Task<ScheduledBatch> promoteOneScheduledBatchAsync(bool afterAnotherBatch, CancellationToken token)
+    {
+        var now = DateTimeOffset.UtcNow;
+
+        using var session = _store.OpenAsyncSession();
+        var query = session.Query<IncomingMessage>();
+
+        // The batch before this one was just promoted, and the index this query reads may not have caught up with
+        // it yet. Without waiting, the same documents would match again
+        if (afterAnotherBatch)
+        {
+            query = query.Customize(x => x.WaitForNonStaleResults());
+        }
+
+        var fetched = await query
+            .Where(x => x.Status == EnvelopeStatus.Scheduled && x.ExecutionTime <= now)
+            .OrderBy(x => x.ExecutionTime)
+            .Take(_settings.RecoveryBatchSize)
+            .ToListAsync(token);
+
+        // The documents themselves are current even when the index is not, so anything another batch already
+        // promoted is skipped here rather than promoted twice
+        var incoming = fetched.Where(x => x.Status == EnvelopeStatus.Scheduled).ToList();
+        if (!incoming.Any())
+        {
+            return new ScheduledBatch(fetched.Count, []);
+        }
+
+        var envelopes = await locallyPublishScheduledMessages(incoming, session);
+        return new ScheduledBatch(fetched.Count, envelopes);
     }
 
     /// <summary>
@@ -78,7 +102,8 @@ public partial class RavenDbDurabilityAgent
     /// address -- the first test in that fixture is what will say so, because it asserts the wrapper shape
     /// directly instead of trusting it.</para>
     /// </summary>
-    private async Task locallyPublishScheduledMessages(List<IncomingMessage> incoming, IAsyncDocumentSession session)
+    private async Task<IReadOnlyList<Envelope>> locallyPublishScheduledMessages(List<IncomingMessage> incoming,
+        IAsyncDocumentSession session)
     {
         var envelopes = incoming.Select(x => x.Read()).ToList();
 
@@ -107,5 +132,7 @@ public partial class RavenDbDurabilityAgent
                 envelope.MessageType);
             await _localQueue.EnqueueAsync(envelope);
         }
+
+        return envelopes;
     }
 }

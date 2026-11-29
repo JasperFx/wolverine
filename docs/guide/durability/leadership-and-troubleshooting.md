@@ -466,6 +466,43 @@ inspect any other assignment -- they use the `wolverinedb://` URI scheme. If ten
 late, confirm the database's agent is actually assigned and running somewhere before looking at
 `ScheduledJobPollingTime`.
 
+### Draining a Burst of Due Messages {#draining-a-burst-of-due-messages} <Badge type="tip" text="7.0" />
+
+Each poll promotes due messages a batch of `opts.Durability.RecoveryBatchSize` (default: 100) at a time. Before
+7.0 a poll took one batch and stopped, so a burst of messages that all came due at once (a batch of saga timeouts,
+market open, a backlog after an outage) went out at about 20 messages a second per message database with the
+default settings, no matter how fast your handlers were. 2,000 messages due at the same moment took over a minute
+and a half to start ([GH-6002](https://github.com/JasperFx/wolverine/issues/6002)).
+
+Now a poll keeps taking batches for as long as each one comes back full. Each batch still takes and releases the
+scheduled job lock in its own short transaction, so no lock or transaction is held from one batch to the next. A
+poll stops at the first of these:
+
+* A batch comes back short, so nothing due is left
+* It has taken `opts.Durability.ScheduledJobMaxBatchesPerPoll` batches (default: 100)
+* It has run for `ScheduledJobPollingTime`, so one poll never runs into the next and other nodes get a turn at the
+  lock for the rest of a large burst
+* A local queue it just fed is at its buffering limit or isn't accepting messages, so a slow handler doesn't pull an
+  unbounded backlog into one node's memory
+
+Whatever is left goes out on the next poll, from whichever node gets there first. Setting
+`ScheduledJobMaxBatchesPerPoll` to 1, or calling `opts.RestoreV6Defaults()`, brings back the old one batch per poll
+behavior:
+
+```cs
+using var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        // The default is 100 batches of RecoveryBatchSize per poll.
+        // 1 is the pre-7.0 behavior of one batch per poll
+        opts.Durability.ScheduledJobMaxBatchesPerPoll = 20;
+    }).StartAsync();
+```
+
+This applies to every message store: PostgreSQL, SQL Server, MySQL, Oracle, SQLite, RavenDB, and CosmosDB.
+`DurabilityMode.ServerlessWithOutbox` has no scheduled job polling at all; its durability pass already releases due
+messages a batch at a time until it runs out of work or time.
+
 If your scheduled message latency requirements are loose, raising `ScheduledJobPollingTime` is still the
 cheapest way to cut the remaining polling cost:
 
