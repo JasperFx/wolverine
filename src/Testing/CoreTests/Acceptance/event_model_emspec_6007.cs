@@ -94,7 +94,13 @@ public class event_model_emspec_6007
             .HandledBy("PartnerBookingImporter").Emits("AppointmentProposed");
 
         builder.Query("GET /appointments/{id}").NoAggregate().TriggeredBy("Staff opens an appointment", TriggerKind.Human)
-            .Reads("AppointmentsCalendar");
+            .Reads("AppointmentsCalendar")
+            .LinksToSpecification("Opening an appointment/shows its slot", new SpecificationBody
+            {
+                GivenEvents = [new GivenEventDescriptor("AppointmentProposed") { Values = values(("AppointmentId", "a-1")) }],
+                Act = SpecificationActDescriptor.ReadModelQueried("AppointmentsCalendar", values(("AppointmentId", "a-1"))),
+                Outcomes = [SpecificationOutcomeDescriptor.ReadModel("AppointmentsCalendar", SpecificationReadModelShape.Partial, SpecificationMatchMode.Subset, values(("SlotId", "s-1")))]
+            });
 
         builder.Shape("ProposeAppointment")
             .Field("AppointmentId").OfType<Guid>().Identity().Tagged("appointmentId")
@@ -382,17 +388,23 @@ public class event_model_emspec_6007
         var confirms = specifications[0];
         confirms["sliceName"]!.GetValue<string>().ShouldBe("ConfirmAppointment");
         confirms["linkedId"]!.GetValue<string>().ShouldBe(element(confirm, "commands", "ConfirmAppointment")["id"]!.GetValue<string>());
+        // The platform's own fields where it has them, comments for the rest
+        confirms["contextNote"]!.GetValue<string>().ShouldBe("The calendar already shows the slot");
         confirms["comments"]!.AsArray().Select(x => x!["description"]!.GetValue<string>())
-            .ShouldBe(["The calendar already shows the slot", "Rule: Only a proposed slot can be confirmed"]);
+            .ShouldBe(["Rule: Only a proposed slot can be confirmed"]);
 
-        // Given: the prior event, linked to the element that originates it, then the context read model
+        // Given: the prior event, linked to the element that originates it; the context read model as the context
         var given = confirms["given"]!.AsArray().Select(x => x!.AsObject()).ToList();
-        given.Select(x => $"{x["type"]} {x["title"]}").ShouldBe(["SPEC_EVENT AppointmentProposed", "SPEC_READMODEL AppointmentsCalendar"]);
+        given.Select(x => $"{x["type"]} {x["title"]}").ShouldBe(["SPEC_EVENT AppointmentProposed"]);
         given[0]["linkedId"]!.GetValue<string>()
             .ShouldBe(element(slice(export, "ProposeAppointment"), "events", "AppointmentProposed")["id"]!.GetValue<string>());
         given[0]["fields"]!.AsArray().Select(x => $"{x!["name"]}:{x["type"]}={x["example"]}")
             .ShouldBe(["AppointmentId:UUID=a-1", "SlotId:String=s-1"]);
-        given[1]["fields"]!.AsArray().Select(x => $"{x!["name"]}={x["example"]}").ShouldBe(["Date=2026-12-01"]);
+        var context = confirms["context"]!.AsArray().Select(x => x!.AsObject()).ShouldHaveSingleItem();
+        context["type"]!.GetValue<string>().ShouldBe("SPEC_READMODEL");
+        context["title"]!.GetValue<string>().ShouldBe("AppointmentsCalendar");
+        context["fields"]!.AsArray().Select(x => $"{x!["name"]}={x["example"]}").ShouldBe(["Date=2026-12-01"]);
+        confirms.ContainsKey("expectError").ShouldBeFalse();
 
         // When: the HTTP request as the command, its body values and route values as fields
         var when = confirms["when"]!.AsArray().Select(x => x!.AsObject()).ShouldHaveSingleItem();
@@ -406,12 +418,24 @@ public class event_model_emspec_6007
         then["title"]!.GetValue<string>().ShouldBe("AppointmentConfirmed");
         then["fields"]!.AsArray().Select(x => $"{x!["name"]}:{x["type"]}={x["example"]}").ShouldBe(["AppointmentId:UUID=a-1"]);
 
-        // A refusal is an error step with the reason as its title
+        // A refusal is the platform's expectError with the reason as the errorDescription, and nothing in then
         var refuses = specifications[1];
         refuses["given"]!.AsArray().ShouldBeEmpty();
+        refuses.ContainsKey("context").ShouldBeFalse();
         refuses["when"]!.AsArray().Select(x => $"{x!["type"]} {x["title"]}").ShouldBe(["SPEC_COMMAND ConfirmAppointment"]);
-        refuses["then"]!.AsArray().Select(x => $"{x!["type"]} {x["title"]}").ShouldBe(["SPEC_ERROR No such appointment"]);
+        refuses["then"]!.AsArray().ShouldBeEmpty();
+        refuses["expectError"]!.GetValue<bool>().ShouldBeTrue();
+        refuses["errorDescription"]!.GetValue<string>().ShouldBe("No such appointment");
         refuses.ContainsKey("comments").ShouldBeFalse();
+        refuses.ContainsKey("contextNote").ShouldBeFalse();
+
+        // A query of a read model is the platform's QUERY step
+        var opens = slice(export, "GET /appointments/{id}")["specifications"]!.AsArray().Select(x => x!.AsObject()).ShouldHaveSingleItem();
+        var query = opens["when"]!.AsArray().Select(x => x!.AsObject()).ShouldHaveSingleItem();
+        query["type"]!.GetValue<string>().ShouldBe("QUERY");
+        query["title"]!.GetValue<string>().ShouldBe("AppointmentsCalendar");
+        query["fields"]!.AsArray().Select(x => $"{x!["name"]}={x["example"]}").ShouldBe(["AppointmentId=a-1"]);
+        opens["then"]!.AsArray().Select(x => $"{x!["type"]} {x["title"]}").ShouldBe(["SPEC_READMODEL AppointmentsCalendar"]);
 
         // A read model's rows are examples; an empty one expects an empty list
         var calendar = slice(export, "AppointmentsCalendar")["specifications"]!.AsArray().Select(x => x!.AsObject()).ToList();
@@ -486,6 +510,15 @@ public class event_model_emspec_6007
             {
                 untag(element["fields"]!.AsArray());
             }
+
+            foreach (var specification in slice["specifications"]!.AsArray().Select(x => x!.AsObject()))
+            {
+                foreach (var property in new[] { "context", "contextNote", "expectError", "errorDescription" }) specification.Remove(property);
+                foreach (var step in specification["when"]!.AsArray().Select(x => x!.AsObject()))
+                {
+                    if (step["type"]!.GetValue<string>() == "QUERY") step["type"] = "SPEC_READMODEL";
+                }
+            }
         }
 
         return root.ToJsonString();
@@ -506,28 +539,41 @@ public class event_model_emspec_6007
         var json = EventModelEmSpec.Render(model());
         var errors = errorsAgainstTheSchema(json);
 
-        // Every failure is an additional property on a slice or a field, and only the three written past the schema:
-        // the object's additionalProperties error naming them, and the false schema at each property itself
+        // Every failure is an additional property on a slice, a field or a specification, or the QUERY step type, and
+        // only the ones written past the schema: the object's additionalProperties error naming them, the false
+        // schema at each property itself, and the enum at the step's type
         errors.ShouldNotBeEmpty();
-        errors.Select(x => x.Keyword).Distinct().OrderBy(x => x).ShouldBe(["", "additionalProperties"]);
+        errors.Select(x => x.Keyword).Distinct().OrderBy(x => x).ShouldBe(["", "additionalProperties", "enum"]);
 
         var onASlice = new Regex(@"^/slices/\d+$");
         var onAField = new Regex(@"/fields/\d+(/subfields/\d+)*$");
+        var onASpecification = new Regex(@"^/slices/\d+/specifications/\d+$");
         var sliceExtensions = new Regex(@"\[(""(chapter|description)"",?)+\]$");
         var fieldExtensions = new Regex(@"\[""tag""\]$");
+        var specificationExtensions = new Regex(@"\[(""(context|contextNote|expectError|errorDescription)"",?)+\]$");
         var sliceProperty = new Regex(@"^/slices/\d+/(chapter|description)$");
         var fieldProperty = new Regex(@"/fields/\d+(/subfields/\d+)*/tag$");
+        var specificationProperty = new Regex(@"^/slices/\d+/specifications/\d+/(context|contextNote|expectError|errorDescription)$");
+        var queryType = new Regex(@"^/slices/\d+/specifications/\d+/when/\d+/type$");
         errors.Where(x => x.Keyword == "additionalProperties")
             .Where(x => !(onASlice.IsMatch(x.Location) && sliceExtensions.IsMatch(x.Message))
-                        && !(onAField.IsMatch(x.Location) && fieldExtensions.IsMatch(x.Message)))
+                        && !(onAField.IsMatch(x.Location) && fieldExtensions.IsMatch(x.Message))
+                        && !(onASpecification.IsMatch(x.Location) && specificationExtensions.IsMatch(x.Message)))
             .ShouldBeEmpty();
         errors.Where(x => x.Keyword == "")
-            .Where(x => !sliceProperty.IsMatch(x.Location) && !fieldProperty.IsMatch(x.Location))
+            .Where(x => !sliceProperty.IsMatch(x.Location) && !fieldProperty.IsMatch(x.Location) && !specificationProperty.IsMatch(x.Location))
             .ShouldBeEmpty();
+        errors.Where(x => x.Keyword == "enum").Where(x => !queryType.IsMatch(x.Location)).ShouldBeEmpty();
         errors.Count(x => x.Keyword == "additionalProperties" && onASlice.IsMatch(x.Location)).ShouldBe(6);
         errors.Any(x => fieldProperty.IsMatch(x.Location)).ShouldBeTrue();
+        errors.Any(x => specificationProperty.IsMatch(x.Location)).ShouldBeTrue();
+        errors.Count(x => queryType.IsMatch(x.Location)).ShouldBe(1);
 
-        EventModelEmSpec.SchemaExtensions.Select(x => $"{x.On}.{x.Property}").ShouldBe(["slice.chapter", "slice.description", "field.tag"]);
+        EventModelEmSpec.SchemaExtensions.Select(x => $"{x.On}.{x.Property}").ShouldBe([
+            "slice.chapter", "slice.description", "field.tag",
+            "specification.context", "specification.contextNote", "specification.expectError", "specification.errorDescription",
+            "step.type: QUERY"
+        ]);
     }
 
     [Fact]
@@ -599,9 +645,9 @@ public class event_model_emspec_6007
             "Confirming an appointment/refuses a slot nobody proposed"
         ]);
 
-        // The note and the rule travel as the specification's comments, which the reader does not read back
+        // The note comes back from contextNote; the rule travels as a comment, which the reader does not read
         var confirms = confirm.Tests[0].Model;
-        confirms.Note.ShouldBeNull();
+        confirms.Note.ShouldBe("The calendar already shows the slot");
         var given = confirms.GivenEvents.ShouldHaveSingleItem();
         given.Event.ShouldBe("AppointmentProposed");
         given.Values.ShouldBe(values(("AppointmentId", "a-1"), ("SlotId", "s-1")));
@@ -632,6 +678,11 @@ public class event_model_emspec_6007
         refuses.Act.ShouldBeOfType<HttpRequest>().Body.ShouldBe("ConfirmAppointment");
         var refusal = refuses.Outcomes.ShouldHaveSingleItem().ShouldBeOfType<Refusal>();
         refusal.Reason.ShouldBe("No such appointment");
+
+        // The QUERY step is the query act
+        var opens = board.Chapters[5].Tests.ShouldHaveSingleItem().Model;
+        opens.Act.ShouldBeOfType<ReadModelQueried>().ReadModel.ShouldBe("AppointmentsCalendar");
+        opens.Outcomes.ShouldHaveSingleItem().ShouldBeOfType<ReadModelOutcome>().Shape.ShouldBe(ReadModelShape.Partial);
 
         var lists = board.Chapters[2].Tests[0].Model.Outcomes.ShouldHaveSingleItem().ShouldBeOfType<ReadModelOutcome>();
         lists.Shape.ShouldBe(ReadModelShape.Rows);

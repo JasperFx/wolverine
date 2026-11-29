@@ -22,9 +22,10 @@ namespace Wolverine.Configuration.EventModeling;
 ///     appended to, the aggregate a slice decides against, or failing both the slice's domain.
 ///     </para>
 ///     <para>
-///     A <c>gwt</c> block per bound specification carries the specification's identity as a comment and the
-///     slice's own given / when / then shape; specifications have no bodies on the descriptor yet, so every
-///     block on one slice reads the same. Hotspots, provenance, chapters, published messages and external
+///     A <c>gwt</c> block per bound specification carries the specification's identity as a comment and, when the
+///     specification has a body (GH-6019), its own given / when / then — the given events and context read models,
+///     the act, the outcomes the grammar has an entity type for, the rest as comments under the block; a
+///     specification with no body gets the slice's own shape. Hotspots, provenance, chapters, published messages and external
 ///     system URIs have no place in the grammar and are not carried; a chapter or a domain is only a comment
 ///     at the top of its slice.
 ///     </para>
@@ -367,20 +368,42 @@ public static class EventModelMermaid
             return number;
         }
 
+        /// <summary>
+        ///     One <c>gwt</c> block per bound specification. A specification with a body (GH-6019) states its own
+        ///     given / when / then: the given events and context read models, the act, and the outcomes the grammar
+        ///     has an entity type for; what it has none for (a refusal, nothing emitted, a boundary expectation, a
+        ///     clock move, a scheduled run) is a comment under the block. A specification with no body gets the
+        ///     slice's own shape, as before.
+        /// </summary>
         private void writeGwt(EventModelSliceDescriptor slice, int frame, IReadOnlyList<(string Type, string Name)> given,
             (string Type, string Name)? when, IReadOnlyList<(string Type, string Name)> then)
         {
             if (slice.Specifications.Count == 0) return;
 
+            foreach (var specification in slice.Specifications)
+            {
+                if (specification.Body is { } body)
+                {
+                    var (bodyGiven, bodyWhen, bodyThen, notes) = statementsOf(slice, body);
+                    writeGwt(specification.Identity, frame, bodyGiven, bodyWhen, bodyThen, notes);
+                }
+                else
+                {
+                    writeGwt(specification.Identity, frame, given, when, then, []);
+                }
+            }
+        }
+
+        private void writeGwt(string identity, int frame, IReadOnlyList<(string Type, string Name)> given,
+            (string Type, string Name)? when, IReadOnlyList<(string Type, string Name)> then, IReadOnlyList<string> notes)
+        {
+            var block = new StringBuilder();
+
             // given and then are each at least one statement in the grammar
             if (given.Count == 0 || then.Count == 0)
             {
-                var block = new StringBuilder();
-                foreach (var specification in slice.Specifications)
-                {
-                    block.AppendLine($"    %% spec: {specification.Identity} (no given / then the model can state)");
-                }
-
+                block.AppendLine($"    %% spec: {identity} (no given / then the model can state)");
+                foreach (var note in notes) block.AppendLine($"    %% {note}");
                 _gwt.Add(block.ToString());
                 return;
             }
@@ -390,18 +413,69 @@ public static class EventModelMermaid
                 _entities.Add(Identifier(statement.Name));
             }
 
-            foreach (var specification in slice.Specifications)
+            block.AppendLine($"    %% spec: {identity}");
+            block.Append($"    gwt {frame:00} given");
+            foreach (var (type, name) in given) block.Append($" {type} {Identifier(name)}");
+            if (when is { } w) block.Append($" when {w.Type} {Identifier(w.Name)}");
+            block.Append(" then");
+            foreach (var (type, name) in then) block.Append($" {type} {Identifier(name)}");
+            block.AppendLine();
+            foreach (var note in notes) block.AppendLine($"    %% {note}");
+            _gwt.Add(block.ToString());
+        }
+
+        /// <summary>
+        ///     A specification body as grammar statements: given events as <c>evt</c>, context read models as
+        ///     <c>rmo</c>; the act as <c>cmd</c> (a message or an HTTP request), <c>rmo</c> (a query) or <c>evt</c> (a
+        ///     foreign event); emitted events as <c>evt</c>, read models as <c>rmo</c>, caused messages as <c>cmd</c>.
+        ///     Everything else comes back as a note, in the descriptors' one-line forms.
+        /// </summary>
+        private static (List<(string, string)> Given, (string, string)? When, List<(string, string)> Then, List<string> Notes)
+            statementsOf(EventModelSliceDescriptor slice, SpecificationBody body)
+        {
+            var given = body.GivenEvents.Select(x => ("evt", x.Event))
+                .Concat(body.Context.Select(x => ("rmo", x.ReadModel)))
+                .ToList();
+
+            (string, string)? when = null;
+            var notes = new List<string>();
+            if (body.Rule.IsNotEmpty()) notes.Add($"rule: {body.Rule}");
+
+            if (body.Act is { } act)
             {
-                var block = new StringBuilder();
-                block.AppendLine($"    %% spec: {specification.Identity}");
-                block.Append($"    gwt {frame:00} given");
-                foreach (var (type, name) in given) block.Append($" {type} {Identifier(name)}");
-                if (when is { } w) block.Append($" when {w.Type} {Identifier(w.Name)}");
-                block.Append(" then");
-                foreach (var (type, name) in then) block.Append($" {type} {Identifier(name)}");
-                block.AppendLine();
-                _gwt.Add(block.ToString());
+                var subject = act.Subject ?? slice.CommandType?.Name ?? slice.Name;
+                when = act.Kind switch
+                {
+                    SpecificationActKind.MessageReceived or SpecificationActKind.MessagePublished or SpecificationActKind.HttpRequest => ("cmd", subject),
+                    SpecificationActKind.ReadModelQueried => ("rmo", subject),
+                    SpecificationActKind.ForeignEventReceived => ("evt", subject),
+                    _ => null
+                };
+
+                if (when is null) notes.Add($"when: {act}");
             }
+
+            var then = new List<(string, string)>();
+            foreach (var outcome in body.Outcomes)
+            {
+                switch (outcome.Kind)
+                {
+                    case SpecificationOutcomeKind.EventEmitted when outcome.Subject is not null:
+                        then.Add(("evt", outcome.Subject));
+                        break;
+                    case SpecificationOutcomeKind.ReadModel when outcome.Subject is not null:
+                        then.Add(("rmo", outcome.Subject));
+                        break;
+                    case SpecificationOutcomeKind.MessageCaused when outcome.Subject is not null:
+                        then.Add(("cmd", outcome.Subject));
+                        break;
+                    default:
+                        notes.Add($"then: {outcome}");
+                        break;
+                }
+            }
+
+            return (given.Distinct().ToList(), when, then.Distinct().ToList(), notes);
         }
 
         /// <summary>

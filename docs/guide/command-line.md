@@ -478,8 +478,12 @@ and queries) so those relations always point backwards.
 
 Every bound specification becomes a `gwt` block on the slice's command frame, with the specification's identity as a
 comment above it and the slice's own shape as its given / when / then: the events its aggregate folds, the command,
-the events it emits. Specifications carry no bodies on the descriptor yet, so every block on one slice reads the
-same.
+the events it emits. A specification with a body (JasperFx 3.18's `SpecificationBody`, which a board import or a Bobcat
+manifest fills) states its own block instead: its given events and context read models, its act (`cmd` for a message or
+an HTTP request, `rmo` for a query, `evt` for a foreign event) and the outcomes the grammar has an entity type for
+(`evt`, `rmo`, `cmd` for a caused message). A refusal, nothing emitted, a boundary expectation, a clock move, a
+scheduled run and the rule have no entity type, so they follow the block as `%%` comments in the descriptors' one-line
+forms; a body with no given or no then the grammar can state is a comment alone.
 
 What the grammar has no place for is not carried: hotspots, provenance, chapters, published messages and the URIs
 of external systems. A slice's chapter and domain appear only in the `%%` comment above its frames. Names are
@@ -592,14 +596,16 @@ An event or a read model that several slices share is written once where it orig
 produces it -- and as a linked copy (`elementCopy: true`, `linkedId`) everywhere else, which is how the platform writes
 it and how Bobcat resolves a specification step to its element.
 
-A specification with a body (JasperFx 3.18, `SpecificationBody`) becomes `given`, `when` and `then` steps: the given
-events and the context read models as `SPEC_EVENT` and `SPEC_READMODEL` steps among the givens, the act as a
-`SPEC_COMMAND` (a message or an HTTP request, the route's values among its fields), a `SPEC_READMODEL` (a query) or a
-`SPEC_EVENT` (a foreign event), and the outcomes as `SPEC_EVENT`, `SPEC_READMODEL` (its rows as `examples`,
-`expectEmptyList` for none), `SPEC_ERROR` (the refusal's reason as the title) or `SPEC_COMMAND` (a message caused). Every
-example value rides `fields[].example`, typed from the element's shape. The rule, the note, the clock, the tenant, the
-actor, a clock move, a scheduled run and a boundary expectation have no step type, so they are the specification's
-`comments`. A specification the model knows only the identity of is an entry with empty steps.
+A specification with a body (JasperFx 3.18's `SpecificationBody`, which a board import or a Bobcat manifest fills) is
+written in the platform's own GWT shape: its given events as `given` steps, its context read models as `context`, its
+act as the `when` step (a `SPEC_COMMAND` for a message or an HTTP request, the route's values among its fields; a
+`QUERY` of a read model; a `SPEC_EVENT` for a foreign event), its outcomes as `then` steps (`SPEC_EVENT`, or
+`SPEC_READMODEL` with its rows as `examples` and `expectEmptyList` for none), a refusal as `expectError` with the reason
+as `errorDescription`, and its note as `contextNote`. Every example value rides `fields[].example`, typed from the
+element's shape, and a step is linked to the element it names, which is how the stream, the tags and the generated
+members come back on the way in. The rule, the clock, the tenant, the actor, a clock move, a scheduled run, a caused
+message and a boundary expectation have no field, so they are the specification's `comments` rather than an invented
+one. A specification the model knows only the identity of is an entry with empty steps.
 
 This is the `DepositFunds` slice of the `BankAccountES` sample in `src/Samples/Bobcat`, trimmed to its command, its
 event and its screen:
@@ -684,13 +690,15 @@ source claimed a role), hotspots and disagreements, published messages, the URIs
 query and the tag catalogue, the source type of a field mapping, and field descriptions. A message received by a
 command that also has an HTTP endpoint reads back as a request to that endpoint, since the format has one command
 step. The published schema is behind the platform's own exports and allows nothing it does not list; the export writes
-three properties past it that the platform writes or Bobcat reads -- `chapter` and `description` on a slice, `tag` on
-a field (`EventModelEmSpec.SchemaExtensions`) -- and nothing else, so a strict validation fails on exactly those.
+exactly the properties past it that the platform writes itself and Bobcat reads -- `chapter` and `description` on a
+slice, `tag` on a field, `context`, `contextNote`, `expectError` and `errorDescription` on a specification, and the
+`QUERY` step type (`EventModelEmSpec.SchemaExtensions`) -- and nothing else, so a strict validation fails on exactly
+those.
 
 <!-- JEREMY: two choices here are yours. The slice status mapping (Done for a derived slice, InProgress for one
-     specified only, Planned for a declaration) is a reading of the board's vocabulary, not the platform's; and the
-     three properties written past the schema are the ones the task named, with slice descriptions added because
-     #6005 only just started deriving them. Drop any of the three and the export is strictly valid. -->
+     specified only, Planned for a declaration) is a reading of the board's vocabulary, not the platform's; and slice
+     descriptions are written past the schema beside the fields #6019 names, because #6005 only just started deriving
+     them. Drop it and the slice is as strict as the schema wants. -->
 
 ### Publishing to a monitor
 

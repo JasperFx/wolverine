@@ -48,12 +48,14 @@ public sealed record EmSpecSchemaExtension(string Property, string On);
 ///     the model marks as a consistency tag is <c>tag: true</c>.
 ///     </para>
 ///     <para>
-///     Every bound specification is a <c>specifications[]</c> entry: with a <see cref="SpecificationBody" /> its
-///     given events and context read models, its act and its outcomes become <c>given</c>, <c>when</c> and
-///     <c>then</c> steps whose <c>fields[].example</c> carry the example values; without one it is an entry of
-///     the identity alone, with empty steps. What the step types cannot say — a clock move, a scheduled run, a
-///     boundary expectation, the rule, the note, the tenant, the actor — is written as the specification's
-///     <c>comments</c>.
+///     Every bound specification is a <c>specifications[]</c> entry (GH-6019): with a <see cref="SpecificationBody" />
+///     its given events become <c>given</c> steps, its context read models the <c>context</c>, its act the
+///     <c>when</c> step (a command, or a <c>QUERY</c> of a read model), its outcomes the <c>then</c> steps (an event,
+///     a read model with its rows as <c>examples</c> and <c>expectEmptyList</c> for none) or <c>expectError</c> with
+///     the refusal's reason as <c>errorDescription</c>, and its note the <c>contextNote</c>; every example value rides
+///     <c>fields[].example</c>. Without a body it is an entry of the identity alone, with empty steps. What the format
+///     has no field for — a clock move, a scheduled run, a caused message, a boundary expectation, the rule, the
+///     tenant, the actor — is written as the specification's <c>comments</c> rather than as an invented field.
 ///     </para>
 ///     <para>
 ///     What the format has no place for is not carried: the model's name, provenance (which source claimed a
@@ -70,14 +72,21 @@ public static class EventModelEmSpec
 
     /// <summary>
     ///     The properties the export writes that the published schema does not list: <c>chapter</c> and
-    ///     <c>description</c> on a slice, <c>tag</c> on a field. The platform writes the first itself and Bobcat
-    ///     reads all three; a strict validation of an export fails on exactly these.
+    ///     <c>description</c> on a slice, <c>tag</c> on a field, <c>context</c>, <c>contextNote</c>,
+    ///     <c>expectError</c> and <c>errorDescription</c> on a specification, and the <c>QUERY</c> step type. The
+    ///     platform writes them itself (its GWT scenarios carry every one of them) and Bobcat's reader reads them; a
+    ///     strict validation of an export fails on exactly these.
     /// </summary>
     public static IReadOnlyList<EmSpecSchemaExtension> SchemaExtensions { get; } =
     [
         new("chapter", "slice"),
         new("description", "slice"),
-        new("tag", "field")
+        new("tag", "field"),
+        new("context", "specification"),
+        new("contextNote", "specification"),
+        new("expectError", "specification"),
+        new("errorDescription", "specification"),
+        new("type: QUERY", "step")
     ];
 
     /// <summary>Render <paramref name="model" /> as EM Spec JSON, indented.</summary>
@@ -589,16 +598,19 @@ public static class EventModelEmSpec
                 };
 
                 var given = new JsonArray();
+                var context = new JsonArray();
                 var when = new JsonArray();
                 var then = new JsonArray();
                 var comments = new JsonArray();
 
                 if (specification.Body is { } body)
                 {
-                    writeBody(slice, body, id, given, when, then, comments);
+                    writeBody(slice, body, id, json, given, context, when, then, comments);
                 }
 
                 json["given"] = given;
+                // Past the published schema (SchemaExtensions): the platform's own GWT shape, which Bobcat reads
+                if (context.Count > 0) json["context"] = context;
                 json["when"] = when;
                 json["then"] = then;
                 if (comments.Count > 0) json["comments"] = comments;
@@ -609,12 +621,13 @@ public static class EventModelEmSpec
             return specifications;
         }
 
-        private void writeBody(EventModelSliceDescriptor slice, SpecificationBody body, string specificationId,
-            JsonArray given, JsonArray when, JsonArray then, JsonArray comments)
+        private void writeBody(EventModelSliceDescriptor slice, SpecificationBody body, string specificationId, JsonObject specification,
+            JsonArray given, JsonArray context, JsonArray when, JsonArray then, JsonArray comments)
         {
             void comment(string text) => add(comments, new JsonObject { ["description"] = text });
 
-            if (body.Note.IsNotEmpty()) comment(body.Note!);
+            // The platform's own fields for these (SchemaExtensions); the rest has none and is a comment
+            if (body.Note.IsNotEmpty()) specification["contextNote"] = body.Note;
             if (body.Rule.IsNotEmpty()) comment($"Rule: {body.Rule}");
             if (body.Clock.IsNotEmpty()) comment($"Clock: {body.Clock}");
             if (body.Tenant.IsNotEmpty()) comment($"Tenant: {body.Tenant}");
@@ -625,12 +638,11 @@ public static class EventModelEmSpec
                 add(given, step(specificationId, "given", given.Count, "SPEC_EVENT", EventModelElementKind.Event, @event.Event, @event.Values));
             }
 
-            // A context read model is a read model among the givens, which is where Bobcat reads it back from
-            foreach (var context in body.Context)
+            foreach (var readModel in body.Context)
             {
-                var item = step(specificationId, "given", given.Count, "SPEC_READMODEL", EventModelElementKind.ReadModel, context.ReadModel, context.Values);
-                if (context.Rows is { Count: > 0 } rows) item["examples"] = rowsOf(rows);
-                add(given, item);
+                var item = step(specificationId, "context", context.Count, "SPEC_READMODEL", EventModelElementKind.ReadModel, readModel.ReadModel, readModel.Values);
+                if (readModel.Rows is { Count: > 0 } rows) item["examples"] = rowsOf(rows);
+                add(context, item);
             }
 
             if (body.Act is { } act)
@@ -651,7 +663,8 @@ public static class EventModelEmSpec
                         break;
 
                     case SpecificationActKind.ReadModelQueried:
-                        add(when, step(specificationId, "when", when.Count, "SPEC_READMODEL", EventModelElementKind.ReadModel, act.Subject ?? slice.Name, act.Values));
+                        // The platform's inline query of a read model, a step type the schema lacks (SchemaExtensions)
+                        add(when, step(specificationId, "when", when.Count, "QUERY", EventModelElementKind.ReadModel, act.Subject ?? slice.Name, act.Values));
                         break;
 
                     case SpecificationActKind.ForeignEventReceived:
@@ -681,11 +694,9 @@ public static class EventModelEmSpec
                         break;
 
                     case SpecificationOutcomeKind.Refusal:
-                        add(then, step(specificationId, "then", then.Count, "SPEC_ERROR", null, outcome.Reason ?? "refused", NoValues));
-                        break;
-
-                    case SpecificationOutcomeKind.MessageCaused:
-                        add(then, step(specificationId, "then", then.Count, "SPEC_COMMAND", EventModelElementKind.Command, outcome.Subject ?? slice.Name, outcome.Values));
+                        // The platform's own shape for a refusal (SchemaExtensions); what the reason mentions has no field
+                        specification["expectError"] = true;
+                        if (outcome.Reason.IsNotEmpty()) specification["errorDescription"] = outcome.Reason;
                         break;
 
                     case SpecificationOutcomeKind.NothingEmitted:
@@ -693,6 +704,7 @@ public static class EventModelEmSpec
                         break;
 
                     default:
+                        // A caused message and a boundary expectation have no field
                         comment($"Then: {outcome}");
                         break;
                 }

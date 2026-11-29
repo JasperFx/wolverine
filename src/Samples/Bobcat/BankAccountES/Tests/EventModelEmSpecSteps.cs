@@ -76,8 +76,11 @@ public class EventModelEmSpecSteps(EventModelSteps model)
                 {
                     "properties" or "items" => true,
                     "additionalProperties" => (Regex.IsMatch(location, @"^/slices/\d+$") && Regex.IsMatch(message, @"\[(""(chapter|description)"",?)+\]$"))
-                                              || (Regex.IsMatch(location, @"/fields/\d+(/subfields/\d+)*$") && Regex.IsMatch(message, @"\[""tag""\]$")),
-                    "" => Regex.IsMatch(location, @"^/slices/\d+/(chapter|description)$") || Regex.IsMatch(location, @"/fields/\d+(/subfields/\d+)*/tag$"),
+                                              || (Regex.IsMatch(location, @"/fields/\d+(/subfields/\d+)*$") && Regex.IsMatch(message, @"\[""tag""\]$"))
+                                              || (Regex.IsMatch(location, @"^/slices/\d+/specifications/\d+$") && Regex.IsMatch(message, @"\[(""(context|contextNote|expectError|errorDescription)"",?)+\]$")),
+                    "" => Regex.IsMatch(location, @"^/slices/\d+/(chapter|description)$") || Regex.IsMatch(location, @"/fields/\d+(/subfields/\d+)*/tag$")
+                          || Regex.IsMatch(location, @"^/slices/\d+/specifications/\d+/(context|contextNote|expectError|errorDescription)$"),
+                    "enum" => Regex.IsMatch(location, @"^/slices/\d+/specifications/\d+/when/\d+/type$"),
                     _ => false
                 };
                 if (!allowed) offending.Add($"{location} {keyword}: {message}");
