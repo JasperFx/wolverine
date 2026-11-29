@@ -122,17 +122,46 @@ public static class EmlangSpecWriter
     /// <param name="acts">How a command example's act is written: see <see cref="ActStyle"/>.</param>
     public static GeneratedSpecs Write(EmlangBoard? board, ImportedEventModel model, string ns, string? specsNamespace,
         string? store, StrongTypedIds? identities, ActStyle acts)
-        => write(board, model, ns, specsNamespace, store, identities ?? StrongTypedIds.None, acts);
+        => write(board, model, ns, specsNamespace, store, identities ?? StrongTypedIds.None, acts, null);
 
     /// <inheritdoc cref="Write(EmlangBoard?, ImportedEventModel, string, string?, string?, StrongTypedIds?, ActStyle)"/>
     public static GeneratedSpecs Write(EmlangBoard board, ImportedEventModel model, string ns, string? specsNamespace,
         string? store, StrongTypedIds? identities)
-        => write(board, model, ns, specsNamespace, store, identities ?? StrongTypedIds.None, ActStyle.Board);
+        => write(board, model, ns, specsNamespace, store, identities ?? StrongTypedIds.None, ActStyle.Board, null);
 
     /// <inheritdoc cref="Write(EmlangBoard?, ImportedEventModel, string, string?, string?, StrongTypedIds?, ActStyle)"/>
     public static GeneratedSpecs Write(EmlangBoard board, ImportedEventModel model, string ns, string? specsNamespace = null,
         string? store = null)
-        => write(board, model, ns, specsNamespace, store, StrongTypedIds.None, ActStyle.Board);
+        => write(board, model, ns, specsNamespace, store, StrongTypedIds.None, ActStyle.Board, null);
+
+    /// <summary>
+    /// GH-6009: pending skeletons for slices no board gave an example, which is what <c>wolverine scaffold
+    /// --pending-specs</c> writes for a model declared in code. The same writer, over scenarios the caller built from
+    /// the model instead of ones an import bound: each is written <c>[BobcatSpec(Pending = true)]</c> however it is
+    /// marked, names its types and none of their members (no example gives a value, and the types may be ones only
+    /// the scaffold has seen), and an event expected with no values is <c>ThenEvents(typeof(T))</c>.
+    /// </summary>
+    /// <param name="model">The slices, as the writer reads them. A slice with no entry in <paramref name="scenarios"/> gets no file.</param>
+    /// <param name="scenarios">Each slice's scenarios, in the order they are written; their names are the method names' source.</param>
+    /// <param name="appNamespaces">
+    /// The application namespaces the specifications' types are in, for <c>GlobalUsings.cs</c>. The caller knows them;
+    /// the stub layout an import would write is not what a scaffolded application has.
+    /// </param>
+    /// <param name="ns">The application's root namespace.</param>
+    /// <param name="specsNamespace">The spec project's root namespace; defaults to <c>{ns}.Specs</c>.</param>
+    /// <param name="store">The application's event store, as for <see cref="Write(EmlangBoard?, ImportedEventModel, string, string?, string?, StrongTypedIds?, ActStyle)"/>.</param>
+    public static GeneratedSpecs WriteSkeletons(ImportedEventModel model,
+        IReadOnlyDictionary<CuratedSlice, IReadOnlyList<ScenarioModel>> scenarios, IReadOnlyList<string> appNamespaces, string ns,
+        string? specsNamespace, string? store)
+        => write(null, model, ns, specsNamespace, store, StrongTypedIds.None, ActStyle.Board, new Skeletons(scenarios, appNamespaces));
+
+    /// <summary>What turns the writer to pending skeletons (GH-6009): the scenarios, and the namespaces their types are in.</summary>
+    private sealed record Skeletons(
+        IReadOnlyDictionary<CuratedSlice, IReadOnlyList<ScenarioModel>> Scenarios,
+        IReadOnlyList<string> Namespaces);
+
+    /// <summary>The command a generated file says it came from.</summary>
+    private static string toolOf(Skeletons? skeletons) => skeletons is null ? "`write-specs`" : "`scaffold --pending-specs`";
 
     /// <summary>The <c>--acts</c> flag's value: <c>board</c> (the default when null or empty), <c>http</c> or <c>message</c>.</summary>
     /// <exception cref="ArgumentException">Anything else.</exception>
@@ -148,9 +177,9 @@ public static class EmlangSpecWriter
     internal static ScenarioModel? ModelOf(CuratedScenario scenario) => scenario.Model ?? scenario.Source?.Model;
 
     private static GeneratedSpecs write(EmlangBoard? board, ImportedEventModel model, string ns, string? specsNamespace,
-        string? store, StrongTypedIds identities, ActStyle acts)
+        string? store, StrongTypedIds identities, ActStyle acts, Skeletons? skeletons)
     {
-        var context = new Context(model, identities, acts);
+        var context = new Context(model, identities, acts) { Skeleton = skeletons is not null };
         context.Declare(model);
         if (board is not null) context.Declare(board);
         var modelName = CSharpModelWriter.Identifiers.Sanitize(model.Model);
@@ -165,24 +194,27 @@ public static class EmlangSpecWriter
 
         foreach (var slice in model.Slices)
         {
-            var scenarios = slice.Specifications?.Scenarios.Where(x => ModelOf(x) is not null).ToList() ?? [];
+            // An import bound each scenario to its slice; a skeleton's were built from the model by the caller
+            var scenarios = skeletons is not null
+                ? (skeletons.Scenarios.GetValueOrDefault(slice) ?? []).Select(x => (Model: x, Source: (EmlangTest?)null)).ToList()
+                : slice.Specifications?.Scenarios.Where(x => ModelOf(x) is not null).Select(x => (Model: ModelOf(x)!, x.Source)).ToList() ?? [];
             if (scenarios.Count == 0)
             {
-                context.Report.Add($"slice '{slice.Name}': no tests, so no specifications.");
+                if (skeletons is null) context.Report.Add($"slice '{slice.Name}': no tests, so no specifications.");
                 continue;
             }
 
             // A slice and one of its examples often share a name (a view slice and the test of that
             // view), and C# refuses a member named for its enclosing type (CS0542). The class name is
             // not part of the identity, [BobcatFeature] is, so the class gives way, never the method.
-            var methodNames = scenarios.Select(x => MethodName(ModelOf(x)!.Name)).ToHashSet(StringComparer.Ordinal);
+            var methodNames = scenarios.Select(x => MethodName(x.Model.Name)).ToHashSet(StringComparer.Ordinal);
             var classCandidate = FeatureClassName(slice.Name);
             if (methodNames.Contains(classCandidate)) classCandidate += "_feature";
             var className = unique(classNames, classCandidate);
             features++;
 
             // The tests first: whether any act is an HTTP request decides the class's base
-            var tests = scenarios.Select(x => new TestWriter(context, slice, ModelOf(x)!, x.Source).Write()).ToList();
+            var tests = scenarios.Select(x => new TestWriter(context, slice, x.Model, x.Source).Write()).ToList();
             var http = tests.Any(x => x.Http);
 
             using var writer = new SourceWriter();
@@ -214,7 +246,7 @@ public static class EmlangSpecWriter
 
                 // The import already deduplicated the slice's scenarios by title, and a title
                 // round-trips to exactly one method name, so no method here needs a suffix
-                writeTest(writer, test);
+                writeTest(writer, test, context.Skeleton);
                 specs++;
             }
 
@@ -259,7 +291,7 @@ public static class EmlangSpecWriter
                     first = false;
 
                     context.Report.Add($"⚠ chapter '{chapter.Name}', test '{test.Name}': attached to no slice, so its specification binds to nothing on the model.");
-                    writeTest(writer, test with { MethodName = unique(methods, test.MethodName) });
+                    writeTest(writer, test with { MethodName = unique(methods, test.MethodName) }, context.Skeleton);
                     specs++;
                 }
 
@@ -273,19 +305,20 @@ public static class EmlangSpecWriter
             context.ExtraFields.ToDictionary(x => x.Key, x => (IReadOnlyList<CSharpModelWriter.StubField>)x.Value));
 
         // Every namespace the stubs land in: a spec names types from any chapter, and an unused
-        // using costs nothing where a missing one does not compile
-        var appNamespaces = CSharpModelWriter.Layout(model, ns, additions).Namespaces;
+        // using costs nothing where a missing one does not compile. A skeleton's types are the application's
+        // own, wherever it declares them, which only the caller knows
+        var appNamespaces = skeletons?.Namespaces ?? CSharpModelWriter.Layout(model, ns, additions).Namespaces;
 
         var files = new List<GeneratedFile>
         {
-            new(GlobalUsingsFile, writeGlobalUsings(appNamespaces, context)),
-            new(TestSupportFile, writeTestSupport(root, modelName, store))
+            new(GlobalUsingsFile, writeGlobalUsings(appNamespaces, context, skeletons)),
+            new(TestSupportFile, writeTestSupport(root, modelName, store, toolOf(skeletons)))
         };
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { GlobalUsingsFile, TestSupportFile };
         foreach (var (chapter, fileName, body) in bodies)
         {
             var path = uniquePath(paths, chapter is null ? fileName : $"{chapter}/{fileName}");
-            files.Add(new GeneratedFile(path, writeSpecFile(ModelLayout.NamespaceFor(root, chapter), body)));
+            files.Add(new GeneratedFile(path, writeSpecFile(ModelLayout.NamespaceFor(root, chapter), body, skeletons is not null)));
         }
 
         return new GeneratedSpecs(files, features, specs, additions, context.Report);
@@ -296,10 +329,15 @@ public static class EmlangSpecWriter
     /// <summary>One written test: its method, its attribute, and whether its act needs the HTTP base class.</summary>
     private sealed record WrittenTest(string Name, string MethodName, ScenarioStatus Status, IReadOnlyList<string> Lines, bool Http);
 
-    private static void writeTest(SourceWriter writer, WrittenTest test)
+    private static void writeTest(SourceWriter writer, WrittenTest test, bool skeleton)
     {
         switch (test.Status)
         {
+            case var _ when skeleton:
+                // GH-6009: no example gave the steps a value, so it cannot pass yet whatever the code does
+                writer.WriteLine("// Declared in the event model with no example behind it yet: give the steps their values, then make it a [Fact]");
+                writer.WriteLine("[BobcatSpec(Pending = true)]");
+                break;
             case ScenarioStatus.Pending:
                 writer.WriteLine("// Blocked on the board, so the specification is pending until the slice is ready");
                 writer.WriteLine("[BobcatSpec(Pending = true)]");
@@ -363,10 +401,12 @@ public static class EmlangSpecWriter
     }
 
     // The usings live in GlobalUsings.cs, so a specification file is just its specifications
-    private static string writeSpecFile(string ns, string body)
+    private static string writeSpecFile(string ns, string body, bool skeleton)
     {
         var builder = new StringBuilder();
-        builder.Append("// Generated by `write-specs` (WolverineFx.Bobcat.EventModel) from the model's examples. Nothing regenerates it.\n");
+        builder.Append(skeleton
+            ? "// Scaffolded by `scaffold --pending-specs` (WolverineFx.Bobcat.EventModel) from the declared Event Model. It is yours now: nothing regenerates it.\n"
+            : "// Generated by `write-specs` (WolverineFx.Bobcat.EventModel) from the model's examples. Nothing regenerates it.\n");
         builder.Append('\n');
         builder.Append($"namespace {ns};\n");
         builder.Append('\n');
@@ -431,14 +471,24 @@ public static class EmlangSpecWriter
     /// <c>GlobalUsings.cs</c>: every namespace a specification names, once for the whole project, and
     /// what the generated specifications are.
     /// </summary>
-    private static string writeGlobalUsings(IReadOnlyList<string> appNamespaces, Context context)
+    private static string writeGlobalUsings(IReadOnlyList<string> appNamespaces, Context context, Skeletons? skeletons)
     {
         var builder = new StringBuilder();
-        builder.Append("// Generated by `write-specs` (WolverineFx.Bobcat.EventModel). Nothing regenerates this file.\n");
+        builder.Append($"// Generated by {toolOf(skeletons)} (WolverineFx.Bobcat.EventModel). Nothing regenerates this file.\n");
         builder.Append("//\n");
-        builder.Append("// The specifications hold one test per example in the model, each value a partial object that\n");
-        builder.Append("// names only what the example names. Run the import again and it adds a specification for each\n");
-        builder.Append("// new example, without touching the ones here.\n");
+        if (skeletons is null)
+        {
+            builder.Append("// The specifications hold one test per example in the model, each value a partial object that\n");
+            builder.Append("// names only what the example names. Run the import again and it adds a specification for each\n");
+            builder.Append("// new example, without touching the ones here.\n");
+        }
+        else
+        {
+            builder.Append("// The specifications are pending skeletons, one per declared slice with no specification yet and one\n");
+            builder.Append("// per refusal it declares: the steps name their types and no values. A slice that has a specification\n");
+            builder.Append("// is never written to again.\n");
+        }
+
         builder.Append('\n');
 
         var namespaces = new List<string> { "System", "System.Threading.Tasks", "Bobcat", "Bobcat.Xunit", "Wolverine.Bobcat", "Wolverine.Bobcat.Http", "Xunit" };
@@ -466,7 +516,7 @@ public static class EmlangSpecWriter
     /// the store's async daemon runs differs, which <paramref name="store"/> decides. A slice whose act is
     /// an HTTP request or a query gets the second base class, over <c>WolverineHttpSpec</c> (GH-6004).
     /// </remarks>
-    private static string writeTestSupport(string ns, string modelName, string? store)
+    private static string writeTestSupport(string ns, string modelName, string? store, string tool = "`write-specs`")
     {
         var daemon = store?.Trim().ToLowerInvariant() switch
         {
@@ -484,7 +534,7 @@ public static class EmlangSpecWriter
         };
 
         using var writer = new SourceWriter();
-        writer.WriteLine("// Generated by `write-specs` (WolverineFx.Bobcat.EventModel). Nothing regenerates this file.");
+        writer.WriteLine($"// Generated by {tool} (WolverineFx.Bobcat.EventModel). Nothing regenerates this file.");
         writer.BlankLine();
         writer.WriteLine("using Alba;");
         if (store?.Trim().ToLowerInvariant() == "marten") writer.WriteLine("using Marten;");
@@ -558,6 +608,13 @@ public static class EmlangSpecWriter
 
         /// <summary>How a command example's act is written (<c>--acts</c>).</summary>
         public ActStyle Acts { get; } = acts;
+
+        /// <summary>
+        /// GH-6009: the scenarios are skeletons built from a declared model, not examples. No step has a value, so
+        /// no member of any type is named: the types may exist only in the application, where the stub rules the
+        /// example path leans on (a conventional <c>Id</c>, an <c>{Aggregate}Id</c> per stream) do not hold.
+        /// </summary>
+        public bool Skeleton { get; init; }
 
         /// <summary>A specification named <c>ProblemDetails</c>, so the usings bring in Microsoft.AspNetCore.Mvc.</summary>
         public bool UsesProblemDetails { get; set; }
@@ -1098,6 +1155,9 @@ public static class EmlangSpecWriter
                 group.Events.Add(partial(reference));
             }
 
+            // A skeleton's only locals are the stream keys minted just now: set apart from the steps, as an example's are
+            if (_context.Skeleton && _lines.Count > 0 && _lines[^1].StartsWith("var ", StringComparison.Ordinal)) _lines.Add("");
+
             for (var i = 0; i < groups.Count; i++)
             {
                 var (stream, key, events) = groups[i];
@@ -1298,6 +1358,13 @@ public static class EmlangSpecWriter
                 var name = hole.Groups[1].Value;
                 var value = http.RouteValues.FirstOrDefault(x => sameName(x.Key, name)).Value
                             ?? http.Values.FirstOrDefault(x => sameName(x.Key, name)).Value;
+                if (value is null && _context.Skeleton)
+                {
+                    // A skeleton has no example: the stream it arranged is the likeliest thing the route addresses
+                    values.Add(anyIdentity() ?? $"default /* TODO: {comment(name)} */");
+                    continue;
+                }
+
                 if (value is null)
                 {
                     values.Add($"default /* {comment(name)} not given in the example */");
@@ -1408,6 +1475,8 @@ public static class EmlangSpecWriter
         private PartialSpec addressed(Ref command)
         {
             var built = partial(command);
+            if (_context.Skeleton) return built;
+
             var typeName = built.TypeName;
             var owner = this.owner;
 
@@ -1498,6 +1567,12 @@ public static class EmlangSpecWriter
                 // stream is started" and "VolunteerApplicationSubmitted is emitted on it" (wolverine#4865)
                 // Asynchronous -- it reads the stream back -- so awaited, or the spec ends before it checks
                 call($"await {store}ThenStreamIsStartedWithEvents<{started}>(", _emitted.Select(partial).ToList(), ");");
+            }
+            else if (_emitted.Count > 0 && _context.Skeleton && _trigger is null && !_emitted.Any(x => hasValues(x) || x.Tags.Count > 0))
+            {
+                // GH-6009: a skeleton knows the types the slice declares it emits and nothing of their values
+                foreach (var emitted in _emitted.Where(x => !_context.Elements.Contains(x.TypeName))) _context.Elements.Add(emitted.TypeName);
+                _lines.Add($"ThenEvents({string.Join(", ", _emitted.Select(x => $"typeof({x.TypeName})"))});");
             }
             else if (_emitted.Count > 0)
             {

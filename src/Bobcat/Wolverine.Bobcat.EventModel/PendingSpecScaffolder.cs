@@ -1,0 +1,537 @@
+using System.Text.RegularExpressions;
+using Bobcat.EventModel;
+using Bobcat.EventModel.Emlang;
+using Bobcat.EventModel.Scenarios;
+using JasperFx.Descriptors;
+using JasperFx.Events.EventModeling;
+using Wolverine.Configuration.EventModeling.Scaffolding;
+
+namespace Wolverine.Bobcat.EventModel;
+
+/// <summary>One pending specification <see cref="PendingSpecScaffolder"/> planned for a declared-only slice (GH-6009).</summary>
+/// <param name="Slice">The slice, which is the specification's feature.</param>
+/// <param name="Identity">The specification's <c>{Feature}/{Scenario}</c> identity, as a run reports it and a model links it.</param>
+/// <param name="Method">The specification method's name.</param>
+/// <param name="Refusal">The declared refusal the specification is for; null for the slice's success specification.</param>
+public sealed record PendingSpec(string Slice, string Identity, string Method, string? Refusal);
+
+/// <summary>What <see cref="PendingSpecScaffolder.Plan"/> decided, before anything touches the disk (GH-6009).</summary>
+/// <param name="SpecsDirectory">The spec project's directory, as a full path.</param>
+/// <param name="SpecsNamespace">The spec project's root namespace.</param>
+/// <param name="Files">
+/// The files the writer generated: <c>GlobalUsings.cs</c> and <c>TestSupport.cs</c>, then one specification file per
+/// slice, each relative to <paramref name="SpecsDirectory"/>. Empty when no slice gets a specification.
+/// </param>
+/// <param name="Specs">Every pending specification, with the file (relative to <paramref name="SpecsDirectory"/>) it is in.</param>
+/// <param name="Skipped">One notice per declared-only slice that gets nothing, saying why.</param>
+public sealed record PendingSpecPlan(
+    string SpecsDirectory,
+    string SpecsNamespace,
+    IReadOnlyList<GeneratedFile> Files,
+    IReadOnlyList<(PendingSpec Spec, string File)> Specs,
+    IReadOnlyList<ScaffoldNotice> Skipped);
+
+/// <summary>
+/// GH-6009: <c>wolverine scaffold --pending-specs</c>. Writes one pending WolverineFx.Bobcat specification per
+/// declared-only slice of the Event Model, and one per refusal the slice declares with <c>Refuses("...")</c>
+/// (jasperfx#1297, the list <c>scaffold</c>'s guards come from), into the spec project, and the spec project around
+/// them when the directory has none.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>No second emitter.</b> Each slice is lowered to the scenario model <c>write-specs</c> reads
+/// (<see cref="ScenarioModel"/>): its given events, its one act, its outcomes, with no values because a declaration
+/// has none. <see cref="EmlangSpecWriter.WriteSkeletons"/> writes them, the writer <c>write-specs</c> uses, so a
+/// skeleton and a board example of the same slice have the same shape and the same <c>{Feature}/{Scenario}</c>
+/// identity rule.
+/// </para>
+/// <para>
+/// <b>The act agrees with the skeleton <c>scaffold</c> writes for the slice</b>, which is what <c>write-specs --acts</c>
+/// is for: a command slice declared <c>TriggeredBy(TriggerKind.Http)</c> in an application that maps Wolverine.Http
+/// endpoints is <c>WhenPosted</c> at the route the endpoint skeleton gets; any other command is <c>WhenReceived</c>,
+/// because every other trigger is scaffolded as a message handler.
+/// </para>
+/// <para>
+/// <b>Given events come from the model, never from a guess.</b> A slice that starts its stream arranges nothing. A
+/// slice that decides against an aggregate is given the events of the slices that declare
+/// <c>StartsStream&lt;TAggregate&gt;()</c>, since the stream has to exist; when the model declares none, the
+/// specification says so in a comment and arranges nothing.
+/// </para>
+/// <para>
+/// <b>A slice that has a specification gets nothing.</b> One bound on the model (<c>LinksToSpecification</c>, a
+/// board import), or a class bound to its <c>[BobcatFeature]</c> anywhere in the spec project, means somebody already
+/// specifies the slice, and a skeleton beside theirs would be a duplicate to delete. No file is ever overwritten.
+/// </para>
+/// <para>
+/// <b>A specification names only types that exist</b>, in the application or among the files the scaffold planned,
+/// so the spec project compiles. A slice with a name-only type nothing wrote (a command with no declared trigger is
+/// not scaffolded) is reported and left for the next run.
+/// </para>
+/// </remarks>
+public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
+{
+    private static readonly IReadOnlyDictionary<string, string> None = new Dictionary<string, string>();
+
+    public PendingSpecResult Scaffold(PendingSpecRequest request)
+    {
+        var plan = Plan(request);
+        var files = new List<ScaffoldFile>();
+        var notices = new List<ScaffoldNotice>(plan.Skipped);
+        if (plan.Specs.Count == 0) return new PendingSpecResult(files, notices);
+
+        string relative(string path) => Path.GetRelativePath(request.OutputDirectory, path).Replace('\\', '/');
+        string full(string file) => Path.Combine(plan.SpecsDirectory, file.Replace('/', Path.DirectorySeparatorChar));
+
+        void write(string path, string content)
+        {
+            if (request.DryRun) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, content); // UTF-8 without a BOM
+        }
+
+        // The specification files first: a file in the way is reported and left, like every scaffolded file
+        var written = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in plan.Files.Skip(2))
+        {
+            var path = full(file.Path);
+            if (File.Exists(path))
+            {
+                foreach (var slice in plan.Specs.Where(x => x.File == file.Path).Select(x => x.Spec.Slice).Distinct())
+                {
+                    notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Exists, slice,
+                            "the specification file already exists and was left exactly as it is.", relative(path))
+                        { Code = ScaffoldNoticeCodes.FileExists });
+                }
+
+                continue;
+            }
+
+            write(path, file.Content);
+            written.Add(file.Path);
+            files.Add(new ScaffoldFile(relative(path), file.Content));
+
+            foreach (var (spec, _) in plan.Specs.Where(x => x.File == file.Path))
+            {
+                notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Wrote, spec.Slice,
+                    spec.Refusal is null
+                        ? $"pending specification '{spec.Identity}' for the declared slice."
+                        : $"pending specification '{spec.Identity}' for the declared refusal \"{spec.Refusal}\".",
+                    relative(path)) { Code = ScaffoldNoticeCodes.PendingSpec });
+            }
+        }
+
+        if (written.Count == 0) return new PendingSpecResult(files, notices);
+
+        // GlobalUsings.cs gains the namespaces it lacks; TestSupport.cs is written once and never merged into
+        var usings = plan.Files.Single(x => x.Path == EmlangSpecWriter.GlobalUsingsFile);
+        var usingsPath = full(usings.Path);
+        if (!File.Exists(usingsPath))
+        {
+            write(usingsPath, usings.Content);
+            files.Add(new ScaffoldFile(relative(usingsPath), usings.Content));
+            notices.Add(projectFile("the spec project's global usings.", relative(usingsPath)));
+        }
+        else if (SpecMerge.MergeGlobalUsings(File.ReadAllText(usingsPath), usings.Content, usingsPath) is { Content: { } merged } result)
+        {
+            write(usingsPath, merged);
+            files.Add(new ScaffoldFile(relative(usingsPath), merged) { Mode = "merge" });
+            notices.Add(projectFile($"added global using {string.Join(", ", result.Added)}, which the new specifications need.", relative(usingsPath)));
+        }
+
+        var support = plan.Files.Single(x => x.Path == EmlangSpecWriter.TestSupportFile);
+        var supportPath = full(support.Path);
+        if (!File.Exists(supportPath))
+        {
+            write(supportPath, support.Content);
+            files.Add(new ScaffoldFile(relative(supportPath), support.Content));
+            notices.Add(projectFile("the fixture and the base specification classes; it starts the application's own host through Alba.", relative(supportPath)));
+        }
+
+        // The project around them, when the directory has none, and what the application needs for them to run
+        var project = SpecProjectWriter.Plan(new SpecProjectRequest(plan.SpecsDirectory, plan.SpecsNamespace, request.Model.Name,
+            SpecProjectWriter.FindAppProject(request.OutputDirectory)));
+
+        foreach (var file in project.Files)
+        {
+            // The project writer is write-specs' own, and says so in the files' headers
+            var content = file.Content.Replace("Written by `write-specs`", "Written by `scaffold --pending-specs`");
+            write(file.Path, content);
+            files.Add(new ScaffoldFile(relative(file.Path), content));
+            notices.Add(projectFile(Path.GetExtension(file.Path) == ".csproj"
+                ? "the spec project, on xunit.v3 and Microsoft.Testing.Platform; the directory had none."
+                : "written with the spec project.", relative(file.Path)));
+        }
+
+        foreach (var callout in project.Callouts.Where(x => x.Code != ImportCalloutCodes.SpecProjectFileKept))
+        {
+            notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Warning, "spec project",
+                    callout.Fix is { Length: > 0 } fix ? $"{callout.Message} Fix: {fix.Replace("\n", " ")}" : callout.Message,
+                    callout.File is { Length: > 0 } file ? relative(file) : null)
+                { Code = ScaffoldNoticeCodes.SpecProjectCheck });
+        }
+
+        return new PendingSpecResult(files, notices);
+    }
+
+    private static ScaffoldNotice projectFile(string message, string path)
+        => new(ScaffoldNoticeKind.Wrote, "spec project", message, path) { Code = ScaffoldNoticeCodes.SpecProjectFile };
+
+    private static ScaffoldNotice skipped(EventModelSliceDescriptor slice, string message, string? path = null)
+        => new(ScaffoldNoticeKind.Skipped, slice.Name, message, path) { Code = ScaffoldNoticeCodes.PendingSpecSkipped };
+
+    /// <summary>
+    /// Which slices get which pending specifications, and the files that hold them. Reads the spec project to see
+    /// what is already specified; writes nothing.
+    /// </summary>
+    public static PendingSpecPlan Plan(PendingSpecRequest request)
+    {
+        var specsNamespace = request.SpecsNamespace is { Length: > 0 } given ? given : request.RootNamespace + ".Specs";
+
+        // As write-specs resolves --specs-out: a sibling of the output directory, named for the spec namespace
+        var output = Path.GetFullPath(request.OutputDirectory);
+        var specsDirectory = Path.GetFullPath(request.SpecsDirectory is { Length: > 0 } directory
+            ? directory
+            : Path.Combine(Path.GetDirectoryName(output) ?? output, specsNamespace));
+
+        var index = SourceIndex.Scan(specsDirectory);
+        var known = new KnownTypes(request);
+
+        var model = new ImportedEventModel { Schema = 1, Model = request.Model.Name, Namespace = request.RootNamespace };
+        var scenarios = new Dictionary<CuratedSlice, IReadOnlyList<ScenarioModel>>(ReferenceEqualityComparer.Instance);
+        var planned = new List<(CuratedSlice Slice, List<PendingSpec> Specs)>();
+        var notices = new List<ScaffoldNotice>();
+
+        foreach (var slice in request.Model.Slices.Where(SliceScaffolder.IsDeclaredOnly).OrderBy(x => x.Name, StringComparer.Ordinal))
+        {
+            if (slice.Specifications.Count > 0)
+            {
+                notices.Add(skipped(slice,
+                    $"the model already binds {slice.Specifications.Count} specification(s) to the slice ({string.Join(", ", slice.Specifications.Select(x => $"'{x.Identity}'"))}), so no pending specification was written."));
+                continue;
+            }
+
+            if (index.FilesWithFeature(slice.Name) is { Count: > 0 } holders)
+            {
+                notices.Add(skipped(slice,
+                    $"the spec project already has a class bound to [BobcatFeature(\"{slice.Name}\")], so no pending specification was written.",
+                    Path.GetRelativePath(output, holders[0]).Replace('\\', '/')));
+                continue;
+            }
+
+            var lowered = Lower(request.Model, slice, request.WolverineHttp);
+            if (lowered.Scenarios.Count == 0)
+            {
+                notices.Add(skipped(slice, lowered.Reason ?? "the slice declares nothing a specification could state."));
+                continue;
+            }
+
+            var missing = lowered.Types.Where(x => !known.Has(x)).Select(x => x.Name).Distinct(StringComparer.Ordinal).ToList();
+            if (missing.Count > 0)
+            {
+                notices.Add(skipped(slice,
+                    $"its specification would name {string.Join(", ", missing)}, which {(missing.Count == 1 ? "is" : "are")} declared by name only and the scaffold did not write "
+                    + "(see the slice's own notice), so the spec project would not compile. No pending specification was written; scaffold again once the slice has its skeleton."));
+                continue;
+            }
+
+            foreach (var type in lowered.Types) known.Use(type);
+
+            model.Slices.Add(lowered.Slice);
+            scenarios[lowered.Slice] = lowered.Scenarios;
+            planned.Add((lowered.Slice, lowered.Scenarios
+                .Select(x => new PendingSpec(slice.Name, SpecificationIdentity.Of(slice.Name, EmlangSpecWriter.ScenarioTitle(x.Name)),
+                    EmlangSpecWriter.MethodName(x.Name), x.Refuses ? ((Refusal)x.Outcomes.First(o => o is Refusal)).Reason : null))
+                .ToList()));
+        }
+
+        if (planned.Count == 0) return new PendingSpecPlan(specsDirectory, specsNamespace, [], [], notices);
+
+        var generated = EmlangSpecWriter.WriteSkeletons(model, scenarios, known.Namespaces, request.RootNamespace, specsNamespace, request.Store);
+
+        // GlobalUsings.cs, TestSupport.cs, then one file per slice with scenarios, in the model's order
+        var specs = new List<(PendingSpec, string)>();
+        for (var i = 0; i < planned.Count; i++)
+        {
+            foreach (var spec in planned[i].Specs) specs.Add((spec, generated.Files[i + 2].Path));
+        }
+
+        return new PendingSpecPlan(specsDirectory, specsNamespace, generated.Files, specs, notices);
+    }
+
+    /// <summary>One slice as the writer reads it, the scenarios it gets, and every type they name.</summary>
+    internal sealed record Lowered(CuratedSlice Slice, IReadOnlyList<ScenarioModel> Scenarios, IReadOnlyList<TypeDescriptor> Types, string? Reason = null);
+
+    /// <summary>
+    /// A declared slice as scenarios: one success scenario named for the slice, and for a command one refusal scenario
+    /// per declared reason, named for the reason. No scenarios, and why, for a slice with nothing to state.
+    /// </summary>
+    internal static Lowered Lower(EventModelDescriptor model, EventModelSliceDescriptor slice, bool wolverineHttp)
+    {
+        // The scaffold's own reading of a slice that declares no pattern
+        var pattern = slice.Pattern ?? (slice.ConsumedEvents.Count > 0 ? SlicePattern.Automation
+            : slice.CommandType is not null ? SlicePattern.Command : (SlicePattern?)null);
+
+        var curated = new CuratedSlice
+        {
+            Name = slice.Name,
+            Pattern = pattern?.ToString(),
+            Domain = slice.Domain,
+            Chapter = slice.Chapter,
+            Description = slice.Description,
+            Command = slice.CommandType?.Name,
+            Aggregates = slice.AggregateTypes.Select(x => x.Name).ToList(),
+            StartsStream = slice.StartsStream?.Name,
+            Events = slice.EmittedEvents.Select(x => x.Name).ToList(),
+            Messages = slice.PublishedMessages.Select(x => x.Name).ToList(),
+            ReadModels = slice.ReadModelTypes.Select(x => x.Name).ToList(),
+            ConsumedEvents = slice.ConsumedEvents.Select(x => x.Name).ToList(),
+            ReadsFrom = slice.ReadsFrom.Select(x => x.Name).ToList(),
+            Dcb = slice.DeciderModel is not null || slice.Reads.Count > 0,
+            RejectionReasons = slice.RejectionReasons.ToList(),
+        };
+
+        var types = new List<TypeDescriptor>();
+        string named(TypeDescriptor type)
+        {
+            types.Add(type);
+            return type.Name;
+        }
+
+        Lowered nothing(string reason) => new(curated, [], [], reason);
+        Lowered some(params ScenarioModel[] scenarios) => new(curated, scenarios, types);
+
+        ScenarioModel scenario(string name) => new(name) { Slice = slice.Name, Chapter = slice.Chapter, Pattern = curated.Pattern, Status = ScenarioStatus.Pending };
+
+        switch (pattern)
+        {
+            case SlicePattern.Command:
+            {
+                if (slice.CommandType is not { } command) return nothing("the Command slice declares no command type, so there is no act to specify.");
+
+                // What scaffold writes: an endpoint for an HTTP trigger where the application maps them, else a handler
+                ScenarioAct act = slice.TriggerKind == TriggerKind.Http && wolverineHttp
+                    ? new HttpRequest("POST", SliceScaffolder.RouteFor(SliceScaffolder.IdentifierFor(slice.Name)), named(command), None)
+                    : new MessageReceived(named(command), None);
+
+                var against = slice.AggregateTypes
+                    .Where(x => slice.StartsStream is null || !EventModelSliceDescriptor.SameType(x, slice.StartsStream))
+                    .ToList();
+                var (given, note) = curated.Dcb ? ([], null) : givenFor(model, slice, against, named);
+
+                var outcomes = new List<ScenarioOutcome>();
+                foreach (var emitted in slice.EmittedEvents)
+                {
+                    // The stream is said only where it decides the assertion: the one a pure stream start starts, and
+                    // each stream's own events when the command decides against several
+                    var stream = against.Count == 0 ? slice.StartsStream?.Name
+                        : against.Count > 1 ? slice.StreamFor(emitted)?.Name
+                        : null;
+                    outcomes.Add(new EventEmitted(named(emitted), None) { Stream = stream });
+                }
+
+                outcomes.AddRange(slice.PublishedMessages.Select(x => new MessageCaused(named(x), None, Scheduled: false)));
+                if (outcomes.Count == 0) outcomes.Add(new NothingEmitted());
+
+                foreach (var aggregate in against.Concat(slice.StartsStream is { } started && against.Count == 0 ? [started] : [])) named(aggregate);
+
+                var all = new List<ScenarioModel> { scenario(slice.Name) with { GivenEvents = given, Act = act, Outcomes = outcomes, Note = note } };
+
+                // One per declared refusal, named for its reason; a name two reasons share is numbered
+                var methods = new HashSet<string>(StringComparer.Ordinal) { EmlangSpecWriter.MethodName(slice.Name) };
+                foreach (var reason in slice.RejectionReasons.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.Ordinal))
+                {
+                    var name = reason;
+                    for (var i = 2; !methods.Add(EmlangSpecWriter.MethodName(name)); i++) name = $"{reason} {i}";
+
+                    all.Add(scenario(name) with
+                    {
+                        GivenEvents = given,
+                        Act = act,
+                        Outcomes = [new Refusal(reason, RefusalKind.Refused, [])],
+                        Note = note,
+                    });
+                }
+
+                return some(all.ToArray());
+            }
+
+            case SlicePattern.Automation:
+            {
+                // The event it reacts to, else the command the job scheduler fires it with: what scaffold handles
+                if ((slice.ConsumedEvents.FirstOrDefault() ?? slice.CommandType) is not { } trigger)
+                {
+                    return nothing("the automation declares no event it reacts to, so there is no act to specify.");
+                }
+
+                var outcomes = new List<ScenarioOutcome>();
+                outcomes.AddRange(slice.EmittedEvents.Select(x => new EventEmitted(named(x), None)));
+                outcomes.AddRange(slice.PublishedMessages.Select(x => new MessageCaused(named(x), None, Scheduled: false)));
+
+                var others = slice.ConsumedEvents.Skip(1).Select(x => x.Name).ToList();
+                return some(scenario(slice.Name) with
+                {
+                    Act = new MessageReceived(named(trigger), None),
+                    Outcomes = outcomes,
+                    Note = others.Count == 0 ? null : $"TODO: the slice also reacts to {string.Join(", ", others)}; each wants a specification of its own",
+                });
+            }
+
+            case SlicePattern.View:
+            {
+                if (slice.ReadModelTypes.Count == 0) return nothing("the View slice declares no read model, so there is nothing to expect.");
+
+                // Each folded event on the stream the model says it is stored on; whatever starts a stream first
+                var given = slice.ConsumedEvents
+                    .Select(x => (Event: x, Stream: streamOf(model, x), Starts: model.Slices.Any(s => s.StartsStream is not null && emits(s, x))))
+                    .OrderByDescending(x => x.Starts)
+                    .Select(x => new GivenEvent(named(x.Event), None) { Stream = x.Stream is null ? null : named(x.Stream) })
+                    .ToList();
+
+                return some(scenario(slice.Name) with
+                {
+                    GivenEvents = given,
+                    Outcomes = slice.ReadModelTypes
+                        .Select(x => (ScenarioOutcome)new ReadModelOutcome(named(x), ReadModelShape.Single, MatchMode.Subset, None))
+                        .ToList(),
+                });
+            }
+
+            case SlicePattern.Query:
+            {
+                if (slice.ReadsFrom.Count == 0) return nothing("the Query slice declares nothing it reads, so there is nothing to ask for.");
+
+                var read = slice.ReadsFrom[0];
+                var aggregate = model.Slices.Any(s => s.AggregateTypes.Concat(s.StartsStream is { } started ? [started] : [])
+                    .Any(x => EventModelSliceDescriptor.SameType(x, read)));
+                var (given, note) = aggregate ? givenFor(model, slice, [read], named) : ([], null);
+
+                if (slice.TriggerKind == TriggerKind.Http && wolverineHttp)
+                {
+                    // The route scaffold gives the GET: the slice's own, else /api/{read-model}/{id}
+                    var route = slice.TriggerOrigin?.HttpRoute is { Length: > 0 } declared
+                        ? declared
+                        : SliceScaffolder.RouteFor(SliceScaffolder.IdentifierFor(read.Name)) + "/{id}";
+
+                    return some(scenario(slice.Name) with
+                    {
+                        GivenEvents = given,
+                        Act = new HttpRequest("GET", route, named(read), None),
+                        Note = join(note, "TODO: what the response holds"),
+                    });
+                }
+
+                // The query message scaffold's handler answers: the declared one, else one named for the slice
+                var identifier = SliceScaffolder.IdentifierFor(slice.Name);
+                var queryName = slice.ReadsFrom.Any(x => x.Name == identifier) ? "Get" + identifier : identifier;
+                var query = slice.CommandType ?? new TypeDescriptor(queryName, queryName, string.Empty);
+                named(read);
+
+                // The stub is usually named for the slice, and a slice a type is named for binds by that type
+                curated.Command = query.Name;
+
+                return some(scenario(slice.Name) with
+                {
+                    GivenEvents = given,
+                    Act = new MessageReceived(named(query), None),
+                    Note = join(note, $"TODO: what the {read.Name} the query answers with holds"),
+                });
+            }
+
+            default:
+                return nothing(pattern is null
+                    ? "the slice declares no pattern, command or trigger, so there is nothing to specify."
+                    : $"{pattern} slices get no pending specification.");
+        }
+    }
+
+    private static string? join(string? first, string second) => first is null ? second : first + "\n" + second;
+
+    private static bool emits(EventModelSliceDescriptor slice, TypeDescriptor @event)
+        => slice.EmittedEvents.Any(x => EventModelSliceDescriptor.SameType(x, @event));
+
+    /// <summary>
+    /// The events a stream the slice decides against has already recorded, as far as the model says: what the slices
+    /// that start that aggregate's stream emit onto it. A stream nothing in the model starts is said in a note.
+    /// </summary>
+    private static (IReadOnlyList<GivenEvent> Given, string? Note) givenFor(EventModelDescriptor model, EventModelSliceDescriptor slice,
+        IReadOnlyList<TypeDescriptor> aggregates, Func<TypeDescriptor, string> named)
+    {
+        var given = new List<GivenEvent>();
+        var notes = new List<string>();
+
+        foreach (var aggregate in aggregates)
+        {
+            var starting = model.Slices
+                .Where(x => !ReferenceEquals(x, slice) && x.StartsStream is { } started && EventModelSliceDescriptor.SameType(started, aggregate))
+                .SelectMany(x => x.EmittedEvents.Where(e => x.StreamFor(e) is not { } on || EventModelSliceDescriptor.SameType(on, aggregate)))
+                .Where(x => !given.Any(g => g.Event == x.Name))
+                .ToList();
+
+            if (starting.Count == 0)
+            {
+                notes.Add($"TODO: the model declares no slice that starts {article(aggregate.Name)} {aggregate.Name} stream, so the events it has already recorded are not arranged here");
+                continue;
+            }
+
+            var stream = named(aggregate);
+            given.AddRange(starting.Select(x => new GivenEvent(named(x), None) { Stream = stream }));
+        }
+
+        return (given, notes.Count == 0 ? null : string.Join("\n", notes));
+    }
+
+    private static string article(string noun) => noun.Length > 0 && "AEIOUaeiou".Contains(noun[0]) ? "an" : "a";
+
+    /// <summary>The one aggregate whose stream the model stores an event on, when it says: a declared lane, a stream start, a sole aggregate.</summary>
+    private static TypeDescriptor? streamOf(EventModelDescriptor model, TypeDescriptor @event)
+    {
+        var streams = model.Slices
+            .Where(x => emits(x, @event))
+            .Select(x => x.StreamFor(@event) ?? x.StartsStream ?? (x.AggregateTypes.Count == 1 ? x.AggregateTypes[0] : null))
+            .OfType<TypeDescriptor>()
+            .ToList();
+
+        return streams.Count > 0 && streams.All(x => EventModelSliceDescriptor.SameType(x, streams[0])) ? streams[0] : null;
+    }
+
+    /// <summary>
+    /// The types a specification may name: ones that exist in the application, and ones a file the scaffold planned
+    /// declares. Each one used gives its namespace to the spec project's global usings.
+    /// </summary>
+    private sealed class KnownTypes
+    {
+        private static readonly Regex Declaration = new(@"\b(?:class|record|struct|interface)\s+(?:class\s+|struct\s+)?(\w+)", RegexOptions.Compiled);
+        private static readonly Regex FileNamespace = new(@"^\s*namespace\s+([\w.]+)\s*;", RegexOptions.Compiled | RegexOptions.Multiline);
+
+        private readonly Func<TypeDescriptor, Type?> _resolve;
+        private readonly Dictionary<string, string?> _planned = new(StringComparer.Ordinal);
+        private readonly SortedSet<string> _namespaces = new(StringComparer.Ordinal);
+
+        public KnownTypes(PendingSpecRequest request)
+        {
+            _resolve = request.ResolveType;
+
+            foreach (var file in request.Plan.Files)
+            {
+                // A new file says its namespace; a class appended to a file lands in the one the plan names
+                var ns = file.InsertInto is not null ? null
+                    : FileNamespace.Match(file.Code) is { Success: true } declared ? declared.Groups[1].Value
+                    : file.Namespace;
+
+                foreach (Match type in Declaration.Matches(file.Code)) _planned.TryAdd(type.Groups[1].Value, ns);
+            }
+        }
+
+        public IReadOnlyList<string> Namespaces => _namespaces.ToList();
+
+        // The writer names a type by its sanitized name, so one that would not survive that cannot be named
+        public bool Has(TypeDescriptor type)
+            => EmlangSpecWriter.TypeName(type.Name) == type.Name && (_resolve(type) is not null || _planned.ContainsKey(type.Name));
+
+        public void Use(TypeDescriptor type)
+        {
+            var ns = _resolve(type) is { } existing ? existing.Namespace : _planned.GetValueOrDefault(type.Name);
+            if (ns is { Length: > 0 }) _namespaces.Add(ns);
+        }
+    }
+}
