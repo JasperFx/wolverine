@@ -40,9 +40,15 @@ internal class IncomingEnvelopeTable : Table
         // NOT IN, and everything else matches nearly every row in a healthy fleet, so it was a full scan
         // per database on every polling cycle. Partial because owner_id = 0 (unowned) is the one value
         // the sweep never asks for and, on a busy inbox, a large share of the rows.
+        //
+        // GH-6027: keyed on (owner_id, received_at), not owner_id alone. A listener's release on drain asks for
+        // `owner_id = @owner and received_at = @uri`; with owner_id alone its seek covered the node's whole in-flight
+        // range at every listener, so the ~100 releases of one host shutdown each waited on -- and deadlocked with --
+        // any in-flight mark-as-handled for another listener's row (that update takes the PK lock, then the owner-index
+        // key, because it sets owner_id to 0). owner_id still leads, so the sweep's `owner_id in (...)` seeks as before
         Indexes.Add(new IndexDefinition($"idx_{DatabaseConstants.IncomingTable}_owner")
         {
-            Columns = [DatabaseConstants.OwnerId],
+            Columns = [DatabaseConstants.OwnerId, DatabaseConstants.ReceivedAt],
             Predicate = $"[{DatabaseConstants.OwnerId}]<>0"
         });
 

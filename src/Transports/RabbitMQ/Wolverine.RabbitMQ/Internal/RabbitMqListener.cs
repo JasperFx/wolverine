@@ -194,6 +194,10 @@ internal class RabbitMqListener : RabbitMqChannelAgent, IListener, ISupportDeadL
     private WorkerQueueMessageConsumer? _consumer;
     private string? _consumerId;
 
+    // GH-6028. Set by StopAsync and cleared by CreateAsync, so a broker cancel during an intentional stop, pause or
+    // shutdown does not bring the consumer back
+    private volatile bool _stopping;
+
     public RabbitMqListener(IWolverineRuntime runtime,
         RabbitMqQueue queue, RabbitMqTransport transport, IReceiver receiver) : base(
         transport.UseSenderConnectionOnly ? transport.SendingConnection : transport.ListeningConnection,
@@ -233,6 +237,8 @@ internal class RabbitMqListener : RabbitMqChannelAgent, IListener, ISupportDeadL
 
     public async ValueTask StopAsync()
     {
+        _stopping = true;
+
         var consumer = _consumer;
         if (consumer == null)
         {
@@ -348,6 +354,8 @@ internal class RabbitMqListener : RabbitMqChannelAgent, IListener, ISupportDeadL
 
     public async Task CreateAsync()
     {
+        _stopping = false;
+
         await EnsureInitiated();
 
         // EnsureInitiated is best-effort and can return without a channel two different ways, so the
@@ -400,20 +408,98 @@ internal class RabbitMqListener : RabbitMqChannelAgent, IListener, ISupportDeadL
             Logger.LogError(e, "Unable to check the queued count for {QueueName}", Queue.QueueName);
         }
 
-        var mapper = Queue.BuildMapper(_runtime);
-
-        _consumer = new WorkerQueueMessageConsumer(channel, _receiver, Logger, this, mapper, Address, _cancellation);
-
         await channel.BasicQosAsync(0, Queue.PreFetchCount, false, _cancellation);
-        await channel.BasicConsumeAsync(Queue.QueueName, false,
-            _transport.ConnectionFactory?.ClientProvidedName ?? _runtime.Options.ServiceName, Queue.ConsumerArguments, _consumer,
-            _runtime.Cancellation);
+        await startConsumingAsync(channel);
 
         if (_transport.AutoPingListeners)
         {
             // This is trying to be a forcing function to make the channel really connect
             var ping = Envelope.ForPing(Address);
             await _sender.Value.SendAsync(ping);
+        }
+    }
+
+    private async Task startConsumingAsync(IChannel channel)
+    {
+        var mapper = Queue.BuildMapper(_runtime);
+
+        _consumer = new WorkerQueueMessageConsumer(channel, _receiver, Logger, this, mapper, Address, _cancellation);
+
+        await channel.BasicConsumeAsync(Queue.QueueName, false,
+            _transport.ConnectionFactory?.ClientProvidedName ?? _runtime.Options.ServiceName, Queue.ConsumerArguments, _consumer,
+            _runtime.Cancellation);
+    }
+
+    /// <summary>
+    /// GH-6028. The broker cancelled this listener's consumer with basic.cancel and left the channel open, so neither
+    /// the connection recovery nor the channel-only shutdown rebuild (#3171) will ever run. Register a new consumer:
+    /// on the same channel while it is open, otherwise through the full rebuild. Not while the listener is stopping
+    /// </summary>
+    internal void ConsumeAgainAfterBrokerCancel(WorkerQueueMessageConsumer cancelled, string consumerTag)
+    {
+        if (IsDisposed || _stopping) return;
+
+        Logger.LogWarning(
+            "The Rabbit MQ broker cancelled consumer {ConsumerTag} of the listener at {Uri} (queue '{QueueName}') and left its channel open; registering a new consumer. See GH-6028",
+            consumerTag, Address, Queue.QueueName);
+
+        // Not on the client's dispatch thread: registering a consumer awaits a consume-ok that same thread delivers
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await consumeAgainAsync(cancelled);
+            }
+            catch (Exception e)
+            {
+                Logger.LogError(e,
+                    "Error registering a new consumer for the Rabbit MQ listener at {Uri} after the broker cancelled its consumer",
+                    Address);
+            }
+        });
+    }
+
+    private async Task consumeAgainAsync(WorkerQueueMessageConsumer cancelled)
+    {
+        var rebuild = false;
+
+        await _reconnectLock.WaitAsync();
+        try
+        {
+            // A rebuild already replaced the consumer, or the listener is going away
+            if (!ReferenceEquals(_consumer, cancelled) || IsDisposed || _stopping) return;
+
+            var channel = Channel;
+            if (channel is { IsOpen: true })
+            {
+                // The queue may have been deleted out from under the consumer. Declare it again when Wolverine owns
+                // that, exactly as starting up does
+                if (Queue.AutoDelete || _transport.AutoProvision)
+                {
+                    await Queue.DeclareAsync(channel, Logger);
+                }
+
+                await startConsumingAsync(channel);
+
+                // Pushes any batched deliveries of the cancelled consumer on to the receiver
+                cancelled.Dispose();
+
+                Logger.LogInformation("Registered a new consumer for the Rabbit MQ listener at {Uri} after a broker cancel",
+                    Address);
+            }
+            else
+            {
+                rebuild = true;
+            }
+        }
+        finally
+        {
+            _reconnectLock.Release();
+        }
+
+        if (rebuild)
+        {
+            await ReconnectedAsync();
         }
     }
 

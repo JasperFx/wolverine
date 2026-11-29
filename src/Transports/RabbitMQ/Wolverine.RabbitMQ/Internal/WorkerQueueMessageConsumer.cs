@@ -139,6 +139,20 @@ internal class WorkerQueueMessageConsumer : AsyncDefaultBasicConsumer, IDisposab
         return base.HandleBasicCancelOkAsync(consumerTag, cancellationToken);
     }
 
+    /// <summary>
+    /// GH-6028. basic.cancel from the BROKER (a client-initiated cancel is answered with cancel-ok instead): a quorum
+    /// queue's acknowledgement timeout on RabbitMQ 4.3+, or the queue deleted. The channel stays open, so nothing
+    /// else would ever register a consumer again
+    /// </summary>
+    public override async Task HandleBasicCancelAsync(string consumerTag, CancellationToken cancellationToken = default)
+    {
+        await base.HandleBasicCancelAsync(consumerTag, cancellationToken);
+
+        if (_latched || _cancellation.IsCancellationRequested) return;
+
+        _listener.ConsumeAgainAfterBrokerCancel(this, consumerTag);
+    }
+
     //TODO do something with the token passed in here
     public override async Task HandleBasicDeliverAsync(string consumerTag, ulong deliveryTag, bool redelivered, string exchange,
         string routingKey, IReadOnlyBasicProperties properties, ReadOnlyMemory<byte> body,
