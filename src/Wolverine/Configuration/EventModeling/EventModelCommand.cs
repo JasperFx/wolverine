@@ -213,9 +213,10 @@ public class EventModelInput : NetCoreInput
 
     /// <summary>
     ///     GH-6007: <c>json</c> (the default) writes the descriptor; <c>mermaid</c> writes a Mermaid
-    ///     <c>eventmodeling</c> diagram of it instead. See <see cref="EventModelMermaid" />.
+    ///     <c>eventmodeling</c> diagram of it instead (<see cref="EventModelMermaid" />); <c>emspec</c> writes
+    ///     EM Spec JSON, the eventmodelers.ai <c>config.json</c> shape (<see cref="EventModelEmSpec" />).
     /// </summary>
-    [Description("Output format: json (the default) or mermaid, a Mermaid eventmodeling diagram of the model")]
+    [Description("Output format: json (the default), mermaid (a Mermaid eventmodeling diagram) or emspec (EM Spec JSON, eventmodelers.ai's config.json)")]
     [FlagAlias("format", true)]
     public string FormatFlag { get; set; } = JsonFormat;
 
@@ -223,7 +224,7 @@ public class EventModelInput : NetCoreInput
     ///     GH-6007: where the output goes, whatever its format. <c>--json</c> keeps meaning the same for the JSON
     ///     form; this is the flag that is not misnamed when the file is a diagram.
     /// </summary>
-    [Description("Path of the file to write; defaults to event-model.json or event-model.mmd by --format, unless --url is given")]
+    [Description("Path of the file to write; defaults to event-model.json, event-model.mmd or event-model.emspec.json by --format, unless --url is given")]
     [FlagAlias("output", 'o')]
     public string? OutputFlag { get; set; }
 
@@ -233,11 +234,18 @@ public class EventModelInput : NetCoreInput
     /// <summary>Where the diagram goes under <c>--format mermaid</c> when <c>--output</c> is not supplied.</summary>
     public const string DefaultMermaidFile = "event-model.mmd";
 
+    /// <summary>Where the EM Spec JSON goes under <c>--format emspec</c> when <c>--output</c> is not supplied.</summary>
+    public const string DefaultEmSpecFile = "event-model.emspec.json";
+
     public const string JsonFormat = "json";
     public const string MermaidFormat = "mermaid";
+    public const string EmSpecFormat = "emspec";
 
     /// <summary><c>--format mermaid</c>, in any casing.</summary>
     internal bool IsMermaid => string.Equals(FormatFlag, MermaidFormat, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary><c>--format emspec</c>, in any casing.</summary>
+    internal bool IsEmSpec => string.Equals(FormatFlag, EmSpecFormat, StringComparison.OrdinalIgnoreCase);
 
     /// <summary><c>--format json</c> or no <c>--format</c> at all, in any casing.</summary>
     internal bool IsJson => FormatFlag.IsEmpty() || string.Equals(FormatFlag, JsonFormat, StringComparison.OrdinalIgnoreCase);
@@ -264,25 +272,33 @@ public class EventModelInput : NetCoreInput
     /// <summary>The file the diagram goes to under <c>--format mermaid</c>: <c>--output</c> or the default.</summary>
     internal string ResolveMermaidPath() => OutputFlag.IsNotEmpty() ? OutputFlag! : DefaultMermaidFile;
 
+    /// <summary>The file the EM Spec JSON goes to under <c>--format emspec</c>: <c>--output</c> or the default.</summary>
+    internal string ResolveEmSpecPath() => OutputFlag.IsNotEmpty() ? OutputFlag! : DefaultEmSpecFile;
+
     /// <summary>
     ///     Why the flags do not go together, or null when they do. A monitor takes the JSON descriptor and
-    ///     nothing else, and <c>--json</c> names the JSON file, so neither has a meaning beside a diagram.
+    ///     nothing else, and <c>--json</c> names the JSON file, so neither has a meaning beside another format.
     /// </summary>
     internal string? Validate()
     {
-        if (!IsJson && !IsMermaid)
+        if (!IsJson && !IsMermaid && !IsEmSpec)
         {
-            return $"'{FormatFlag}' is not a format this command writes. Use --format {JsonFormat} or --format {MermaidFormat}.";
+            return $"'{FormatFlag}' is not a format this command writes. Use --format {JsonFormat}, --format {MermaidFormat} or --format {EmSpecFormat}.";
         }
 
-        if (IsMermaid && UrlFlag.IsNotEmpty())
+        if (!IsJson && UrlFlag.IsNotEmpty())
         {
-            return "A monitor takes the JSON descriptor, so --url does not go with --format mermaid. Drop --url, or publish the JSON form.";
+            return $"A monitor takes the JSON descriptor, so --url does not go with --format {FormatFlag.ToLowerInvariant()}. Drop --url, or publish the JSON form.";
         }
 
         if (IsMermaid && JsonFlag.IsNotEmpty())
         {
             return "--json names the JSON file. With --format mermaid, name the diagram's file with --output.";
+        }
+
+        if (IsEmSpec && JsonFlag.IsNotEmpty())
+        {
+            return "--json names the descriptor's JSON file. With --format emspec, name the EM Spec file with --output.";
         }
 
         return null;
@@ -311,6 +327,7 @@ public class EventModelCommand : JasperFxAsyncCommand<EventModelInput>
         Usage("Write the Event Model to event-model.json");
         Usage("Write the Event Model to the designated file").Arguments();
         Usage("Write the Event Model as a Mermaid eventmodeling diagram to event-model.mmd").Arguments().ValidFlags(x => x.FormatFlag, x => x.OutputFlag!);
+        Usage("Write the Event Model as EM Spec JSON (eventmodelers.ai's config.json) to event-model.emspec.json").Arguments().ValidFlags(x => x.FormatFlag, x => x.OutputFlag!);
     }
 
     /// <summary>
@@ -409,6 +426,20 @@ public class EventModelCommand : JasperFxAsyncCommand<EventModelInput>
 
                 await File.WriteAllTextAsync(mermaidPath, EventModelMermaid.Render(model));
                 Console.WriteLine($"Wrote {summary} as a Mermaid eventmodeling diagram to {mermaidPath}");
+                return true;
+            }
+
+            // GH-6007: the EM Spec JSON (eventmodelers.ai's config.json) instead of the descriptor. A file only.
+            if (input.IsEmSpec)
+            {
+                var emSpecPath = input.ResolveEmSpecPath().ToFullPath();
+                if (Path.GetDirectoryName(emSpecPath) is { Length: > 0 } emSpecDirectory)
+                {
+                    Directory.CreateDirectory(emSpecDirectory);
+                }
+
+                await File.WriteAllTextAsync(emSpecPath, EventModelEmSpec.Render(model));
+                Console.WriteLine($"Wrote {summary} as EM Spec JSON to {emSpecPath}");
                 return true;
             }
 

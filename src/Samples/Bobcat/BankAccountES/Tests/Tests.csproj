@@ -21,6 +21,14 @@
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="Alba" />
+    <!-- wolverine#6007: the EM Spec export of the assembled model, validated against the schema CoreTests vendors
+         and read back through Bobcat's reader -->
+    <PackageReference Include="Bobcat.EventModel" />
+    <PackageReference Include="JsonSchema.Net" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\..\..\Testing\CoreTests\Acceptance\EmSpec\eventmodeling.schema.json" Link="EmSpec\eventmodeling.schema.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

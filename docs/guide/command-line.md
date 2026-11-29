@@ -551,6 +551,147 @@ eventmodeling
 
 With a spec assembly on `--specs`, every slice a specification binds to also gets a `gwt` block per specification.
 
+### Writing the model as EM Spec JSON <Badge type="tip" text="7.0" />
+
+`event-model --format emspec` writes the same assembled model in the EM Spec JSON shape -- Nebulit's `config.json`,
+the format [eventmodelers.ai](https://app.eventmodelers.ai) exports and imports and the one published
+[JSON Schema](https://github.com/dilgerma/event-modeling-spec) in the Event Modeling space. A model that started in
+code can be opened on a board, a board's export and a code export can be diffed, and the file goes back through
+`bobcat import-event-model`, which reads this format. `describe-event-model --emspec` prints the same JSON to standard
+output, narrowed by `--chapter`, `--domain` and `--hotspots-only` the way the report is.
+
+```bash
+dotnet run -- event-model --format emspec                          # writes event-model.emspec.json
+dotnet run -- event-model --format emspec --output docs/config.json
+dotnet run -- describe-event-model --emspec --chapter BookingAppointments > booking.json
+dotnet run -- event-model --format emspec --specs ../Orders.Specs/bin/Debug/net10.0/Orders.Specs.dll
+```
+
+As with the diagram, `--output` names the file, `--json` keeps naming the descriptor's JSON file, and `--url` does not
+go with it.
+
+Every slice becomes one EM Spec slice: its `sliceType` from the pattern (Command `STATE_CHANGE`, View and Query
+`STATE_VIEW`, Automation `AUTOMATION`, Translation `TRANSLATION`; a slice with no pattern is a state change), its domain
+as the `context`, its chapter, its aggregates, its description, and its actor as `actors[]` with the roles it requires.
+The `status` is the board's vocabulary read off the model: `Done` when code is behind the slice (the derived rung),
+`InProgress` when specifications alone are, `Planned` for a declaration alone, and `Blocked` or `Informational` when a
+specification body says so.
+
+| Element | Where it comes from |
+|---------|---------------------|
+| `commands[]` | the slice's command, with `aggregate`, `createsAggregate` when the slice starts the stream, and `apiEndpoint` (`POST /api/accounts/{accountId}/deposits`) from the HTTP route that triggers it |
+| `events[]` | the events the slice consumes, then the ones it emits, each with its stream as `aggregate` and `context: EXTERNAL` when it arrives from another system |
+| `readmodels[]` | the read models the slice produces or reads |
+| `screens[]` | the slice's declared screen, else a trigger label a person can reach (the same rule as the diagram's `ui` frame) |
+| `processors[]` | on an automation or a translation, the handler |
+| `dependencies[]` | the slice's computed edges, collapsed through the elements the format has no kind for (a command slice's handler, the aggregate, published messages, external systems, hotspots), plus the cross-slice links: an emitted event depends `OUTBOUND` on every read model that folds it, in whatever slice |
+| `fields[]` | the model's shapes: the CLR type reduced to `String`, `Boolean`, `Int`, `Long`, `Double`, `Decimal`, `Date`, `DateTime`, `UUID` or `Custom` (with the type's name as `schema` and, when the model has its shape, its own `subfields`), `cardinality`, `idAttribute`, `optional`, `generated`, `pii`, `mapping`, and `tag: true` on a field the model marks as a consistency tag |
+| `specifications[]` | every bound specification, with its identity as the title |
+
+An event or a read model that several slices share is written once where it originates -- the slice that emits or
+produces it -- and as a linked copy (`elementCopy: true`, `linkedId`) everywhere else, which is how the platform writes
+it and how Bobcat resolves a specification step to its element.
+
+A specification with a body (JasperFx 3.18, `SpecificationBody`) becomes `given`, `when` and `then` steps: the given
+events and the context read models as `SPEC_EVENT` and `SPEC_READMODEL` steps among the givens, the act as a
+`SPEC_COMMAND` (a message or an HTTP request, the route's values among its fields), a `SPEC_READMODEL` (a query) or a
+`SPEC_EVENT` (a foreign event), and the outcomes as `SPEC_EVENT`, `SPEC_READMODEL` (its rows as `examples`,
+`expectEmptyList` for none), `SPEC_ERROR` (the refusal's reason as the title) or `SPEC_COMMAND` (a message caused). Every
+example value rides `fields[].example`, typed from the element's shape. The rule, the note, the clock, the tenant, the
+actor, a clock move, a scheduled run and a boundary expectation have no step type, so they are the specification's
+`comments`. A specification the model knows only the identity of is an entry with empty steps.
+
+This is the `DepositFunds` slice of the `BankAccountES` sample in `src/Samples/Bobcat`, trimmed to its command, its
+event and its screen:
+
+```json
+{
+  "id": "DepositFunds",
+  "index": 1,
+  "title": "DepositFunds",
+  "status": "Done",
+  "sliceType": "STATE_CHANGE",
+  "context": "Banking",
+  "commands": [
+    {
+      "id": "DepositFunds/Command/BankAccountES.DepositFunds",
+      "title": "DepositFunds",
+      "type": "COMMAND",
+      "slice": "DepositFunds",
+      "domain": "Banking",
+      "fields": [
+        { "name": "AccountId", "type": "UUID", "cardinality": "Single", "optional": false, "idAttribute": false },
+        { "name": "Amount", "type": "Decimal", "cardinality": "Single", "optional": false, "idAttribute": false }
+      ],
+      "aggregate": "Account",
+      "apiEndpoint": "POST /api/accounts/{accountId}/deposits",
+      "dependencies": [
+        { "id": "DepositFunds/Trigger/Customer at the teller", "type": "INBOUND", "title": "Customer at the teller", "elementType": "SCREEN" },
+        { "id": "DepositFunds/Event/BankAccountES.FundsDeposited", "type": "OUTBOUND", "title": "FundsDeposited", "elementType": "EVENT" }
+      ],
+      "linkedId": "DepositFunds/Command/BankAccountES.DepositFunds",
+      "elementCopy": false
+    }
+  ],
+  "events": [
+    {
+      "id": "DepositFunds/Event/BankAccountES.FundsDeposited",
+      "title": "FundsDeposited",
+      "type": "EVENT",
+      "slice": "DepositFunds",
+      "domain": "Banking",
+      "fields": [
+        { "name": "AccountId", "type": "UUID", "cardinality": "Single", "optional": false, "idAttribute": false },
+        { "name": "Amount", "type": "Decimal", "cardinality": "Single", "optional": false, "idAttribute": false },
+        { "name": "NewBalance", "type": "Decimal", "cardinality": "Single", "optional": false, "idAttribute": false }
+      ],
+      "context": "INTERNAL",
+      "aggregate": "Account",
+      "dependencies": [
+        { "id": "DepositFunds/Command/BankAccountES.DepositFunds", "type": "INBOUND", "title": "DepositFunds", "elementType": "COMMAND" },
+        { "id": "Account/ReadModel/BankAccountES.Account", "type": "OUTBOUND", "title": "Account", "elementType": "READMODEL" },
+        { "id": "AccountTransactions/ReadModel/BankAccountES.AccountTransactions", "type": "OUTBOUND", "title": "AccountTransactions", "elementType": "READMODEL" }
+      ],
+      "linkedId": "DepositFunds/Event/BankAccountES.FundsDeposited",
+      "elementCopy": false
+    }
+  ],
+  "readmodels": [],
+  "screens": [
+    {
+      "id": "DepositFunds/Trigger/Customer at the teller",
+      "title": "Customer at the teller",
+      "type": "SCREEN",
+      "slice": "DepositFunds",
+      "domain": "Banking",
+      "fields": [],
+      "dependencies": [
+        { "id": "DepositFunds/Command/BankAccountES.DepositFunds", "type": "OUTBOUND", "title": "DepositFunds", "elementType": "COMMAND" }
+      ],
+      "linkedId": "DepositFunds/Trigger/Customer at the teller",
+      "elementCopy": false
+    }
+  ],
+  "processors": [],
+  "tables": [],
+  "specifications": [],
+  "aggregates": ["Account"]
+}
+```
+
+What the format has no place for is not carried: the model's name (the file is named after it), provenance (which
+source claimed a role), hotspots and disagreements, published messages, the URIs of external systems, the boundary
+query and the tag catalogue, the source type of a field mapping, and field descriptions. A message received by a
+command that also has an HTTP endpoint reads back as a request to that endpoint, since the format has one command
+step. The published schema is behind the platform's own exports and allows nothing it does not list; the export writes
+three properties past it that the platform writes or Bobcat reads -- `chapter` and `description` on a slice, `tag` on
+a field (`EventModelEmSpec.SchemaExtensions`) -- and nothing else, so a strict validation fails on exactly those.
+
+<!-- JEREMY: two choices here are yours. The slice status mapping (Done for a derived slice, InProgress for one
+     specified only, Planned for a declaration) is a reading of the board's vocabulary, not the platform's; and the
+     three properties written past the schema are the ones the task named, with slice descriptions added because
+     #6005 only just started deriving them. Drop any of the three and the export is strictly valid. -->
+
 ### Publishing to a monitor
 
 `--url` PUTs the assembled descriptor to a monitor instead of writing it to a file, which collapses the

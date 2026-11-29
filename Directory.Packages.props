@@ -78,6 +78,9 @@
     <PackageVersion Include="Bobcat.Generators" Version="1.2.0" />
     <!-- The eventmodelers.ai board reader WolverineFx.Bobcat.EventModel's spec writer reads with (GH-5082) -->
     <PackageVersion Include="Bobcat.EventModel" Version="1.2.0" />
+    <!-- JSON Schema validation of the EM Spec export in CoreTests and the BankAccountES specs (GH-6007), the
+         version Bobcat's own tests validate its vendored schemas with -->
+    <PackageVersion Include="JsonSchema.Net" Version="9.7.0" />
   </ItemGroup>
   <ItemGroup>
     <PackageVersion Include="JasperFx" Version="3.17.0" />

@@ -714,8 +714,10 @@ second form, under `dotnet watch`, republishes the model every time you recompil
 loop on Stoat's Event Model canvas at `http://localhost:5526/event-model`. If you don't use Stoat, Bobcat's free
 `bobcat ui` takes the same PUT at `http://localhost:5525/api/event-model`. Once the application is running for real, [CritterWatch](https://critterwatch.jasperfx.net/)
 renders the same model live from the running service. For a picture with no viewer at all, `event-model --format mermaid`
-writes the model as a Mermaid `eventmodeling` diagram that GitHub and most wikis render. See
-[Exporting the Event Model](/guide/command-line#exporting-the-event-model) for everything else the export can do.
+writes the model as a Mermaid `eventmodeling` diagram that GitHub and most wikis render, and `event-model --format emspec`
+writes it as EM Spec JSON, the `config.json` eventmodelers.ai opens and `bobcat import-event-model` reads, so the loop
+runs the other way too. See [Exporting the Event Model](/guide/command-line#exporting-the-event-model) for everything
+else the export can do.
 
 
 ## Summary
