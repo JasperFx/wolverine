@@ -1383,6 +1383,15 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                     await _inbox.MoveToDeadLetterStorageAsync(envelope, envelope.Failure).ConfigureAwait(false);
                 }
 
+                // GH-6015. The move to dead letter storage deleted the inbox row, so the completion that follows has
+                // nothing to mark. Left to run, it marked handled by id and received_at, and on a loaded database it
+                // could land after the dead letter was replayed into a new row with the same keys -- completing the
+                // replay before it ran. A native dead letter queue leaves the row in place, so it still completes
+                if (_deadLetterSender == null)
+                {
+                    envelope.Status = EnvelopeStatus.Handled;
+                }
+
                 return null;
             }
             catch (Exception e)
