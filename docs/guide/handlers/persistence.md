@@ -880,7 +880,7 @@ you only meant a subset.
 
 Some other facts to know about `[Entity]` usage:
 
-* Supported by the Marten, Polecat, Fisher, EF Core, RavenDb, Redis, Amazon S3 and Azure Blob Storage integrations, and by the in-memory store
+* Supported by the Marten, Polecat, Fisher, EF Core, RavenDb, CosmosDb, Redis, Amazon S3 and Azure Blob Storage integrations, and by the in-memory store
 * For EF Core usage, Wolverine has to be able to figure out which `DbContext` type persists the entity type of the parameter
 * In all cases, Wolverine is trying to "know" what the identity type for the entity type is (`Guid`? `int`? Something else?) from the underlying persistence tooling and use that to help parse route arguments as needed
 * `[Entity]` cannot support any kind of composite key or identity

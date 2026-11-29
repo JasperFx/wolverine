@@ -23,6 +23,8 @@
              range and clears the advisory. Drop this once Testcontainers floors it itself. -->
         <PackageReference Include="SSH.NET" />
         <PackageReference Include="Testcontainers.CosmosDb" />
+        <!-- GH-5932: the [Entity] HTTP scenarios need an Alba host -->
+        <PackageReference Include="Alba" />
         <PackageReference Include="xunit.runner.visualstudio">
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
