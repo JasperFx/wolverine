@@ -137,6 +137,63 @@ public class event_model_mermaid_6007
         text.ShouldContain("rf 01 evt MoneyMoved\n    tf 02 rmo Ledger\n");
     }
 
+    // GH-6019: a specification with a body states its own block
+    [Fact]
+    public void a_specification_with_a_body_states_its_own_given_when_then()
+    {
+        var builder = new EventModelBuilder();
+        builder.ForAggregate("Course");
+        builder.Command("EnrolStudent").Emits("StudentEnrolled")
+            .LinksToSpecification("Enrolling/enrols a student", new SpecificationBody
+            {
+                Rule = "one seat per student",
+                GivenEvents = [new GivenEventDescriptor("CourseOpened"), new GivenEventDescriptor("SeatReserved")],
+                Context = [new ContextReadModelDescriptor("Roster")],
+                Act = SpecificationActDescriptor.HttpRequest("POST", "/courses/{id}/enrol", "EnrolStudent"),
+                Outcomes =
+                [
+                    SpecificationOutcomeDescriptor.EventEmitted("StudentEnrolled"),
+                    SpecificationOutcomeDescriptor.MessageCaused("SendWelcome"),
+                    SpecificationOutcomeDescriptor.Refusal("Course is full")
+                ]
+            })
+            .LinksToSpecification("Enrolling/refuses a full course", new SpecificationBody
+            {
+                Act = SpecificationActDescriptor.MessageReceived("EnrolStudent"),
+                Outcomes = [SpecificationOutcomeDescriptor.Refusal("Course is full"), SpecificationOutcomeDescriptor.NothingEmitted()]
+            })
+            .LinksToSpecification("Enrolling/identity only");
+
+        var text = EventModelMermaid.Render(builder.Build("Plain")).ReplaceLineEndings("\n");
+
+        text.ShouldContain("""
+                %% spec: Enrolling/enrols a student
+                gwt 01 given evt CourseOpened evt SeatReserved rmo Roster when cmd EnrolStudent then evt StudentEnrolled cmd SendWelcome
+                %% rule: one seat per student
+                %% then: refused: Course is full
+
+            """.ReplaceLineEndings("\n"));
+
+        // No given or then the grammar can state: the identity and the notes, as comments
+        text.ShouldContain("""
+                %% spec: Enrolling/refuses a full course (no given / then the model can state)
+                %% then: refused: Course is full
+                %% then: nothing emitted
+
+            """.ReplaceLineEndings("\n"));
+
+        // A body-less specification keeps the slice's own shape
+        text.ShouldContain("""
+                %% spec: Enrolling/identity only
+                gwt 01 given evt StudentEnrolled when cmd EnrolStudent then evt StudentEnrolled
+
+            """.ReplaceLineEndings("\n"));
+
+        text.ShouldContain("    entity CourseOpened\n");
+        text.ShouldContain("    entity Roster\n");
+        text.ShouldContain("    entity SendWelcome\n");
+    }
+
     [Fact]
     public void a_specification_on_a_slice_the_model_cannot_state_a_given_for_is_only_a_comment()
     {

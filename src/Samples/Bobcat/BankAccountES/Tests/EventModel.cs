@@ -22,8 +22,11 @@ public class EventModel(BankAccountHost app)
 {
     private readonly EventModelSteps _model = new(app);
     private EventModelMermaidSteps? _mermaid;
+    private EventModelEmSpecSteps? _emSpec;
 
     private EventModelMermaidSteps mermaid => _mermaid ??= new EventModelMermaidSteps(_model);
+
+    private EventModelEmSpecSteps emSpec => _emSpec ??= new EventModelEmSpecSteps(_model);
 
     [BobcatSpec]
     public async Task four_sources_fold_into_one_provenance_stamped_model()
@@ -239,5 +242,37 @@ public class EventModel(BankAccountHost app)
         mermaid.TheFramePointsBackAtTheFramesOf("rmo", "Account.Account", "Account.AccountOpened", "Account.FundsDeposited", "Account.FundsWithdrawn", "Account.AccountFrozen");
         mermaid.TheDiagramHasTheLine("%% spec: Bank Account Event Sourcing/deposit funds");
         mermaid.TheDiagramHasAGwtBlockOnTheFrame("Account.DepositFunds", "when cmd DepositFunds then evt FundsDeposited");
+    }
+
+    /// <summary>
+    /// wolverine#6007, the other half: the same assembled model as EM Spec JSON, eventmodelers.ai's <c>config.json</c>.
+    /// The overlay's trigger labels become screens leading to their commands, the HTTP routes become the commands'
+    /// endpoints, the record types' fields become typed fields, the store's view folds copies of the events the command
+    /// slices emit, and the specs' identities become specifications -- validated against the published schema and read
+    /// back through Bobcat's reader, which is what <c>bobcat import-event-model</c> reads an EM Spec file with.
+    /// </summary>
+    [BobcatSpec]
+    public async Task the_model_exports_as_em_spec_json()
+    {
+        await _model.AssembleEventModel();
+        emSpec.RenderAsEmSpec();
+
+        emSpec.TheFileIsValidAgainstTheSchema();
+        emSpec.TheSliceIsOfType("DepositFunds", "STATE_CHANGE");
+        emSpec.TheSliceIsInTheContext("DepositFunds", "Banking", "Done");
+        emSpec.TheSliceIsOfType("Account", "STATE_VIEW");
+        emSpec.TheSliceIsOfType("GET /api/accounts/{id}", "STATE_VIEW");
+        emSpec.TheScreenLeadsToTheCommand("DepositFunds", "Customer at the teller", "DepositFunds");
+        emSpec.TheCommandIsReachedAt("DepositFunds", "DepositFunds", "POST /api/accounts/{accountId}/deposits");
+        emSpec.TheElementHasTheFields("DepositFunds", "commands", "DepositFunds", "AccountId:UUID, Amount:Decimal");
+        emSpec.TheElementHasTheFields("Account", "readmodels", "Account", "Id:UUID, ClientId:UUID, Currency:String, Balance:Decimal, IsFrozen:Boolean");
+        emSpec.TheFieldIsTheIdentity("Account", "readmodels", "Account", "Id");
+        emSpec.TheEventIsACopyOfTheOneEmittedBy("Account", "FundsDeposited", "DepositFunds");
+        emSpec.TheSliceCarriesTheSpecification("DepositFunds", "Bank Account Event Sourcing/deposit funds");
+
+        emSpec.BobcatReadsBackTheSlice("DepositFunds", "Command");
+        emSpec.BobcatReadsBackTheSlice("Account", "View");
+        emSpec.BobcatReadsTheCommandBackWithTheFields("DepositFunds", "DepositFunds", "AccountId:UUID, Amount:Decimal");
+        emSpec.BobcatReadsTheSpecificationBack("DepositFunds", "Bank Account Event Sourcing/deposit funds");
     }
 }

@@ -38,6 +38,14 @@ public class DescribeEventModelInput : NetCoreInput
     [Description("Write the model as a Mermaid eventmodeling diagram instead of the report")]
     [FlagAlias("mermaid", true)]
     public bool MermaidFlag { get; set; }
+
+    /// <summary>
+    ///     GH-6007: the model as EM Spec JSON (eventmodelers.ai's <c>config.json</c>) on standard output instead of
+    ///     the report, narrowed by the same flags as <see cref="MermaidFlag" />.
+    /// </summary>
+    [Description("Write the model as EM Spec JSON (eventmodelers.ai's config.json) instead of the report")]
+    [FlagAlias("emspec", true)]
+    public bool EmSpecFlag { get; set; }
 }
 
 /// <summary>
@@ -56,6 +64,12 @@ public class DescribeEventModelCommand : JasperFxAsyncCommand<DescribeEventModel
 
     public override async Task<bool> Execute(DescribeEventModelInput input)
     {
+        if (input.MermaidFlag && input.EmSpecFlag)
+        {
+            Console.WriteLine("--mermaid and --emspec each replace the report with one output, so pass one of them.");
+            return false;
+        }
+
         // As the event-model command: lightweight bootstrap, the host built but never started
         DynamicCodeBuilder.WithinCodegenCommand = true;
 
@@ -87,11 +101,11 @@ public class DescribeEventModelCommand : JasperFxAsyncCommand<DescribeEventModel
             }
 
             var filter = new EventModelReportFilter(input.ChapterFlag, input.DomainFlag, input.HotspotsOnlyFlag);
-            if (input.MermaidFlag)
+            if (input.MermaidFlag || input.EmSpecFlag)
             {
-                // The same narrowing as the report, applied to the model the diagram is drawn from
+                // The same narrowing as the report, applied to the model the diagram or the file is written from
                 var narrowed = model with { Slices = filter.Apply(model).ToList() };
-                Console.Write(EventModelMermaid.Render(narrowed));
+                Console.Write(input.MermaidFlag ? EventModelMermaid.Render(narrowed) : EventModelEmSpec.Render(narrowed));
                 return true;
             }
 
