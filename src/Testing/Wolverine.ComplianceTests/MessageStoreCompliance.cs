@@ -1414,6 +1414,36 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
         state.Restrictions.Current.OrderBy(x => x.AgentUri.ToString()).ShouldBe([restriction1, restriction2, restriction5, restriction6]);
     }
 
+    /// <summary>
+    /// GH-6016. A dead letter's execution time is only set when the envelope was scheduled when it failed (a
+    /// ScheduleRetry, say), and no other test here dead letters one, so a store that could not read
+    /// <c>execution_time</c> back -- MySQL, where it is a datetime -- went unnoticed. Both reads, by id and by query
+    /// </summary>
+    [Fact]
+    public async Task a_dead_letters_execution_and_sent_times_round_trip()
+    {
+        var envelope = ObjectMother.Envelope();
+        envelope.Status = EnvelopeStatus.Incoming;
+        envelope.SentAt = DateTimeOffset.UtcNow.AddMinutes(-3);
+        envelope.ScheduledTime = DateTimeOffset.UtcNow.AddMinutes(5);
+        await thePersistence.Inbox.StoreIncomingAsync(envelope);
+
+        await thePersistence.Inbox.MoveToDeadLetterStorageAsync(envelope, new DivideByZeroException("Kaboom!"));
+
+        var byId = await thePersistence.DeadLetters.DeadLetterEnvelopeByIdAsync(envelope.Id);
+        byId.ShouldNotBeNull();
+
+        var byQuery = (await thePersistence.DeadLetters.QueryAsync(new DeadLetterEnvelopeQuery([envelope.Id]),
+            CancellationToken.None)).Envelopes.ShouldHaveSingleItem();
+
+        foreach (var deadLetter in new[] { byId, byQuery })
+        {
+            deadLetter.ExecutionTime.ShouldNotBeNull();
+            deadLetter.ExecutionTime!.Value.ShouldBe(envelope.ScheduledTime!.Value, TimeSpan.FromSeconds(1));
+            deadLetter.SentAt.ShouldBe(envelope.SentAt, TimeSpan.FromSeconds(1));
+        }
+    }
+
     [Fact]
     public async Task can_edit_and_replay_dead_letter_envelope()
     {
