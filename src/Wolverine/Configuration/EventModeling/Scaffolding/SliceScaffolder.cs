@@ -136,6 +136,25 @@ public static class ScaffoldNoticeCodes
     ///     endpoint, a thrown exception for a message handler -- and the rule behind each left as a TODO.
     /// </summary>
     public const string RefusalGuards = "refusal-guards";
+
+    /// <summary>
+    ///     GH-6009. <c>--pending-specs</c> wrote one pending specification for a declared-only slice: its success
+    ///     specification, or the refusal specification for one reason it declares with <c>Refuses("...")</c>. The
+    ///     message carries the specification's <c>{Feature}/{Scenario}</c> identity.
+    /// </summary>
+    public const string PendingSpec = "pending-spec";
+
+    /// <summary>
+    ///     GH-6009. <c>--pending-specs</c> wrote nothing for a slice, and the message says why: it already has a
+    ///     specification, or a type its specification would name does not exist yet.
+    /// </summary>
+    public const string PendingSpecSkipped = "pending-spec-skipped";
+
+    /// <summary>GH-6009. <c>--pending-specs</c> wrote, or added to, a file of the spec project around the specifications.</summary>
+    public const string SpecProjectFile = "spec-project-file";
+
+    /// <summary>GH-6009. Something the spec project or the application needs before the specifications run, with the fix.</summary>
+    public const string SpecProjectCheck = "spec-project-check";
 }
 
 /// <summary>One line of the scaffold report.</summary>
@@ -197,6 +216,14 @@ public sealed record ScaffoldFile(string RelativePath, string Code)
     ///     namespace for it to land in.
     /// </summary>
     public string? Namespace { get; init; }
+
+    /// <summary>
+    ///     GH-6009. How the file is written, as <c>wolverine scaffold --json</c> reports it, when neither
+    ///     <see cref="AppendClass" /> nor <see cref="InsertInto" /> says: <c>write</c> when null, or <c>merge</c> for a
+    ///     spec project file that gained what it lacked. Set only by an <see cref="IPendingSpecScaffolder" />, which
+    ///     writes its own files.
+    /// </summary>
+    public string? Mode { get; init; }
 }
 
 /// <summary>The planned files and the report.</summary>
@@ -346,7 +373,7 @@ public static class SliceScaffolder
             {
                 json.WriteStartObject();
                 json.WriteString("path", file.RelativePath);
-                json.WriteString("mode", file.InsertInto is not null ? "insert" : file.AppendClass is not null ? "append" : "write");
+                json.WriteString("mode", file.InsertInto is not null ? "insert" : file.AppendClass is not null ? "append" : file.Mode ?? "write");
                 if ((file.InsertInto ?? file.AppendClass) is { } type) json.WriteString("type", type);
                 json.WriteEndObject();
             }

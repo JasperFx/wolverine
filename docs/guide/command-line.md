@@ -367,6 +367,13 @@ dotnet run -- describe-event-model --hotspots-only > open-questions.txt
 See [Hotspots](https://shared-libs.jasperfx.net/event-modeling/hotspots) in the JasperFx documentation for what each
 kind of hotspot means.
 
+One kind is not in that report: an `IncompleteInformation` hotspot, a field of a view or an emitted event that comes
+from nowhere the model can see, is computed on the model rather than kept on a slice, so `event-model` writes it in the
+model's `incompleteInformation` array and `describe-event-model` does not print it. See
+[A field from nowhere is a question](https://shared-libs.jasperfx.net/event-modeling/hotspots#a-field-from-nowhere-is-a-question).
+
+<!-- JEREMY: GH-6009 added this cross-reference; Wolverine's docs never mentioned IncompleteInformation. It says what the code does today (EventModelReport prints slice hotspots, pattern violations and model hotspots only). Should describe-event-model print these too? Not filed. -->
+
 ### What the derived model says about a slice <Badge type="tip" text="7.0" />
 
 Beside the roles above, Wolverine fills the Event Model's round-two roles (JasperFx 3.17: jasperfx#1297, #1298
@@ -997,6 +1004,106 @@ UNKNOWN BookAppointment: trigger Unknown -- no HTTP endpoint, message handler or
 A stub type that already exists -- an aggregate or a view -- is never rewritten: `EDIT` names the file it is declared in
 and the exact `Apply` methods it is missing. And a command slice whose trigger neither the declaration nor the code
 reveals is reported as `UNKNOWN` rather than guessed.
+
+### Pending specifications for declared slices <Badge type="tip" text="7.0" />
+
+<!-- JEREMY: GH-6009. Everything in this subsection is drafted for you to rewrite: the behaviour is as described, the wording is mine. -->
+
+A slice declared in code with no board behind it has no specification until somebody writes one, so nothing says it
+is uncovered. `--pending-specs` writes the skeletons while it scaffolds: one pending
+[WolverineFx.Bobcat](/guide/testing-with-bobcat) specification for every declared-only slice, and one more for every
+refusal the slice declares with `Refuses("...")`. It is opt-in, and it needs the `WolverineFx.Bobcat.EventModel`
+package in the application, which is where the specification writer lives; without the flag `scaffold` writes exactly
+what it always has, and without the package the flag is refused before anything is written.
+
+```bash
+dotnet run -- scaffold --pending-specs                              # into ../MyApp.Specs, namespace MyApp.Specs
+dotnet run -- scaffold --pending-specs --specs-out ./tests/Specs    # somewhere else
+dotnet run -- scaffold --pending-specs --specs-namespace MyApp.Behaviour
+dotnet run -- scaffold --pending-specs --dry-run                    # report only
+```
+
+The spec directory and namespace are resolved the way [`write-specs`](#writing-specifications-from-a-board) resolves
+`--specs-out` and `--specs-namespace`: a sibling of `--output` named for the spec namespace, which is the root
+namespace plus `.Specs`. The spec project around the specifications (the `.csproj`, `global.json`, `TestSupport.cs`
+and `GlobalUsings.cs`) is written when the directory has none, exactly as `write-specs` writes it.
+
+For a command slice declared `.Command<ConfirmAppointment>().Against<Appointment>().Emits<AppointmentConfirmed>()`
+with two `Refuses(...)` reasons, that is three specifications:
+
+```csharp
+[BobcatFeature("ConfirmAppointment")]
+[BobcatSlice(SliceType = typeof(ConfirmAppointment))]
+public class confirm_appointment_feature(AppFixture app) : ClinicSpec(app)
+{
+    // Declared in the event model with no example behind it yet: give the steps their values, then make it a [Fact]
+    [BobcatSpec(Pending = true)]
+    public async Task confirm_appointment()
+    {
+        var theAppointment = Guid.CreateVersion7();
+
+        await GivenEvents<Appointment>(theAppointment, Specify<AppointmentBooked>());
+
+        await WhenReceived(Specify<ConfirmAppointment>());
+
+        ThenEvents(typeof(AppointmentConfirmed));
+    }
+
+    // Declared in the event model with no example behind it yet: give the steps their values, then make it a [Fact]
+    [BobcatSpec(Pending = true)]
+    public async Task appointment_is_already_confirmed()
+    {
+        var theAppointment = Guid.CreateVersion7();
+
+        await GivenEvents<Appointment>(theAppointment, Specify<AppointmentBooked>());
+
+        await WhenReceived(Specify<ConfirmAppointment>());
+
+        ThenRefusedWith("Appointment is already confirmed");
+        ThenNoEvents();
+    }
+
+    // ... and the_slot_has_been_taken(), the same shape for the second reason
+}
+```
+
+The specifications come out of the same writer `write-specs` uses, over the model instead of a board's examples, so
+each pattern gets the shape that command gives it:
+
+| Declared slice | Pending specification |
+| --- | --- |
+| A command | The act the skeleton takes: `WhenPosted(Specify<T>(), "/api/...")` at the endpoint's route when the slice is `TriggeredBy(TriggerKind.Http)` and the application maps Wolverine.HTTP endpoints, otherwise `WhenReceived(Specify<T>())`. Then `ThenEvents(typeof(E), ...)` for the events it declares, `ThenMessageSent<M>()` for what it publishes, and `ThenTheActSucceeded()` with `ThenNoEvents()` when it declares neither |
+| `.StartsStream<T>()` | Nothing is given; the events are expected with `ThenStreamIsStartedWithEvents<T>(...)` |
+| `.Against<T>()` | `GivenEvents<T>(id, ...)` with the events of the slices that declare `.StartsStream<T>()`, because the stream has to exist. When the model declares no slice that starts it, the specification says so in a TODO and arranges nothing |
+| `.Refuses("...")` | One specification per reason, named for the reason: the same given and act, then `ThenRefusedWith("...")`, or `ThenRefusedWithProblem(...)` on the reason as the `ProblemDetails` detail for an HTTP endpoint. These are the reasons the handler skeleton's guards refuse with |
+| A view | `GivenEvents` with the events it folds, each on the stream the model stores it on, then `ThenReadModel<T>(id)` |
+| An automation | `WhenReceived` of the event it reacts to, then what it emits and publishes |
+| A query | `WhenReading<T>` at the route the `[WolverineGet]` skeleton gets, or `WhenReceived` of the query message |
+
+No step names a value or a member, because a declaration has none to give, and that is why every one is written
+`[BobcatSpec(Pending = true)]`: it compiles, it is reported skipped as pending rather than failing, and Bobcat's
+generator records each as a `PendingSpecification` hotspot on its slice. Fill in the values, make it a `[Fact]`, and
+the hotspot goes away.
+
+A specification's identity is `{Feature}/{Scenario}` as everywhere else: the feature is the slice, and the scenario
+is the slice's name for the success specification (`ConfirmAppointment/confirm appointment`) and the reason for a
+refusal (`ConfirmAppointment/appointment is already confirmed`).
+
+A slice that already has a specification gets nothing: one linked on the model with `LinksToSpecification(...)`, or a
+class bound to `[BobcatFeature("...")]` for the slice anywhere in the spec project. Like everything else `scaffold`
+writes, no file is ever overwritten, and `GlobalUsings.cs` only gains the namespaces it lacks. A specification names
+only types that exist or that this run scaffolds, so the spec project compiles; a slice declared by name with no
+trigger gets no skeleton and so no specification, and the report says which types were missing. Each skeleton is a
+line in the report and a notice in `--json` (`pending-spec`), with `pending-spec-skipped` for a slice that got none and
+`spec-project-file` for the project's own files, all with paths relative to `--output`:
+
+```
+WROTE ../MyApp.Specs/Scheduling/ConfirmAppointment.cs -- ConfirmAppointment: pending specification 'ConfirmAppointment/confirm appointment' for the declared slice.
+WROTE ../MyApp.Specs/Scheduling/ConfirmAppointment.cs -- ConfirmAppointment: pending specification 'ConfirmAppointment/appointment is already confirmed' for the declared refusal "Appointment is already confirmed".
+SKIPPED CancelAppointment: the model already binds 1 specification(s) to the slice ('CancelAppointment/cancels a booked appointment'), so no pending specification was written.
+```
+
+<!-- JEREMY: three decisions to check. (1) There is no --acts on scaffold: the act follows the skeleton scaffold writes for the slice, so a TriggerKind.Human command is WhenReceived here where write-specs' default (board) rule would post it. (2) "Has a specification" is per slice, not per identity: once a slice has any spec, a Refuses() reason added later gets no skeleton, the same way its guard is not added to an existing handler. (3) The pending hotspot reaches the model through Bobcat's generated event-model source in the spec assembly; `describe-event-model --specs` on an assembly whose specs are all pending reports "carries no specification manifest" and shows no hotspot. -->
 
 ## Writing Specifications from a Board <Badge type="tip" text="7.0" />
 

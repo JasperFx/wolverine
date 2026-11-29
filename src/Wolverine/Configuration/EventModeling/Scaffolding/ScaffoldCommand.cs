@@ -34,6 +34,18 @@ public class ScaffoldInput : NetCoreInput
     [Description("Give every aggregate a strong-typed identity -- public readonly record struct OrderId(Guid Value) -- unless the Event Model declares its identity with IdentifiedBy<TId>() or the aggregate class already has one")]
     [FlagAlias("strong-typed-ids")]
     public bool StrongTypedIdsFlag { get; set; }
+
+    [Description("Also write one pending WolverineFx.Bobcat specification for every declared-only slice, and one per refusal it declares with Refuses(\"...\"), into the spec project. Needs the WolverineFx.Bobcat.EventModel package")]
+    [FlagAlias("pending-specs", true)]
+    public bool PendingSpecsFlag { get; set; }
+
+    [Description("With --pending-specs: the directory the specification files are written to; defaults to a sibling of --output named for the spec namespace, e.g. ../MyApp.Specs")]
+    [FlagAlias("specs-out", true)]
+    public string? SpecsOutFlag { get; set; }
+
+    [Description("With --pending-specs: root namespace of the specifications, which should be the spec project's name; defaults to '<namespace>.Specs'. Each chapter folder adds a segment")]
+    [FlagAlias("specs-namespace", true)]
+    public string? SpecsNamespaceFlag { get; set; }
 }
 
 /// <summary>
@@ -48,6 +60,13 @@ public class ScaffoldInput : NetCoreInput
 ///     and <c>EXISTS</c> name the file; <c>EDIT</c> names an existing aggregate or view stub, the file it is
 ///     declared in, and the exact <c>Apply</c> methods to add to it; <c>UNKNOWN</c> names a slice whose trigger
 ///     neither the declaration nor the code reveals. See <see cref="SliceScaffolder" /> for the rules.
+///     <para>
+///         <c>--pending-specs</c> (GH-6009) is opt-in: it also writes one pending WolverineFx.Bobcat specification
+///         per declared-only slice and one per refusal the slice declares, through the
+///         <see cref="IPendingSpecScaffolder" /> the WolverineFx.Bobcat.EventModel package brings. Without the
+///         flag nothing about the command changes, and without that package the flag is refused before anything
+///         is written.
+///     </para>
 /// </remarks>
 [Description("Write implementation skeletons for the Event Model slices that are declared but have no code yet",
     Name = "scaffold")]
@@ -97,19 +116,41 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                 return false;
             }
 
+            // GH-6009: asked for before anything is written, so a missing package writes nothing at all
+            IPendingSpecScaffolder? pendingSpecs = null;
+            if (input.PendingSpecsFlag)
+            {
+                pendingSpecs = PendingSpecScaffolders.Find(host.Services);
+                if (pendingSpecs is null)
+                {
+                    Console.WriteLine(
+                        $"--pending-specs needs the {PendingSpecScaffolders.BobcatEventModelPackage} package, which writes the specifications. " +
+                        "Reference it in this application and run the scaffold again. Nothing was written.");
+                    return false;
+                }
+            }
+            else if (input.SpecsOutFlag.IsNotEmpty() || input.SpecsNamespaceFlag.IsNotEmpty())
+            {
+                Console.WriteLine("--specs-out and --specs-namespace say where --pending-specs writes; pass --pending-specs with them. Nothing was written.");
+                return false;
+            }
+
             var options = host.Services.GetRequiredService<WolverineOptions>();
             var output = (input.OutputFlag.IsNotEmpty() ? input.OutputFlag! : Directory.GetCurrentDirectory()).ToFullPath();
+            var rootNamespace = input.NamespaceFlag.IsNotEmpty()
+                ? input.NamespaceFlag!
+                : options.ApplicationAssembly?.GetName().Name ?? "App";
+            var resolveType = TypeResolver.For(options, model);
+            var wolverineHttp = await mapsWolverineHttpEndpointsAsync(host.Services);
 
             var plan = SliceScaffolder.Plan(model, new SliceScaffoldOptions
             {
-                RootNamespace = input.NamespaceFlag.IsNotEmpty()
-                    ? input.NamespaceFlag!
-                    : options.ApplicationAssembly?.GetName().Name ?? "App",
-                ResolveType = TypeResolver.For(options, model),
+                RootNamespace = rootNamespace,
+                ResolveType = resolveType,
                 FileExists = path => File.Exists(Path.Combine(output, path)),
                 FindSourceFile = SourceFiles.Finder(Directory.GetCurrentDirectory()),
                 MultiStreamProjectionBase = multiStreamProjectionBaseOf(host.Services),
-                WolverineHttp = await mapsWolverineHttpEndpointsAsync(host.Services),
+                WolverineHttp = wolverineHttp,
                 StrongTypedIds = input.StrongTypedIdsFlag
             });
 
@@ -168,6 +209,26 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
             }
 
             var report = plan with { Notices = plan.Notices.Concat(found).ToList() };
+
+            if (pendingSpecs is not null)
+            {
+                // GH-6009: the specifications go through the writer write-specs uses, which writes its own files
+                var specs = pendingSpecs.Scaffold(new PendingSpecRequest
+                {
+                    Model = model,
+                    Plan = plan,
+                    RootNamespace = rootNamespace,
+                    OutputDirectory = output,
+                    SpecsDirectory = input.SpecsOutFlag.IsNotEmpty() ? input.SpecsOutFlag!.ToFullPath() : null,
+                    SpecsNamespace = input.SpecsNamespaceFlag.IsNotEmpty() ? input.SpecsNamespaceFlag : null,
+                    ResolveType = resolveType,
+                    WolverineHttp = wolverineHttp,
+                    Store = storeOf(host.Services),
+                    DryRun = input.DryRunFlag
+                });
+
+                report = new ScaffoldPlan(report.Files.Concat(specs.Files).ToList(), report.Notices.Concat(specs.Notices).ToList());
+            }
             if (input.JsonFlag)
             {
                 // GH-4928: nothing but the JSON on stdout, so a tool can parse it whole
@@ -370,6 +431,16 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
             return true;
         }
     }
+
+    // GH-6009: the store decides how the spec project's test host runs the async daemon, as write-specs --store does
+    private static string? storeOf(IServiceProvider services)
+        => services.GetServices<JasperFx.Events.IEventStore>().FirstOrDefault()?.GetType().Assembly.GetName().Name switch
+        {
+            "Marten" => "marten",
+            "Polecat" => "polecat",
+            "Fisher" => "fisher",
+            _ => null
+        };
 
     // wolverine#4865: the store's own multi-stream projection base, found from the event store the host
     // registers -- the scaffold never references a store package
