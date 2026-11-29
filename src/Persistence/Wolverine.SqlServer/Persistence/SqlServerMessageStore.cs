@@ -236,6 +236,20 @@ public partial class SqlServerMessageStore : MessageDatabase<SqlConnection>, ICo
         return end < 0 ? null : message.Substring(start, end - start);
     }
 
+    public override async Task DeleteAllHandledAsync()
+    {
+        // DELETE TOP bounds each statement, as in the expired-handled cleanup below
+        var sql = $"delete top (10000) from {SchemaName}.{DatabaseConstants.IncomingTable} " +
+                  $"where {DatabaseConstants.Status} = '{EnvelopeStatus.Handled}';";
+
+        var deleted = 1;
+        while (deleted > 0)
+        {
+            await using var cmd = CreateCommand(sql);
+            deleted = await cmd.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+    }
+
     public override string? BatchedDeleteExpiredHandledEnvelopesSql(int batchSize)
     {
         // DELETE TOP bounds each statement so locks are held only briefly, reducing contention
