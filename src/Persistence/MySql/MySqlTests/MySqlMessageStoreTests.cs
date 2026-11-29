@@ -66,6 +66,25 @@ public class MySqlMessageStoreTests : MessageStoreCompliance
         counts2.Outgoing.ShouldBe(counts.Outgoing - 1);
     }
 
+    // GH-6016: MySQL keeps the dead letter's timestamps as datetime, which MySqlConnector reads as DateTime
+    [Fact]
+    public async Task can_read_a_dead_letter_by_id_when_it_has_a_scheduled_time()
+    {
+        var envelope = ObjectMother.Envelope();
+        envelope.ScheduledTime = DateTimeOffset.UtcNow.AddMinutes(5);
+        await thePersistence.Inbox.StoreIncomingAsync(envelope);
+
+        await thePersistence.Inbox.MoveToDeadLetterStorageAsync(envelope, new InvalidOperationException("Boom"));
+
+        var deadLetter = await thePersistence.DeadLetters.DeadLetterEnvelopeByIdAsync(envelope.Id);
+
+        deadLetter.ShouldNotBeNull();
+        deadLetter.Id.ShouldBe(envelope.Id);
+        deadLetter.ExecutionTime.ShouldNotBeNull();
+        deadLetter.ExecutionTime!.Value.ShouldBe(envelope.ScheduledTime!.Value, TimeSpan.FromSeconds(1));
+        deadLetter.FailedAt.ShouldNotBeNull();
+    }
+
     [Fact]
     public async Task can_move_envelope_to_dead_letter_queue()
     {
