@@ -731,8 +731,7 @@ public partial class HandlerGraph : ICodeFileCollectionWithServices, IWithFailur
 
                     logger.LogDebug("Starting to compile chain {MessageType}", chain.MessageType.NameInCode());
 
-                    chain.InitializeSynchronously(Rules, this, Container!.Services);
-                    handler = chain.CreateHandler(Container!);
+                    handler = chain.CompileAndCreateHandler(Rules, this, Container!);
 
                     logger.LogDebug("Finished building the chain {MessageType}", chain.MessageType.NameInCode());
                 }

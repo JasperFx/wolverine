@@ -2,6 +2,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using JasperFx;
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
@@ -658,6 +659,38 @@ public class HandlerChain : Chain<HandlerChain, ModifyHandlerChainAttribute>, IW
         };
 
         return new HandlerChain(call, parent);
+    }
+
+    private ExceptionDispatchInfo? _compilationFailure;
+
+    /// <summary>
+    ///     GH-6036. Compiles this chain's handler if it has not been compiled yet and builds the handler
+    ///     instance. A compile that fails is remembered, and every later call rethrows that same failure
+    ///     instead of compiling again.
+    /// </summary>
+    /// <remarks>
+    ///     The chain's frames can be arranged into a generated method exactly once: arranging resolves each
+    ///     frame's variables and links the frames through <see cref="Frame.Next" />, and JasperFx keeps both
+    ///     and refuses a second arrangement. The middleware, handler call and postprocessor frames are owned by
+    ///     this chain and reused for every attempt, so a second attempt pulls in frames the first one already
+    ///     arranged and dies with "Frame chain is being re-arranged", which says nothing about what was
+    ///     actually wrong. Generated code is a pure function of the chain, so a retry could only have failed
+    ///     the same way: rethrowing the first error is the honest answer.
+    /// </remarks>
+    internal MessageHandler CompileAndCreateHandler(GenerationRules rules, HandlerGraph parent, IServiceContainer container)
+    {
+        _compilationFailure?.Throw();
+
+        try
+        {
+            this.InitializeSynchronously(rules, parent, container.Services);
+            return CreateHandler(container);
+        }
+        catch (Exception e)
+        {
+            _compilationFailure = ExceptionDispatchInfo.Capture(e);
+            throw;
+        }
     }
 
     [UnconditionalSuppressMessage("Trimming", "IL2026",
