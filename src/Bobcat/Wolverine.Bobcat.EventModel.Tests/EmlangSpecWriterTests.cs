@@ -290,7 +290,9 @@ public class EmlangSpecWriterTests
                 reported.Add($"{feature}/{ProjectedSpecNaming.ScenarioTitleFor(m.Groups[1].Value)}");
         }
 
-        var linked = System.Text.RegularExpressions.Regex.Matches(output.Definition, @"LinksToSpecification\(""([^""]*)""\)")
+        // Bobcat 1.2.2 (JasperFx/bobcat#861) writes each link with the example's body after the identity:
+        // .LinksToSpecification("Feature/scenario", new SpecificationBody { ... })
+        var linked = System.Text.RegularExpressions.Regex.Matches(output.Definition, @"LinksToSpecification\(""([^""]*)""[,)]")
             .Select(x => x.Groups[1].Value);
 
         reported.ShouldBe(
