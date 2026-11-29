@@ -21,6 +21,9 @@
         <!-- The WolverineFx.Bobcat it pins by default: the version Wolverine.Bobcat.csproj packs as, from the one
              property both read (GH-5222). Not this package's own version, which may keep its own prerelease cadence. -->
         <AssemblyMetadata Include="WolverineFxBobcatVersion" Value="$(WolverineFxBobcatPackageVersion)" />
+        <!-- The Alba it pins by default: the central version WolverineFx.Bobcat.Http builds against, so the spec project's
+             pin can never be a downgrade of what WolverineFx.Bobcat.Http depends on (GH-6023) -->
+        <AssemblyMetadata Include="AlbaVersion" Value="@(PackageVersion->WithMetadataValue('Identity', 'Alba')->'%(Version)')" />
     </ItemGroup>
     <ItemGroup>
         <InternalsVisibleTo Include="Wolverine.Bobcat.EventModel.Tests" />

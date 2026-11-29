@@ -96,8 +96,9 @@ public static class EventStoreAuthoring
 
     /// <summary>
     /// Load a projected read-model document of type <typeparamref name="T"/> by id, through the
-    /// session's <c>LoadAsync&lt;T&gt;(id, ct)</c>. <paramref name="id"/> may be a <see cref="Guid"/> or a
-    /// string key. Returns null when no such document exists.
+    /// session's <c>LoadAsync&lt;T&gt;(id, ct)</c>. <paramref name="id"/> may be a <see cref="Guid"/>, a
+    /// string key, or a strong-typed identity the store knows how to unwrap (JasperFx/wolverine#6026). Returns null
+    /// when no such document exists.
     /// </summary>
     public static Task<T?> LoadDocumentAsync<T>(IEventStore store, object id, CancellationToken token = default)
         where T : class
@@ -153,19 +154,29 @@ public static class EventStoreAuthoring
         await ((Task)method.Invoke(session, [token])!).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// The session's <c>LoadAsync&lt;T&gt;(id, ct)</c> for this id: the overload taking exactly the id's type when
+    /// there is one (<c>Guid</c>, <c>string</c>, <c>int</c>, <c>long</c>), else the <c>object</c> overload, which is
+    /// how Marten, Polecat and Fisher load a document keyed by a strong-typed identity (a
+    /// <c>readonly record struct OrderId(Guid Value)</c>, as <c>--strong-typed-ids</c> writes them). JasperFx/wolverine#6026:
+    /// the search stopped at the exact match, so a strong-typed id had no load path at all.
+    /// </summary>
     private static MethodInfo loadMethod(Type sessionType, Type documentType, Type idType)
     {
-        var candidate = sessionType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
-            .FirstOrDefault(m => m.Name == "LoadAsync"
-                                 && m.IsGenericMethodDefinition
-                                 && m.GetGenericArguments().Length == 1
-                                 && m.GetParameters().Length == 2
-                                 && m.GetParameters()[0].ParameterType == idType
-                                 && m.GetParameters()[1].ParameterType == typeof(CancellationToken))
+        var candidates = sessionType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .Where(m => m.Name == "LoadAsync"
+                        && m.IsGenericMethodDefinition
+                        && m.GetGenericArguments().Length == 1
+                        && m.GetParameters().Length == 2
+                        && m.GetParameters()[1].ParameterType == typeof(CancellationToken))
+            .ToList();
+
+        var candidate = candidates.FirstOrDefault(m => m.GetParameters()[0].ParameterType == idType)
+            ?? candidates.FirstOrDefault(m => m.GetParameters()[0].ParameterType == typeof(object))
             ?? throw new InvalidOperationException(
-                $"Session type {sessionType.FullName} has no public LoadAsync<T>({idType.Name}, CancellationToken) to " +
-                "load a read-model document by id. Marten and Polecat sessions have one; is the id type right " +
-                "(Guid vs string)?");
+                $"Session type {sessionType.FullName} has no public LoadAsync<T>({idType.Name}, CancellationToken), nor a " +
+                "LoadAsync<T>(object, CancellationToken), to load a read-model document by id. Marten, Polecat and Fisher " +
+                "sessions have both; is the id type right (Guid vs string)?");
 
         return candidate.MakeGenericMethod(documentType);
     }

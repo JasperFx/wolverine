@@ -197,6 +197,41 @@ public sealed class SpecProjectWriterTests : IDisposable
         SpecProjectWriter.DefaultWolverineFxBobcatVersion.ShouldBe(packed);
     }
 
+    [Fact]
+    public void the_alba_version_is_the_stamped_one()
+    {
+        // GH-6023: stamped by the build from the repository's central Alba version, never a literal of its own
+        var stamped = typeof(SpecProjectWriter).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(x => x.Key == "AlbaVersion").Value;
+
+        stamped.ShouldNotBeNullOrEmpty();
+        SpecProjectWriter.AlbaVersion.ShouldBe(stamped);
+    }
+
+    /// <summary>
+    /// GH-6023: the invariant itself. The spec project references WolverineFx.Bobcat.Http for the HTTP acts, and
+    /// WolverineFx.Bobcat.Http takes its Alba from Directory.Packages.props with no version of its own, so the Alba the
+    /// spec project pins has to be that one or the first restore is a package downgrade (NU1605). The pin was the literal
+    /// 8.5.2 while the dependency had moved to 9.0.0.
+    /// </summary>
+    [Fact]
+    public void the_alba_version_is_the_one_wolverinefx_bobcat_http_depends_on()
+    {
+        var root = repositoryRoot();
+        var central = XDocument.Load(Path.Combine(root, "Directory.Packages.props"));
+        var alba = central.Descendants("PackageVersion").Single(x => x.Attribute("Include")?.Value == "Alba").Attribute("Version")!.Value;
+
+        var http = File.ReadAllText(Path.Combine(root, "src", "Bobcat", "Wolverine.Bobcat.Http", "Wolverine.Bobcat.Http.csproj"));
+        http.ShouldContain("<PackageReference Include=\"Alba\" />", customMessage: "WolverineFx.Bobcat.Http takes Alba from Directory.Packages.props");
+
+        SpecProjectWriter.AlbaVersion.ShouldBe(alba);
+        SpecProjectWriter.Packages("1.0.0", "1.0.0").Single(x => x.Id == "Alba").Version.ShouldBe(alba);
+
+        var result = plan(app(ReadyProgram, ReadyCsproj));
+        var csproj = XDocument.Parse(contentOf(result, "Shelter.Specs.csproj"));
+        csproj.Descendants("PackageReference").Single(x => x.Attribute("Include")!.Value == "Alba").Attribute("Version")!.Value.ShouldBe(alba);
+    }
+
     private static string repositoryRoot()
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory != null; directory = directory.Parent)

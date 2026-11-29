@@ -1046,7 +1046,7 @@ A slice whose act is an HTTP request or a query gets a feature class over `Wolve
 | A foreign event entering a translation slice | `WhenPublished(...)` |
 | An automation slice's example | The trigger event is received, `ThenMessageSent(command)` checks the command it issued, and the events are checked with `ThenCaused(...)` since the cascade appended them |
 | An emitted event | `ThenEvents(...)`, `ThenEventsOn<Aggregate>` per stream when the command decides against several, `ThenStreamIsStartedWithEvents` when the act starts the stream; `.Tagged(...)` for its tags; a `generated` field is left out of the partial and the comment says so |
-| A read model as one document | `ThenReadModel<T>(id, ...)`, or `ThenSingleReadModel<T>` when the example names no identity |
+| A read model as one document | `ThenReadModel<T>(id, ...)` on the identity the example names, else on the key of the stream the test arranged or started (the one a single-stream view is keyed by, strong-typed or not); `ThenSingleReadModel<T>` only when the test has neither <!-- JEREMY: GH-6026 — before, a given that named no identity value produced ThenSingleReadModel with a comment, as the regenerated CritterCrush queue specs showed --> |
 | A list read model's `examples` rows | `ThenDocuments<T>(Expect.InAnyOrder(...))`: the rows are the whole answer, in any order; a source that marks them as a subset gets `Expect.Containing` |
 | `expectEmptyList` | `ThenNoReadModel<T>()` |
 | A refusal | `ThenRefusedWith(reason, ...)` naming the values the reason mentions; a validation refusal is `ThenValidationFails`; under an HTTP act a refusal naming nothing is `ThenRefusedWithProblem(...)` and a not-found is `ThenNotFound()` |
