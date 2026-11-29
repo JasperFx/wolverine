@@ -278,6 +278,26 @@ internal partial class FisherPersistenceFrameProvider : IPersistenceFrameProvide
         return new DocumentSessionOperationFrame(saga, nameof(IDocumentSession.Update));
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    ///     GH-6035. <see cref="DetermineUpdateFrame" /> answers for a saga Wolverine loaded itself, and for an
+    ///     <see cref="JasperFx.IRevisioned" /> saga it writes <c>UpdateRevision(saga, expectedSagaRevision)</c>
+    ///     against a local that only the saga load frame declares. An <c>Update&lt;T&gt;</c> return value has no
+    ///     such load, so a revisioned document updated that way got generated code that did not compile. The
+    ///     document itself carries the revision it was loaded at, and every document store honours
+    ///     <c>UpdateRevision(entity, entity.Version + 1)</c> as "move to the next revision, or fail with
+    ///     <see cref="JasperFx.ConcurrencyException" /> if someone else got there first", so that is the frame.
+    /// </remarks>
+    public Frame DetermineStorageUpdateFrame(Variable entity, IServiceContainer container)
+    {
+        if (entity.VariableType.CanBeCastTo<IRevisioned>())
+        {
+            return new UpdateEntityRevisionFrame(entity);
+        }
+
+        return new DocumentSessionOperationFrame(entity, nameof(IDocumentSession.Update));
+    }
+
     public Frame DetermineDeleteFrame(Variable sagaId, Variable saga, IServiceContainer container)
     {
         return new DocumentSessionOperationFrame(saga, nameof(IDocumentSession.Delete));
