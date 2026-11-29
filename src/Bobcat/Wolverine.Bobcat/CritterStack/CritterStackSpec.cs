@@ -265,9 +265,11 @@ public abstract class CritterStackSpec
     public void GivenTheTimeIs(DateTimeOffset now) => Scenario.GivenTheTimeIs(now);
 
     /// <inheritdoc cref="CritterStackScenario.WhenTheClockAdvancesBy" />
+    [EventModelAct(ActKind.TimeAdvances, From = nameof(duration))]
     public void WhenTheClockAdvancesBy(TimeSpan duration) => Scenario.WhenTheClockAdvancesBy(duration);
 
     /// <inheritdoc cref="CritterStackScenario.WhenTimePasses" />
+    [EventModelAct(ActKind.TimeAdvances, From = nameof(duration))]
     public void WhenTimePasses(TimeSpan duration) => Scenario.WhenTimePasses(duration);
 
     /// <inheritdoc cref="CritterStackScenario.WhenTheClockAdvancesTo" />
@@ -312,6 +314,7 @@ public abstract class CritterStackSpec
     public void ThenCaused<T>() => Scenario.ThenCaused<T>();
 
     /// <inheritdoc cref="CritterStackScenario.ThenNoEvents" />
+    [EventModelOutcome(OutcomeKind.NothingEmitted)]
     public void ThenNoEvents() => Scenario.ThenNoEvents();
 
     /// <inheritdoc cref="CritterStackScenario.TheEvent{T}" />
@@ -408,16 +411,20 @@ public abstract class CritterStackSpec
     // ---- assert: refusals ------------------------------------------------------------------
 
     /// <inheritdoc cref="CritterStackScenario.ThenRefusedWith(string)" />
+    [EventModelOutcome(OutcomeKind.Refusal, nameof(reason))]
     public void ThenRefusedWith(string reason) => Scenario.ThenRefusedWith(reason);
 
     /// <inheritdoc cref="CritterStackScenario.ThenRefusedWith(string, object[])" />
+    [EventModelOutcome(OutcomeKind.Refusal, nameof(reason), Mentioning = nameof(mentioning))]
     public void ThenRefusedWith(string reason, params object[] mentioning) => Scenario.ThenRefusedWith(reason, mentioning);
 
     /// <inheritdoc cref="CritterStackScenario.ThenRefusedWith{TException}(object?)" />
+    [EventModelOutcome(OutcomeKind.Refusal)]
     public TException? ThenRefusedWith<TException>(object? expected = null) where TException : Exception
         => Scenario.ThenRefusedWith<TException>(expected);
 
     /// <inheritdoc cref="CritterStackScenario.ThenValidationFails" />
+    [EventModelOutcome(OutcomeKind.ValidationRefusal, nameof(reason))]
     public void ThenValidationFails(string reason) => Scenario.ThenValidationFails(reason);
 
     /// <inheritdoc cref="CritterStackScenario.ThenCommandRefused" />

@@ -129,12 +129,14 @@ public abstract class WolverineHttpSpec : WolverineSpec
     public Task<T?> TheResponse<T>() => HttpScenario.TheResponse<T>();
 
     /// <inheritdoc cref="WolverineHttpScenario.ThenNotFound" />
+    [EventModelOutcome(OutcomeKind.NotFoundRefusal)]
     public void ThenNotFound() => HttpScenario.ThenNotFound();
 
     /// <inheritdoc cref="WolverineHttpScenario.ThenResponseIs" />
     public void ThenResponseIs(int status) => HttpScenario.ThenResponseIs(status);
 
     /// <inheritdoc cref="WolverineHttpScenario.ThenRefusedWithProblem" />
+    [EventModelOutcome(OutcomeKind.ProblemDetailsRefusal)]
     public Task<Microsoft.AspNetCore.Mvc.ProblemDetails?> ThenRefusedWithProblem(object? expected = null)
         => HttpScenario.ThenRefusedWithProblem(expected);
 

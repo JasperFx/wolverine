@@ -223,8 +223,9 @@ Then steps after it judge the scheduled messages' handlers (a saga's timeout, a 
 `TimeoutMessage` sent with `WhenReceived`). `timeout` is how long it waits for everything the replay caused to settle,
 `Timeout` by default. The replay keeps the scheduled messages' correlation id, so `ThenEventuallyCaused` still finds
 what they caused. With no act before it, or an act that scheduled nothing, the step fails and stops the scenario,
-saying what the last act did instead. It stamps nothing on the Event Model: which messages are scheduled is only
-known at run time.
+saying what the last act did instead. It stamps no role on the Event Model, since which messages are scheduled is
+only known at run time, but it is the specification's act: see
+[What a specification's body states](#what-a-specifications-body-states).
 
 #### Letting time pass {#letting-time-pass} <Badge type="tip" text="7.0" />
 
@@ -691,13 +692,66 @@ public class projected_http_slice(AppHost app) : WolverineHttpSpec(app.Host)
 
 That slice reaches the model as an HTTP slice with its route, its command `ConfirmAppointmentRequest` and the message
 it publishes. Negative steps (`ThenNoMessageSent<T>`, `ThenNotEmitted<T>`, …), refusals, waits, `WhenTracked` and
-`WhenScheduledMessagesAreExecuted` stamp nothing, and `GivenReceived` stamps only a Document role, so an arranging
-message never becomes the act. The DCB model steps stamp an aggregate. See
+`WhenScheduledMessagesAreExecuted` stamp no role on the slice, and `GivenReceived` stamps only a Document role, so an
+arranging message never becomes the act. The DCB model steps stamp an aggregate. See
 [Binding, not roles](https://bobcat.jasperfx.net/marker-steps#event-model-roles) for how the generator reads them.
 
 An act with a `GET` or `HEAD` trigger and a `ReadModel` role (`WhenReading`, `WhenReadingRoute`) makes its slice a
 **Query**. Wolverine derives a read-only GET chain as a Query slice too, so the two halves agree when the model is
 merged (see [Exporting the Event Model](/guide/command-line#exporting-the-event-model)).
+
+### What a specification's body states {#what-a-specifications-body-states} <Badge type="tip" text="7.0" />
+
+<!-- JEREMY: new section for GH-6022, written from the generator's behaviour on Bobcat 1.2.2; yours to reword. -->
+
+The roles give a slice its shape. The same build also writes each specification's **body**, the example it states:
+the events given, the one act and the outcomes. `describe-event-model --specs` prints it under the slice and a
+monitor draws it beside the specification's verdict (see
+[Linking slices to their specifications](/guide/command-line#linking-slices-to-their-specifications)). The events,
+read models and messages on a body come from the roles. The steps below say the rest with `[EventModelAct(ActKind)]`
+and `[EventModelOutcome]`, which need Bobcat 1.2.2 or later:
+
+| Step | On the body |
+|---|---|
+| `WhenPublished(message)` | the act is a message published, where `WhenReceived` is a message received |
+| `WhenTimePasses(duration)`, `WhenTheClockAdvancesBy(duration)` | the act is time advancing by `duration` |
+| `WhenScheduledMessagesAreExecuted()` | the act is the scheduled messages executing |
+| `ThenRefusedWith(reason)`, `ThenRefusedWith(reason, mentioning)`, `ThenRefusedWith<TException>()` | a refusal, with its reason and the values it mentions |
+| `ThenValidationFails(reason)` | a refusal of the validation kind |
+| `ThenRefusedWithProblem(expected?)`, `ThenNotFound()` (`WolverineHttpSpec`) | a refusal of the problem details kind, and of the not found kind |
+| `ThenNoEvents()` | nothing was emitted |
+| `ThenTheConsistencyBoundaryIs(expected)` | a boundary expectation |
+| `ThenAConcurrentEventWouldConflict…`, `ThenAConcurrentEventWouldNotConflict…` | the event types that would and would not conflict, folded into the boundary expectation |
+| `ThenMessageScheduled…`, `ThenMessagesScheduled(…)` | the message it names is caused as *scheduled* rather than sent |
+
+A value reaches the body only when the specification writes it as a compile-time constant. `ThenRefusedWith("Email
+already in use", "joe@example.com")` carries its reason and the address; a reason held in a variable leaves the
+refusal stated with no reason, and an `EventTagQuery` built in the test leaves the boundary stated without its
+query. The one exception is a time step: a `TimeSpan` is never a constant, so the body carries the argument as the
+test wrote it, `TimeSpan.FromDays(14)` or `5.Minutes()`. `WhenActing` and `WhenTracked` run a lambda and leave the
+act unsaid. `ThenNotEmitted<T>` and `ThenCommandRefused()` state nothing.
+
+<!-- JEREMY: ThenNotEmitted<T> was named in GH-6022 for NothingEmitted but it only says "no T", so it was left off; see the PR. -->
+
+The last act is the specification's. When that is a time step or `WhenScheduledMessagesAreExecuted`, the message
+received before it arranged the specification and is no longer the slice's command, so bind such a specification to
+the slice it is about, as the [saga samples](https://github.com/JasperFx/wolverine/tree/main/src/Samples/EventSourcedSagas)
+do for a timeout:
+
+```csharp
+[BobcatSpec(typeof(PaymentTimeout))]
+public async Task an_unpaid_fulfillment_is_cancelled_when_its_payment_times_out()
+{
+    await WhenReceived(new StartOrderFulfillment(OrderFulfillmentId, CustomerId, 100m));
+    await WhenScheduledMessagesAreExecuted();
+    // ...
+}
+```
+
+<!-- JEREMY: the paragraph above is a behaviour change worth your eye: before GH-6022 the StartOrderFulfillment in that spec was stamped as the slice's command. -->
+
+Like the roles, both attributes are read off the method a test calls: an `override` inherits them, and a method that
+hides or forwards to a vocabulary step has to re-declare them, or the step drops out of the body.
 
 ### Your own acts {#your-own-acts}
 
