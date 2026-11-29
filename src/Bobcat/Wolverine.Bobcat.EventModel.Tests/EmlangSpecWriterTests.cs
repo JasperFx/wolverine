@@ -363,6 +363,54 @@ public class EmlangSpecWriterTests
         specs.AllCode().ShouldContain("// The example names no AvailableDrivers identity, so this checks the only one.");
     }
 
+    /// <summary>
+    /// A single-stream view is keyed by its stream. The example names no identity value, so the test mints the stream's
+    /// key for the given; the view is read by that same key, not as the only one of its type. JasperFx/wolverine#6026:
+    /// the CritterCrush queue specs came out as ThenSingleReadModel with the "names no identity" comment for exactly this.
+    /// </summary>
+    private const string SummaryOfAMintedStream =
+        """
+        slices:
+          Ordering:
+            steps:
+              - c: Member/Place Order
+                props: { orderId: order-123, total: 12.5 }
+              - e: Member/Order Placed
+                props: { orderId: order-123 }
+              - v: Member/Order Summary
+            tests:
+              AnOrderIsSummarised:
+                given: [{ e: Member/Order Placed }]
+                then: [{ v: Member/Order Summary, props: { total: 12.5 } }]
+        """;
+
+    [Fact]
+    public void a_view_of_a_stream_whose_key_the_test_minted_is_checked_by_that_key()
+    {
+        var (specs, _) = generate(SummaryOfAMintedStream);
+        var all = specs.AllCode();
+
+        // Minted: the example gives orderId no value
+        all.ShouldContain("var theOrder = Guid.CreateVersion7();");
+        all.ShouldContain("await ThenReadModel<OrderSummary>(theOrder, Specify<OrderSummary>().With(x => x.Total, 12.5m));");
+        all.ShouldNotContain("ThenSingleReadModel<OrderSummary>");
+        all.ShouldNotContain("names no OrderSummary identity");
+        specs.Report.ShouldNotContain(x => x.Contains("checked as the only OrderSummary"));
+    }
+
+    [Fact]
+    public void a_view_of_a_strong_typed_stream_whose_key_the_test_minted_is_checked_by_that_key()
+    {
+        var board = EmlangReader.Read(SummaryOfAMintedStream);
+        var model = EmlangImport.ToCurated(board, "Shop").Model;
+        var ids = StrongTypedIds.For(model, CSharpModelWriter.StubNames(model));
+        var all = EmlangSpecWriter.Write(board, model, "Shop", null, null, ids, ActStyle.Message).AllCode();
+
+        all.ShouldContain("var theOrder = new OrderId(Guid.CreateVersion7());");
+        all.ShouldContain("await ThenReadModel<OrderSummary>(theOrder, Specify<OrderSummary>().With(x => x.Total, 12.5m));");
+        all.ShouldNotContain("ThenSingleReadModel<OrderSummary>");
+    }
+
     [Fact]
     public void a_refusal_names_the_values_the_model_gives_it()
     {

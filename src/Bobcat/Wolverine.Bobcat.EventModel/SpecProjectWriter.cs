@@ -87,7 +87,22 @@ public static class SpecProjectWriter
     internal const string XunitV3Version = "4.0.2";
     internal const string TestSdkVersion = "17.14.1";
     internal const string XunitRunnerVisualStudioVersion = "4.0.1";
-    internal const string AlbaVersion = "8.5.2";
+
+    /// <summary>
+    /// The Alba a generated spec project pins: the one WolverineFx.Bobcat.Http depends on in the Wolverine build that
+    /// produced this package, stamped by that build from the repository's central package version (<c>AlbaVersion</c>
+    /// assembly metadata), the same way <see cref="BobcatVersion"/> is.
+    /// </summary>
+    /// <remarks>
+    /// JasperFx/wolverine#6023. This was the literal <c>8.5.2</c>, which stayed behind when WolverineFx.Bobcat.Http moved
+    /// to Alba 9: a spec project with the HTTP acts then failed its first restore with NU1605 (a package downgrade). Read
+    /// from the build, the pin cannot drift from the dependency again.
+    /// </remarks>
+    internal static string AlbaVersion
+        => typeof(SpecProjectWriter).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+               .FirstOrDefault(x => x.Key == "AlbaVersion")?.Value is { Length: > 0 } stamped
+            ? stamped
+            : throw new InvalidOperationException("This WolverineFx.Bobcat.EventModel carries no AlbaVersion metadata; it was not built from the Wolverine repository.");
 
     /// <summary>
     /// The Bobcat packages' version when <c>--bobcat-version</c> does not say: the Bobcat this package was built

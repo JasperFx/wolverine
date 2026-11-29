@@ -1639,7 +1639,7 @@ public static class EmlangSpecWriter
         private string? idOf(ReadModelOutcome outcome, string typeName, Ref view)
         {
             if (outcome.Id is { Length: > 0 } id) return _ids.TryGetValue(id, out var local) ? local.Variable : quote(id);
-            return outcome.Shape == ReadModelShape.None && view.Values.Count == 0 && _ids.Count == 0 ? null : documentKey(typeName, view);
+            return outcome.Shape == ReadModelShape.None && view.Values.Count == 0 && anyIdentity() is null ? null : documentKey(typeName, view);
         }
 
         /// <summary>
@@ -1831,9 +1831,15 @@ public static class EmlangSpecWriter
             return anyIdentity();
         }
 
-        /// <summary>The test's first identity, which is usually the stream the view is projected from.</summary>
+        /// <summary>
+        /// The test's first identity, which is usually the stream the view is projected from: the first Guid-valued one
+        /// the example names, else the key minted for the first stream the test arranged or started. A single-stream
+        /// view is keyed by its stream, so a given that names no identity value still says which document to read
+        /// (JasperFx/wolverine#6026: the CritterCrush queue specs fell back to ThenSingleReadModel for exactly this).
+        /// </summary>
         private string? anyIdentity()
-            => _ids.Values.FirstOrDefault(x => _context.Primitive(x.Type) == "Guid").Variable;
+            => _ids.Values.FirstOrDefault(x => _context.Primitive(x.Type) == "Guid").Variable
+               ?? _streams.Values.FirstOrDefault();
 
         /// <summary>
         /// A view arranged directly: its example as a partial, with the document's <c>Id</c> set to the

@@ -22,6 +22,9 @@ public sealed class AppointmentsHost : IAsyncLifetime
                         m.DisableNpgsqlLogging = true;
                         m.Projections.Snapshot<Appointment>(SnapshotLifecycle.Inline);
 
+                        // A snapshot keyed by a strong-typed identity, loaded through LoadAsync<T>(object) (wolverine#6026)
+                        m.Projections.Snapshot<Visit>(SnapshotLifecycle.Inline);
+
                         // A multi-stream view, which ThenSingleReadModel refuses (wolverine#4865)
                         m.Projections.Add<PatientAppointmentsProjection>(ProjectionLifecycle.Inline);
                     })
