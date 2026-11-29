@@ -451,15 +451,20 @@ Several spec assemblies go after a single `--specs`. A path that does not exist 
 with no manifest is reported and skipped.
 
 A specification can carry its *body* <Badge type="tip" text="7.0" /> -- the example it states: the events given,
-the one act (a message received, an HTTP request, a query, time passing) and the outcomes (events, a read model, a
-refusal). When a bound specification has one, `describe-event-model` lists those steps under the slice as `given` /
+the one act (a message received or published, an HTTP request, a query, time passing, the scheduled messages
+executing) and the outcomes (events, a read model, a message sent or scheduled, a refusal, a consistency boundary,
+nothing emitted). When a bound specification has one, `describe-event-model` lists those steps under the slice as `given` /
 `when` / `then` lines beneath its `spec:` line, and `event-model` writes them as `specifications[].body` on the
 slice. A body comes from the spec project's generated manifest or from a declaration's
 `LinksToSpecification(identity, body)` in an `EventModelDefinition`; the manifest's body replaces a declared one
 for the same identity, and a declared one stands when the manifest's entry has none. Wolverine never fills a body
 from the code it derives a slice from. A specification with no body is listed by its identity alone, as before.
 
-<!-- JEREMY: the manifest only carries bodies once Bobcat 1.3 (JasperFx/bobcat#861) ships; worth naming the Bobcat version here? -->
+A specification written on WolverineFx.Bobcat states its refusals, boundary expectations, scheduled messages and
+time steps from the vocabulary itself; see
+[What a specification's body states](/guide/testing-with-bobcat#what-a-specifications-body-states).
+
+<!-- JEREMY: the manifest carries bodies from Bobcat 1.2.2 (JasperFx/bobcat#861), and WolverineFx.Bobcat's refusal, boundary and time steps reach them from GH-6022; worth naming the Bobcat version here? -->
 
 ### Drawing the model as a Mermaid diagram <Badge type="tip" text="7.0" />
 

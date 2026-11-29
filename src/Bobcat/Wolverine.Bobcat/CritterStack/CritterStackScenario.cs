@@ -1535,6 +1535,7 @@ public class CritterStackScenario
     };
 
     /// <summary>The act appended nothing — the refusal half of a guard.</summary>
+    [EventModelOutcome(OutcomeKind.NothingEmitted)]
     public void ThenNoEvents()
     {
         using var step = ScenarioRecorder.Step("Then", "no events are emitted");
@@ -1735,6 +1736,7 @@ public class CritterStackScenario
     /// of an <see cref="AggregateException" />'s, so a refusal wrapped by the act's plumbing is still found.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="reason" /> is empty or whitespace, which every refusal contains.</exception>
+    [EventModelOutcome(OutcomeKind.Refusal, nameof(reason))]
     public void ThenRefusedWith(string reason) => assertRefusal($"refused with \"{reason}\"", reason);
 
     /// <summary>
@@ -1746,6 +1748,7 @@ public class CritterStackScenario
     /// Checked against the refusal's text, an HTTP endpoint's ProblemDetails or the exception the act
     /// threw, so it holds for both and asks nothing of how the refusal is built.
     /// </remarks>
+    [EventModelOutcome(OutcomeKind.Refusal, nameof(reason), Mentioning = nameof(mentioning))]
     public void ThenRefusedWith(string reason, params object[] mentioning)
     {
         requireReason(reason);
@@ -1786,6 +1789,7 @@ public class CritterStackScenario
     /// and it matches <paramref name="expected" /> when one is given: a partial object naming the
     /// members a spec is about, as in <c>Specify&lt;EmailAlreadyInUse&gt;().With(x =&gt; x.Email, …)</c>.
     /// </summary>
+    [EventModelOutcome(OutcomeKind.Refusal)]
     public TException? ThenRefusedWith<TException>(object? expected = null) where TException : Exception
     {
         if (expected is not null and not IPartialObject)
@@ -1848,6 +1852,7 @@ public class CritterStackScenario
     /// <see cref="ThenRefusedWith(string)" />, worded for a command.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="reason" /> is empty or whitespace, which every refusal contains.</exception>
+    [EventModelOutcome(OutcomeKind.ValidationRefusal, nameof(reason))]
     public void ThenValidationFails(string reason) => assertRefusal($"validation fails with \"{reason}\"", reason);
 
     /// <summary>
@@ -2559,6 +2564,7 @@ public class CritterStackScenario
 
     /// <summary>Move the clock forward by <paramref name="duration" />.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="duration" /> is negative: the clock only advances.</exception>
+    [EventModelAct(ActKind.TimeAdvances, From = nameof(duration))]
     public void WhenTheClockAdvancesBy(TimeSpan duration)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(duration, TimeSpan.Zero);
@@ -2568,6 +2574,7 @@ public class CritterStackScenario
 
     /// <summary><paramref name="duration" /> passes: the clock moves forward by it.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="duration" /> is negative: time only passes forward.</exception>
+    [EventModelAct(ActKind.TimeAdvances, From = nameof(duration))]
     public void WhenTimePasses(TimeSpan duration)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(duration, TimeSpan.Zero);

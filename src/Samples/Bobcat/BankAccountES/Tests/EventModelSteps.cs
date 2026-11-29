@@ -416,6 +416,46 @@ public class EventModelSteps(BankAccountHost app)
             $"{slice} binds [{string.Join(", ", specs.Select(x => x.Identity))}], expected '{identity}'.");
     }
 
+    // wolverine#6022: the body a spec states, carried through the merge beside its identity
+    private SpecificationBody? bodyOf(string slice, string identity)
+    {
+        if (sliceNamed(slice) is not { } s) return null;
+        var spec = s.Specifications.FirstOrDefault(x => x.Identity == identity);
+        if (spec is null)
+        {
+            SpecAssert.Fail($"{slice} binds [{string.Join(", ", s.Specifications.Select(x => x.Identity))}], expected '{identity}'.");
+            return null;
+        }
+
+        if (spec.Body is null) SpecAssert.Fail($"The specification '{identity}' carries no body.");
+        return spec.Body;
+    }
+
+    [Then("the specification {identity} of the {slice} slice is refused as {kind} with {reason}")]
+    public void TheSpecificationIsRefused(string slice, string identity, SpecificationRefusalKind kind, string reason)
+    {
+        if (bodyOf(slice, identity) is not { } body) return;
+        var refusals = body.Outcomes.Where(x => x.Kind == SpecificationOutcomeKind.Refusal).ToList();
+        SpecAssert.Fact(refusals.Any(x => x.RefusalKind == kind && x.Reason == reason),
+            $"'{identity}' states the refusals [{string.Join(" | ", refusals.Select(x => $"{x.RefusalKind}: {x.Reason}"))}], expected {kind}: {reason}.");
+    }
+
+    [Then("the specification {identity} of the {slice} slice emits nothing")]
+    public void TheSpecificationEmitsNothing(string slice, string identity)
+    {
+        if (bodyOf(slice, identity) is not { } body) return;
+        SpecAssert.Fact(body.Outcomes.Any(x => x.Kind == SpecificationOutcomeKind.NothingEmitted),
+            $"'{identity}' states [{string.Join(" | ", body.Outcomes.Select(x => x.Kind))}], expected NothingEmitted among them.");
+    }
+
+    [Then("the specification {identity} of the {slice} slice acts by {kind}")]
+    public void TheSpecificationActsBy(string slice, string identity, SpecificationActKind kind)
+    {
+        if (bodyOf(slice, identity) is not { } body) return;
+        SpecAssert.Fact(body.Act?.Kind == kind,
+            $"'{identity}' acts by {body.Act?.Kind.ToString() ?? "nothing it states"}, expected {kind}.");
+    }
+
     private static string describeHotspots(EventModelSliceDescriptor slice)
         => string.Join(" | ", slice.Hotspots.Select(h => $"{h.Origin}: {h.Text}"));
 }

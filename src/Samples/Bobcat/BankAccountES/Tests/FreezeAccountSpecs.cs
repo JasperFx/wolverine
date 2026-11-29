@@ -27,5 +27,21 @@ public class FreezeAccountSpecs(BankAccountHost app) : BankAccountSpec(app)
         ThenEmitted<AccountFrozen>();
         await ThenReadModel<Account>(accountId, Specify<Account>().With(x => x.IsFrozen, true));
     }
+
+    /// <summary>
+    /// wolverine#6022: a refusal. <c>ThenValidationFails</c> and <c>ThenNoEvents</c> declare what they assert, so the
+    /// body this spec hands the Event Model says the freeze was refused as invalid and emitted nothing.
+    /// </summary>
+    [BobcatSpec(typeof(FreezeAccount), Domain = "Banking", TriggeredBy = "The fraud desk")]
+    public async Task freezing_an_account_without_a_reason_is_refused()
+    {
+        var accountId = Guid.NewGuid();
+        await GivenEvents<Account>(accountId, new AccountOpened(accountId, Guid.NewGuid(), "USD"));
+
+        await WhenReceived(new FreezeAccount(accountId, ""));
+
+        ThenValidationFails("Validation failure on: FreezeAccount");
+        ThenNoEvents();
+    }
 }
 // #endregion freeze-account
