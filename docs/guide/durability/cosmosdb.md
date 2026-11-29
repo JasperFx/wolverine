@@ -342,6 +342,14 @@ Available side effect operations:
 - `CosmosDbOps.Store<T>(document)` - Upsert a document
 - `CosmosDbOps.Delete(id, partitionKey)` - Delete a document by id and partition key
 
+## Entity Attribute Loading
+
+The CosmosDb integration supports the [Entity attribute usage](/guide/handlers/persistence.html#automatically-loading-entities-to-method-parameters)
+for both message handlers and HTTP endpoints. The identity is always a `string`, and the document is read by its `id`
+from the "undefined" partition, which is where a document with no `partitionKey` value of its own lands when it's
+written through `CosmosDbOps.Store()` or the storage side effects. A document that does carry a `partitionKey` value
+lives in that partition instead, and `[Entity]` will not find it.
+
 ## Outbox Pattern
 
 You can use the `ICosmosDbOutbox` interface to combine CosmosDB operations with outgoing messages

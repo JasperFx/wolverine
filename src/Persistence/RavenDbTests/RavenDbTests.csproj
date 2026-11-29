@@ -16,6 +16,8 @@
         <PackageReference Include="GitHubActionsTestLogger" PrivateAssets="All" />
         <PackageReference Include="RavenDB.DependencyInjection" />
         <PackageReference Include="RavenDB.TestDriver" />
+        <!-- GH-5932: the [Entity] HTTP scenarios need an Alba host -->
+        <PackageReference Include="Alba" />
         <PackageReference Include="xunit.v3"/>
         <PackageReference Include="xunit.runner.visualstudio">
             <PrivateAssets>all</PrivateAssets>
