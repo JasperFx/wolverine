@@ -275,4 +275,27 @@ public class EventModel(BankAccountHost app)
         emSpec.BobcatReadsTheCommandBackWithTheFields("DepositFunds", "DepositFunds", "AccountId:UUID, Amount:Decimal");
         emSpec.BobcatReadsTheSpecificationBack("DepositFunds", "Bank Account Event Sourcing/deposit funds");
     }
+
+    /// <summary>
+    /// wolverine#6022: a spec's body says more than its roles. The refusal steps and <c>ThenNoEvents</c> declare
+    /// <c>[EventModelOutcome]</c>, so the specs that end in them reach the assembled model stating the refusal and
+    /// that nothing was emitted -- what <c>describe-event-model --specs</c> prints under the slice and a monitor
+    /// draws beside its verdict.
+    /// </summary>
+    [BobcatSpec]
+    public async Task a_specs_body_states_its_refusal_and_that_nothing_was_emitted()
+    {
+        await _model.AssembleEventModel();
+
+        const string refused = "Freeze Account/freezing an account without a reason is refused";
+        _model.TheSliceBindsTheSpecification("FreezeAccount", refused);
+        _model.TheSpecificationActsBy("FreezeAccount", refused, SpecificationActKind.MessageReceived);
+        _model.TheSpecificationIsRefused("FreezeAccount", refused, SpecificationRefusalKind.Validation, "Validation failure on: FreezeAccount");
+        _model.TheSpecificationEmitsNothing("FreezeAccount", refused);
+
+        const string overdrawn = "Bank Account Event Sourcing/withdrawing more than the balance leaves the account untouched";
+        _model.TheSpecificationActsBy("WithdrawFunds", overdrawn, SpecificationActKind.HttpRequest);
+        _model.TheSpecificationEmitsNothing("WithdrawFunds", overdrawn);
+        _model.TheSpecificationEmitsNothing("OpenAccount", "Bank Account Event Sourcing/open an account for a client who was never enrolled");
+    }
 }

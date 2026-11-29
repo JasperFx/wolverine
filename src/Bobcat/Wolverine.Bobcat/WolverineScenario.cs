@@ -358,6 +358,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// <param name="options">GH-4962. How the message is published, a tenant included.</param>
     /// <remarks>GH-5077. A delayed message is only scheduled, as for <see cref="WhenReceived" />.</remarks>
     [EventModelRole(SliceRole.Command, nameof(message))]
+    [EventModelAct(ActKind.MessagePublished)]
     public Task WhenPublished(object message,
         Func<TrackedSessionConfiguration, TrackedSessionConfiguration>? configureTracking = null,
         DeliveryOptions? options = null)
@@ -385,11 +386,13 @@ public partial class WolverineScenario : CritterStackScenario
     /// <para>
     /// With no act before it, or an act that scheduled nothing, the step fails and stops the scenario, saying what
     /// the last act did instead. No Event Model role or trigger: which messages are scheduled is known only at run
-    /// time, and the slice a spec describes is the one its command (or <c>[BobcatSpec(...)]</c>) names.
+    /// time. GH-6022: it is declared the act of kind <c>ScheduledMessagesExecute</c> for the specification's body,
+    /// so a spec whose last act it is names no command on its slice; <c>[BobcatSpec(...)]</c> names the slice.
     /// </para>
     /// </remarks>
     /// <param name="timeout">How long the replay waits for everything it caused to settle. <see cref="Timeout" /> by default.</param>
     /// <param name="playInline">Run a message for a local queue inline: only inline retries, no dead-lettering or compensation.</param>
+    [EventModelAct(ActKind.ScheduledMessagesExecute)]
     public Task WhenScheduledMessagesAreExecuted(TimeSpan? timeout = null, bool playInline = false)
         => root.playScheduledAsync(timeout ?? Timeout, playInline);
 
@@ -454,6 +457,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// <param name="timeout">How long the act waits for everything it caused to settle. <see cref="Timeout" /> by default.</param>
     /// <param name="playInline">Run a message for a local queue inline: only inline retries, no dead-lettering or compensation.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="duration" /> is negative: time only passes forward.</exception>
+    [EventModelAct(ActKind.TimeAdvances, From = nameof(duration))]
     public Task WhenTimePasses(TimeSpan duration, TimeSpan? timeout = null, bool playInline = false)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(duration, TimeSpan.Zero);
@@ -1236,6 +1240,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// judged whether the act succeeded or refused: a refusal decided over the same boundary. An act that
     /// loaded several boundaries names the one it means with <see cref="ThenTheConsistencyBoundaryIs{TModel}" />.
     /// </remarks>
+    [EventModelOutcome(OutcomeKind.BoundaryExpectation, nameof(expected))]
     public void ThenTheConsistencyBoundaryIs(EventTagQuery expected)
         => verifyBoundary(null, expected);
 
@@ -1245,6 +1250,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// for an act that loads more than one boundary.
     /// </summary>
     [EventModelRole(SliceRole.Aggregate, nameof(TModel))]
+    [EventModelOutcome(OutcomeKind.BoundaryExpectation, nameof(expected))]
     public void ThenTheConsistencyBoundaryIs<TModel>(EventTagQuery expected)
         => verifyBoundary(typeof(TModel), expected);
 
@@ -1258,6 +1264,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// The hypothetical event with its tags: <c>Tagged(new SeatReserved(...), theScreeningId)</c>, or
     /// <c>Specify&lt;SeatReserved&gt;().Tagged(theScreeningId)</c>. Only its type and tags count.
     /// </param>
+    [EventModelOutcome(OutcomeKind.WouldConflict, nameof(@event))]
     public void ThenAConcurrentEventWouldConflict(object @event)
         => verifyConcurrent(PartialMatching.ExpectedType(@event), Tagging.ExpectedTagsOf(@event), true);
 
@@ -1265,6 +1272,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// GH-4940. A concurrent <typeparamref name="TEvent" /> carrying <paramref name="tags" /> would have made
     /// the act fail with a concurrency conflict. See <see cref="ThenAConcurrentEventWouldConflict(object)" />.
     /// </summary>
+    [EventModelOutcome(OutcomeKind.WouldConflict, nameof(TEvent))]
     public void ThenAConcurrentEventWouldConflict<TEvent>(params object[] tags)
         => verifyConcurrent(typeof(TEvent), tags, true);
 
@@ -1273,6 +1281,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// read and its write would <b>not</b> conflict with it: the event falls outside every boundary the act
     /// loaded. The other half of <see cref="ThenAConcurrentEventWouldConflict(object)" />, decided the same way.
     /// </summary>
+    [EventModelOutcome(OutcomeKind.WouldNotConflict, nameof(@event))]
     public void ThenAConcurrentEventWouldNotConflict(object @event)
         => verifyConcurrent(PartialMatching.ExpectedType(@event), Tagging.ExpectedTagsOf(@event), false);
 
@@ -1280,6 +1289,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// GH-4940. A concurrent <typeparamref name="TEvent" /> carrying <paramref name="tags" /> would not
     /// conflict with the act. See <see cref="ThenAConcurrentEventWouldNotConflict(object)" />.
     /// </summary>
+    [EventModelOutcome(OutcomeKind.WouldNotConflict, nameof(TEvent))]
     public void ThenAConcurrentEventWouldNotConflict<TEvent>(params object[] tags)
         => verifyConcurrent(typeof(TEvent), tags, false);
 
@@ -1460,6 +1470,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// sooner than that long after the act. <see cref="WhenScheduledMessagesAreExecuted" /> runs it.
     /// </summary>
     [EventModelRole(SliceRole.Message, nameof(T))]
+    [EventModelOutcome(OutcomeKind.MessageScheduled)]
     public void ThenMessageScheduled<T>(TimeSpan? delay = null)
     {
         using var step = ScenarioRecorder.Step("Then",
@@ -1488,6 +1499,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// <see cref="ThenMessageScheduled{T}" /> checks when it is due.
     /// </summary>
     [EventModelRole(SliceRole.Message, nameof(expected))]
+    [EventModelOutcome(OutcomeKind.MessageScheduled)]
     public void ThenMessageScheduled(object expected)
     {
         var type = PartialMatching.ExpectedType(expected);
@@ -1506,6 +1518,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// counterpart of <c>ThenEventsInAnyOrder</c>: what a timeout-setting handler scheduled is judged as a whole.
     /// </summary>
     [EventModelRole(SliceRole.Message, nameof(messages))]
+    [EventModelOutcome(OutcomeKind.MessageScheduled)]
     public void ThenMessagesScheduled(params object[] messages)
     {
         var expected = flatten(messages).Select(x => x is Type type ? anyOf(type) : x).ToArray();

@@ -162,9 +162,10 @@ namespace Wolverine.Bobcat.Tests.CritterStackRoles
         [Fact]
         public void every_act_that_names_no_command_is_declared_an_act_on_both_twins()
         {
-            // bobcat#615: WhenActing runs a lambda, so without [EventModelAct] its slice would read as a View
+            // bobcat#615: WhenActing runs a lambda, so without [EventModelAct] its slice would read as a View. The acts
+            // that also say their kind (GH-6022: the clock steps) are pinned in SpecBodyAttributeTests
             string[] acts(Type type) => type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-                .Where(m => m.GetCustomAttribute<EventModelActAttribute>() is not null)
+                .Where(m => m.GetCustomAttribute<EventModelActAttribute>() is { Kind: null })
                 .Select(signatureOf).Order().ToArray();
 
             acts(typeof(CritterStackScenario)).ShouldBe(acts(typeof(CritterStackSpec)));

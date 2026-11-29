@@ -99,16 +99,19 @@ public abstract partial class WolverineSpec : CritterStackSpec
 
     /// <inheritdoc cref="WolverineScenario.WhenPublished" />
     [EventModelRole(SliceRole.Command, nameof(message))]
+    [EventModelAct(ActKind.MessagePublished)]
     public Task WhenPublished(object message,
         Func<TrackedSessionConfiguration, TrackedSessionConfiguration>? configureTracking = null,
         DeliveryOptions? options = null)
         => Scenario.WhenPublished(message, configureTracking, options);
 
     /// <inheritdoc cref="WolverineScenario.WhenScheduledMessagesAreExecuted" />
+    [EventModelAct(ActKind.ScheduledMessagesExecute)]
     public Task WhenScheduledMessagesAreExecuted(TimeSpan? timeout = null, bool playInline = false)
         => Scenario.WhenScheduledMessagesAreExecuted(timeout, playInline);
 
     /// <inheritdoc cref="WolverineScenario.WhenTimePasses(TimeSpan, TimeSpan?, bool)" />
+    [EventModelAct(ActKind.TimeAdvances, From = nameof(duration))]
     public Task WhenTimePasses(TimeSpan duration, TimeSpan? timeout = null, bool playInline = false)
         => Scenario.WhenTimePasses(duration, timeout, playInline);
 
@@ -154,23 +157,29 @@ public abstract partial class WolverineSpec : CritterStackSpec
     // ---- assert: the consistency boundary (GH-4940) --------------------------------------------
 
     /// <inheritdoc cref="WolverineScenario.ThenTheConsistencyBoundaryIs(JasperFx.Events.Tags.EventTagQuery)" />
+    [EventModelOutcome(OutcomeKind.BoundaryExpectation, nameof(expected))]
     public void ThenTheConsistencyBoundaryIs(JasperFx.Events.Tags.EventTagQuery expected) => Scenario.ThenTheConsistencyBoundaryIs(expected);
 
     /// <inheritdoc cref="WolverineScenario.ThenTheConsistencyBoundaryIs{TModel}(JasperFx.Events.Tags.EventTagQuery)" />
     [EventModelRole(SliceRole.Aggregate, nameof(TModel))]
+    [EventModelOutcome(OutcomeKind.BoundaryExpectation, nameof(expected))]
     public void ThenTheConsistencyBoundaryIs<TModel>(JasperFx.Events.Tags.EventTagQuery expected)
         => Scenario.ThenTheConsistencyBoundaryIs<TModel>(expected);
 
     /// <inheritdoc cref="WolverineScenario.ThenAConcurrentEventWouldConflict(object)" />
+    [EventModelOutcome(OutcomeKind.WouldConflict, nameof(@event))]
     public void ThenAConcurrentEventWouldConflict(object @event) => Scenario.ThenAConcurrentEventWouldConflict(@event);
 
     /// <inheritdoc cref="WolverineScenario.ThenAConcurrentEventWouldConflict{TEvent}(object[])" />
+    [EventModelOutcome(OutcomeKind.WouldConflict, nameof(TEvent))]
     public void ThenAConcurrentEventWouldConflict<TEvent>(params object[] tags) => Scenario.ThenAConcurrentEventWouldConflict<TEvent>(tags);
 
     /// <inheritdoc cref="WolverineScenario.ThenAConcurrentEventWouldNotConflict(object)" />
+    [EventModelOutcome(OutcomeKind.WouldNotConflict, nameof(@event))]
     public void ThenAConcurrentEventWouldNotConflict(object @event) => Scenario.ThenAConcurrentEventWouldNotConflict(@event);
 
     /// <inheritdoc cref="WolverineScenario.ThenAConcurrentEventWouldNotConflict{TEvent}(object[])" />
+    [EventModelOutcome(OutcomeKind.WouldNotConflict, nameof(TEvent))]
     public void ThenAConcurrentEventWouldNotConflict<TEvent>(params object[] tags) => Scenario.ThenAConcurrentEventWouldNotConflict<TEvent>(tags);
 
     // ---- assert: cascaded messages -----------------------------------------------------------
@@ -193,14 +202,17 @@ public abstract partial class WolverineSpec : CritterStackSpec
 
     /// <inheritdoc cref="WolverineScenario.ThenMessageScheduled{T}" />
     [EventModelRole(SliceRole.Message, nameof(T))]
+    [EventModelOutcome(OutcomeKind.MessageScheduled)]
     public void ThenMessageScheduled<T>(TimeSpan? delay = null) => Scenario.ThenMessageScheduled<T>(delay);
 
     /// <inheritdoc cref="WolverineScenario.ThenMessageScheduled(object)" />
     [EventModelRole(SliceRole.Message, nameof(expected))]
+    [EventModelOutcome(OutcomeKind.MessageScheduled)]
     public void ThenMessageScheduled(object expected) => Scenario.ThenMessageScheduled(expected);
 
     /// <inheritdoc cref="WolverineScenario.ThenMessagesScheduled" />
     [EventModelRole(SliceRole.Message, nameof(messages))]
+    [EventModelOutcome(OutcomeKind.MessageScheduled)]
     public void ThenMessagesScheduled(params object[] messages) => Scenario.ThenMessagesScheduled(messages);
 
     /// <inheritdoc cref="WolverineScenario.ThenNoMessageScheduled{T}" />

@@ -336,6 +336,7 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// response rather than an exception. Matched on <c>Title</c>, <c>Detail</c>, <c>Status</c>,
     /// <c>Type</c> and <c>Instance</c>: whichever the partial names.
     /// </remarks>
+    [EventModelOutcome(OutcomeKind.ProblemDetailsRefusal)]
     public async Task<ProblemDetails?> ThenRefusedWithProblem(object? expected = null)
     {
         if (expected is not null and not IPartialObject)
@@ -397,6 +398,7 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// The last HTTP act answered 404: a read of something that does not exist, as Wolverine.HTTP answers for a missing
     /// <c>[Document]</c>, <c>[Entity]</c> or <c>[ReadAggregate]</c>.
     /// </summary>
+    [EventModelOutcome(OutcomeKind.NotFoundRefusal)]
     public void ThenNotFound() => checkStatus("nothing is found (404)", 404);
 
     private void checkStatus(string stepText, int status)
