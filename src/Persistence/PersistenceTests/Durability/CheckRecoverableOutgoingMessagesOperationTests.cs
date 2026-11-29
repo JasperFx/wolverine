@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using Shouldly;
+using Wolverine;
 using Wolverine.Configuration;
 using Wolverine.Persistence.Durability;
 using Wolverine.RDBMS;
@@ -27,6 +28,9 @@ public class CheckRecoverableOutgoingMessagesOperationTests
     {
         theRuntime.Endpoints.Returns(theEndpoints);
 
+        // GH-6014. Recovery asks the transports whether it is the first thing to build a destination's endpoint
+        theRuntime.Options.Returns(new WolverineOptions());
+
         theOperation = new CheckRecoverableOutgoingMessagesOperation(Substitute.For<IMessageDatabase>(), theRuntime,
             NullLogger.Instance);
     }
@@ -39,14 +43,15 @@ public class CheckRecoverableOutgoingMessagesOperationTests
     [Fact]
     public async Task keep_recovering_other_destinations_when_one_transport_cannot_be_resolved()
     {
-        theEndpoints.GetOrBuildSendingAgent(TheUnknownDestination)
+        // Whether or not recovery passes a configuration for a new endpoint (GH-6014)
+        theEndpoints.GetOrBuildSendingAgent(TheUnknownDestination, Arg.Any<Action<Endpoint>?>())
             .Throws(new UnknownTransportException(
                 $"There is no known transport type that can send to the Destination {TheUnknownDestination}"));
 
         var knownAgent = Substitute.For<ISendingAgent>();
         knownAgent.Latched.Returns(false);
         knownAgent.Destination.Returns(TheKnownDestination);
-        theEndpoints.GetOrBuildSendingAgent(TheKnownDestination).Returns(knownAgent);
+        theEndpoints.GetOrBuildSendingAgent(TheKnownDestination, Arg.Any<Action<Endpoint>?>()).Returns(knownAgent);
 
         await theOperation.ReadResultsAsync(readerFor(TheUnknownDestination, TheKnownDestination), [],
             CancellationToken.None);

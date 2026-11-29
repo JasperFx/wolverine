@@ -367,3 +367,97 @@ public class release_incoming_uses_the_owner_index_4739 : ReleaseIncomingContext
         return (string)raw!;
     }
 }
+
+/// <summary>
+/// GH-6027. Host shutdown drains every listener at once, and each drain releases this node's rows for its own
+/// address. While the owner index was keyed on owner_id alone, every release seeked the node's whole in-flight range,
+/// across every listener, and so waited on (and deadlocked with) any in-flight mark-as-handled for another listener's
+/// row: that update takes the row's PK lock and then, because it sets owner_id to 0, its owner-index key. Keyed on
+/// (owner_id, received_at), a release touches only its own listener's rows
+/// </summary>
+[Collection("sqlserver")]
+public class release_incoming_does_not_wait_on_another_listeners_completion_6027 : ReleaseIncomingContext
+{
+    private static readonly Uri TheOtherAddress = new("local://two");
+
+    // Enough retained Handled rows that the optimizer seeks the owner index rather than scanning the inbox, as it
+    // does on any real inbox
+    private const int RetainedHandledRows = 20_000;
+
+    protected override string SchemaName => "release_incoming_6027";
+
+    protected override async Task seedAsync()
+    {
+        await using var conn = await openAsync();
+
+        await conn.CreateCommand(
+                $"""
+                 with n as (select top (@rows) row_number() over (order by (select null)) as i
+                            from sys.all_objects a cross join sys.all_objects b)
+                 insert into {SchemaName}.{DatabaseConstants.IncomingTable}
+                     (id, status, owner_id, body, message_type, received_at, keep_until)
+                 select newid(), 'Handled', 0, 0x01, 'test', @uri, dateadd(hour, 1, sysdatetimeoffset())
+                 from n
+                 """)
+            .With("rows", RetainedHandledRows)
+            .With("uri", TheAddress.ToString())
+            .ExecuteNonQueryAsync(CancellationToken.None);
+
+        // In flight for this node at both listeners
+        await givenTheInFlightRowsAsync();
+        await insertInFlightAsync(conn, TheOtherAddress);
+        await insertInFlightAsync(conn, TheOtherAddress);
+
+        await conn.CreateCommand(
+                $"update statistics {SchemaName}.{DatabaseConstants.IncomingTable} with fullscan")
+            .ExecuteNonQueryAsync(CancellationToken.None);
+    }
+
+    private async Task insertInFlightAsync(SqlConnection conn, Uri address)
+    {
+        await conn.CreateCommand(
+                $"insert into {SchemaName}.{DatabaseConstants.IncomingTable} (id, status, owner_id, body, message_type, received_at) values (@id, 'Incoming', @owner, 0x01, 'test', @uri)")
+            .With("id", Guid.NewGuid())
+            .With("owner", TheOwner)
+            .With("uri", address.ToString())
+            .ExecuteNonQueryAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task releasing_one_listener_does_not_wait_on_a_completion_at_another()
+    {
+        await using var conn = await openAsync();
+
+        var inFlightAtTheFirstAddress = (await conn.CreateCommand(
+                    $"select id from {SchemaName}.{DatabaseConstants.IncomingTable} where owner_id = @owner and received_at = @uri")
+                .With("owner", TheOwner)
+                .With("uri", TheAddress.ToString())
+                .FetchListAsync<Guid>(CancellationToken.None))
+            .First();
+
+        // A mark-as-handled at the first listener, still inside its handler's transaction
+        await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(CancellationToken.None);
+        var markAsHandled = conn.CreateCommand(
+                $"update {SchemaName}.{DatabaseConstants.IncomingTable} set status = 'Handled', keep_until = dateadd(hour, 1, sysdatetimeoffset()), owner_id = 0 where id = @id and received_at = @uri")
+            .With("id", inFlightAtTheFirstAddress)
+            .With("uri", TheAddress.ToString());
+        markAsHandled.Transaction = tx;
+        await markAsHandled.ExecuteNonQueryAsync(CancellationToken.None);
+
+        try
+        {
+            // The other listener drains meanwhile
+            var release = theDatabase.Inbox.ReleaseIncomingAsync(TheOwner, TheOtherAddress);
+            var finished = await Task.WhenAny(release, Task.Delay(5.Seconds(), CancellationToken.None));
+            finished.ShouldBeSameAs(release,
+                "releasing local://two waited on the open mark-as-handled of a local://one row");
+            await release;
+        }
+        finally
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+        }
+
+        (await inFlightOwnersAsync()).ShouldBe([0, 0, 0, TheOwner, TheOwner, AnotherOwner]);
+    }
+}
