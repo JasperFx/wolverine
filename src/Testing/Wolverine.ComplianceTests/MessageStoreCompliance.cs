@@ -2219,6 +2219,97 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
             "A due, promoted envelope must not report itself as scheduled for later. See GH-4673.");
     }
 
+    private async Task<List<Envelope>> storeDueScheduledBurstAsync(int count)
+    {
+        var envelopes = new List<Envelope>();
+        for (var i = 0; i < count; i++)
+        {
+            var envelope = ObjectMother.Envelope();
+            envelope.Status = EnvelopeStatus.Scheduled;
+            envelope.OwnerId = TransportConstants.AnyNode;
+            envelope.ScheduledTime = DateTimeOffset.UtcNow.AddMinutes(-1); // already due
+            envelopes.Add(envelope);
+        }
+
+        await thePersistence.Inbox.StoreIncomingAsync(envelopes);
+        return envelopes;
+    }
+
+    private static IWolverineRuntime promotionSpy(List<Envelope> promoted)
+    {
+        var spyRuntime = Substitute.For<IWolverineRuntime>();
+        spyRuntime
+            .EnqueueDirectlyAsync(Arg.Do<IReadOnlyList<Envelope>>(es => promoted.AddRange(es)))
+            .Returns(ValueTask.CompletedTask);
+        return spyRuntime;
+    }
+
+    /// <summary>
+    /// GH-6002. A burst of scheduled messages that come due together is drained by one poll, a batch of
+    /// <see cref="DurabilitySettings.RecoveryBatchSize" /> at a time while each batch comes back full. The poll
+    /// used to promote one batch and leave the rest for the next <see cref="DurabilitySettings.ScheduledJobPollingTime" />
+    /// tick, which held a burst to about 20 messages a second per store at the default settings
+    /// </summary>
+    [Fact]
+    public virtual async Task one_scheduled_poll_drains_a_burst_larger_than_one_batch()
+    {
+        if (thePersistence is not IMessageDatabase database) return;
+
+        var durabilitySettings = theHost.Services.GetRequiredService<DurabilitySettings>();
+
+        // Three and a half batches, all due now
+        var burst = durabilitySettings.RecoveryBatchSize * 3 + durabilitySettings.RecoveryBatchSize / 2;
+        var envelopes = await storeDueScheduledBurstAsync(burst);
+
+        var promoted = new List<Envelope>();
+        await database.PollForScheduledMessagesAsync(
+            promotionSpy(promoted), NullLogger.Instance, durabilitySettings, CancellationToken.None);
+
+        promoted.Count.ShouldBe(burst,
+            $"One poll should promote all {burst} due scheduled messages, not one batch of " +
+            $"{durabilitySettings.RecoveryBatchSize}. See GH-6002.");
+
+        // Each one exactly once
+        promoted.Select(x => x.Id).Distinct().Count().ShouldBe(burst);
+        envelopes.Select(x => x.Id).Except(promoted.Select(x => x.Id)).ShouldBeEmpty();
+
+        var counts = await thePersistence.Admin.FetchCountsAsync();
+        counts.Scheduled.ShouldBe(0);
+    }
+
+    /// <summary>
+    /// GH-6002. <see cref="DurabilitySettings.ScheduledJobMaxBatchesPerPoll" /> bounds how much of a burst one poll
+    /// takes. 1 is the behaviour before the drain loop: one batch per poll
+    /// </summary>
+    [Fact]
+    public virtual async Task one_scheduled_poll_takes_no_more_than_the_max_batches_per_poll()
+    {
+        if (thePersistence is not IMessageDatabase database) return;
+
+        var durabilitySettings = theHost.Services.GetRequiredService<DurabilitySettings>();
+        var originalMax = durabilitySettings.ScheduledJobMaxBatchesPerPoll;
+        durabilitySettings.ScheduledJobMaxBatchesPerPoll = 2;
+
+        try
+        {
+            var burst = durabilitySettings.RecoveryBatchSize * 3 + 1;
+            await storeDueScheduledBurstAsync(burst);
+
+            var promoted = new List<Envelope>();
+            await database.PollForScheduledMessagesAsync(
+                promotionSpy(promoted), NullLogger.Instance, durabilitySettings, CancellationToken.None);
+
+            promoted.Count.ShouldBe(durabilitySettings.RecoveryBatchSize * 2);
+
+            var counts = await thePersistence.Admin.FetchCountsAsync();
+            counts.Scheduled.ShouldBe(burst - durabilitySettings.RecoveryBatchSize * 2);
+        }
+        finally
+        {
+            durabilitySettings.ScheduledJobMaxBatchesPerPoll = originalMax;
+        }
+    }
+
     /// <summary>
     /// GH-4216, lifted out of GH-4209's PostgreSQL-only suite because neither case is partitioning-specific.
     /// Under <see cref="MessageIdentity.IdAndDestination"/> a row that merely shares an id at a *different*

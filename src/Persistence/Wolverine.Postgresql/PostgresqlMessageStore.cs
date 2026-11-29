@@ -788,12 +788,20 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
         builder.Append($" order by execution_time LIMIT {Durability.RecoveryBatchSize};");
     }
 
-    public override async Task PollForScheduledMessagesAsync(IWolverineRuntime runtime, ILogger logger,
+    public override Task PollForScheduledMessagesAsync(IWolverineRuntime runtime, ILogger logger,
+        DurabilitySettings durabilitySettings, CancellationToken cancellationToken)
+    {
+        // GH-6002: batch after batch while they come back full, each in its own short transaction
+        return ScheduledMessageDrain.DrainAsync(runtime, durabilitySettings, Durability.RecoveryBatchSize, logger,
+            token => pollOneScheduledBatchAsync(runtime, logger, durabilitySettings, token), cancellationToken);
+    }
+
+    private async Task<ScheduledBatch> pollOneScheduledBatchAsync(IWolverineRuntime runtime, ILogger logger,
         DurabilitySettings durabilitySettings, CancellationToken cancellationToken)
     {
         IReadOnlyList<Envelope> envelopes;
 
-        if (HasDisposed) return;
+        if (HasDisposed) return ScheduledBatch.None;
 
         await using var conn = await NpgsqlDataSource.OpenConnectionAsync(cancellationToken);
         try
@@ -821,8 +829,10 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
                 if (!envelopes.Any())
                 {
                     await tx.RollbackAsync(cancellationToken);
-                    return;
+                    return ScheduledBatch.None;
                 }
+
+                var fetched = envelopes.Count;
 
                 var (promotable, superseded) =
                     await discardSupersededScheduledEnvelopesAsync(conn, tx, envelopes, cancellationToken);
@@ -831,7 +841,7 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
                 {
                     await tx.CommitAsync(cancellationToken);
                     announceSupersededScheduledEnvelopes(logger, superseded);
-                    return;
+                    return new ScheduledBatch(fetched, []);
                 }
 
                 envelopes = promotable;
@@ -858,7 +868,12 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
 
                 // Judging that there's very little chance of errors here
                 await runtime.EnqueueDirectlyAsync(envelopes);
+
+                return new ScheduledBatch(fetched, envelopes);
             }
+
+            // Another node holds the scheduled job lock. Closing the connection ends the transaction
+            return ScheduledBatch.None;
         }
         finally
         {

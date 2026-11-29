@@ -1,5 +1,6 @@
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
+using Wolverine.Persistence.Durability;
 
 namespace Wolverine.CosmosDb.Internals.Durability;
 
@@ -22,29 +23,9 @@ public partial class CosmosDbDurabilityAgent
 
         try
         {
-            var queryText =
-                "SELECT * FROM c WHERE c.docType = @docType AND c.status = @status AND c.executionTime <= @now ORDER BY c.executionTime OFFSET 0 LIMIT @limit";
-            var query = new QueryDefinition(queryText)
-                .WithParameter("@docType", DocumentTypes.Incoming)
-                .WithParameter("@status", EnvelopeStatus.Scheduled)
-                .WithParameter("@now", DateTimeOffset.UtcNow)
-                .WithParameter("@limit", _settings.RecoveryBatchSize);
-
-            var incoming = new List<IncomingMessage>();
-            using var iterator = _container.GetItemQueryIterator<IncomingMessage>(query);
-
-            while (iterator.HasMoreResults)
-            {
-                var response = await iterator.ReadNextAsync(_combined.Token);
-                incoming.AddRange(response);
-            }
-
-            if (!incoming.Any())
-            {
-                return;
-            }
-
-            await promoteScheduledMessages(incoming);
+            // GH-6002: batch after batch while they come back full, all under the one scheduled job lock
+            await ScheduledMessageDrain.DrainAsync(_runtime, _settings, _settings.RecoveryBatchSize, _logger,
+                promoteOneScheduledBatchAsync, _combined.Token);
         }
         catch (Exception e)
         {
@@ -63,6 +44,34 @@ public partial class CosmosDbDurabilityAgent
         }
     }
 
+    private async Task<ScheduledBatch> promoteOneScheduledBatchAsync(CancellationToken token)
+    {
+        var queryText =
+            "SELECT * FROM c WHERE c.docType = @docType AND c.status = @status AND c.executionTime <= @now ORDER BY c.executionTime OFFSET 0 LIMIT @limit";
+        var query = new QueryDefinition(queryText)
+            .WithParameter("@docType", DocumentTypes.Incoming)
+            .WithParameter("@status", EnvelopeStatus.Scheduled)
+            .WithParameter("@now", DateTimeOffset.UtcNow)
+            .WithParameter("@limit", _settings.RecoveryBatchSize);
+
+        var incoming = new List<IncomingMessage>();
+        using var iterator = _container.GetItemQueryIterator<IncomingMessage>(query);
+
+        while (iterator.HasMoreResults)
+        {
+            var response = await iterator.ReadNextAsync(token);
+            incoming.AddRange(response);
+        }
+
+        if (!incoming.Any())
+        {
+            return ScheduledBatch.None;
+        }
+
+        var envelopes = await promoteScheduledMessages(incoming);
+        return new ScheduledBatch(incoming.Count, envelopes);
+    }
+
     /// <summary>
     /// GH-5713. Hands every promoted envelope to the listener for its own <c>Destination</c>, through
     /// <c>runtime.EnqueueDirectlyAsync</c>, like every relational store's poller. It used to enqueue everything onto
@@ -76,7 +85,7 @@ public partial class CosmosDbDurabilityAgent
     /// routing by <c>Destination</c> delivers it there as before. <c>EnqueueDirectlyAsync</c> also hands back to any
     /// node whatever it could not hand over.</para>
     /// </summary>
-    private async Task promoteScheduledMessages(List<IncomingMessage> incoming)
+    private async Task<IReadOnlyList<Envelope>> promoteScheduledMessages(List<IncomingMessage> incoming)
     {
         var envelopes = incoming.Select(x => x.Read()).ToList();
 
@@ -105,5 +114,7 @@ public partial class CosmosDbDurabilityAgent
         }
 
         await _runtime.EnqueueDirectlyAsync(envelopes);
+
+        return envelopes;
     }
 }

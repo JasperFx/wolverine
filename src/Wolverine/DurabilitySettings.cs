@@ -826,6 +826,25 @@ public class DurabilitySettings : IDescribeMyself
     /// </summary>
     public TimeSpan ScheduledJobPollingTime { get; set; } = 5.Seconds();
 
+    /// <summary>
+    ///     GH-6002. The most batches of <see cref="RecoveryBatchSize" /> due scheduled messages one scheduled job poll
+    ///     promotes. A poll keeps taking batches while each one comes back full, so a burst of messages that come due
+    ///     together drains in one poll instead of one batch every <see cref="ScheduledJobPollingTime" />. Each batch
+    ///     takes and releases the scheduled job lock in its own short transaction.
+    ///
+    ///     <para>The poll also stops once it has run for <see cref="ScheduledJobPollingTime" />, or once a local queue it
+    ///     feeds is at its buffering limit or is not accepting messages, so other nodes get a share of a large burst.
+    ///     Default is 100. 1 is the 6.x behaviour of one batch per poll, which
+    ///     <see cref="WolverineOptions.RestoreV6Defaults" /> puts back. A value set explicitly always wins.</para>
+    /// </summary>
+    public int ScheduledJobMaxBatchesPerPoll
+    {
+        get => _scheduledJobMaxBatchesPerPoll ?? (V6DefaultsRestored ? 1 : 100);
+        set => _scheduledJobMaxBatchesPerPoll = value;
+    }
+
+    private int? _scheduledJobMaxBatchesPerPoll;
+
     public int AssignedNodeNumber { get; internal set; } = Guid.NewGuid().ToString().GetDeterministicHashCode();
 
     public CancellationToken Cancellation => _cancellation.Token;
@@ -1529,6 +1548,7 @@ public class DurabilitySettings : IDescribeMyself
         desc.AddValue(nameof(NodeReassignmentPollingTime), NodeReassignmentPollingTime);
         desc.AddValue(nameof(MetricsCollectionSamplingInterval), MetricsCollectionSamplingInterval);
         desc.AddValue(nameof(ScheduledJobPollingTime), ScheduledJobPollingTime);
+        desc.AddValue(nameof(ScheduledJobMaxBatchesPerPoll), ScheduledJobMaxBatchesPerPoll);
         desc.AddValue(nameof(HealthCheckPollingTime), HealthCheckPollingTime);
         desc.AddValue(nameof(TransientFailureRestartMaxBackoff), TransientFailureRestartMaxBackoff);
         desc.AddValue(nameof(StaleNodeTimeout), StaleNodeTimeout);

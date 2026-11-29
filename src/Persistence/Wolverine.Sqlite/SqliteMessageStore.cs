@@ -549,12 +549,20 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
                $"where status = '{EnvelopeStatus.Scheduled}' and ({string.Join(" or ", clauses)})";
     }
 
-    public override async Task PollForScheduledMessagesAsync(IWolverineRuntime runtime, ILogger logger,
+    public override Task PollForScheduledMessagesAsync(IWolverineRuntime runtime, ILogger logger,
+        DurabilitySettings durabilitySettings, CancellationToken cancellationToken)
+    {
+        // GH-6002: batch after batch while they come back full, each in its own short transaction
+        return ScheduledMessageDrain.DrainAsync(runtime, durabilitySettings, Durability.RecoveryBatchSize, logger,
+            token => pollOneScheduledBatchAsync(runtime, durabilitySettings, token), cancellationToken);
+    }
+
+    private async Task<ScheduledBatch> pollOneScheduledBatchAsync(IWolverineRuntime runtime,
         DurabilitySettings durabilitySettings, CancellationToken cancellationToken)
     {
         IReadOnlyList<Envelope> envelopes;
 
-        if (HasDisposed) return;
+        if (HasDisposed) return ScheduledBatch.None;
 
         await using var conn = await DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
@@ -574,7 +582,7 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
             if (!envelopes.Any())
             {
                 await tx.RollbackAsync(cancellationToken);
-                return;
+                return ScheduledBatch.None;
             }
 
             await using var reassign = conn.CreateCommand("");
@@ -592,6 +600,8 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
                 durabilitySettings.AssignedNodeNumber);
 
             await runtime.EnqueueDirectlyAsync(envelopes);
+
+            return new ScheduledBatch(envelopes.Count, envelopes);
         }
         finally
         {

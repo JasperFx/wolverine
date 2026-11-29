@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Oracle.ManagedDataAccess.Client;
 using Weasel.Oracle;
 using Wolverine.Oracle.Util;
+using Wolverine.Persistence.Durability;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
 
@@ -10,10 +11,18 @@ namespace Wolverine.Oracle;
 
 internal partial class OracleMessageStore
 {
-    public async Task PollForScheduledMessagesAsync(IWolverineRuntime runtime, ILogger logger,
+    public Task PollForScheduledMessagesAsync(IWolverineRuntime runtime, ILogger logger,
         DurabilitySettings durabilitySettings, CancellationToken cancellationToken)
     {
-        if (HasDisposed) return;
+        // GH-6002: batch after batch while they come back full, each in its own short transaction
+        return ScheduledMessageDrain.DrainAsync(runtime, durabilitySettings, _durability.RecoveryBatchSize, logger,
+            token => pollOneScheduledBatchAsync(runtime, durabilitySettings, token), cancellationToken);
+    }
+
+    private async Task<ScheduledBatch> pollOneScheduledBatchAsync(IWolverineRuntime runtime,
+        DurabilitySettings durabilitySettings, CancellationToken cancellationToken)
+    {
+        if (HasDisposed) return ScheduledBatch.None;
 
         await using var conn = await _dataSource.OpenConnectionAsync(cancellationToken);
         try
@@ -55,7 +64,7 @@ internal partial class OracleMessageStore
                 if (envelopes.Count == 0)
                 {
                     await tx.RollbackAsync(cancellationToken);
-                    return;
+                    return ScheduledBatch.None;
                 }
 
                 await using var reassignCmd = conn.CreateCommand("");
@@ -72,7 +81,12 @@ internal partial class OracleMessageStore
                     durabilitySettings.AssignedNodeNumber);
 
                 await runtime.EnqueueDirectlyAsync(envelopes);
+
+                return new ScheduledBatch(envelopes.Count, envelopes);
             }
+
+            // Another node holds the scheduled job lock
+            return ScheduledBatch.None;
         }
         finally
         {
