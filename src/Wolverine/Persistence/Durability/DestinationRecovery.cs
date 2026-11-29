@@ -1,3 +1,4 @@
+using Wolverine.Configuration;
 using Microsoft.Extensions.Logging;
 using Wolverine.Logging;
 using Wolverine.Runtime;
@@ -19,6 +20,31 @@ internal static class DestinationRecovery
     public static RecoveryLanes? LanesFor(IWolverineRuntime runtime)
     {
         return (runtime as WolverineRuntime)?.RecoveryLanes;
+    }
+
+    /// <summary>
+    /// GH-6014. The sending agent that recovered outgoing envelopes for <paramref name="destination"/> go through. A row
+    /// in the outbox is durable by definition, so when the recovery is the first thing to build the destination's
+    /// endpoint (a conventionally routed exchange this node has not published to yet, say), that endpoint is built
+    /// durable wherever its transport supports it. Without a subscription at compile time the durable outbox policy
+    /// would skip it, leave it inline for the rest of the process, and the recovered row would never be deleted. An
+    /// endpoint the application already configured is left as it is
+    /// </summary>
+    public static ISendingAgent SendingAgentForRecovery(IWolverineRuntime runtime, Uri destination)
+    {
+        var transport = runtime.Options.Transports.ForScheme(destination.Scheme);
+        // Not TryGetEndpoint(): the broker transports create the endpoint on a miss
+        var isNew = transport != null && !transport.Endpoints().Any(x => x.Uri == destination);
+
+        return runtime.Endpoints.GetOrBuildSendingAgent(destination, isNew ? makeDurable : null);
+    }
+
+    private static void makeDurable(Endpoint endpoint)
+    {
+        if (endpoint.SupportsMode(EndpointMode.Durable))
+        {
+            endpoint.Mode = EndpointMode.Durable;
+        }
     }
 
     /// <summary>
@@ -183,6 +209,14 @@ internal static class DestinationRecovery
             try
             {
                 await sendingAgent.EnqueueOutgoingAsync(envelope).ConfigureAwait(false);
+
+                // GH-6014. A durable agent deletes the row once the envelope is sent. Any other agent never touches the
+                // outbox, so the row would stay, owned by this node, to be recovered and sent again on every later
+                // recovery. It has been handed off now, so it goes
+                if (!sendingAgent.IsDurable)
+                {
+                    await store.Outbox.DeleteOutgoingAsync(envelope).ConfigureAwait(false);
+                }
             }
             catch (Exception e)
             {
