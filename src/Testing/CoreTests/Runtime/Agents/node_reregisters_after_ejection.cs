@@ -74,6 +74,8 @@ public class node_reregisters_after_ejection
         // The heartbeat/assignment persistence reports the row is gone (peer ejection).
         _persistence.MarkHealthCheckAsync(Arg.Any<WolverineNode>(), Arg.Any<CancellationToken>())
             .Returns(false);
+        _persistence.TryClaimAssignmentAsync(_options.UniqueNodeId, _capabilityAndAgent, Arg.Any<CancellationToken>())
+            .Returns(true);
 
         await controller.StartAgentAsync(_capabilityAndAgent);
 
@@ -86,10 +88,66 @@ public class node_reregisters_after_ejection
             Arg.Any<CancellationToken>());
 
         // ...and the node's running agents' assignment rows are restored.
-        await _persistence.Received(1).AssignAgentsAsync(
-            _options.UniqueNodeId,
-            Arg.Is<IReadOnlyList<Uri>>(list => list.Contains(_capabilityAndAgent)),
-            Arg.Any<CancellationToken>());
+        await _persistence.Received(1).TryClaimAssignmentAsync(
+            _options.UniqueNodeId, _capabilityAndAgent, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task does_not_take_back_an_agent_a_peer_took_over_after_the_ejection()
+    {
+        var controller = await startedControllerAsync();
+
+        _persistence.MarkHealthCheckAsync(Arg.Any<WolverineNode>(), Arg.Any<CancellationToken>())
+            .Returns(true);
+        await controller.StartAgentAsync(_capabilityAndAgent);
+        _persistence.ClearReceivedCalls();
+
+        // The node was frozen past StaleNodeTimeout, a peer ejected it and now runs the agent under its own
+        // row, and the node's next heartbeat finds its row gone while it still runs its old copy.
+        _persistence.MarkHealthCheckAsync(Arg.Any<WolverineNode>(), Arg.Any<CancellationToken>())
+            .Returns(false);
+        _persistence.TryClaimAssignmentAsync(_options.UniqueNodeId, _capabilityAndAgent, Arg.Any<CancellationToken>())
+            .Returns(false);
+
+        await controller.WriteHeartbeatAsync();
+
+        await _persistence.Received(1).ReregisterNodeAsync(Arg.Any<WolverineNode>(), Arg.Any<CancellationToken>());
+
+        // The peer's row stays the peer's, so the peer keeps running the agent
+        await _persistence.DidNotReceive().AssignAgentsAsync(
+            Arg.Any<Guid>(), Arg.Any<IReadOnlyList<Uri>>(), Arg.Any<CancellationToken>());
+        await _persistence.DidNotReceive().AddAssignmentAsync(
+            Arg.Any<Guid>(), Arg.Any<Uri>(), Arg.Any<CancellationToken>());
+
+        // ...and the reconciliation sweep stops this node's copy once it sees the peer owning the row
+        _persistence.MarkHealthCheckAsync(Arg.Any<WolverineNode>(), Arg.Any<CancellationToken>())
+            .Returns(true);
+        var self = row(_options.UniqueNodeId, AssignedNumber);
+        var peer = row(Guid.NewGuid(), AssignedNumber + 1, _capabilityAndAgent);
+        _persistence.LoadNodeAgentStateAsync(Arg.Any<CancellationToken>())
+            .Returns(new NodeAgentState([self, peer], new AgentRestrictions()));
+
+        for (var i = 0; i < _options.Durability.LocalAgentReconciliationThreshold; i++)
+        {
+            await controller.DoHealthChecksAsync();
+        }
+
+        controller.Agents.ContainsKey(_capabilityAndAgent).ShouldBeFalse();
+        await _persistence.DidNotReceive().RemoveAssignmentAsync(
+            Arg.Any<Guid>(), Arg.Any<Uri>(), Arg.Any<CancellationToken>());
+    }
+
+    private static WolverineNode row(Guid nodeId, int number, params Uri[] activeAgents)
+    {
+        var node = new WolverineNode
+        {
+            NodeId = nodeId,
+            AssignedNodeNumber = number,
+            ControlUri = new Uri("fake://node" + number),
+            LastHealthCheck = DateTimeOffset.UtcNow
+        };
+        node.ActiveAgents.AddRange(activeAgents);
+        return node;
     }
 
     [Fact]

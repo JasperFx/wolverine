@@ -47,6 +47,9 @@ public class local_agent_reconciliation_sweep
         _persistence.HasLeadershipLockAsync(Arg.Any<CancellationToken>()).Returns(false);
         _persistence.TryAttainLeadershipLockAsync(Arg.Any<CancellationToken>()).Returns(false);
 
+        // The node's own row is there, so no heartbeat re-registers it and every claim here is the sweep's
+        _persistence.MarkHealthCheckAsync(Arg.Any<WolverineNode>(), Arg.Any<CancellationToken>()).Returns(true);
+
         _controller = new NodeAgentController(
             runtime,
             _persistence,

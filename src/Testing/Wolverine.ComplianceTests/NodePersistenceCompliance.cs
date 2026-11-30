@@ -416,7 +416,8 @@ public abstract class NodePersistenceCompliance : IAsyncLifetime
         // The node's next heartbeat sees the row is gone (false) and re-registers with its real identity.
         (await _database.Nodes.MarkHealthCheckAsync(node, CancellationToken.None)).ShouldBeFalse();
         await _database.Nodes.ReregisterNodeAsync(node, CancellationToken.None);
-        await _database.Nodes.AssignAgentsAsync(id, new[] { agent1, agent2 }, CancellationToken.None);
+        (await _database.Nodes.TryClaimAssignmentAsync(id, agent1, CancellationToken.None)).ShouldBeTrue();
+        (await _database.Nodes.TryClaimAssignmentAsync(id, agent2, CancellationToken.None)).ShouldBeTrue();
 
         var nodes = await _database.Nodes.LoadAllNodesAsync(CancellationToken.None);
         var resurrected = nodes.Single();
