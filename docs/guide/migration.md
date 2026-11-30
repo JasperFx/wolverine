@@ -51,6 +51,9 @@ list.
 | Publishing to a full durable local queue | once the queue held 10,000 messages, a publish to it, and the flush after a committed transaction, waited for room in the queue | the message waits in the inbox and the durability agent moves it into the queue as the queue drains; the publisher does not wait | None. See [a full durable local queue no longer holds the publisher](#a-full-durable-local-queue-no-longer-holds-the-publisher) |
 | Durable recovery, and the flush after a commit, when one destination is slow | a destination that was slow to take its messages held up recovery for the others (RavenDB and CosmosDB: everything behind it; relational stores: once 20 were stuck), and the flush waited on each destination in turn | each destination is recovered and flushed on its own; nothing more is claimed for a destination still taking its last page | None. See [one slow destination doesn't hold up recovery](/guide/durability/#one-slow-destination-doesn-t-hold-up-recovery) |
 | `DurabilitySettings.Workloads` | not there: every node ran listeners, agents and scheduled polling | new, default `All`, so nothing changes; `None` makes an HTTP-only node | None. Roll out workloads other than `All` only after every node runs 7.0; see [node workloads](#node-workloads-http-only-messaging-and-durability-nodes) |
+| A stream that does not exist, on an HTTP endpoint of the aggregate handler workflow with an expected version | a `ConcurrencyException`: a 500, or a 409 with `MapConcurrencyFailuresToConflict()`. 6.66 could opt in to the 404 with `EntityDefaults.CheckExpectedVersionAfterMissingAggregate` | 404, or what the aggregate's `OnMissing` asks for, whatever the expected version. Message handlers are unchanged *(BREAKING for clients that expect a 409)* | Delete any `CheckExpectedVersionAfterMissingAggregate` line; 7.0 has no such setting. See [Wolverine.Http defaults](#wolverine-http-defaults-that-changed-in-7-0) |
+| Form, file and multipart endpoints on .NET 11 | antiforgery validation only with `AutoAntiforgeryOnFormEndpoints()` or `[ValidateAntiforgery]` | required by default on net11: a cross-site browser request answers 400. net10 is unchanged | `opts.DisableAutoAntiforgeryOnFormEndpoints()` in `MapWolverineEndpoints()`; `RestoreV6Defaults()` doesn't turn it off. See [antiforgery](/guide/http/antiforgery#net-11-on-by-default-for-form-endpoints) |
+| `write-specs` (`WolverineFx.Bobcat.EventModel`): the act of a command example | always `WhenReceived` | `--acts board`: the board's `apiEndpoint`, else an HTTP endpoint for a command a screen triggers, else `WhenReceived` | Pass `--acts message` to keep writing every command as a message received. See [which act a command gets](/guide/command-line#which-act-a-command-gets-acts) |
 
 ### Wolverine's analyzers are on by default
 
@@ -121,6 +124,7 @@ These only affect code that builds custom transports or drives Wolverine's sendi
 - `BatchedSender`, `InlineSendingAgent` and `ListeningAgent` are `IAsyncDisposable` only; replace `Dispose()` calls with `await DisposeAsync()`. Wolverine now also disposes senders and sender protocols that are only `IAsyncDisposable`.
 - `ISenderRequiresCallback` no longer extends `IDisposable`.
 - `BackgroundReceiveLoop.UsesBlockingIteration` is removed. Kafka was its only user, and its consumer is now async. A transport whose client only offers a blocking receive should run that receive on its own thread rather than inside the loop's iteration.
+- `TransportBase.BuildHealthCheck(IWolverineRuntime)` is now `virtual` (GH-5963). A transport deriving from `TransportBase` that declares its own `BuildHealthCheck` has to mark it `override`, or it hides the base method (warning CS0114) and Wolverine's health checks never see it.
 
 ---
 
@@ -259,7 +263,8 @@ all eight. The user name relay, a core setting, is [below](#the-user-name-travel
 - **Concurrency failures answer 409.** The commit-time concurrency failures (`JasperFx.ConcurrencyException` and
   everything deriving from it, which since JasperFx 3.0 includes `JasperFx.Events.StreamLockedException`, plus
   `JasperFx.Events.ExistingStreamIdCollisionException` from a `StartStream` whose id is already taken) on a
-  transactional endpoint now answer 409 with ProblemDetails instead of escaping as a 500, and the OpenAPI document
+  transactional endpoint, including one a policy such as `AutoApplyTransactions()` makes transactional (GH-5985), now
+  answer 409 with ProblemDetails instead of escaping as a 500, and the OpenAPI document
   advertises the 409. If you call `MapConcurrencyFailuresToConflict()`, `MapMartenConcurrencyFailuresToConflict()` or
   `MapPolecatConcurrencyFailuresToConflict()` yourself, your call replaces the default, so a custom filter or
   ProblemDetails factory still applies. Marten 10, Polecat 6 and Fisher 2 all throw the shared JasperFx.Events types,
@@ -274,12 +279,27 @@ all eight. The user name relay, a core setting, is [below](#the-user-name-travel
   each message id in the durable inbox, so a redelivery is recognized instead of run again. See
   [serverless](/guide/serverless).
 
-One more change in Wolverine.Http has no setting to restore. A `[DeduplicatedWithResponse]` endpoint on Marten that
+Three more changes in Wolverine.Http are not covered by `RestoreV6Defaults()`. A `[DeduplicatedWithResponse]` endpoint on Marten that
 returns `UpdatedAggregate` or `UpdatedAggregate<T>` and claims inside its transaction, with `ClaimInTransaction = true`
 or through `DefaultClaimInTransaction`, now does claim inside the transaction (GH-5721). Wolverine builds the aggregate
 before the commit with Marten's `ProjectLatestForCommit()`. In 6.x the endpoint fell back to claim-and-release, or
 failed under `ThrowWhenClaimInTransactionFallsBack`. Under `EventAppendMode.Quick` it still falls back. See
 [returning the updated aggregate](/guide/http/deduplication#returning-the-updated-aggregate).
+
+A stream that does not exist answers 404 on an HTTP endpoint whatever the expected version (GH-5983). An endpoint of
+the aggregate handler workflow that carries an expected version now loads the stream without it and checks the
+version after its missing aggregate handling, so a required aggregate whose stream does not exist answers 404 (or what
+its `OnMissing` asks for). In 6.x the load failed first with a `ConcurrencyException`, which answered 500, or 409
+with `MapConcurrencyFailuresToConflict()`. An existing stream at another version still answers 409, and message handlers
+still fail with a `ConcurrencyException`. 6.66 shipped this as an opt-in,
+`opts.EntityDefaults.CheckExpectedVersionAfterMissingAggregate = true`; 7.0 has no such setting, so delete the line.
+See [overriding version discovery](/guide/http/marten#overriding-version-discovery).
+
+On .NET 11, form data, file upload and multipart endpoints require antiforgery validation by default (GH-5147), as
+Minimal API's do. ASP.NET Core 11 brings its own CSRF protection middleware, so this needs no setup and no tokens:
+same-origin browser requests and non-browser clients go through, and a cross-site browser request answers 400 with
+ProblemDetails. On .NET 10 nothing changes. To keep the 6.x behaviour, call `opts.DisableAutoAntiforgeryOnFormEndpoints()`
+in `MapWolverineEndpoints()`; `RestoreV6Defaults()` doesn't. See [antiforgery](/guide/http/antiforgery#net-11-on-by-default-for-form-endpoints).
 
 ### The user name travels with every message by default
 
@@ -566,7 +586,7 @@ code used one of them, it won't compile against 7.0 until you make the change be
 
 | Removed | What to do instead |
 |---|---|
-| `opts.UseAutomaticForwarderDiscovery()` | Register each `IForwardsTo<T>` type with `opts.RegisterMessageForwarder<TFrom, TTo>()` or `opts.RegisterMessageForwarder<TFrom>()`. See [`IForwardsTo<T>` discovery is now explicit](#iforwardsto-discovery-is-now-explicit-breaking) |
+| `opts.UseAutomaticForwarderDiscovery()` | Register each `IForwardsTo<T>` type with `opts.RegisterMessageForwarder<TFrom, TTo>()` or `opts.RegisterMessageForwarder<TFrom>()`. See [`IForwardsTo<T>` discovery is now explicit](#iforwardsto-t-discovery-is-now-explicit-breaking) |
 | `WolverineOptions.EnableMessageCausationTracking` | `opts.Tracking.EnableMessageCausationTracking`. The old property just forwarded to it |
 | `opts.Policies.PublishAgentEvents` | Delete the line. Nothing read it |
 | `AgentAssignmentsChanged` | Nothing published it after GH-5078. Wrap the runtime's `Observer` and handle `IWolverineObserver.AssignmentsChanged(AssignmentGrid, AgentCommands)` instead |
@@ -767,7 +787,8 @@ differently:
 * **An unknown natural key on a write finds no aggregate on every store.** Marten always handed back a new, empty
   stream for a key no stream has, so a required load stopped the handler and an HTTP endpoint answered 404. Polecat
   6.0.0-rc.3 and Fisher 2.0.0-rc.3 do the same now, where they used to throw and answer 500. As on Marten, an unknown key
-  with a non-zero expected version fails with a `ConcurrencyException`, because the new stream is at version 0.
+  with a non-zero expected version fails with a `ConcurrencyException` in a message handler, because the new stream is
+  at version 0. An HTTP endpoint answers 404 for it, as for any [stream that does not exist](#wolverine-http-defaults-that-changed-in-7-0).
 * **An exclusive load by natural key locks the stream (BREAKING).** With `LoadStyle = ModelConcurrencyStyle.Exclusive`,
   a load by natural key now calls `FetchForExclusiveWriting<T, TKey>` and can fail with a `StreamLockedException`.
   Marten takes a row lock, as Polecat already did for every load by natural key, and Fisher locks the SQLite file.
@@ -814,7 +835,7 @@ differently:
   implementation that builds nothing, so an existing chain type still compiles.
 
 Polecat and Fisher read by natural key and have `[WriteAggregate<TKey>]`, `[ReadAggregate<TKey>]` and HTTP
-`[Aggregate<TKey>]` in 7.0 as well, and Fisher has mapped natural keys. Polecat's mapped keys are still to come. See
+`[Aggregate<TKey>]` in 7.0 as well, and both have mapped natural keys. See
 [What Each Store Supports](/guide/durability/marten/event-sourcing#what-each-store-supports).
 
 ### `Saga.LastModified` is set by every saga store
@@ -983,7 +1004,7 @@ stack. Upgrade them together; mixing a Wolverine 7 package with Marten 9 or Weas
 | Polecat | 5.x | 6.0 |
 | Fisher | 1.x | 2.0 |
 | Microsoft.Extensions.*, EF Core, ASP.NET Core OpenAPI | 9.x / 10.x | 10.x on net10.0, 11.x on net11.0 |
-| Npgsql | 9.x | 10.x |
+| Npgsql | 9.x | 11.x |
 | Microsoft.Data.SqlClient | 6.x | 7.x |
 | Swashbuckle.AspNetCore (Wolverine.Http samples and tests) | 6.x | 10.x on net10.0, 11.x on net11.0 |
 | OpenTelemetry | 1.15 | 1.20 |
@@ -1179,6 +1200,7 @@ These changed in 6.x minor releases, so `RestoreV6Defaults()` doesn't put them b
 | **SQL Server-ordered envelope ids** (GH-4902): when every message store is SQL Server (including the SQL Server transport, EF Core on SQL Server and Polecat) and `EnvelopeIdGeneration` isn't set, Wolverine switches to `NewIdSqlServerOrder` at startup | 6.49 | Nothing; no schema change. Set `EnvelopeIdGeneration` yourself, or pass `optimizeEnvelopeIdsForSqlServer: false`, to opt out. See [envelope IDs for SQL Server](/guide/messages#envelope-ids-for-sql-server) |
 | **Cosmos DB inbox documents are partitioned by message identity** (GH-5059) under `MessageIdentity.IdOnly`, where they were partitioned by destination, so the same id arriving at two addresses is now recognized as a duplicate | 6.51 | Nothing; the container and partition key path are unchanged, and documents written by older versions still drain. Until they have, a redelivery of one of them isn't rejected. See [Cosmos DB](/guide/durability/cosmosdb) |
 | **Omitted HTTP values bind the declared default** (GH-5099): an omitted query string, header or form value binds the parameter's default (`int limit = 50` binds 50, not 0) | 6.51.2 | Nothing; see [Wolverine.Http defaults](#wolverine-http-defaults-that-changed-in-7-0) |
+| **gRPC status codes for concurrency and missing data** (GH-5983): a `JasperFx.ConcurrencyException` (including `StreamLockedException`) answers `Aborted`, an `ExistingStreamIdCollisionException` `AlreadyExists` and a `RequiredDataMissingException` `NotFound`, where all three answered `Internal`. The client maps `Aborted` back to a `ConcurrencyException` | 6.66 | Check gRPC clients that matched on `StatusCode.Internal` for these failures. See [gRPC errors](/guide/grpc/errors) |
 ### `.NET 9.0` support dropped (BREAKING)
 
 Wolverine 7.0 targets **net10.0 and net11.0**. Move your application to .NET 10 or later, or stay on the latest
@@ -1218,7 +1240,7 @@ The table below is the **complete inventory** of changed defaults, removed APIs,
 | Lightweight relational saga serialization | `JsonSerializerOptions.Default`, not configurable | configurable via `UseSagaSerializerOptions(...)` | None unless publishing Native AOT, where it is now **required** -- see [below](#sagas-work-under-native-aot) |
 | Target framework | `net8.0;net9.0;net10.0` | `net9.0;net10.0` *(BREAKING)* | Move to .NET 9+ or pin Wolverine 5.x |
 | Critter-stack package versions | 1.x line | 2.0-alpha line | Bump in lockstep across JasperFx, Marten, Polecat -- full table below |
-| `IForwardsTo<T>` discovery | implicit assembly scan at startup | **explicit `opts.RegisterMessageForwarder<TFrom, TTo>()`** *(BREAKING)* | Register each forwarder explicitly; in 6.x you could temporarily call [`opts.UseAutomaticForwarderDiscovery()`](#iforwardsto-discovery-is-now-explicit-breaking) (`[Obsolete]`, removed in 7.0) |
+| `IForwardsTo<T>` discovery | implicit assembly scan at startup | **explicit `opts.RegisterMessageForwarder<TFrom, TTo>()`** *(BREAKING)* | Register each forwarder explicitly; in 6.x you could temporarily call [`opts.UseAutomaticForwarderDiscovery()`](#iforwardsto-t-discovery-is-now-explicit-breaking) (`[Obsolete]`, removed in 7.0) |
 | `MartenConfigurationExpression.EventForwardingToWolverine(...)` | extension method on the Marten configuration expression *(both overloads `[Obsolete]` since 3.x)* | **removed** *(BREAKING)* | Move the flag into the `IntegrateWithWolverine` callback: [`IntegrateWithWolverine(x => x.UseFastEventForwarding = true)`](#eventforwardingtowolverine-removed-breaking) |
 | `RedisTransport.BuildRedisStreamUri(...)` | static helper on `RedisTransport` *(`[Obsolete]`)* | **removed** *(BREAKING)* | Call [`RedisEndpointUri.Stream(...)`](#redistransport-buildredisstreamuri-removed-breaking) -- identical signature, drop the helper |
 | `PulsarEndpoint.UriFor(...)` | static helpers on `PulsarEndpoint` *(both overloads `[Obsolete]`)* | **removed** *(BREAKING)* | For the Wolverine-URI form, call [`PulsarEndpointUri.Topic(...)`](#pulsarendpoint-urifor-removed-breaking); the native-topic-path form (`persistent://...`) was an internal-only seam now covered by `PulsarEndpoint.NativeTopicPath` |

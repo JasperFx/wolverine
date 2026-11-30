@@ -470,7 +470,7 @@ inspect any other assignment -- they use the `wolverinedb://` URI scheme. If ten
 late, confirm the database's agent is actually assigned and running somewhere before looking at
 `ScheduledJobPollingTime`.
 
-### Draining a Burst of Due Messages {#draining-a-burst-of-due-messages} <Badge type="tip" text="7.0" />
+### Draining a Burst of Due Messages <Badge type="tip" text="7.0" /> {#draining-a-burst-of-due-messages}
 
 Each poll promotes due messages a batch of `opts.Durability.RecoveryBatchSize` (default: 100) at a time. Before
 7.0 a poll took one batch and stopped, so a burst of messages that all came due at once (a batch of saga timeouts,
