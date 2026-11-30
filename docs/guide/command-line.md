@@ -466,6 +466,51 @@ time steps from the vocabulary itself; see
 
 <!-- JEREMY: the manifest carries bodies from Bobcat 1.2.2 (JasperFx/bobcat#861), and WolverineFx.Bobcat's refusal, boundary and time steps reach them from GH-6022; worth naming the Bobcat version here? -->
 
+### Rules, questions and inferred hints <Badge type="tip" text="7.0" />
+
+<!-- JEREMY: GH-6047. New subsection, drafted for you to rewrite; the behaviour is as described. -->
+
+On JasperFx 3.19, a slice can carry Example Mapping's rules and questions (`.Rule("...")`, `.Question("...")`,
+jasperfx#1307), and a definition can mark a hint as a guess with `.Inferred()` (jasperfx#1308). See
+[Declaring the Model in Code](https://shared-libs.jasperfx.net/event-modeling/declaring) for both. `describe-event-model`
+prints them under the slice, after its specifications:
+
+```
+ConfirmAppointment  [Command]  <- MessageHandler  (declared)
+  command: ConfirmAppointmentRequest
+  aggregate: Appointment
+  emits: AppointmentConfirmed
+  handled by: nothing yet
+  spec: ConfirmAppointment/appointment confirmed
+  spec: ConfirmAppointment/twice
+  rule: Only a proposed appointment can be confirmed
+    example: ConfirmAppointment/appointment confirmed
+  rule: A cancelled appointment stays cancelled  (no examples)
+  examples with no rule: ConfirmAppointment/twice
+  question: Can a volunteer confirm their own home check?
+  ! Question: Can a volunteer confirm their own home check?
+  ! UnclaimedRule: The rule 'A cancelled appointment stays cancelled' has no example: no specification claims it
+  ! InferredHint: Against Appointment is inferred: a guess, not a decision. Decide it, then delete .Inferred()
+```
+
+| Line | What it says |
+| --- | --- |
+| `rule:` | A rule on the slice, declared ones first and then the ones only a specification claims, marked `(not declared)`. `(no examples)` when no specification claims it |
+| `example:` | Under a rule, each specification that claims it, by its `{Feature}/{Scenario}` identity |
+| `examples with no rule:` | The slice's specifications that claim no rule, shown only when the slice has rules |
+| `split?:` | Five rules or more on one slice, which makes it a candidate to split |
+| `question:` | An open question, which is also a hotspot until it is answered and deleted |
+
+The hotspots below the facts now include three kinds that JasperFx computes beside `slice.Hotspots` rather than keeps in
+it: `UnclaimedRule` and `UndeclaredRule` from the slice's rules, and one `InferredHint` per `.Inferred()` marker. A
+question is the existing `Prose` hotspot marked as a question, and the report labels it `Question`. `--hotspots-only`
+keeps a slice whose only open question is one of these. The hotspot for a guess clears only when the marker is
+deleted: code that agrees with the guess changes its text to say so (`the Derived model agrees. Delete .Inferred() to
+confirm it`), and code that disagrees says to correct it.
+
+`event-model` needs nothing new: the JSON it writes carries the slice's `rules`, `exampleMap`, `ruleHotspots`,
+`inferredHints` and `inferredHintHotspots`, and a question's `isQuestion`, as JasperFx serializes them.
+
 ### Drawing the model as a Mermaid diagram <Badge type="tip" text="7.0" />
 
 `event-model --format mermaid` writes the same assembled model as a Mermaid
@@ -1013,6 +1058,39 @@ A stub type that already exists -- an aggregate or a view -- is never rewritten:
 and the exact `Apply` methods it is missing. And a command slice whose trigger neither the declaration nor the code
 reveals is reported as `UNKNOWN` rather than guessed.
 
+### Inferred hints <Badge type="tip" text="7.0" />
+
+<!-- JEREMY: GH-6047. Drafted for you to rewrite. Two choices to check: (1) the model cannot tell Bobcat's inferred-against from stream-start-unknown (the marker carries no reason), so scaffold says stream-start-unknown when no slice in the model starts that aggregate's stream and inferred-against otherwise; (2) a guessed pattern or trigger has no import code, so they got two new ones, inferred-pattern and inferred-trigger. -->
+
+A hint a definition marks with `.Inferred()` (JasperFx 3.19, jasperfx#1308) is a guess, usually one `bobcat
+import-event-model` made from a board. `scaffold` still writes the slice exactly as the hint says, but the report says
+so first, one `⚠ WARN` line per guess, under the code the import gives the same guess:
+
+| Marked hint | Notice code |
+| --- | --- |
+| `.StartsStream<T>().Inferred()` | `inferred-stream-start` |
+| `.Against<T>().Inferred()`, or `model.ForAggregate<T>().Inferred()` on a slice that takes the default | `inferred-against`, or `stream-start-unknown` when no slice in the model starts `T`'s stream, so whether this one does is the open question |
+| More than one inferred `.Against<T>()`, or `.Decides<T>()` / `.DcbModel<T>()` marked | `several-streams`, once for the slice, beside the per-hint notices |
+| `.Pattern(...)`, or the opener itself, marked | `inferred-pattern` |
+| `.TriggeredBy(...)` marked | `inferred-trigger` |
+
+```
+⚠ WARN ConfirmAppointment: 'decides against Appointment' is marked .Inferred() on the model: a guess, not a decision. It was taken as declared. Decide it, then delete .Inferred().
+WROTE Features/Scheduling/ConfirmAppointment.cs -- ConfirmAppointment: scaffolded.
+```
+
+The handler skeleton names the guess in a TODO above the shape of the decision, so it is in the file as well as in the
+report:
+
+```csharp
+// TODO: inferred: decides against Appointment -- a guess on the model. Decide it, then delete .Inferred()
+// Fill this in and delete the throw -- the shape is:
+```
+
+With `--json` each notice carries its `code` and `kind: Warning`. When the code already agrees with a guess, the message
+says so, but the notice stays until the marker is deleted, because a skeleton `scaffold` wrote from the guess is the
+guess read back. A pending specification `--pending-specs` writes for the slice carries the same TODO lines.
+
 ### Pending specifications for declared slices <Badge type="tip" text="7.0" />
 
 <!-- JEREMY: GH-6009. Everything in this subsection is drafted for you to rewrite: the behaviour is as described, the wording is mine. -->
@@ -1173,6 +1251,18 @@ A slice whose act is an HTTP request or a query gets a feature class over `Wolve
 
 A kind the writer has no form for is reported in the run's output, never guessed. The optional rule name a dcb.events
 or ESDM example carries is read but not yet written (JasperFx/bobcat#575).
+
+### Guesses the compiled model still marks <Badge type="tip" text="7.0" />
+
+<!-- JEREMY: GH-6047. Drafted for you to rewrite. write-specs reads the compiled definitions from the application's source-generated manifest (it still never builds the host), so a definition whose constructor needs services is skipped silently. -->
+
+`write-specs` reads the board, but it runs inside the application, so it also reads the `EventModelDefinition`s the
+application was compiled with, without building its host. For every slice it writes specifications for, each hint
+those definitions still mark `.Inferred()` is a `⚠` line in the report and a callout in `--json`, under the same codes
+as [`scaffold`](#inferred-hints) (`inferred-against`, `stream-start-unknown`, `inferred-stream-start`,
+`several-streams`, `inferred-pattern`, `inferred-trigger`). A guess the run already called out from the board, the same
+code on the same slice, is said once. The specifications are written either way: they arrange the slice as the
+definition declares it, so they are only as good as the guess until somebody decides it.
 
 The command is additive: a specification file is written only when it does not exist, a second run adds a `[Fact]`
 for each new example to the class bound to its feature and changes nothing already there, and `--force` overwrites.

@@ -789,11 +789,15 @@ ConfirmAppointment  [Command]  <- Human "Confirm Appointment"  (declared)
   command: ConfirmAppointment
   aggregate: Appointment
   emits: AppointmentConfirmed
+  handled by: nothing yet
+  spec: ConfirmAppointment/appointment confirmed
   rule: Only a proposed appointment can be confirmed
-    spec: ConfirmAppointment/appointment confirmed
+    example: ConfirmAppointment/appointment confirmed
   rule: A cancelled appointment stays cancelled  (no examples)
   question: Can a volunteer confirm their own home check?
-  ⚠ InferredHint: Against Appointment is inferred: a guess, not a decision. Decide it, then delete .Inferred()
+  ! Question: Can a volunteer confirm their own home check?
+  ! UnclaimedRule: The rule 'A cancelled appointment stays cancelled' has no example: no specification claims it
+  ! InferredHint: Against Appointment is inferred: a guess, not a decision. Decide it, then delete .Inferred()
 ```
 
 ### Declared versus Derived
