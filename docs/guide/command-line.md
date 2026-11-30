@@ -726,20 +726,23 @@ those.
 ### Publishing to a monitor
 
 `--url` PUTs the assembled descriptor to a monitor instead of writing it to a file, which collapses the
-design-time loop to a single command. The examples here publish to [Stoat](https://stoat.jasperfx.net/guide/event-model),
-which draws the model at `http://localhost:5526/event-model`. Bobcat's free `bobcat ui` takes the same PUT at
-`http://localhost:5525/api/event-model`:
+design-time loop to a single command. The examples here publish to Bobcat's free
+[`bobcat ui`](https://bobcat.jasperfx.net/bobcat-ui#the-event-model-canvas), which draws the model at
+`http://localhost:5525/event-model`. [critterstack](https://github.com/JasperFx/critterstack), coming with the .NET 11
+release train, serves the same canvas on the same port, and `bobcat ui` stands aside for it when it is running.
+
+<!-- JEREMY: Stoat's 5526/5527 replaced by bobcat ui / critterstack on 5525; recheck once critterstack ships. -->
 
 ```bash
-dotnet watch run -- event-model --url http://localhost:5527/api/event-model
+dotnet watch run -- event-model --url http://localhost:5525/api/event-model
 ```
 
 The two flags compose. `--url` on its own publishes and writes nothing; add `--json` and you get both, with
 the file and the request body byte-for-byte identical:
 
 ```bash
-dotnet run -- event-model --url http://localhost:5527/api/event-model       # publish only
-dotnet run -- event-model --url http://localhost:5527/api/event-model --json ./out.json  # publish and write
+dotnet run -- event-model --url http://localhost:5525/api/event-model       # publish only
+dotnet run -- event-model --url http://localhost:5525/api/event-model --json ./out.json  # publish and write
 ```
 
 Wolverine takes **no reference on the monitor** -- this is an HTTP PUT to whatever URL you name, so anything
