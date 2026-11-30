@@ -791,7 +791,8 @@ differently:
   at version 0. An HTTP endpoint answers 404 for it, as for any [stream that does not exist](#wolverine-http-defaults-that-changed-in-7-0).
 * **An exclusive load by natural key locks the stream (BREAKING).** With `LoadStyle = ModelConcurrencyStyle.Exclusive`,
   a load by natural key now calls `FetchForExclusiveWriting<T, TKey>` and can fail with a `StreamLockedException`.
-  Marten takes a row lock, as Polecat already did for every load by natural key, and Fisher locks the SQLite file.
+  Marten and Polecat take a row lock, and Fisher locks the SQLite file. Polecat 6 no longer locks on an ordinary
+  (optimistic) load by natural key, only on an exclusive one.
 * **`[Identity]` on a natural key member needs the key type (BREAKING).** On `[WriteAggregate]` and `[WriteModel]`, a
   member of one of the aggregate's natural key types marked with `[Identity]` used to be read as the stream id. It is
   now refused when the handler is generated, unless the attribute names the key type, as in
