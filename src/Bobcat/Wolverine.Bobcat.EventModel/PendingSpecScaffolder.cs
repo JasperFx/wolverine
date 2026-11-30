@@ -4,6 +4,7 @@ using Bobcat.EventModel.Emlang;
 using Bobcat.EventModel.Scenarios;
 using JasperFx.Descriptors;
 using JasperFx.Events.EventModeling;
+using Wolverine.Configuration.EventModeling;
 using Wolverine.Configuration.EventModeling.Scaffolding;
 
 namespace Wolverine.Bobcat.EventModel;
@@ -219,6 +220,15 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             }
 
             var lowered = Lower(request.Model, slice, request.WolverineHttp);
+
+            // GH-6047 (jasperfx#1308): a specification arranged from a guessed hint says so where it is written. The
+            // scaffold's own report carries the notice for the slice; this is the same guess in the file
+            if (EventModelInferredHints.TodoLines(slice) is { Count: > 0 } guesses)
+            {
+                var guessed = string.Join("\n", guesses);
+                lowered = lowered with { Scenarios = lowered.Scenarios.Select(x => x with { Note = join(x.Note, guessed) }).ToList() };
+            }
+
             if (lowered.Scenarios.Count == 0)
             {
                 notices.Add(skipped(slice, lowered.Reason ?? "the slice declares nothing a specification could state."));

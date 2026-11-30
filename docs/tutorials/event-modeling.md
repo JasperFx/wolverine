@@ -29,12 +29,14 @@ Event Modeling support cuts across most of the Critter Stack, so it's worth know
 
 | Tool | What it contributes |
 |------|---------------------|
-| [JasperFx.Events](https://shared-libs.jasperfx.net/event-modeling/declaring) | `EventModelDefinition` and the fluent `EventModelBuilder` for declaring a model in code, the provenance rules for merging several sources into one model, and the source generators |
+| [JasperFx.Events](https://shared-libs.jasperfx.net/event-modeling/declaring) | `EventModelDefinition` and the fluent `EventModelBuilder` for declaring a model in code, including the rules and questions of Example Mapping and the `.Inferred()` marker on a guess, the provenance rules for merging several sources into one model, and the source generators |
 | Wolverine | The model *derived* from your message handlers, HTTP endpoints and gRPC services, the `event-model`, `describe-event-model` and `scaffold` commands, the `write-specs` command (WolverineFx.Bobcat.EventModel) that writes a specification for every example on a board, and the `[Emits]` and `[SlicePattern]` attributes |
 | Marten, Polecat and Fisher | A *derived* View slice for every projection registered in the event store, with no extra configuration |
-| [Bobcat](https://bobcat.jasperfx.net) | `bobcat import-event-model` to turn an [eventmodelers.ai](https://eventmodelers.ai) board into C#, and the specification vocabulary (WolverineFx.Bobcat) that the generated specifications use to bind back to their slices |
-| [Stoat](https://stoat.jasperfx.net) | Coordination plans with a `slice` node per slice of the model, each bound to the specifications that prove it, and the agents that work through that plan slice by slice |
+| [Bobcat](https://bobcat.jasperfx.net) | `bobcat import-event-model` to turn a board into C# from any of the formats below, the specification vocabulary (WolverineFx.Bobcat) that the generated specifications use to bind back to their slices, `bobcat vocabulary` to list the step helpers a spec project already has, and `bobcat ui` to draw the model with each slice's examples |
+| [critterstack](https://github.com/JasperFx/critterstack) | A free command line tool that keeps a plan of the work with a `slice` node per slice of the model, each bound to the specifications that prove it, derives that plan from the model, and shows the progress, including your pull requests' GitHub CI. It is coming with the .NET 11 release train |
 | [CritterWatch](https://critterwatch.jasperfx.net/) | Renders the same Event Model live from a running service |
+
+<!-- JEREMY: the Pieces table's Bobcat and critterstack rows were rewritten for 7.0; critterstack ships with the .NET 11 train, so recheck its row before 7.0 GA. -->
 
 ::: tip
 Every one of these tools speaks the same `EventModelDescriptor` shape from JasperFx, so a model declared in code, one
@@ -238,6 +240,36 @@ in the Critter Stack will guess a module from your namespaces or assembly names 
 [One message, several modules](/guide/command-line#one-message-several-modules) for how Wolverine uses domains when the
 same message is handled by more than one module.
 
+### Rules and Questions <Badge type="tip" text="7.0" />
+
+<!-- JEREMY: new subsection; Example Mapping on the model needs JasperFx 3.19 (jasperfx#1307). Wording is mine, please rework. -->
+
+If your team does [Example Mapping](https://cucumber.io/blog/bdd/example-mapping-introduction/) on top of the board,
+the middle layer of that map has a home on the slice too. The yellow card is the slice, each blue card is a `Rule()`,
+the green cards are the specifications that claim a rule, and a red card is a `Question()` nobody can answer yet:
+
+```csharp
+model.Command<ConfirmAppointment>()
+    .TriggeredBy("Confirm Appointment", TriggerKind.Human)
+    .Emits<AppointmentConfirmed>()
+    .Rule("Only a proposed appointment can be confirmed")
+    .Rule("A cancelled appointment stays cancelled")
+    .Question("Can a volunteer confirm their own home check?");
+```
+
+A specification claims the rule it is an example of by the rule's text, and the slice then knows which of its rules
+have examples behind them and which don't. A rule with no example and an example claiming a rule the slice doesn't
+declare are both reported as hotspots, a question is an open hotspot until somebody answers it and deletes the line,
+and a slice that grows to five rules or more is flagged as a candidate to split. All of this needs JasperFx 3.19 or
+later.
+
+<!-- JEREMY: version once Bobcat ships #870 / #575 -- the import writing .Rule() / .Question() from a board and the [BobcatSpec(Rule = "...")] claim are Bobcat's half (bobcat#575), not shipped in Bobcat 1.2.2. -->
+
+A board that states its rules gets them written by the import, and a Bobcat specification claims a rule from its
+attribute, once a Bobcat release after 1.2.2 carries that half. Until then, write the rules and questions in the
+definition yourself. [`describe-event-model`](#checking-the-model-against-the-code) lists each rule with the
+specifications under it either way, and the Event Model canvas draws them as Example Mapping's cards.
+
 ### Registering the Model
 
 Here's the nice part. You don't have to register anything. Wolverine finds every `EventModelDefinition` in your
@@ -253,8 +285,8 @@ The full builder API, including hotspots, external systems, explicit specificati
 
 ## Importing a Board with Bobcat
 
-You can certainly write those definitions by hand, but if your model already lives on an
-[eventmodelers.ai](https://eventmodelers.ai) board, Bobcat will write them for you. Install the tool:
+You can certainly write those definitions by hand, but if your model already lives on a board somewhere, Bobcat will
+write them for you. Install the tool:
 
 ```bash
 dotnet tool install -g Bobcat.Console
@@ -274,6 +306,28 @@ bobcat import-event-model K9CRUSH.emlang.v3.yaml \
 `--model` is the *merge key*. It has to match what Wolverine calls the model, which is `opts.ServiceName`, or the import
 floats off as a second, separate diagram.
 :::
+
+### What It Reads, and What Goes Back Out <Badge type="tip" text="7.0" />
+
+<!-- JEREMY: new subsection and table, checked against Bobcat's bobcat-tool.md and agent-queries.md on main (Bobcat 1.2.2); wording is mine. -->
+
+The K9CRUSH board above is an emlang file, but it's far from the only thing the import understands. The file says
+what it is, so there's no format flag to remember:
+
+| Direction | Format | What it is |
+|-----------|--------|------------|
+| In | eventmodelers.ai's [emlang](https://eventmodelers.ai) export | The board's steps by chapter. eventmodelers.ai's own export carries no field types and no examples |
+| In | The community [Emlang Project](https://github.com/emlang-project/spec) grammar | The same YAML with `props` and `tests:`, which is where the examples above come from |
+| In | eventmodelers.ai EM Spec JSON (`config.json`, a `slice.json`, or a board backup) | The lossless input from the platform: typed fields, identities, each element's aggregate, the slice's chapter and pattern, and its specifications. The stubs come out [typed](https://bobcat.jasperfx.net/bobcat-tool#typed-stubs) |
+| In | A [dcb.events Playground](https://bobcat.jasperfx.net/bobcat-tool#dcb-playground) model (`model/v10`) | Tag types, tagged events, the commands' reads and rejections, and the scenarios, for a Dynamic Consistency Boundary design |
+| In | [ESDM](https://bobcat.jasperfx.net/bobcat-tool#esdm) documents (`.esdm.yaml`, a file or a directory) | Read-only. There is no ESDM writer |
+| Out | `dotnet run -- event-model --format mermaid` | The assembled model as a Mermaid `eventmodeling` diagram that GitHub and most wikis draw |
+| Out | `dotnet run -- event-model --format emspec` | The assembled model as EM Spec JSON, which eventmodelers.ai opens and the import reads back in |
+| Out | `bobcat export-run --format cucumber-messages` | A [run of the specifications](https://bobcat.jasperfx.net/agent-queries#export-run) as Cucumber Messages, for the reporters and living documentation tools of the Cucumber family |
+
+The two `event-model` exports are covered in
+[Exporting the Event Model](/guide/command-line#exporting-the-event-model). They're what makes the loop run the other
+way: change the model in code, export it, and the board catches up.
 
 ### What It Writes
 
@@ -354,8 +408,36 @@ but the only HomeCheck events its examples give first, ApplicationReviewed, come
 
 With `--json`, every one of those callouts carries a stable code like `inferred-against`, `inferred-stream-start`,
 `stream-start-from-unimported-chapter` or `several-streams`, the evidence it was drawn from, and the exact flag that
-settles it. That's what makes the import usable from an AI agent or from Stoat. See
+settles it. That's what makes the import usable from an AI agent or from critterstack. See
 [The `bobcat` Tool](https://bobcat.jasperfx.net/bobcat-tool#import-event-model) for the full list of codes and options.
+
+### Marking a Guess with `.Inferred()` <Badge type="tip" text="7.0" />
+
+<!-- JEREMY: new subsection; .Inferred() needs JasperFx 3.19 (jasperfx#1308). Wording is mine. -->
+
+A comment is easy to miss, and once the import's output has scrolled away, the compiled model can't tell a guess from
+a decision. So with JasperFx 3.19 the guess goes on the model itself. `.Inferred()` straight after a hint marks that
+hint as a guess:
+
+```csharp
+model.Command<ConfirmAppointment>()
+    .TriggeredBy("Confirm Appointment", TriggerKind.Human)
+    .Against<Appointment>().Inferred()
+    .Emits<AppointmentConfirmed>();
+```
+
+It can follow `Against`, `StartsStream`, `Decides` (or `DcbModel`), `Pattern` and `TriggeredBy`, and
+`model.ForAggregate<Appointment>().Inferred()` marks the chapter's default aggregate as a guess on every slice that
+takes it. Every marker is an `InferredHint` hotspot on its slice until you decide. **Deleting `.Inferred()` is the
+decision.** If the guess was right, delete the marker; if it was wrong, fix the hint and then delete the marker. Even
+code that agrees with the guess doesn't clear it, because code `scaffold` wrote from a guess is the guess read back.
+
+<!-- JEREMY: version once Bobcat ships #870 / #575 -- the import writing .Inferred() beside its callouts is bobcat#870, not in Bobcat 1.2.2. -->
+
+Once a Bobcat release after 1.2.2 carries it, the import writes `.Inferred()` on every hint it guessed, right beside
+the `⚠ inferred:` comment, and the `--aggregate` and `--starts-stream` flags write no marker because they're decisions.
+Wolverine's `scaffold` and `write-specs` read the markers off the compiled model and report each guess before they act
+on it, with the same codes the import uses, so a guess never turns into code without somebody being told.
 
 ## Generated Specifications
 
@@ -426,6 +508,20 @@ anybody writes a line of the implementation.
 ::: tip
 Every id a generated spec mints is `Guid.CreateVersion7()` rather than `Guid.NewGuid()`. Generated code gets copied
 around, and random v4 Guids as stream ids fragment the event store's indexes.
+:::
+
+<!-- JEREMY: new paragraph and tip on write-specs' inferred-hint notices (GH-6047) and bobcat vocabulary; wording is mine. -->
+
+When the definitions carry `.Inferred()` markers, `write-specs` reports each guessed hint on a slice it writes
+specifications for, with the import's codes (`inferred-against`, `inferred-stream-start`, `several-streams` and so
+on), and writes the specifications anyway. A spec arranged on a guessed stream is only as good as the guess, so read
+those lines before you trust a red bar.
+
+::: tip
+Sooner or later you'll want a step the generated specifications don't use, and it's very tempting to write a new
+helper. Run [`bobcat vocabulary`](https://bobcat.jasperfx.net/bobcat-tool#vocabulary) in the spec project first. It
+lists every step helper the project can already call, with its step text and the class it lives on, so the step you
+need is usually one you find rather than one you write a second time.
 :::
 
 ### What Each Example Becomes <Badge type="tip" text="7.0" />
@@ -612,6 +708,35 @@ For tooling, `--json` writes the whole plan to stdout instead: every file with i
 and every notice with a stable `code` such as `file-written`, `handler-appended`, `apply-methods-added`,
 `unknown-trigger` or `no-aggregate`. Like Bobcat's import, codes are only ever added and never renamed.
 
+<!-- JEREMY: new paragraph on scaffold's inferred-hint notices (GH-6047); wording is mine. -->
+
+A slice whose hints are still marked `.Inferred()` is scaffolded all the same, but the report says so first, one
+notice per guess with the import's codes, and the TODO in the skeleton names the guess, as in
+`// TODO: inferred: decides against Appointment`, so it's in the file as well as in the report. Delete the marker
+when you've decided and the notices go away.
+
+### Pending Specifications for Declared Slices <Badge type="tip" text="7.0" />
+
+<!-- JEREMY: new subsection summarising scaffold --pending-specs (GH-6009); wording is mine. -->
+
+Not every slice comes from a board. A slice you declare by hand, or a `Refuses("...")` reason you add to one, has no
+specification until somebody writes one, so nothing says it's uncovered. `--pending-specs` fixes that while the
+scaffold runs:
+
+```bash
+dotnet run -- scaffold --pending-specs
+```
+
+It writes one pending WolverineFx.Bobcat specification for every declared-only slice and one more for every declared
+refusal, into the same spec project `write-specs` uses, and the spec project itself when there isn't one yet. Every
+one is `[BobcatSpec(Pending = true)]`: it compiles and it's reported as skipped instead of red, because a declaration
+has no values to give the steps. Fill in the values, make it a `[Fact]`, and it counts. It needs the
+`WolverineFx.Bobcat.EventModel` package in the application, and a slice that already has a specification gets nothing.
+See [Pending specifications for declared slices](/guide/command-line#pending-specifications-for-declared-slices) for
+what each kind of slice gets.
+
+### Implementing the Slices
+
 From here, the work is just the normal Critter Stack development loop. Fill in the handler, give the events and the
 aggregate their fields, and run the specifications until they're green. See
 [Scaffolding Declared Slices](/guide/command-line#scaffolding-declared-slices) for the full table of what each kind of
@@ -622,25 +747,6 @@ The [Critter Stack AI Skills](https://ai-skills.jasperfx.net) include skills for
 specification and the scaffolded skeleton and writing the implementation in house style. Start with
 `critterstack-sdd-code-from-specs`.
 :::
-
-## Planning the Work with Stoat
-
-::: info
-Stoat is a commercial JasperFx Software product, so you'll need a license to use it.
-:::
-
-If you're handing slices to AI agents as well as people, [Stoat](https://stoat.jasperfx.net) runs a coordination
-plan whose nodes can be the slices of the model. A `slice` node carries the slice's pattern and the
-`{Feature}/{Scenario}` identities of the specifications that prove it, and the node is done when those specifications
-are green. Nothing turns the board into a plan for you: you author the plan yourself, node by node over Stoat's MCP
-tools (`create_plan`, `add_plan_node`, `link_plan_nodes`) or in bulk as a YAML document handed to `import_plan`, naming
-the slices and the specification identities that `write-specs` wrote above.
-
-The dependencies are yours to state too, and the model is the guide. An automation like `ProposeHomeCheckAppointment`
-depends on the slice whose event triggers it, while command and view slices arrange their own events in their
-specifications and can be built in parallel. `stoat run-plan` then works through the ready slices. See
-[Plans and nodes](https://stoat.jasperfx.net/guide/plans) for the node kinds and the YAML schema, and
-[The chapter runner](https://stoat.jasperfx.net/guide/run-plan) for how it works a plan's slices.
 
 
 ## Checking the Model Against the Code
@@ -664,6 +770,35 @@ In a terminal you get a tree by domain and chapter. Each slice shows its pattern
 has that aggregate, the events it emits, the code that handles it, its specifications and its hotspots, with a summary table of implemented and
 specified slices per chapter at the bottom. Redirect it to a file and you get plain text you can paste into a GitHub
 issue or a pull request.
+
+<!-- JEREMY: new paragraphs on describe-event-model --specs with bodies, rules and questions, and inferred hints (GH-6047); wording is mine. -->
+
+Hand it the built spec project with `--specs` and every slice is linked to the specifications that prove it, and
+each specification is listed with the example it states, its `given`, `when` and `then` lines, right under the slice:
+
+```bash
+dotnet run -- describe-event-model --specs ../CritterCrush.Specs/bin/Debug/net10.0/CritterCrush.Specs.dll
+```
+
+On JasperFx 3.19, a slice that declares [rules and questions](#rules-and-questions) shows each rule with the
+specifications that claim it, the examples claiming no rule, and the open questions, and every hint still marked
+`.Inferred()` is listed with the rest of the slice's hotspots until somebody deletes the marker:
+
+```
+ConfirmAppointment  [Command]  <- Human "Confirm Appointment"  (declared)
+  command: ConfirmAppointment
+  aggregate: Appointment
+  emits: AppointmentConfirmed
+  handled by: nothing yet
+  spec: ConfirmAppointment/appointment confirmed
+  rule: Only a proposed appointment can be confirmed
+    example: ConfirmAppointment/appointment confirmed
+  rule: A cancelled appointment stays cancelled  (no examples)
+  question: Can a volunteer confirm their own home check?
+  ! Question: Can a volunteer confirm their own home check?
+  ! UnclaimedRule: The rule 'A cancelled appointment stays cancelled' has no example: no specification claims it
+  ! InferredHint: Against Appointment is inferred: a guess, not a decision. Decide it, then delete .Inferred()
+```
 
 ### Declared versus Derived
 
@@ -706,39 +841,92 @@ as JSON, or pushes it straight to a monitor, without needing a running system:
 
 ```bash
 dotnet run -- event-model --json ./event-model.json
-dotnet watch run -- event-model --url http://localhost:5527/api/event-model
+dotnet watch run -- event-model --url http://localhost:5525/api/event-model
 ```
+
+<!-- JEREMY: rewritten for the port change: critterstack takes 5525 and bobcat ui stands aside for it; 5526/5527 retire. Recheck once critterstack ships. -->
 
 `--url` is just an HTTP PUT of the model to whatever URL you name, so Wolverine takes no dependency on the monitor. The
 second form, under `dotnet watch`, republishes the model every time you recompile, which makes for a very tight design
-loop on Stoat's Event Model canvas at `http://localhost:5526/event-model`. If you don't use Stoat, Bobcat's free
-`bobcat ui` takes the same PUT at `http://localhost:5525/api/event-model`. Once the application is running for real, [CritterWatch](https://critterwatch.jasperfx.net/)
+loop on the Event Model canvas of Bobcat's free [`bobcat ui`](https://bobcat.jasperfx.net/bobcat-ui#the-event-model-canvas)
+at `http://localhost:5525/event-model`. The canvas draws each slice's examples in a strip under the slice, straight
+from the specifications bound to it, and on the newer renderer the rules, the questions and the inferred hints as well.
+critterstack serves the same canvas on the same port, so if it's already running, `bobcat ui` stands aside for it and
+your push lands there instead. Once the application is running for real, [CritterWatch](https://critterwatch.jasperfx.net/)
 renders the same model live from the running service. For a picture with no viewer at all, `event-model --format mermaid`
 writes the model as a Mermaid `eventmodeling` diagram that GitHub and most wikis render, and `event-model --format emspec`
 writes it as EM Spec JSON, the `config.json` eventmodelers.ai opens and `bobcat import-event-model` reads, so the loop
 runs the other way too. See [Exporting the Event Model](/guide/command-line#exporting-the-event-model) for everything
 else the export can do.
 
+## Planning the Work with critterstack
+
+<!-- JEREMY: critterstack ships with the .NET 11 train; recheck commands, port and links before 7.0 GA -->
+
+::: info
+critterstack has not shipped yet. It's being built as part of the .NET 11 release train, and everything in this
+section describes what's coming with its first release.
+:::
+
+If you're handing slices to AI agents as well as people, you'll want somewhere to see who's on what and how far along
+it is. That's [critterstack](https://github.com/JasperFx/critterstack), a free and MIT licensed command line tool for
+the Critter Stack. It's a superset of `bobcat ui`, so it serves the same run board and Event Model canvas on port 5525,
+and adds a plan of the work, plus monitors on GitHub CI and on the NuGet and npm packages you're waiting for.
+
+The rule of thumb for critterstack is that **it never drives or initiates work.** It shows you progress. Agents use it
+to keep track of where the plan stands and to watch their pull requests' CI on GitHub, but it never starts an agent,
+never writes code and never decides what happens next. A person or a supervising agent does that.
+
+A plan's nodes can be the slices of the model. A `slice` node carries the slice's pattern and the
+`{Feature}/{Scenario}` identities of the specifications that prove it, the ones `write-specs` and
+`scaffold --pending-specs` wrote above, and the node is done when those specifications are green.
+
+You won't have to write that plan by hand, either. The first new feature in critterstack is **plan-from-model**. It
+takes the merged Event Model you already push to it with `event-model --url`, and derives the plan from it: one slice
+node per slice, bound to that slice's specifications, with the dependencies the model implies. A view depends on the
+command slices that emit the events it reads, an automation like `ProposeHomeCheckAppointment` depends on the slice
+whose event triggers it, and a test run gate per chapter and a review node close it out. Run it again after the board
+changes, and the plan picks up what's new without throwing away a node somebody has already worked on.
+
+From there, a supervising agent works the plan as its queue through critterstack's MCP tools, claiming a ready slice,
+handing it to a coding agent with the `critterstack-sdd-*` skills from the
+[Critter Stack AI Skills](https://ai-skills.jasperfx.net), and reporting it done when its specifications are green and
+its pull request's CI is green on GitHub. You watch the whole thing on the plan page.
+
+The board import moves too. `bobcat import-event-model` becomes `critterstack import-event-model`, with the same
+inputs and flags, and `bobcat import-event-model` forwards to it for one release. `write-specs` and `scaffold` stay on
+your application's own command line, because they need your application's host.
 
 ## Summary
 
 To recap the whole loop with CritterCrush:
 
+<!-- JEREMY: the recap was rewritten to the current loop, with plan-from-model as the critterstack step for agents. -->
+
 1. `bobcat import-event-model` turned two chapters of the board into C# stubs, one `EventModelDefinition` per chapter
-   under `Features/{Chapter}/`, and Wolverine's `write-specs` wrote a red specification per example
-2. We corrected Bobcat's reported guesses with one line edits or with `--aggregate` and `--starts-stream`
-3. `wolverine scaffold` wrote a store-agnostic handler skeleton next to every command with no code behind it
+   under `Features/{Chapter}/`, and we decided its guesses with one line edits, by deleting `.Inferred()`, or with
+   `--aggregate` and `--starts-stream`
+2. Wolverine's `write-specs` wrote a red specification per example on the board, with `--acts` settling whether each
+   command arrives over HTTP or as a message
+3. `wolverine scaffold` wrote a store-agnostic handler skeleton next to every command with no code behind it, and
+   `scaffold --pending-specs` wrote a pending specification for every declared slice and refusal with no example yet
 4. We filled in the handlers until the specifications went green
-5. `describe-event-model` showed us what's implemented, what's specified, and where the code and the model disagree
+5. `describe-event-model` showed us what's implemented, what's specified, which rules have examples, and where the code
+   and the model disagree
+
+With agents in the mix, critterstack's plan-from-model turns the same model into a plan of slice nodes after step 3,
+and a supervising agent works through it while you watch.
 
 Hopefully that gives you a feel for how the pieces fit together. For the details of any one step, the reference pages are:
 
 | Topic | Reference |
 |-------|-----------|
 | The builder API | [Declaring the Model in Code](https://shared-libs.jasperfx.net/event-modeling/declaring) (JasperFx) |
-| Importing a board, generated specs, expected objects | [The `bobcat` Tool](https://bobcat.jasperfx.net/bobcat-tool#import-event-model), [Expected Objects](https://bobcat.jasperfx.net/expected-objects) (Bobcat) |
+| Importing a board, expected objects, the step vocabulary | [The `bobcat` Tool](https://bobcat.jasperfx.net/bobcat-tool#import-event-model), [Expected Objects](https://bobcat.jasperfx.net/expected-objects), [`bobcat vocabulary`](https://bobcat.jasperfx.net/bobcat-tool#vocabulary) (Bobcat) |
+| Generated and pending specifications | [Writing Specifications from a Board](/guide/command-line#writing-specifications-from-a-board), [Pending specifications for declared slices](/guide/command-line#pending-specifications-for-declared-slices) |
+| Exporting a run | [`export-run`](https://bobcat.jasperfx.net/agent-queries#export-run) (Bobcat) |
 | The WolverineFx.Bobcat vocabulary | [Specifications with Bobcat](/guide/testing-with-bobcat) |
 | Spec identities and the gate | [Checking spec identities against the model](/guide/testing-with-bobcat#spec-identity-audit), [Spec Identities](https://bobcat.jasperfx.net/spec-identities) (Bobcat) |
 | `event-model`, `describe-event-model`, `[Emits]`, `[SlicePattern]`, domains | [Exporting the Event Model](/guide/command-line#exporting-the-event-model) |
 | `wolverine scaffold` | [Scaffolding Declared Slices](/guide/command-line#scaffolding-declared-slices) |
-| Plans and agents | [Plans and nodes](https://stoat.jasperfx.net/guide/plans), [The chapter runner](https://stoat.jasperfx.net/guide/run-plan) (Stoat) |
+| Plans, plan-from-model and agents | [critterstack](https://github.com/JasperFx/critterstack) on GitHub, with its first release on the .NET 11 train |

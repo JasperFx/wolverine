@@ -155,6 +155,30 @@ public static class ScaffoldNoticeCodes
 
     /// <summary>GH-6009. Something the spec project or the application needs before the specifications run, with the fix.</summary>
     public const string SpecProjectCheck = "spec-project-check";
+
+    /// <summary>
+    ///     GH-6047 (jasperfx#1308). The slice decides against an aggregate its definition marks <c>.Inferred()</c>; it
+    ///     was scaffolded as declared. The import's code for the same guess.
+    /// </summary>
+    public const string InferredAgainst = EventModelInferredHints.InferredAgainst;
+
+    /// <summary>GH-6047. The slice starts a stream its definition marks <c>.Inferred()</c>.</summary>
+    public const string InferredStreamStart = EventModelInferredHints.InferredStreamStart;
+
+    /// <summary>
+    ///     GH-6047. The slice decides against an inferred aggregate whose stream no slice of the model starts, so
+    ///     whether this one starts it is unknown; it was scaffolded to append.
+    /// </summary>
+    public const string StreamStartUnknown = EventModelInferredHints.StreamStartUnknown;
+
+    /// <summary>GH-6047. The slice draws on several streams or a DCB decider, and at least one is marked <c>.Inferred()</c>.</summary>
+    public const string SeveralStreams = EventModelInferredHints.SeveralStreams;
+
+    /// <summary>GH-6047. The slice's pattern is marked <c>.Inferred()</c>.</summary>
+    public const string InferredPattern = EventModelInferredHints.InferredPattern;
+
+    /// <summary>GH-6047. The slice's trigger (its kind or its label) is marked <c>.Inferred()</c>.</summary>
+    public const string InferredTrigger = EventModelInferredHints.InferredTrigger;
 }
 
 /// <summary>One line of the scaffold report.</summary>
@@ -405,6 +429,13 @@ public static class SliceScaffolder
 
         foreach (var slice in model.Slices.Where(IsDeclaredOnly).OrderBy(x => x.Name, StringComparer.Ordinal))
         {
+            // GH-6047 (jasperfx#1308): a hint the definition marks .Inferred() is a guess. The slice is scaffolded
+            // all the same, but the report says so first, under the code the import gave the same guess
+            foreach (var finding in EventModelInferredHints.For(model, slice))
+            {
+                context.Notices.Add(notice(finding.Code, ScaffoldNoticeKind.Warning, slice.Name, finding.Message));
+            }
+
             context.Scaffold(slice);
         }
 
@@ -1727,6 +1758,9 @@ public static class SliceScaffolder
                     writeRefusalGuards(writer, refusals, reason => $"throw new InvalidOperationException({literal(reason)});");
                     writer.BlankLine();
                 }
+
+                // GH-6047: the guesses this skeleton was written from, in the file as well as in the report
+                foreach (var todo in EventModelInferredHints.TodoLines(slice)) writer.WriteLine($"// {todo}");
 
                 writer.WriteLine("// Fill this in and delete the throw -- the shape is:");
                 foreach (var line in shape)
