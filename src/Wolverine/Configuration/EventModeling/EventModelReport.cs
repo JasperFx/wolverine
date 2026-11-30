@@ -15,7 +15,8 @@ public sealed record EventModelReportFilter(string? Chapter = null, string? Doma
         => model.Slices
             .Where(x => Chapter is null || string.Equals(x.Chapter, Chapter, StringComparison.OrdinalIgnoreCase))
             .Where(x => Domain is null || string.Equals(x.Domain, Domain, StringComparison.OrdinalIgnoreCase))
-            .Where(x => !HotspotsOnly || x.Hotspots.Count > 0);
+            // GH-6047: an inferred hint or a rule finding is an open question too, though neither is in Hotspots
+            .Where(x => !HotspotsOnly || x.Hotspots.Count > 0 || x.InferredHintHotspots.Count > 0 || x.RuleHotspots.Count > 0);
 }
 
 /// <summary>
@@ -216,6 +217,26 @@ public static class EventModelReport
             foreach (var step in steps(spec.Body)) facts.Add($"  {step}");
         }
 
+        // GH-6047 (jasperfx#1307): Example Mapping's middle layer -- each rule over the specifications that claim
+        // it, the examples that claim none, the split signal and the open questions
+        var map = slice.ExampleMap;
+        foreach (var rule in map.Rules)
+        {
+            var marks = new List<string>();
+            if (!rule.Declared) marks.Add("not declared");
+            if (!rule.HasExamples) marks.Add("no examples");
+            facts.Add($"rule: {rule.Text}{(marks.Count == 0 ? "" : $"  ({string.Join(", ", marks)})")}");
+            foreach (var claimed in rule.Specifications) facts.Add($"  example: {claimed}");
+        }
+
+        if (map.Rules.Count > 0 && map.SpecificationsWithoutRule.Count > 0)
+        {
+            facts.Add($"examples with no rule: {string.Join(", ", map.SpecificationsWithoutRule)}");
+        }
+
+        if (map.IsSplitCandidate) facts.Add($"split?: {map.Rules.Count} rules, a candidate to split into more than one slice");
+        foreach (var question in map.Questions) facts.Add($"question: {question}");
+
         // GH-6005 (jasperfx#1299): the fields of what the slice takes in, puts out and produces, when the
         // model carries their shapes
         foreach (var type in new[] { slice.CommandType }.OfType<TypeDescriptor>()
@@ -228,7 +249,10 @@ public static class EventModelReport
         }
 
         // GH-4975: a Query that writes (jasperfx#1003) is computed, never stored, so it is read apart
-        var hotspots = slice.Hotspots.Concat(slice.PatternViolations).Select(x => $"{x.Origin}: {x.Text}").ToList();
+        // GH-6047: the rule findings (jasperfx#1307) and the inferred hints (jasperfx#1308) are computed beside
+        // Hotspots rather than kept in it, so they are read apart too; a question is a Prose hotspot said as one
+        var hotspots = slice.Hotspots.Concat(slice.PatternViolations).Concat(slice.RuleHotspots).Concat(slice.InferredHintHotspots)
+            .Select(x => $"{(x.IsQuestion ? "Question" : x.Origin.ToString())}: {x.Text}").ToList();
         return new SliceReport(slice.Domain is { Length: > 0 } domain ? domain : NoDomain,
             slice.Chapter is { Length: > 0 } chapter ? chapter : NoChapter, heading, facts, hotspots,
             slice.HandlerType is not null, slice.Specifications.Count > 0);

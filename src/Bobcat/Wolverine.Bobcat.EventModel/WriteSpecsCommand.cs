@@ -2,7 +2,12 @@ using Bobcat.EventModel;
 using Bobcat.EventModel.Dcb;
 using Bobcat.EventModel.Emlang;
 using Bobcat.EventModel.Esdm;
+using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using JasperFx.CommandLine;
+using JasperFx.Events.EventModeling;
+using Microsoft.Extensions.DependencyInjection;
+using Wolverine.Configuration.EventModeling;
 
 namespace Wolverine.Bobcat.EventModel;
 
@@ -119,7 +124,7 @@ public class WriteSpecsCommand : JasperFxAsyncCommand<WriteSpecsInput>
         var text = await File.ReadAllTextAsync(input.FilePath);
 
         // With --json nothing but the JSON reaches stdout, so a tool can parse it whole
-        var run = new SpecRun(input.JsonFlag ? TextWriter.Null : Console.Out);
+        var run = new SpecRun(input.JsonFlag ? TextWriter.Null : Console.Out) { Compiled = await CompiledModelsAsync() };
 
         ActStyle acts;
         try
@@ -161,6 +166,9 @@ public class WriteSpecsCommand : JasperFxAsyncCommand<WriteSpecsInput>
     {
         public TextWriter Out { get; } = output;
         public IReadOnlyList<ImportCallout> Callouts { get; set; } = [];
+
+        /// <summary>GH-6047: the Event Models the application's compiled definitions build.</summary>
+        public IReadOnlyList<EventModelDescriptor> Compiled { get; init; } = [];
         public List<string> Report { get; } = [];
         public List<ImportedFile> Files { get; set; } = [];
 
@@ -340,9 +348,90 @@ public class WriteSpecsCommand : JasperFxAsyncCommand<WriteSpecsInput>
         run.Warn(files.Callouts.Where(x => !x.Code.StartsWith("merged-", StringComparison.Ordinal)));
         run.Callouts = run.Callouts.Concat(files.Callouts).ToList();
 
+        // GH-6047 (jasperfx#1308): the guesses the application's compiled definitions still mark .Inferred() on
+        // the slices written here, which outlive the import's own output
+        var inferred = InferredHintCallouts(run.Compiled, result.Model.Slices.Select(ImportMerge.SliceName), run.Callouts);
+        run.Warn(inferred);
+        run.Callouts = run.Callouts.Concat(inferred).ToList();
+
         writeSpecProject(input, model, specsNamespace, outDirectory, specsDirectory, run);
 
         return result.Model.Model;
+    }
+
+    /// <summary>
+    ///     GH-6047. The Event Models the application's compiled <see cref="EventModelDefinition" />s build, read from the
+    ///     source-generated manifest of the entry assembly -- the application this command runs in -- without building
+    ///     its host, which write-specs never does. A test replaces it for its own async flow with <see cref="CompiledModelsForTesting" />.
+    /// </summary>
+    internal static async Task<IReadOnlyList<EventModelDescriptor>> CompiledModelsAsync()
+        => CompiledModelsForTesting.Value?.Invoke() ?? await compiledModelsAsync();
+
+    internal static readonly AsyncLocal<Func<IReadOnlyList<EventModelDescriptor>>?> CompiledModelsForTesting = new();
+
+    /// <summary>
+    ///     GH-6047. One callout per hint a compiled definition marks <c>.Inferred()</c> on a slice this run wrote
+    ///     specifications for, under the code the import gives the same guess (see <see cref="EventModelInferredHints" />).
+    ///     A guess the run already called out from the board, the same code on the same slice, is not said twice.
+    ///     The specifications are written all the same.
+    /// </summary>
+    internal static IReadOnlyList<ImportCallout> InferredHintCallouts(IEnumerable<EventModelDescriptor> compiled, IEnumerable<string> slices,
+        IReadOnlyList<ImportCallout> already)
+    {
+        var written = slices.ToHashSet(StringComparer.Ordinal);
+        var said = already.Select(x => (x.Slice, x.Code)).ToHashSet();
+        var callouts = new List<ImportCallout>();
+
+        foreach (var model in compiled)
+        {
+            foreach (var slice in model.Slices.Where(x => written.Contains(x.Name)))
+            {
+                foreach (var finding in EventModelInferredHints.For(model, slice))
+                {
+                    if (!said.Add((finding.Slice, finding.Code))) continue;
+                    callouts.Add(new ImportCallout(finding.Slice, finding.Code, finding.Aggregates,
+                        $"slice '{finding.Slice}': {finding.Message} Its specifications were written as the definition declares it.", null));
+                }
+            }
+        }
+
+        return callouts;
+    }
+
+    [UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "Reads the generated JasperFx.Generated.DiscoveredEventModels type by name; when trimmed away there is nothing to report.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "DefinitionTypes is a generated public static property of the manifest type.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2072",
+        Justification = "Each listed type's public constructors are rooted by the manifest's [DynamicDependency].")]
+    private static async Task<IReadOnlyList<EventModelDescriptor>> compiledModelsAsync()
+    {
+        var manifest = Assembly.GetEntryAssembly()?.GetType(DiscoveredEventModelDefinitions.ManifestTypeName);
+        if (manifest?.GetProperty("DefinitionTypes", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null)
+            is not IEnumerable<Type> types)
+        {
+            return [];
+        }
+
+        await using var services = new ServiceCollection().BuildServiceProvider();
+        var models = new List<EventModelDescriptor>();
+        foreach (var type in types)
+        {
+            try
+            {
+                // A definition is configured, never run: no host, no store, no database
+                if (await EventModelDefinitionSource.For(type).TryCreateAsync(services, CancellationToken.None) is { } model)
+                {
+                    models.Add(model);
+                }
+            }
+            catch (Exception)
+            {
+                // A definition that needs the host's services to configure itself says nothing here; the board is still read
+            }
+        }
+
+        return models;
     }
 
     private static void writeSpecs(ImportedEventModel model, GeneratedSpecs specs, string directory, ImportFileWriter files, bool force,
