@@ -184,6 +184,24 @@ public partial class WolverineRuntime : IAgentRuntime
         var commands = await NodeController!.EvaluateAssignmentsAsync(nodes, assignments);
         var failures = await executeAgentCommandsAsync(commands, cancellationToken);
 
+        // GH-5747: the evaluation stops a paused agent only where a row or the leader's pending ledger places it.
+        // A node that has started it, or is still starting it, without having written the row yet is invisible to
+        // both, so the pause also goes to every other live node. These stops are speculative -- most land on nodes
+        // not running the agent -- so a failure is logged rather than reported as a failed pause; the leader's
+        // next evaluation remains the backstop.
+        if (Options.Durability.Mode == DurabilityMode.Balanced)
+        {
+            var everywhere = NodeController.StopPausedAgentsOnEveryNode(nodes, changes, commands);
+            if (everywhere.Count != 0)
+            {
+                foreach (var failure in await executeAgentCommandsAsync(everywhere, cancellationToken))
+                {
+                    Logger.LogWarning(failure,
+                        "A stop sent to make sure a paused agent is not running on a node that has not recorded it failed");
+                }
+            }
+        }
+
         // GH-5458: Solo has no assignment grid, so the evaluation above issues no stop for a paused agent and no
         // start for a released one. Carry the change out on this node now rather than leaving a pause to be
         // ignored and a release to wait for the next CheckAssignmentPeriod.

@@ -403,6 +403,10 @@ public partial class NodeAgentController
         // GH-5601: before anything is marked as starting, so a refused agent leaves nothing behind
         assertRunsWorkloadFor(agentUri);
 
+        // GH-5747: a stop stamped after this point -- a pause that landed while the start was in flight, when
+        // this node had not recorded the agent anywhere a pause could see -- is honored once the start completes
+        var startedAt = CurrentCommandSequence;
+
         _startingAgents[agentUri] = default;
         try
         {
@@ -442,7 +446,78 @@ public partial class NodeAgentController
         // that comes up clears it and a later relapse gets a full budget of its own.
         _failedStarts.TryRemove(agentUri, out _);
 
+        // GH-5747: checked before the assignment row is written, so a reverted start never records an agent that
+        // is not running. The GH-3748 guard in StartAgentGuardedAsync covers deferred batches the same way, but
+        // only those: an AssignAgent, a reconciliation start or a restart needed it as much.
+        if (isRevokedSince(agentUri, startedAt))
+        {
+            _logger.LogInformation(
+                "Reverting start of agent {AgentUri} on node {NodeNumber}: a stop command arrived while the start was in flight",
+                agentUri, _runtime.Options.Durability.AssignedNodeNumber);
+            await StopAgentAsync(agentUri);
+            return;
+        }
+
         await upsertAssignmentAsync(agentUri);
+    }
+
+    /// <summary>
+    ///     GH-5747. A node counts an agent as running before it writes the agent's assignment row, and for the
+    ///     whole of a start in flight it has neither, so for a moment the agent is placed nowhere that an
+    ///     assignment evaluation can see. The leader's in-memory pending ledger covers a start the leader itself
+    ///     dispatched, but a pause applied on any other node cannot see that ledger. These stops go to every live
+    ///     node the evaluation did not already send one to for a newly paused agent: a node not running it
+    ///     answers with a no-op, and a node still starting it reverts the start once it completes.
+    /// </summary>
+    internal AgentCommands StopPausedAgentsOnEveryNode(IReadOnlyList<WolverineNode> nodes,
+        IReadOnlyList<AgentRestriction> changes, AgentCommands alreadyIssued)
+    {
+        var commands = new AgentCommands();
+
+        // GH-5334: a receiving endpoint paused by its own URI is no family's agent, and no node runs it as one
+        var paused = changes
+            .Where(x => x.Type == AgentRestrictionType.Paused && _agentFamilies.ContainsKey(x.AgentUri.Scheme))
+            .Select(x => x.AgentUri)
+            .Distinct()
+            .ToArray();
+
+        if (paused.Length == 0)
+        {
+            return commands;
+        }
+
+        var selfId = _runtime.Options.UniqueNodeId;
+        var staleTime = DateTimeOffset.UtcNow.Subtract(_runtime.Options.Durability.StaleNodeTimeout);
+
+        // StopRemoteAgent runs the stop in process when the destination is this node, so its control URI is moot
+        var destinations = nodes
+            .Where(x => x.NodeId == selfId || (x.ControlUri != null && x.LastHealthCheck > staleTime))
+            .Select(x => new NodeDestination(x.NodeId, x.ControlUri ?? NodeDestination.Empty().ControlUri))
+            .DistinctBy(x => x.NodeId)
+            .ToList();
+
+        if (destinations.All(x => x.NodeId != selfId))
+        {
+            destinations.Add(new NodeDestination(selfId, NodeDestination.Empty().ControlUri));
+        }
+
+        var stopped = alreadyIssued.OfType<StopRemoteAgent>().Select(x => (x.AgentUri, x.Destination.NodeId))
+            .Concat(alreadyIssued.OfType<StopRemoteAgents>()
+                .SelectMany(x => x.AgentIds.Select(uri => (uri, x.Destination.NodeId))))
+            .ToHashSet();
+
+        foreach (var uri in paused)
+        {
+            foreach (var destination in destinations)
+            {
+                if (!stopped.Contains((uri, destination.NodeId)))
+                {
+                    commands.Add(new StopRemoteAgent(uri, destination));
+                }
+            }
+        }
+
+        return commands;
     }
 
     // Drop a dead registration -- stopping it first to release any lingering daemon-side shard state -- so
