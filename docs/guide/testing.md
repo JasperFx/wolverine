@@ -1016,7 +1016,7 @@ replayed.Executed.SingleMessage<ScheduledMessage>().Text.ShouldBe("Broncos");
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/SlowTests/tracked_session_mechanics.cs#L97-L127' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_handling_scheduled_delivery_to_external_transport' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-### Letting time pass {#letting-time-pass} <Badge type="tip" text="7.0" />
+### Letting time pass <Badge type="tip" text="7.0" /> {#letting-time-pass}
 
 `PlayScheduledMessagesAsync(timeout)` plays **everything** that was scheduled, all at once. That doesn't work for a saga
 that schedules an overall deadline at the start and a poll every few minutes, because the deadline would fire together
