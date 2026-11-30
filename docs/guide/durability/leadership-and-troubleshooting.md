@@ -52,7 +52,11 @@ recovery, and its agents are reassigned to the surviving nodes. Peers log
 Long story short, with the defaults a node that stops writing health checks is ejected after a little over a minute.
 That's exactly what you want for a node that crashed. It's not what you want for a node that's still alive but was
 **paused**, because Wolverine then recovers work that node is still holding in memory. If the node really was alive,
-it re-registers its own row on its next health check and logs that it was ejected while live.
+it re-registers its own row on its next health check and logs that it was ejected while live. When it re-registers,
+it restores the assignments of the agents it's still running only where no other node holds them. An agent a
+surviving node already took over stays with that node, and the returning node's reconciliation sweep stops its own
+copy after `opts.Durability.LocalAgentReconciliationThreshold` consecutive health checks. With that threshold at 0 the
+sweep is off and the copy keeps running.
 
 ### Hosts that pause
 

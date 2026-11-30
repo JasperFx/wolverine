@@ -107,9 +107,9 @@ public partial class NodeAgentController
 
     // GH-3604 / D2: refresh this node's heartbeat, and if its row is gone -- a peer deleted it out from
     // under a still-live node under churn -- re-register with the REAL identity (same node number, captured
-    // capabilities) and restore its agent assignment rows, instead of letting each store blindly insert a
-    // skeleton row (fresh number, no capabilities) that drops the node out of capability-matched
-    // distribution and makes the grid re-issue its whole agent universe forever.
+    // capabilities) and restore the agent assignment rows no peer has taken over, instead of letting each
+    // store blindly insert a skeleton row (fresh number, no capabilities) that drops the node out of
+    // capability-matched distribution and makes the grid re-issue its whole agent universe forever.
     private async Task ensureLocalNodeRegisteredAsync(CancellationToken token)
     {
         // Hot path: MarkHealthCheckAsync only needs the node id (it is an UPDATE by id), so pass the cheap
@@ -130,15 +130,23 @@ public partial class NodeAgentController
         var node = buildLocalNode(load);
         await _persistence.ReregisterNodeAsync(node, token);
 
+        // GH-6043: claim only what nobody owns. The ejection released this node's agents, so a peer may already be
+        // running one of them under its own row; taking that row back would make the peer stop its copy while this
+        // node keeps the one it had when it was ejected. A copy left to a peer is stopped here by the reconciliation
+        // sweep, which sees another node owning the row.
         var agentUris = node.ActiveAgents.ToArray();
-        if (agentUris.Length > 0)
+        var restored = 0;
+        foreach (var agentUri in agentUris)
         {
-            await _persistence.AssignAgentsAsync(_runtime.Options.UniqueNodeId, agentUris, token);
+            if (await _persistence.TryClaimAssignmentAsync(_runtime.Options.UniqueNodeId, agentUri, token))
+            {
+                restored++;
+            }
         }
 
         _logger.LogWarning(
-            "Node {NodeNumber} re-registered its row after it was deleted out from under a still-live node (peer ejection); restored {Count} agent assignment(s)",
-            node.AssignedNodeNumber, agentUris.Length);
+            "Node {NodeNumber} re-registered its row after it was deleted out from under a still-live node (peer ejection); restored {Count} agent assignment(s) and left {Taken} to the node(s) that took them over",
+            node.AssignedNodeNumber, restored, agentUris.Length - restored);
     }
 
     private async Task<AgentCommands> DoHealthChecksInternalAsync()
