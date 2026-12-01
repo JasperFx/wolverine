@@ -623,6 +623,22 @@ eventmodeling
 
 With a spec assembly on `--specs`, every slice a specification binds to also gets a `gwt` block per specification.
 
+The grammar has nothing for a slice's Example Mapping rules, its questions or a hint marked `.Inferred()`, so they are
+`%%` comments under the slice's heading, and a specification's `gwt` block says the rule it claims, with or without a
+body:
+
+```
+    %% ConfirmAppointment (Command) in Shelter
+    %% rule: Only a proposed slot can be confirmed
+    %% rule: A confirmed slot is never double booked (no example)
+    %% rule: A cancelled slot cannot be confirmed (undeclared)
+    %% question: Can staff confirm on the client's behalf?
+    %% inferred: Against Appointment (a guess, not a decision)
+```
+
+A declared rule no specification claims is marked `no example`, a rule a specification claims that the slice does not
+declare is marked `undeclared`, and a slice with five rules or more gets a `split candidate` line.
+
 ### Writing the model as EM Spec JSON <Badge type="tip" text="7.0" />
 
 `event-model --format emspec` writes the same assembled model in the EM Spec JSON shape -- Nebulit's `config.json`,
@@ -758,10 +774,17 @@ source claimed a role), hotspots and disagreements, published messages, the URIs
 query and the tag catalogue, the source type of a field mapping, and field descriptions. A message received by a
 command that also has an HTTP endpoint reads back as a request to that endpoint, since the format has one command
 step. The published schema is behind the platform's own exports and allows nothing it does not list; the export writes
-exactly the properties past it that the platform writes itself and Bobcat reads -- `chapter` and `description` on a
-slice, `tag` on a field, `context`, `contextNote`, `expectError` and `errorDescription` on a specification, and the
+exactly the properties past it that the platform writes itself and Bobcat reads -- `chapter`, `description` and
+`comments` on a slice, `tag` on a field, `context`, `contextNote`, `expectError` and `errorDescription` on a specification, and the
 `QUERY` step type (`EventModelEmSpec.SchemaExtensions`) -- and nothing else, so a strict validation fails on exactly
 those.
+
+A slice's Example Mapping rules, its questions and its inferred hints have no field either, so they are the slice's
+`comments`, in the shape a specification's `comments` take (`{ "description": "Rule: Only a proposed slot can be
+confirmed" }`, `"Question: …"`, `"Inferred: Against Appointment (a guess, not a decision)"`), with the same marks as the
+Mermaid comments. Every specification also says the rule it claims as a `Rule:` comment, with or without a body.
+`bobcat import-event-model` does not read the slice comments back: an inferred hint stays a comment rather than
+becoming a decision on the way back in.
 
 <!-- JEREMY: two choices here are yours. The slice status mapping (Done for a derived slice, InProgress for one
      specified only, Planned for a declaration) is a reading of the board's vocabulary, not the platform's; and slice

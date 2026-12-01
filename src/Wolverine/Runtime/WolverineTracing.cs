@@ -1,5 +1,8 @@
 using System.Diagnostics;
 using JasperFx.Core;
+using JasperFx.Core.Reflection;
+using JasperFx.Events;
+using JasperFx.Events.Tags;
 
 namespace Wolverine.Runtime;
 
@@ -328,6 +331,61 @@ public static class WolverineTracing
     /// </summary>
     public const string EncryptionKeyId = "wolverine.encryption.key_id";
 
+    /// <summary>
+    /// GH-6054. ActivityEvent on the handler's activity when Wolverine's generated code loaded a Dynamic Consistency
+    /// Boundary, recording which events the decision was folded over
+    /// </summary>
+    public const string DcbBoundaryLoaded = "wolverine.dcb.boundary.loaded";
+
+    /// <summary>
+    /// GH-6054. ActivityEvent on the handler's activity when a Dynamic Consistency Boundary's save was refused with a
+    /// <c>DcbConcurrencyException</c>: another event inside the boundary was appended after it was loaded
+    /// </summary>
+    public const string DcbBoundaryConflict = "wolverine.dcb.boundary.conflict";
+
+    /// <summary>
+    /// GH-6054. The tags a DCB boundary was queried by, as <c>TagType=value</c> pairs joined by commas
+    /// </summary>
+    public const string DcbQueryTags = "wolverine.dcb.query.tags";
+
+    /// <summary>
+    /// GH-6054. The event type names a DCB boundary's query narrows to, joined by commas, when it narrows by type
+    /// </summary>
+    public const string DcbQueryEventTypes = "wolverine.dcb.query.event_types";
+
+    /// <summary>
+    /// GH-6054. How many events a DCB boundary folded
+    /// </summary>
+    public const string DcbBoundaryEventCount = "wolverine.dcb.boundary.event_count";
+
+    /// <summary>
+    /// GH-6054. The sequences of the events a DCB boundary folded, joined by commas, the first
+    /// <see cref="DcbBoundarySequenceCap" /> of them
+    /// </summary>
+    public const string DcbBoundarySequences = "wolverine.dcb.boundary.sequences";
+
+    /// <summary>
+    /// GH-6054. True when <see cref="DcbBoundarySequences" /> holds only the first <see cref="DcbBoundarySequenceCap" />
+    /// of the folded sequences
+    /// </summary>
+    public const string DcbBoundarySequencesTruncated = "wolverine.dcb.boundary.sequences_truncated";
+
+    /// <summary>
+    /// GH-6054. The highest sequence the store had seen when the DCB boundary was loaded (on a conflict: the one the
+    /// refused save was checked against)
+    /// </summary>
+    public const string DcbBoundaryLastSeenSequence = "wolverine.dcb.boundary.last_seen_sequence";
+
+    /// <summary>
+    /// GH-6054. The model type a DCB boundary was folded into
+    /// </summary>
+    public const string DcbAggregateType = "wolverine.dcb.aggregate_type";
+
+    /// <summary>
+    /// GH-6054. How many folded sequences <see cref="DcbBoundarySequences" /> carries at most
+    /// </summary>
+    public const int DcbBoundarySequenceCap = 100;
+
     #endregion
 
     public static ActivitySource ActivitySource { get; } = new(
@@ -494,12 +552,93 @@ public static class WolverineTracing
     /// </summary>
     internal static void RecordException(this Activity? activity, Exception exception, bool enabled)
     {
+        // GH-6054: a refused DCB save says which boundary it was refused over, whether or not exceptions are recorded
+        activity.RecordDcbConflict(exception);
+
         if (!enabled || activity is not { IsAllDataRequested: true }) return;
 
         if (ReferenceEquals(activity.GetCustomProperty(RecordedExceptionProperty), exception)) return;
 
         activity.SetCustomProperty(RecordedExceptionProperty, exception);
         activity.AddException(exception);
+    }
+
+    /// <summary>
+    /// GH-6054. Add the <see cref="DcbBoundaryLoaded" /> event to <paramref name="activity" />
+    /// </summary>
+    internal static void RecordDcbBoundaryLoaded(this Activity? activity, Type modelType, EventTagQuery query,
+        IReadOnlyList<IEvent> events, long lastSeenSequence)
+    {
+        if (activity is not { IsAllDataRequested: true }) return;
+
+        var tags = dcbQueryTags(query);
+        tags[DcbAggregateType] = modelType.FullNameInCode();
+        tags[DcbBoundaryEventCount] = events.Count;
+        tags[DcbBoundarySequences] = string.Join(",", events.Take(DcbBoundarySequenceCap).Select(x => x.Sequence));
+        tags[DcbBoundarySequencesTruncated] = events.Count > DcbBoundarySequenceCap;
+        tags[DcbBoundaryLastSeenSequence] = lastSeenSequence;
+
+        activity.AddEvent(new ActivityEvent(DcbBoundaryLoaded, tags: tags));
+    }
+
+    // GH-6054. The DcbConcurrencyException last recorded on an activity, so the several catch blocks one failure
+    // passes through add the conflict event only once
+    private const string RecordedDcbConflictProperty = "wolverine.recorded_dcb_conflict";
+
+    /// <summary>
+    /// GH-6054. Add the <see cref="DcbBoundaryConflict" /> event when <paramref name="exception" /> is, or wraps, a
+    /// <see cref="DcbConcurrencyException" />
+    /// </summary>
+    internal static void RecordDcbConflict(this Activity? activity, Exception exception)
+    {
+        if (activity is not { IsAllDataRequested: true }) return;
+
+        var conflict = findDcbConflict(exception);
+        if (conflict == null) return;
+
+        if (ReferenceEquals(activity.GetCustomProperty(RecordedDcbConflictProperty), conflict)) return;
+        activity.SetCustomProperty(RecordedDcbConflictProperty, conflict);
+
+        var tags = dcbQueryTags(conflict.Query);
+        tags[DcbBoundaryLastSeenSequence] = conflict.LastSeenSequence;
+
+        activity.AddEvent(new ActivityEvent(DcbBoundaryConflict, tags: tags));
+    }
+
+    private static DcbConcurrencyException? findDcbConflict(Exception? exception)
+    {
+        while (exception != null)
+        {
+            if (exception is DcbConcurrencyException conflict) return conflict;
+
+            if (exception is AggregateException { InnerExceptions.Count: 1 } aggregate)
+            {
+                exception = aggregate.InnerExceptions[0];
+                continue;
+            }
+
+            exception = exception.InnerException;
+        }
+
+        return null;
+    }
+
+    private static ActivityTagsCollection dcbQueryTags(EventTagQuery query)
+    {
+        var tags = new ActivityTagsCollection
+        {
+            [DcbQueryTags] = string.Join(",",
+                query.Conditions.Select(x => $"{x.TagType.Name}={x.TagValue}").Distinct())
+        };
+
+        var eventTypes = query.Conditions.Where(x => x.EventType != null).Select(x => x.EventType!.Name).Distinct()
+            .ToArray();
+        if (eventTypes.Length > 0)
+        {
+            tags[DcbQueryEventTypes] = string.Join(",", eventTypes);
+        }
+
+        return tags;
     }
 
     internal static void MaybeSetTag<T>(this Activity activity, string tagName, T? value)

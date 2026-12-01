@@ -167,6 +167,16 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
         await resumeContinuousAsync(cancellationToken);
     }
 
+    /// <inheritdoc cref="IEventSubscriptionAgent.RebuildIdentityAsync" />
+    public Task<IdentityRebuildResult> RebuildIdentityAsync(object identity, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+
+        // The shard's own tenant: null for a store-global or database-per-tenant shard, which the daemon reads as
+        // the default tenant, the same way RebuildAsync passes it
+        return _daemon.RebuildIdentityAsync(_shardName.Name, _shardName.TenantId, identity, cancellationToken);
+    }
+
     /// <inheritdoc cref="IEventSubscriptionAgent.IsRebuilding" />
     public bool IsRebuilding => _daemon.IsRebuilding(_shardName);
 
