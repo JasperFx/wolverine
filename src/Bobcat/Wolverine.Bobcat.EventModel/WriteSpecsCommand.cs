@@ -300,7 +300,10 @@ public class WriteSpecsCommand : JasperFxAsyncCommand<WriteSpecsInput>
             ? StrongTypedIds.For(result.Model, CSharpModelWriter.StubNames(result.Model))
             : StrongTypedIds.None;
 
-        var specs = EmlangSpecWriter.Write(board, result.Model, ns, specsNamespace, input.StoreFlag, identities, acts);
+        // GH-6075/GH-6077: what the application's reviewed definitions declare -- an .Identity() member, a slice placed
+        // .Against<T>() -- reaches the specifications, which are otherwise written from the board alone
+        var specs = EmlangSpecWriter.Write(board, result.Model, ns, specsNamespace, input.StoreFlag, identities, acts,
+            new CodeDeclarations(run.Compiled));
         var generated = CSharpModelWriter.Write(result.Model, ns, specs.Additions, perChapter: !input.SingleDefinitionFlag, identities);
 
         if (identities.Callouts.Count > 0)

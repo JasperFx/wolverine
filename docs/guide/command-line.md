@@ -1256,6 +1256,8 @@ A slice whose act is an HTTP request or a query gets a feature class over `Wolve
 | A clock the source states | `GivenTheTimeIs(...)` or `GivenTheDateIs(...)` |
 | A tenant the source states | Every store step runs through `ForTenant("...")` |
 | A message received or published | `WhenReceived(...)` or `WhenPublished(...)` |
+| The stream a command decides against | The command is addressed to the stream the example arranges: its conventional `Id`, or, when its identity is a member of its own, that member. The member is the one the application's definition marks `.Identity()`, else the one the board marks, else the stream's `{Aggregate}Id` or `AggregateId` (`PlaceDogInFoster.FosterApplicationId`). A value the example gives the member is kept |
+| A test of a command the chapter writes as several steps | The import folds the steps into one slice. The act takes the props of the step whose following events hold what the test expects, where the act gives none of its own: the props that set that step apart (`status: Adopted` on the blocked path). A value every step shares, or one written as alternatives (`A \| B`), is not carried |
 | An HTTP request | `WhenPosted` / `WhenPut` / `WhenPatched` / `WhenDeleted` with the body and the route, `WhenPostedTo` and its siblings when the route takes no body, `WhenReading<T>` for a GET |
 | An inline `QUERY` of a read model | `WhenReading<T>` at the route `scaffold` writes for the query, one route value per parameter |
 | Time advancing | `WhenTimePasses(TimeSpan...)` for a duration; a named timer fires as `WhenScheduledMessagesAreExecuted()` |
@@ -1270,6 +1272,7 @@ A slice whose act is an HTTP request or a query gets a feature class over `Wolve
 | An accepted command that appends nothing | `ThenTheActSucceeded()` and `ThenNoEvents()` |
 | A consistency boundary the source states | `ThenTheConsistencyBoundaryIs(EventTagQuery.For(...))`, with `ThenAConcurrentEventWouldConflict` and `ThenAConcurrentEventWouldNotConflict` for the events it names |
 | A `Blocked` or `Informational` slice | `[BobcatSpec(Pending = true)]` instead of `[Fact]`, so the specification is reported skipped rather than failing |
+| An example no implementation can pass | `[BobcatSpec(Pending = true)]`, with a `// Pending:` comment per gap and the body as the example gives it, and a `⚠` line in the report. The gaps: a command that appends to a stream (it decides against an aggregate and starts none) with an event expected and nothing arranged; a read model expected with nothing arranged and no act; an event, refusal or message expected with no act; and an example the import attached to no slice, written into `{Chapter}Unattached.cs`. Give the example what it lacks, then make it a `[Fact]` <!-- JEREMY: GH-6077 stub style. Pending rather than Lifecycle = Lifecycle.Acceptance, which the CritterCrush sample used by hand: Bobcat documents Acceptance for a spec written before the behaviour is done and Pending for a stub that cannot run, and these cannot pass whatever is built, only once the example changes. Pending also matches the writer's other stubs (Blocked/Informational slices, scaffold --pending-specs) and records a PendingSpecification hotspot on the slice. The cost: the body does not run, so nothing reports it ready to promote. --> |
 | A `contextNote`, a slice description, an actor | Comments on the specification |
 
 A kind the writer has no form for is reported in the run's output, never guessed. The optional rule name a dcb.events
@@ -1286,6 +1289,11 @@ as [`scaffold`](#inferred-hints) (`inferred-against`, `stream-start-unknown`, `i
 `several-streams`, `inferred-pattern`, `inferred-trigger`). A guess the run already called out from the board, the same
 code on the same slice, is said once. The specifications are written either way: they arrange the slice as the
 definition declares it, so they are only as good as the guess until somebody decides it.
+
+Two declarations in those definitions also change what is written. A member a shape marks `.Identity()` is the one
+the act binds to the arranged stream. A slice declared `.Against<T>()` with no `.StartsStream<T>()` appends to `T`,
+whatever the import inferred, so its given-less example is written pending. The import can still infer a stream start
+for that example (JasperFx/bobcat#889), and without the definition's declaration it is written as one.
 
 The command is additive: a specification file is written only when it does not exist, a second run adds a `[Fact]`
 for each new example to the class bound to its feature and changes nothing already there, and `--force` overwrites.
