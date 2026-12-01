@@ -40,7 +40,7 @@ public class UnpassableExampleTests
     [Fact]
     public void an_append_whose_example_arranges_nothing_is_pending_once_the_definition_says_it_appends()
     {
-        // The import still calls the given-less example a stream start (bobcat#889); the reviewed definition does not
+        // The reviewed definition says Edit and Remove Dog Listing append, as --aggregate alone does from Bobcat 1.2.5
         var code = write(reviewed()).AllCode();
 
         header(code, "dog_listing_edited").ShouldBe($"""
@@ -55,22 +55,24 @@ public class UnpassableExampleTests
     [Fact]
     public void an_append_whose_example_arranges_nothing_is_pending_when_the_model_says_it_appends()
     {
-        // What the import gives once bobcat#889 is fixed: decides against DogListing, starts nothing
-        var code = write(adjust: model =>
-        {
-            var edit = model.Slices.Single(x => x.Name == "EditDogListing");
-            edit.StartsStream = null;
-            edit.Aggregates = ["DogListing"];
-        }).AllCode();
+        // From Bobcat 1.2.5 (bobcat#889) --aggregate alone means the slice decides against DogListing and starts nothing
+        var code = write().AllCode();
 
         header(code, "dog_listing_edited").ShouldContain("// Pending: EditDogListing appends to a DogListing stream");
+        header(code, "dog_listing_removed").ShouldContain("// Pending: RemoveDogListing appends to a DogListing stream");
     }
 
     [Fact]
-    public void the_import_s_stream_start_stays_a_fact_without_the_definition()
+    public void a_given_less_example_of_a_stream_start_stays_a_fact()
     {
-        // Nothing the writer can see says EditDogListing appends: a stream start with no given is a passable example
-        header(write().AllCode(), "dog_listing_edited").ShouldBe("[Fact]\npublic async Task dog_listing_edited()");
+        // --starts-stream in place of --aggregate: a stream start with no given is a passable example
+        var flags = K9CrushBoards.ShelterManagingListingsOverrides.ToArray();
+        var at = Array.IndexOf(flags, "EditDogListing=DogListing");
+        flags[at - 1] = "--starts-stream";
+
+        var code = K9CrushBoards.Write(K9CrushBoards.ShelterManagingListings, flags).Specs.AllCode();
+
+        header(code, "dog_listing_edited").ShouldBe("[Fact]\npublic async Task dog_listing_edited()");
     }
 
     [Fact]
