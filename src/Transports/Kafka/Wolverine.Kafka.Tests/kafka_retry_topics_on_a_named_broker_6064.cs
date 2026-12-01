@@ -41,7 +41,7 @@ public class kafka_retry_topics_on_a_named_broker_6064 : IAsyncLifetime
                     .ConfigureConsumer(x =>
                     {
                         x.GroupId = Guid.NewGuid().ToString();
-                        x.AutoOffsetReset = Dekaf.Consumer.AutoOffsetReset.Earliest;
+                        x.AutoOffsetReset = Confluent.Kafka.AutoOffsetReset.Earliest;
                     });
 
                 opts.OnException<NamedBrokerTransientFailure>().MoveToKafkaRetryTopic(1.Seconds(), 2.Seconds());
