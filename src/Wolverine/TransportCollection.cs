@@ -101,14 +101,7 @@ public class TransportCollection : IEnumerable<ITransport>, IAsyncDisposable
     {
         if (name == null)
         {
-            var transport = _transports.Values.OfType<T>().FirstOrDefault();
-            if (transport == null)
-            {
-                transport = new T();
-                _transports[transport.Protocol] = transport;
-            }
-
-            return transport;
+            return getOrCreateDefault<T>();
         }
         else
         {
@@ -122,6 +115,50 @@ public class TransportCollection : IEnumerable<ITransport>, IAsyncDisposable
             return transport!;
         }
 
+    }
+
+    // GH-6065: with no broker name, resolve the *default* broker for T -- the transport registered under the
+    // protocol a parameterless T answers to -- rather than the first T registered under any name. Otherwise
+    // AddNamedXBroker("b") followed by UseX() silently configured broker b and never created the default.
+    private T getOrCreateDefault<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>() where T : ITransport, new()
+    {
+        var protocol = DefaultProtocol<T>.Value;
+        if (protocol != null && _transports.TryGetValue(protocol, out var cached) && cached is T cachedTransport)
+        {
+            return cachedTransport;
+        }
+
+        // Only built when the default broker is missing or the protocol is not yet known for T; the protocol
+        // of a parameterless transport is fixed per type, so it is cached for every later lookup
+        var created = new T();
+        DefaultProtocol<T>.Value = created.Protocol;
+
+        if (_transports.TryGetValue(created.Protocol, out var existing))
+        {
+            if (existing is T existingTransport)
+            {
+                return existingTransport;
+            }
+
+            // Something else holds T's default protocol key; keep the old "any instance of T" behaviour
+            // rather than displacing it
+            var any = _transports.Values.OfType<T>().FirstOrDefault();
+            if (any != null)
+            {
+                return any;
+            }
+
+            throw new InvalidOperationException(
+                $"Cannot register the default {typeof(T).Name} because the protocol '{created.Protocol}' is already used by {existing.GetType().Name}");
+        }
+
+        _transports[created.Protocol] = created;
+        return created;
+    }
+
+    private static class DefaultProtocol<T>
+    {
+        public static string? Value;
     }
 
     internal ITransport Find(Uri uri)
