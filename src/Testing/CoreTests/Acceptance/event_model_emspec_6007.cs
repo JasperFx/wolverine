@@ -805,7 +805,7 @@ public class event_model_emspec_6007
         var (succeeded, output) = await runAsync(new DescribeEventModelCommand(), input);
 
         succeeded.ShouldBeTrue(output);
-        // The host logs its discovery to the console too, so the JSON follows the log lines
+        // GH-6084: the host logs to standard error while an export is on standard output (Bug_6084_describe_event_model_export_alone)
         var json = output[output.IndexOf("{\n", StringComparison.Ordinal)..];
         var export = JsonNode.Parse(json)!.AsObject();
         titles(slice(export, "RenameThing"), "commands").ShouldBe(["RenameThing"]);
