@@ -241,8 +241,15 @@ opts.AddNamedAzureServiceBusBroker(new BrokerName("payments"), paymentsConnectio
     .EnableDeadLetterQueueRecovery(x => x.EndpointNames.Add("payments"));
 ```
 
+Recovery also covers the namespaces of tenants added with `AddTenantByConnectionString()` <Badge type="tip" text="7.0" />.
+A tenant aware queue or subscription listens in every tenant's namespace, so its dead letters are drained there
+too, over that tenant's own client, along with the tenant's managed dead letter queue when that queue is tenant
+aware. Dead letters recovered from a tenant's namespace carry that tenant's id. Global endpoints
+(`GlobalListener()`) are only drained in the broker's own namespace, and the list of names applies to the tenant
+namespaces as well.
+
 A dead letter source that cannot be read is retried with a backoff and does not stop the recovery of
-the other sources or of the other brokers.
+the other sources, of the other tenants' namespaces or of the other brokers.
 
 The original exception type and message are preserved: from the stamped failure metadata for messages
 in the managed dead letter queue, or from the native `DeadLetterReason`/`DeadLetterErrorDescription`

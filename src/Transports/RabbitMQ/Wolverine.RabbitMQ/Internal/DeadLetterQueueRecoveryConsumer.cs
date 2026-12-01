@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Exceptions;
+using Wolverine.Configuration;
 using Wolverine.Runtime;
 using Wolverine.Transports;
 
@@ -12,11 +13,17 @@ namespace Wolverine.RabbitMQ.Internal;
 /// <summary>
 /// GH-6049. Recovers the dead letter queues of ONE Rabbit MQ broker over that broker's own connection, with a
 /// channel per queue, so a queue that fails to consume (a 404, a deleted queue) never stops the other queues,
-/// and is retried with a backoff rather than abandoned for the life of the process
+/// and is retried with a backoff rather than abandoned for the life of the process. GH-6072: a broker with tenants
+/// (<c>AddTenant()</c>) also gets one of these per tenant, over the tenant's own connection, for the dead letter
+/// queues that the broker's tenant aware queues dead letter into in that tenant's virtual host
 /// </summary>
 internal sealed class DeadLetterQueueRecoveryConsumer
 {
     private readonly RabbitMqTransport _transport;
+    private readonly RabbitMqTransport _connectionSource;
+    private readonly string? _tenantId;
+    private readonly IReadOnlyList<string>? _queueNames;
+    private readonly string _brokerDescription;
     private readonly DeadLetterQueueRecoverySettings _settings;
     private readonly IWolverineRuntime _runtime;
     private readonly ILogger _logger;
@@ -29,12 +36,84 @@ internal sealed class DeadLetterQueueRecoveryConsumer
         IWolverineRuntime runtime, ILogger logger)
     {
         _transport = transport;
+        _connectionSource = transport;
         _settings = settings;
         _runtime = runtime;
         _logger = logger;
+        _brokerDescription = transport.Protocol;
+    }
+
+    /// <summary>
+    /// GH-6072. Recovers <paramref name="queueNames"/> in the virtual host (or broker) of <paramref name="tenant"/>,
+    /// over the tenant's own connection, and stamps every recovered dead letter with the tenant id
+    /// </summary>
+    internal DeadLetterQueueRecoveryConsumer(RabbitMqTransport parent, RabbitMqTenant tenant,
+        IReadOnlyList<string> queueNames, DeadLetterQueueRecoverySettings settings, IWolverineRuntime runtime,
+        ILogger logger)
+    {
+        _transport = parent;
+        _connectionSource = tenant.Transport;
+        _tenantId = tenant.TenantId;
+        _queueNames = queueNames;
+        _settings = settings;
+        _runtime = runtime;
+        _logger = logger;
+        _brokerDescription = $"{parent.Protocol}' tenant '{tenant.TenantId}";
+    }
+
+    /// <summary>
+    /// GH-6072. One consumer per tenant of <paramref name="parent"/>, each over the tenant's own connection, for the
+    /// dead letter queues in <see cref="TenantDeadLetterQueueNames"/>. None when the broker has no tenants or no
+    /// tenant aware queue dead letters into a recovered queue
+    /// </summary>
+    internal static IEnumerable<DeadLetterQueueRecoveryConsumer> ForTenants(RabbitMqTransport parent,
+        DeadLetterQueueRecoverySettings settings, IWolverineRuntime runtime, ILogger logger)
+    {
+        if (!parent.Tenants.Any()) return [];
+
+        var queueNames = TenantDeadLetterQueueNames(parent, settings);
+        if (queueNames.Count == 0) return [];
+
+        return parent.Tenants
+            .Select(tenant => new DeadLetterQueueRecoveryConsumer(parent, tenant, queueNames, settings, runtime, logger))
+            .ToArray();
+    }
+
+    /// <summary>
+    /// GH-6072. The dead letter queues to recover in each tenant's virtual host: the broker's own recovered queues
+    /// (<see cref="DeadLetterQueueRecoverySettings.QueueNames"/>, or the broker's <see cref="RabbitMqTransport.DeadLetterQueue"/>)
+    /// that a tenant aware listening queue dead letters into. A tenant listener uses the same queue, and so the same
+    /// dead letter queue name, as the broker's own listener, only over the tenant's connection. A global listener
+    /// only listens on the broker's own connection, so its dead letter queue never fills in a tenant's virtual host
+    /// </summary>
+    internal static IReadOnlyList<string> TenantDeadLetterQueueNames(RabbitMqTransport parent,
+        DeadLetterQueueRecoverySettings settings)
+    {
+        var recovered = settings.QueueNames.Count > 0
+            ? settings.QueueNames.Distinct().ToArray()
+            : [parent.DeadLetterQueue.QueueName];
+
+        var tenantAware = parent.Queues
+            .Where(x => x.IsListener && x.Role == EndpointRole.Application &&
+                        x.TenancyBehavior == TenancyBehavior.TenantAware)
+            .Where(x => x.DeadLetterQueue != null && x.DeadLetterQueue.Mode != DeadLetterQueueMode.WolverineStorage)
+            .Select(x => x.DeadLetterQueue!.QueueName)
+            .ToHashSet();
+
+        return recovered.Where(tenantAware.Contains).ToArray();
     }
 
     public RabbitMqTransport Transport => _transport;
+
+    /// <summary>
+    /// The transport whose connection this consumer reads over: the broker itself, or one of its tenants
+    /// </summary>
+    internal RabbitMqTransport ConnectionTransport => _connectionSource;
+
+    /// <summary>
+    /// The tenant whose virtual host this consumer drains, or null for the broker's own
+    /// </summary>
+    internal string? TenantId => _tenantId;
 
     public TimeSpan InitialRetryDelay { get; set; } = TimeSpan.FromSeconds(1);
     public TimeSpan MaximumRetryDelay { get; set; } = TimeSpan.FromSeconds(30);
@@ -43,9 +122,9 @@ internal sealed class DeadLetterQueueRecoveryConsumer
 
     internal IReadOnlyDictionary<string, IChannel> Channels => _channels;
 
-    public IReadOnlyList<string> QueueNames => _settings.QueueNames.Count > 0
+    public IReadOnlyList<string> QueueNames => _queueNames ?? (_settings.QueueNames.Count > 0
         ? _settings.QueueNames.Distinct().ToArray()
-        : [_transport.DeadLetterQueue.QueueName];
+        : [_transport.DeadLetterQueue.QueueName]);
 
     /// <summary>
     /// Only for tests that need a connection and channel the consumer did not open itself
@@ -102,7 +181,7 @@ internal sealed class DeadLetterQueueRecoveryConsumer
 
                 _logger.LogInformation(
                     "Dead letter queue listener started on queue '{QueueName}' of Rabbit MQ broker '{Broker}'. Messages will be recovered to database storage.",
-                    queueName, _transport.Protocol);
+                    queueName, _brokerDescription);
 
                 failures = 0;
 
@@ -111,7 +190,7 @@ internal sealed class DeadLetterQueueRecoveryConsumer
 
                 _logger.LogWarning(
                     "The dead letter queue listener's channel for queue '{QueueName}' of Rabbit MQ broker '{Broker}' was closed ({Reason}). Consuming again shortly.",
-                    queueName, _transport.Protocol, reason.ReplyText);
+                    queueName, _brokerDescription, reason.ReplyText);
             }
             catch (Exception) when (_closed || stoppingToken.IsCancellationRequested)
             {
@@ -124,7 +203,7 @@ internal sealed class DeadLetterQueueRecoveryConsumer
                 dropConnectionThatWillNotRecover();
                 _logger.LogError(e,
                     "Dead letter queue listener failed to consume queue '{QueueName}' of Rabbit MQ broker '{Broker}'. Retrying in {Delay}.",
-                    queueName, _transport.Protocol, retryDelay(failures));
+                    queueName, _brokerDescription, retryDelay(failures));
             }
             finally
             {
@@ -158,7 +237,7 @@ internal sealed class DeadLetterQueueRecoveryConsumer
         var connection = _connection;
         if (connection == null || connection.IsOpen) return;
 
-        var willRecover = _transport.ConnectionFactory?.AutomaticRecoveryEnabled == true &&
+        var willRecover = _connectionSource.ConnectionFactory?.AutomaticRecoveryEnabled == true &&
                           connection.CloseReason?.Initiator != ShutdownInitiator.Application;
         if (willRecover) return;
 
@@ -179,7 +258,7 @@ internal sealed class DeadLetterQueueRecoveryConsumer
         {
             if (_connection != null) return _connection;
 
-            var connection = await _transport.CreateConnectionAsync();
+            var connection = await _connectionSource.CreateConnectionAsync();
             _connection = connection;
 
             if (_closed)
@@ -260,6 +339,12 @@ internal sealed class DeadLetterQueueRecoveryConsumer
         envelope.MessageType = args.BasicProperties.Type;
         envelope.CorrelationId = args.BasicProperties.CorrelationId;
 
+        // GH-6072. A dead letter drained from a tenant's virtual host belongs to that tenant
+        if (_tenantId != null)
+        {
+            envelope.TenantId = _tenantId;
+        }
+
         // Copy all headers from the message
         if (args.BasicProperties.Headers != null)
         {
@@ -322,9 +407,9 @@ internal sealed class DeadLetterQueueRecoveryConsumer
         await _runtime.Storage.Inbox.MoveToDeadLetterStorageAsync(envelope, exception);
 
         _logger.LogInformation(
-            "Recovered dead letter {MessageId} (type={MessageType}) from RabbitMQ DLQ to database storage. " +
+            "Recovered dead letter {MessageId} (type={MessageType}) from RabbitMQ DLQ of broker '{Broker}' to database storage. " +
             "Original queue: {OriginalQueue}, Reason: {Reason}",
-            envelope.Id, envelope.MessageType ?? "unknown", originalQueue ?? "unknown",
+            envelope.Id, envelope.MessageType ?? "unknown", _brokerDescription, originalQueue ?? "unknown",
             deathReason ?? "unknown");
     }
 

@@ -803,6 +803,17 @@ public class AmazonSqsQueue : Endpoint, IBrokerQueue, IMassTransitInteropEndpoin
     }
 
     /// <summary>
+    /// GH-6073. The name of the dead letter queue this queue's tenant twin (see <see cref="BuildTenantSibling"/>)
+    /// redrives to on a tenant's own account or region, resolved by the same rule as the twin without building
+    /// it: the name set explicitly on this listener wins, otherwise the transport-wide default, which
+    /// <see cref="AmazonSqsTenant.Compile"/> seeds onto every tenant's transport from this queue's parent
+    /// </summary>
+    internal string? TenantDeadLetterQueueName()
+    {
+        return _deadLetterQueueNameSetExplicitly ? _deadLetterQueueName : _parent.DefaultDeadLetterQueueName;
+    }
+
+    /// <summary>
     /// Broker-per-tenant (GH-3304): materialize this queue's tenant-specific twin on the given tenant's child
     /// transport — same queue name and configuration, but bound to the tenant's own SQS client and its own
     /// QueueUrl cache (which is why a fresh endpoint is required rather than reusing this one). The tenant twin is
@@ -811,6 +822,7 @@ public class AmazonSqsQueue : Endpoint, IBrokerQueue, IMassTransitInteropEndpoin
     /// </summary>
     internal AmazonSqsQueue BuildTenantSibling(AmazonSqsTenant tenant)
     {
+        // Keep in step with TenantDeadLetterQueueName below (GH-6073)
         var sibling = tenant.Transport.Queues[QueueName];
 
         sibling.Mode = Mode;
@@ -1061,11 +1073,40 @@ public class AmazonSqsQueue : Endpoint, IBrokerQueue, IMassTransitInteropEndpoin
         {
             var dlq = _parent.Queues[DeadLetterQueueName];
             deadLetterSender = new InlineSqsSender(runtime, dlq);
+
+            if (_parent.Tenants.Any() && TenancyBehavior == TenancyBehavior.TenantAware)
+            {
+                deadLetterSender = buildTenantedDeadLetterSender(runtime, deadLetterSender);
+            }
+
             return true;
         }
 
         deadLetterSender = default;
         return false;
+    }
+
+    // GH-6080. A buffered or durable receiver builds one dead letter sender for the whole endpoint, but a tenant-aware
+    // queue also listens on every tenant's own account or region (BuildListenerAsync). Route each dead letter by its
+    // tenant id to the dead letter queue that tenant's own listener uses, over the tenant's own client: the queue the
+    // inline path (SqsListener) dead letters into. Always FallbackToDefault, whatever the transport's
+    // TenantedIdBehavior, because a dead letter must never be refused or dropped: a message with no tenant id, the
+    // default tenant's, or one no registered tenant matches goes to this broker's own
+    // dead letter queue, as before
+    private ISender buildTenantedDeadLetterSender(IWolverineRuntime runtime, ISender defaultSender)
+    {
+        var tenanted = new TenantedSender(Uri, TenantedIdBehavior.FallbackToDefault, defaultSender);
+
+        var tenantDeadLetterQueueName = TenantDeadLetterQueueName();
+        if (tenantDeadLetterQueueName.IsEmpty()) return tenanted;
+
+        foreach (var tenant in _parent.Tenants)
+        {
+            var tenantDeadLetterQueue = tenant.Transport.Queues[tenantDeadLetterQueueName!];
+            tenanted.RegisterSender(tenant.TenantId, new InlineSqsSender(runtime, tenantDeadLetterQueue));
+        }
+
+        return tenanted;
     }
 
     // A configured native dead letter queue reports Native, promoted to NativeWithRecovery when

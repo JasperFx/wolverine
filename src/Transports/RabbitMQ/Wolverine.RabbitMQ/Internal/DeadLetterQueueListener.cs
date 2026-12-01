@@ -34,7 +34,8 @@ internal class DeadLetterQueueRecoveryRegistration;
 /// This bridges the gap between RabbitMQ's native DLX mechanism and Wolverine's database-backed
 /// dead letter management, enabling CritterWatch to query, replay, and discard dead letters.
 /// It runs an independent consumer, over its own connection, for every Rabbit MQ broker that
-/// enables recovery, so one broker's failures never stop another's recovery (GH-6049)
+/// enables recovery, so one broker's failures never stop another's recovery (GH-6049), and for every tenant of
+/// such a broker over the tenant's own connection, so one tenant's outage never stops the others (GH-6072)
 /// </summary>
 public class DeadLetterQueueListener : BackgroundService
 {
@@ -53,7 +54,9 @@ public class DeadLetterQueueListener : BackgroundService
         _consumers = new Lazy<DeadLetterQueueRecoveryConsumer[]>(() => _runtime.Options.Transports
             .OfType<RabbitMqTransport>()
             .Where(x => x.EnableDeadLetterQueueRecovery)
-            .Select(x => new DeadLetterQueueRecoveryConsumer(x, x.DeadLetterQueueRecovery, _runtime, _logger))
+            .SelectMany(x => DeadLetterQueueRecoveryConsumer
+                .ForTenants(x, x.DeadLetterQueueRecovery, _runtime, _logger)
+                .Prepend(new DeadLetterQueueRecoveryConsumer(x, x.DeadLetterQueueRecovery, _runtime, _logger)))
             .ToArray());
     }
 

@@ -26,6 +26,11 @@ internal class InlineSqsSender : ISender, IConditionalNativeScheduling
 
     public Uri Destination => _queue.Uri;
 
+    /// <summary>
+    /// The queue this sender sends to, on its own transport and client. Diagnostic only
+    /// </summary>
+    internal AmazonSqsQueue Queue => _queue;
+
     public async Task<bool> PingAsync()
     {
         var envelope = Envelope.ForPing(Destination);
