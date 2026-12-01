@@ -602,6 +602,12 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
 
     public Uri Address { get; }
 
+    /// <summary>
+    /// The topic endpoint this listener consumes. Its <see cref="KafkaTopic.Parent"/> is the (possibly named)
+    /// broker the listener belongs to. GH-6064.
+    /// </summary>
+    internal KafkaTopic Topic => _endpoint;
+
     // #5980. A scheduled retry this listener cannot schedule natively goes to the durable inbox, and the original
     // delivery is then acknowledged, or the broker redelivers it and the handler runs twice
     public bool RequiresAckAfterPersistedRetry => true;

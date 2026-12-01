@@ -73,7 +73,7 @@ internal sealed class MoveToKafkaRetryTopicContinuation : UserDefinedContinuatio
         var firstFailed = ReadStringHeader(envelope, KafkaRetryNaming.FirstFailedHeader)
                           ?? now.UtcTicks.ToString(CultureInfo.InvariantCulture);
 
-        var transport = runtime.Options.Transports.GetOrCreate<KafkaTransport>();
+        var transport = ResolveTransport(envelope, runtime);
         var retryTopicName = KafkaRetryNaming.RetryTopicName(sourceTopic, _delays[nextTier]);
         var retryTopic = transport.Topics[retryTopicName];
         retryTopic.EnsureEnvelopeMapper(runtime);
@@ -112,6 +112,26 @@ internal sealed class MoveToKafkaRetryTopicContinuation : UserDefinedContinuatio
                 envelope.Id, retryTopicName);
             await lifecycle.MoveToDeadLetterQueueAsync(exception);
         }
+    }
+
+    // GH-6064: produce through the broker the failing listener belongs to. An unnamed lookup resolved the
+    // default (formerly: the first registered) KafkaTransport, so a failure on a named broker was produced to
+    // another cluster's retry topic, where no retry-tier listener of the named broker ever consumed it, and the
+    // source offset was committed anyway -- the message was lost.
+    internal static KafkaTransport ResolveTransport(Envelope envelope, IWolverineRuntime runtime)
+    {
+        if (envelope.Listener is KafkaListener listener)
+        {
+            return listener.Topic.Parent;
+        }
+
+        if (envelope.Destination != null &&
+            runtime.Options.Transports.ForScheme(envelope.Destination.Scheme) is KafkaTransport byScheme)
+        {
+            return byScheme;
+        }
+
+        return runtime.Options.Transports.GetOrCreate<KafkaTransport>();
     }
 
     private static void StampHeader(OutgoingKafkaRecord record, string key, string value)
