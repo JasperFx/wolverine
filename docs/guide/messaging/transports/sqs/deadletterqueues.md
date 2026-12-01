@@ -144,6 +144,12 @@ opts.AddNamedAmazonSqsBroker(new BrokerName("payments"), config => config.Region
     .EnableDeadLetterQueueRecovery(x => x.QueueNames.Add("payments-dlq"));
 ```
 
+Recovery also covers the accounts or regions of a broker's tenants (`AddTenant()`). A tenant-aware queue
+listens on every tenant's own account or region, so its dead letters land there, and recovery drains that
+dead letter queue on each tenant with the tenant's own SQS client. The recovered dead letters carry the
+tenant id, so they show up under that tenant in `IDeadLetters` and CritterWatch. A queue that is not tenant
+aware is only drained on the broker itself <Badge type="tip" text="7.0" />.
+
 A dead letter queue that cannot be read, such as one that does not exist yet, is retried with a
 backoff and does not stop the recovery of the other queues.
 

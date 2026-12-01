@@ -413,8 +413,17 @@ public class AmazonSqsTransport : BrokerTransport<AmazonSqsQueue>, IAsyncDisposa
 
                     if (tenantQueue.DeadLetterQueueName.IsNotEmpty() && !DisableDeadLetterQueues)
                     {
-                        await tenant.Transport.Queues[tenantQueue.DeadLetterQueueName!]
-                            .SetupAsync(tenant.Transport.Client!);
+                        // GH-6073: when this broker's dead letter queue is itself one of the queues provisioned here,
+                        // its tenant twin is provisioned by this loop too, so create the dead letter queue as that
+                        // twin. Created bare, it got other attributes than the twin, whichever came second failed on
+                        // the tenant account, and the tenant's listener could never dead letter
+                        var deadLetterQueueName = tenantQueue.DeadLetterQueueName!;
+                        var deadLetterQueue = applicationQueues.FirstOrDefault(x => x.QueueName == deadLetterQueueName);
+                        var tenantDeadLetterQueue = deadLetterQueue == null
+                            ? tenant.Transport.Queues[deadLetterQueueName]
+                            : deadLetterQueue.BuildTenantSibling(tenant);
+
+                        await tenantDeadLetterQueue.SetupAsync(tenant.Transport.Client!);
                     }
                 }
                 catch (Exception e)
