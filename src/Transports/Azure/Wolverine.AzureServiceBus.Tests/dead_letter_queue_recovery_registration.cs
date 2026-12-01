@@ -28,9 +28,11 @@ public class dead_letter_queue_recovery_registration
             .OfType<AzureServiceBusDeadLetterQueueRecoverySettings>()
             .Single();
 
-        var hostedServiceCount = options.Services
-            .Count(x => x.ServiceType == typeof(IHostedService)
-                        && x.ImplementationType == typeof(AzureServiceBusDeadLetterQueueListener));
+        // GH-6063. The listener is registered through a factory, once, behind a marker service
+        options.Services.Count(x => x.ServiceType == typeof(AzureServiceBusDeadLetterQueueRecoveryRegistration))
+            .ShouldBeLessThanOrEqualTo(1);
+        var hostedServiceCount = options.Services.Count(x => x.ServiceType == typeof(IHostedService));
+        transport.DeadLetterQueueRecovery.ShouldBeSameAs(settings);
 
         return (settings, hostedServiceCount);
     }
