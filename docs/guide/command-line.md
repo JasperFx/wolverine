@@ -1292,8 +1292,10 @@ definition declares it, so they are only as good as the guess until somebody dec
 
 Two declarations in those definitions also change what is written. A member a shape marks `.Identity()` is the one
 the act binds to the arranged stream. A slice declared `.Against<T>()` with no `.StartsStream<T>()` appends to `T`,
-whatever the import inferred, so its given-less example is written pending. The import can still infer a stream start
-for that example (JasperFx/bobcat#889), and without the definition's declaration it is written as one.
+whatever the import inferred, so its given-less example is written pending. From Bobcat 1.2.5, `--aggregate` alone
+says the same thing on the board side: the slice decides against that aggregate and starts nothing
+(JasperFx/bobcat#889, the `stream-start-overridden` callout), so its given-less example is written pending without the
+definition's declaration too.
 
 The command is additive: a specification file is written only when it does not exist, a second run adds a `[Fact]`
 for each new example to the class bound to its feature and changes nothing already there, and `--force` overwrites.
