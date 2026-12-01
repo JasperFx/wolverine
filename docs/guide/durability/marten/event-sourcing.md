@@ -1989,3 +1989,23 @@ public static StudentSubscribedToCourse Handle(
     // ...
 }
 ```
+
+### The Boundary on the Trace <Badge type="tip" text="7.0" />
+
+When Wolverine's generated code loads a boundary for a handler or HTTP endpoint, it adds a
+`wolverine.dcb.boundary.loaded` event to the current activity, so a trace shows which events the decision was
+folded over:
+
+| Tag                                         | Value                                                                  |
+|---------------------------------------------|------------------------------------------------------------------------|
+| `wolverine.dcb.query.tags`                  | The tags queried, as `TagType=value` pairs                             |
+| `wolverine.dcb.query.event_types`           | The event types the query narrows to, when it narrows by type          |
+| `wolverine.dcb.aggregate_type`              | The model type the events were folded into                             |
+| `wolverine.dcb.boundary.event_count`        | How many events were folded                                            |
+| `wolverine.dcb.boundary.sequences`          | The folded sequences, the first 100 of them                            |
+| `wolverine.dcb.boundary.sequences_truncated`| True when there were more than 100                                     |
+| `wolverine.dcb.boundary.last_seen_sequence` | The highest sequence the store had seen when the boundary was loaded   |
+
+When the save is refused with a `DcbConcurrencyException`, the handler's activity also gets a
+`wolverine.dcb.boundary.conflict` event with the refused query's tags and its `last_seen_sequence`. Both are plain
+OpenTelemetry activity events: they cost nothing unless something is listening to Wolverine's activities.

@@ -532,6 +532,8 @@ route; a read model given as `context` is arranged directly with `GivenReadModel
 rows become `ThenDocuments<T>(Expect.InAnyOrder(...))` and `expectEmptyList` becomes `ThenNoReadModel<T>()`; a
 `generated` field is left out of the comparison; a tagged event carries `.Tagged(...)`; and a `Blocked` or
 `Informational` slice gets `[BobcatSpec(Pending = true)]`, so its specifications are reported skipped instead of red.
+So does an example no implementation can pass as the board writes it, such as an append with nothing arranged or a
+given and a then with no command, with a comment naming what it lacks. <!-- JEREMY: GH-6077, factual sentence added; wording is yours to change. -->
 The full table is in [the command-line guide](/guide/command-line#writing-specifications-from-a-board).
 
 The one thing a board rarely says is whether a command arrives over HTTP or as a message, and the specification has

@@ -1182,6 +1182,27 @@ that scrapes many services can slice each series per service -- `{source="my-ser
 `sum by (source, ...)` works uniformly across all Wolverine metrics.
 :::
 
+### Tagging ASP.NET Core's HTTP Metrics with the Service Name <Badge type="tip" text="7.0" />
+
+ASP.NET Core's own `http.server.request.duration` histogram (meter `Microsoft.AspNetCore.Hosting`) is tagged with
+`http.route`, `http.request.method` and `http.response.status_code`, but nothing that says which service served
+the request. With Wolverine.Http you can opt in to adding the same `source` tag Wolverine's own instruments carry:
+
+<!-- snippet: sample_tag_http_metrics_with_service_name -->
+<a id='snippet-sample_tag_http_metrics_with_service_name'></a>
+```cs
+// Tag ASP.NET Core's http.server.request.duration with source = the Wolverine service name
+builder.Services.TagHttpMetricsWithServiceName();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/tagging_http_metrics_with_the_service_name_6056.cs#L55-L60' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_tag_http_metrics_with_service_name' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+That covers every endpoint in the application, Wolverine.Http endpoints, Minimal API, MVC controllers and gRPC
+alike, so the HTTP series can be queried the same way as Wolverine's, e.g.
+`http_server_request_duration_seconds_count{source="TripService"}`. You still export the hosting meter yourself
+with `AddMeter("Microsoft.AspNetCore.Hosting")` or `AddAspNetCoreInstrumentation()`. This is opt-in because a new
+tag splits every existing series.
+
 ### Histogram Buckets <Badge type="tip" text="6.14.1" />
 
 The `wolverine.execution.time` and `wolverine.effective.time` histograms record millisecond latencies, but the

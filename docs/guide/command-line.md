@@ -623,6 +623,22 @@ eventmodeling
 
 With a spec assembly on `--specs`, every slice a specification binds to also gets a `gwt` block per specification.
 
+The grammar has nothing for a slice's Example Mapping rules, its questions or a hint marked `.Inferred()`, so they are
+`%%` comments under the slice's heading, and a specification's `gwt` block says the rule it claims, with or without a
+body:
+
+```
+    %% ConfirmAppointment (Command) in Shelter
+    %% rule: Only a proposed slot can be confirmed
+    %% rule: A confirmed slot is never double booked (no example)
+    %% rule: A cancelled slot cannot be confirmed (undeclared)
+    %% question: Can staff confirm on the client's behalf?
+    %% inferred: Against Appointment (a guess, not a decision)
+```
+
+A declared rule no specification claims is marked `no example`, a rule a specification claims that the slice does not
+declare is marked `undeclared`, and a slice with five rules or more gets a `split candidate` line.
+
 ### Writing the model as EM Spec JSON <Badge type="tip" text="7.0" />
 
 `event-model --format emspec` writes the same assembled model in the EM Spec JSON shape -- Nebulit's `config.json`,
@@ -758,10 +774,17 @@ source claimed a role), hotspots and disagreements, published messages, the URIs
 query and the tag catalogue, the source type of a field mapping, and field descriptions. A message received by a
 command that also has an HTTP endpoint reads back as a request to that endpoint, since the format has one command
 step. The published schema is behind the platform's own exports and allows nothing it does not list; the export writes
-exactly the properties past it that the platform writes itself and Bobcat reads -- `chapter` and `description` on a
-slice, `tag` on a field, `context`, `contextNote`, `expectError` and `errorDescription` on a specification, and the
+exactly the properties past it that the platform writes itself and Bobcat reads -- `chapter`, `description` and
+`comments` on a slice, `tag` on a field, `context`, `contextNote`, `expectError` and `errorDescription` on a specification, and the
 `QUERY` step type (`EventModelEmSpec.SchemaExtensions`) -- and nothing else, so a strict validation fails on exactly
 those.
+
+A slice's Example Mapping rules, its questions and its inferred hints have no field either, so they are the slice's
+`comments`, in the shape a specification's `comments` take (`{ "description": "Rule: Only a proposed slot can be
+confirmed" }`, `"Question: …"`, `"Inferred: Against Appointment (a guess, not a decision)"`), with the same marks as the
+Mermaid comments. Every specification also says the rule it claims as a `Rule:` comment, with or without a body.
+`bobcat import-event-model` does not read the slice comments back: an inferred hint stays a comment rather than
+becoming a decision on the way back in.
 
 <!-- JEREMY: two choices here are yours. The slice status mapping (Done for a derived slice, InProgress for one
      specified only, Planned for a declaration) is a reading of the board's vocabulary, not the platform's; and slice
@@ -1233,6 +1256,8 @@ A slice whose act is an HTTP request or a query gets a feature class over `Wolve
 | A clock the source states | `GivenTheTimeIs(...)` or `GivenTheDateIs(...)` |
 | A tenant the source states | Every store step runs through `ForTenant("...")` |
 | A message received or published | `WhenReceived(...)` or `WhenPublished(...)` |
+| The stream a command decides against | The command is addressed to the stream the example arranges: its conventional `Id`, or, when its identity is a member of its own, that member. The member is the one the application's definition marks `.Identity()`, else the one the board marks, else the stream's `{Aggregate}Id` or `AggregateId` (`PlaceDogInFoster.FosterApplicationId`). A value the example gives the member is kept |
+| A test of a command the chapter writes as several steps | The import folds the steps into one slice. The act takes the props of the step whose following events hold what the test expects, where the act gives none of its own: the props that set that step apart (`status: Adopted` on the blocked path). A value every step shares, or one written as alternatives (`A \| B`), is not carried |
 | An HTTP request | `WhenPosted` / `WhenPut` / `WhenPatched` / `WhenDeleted` with the body and the route, `WhenPostedTo` and its siblings when the route takes no body, `WhenReading<T>` for a GET |
 | An inline `QUERY` of a read model | `WhenReading<T>` at the route `scaffold` writes for the query, one route value per parameter |
 | Time advancing | `WhenTimePasses(TimeSpan...)` for a duration; a named timer fires as `WhenScheduledMessagesAreExecuted()` |
@@ -1247,6 +1272,7 @@ A slice whose act is an HTTP request or a query gets a feature class over `Wolve
 | An accepted command that appends nothing | `ThenTheActSucceeded()` and `ThenNoEvents()` |
 | A consistency boundary the source states | `ThenTheConsistencyBoundaryIs(EventTagQuery.For(...))`, with `ThenAConcurrentEventWouldConflict` and `ThenAConcurrentEventWouldNotConflict` for the events it names |
 | A `Blocked` or `Informational` slice | `[BobcatSpec(Pending = true)]` instead of `[Fact]`, so the specification is reported skipped rather than failing |
+| An example no implementation can pass | `[BobcatSpec(Pending = true)]`, with a `// Pending:` comment per gap and the body as the example gives it, and a `⚠` line in the report. The gaps: a command that appends to a stream (it decides against an aggregate and starts none) with an event expected and nothing arranged; a read model expected with nothing arranged and no act; an event, refusal or message expected with no act; and an example the import attached to no slice, written into `{Chapter}Unattached.cs`. Give the example what it lacks, then make it a `[Fact]` <!-- JEREMY: GH-6077 stub style. Pending rather than Lifecycle = Lifecycle.Acceptance, which the CritterCrush sample used by hand: Bobcat documents Acceptance for a spec written before the behaviour is done and Pending for a stub that cannot run, and these cannot pass whatever is built, only once the example changes. Pending also matches the writer's other stubs (Blocked/Informational slices, scaffold --pending-specs) and records a PendingSpecification hotspot on the slice. The cost: the body does not run, so nothing reports it ready to promote. --> |
 | A `contextNote`, a slice description, an actor | Comments on the specification |
 
 A kind the writer has no form for is reported in the run's output, never guessed. The optional rule name a dcb.events
@@ -1263,6 +1289,11 @@ as [`scaffold`](#inferred-hints) (`inferred-against`, `stream-start-unknown`, `i
 `several-streams`, `inferred-pattern`, `inferred-trigger`). A guess the run already called out from the board, the same
 code on the same slice, is said once. The specifications are written either way: they arrange the slice as the
 definition declares it, so they are only as good as the guess until somebody decides it.
+
+Two declarations in those definitions also change what is written. A member a shape marks `.Identity()` is the one
+the act binds to the arranged stream. A slice declared `.Against<T>()` with no `.StartsStream<T>()` appends to `T`,
+whatever the import inferred, so its given-less example is written pending. The import can still infer a stream start
+for that example (JasperFx/bobcat#889), and without the definition's declaration it is written as one.
 
 The command is additive: a specification file is written only when it does not exist, a second run adds a `[Fact]`
 for each new example to the class bound to its feature and changes nothing already there, and `--force` overwrites.

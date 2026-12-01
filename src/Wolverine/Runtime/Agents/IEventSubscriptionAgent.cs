@@ -31,6 +31,22 @@ public interface IEventSubscriptionAgent : IAgent
         => throw new NotSupportedException("This event-subscription agent does not support rewind.");
 
     /// <summary>
+    /// GH-6055: rebuild one identity of this shard's projection in the running shard, the per-identity
+    /// counterpart of <see cref="RebuildAsync" />: the projected document for <paramref name="identity" /> is
+    /// rebuilt from its events while the shard keeps running. Under Wolverine-managed distribution this must run on
+    /// the node that runs the shard (the daemon refuses otherwise), so callers reach it through
+    /// <c>InvokeOnAgentOrForwardAsync</c> exactly as they reach rebuild and rewind. The shard's own tenant is used,
+    /// so a caller passes only the identity. Default throws so existing implementations are unaffected.
+    /// </summary>
+    /// <param name="identity">The projected document's identity</param>
+    /// <exception cref="IdentityRebuildRefusedException">
+    /// The projection is not a single-stream aggregation, the shard is rebuilding or has never committed, or the
+    /// store does not support it.
+    /// </exception>
+    Task<IdentityRebuildResult> RebuildIdentityAsync(object identity, CancellationToken cancellationToken)
+        => throw new NotSupportedException("This event-subscription agent does not support per-identity rebuilds.");
+
+    /// <summary>
     /// WHY this shard was paused or stopped, when it was. <see cref="IAgent.Status" /> alone says a shard
     /// is <see cref="JasperFx.AgentStatus.Paused" /> but never what an operator should do about it, so
     /// progress could flatline with nothing actionable to alert on. The category distinguishes a poison

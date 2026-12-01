@@ -28,10 +28,19 @@ public class culture_invariant_naming
         }
     }
 
-    [Fact]
-    public async Task exchange_check_passively_declares_the_invariant_lower_case_name()
+    [Theory]
+    [InlineData("Invoices-Exchange", "Invoices-Exchange", true)]
+    [InlineData("Missing-Exchange", "Missing-Exchange", false)]
+    [InlineData("default", "", true)]
+    public async Task exchange_check_uses_the_declared_broker_name(string name, string declaredName, bool exists)
     {
         var channel = Substitute.For<IChannel>();
+        if (!exists)
+        {
+            channel.ExchangeDeclarePassiveAsync(declaredName, Arg.Any<CancellationToken>())
+                .Returns(Task.FromException(new InvalidOperationException("Exchange is absent")));
+        }
+
         var connection = Substitute.For<IConnection>();
         connection.CreateChannelAsync(Arg.Any<CreateChannelOptions>(), Arg.Any<CancellationToken>())
             .Returns(channel);
@@ -43,13 +52,13 @@ public class culture_invariant_naming
         typeof(RabbitMqTransport).GetField("_listenerConnection", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(transport, monitor);
 
-        var exchange = new RabbitMqExchange("Invoices-Exchange", transport);
+        var exchange = new RabbitMqExchange(name, transport);
 
         bool found = false;
         await UnderTurkishCultureAsync(async () => found = await exchange.CheckAsync());
 
-        found.ShouldBeTrue();
-        await channel.Received().ExchangeDeclarePassiveAsync("invoices-exchange", Arg.Any<CancellationToken>());
+        found.ShouldBe(exists);
+        await channel.Received().ExchangeDeclarePassiveAsync(declaredName, Arg.Any<CancellationToken>());
     }
 
     [Fact]

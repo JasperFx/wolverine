@@ -122,17 +122,26 @@ public static class EmlangSpecWriter
     /// <param name="acts">How a command example's act is written: see <see cref="ActStyle"/>.</param>
     public static GeneratedSpecs Write(EmlangBoard? board, ImportedEventModel model, string ns, string? specsNamespace,
         string? store, StrongTypedIds? identities, ActStyle acts)
-        => write(board, model, ns, specsNamespace, store, identities ?? StrongTypedIds.None, acts, null);
+        => write(board, model, ns, specsNamespace, store, identities ?? StrongTypedIds.None, acts, null, CodeDeclarations.None);
+
+    /// <summary>
+    /// The same, with what the application's compiled definitions declare (GH-6075, GH-6077): a member marked
+    /// <c>.Identity()</c> is what the act binds to the arranged stream, and a slice declared <c>.Against&lt;T&gt;()</c>
+    /// with no stream start appends, whatever the board import inferred.
+    /// </summary>
+    internal static GeneratedSpecs Write(EmlangBoard? board, ImportedEventModel model, string ns, string? specsNamespace,
+        string? store, StrongTypedIds? identities, ActStyle acts, CodeDeclarations? declared)
+        => write(board, model, ns, specsNamespace, store, identities ?? StrongTypedIds.None, acts, null, declared ?? CodeDeclarations.None);
 
     /// <inheritdoc cref="Write(EmlangBoard?, ImportedEventModel, string, string?, string?, StrongTypedIds?, ActStyle)"/>
     public static GeneratedSpecs Write(EmlangBoard board, ImportedEventModel model, string ns, string? specsNamespace,
         string? store, StrongTypedIds? identities)
-        => write(board, model, ns, specsNamespace, store, identities ?? StrongTypedIds.None, ActStyle.Board, null);
+        => write(board, model, ns, specsNamespace, store, identities ?? StrongTypedIds.None, ActStyle.Board, null, CodeDeclarations.None);
 
     /// <inheritdoc cref="Write(EmlangBoard?, ImportedEventModel, string, string?, string?, StrongTypedIds?, ActStyle)"/>
     public static GeneratedSpecs Write(EmlangBoard board, ImportedEventModel model, string ns, string? specsNamespace = null,
         string? store = null)
-        => write(board, model, ns, specsNamespace, store, StrongTypedIds.None, ActStyle.Board, null);
+        => write(board, model, ns, specsNamespace, store, StrongTypedIds.None, ActStyle.Board, null, CodeDeclarations.None);
 
     /// <summary>
     /// GH-6009: pending skeletons for slices no board gave an example, which is what <c>wolverine scaffold
@@ -153,7 +162,7 @@ public static class EmlangSpecWriter
     public static GeneratedSpecs WriteSkeletons(ImportedEventModel model,
         IReadOnlyDictionary<CuratedSlice, IReadOnlyList<ScenarioModel>> scenarios, IReadOnlyList<string> appNamespaces, string ns,
         string? specsNamespace, string? store)
-        => write(null, model, ns, specsNamespace, store, StrongTypedIds.None, ActStyle.Board, new Skeletons(scenarios, appNamespaces));
+        => write(null, model, ns, specsNamespace, store, StrongTypedIds.None, ActStyle.Board, new Skeletons(scenarios, appNamespaces), CodeDeclarations.None);
 
     /// <summary>What turns the writer to pending skeletons (GH-6009): the scenarios, and the namespaces their types are in.</summary>
     private sealed record Skeletons(
@@ -177,9 +186,9 @@ public static class EmlangSpecWriter
     internal static ScenarioModel? ModelOf(CuratedScenario scenario) => scenario.Model ?? scenario.Source?.Model;
 
     private static GeneratedSpecs write(EmlangBoard? board, ImportedEventModel model, string ns, string? specsNamespace,
-        string? store, StrongTypedIds identities, ActStyle acts, Skeletons? skeletons)
+        string? store, StrongTypedIds identities, ActStyle acts, Skeletons? skeletons, CodeDeclarations declared)
     {
-        var context = new Context(model, identities, acts) { Skeleton = skeletons is not null };
+        var context = new Context(model, identities, acts) { Skeleton = skeletons is not null, Declared = declared, Board = board };
         context.Declare(model);
         if (board is not null) context.Declare(board);
         var modelName = CSharpModelWriter.Identifiers.Sanitize(model.Model);
@@ -216,6 +225,10 @@ public static class EmlangSpecWriter
             // The tests first: whether any act is an HTTP request decides the class's base
             var tests = scenarios.Select(x => new TestWriter(context, slice, x.Model, x.Source).Write()).ToList();
             var http = tests.Any(x => x.Http);
+            foreach (var test in tests.Where(x => x.Lacks.Count > 0 && x.Status == ScenarioStatus.Normal))
+            {
+                context.Report.Add($"⚠ slice '{slice.Name}', test '{test.Name}': written pending, because {string.Join("; and ", test.Lacks)}.");
+            }
 
             using var writer = new SourceWriter();
             foreach (var line in descriptionLines(slice.Description)) writer.WriteLine(line);
@@ -275,7 +288,10 @@ public static class EmlangSpecWriter
                 var className = unique(classNames, FeatureClassName(chapter.Name));
                 features++;
 
-                var tests = orphans.Select(x => new TestWriter(context, null, x.Model, x).Write()).ToList();
+                // GH-6077: with no slice, nothing on the model says how the example acts, so it is pending whatever else it lacks
+                var tests = orphans.Select(x => new TestWriter(context, null, x.Model, x).Write())
+                    .Select(x => x with { Lacks = [Unattached, ..x.Lacks] })
+                    .ToList();
                 var http = tests.Any(x => x.Http);
 
                 using var writer = new SourceWriter();
@@ -290,7 +306,7 @@ public static class EmlangSpecWriter
                     if (!first) writer.BlankLine();
                     first = false;
 
-                    context.Report.Add($"⚠ chapter '{chapter.Name}', test '{test.Name}': attached to no slice, so its specification binds to nothing on the model.");
+                    context.Report.Add($"⚠ chapter '{chapter.Name}', test '{test.Name}': attached to no slice, so its specification binds to nothing on the model and is written pending.");
                     writeTest(writer, test with { MethodName = unique(methods, test.MethodName) }, context.Skeleton);
                     specs++;
                 }
@@ -324,10 +340,17 @@ public static class EmlangSpecWriter
         return new GeneratedSpecs(files, features, specs, additions, context.Report);
     }
 
+    /// <summary>What an example the import attached to no slice lacks (GH-6077).</summary>
+    private const string Unattached = "the model attaches the example to no slice, so nothing on it says how the example acts";
+
     private static string article(string pattern) => pattern == "Automation" ? "an automation" : "a translation";
 
     /// <summary>One written test: its method, its attribute, and whether its act needs the HTTP base class.</summary>
-    private sealed record WrittenTest(string Name, string MethodName, ScenarioStatus Status, IReadOnlyList<string> Lines, bool Http);
+    private sealed record WrittenTest(string Name, string MethodName, ScenarioStatus Status, IReadOnlyList<string> Lines, bool Http)
+    {
+        /// <summary>GH-6077: why no implementation can pass the example as written; empty when one can.</summary>
+        public IReadOnlyList<string> Lacks { get; init; } = [];
+    }
 
     private static void writeTest(SourceWriter writer, WrittenTest test, bool skeleton)
     {
@@ -344,6 +367,12 @@ public static class EmlangSpecWriter
                 break;
             case ScenarioStatus.Informational:
                 writer.WriteLine("// Informational on the board: it documents the slice rather than specifying it, so it is pending");
+                writer.WriteLine("[BobcatSpec(Pending = true)]");
+                break;
+            case var _ when test.Lacks.Count > 0:
+                // GH-6077: the example cannot pass whatever is built, so it is pending with each gap named, not a red [Fact]
+                foreach (var lacks in test.Lacks) writer.WriteLine($"// Pending: {comment(lacks)}.");
+                writer.WriteLine("// Give the example what it lacks, then make it a [Fact]");
                 writer.WriteLine("[BobcatSpec(Pending = true)]");
                 break;
             default:
@@ -616,6 +645,57 @@ public static class EmlangSpecWriter
         /// </summary>
         public bool Skeleton { get; init; }
 
+        /// <summary>What the application's compiled definitions declare (GH-6075, GH-6077); none when there are none.</summary>
+        public CodeDeclarations Declared { get; init; } = CodeDeclarations.None;
+
+        /// <summary>The board the model was imported from; null for a model a reader lowered itself.</summary>
+        public EmlangBoard? Board { get; init; }
+
+        /// <summary>
+        /// GH-6077: when a chapter writes one command as several steps (Update Listing Status to <c>Available</c>, and
+        /// again to <c>Adopted</c> on the blocked path), the import folds them into one slice and a test names only
+        /// the command. The step the test belongs to is the one whose following events hold what the test expects;
+        /// the props that set that step apart from the command's other steps are the act's. A value shared by every
+        /// step is a sketch of the field (<c>uuid</c>), and one written as alternatives (<c>A | B</c>) is none of
+        /// them in particular, so neither is carried. Empty when the command has one step, or the test matches
+        /// none or several.
+        /// </summary>
+        public IReadOnlyList<(string Prop, string Value, object? Raw)> FoldedStepValues(EmlangTest test, string commandType,
+            IReadOnlyCollection<string> expected)
+        {
+            var chapter = Board?.Chapters.FirstOrDefault(x => x.Tests.Any(t => ReferenceEquals(t, test)));
+            if (chapter is null) return [];
+
+            var steps = chapter.Steps;
+            var folded = new List<(EmlangStep Step, HashSet<string> Then)>();
+            for (var i = 0; i < steps.Count; i++)
+            {
+                if (steps[i].Kind != EmlangElementKind.Command || TypeName(steps[i].Label) != commandType) continue;
+
+                // What the step leads to: everything up to the chapter's next command
+                var then = new HashSet<string>(StringComparer.Ordinal);
+                for (var j = i + 1; j < steps.Count && steps[j].Kind != EmlangElementKind.Command; j++)
+                {
+                    if (steps[j].Kind is EmlangElementKind.Event or EmlangElementKind.Error or EmlangElementKind.View) then.Add(TypeName(steps[j].Label));
+                }
+
+                folded.Add((steps[i], then));
+            }
+
+            if (folded.Count < 2) return [];
+
+            var matched = folded.Where(x => x.Then.Overlaps(expected)).ToList();
+            if (matched.Count != 1) return [];
+
+            var own = matched[0].Step;
+            return own.Props
+                .Where(x => x.Value.Trim().Length > 0 && !x.Value.Contains('|'))
+                .Where(x => folded.Any(other => !ReferenceEquals(other.Step, own)
+                                                && (!other.Step.Props.TryGetValue(x.Key, out var theirs) || theirs.Trim() != x.Value.Trim())))
+                .Select(x => (x.Key, x.Value.Trim(), own.Values.GetValueOrDefault(x.Key)))
+                .ToList();
+        }
+
         /// <summary>A specification named <c>ProblemDetails</c>, so the usings bring in Microsoft.AspNetCore.Mvc.</summary>
         public bool UsesProblemDetails { get; set; }
 
@@ -881,6 +961,28 @@ public static class EmlangSpecWriter
                     break;
             }
 
+            // GH-6077: a test of a folded command takes the props of the step it belongs to, where the act gives none
+            if (_command is not null && source is not null && !context.Skeleton)
+            {
+                var expected = source.Then.Select(x => TypeName(x.Label)).ToList();
+                var carried = context.FoldedStepValues(source, _command.TypeName, expected)
+                    .Where(x => !_command.Values.Keys.Any(given => EmlangImport.PascalName(given) == EmlangImport.PascalName(x.Prop)))
+                    .ToList();
+
+                if (carried.Count > 0)
+                {
+                    var values = _command.Values.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
+                    var raws = _command.Raw.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
+                    foreach (var (prop, value, rawValue) in carried)
+                    {
+                        values[prop] = value;
+                        if (rawValue is not null) raws[prop] = rawValue;
+                    }
+
+                    _command = new Ref(_command.Kind, _command.Label, values, raws);
+                }
+            }
+
             // An automation's example exercises the command, but what the slice does is take the trigger in and
             // issue the command: the act is the trigger, the command is what it caused (GH-6004)
             if (slice?.Pattern is "Automation" or "Translation" && _command is not null && model.Act is MessageReceived
@@ -959,7 +1061,60 @@ public static class EmlangSpecWriter
         public WrittenTest Write()
         {
             var lines = Lines().ToList();
-            return new WrittenTest(_model.Name, MethodName(_model.Name), _model.Status, lines, _http);
+            return new WrittenTest(_model.Name, MethodName(_model.Name), _model.Status, lines, _http) { Lacks = lacks().ToList() };
+        }
+
+        /// <summary>
+        /// GH-6077: why no implementation can pass the example as the board writes it; nothing when one can. Each is a
+        /// gap in the example itself, so the specification is written pending with the gap named, never as a [Fact]
+        /// that stays red whatever is built.
+        /// </summary>
+        private IEnumerable<string> lacks()
+        {
+            if (_context.Skeleton) yield break;
+
+            var arrangedNothing = _given.Count == 0 && _contextModels.Count == 0 && !_arrangedEmpty;
+
+            // A command that appends to a stream the example never arranges: the act has nothing to address
+            if (arrangedNothing && actsOnACommand && _trigger is null && _emitted.Count > 0 && appendsTo() is { } stream)
+            {
+                yield return $"{_command?.TypeName ?? "the act"} appends to a {stream} stream, and the example arranges none for it to append to";
+            }
+
+            if (_model.Act is null && _trigger is null)
+            {
+                // Outcomes that judge an act, with no act to judge
+                if (_emitted.Count > 0 || _refusals.Count > 0 || _caused.Count > 0 || _nothingEmitted)
+                {
+                    yield return "the example names no command, so nothing acts for its outcome to follow from";
+                }
+
+                // A view expected with no events to project it from
+                if (arrangedNothing && _views.FirstOrDefault(x => x.Outcome.Shape != ReadModelShape.None
+                                                                  && (x.Outcome.Shape != ReadModelShape.Rows || x.Rows.Count > 0)) is { Document: not null } view)
+                {
+                    yield return $"the example arranges no events, so there is no {view.Document.TypeName} to read";
+                }
+            }
+        }
+
+        /// <summary>
+        /// The stream the act's command appends to without starting it, or null: what the application's definition
+        /// declares when it places the slice (<c>.Against&lt;T&gt;()</c>), else what the model says. A DCB slice decides
+        /// over tags, not a stream, and a command that also starts a stream is left alone.
+        /// </summary>
+        private string? appendsTo()
+        {
+            var owner = this.owner;
+            if (owner is null || owner.Dcb) return null;
+
+            if (_context.Declared.SliceStreams(owner.Name, _command?.TypeName) is { } declared)
+            {
+                return declared.Starts ? null : declared.Against.FirstOrDefault();
+            }
+
+            if (owner.StartsStream is { Length: > 0 }) return null;
+            return owner.Aggregates.Select(TypeName).FirstOrDefault(x => x.Length > 0);
         }
 
         private IEnumerable<string> Lines()
@@ -1199,6 +1354,7 @@ public static class EmlangSpecWriter
                     else
                     {
                         _actKey = key;
+                        _arrangedEmpty = true;
                         _lines.Add($"await {store}GivenNoEventsFor<{stream}>({key});");
                     }
                 }
@@ -1422,6 +1578,9 @@ public static class EmlangSpecWriter
         // The key of the stream the givens were arranged on, which the act addresses
         private string? _actKey;
 
+        // The act runs against a stream arranged empty under a key the command carries (GivenNoEventsFor)
+        private bool _arrangedEmpty;
+
         // A stream the act starts under an id its handler mints, and the local that stands for it (bobcat#453)
         private (string Stream, string Key)? _startedKey;
 
@@ -1499,6 +1658,21 @@ public static class EmlangSpecWriter
 
             if (_actKey is null || built.Has("Id")) return built;
             if (owner?.Dcb == true) return built;
+
+            // GH-6075: a command whose identity is a member of its own -- one the application's definition marks
+            // .Identity(), one the board marks, or the stream's {Aggregate}Id -- has no conventional Id, and is
+            // addressed to the arranged stream through that member instead
+            if (identityMemberOf(typeName, owner) is { } own)
+            {
+                if (!built.Has(own))
+                {
+                    _context.Member(typeName, own);
+                    built.AddVariable(own, keyFor(owner));
+                }
+
+                return built;
+            }
+
             if (!CSharpModelWriter.GetsDefaultId(_context.Model, typeName)) return built;
 
             // A string-keyed stream's command carries a string Id (bobcat#453), and a strong-typed one
@@ -1509,14 +1683,34 @@ public static class EmlangSpecWriter
                 if (extra.All(x => x.Name != "Id")) extra.Add(new CSharpModelWriter.StubField("Id", idType));
             }
 
-            // The stream the command decides against, when the givens arranged more than one
-            var actKey = owner?.Aggregates.Count == 1 && _streamKeys.TryGetValue(TypeName(owner.Aggregates[0]), out var own)
-                ? own
-                : _actKey;
-
             _context.Member(typeName, "id");
-            built.AddVariable("Id", actKey);
+            built.AddVariable("Id", keyFor(owner));
             return built;
+        }
+
+        /// <summary>The key of the stream the command decides against, when the givens arranged more than one; else the first arranged.</summary>
+        private string keyFor(CuratedSlice? owner)
+            => owner?.Aggregates.Count == 1 && _streamKeys.TryGetValue(TypeName(owner.Aggregates[0]), out var own)
+                ? own
+                : _actKey!;
+
+        /// <summary>
+        /// GH-6075: the member a single-stream command carries its stream's identity in when that is not the
+        /// conventional <c>Id</c>, or null. What the application's definition marks <c>.Identity()</c> wins; then what
+        /// the board marks; then, for a command with no <c>Id</c> of its own, the stream's <c>{Aggregate}Id</c> or
+        /// <c>AggregateId</c> -- the member the import names the identity, as <c>PlaceDogInFoster.FosterApplicationId</c>.
+        /// </summary>
+        private string? identityMemberOf(string typeName, CuratedSlice? owner)
+        {
+            if (_context.Declared.IdentitiesOf(typeName) is [var declared, ..] && declared != "Id") return declared;
+            if (CSharpModelWriter.GetsDefaultId(_context.Model, typeName)) return null;
+
+            if (_context.IdentitiesOf(typeName) is [var marked, ..]) return _context.Member(typeName, marked).Name;
+
+            var stream = owner?.Aggregates.Count == 1 ? CSharpModelWriter.Identifiers.Sanitize(owner.Aggregates[0]) : null;
+            var fields = CSharpModelWriter.FieldsOf(_context.Model, typeName);
+            return fields.FirstOrDefault(x => stream is not null && x.Name == stream + "Id")?.Name
+                   ?? fields.FirstOrDefault(x => x.Name == "AggregateId")?.Name;
         }
 
         private void assert(bool arranged)
