@@ -19,7 +19,7 @@ namespace CoreTests.Acceptance.EventModel6007;
 // and read back through Bobcat's reader, which is what `bobcat import-event-model` reads with
 public class event_model_emspec_6007
 {
-    private static readonly Lazy<JsonSchema> schema = new(() =>
+    internal static readonly Lazy<JsonSchema> Schema = new(() =>
         JsonSchema.FromFile(Path.Combine(AppContext.BaseDirectory, "Acceptance", "EmSpec", "eventmodeling.schema.json")));
 
     private static Dictionary<string, string> values(params (string Name, string Value)[] pairs)
@@ -479,7 +479,7 @@ public class event_model_emspec_6007
     private static List<SchemaError> errorsAgainstTheSchema(string json)
     {
         using var document = JsonDocument.Parse(json);
-        var results = schema.Value.Evaluate(document.RootElement, new EvaluationOptions { OutputFormat = OutputFormat.Hierarchical });
+        var results = Schema.Value.Evaluate(document.RootElement, new EvaluationOptions { OutputFormat = OutputFormat.Hierarchical });
         var errors = new List<SchemaError>();
         collect(results);
         return errors;
@@ -505,6 +505,7 @@ public class event_model_emspec_6007
         {
             slice.Remove("chapter");
             slice.Remove("description");
+            slice.Remove("comments");
             foreach (var list in new[] { "screens", "commands", "events", "readmodels", "processors" })
             foreach (var element in slice[list]!.AsArray().Select(x => x!.AsObject()))
             {
@@ -548,10 +549,10 @@ public class event_model_emspec_6007
         var onASlice = new Regex(@"^/slices/\d+$");
         var onAField = new Regex(@"/fields/\d+(/subfields/\d+)*$");
         var onASpecification = new Regex(@"^/slices/\d+/specifications/\d+$");
-        var sliceExtensions = new Regex(@"\[(""(chapter|description)"",?)+\]$");
+        var sliceExtensions = new Regex(@"\[(""(chapter|description|comments)"",?)+\]$");
         var fieldExtensions = new Regex(@"\[""tag""\]$");
         var specificationExtensions = new Regex(@"\[(""(context|contextNote|expectError|errorDescription)"",?)+\]$");
-        var sliceProperty = new Regex(@"^/slices/\d+/(chapter|description)$");
+        var sliceProperty = new Regex(@"^/slices/\d+/(chapter|description|comments)$");
         var fieldProperty = new Regex(@"/fields/\d+(/subfields/\d+)*/tag$");
         var specificationProperty = new Regex(@"^/slices/\d+/specifications/\d+/(context|contextNote|expectError|errorDescription)$");
         var queryType = new Regex(@"^/slices/\d+/specifications/\d+/when/\d+/type$");
@@ -570,7 +571,7 @@ public class event_model_emspec_6007
         errors.Count(x => queryType.IsMatch(x.Location)).ShouldBe(1);
 
         EventModelEmSpec.SchemaExtensions.Select(x => $"{x.On}.{x.Property}").ShouldBe([
-            "slice.chapter", "slice.description", "field.tag",
+            "slice.chapter", "slice.description", "slice.comments", "field.tag",
             "specification.context", "specification.contextNote", "specification.expectError", "specification.errorDescription",
             "step.type: QUERY"
         ]);
