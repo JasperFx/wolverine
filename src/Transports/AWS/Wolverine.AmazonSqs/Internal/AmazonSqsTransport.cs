@@ -154,7 +154,8 @@ public class AmazonSqsTransport : BrokerTransport<AmazonSqsQueue>, IAsyncDisposa
     /// The dead letter recovery settings when <c>EnableDeadLetterQueueRecovery()</c> is on, otherwise
     /// null. Queues read it to report
     /// <see cref="Wolverine.Configuration.DeadLetterStorageMode.NativeWithRecovery"/> when the recovery
-    /// listener drains their dead letter queue.
+    /// listener drains their dead letter queue. Each broker has its own: a named broker's recovery drains
+    /// that broker's dead letter queues with its own SQS client (GH-6066).
     /// </summary>
     public AmazonSqsDeadLetterQueueRecoverySettings? DeadLetterQueueRecovery { get; internal set; }
 

@@ -8,13 +8,17 @@ using Wolverine.Transports;
 namespace Wolverine.AmazonSqs.Internal;
 
 /// <summary>
-/// Configuration holder for Amazon SQS dead letter queue recovery. Registered as a singleton
-/// so the listener can discover which dead letter queues to drain. When no queue names are
-/// supplied, the listener recovers from every distinct dead-letter queue used by a listening
-/// SQS queue.
+/// Dead letter queue recovery settings for one Amazon SQS broker: which of its dead letter queues are drained.
+/// Each broker has its own on <see cref="AmazonSqsTransport.DeadLetterQueueRecovery"/> (GH-6066). When no
+/// queue names are supplied, the listener recovers from every distinct dead-letter queue used by a listening
+/// SQS queue of that broker.
 /// </summary>
 public class AmazonSqsDeadLetterQueueRecoverySettings
 {
+    /// <summary>
+    /// The dead letter queues on this broker to drain. When empty, the dead letter queue of every listening
+    /// queue on this broker is drained
+    /// </summary>
     public List<string> QueueNames { get; } = new();
 
     /// <summary>
@@ -37,21 +41,79 @@ public class AmazonSqsDeadLetterQueueRecoverySettings
 }
 
 /// <summary>
+/// Marks the dead letter queue recovery services as registered, once for the whole application
+/// </summary>
+internal class SqsDeadLetterQueueRecoveryRegistration;
+
+/// <summary>
 /// Background service that drains one or more Amazon SQS dead letter queues and recovers the
 /// messages into Wolverine's durable dead letter storage (the <c>wolverine_dead_letters</c> table).
 /// This bridges SQS's native dead-lettering with Wolverine's database-backed dead letter management,
 /// so natively dead-lettered messages become queryable and replayable through <see cref="Wolverine.Persistence.Durability.IDeadLetters"/>
 /// and tools like CritterWatch. This mirrors the RabbitMQ <c>EnableDeadLetterQueueRecovery()</c> feature.
+/// It runs an independent consumer, over that broker's own SQS client, for every Amazon SQS broker that
+/// enables recovery, so one broker's failures never stop another's recovery (GH-6066)
 /// </summary>
 public class SqsDeadLetterQueueListener : BackgroundService
+{
+    private readonly ILogger<SqsDeadLetterQueueListener> _logger;
+    private readonly Lazy<SqsDeadLetterQueueRecoveryConsumer[]> _consumers;
+
+    /// <summary>
+    /// Recovers dead letters for every Amazon SQS broker in the application that enables dead letter queue
+    /// recovery, each with its own <see cref="AmazonSqsTransport.DeadLetterQueueRecovery"/> settings
+    /// </summary>
+    public SqsDeadLetterQueueListener(IWolverineRuntime runtime, ILogger<SqsDeadLetterQueueListener> logger)
+    {
+        _logger = logger;
+        _consumers = new Lazy<SqsDeadLetterQueueRecoveryConsumer[]>(() => runtime.Options.Transports
+            .OfType<AmazonSqsTransport>()
+            .Where(x => x.DeadLetterQueueRecovery != null)
+            .Select(x => new SqsDeadLetterQueueRecoveryConsumer(x, x.DeadLetterQueueRecovery!, runtime, logger))
+            .ToArray());
+    }
+
+    /// <summary>
+    /// Recovers dead letters from the queues in <paramref name="settings"/> on <paramref name="transport"/> only
+    /// </summary>
+    public SqsDeadLetterQueueListener(AmazonSqsTransport transport, IWolverineRuntime runtime,
+        AmazonSqsDeadLetterQueueRecoverySettings settings, ILogger<SqsDeadLetterQueueListener> logger)
+    {
+        _logger = logger;
+        var consumer = new SqsDeadLetterQueueRecoveryConsumer(transport, settings, runtime, logger);
+        _consumers = new Lazy<SqsDeadLetterQueueRecoveryConsumer[]>(() => [consumer]);
+    }
+
+    internal IReadOnlyList<SqsDeadLetterQueueRecoveryConsumer> Consumers => _consumers.Value;
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var consumers = _consumers.Value;
+        if (consumers.Length == 0)
+        {
+            _logger.LogDebug("No Amazon SQS broker enables dead letter queue recovery");
+            return;
+        }
+
+        // Each consumer isolates its own failures and never throws out of here
+        await Task.WhenAll(consumers.Select(x => x.RunAsync(stoppingToken)));
+    }
+}
+
+/// <summary>
+/// GH-6066. Drains the dead letter queues of ONE Amazon SQS broker over that broker's own client. Queue names
+/// are always resolved on that broker's transport, and each queue is drained by its own loop that retries with
+/// a backoff, so one failing queue never stops the others
+/// </summary>
+internal sealed class SqsDeadLetterQueueRecoveryConsumer
 {
     private readonly AmazonSqsTransport _transport;
     private readonly IWolverineRuntime _runtime;
     private readonly AmazonSqsDeadLetterQueueRecoverySettings _settings;
-    private readonly ILogger<SqsDeadLetterQueueListener> _logger;
+    private readonly ILogger _logger;
 
-    public SqsDeadLetterQueueListener(AmazonSqsTransport transport, IWolverineRuntime runtime,
-        AmazonSqsDeadLetterQueueRecoverySettings settings, ILogger<SqsDeadLetterQueueListener> logger)
+    public SqsDeadLetterQueueRecoveryConsumer(AmazonSqsTransport transport,
+        AmazonSqsDeadLetterQueueRecoverySettings settings, IWolverineRuntime runtime, ILogger logger)
     {
         _transport = transport;
         _runtime = runtime;
@@ -59,7 +121,13 @@ public class SqsDeadLetterQueueListener : BackgroundService
         _logger = logger;
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    public AmazonSqsTransport Transport => _transport;
+
+    /// <summary>
+    /// Consumes every dead letter queue of this broker until <paramref name="stoppingToken"/> is cancelled.
+    /// Never throws
+    /// </summary>
+    public async Task RunAsync(CancellationToken stoppingToken)
     {
         try
         {
@@ -68,11 +136,12 @@ public class SqsDeadLetterQueueListener : BackgroundService
             // credentials, and (for LocalStack) the service URL.
             await waitForClientAsync(stoppingToken);
 
-            var queueNames = resolveQueueNames();
+            var queueNames = ResolveQueueNames();
             if (queueNames.Count == 0)
             {
                 _logger.LogInformation(
-                    "Amazon SQS dead letter queue recovery was enabled, but no dead letter queues could be resolved. No recovery listeners were started.");
+                    "Amazon SQS dead letter queue recovery was enabled on broker '{Broker}', but no dead letter queues could be resolved. No recovery listeners were started.",
+                    _transport.Protocol);
                 return;
             }
 
@@ -85,7 +154,8 @@ public class SqsDeadLetterQueueListener : BackgroundService
         }
         catch (Exception e)
         {
-            _logger.LogError(e, "Amazon SQS dead letter queue recovery listener failed");
+            _logger.LogError(e, "Amazon SQS dead letter queue recovery listener failed for broker '{Broker}'",
+                _transport.Protocol);
         }
     }
 
@@ -98,11 +168,11 @@ public class SqsDeadLetterQueueListener : BackgroundService
         }
     }
 
-    private List<string> resolveQueueNames()
+    internal IReadOnlyList<string> ResolveQueueNames()
     {
         if (_settings.QueueNames.Count > 0)
         {
-            return _settings.QueueNames.Distinct().ToList();
+            return _settings.QueueNames.Select(AmazonSqsTransport.SanitizeSqsName).Distinct().ToList();
         }
 
         return _transport.Queues
@@ -116,12 +186,13 @@ public class SqsDeadLetterQueueListener : BackgroundService
 
     private async Task drainQueueLoopAsync(string queueName, CancellationToken stoppingToken)
     {
+        // Always this broker's queue, never a queue of the same name on another broker
         var queue = _transport.Queues[queueName];
         var failedCount = 0;
 
         _logger.LogInformation(
-            "Started Amazon SQS dead letter queue recovery listener on queue '{QueueName}'. Messages will be recovered to durable storage.",
-            queueName);
+            "Started Amazon SQS dead letter queue recovery listener on queue '{QueueName}' of broker '{Broker}'. Messages will be recovered to durable storage.",
+            queueName, _transport.Protocol);
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -164,7 +235,8 @@ public class SqsDeadLetterQueueListener : BackgroundService
                 failedCount++;
                 var pause = failedCount > 5 ? 5.Seconds() : (failedCount * 200).Milliseconds();
                 _logger.LogError(e,
-                    "Error while recovering dead letters from Amazon SQS queue '{QueueName}'", queueName);
+                    "Error while recovering dead letters from Amazon SQS queue '{QueueName}' of broker '{Broker}'. Retrying in {Delay}.",
+                    queueName, _transport.Protocol, pause);
                 await Task.Delay(pause, stoppingToken);
             }
         }
