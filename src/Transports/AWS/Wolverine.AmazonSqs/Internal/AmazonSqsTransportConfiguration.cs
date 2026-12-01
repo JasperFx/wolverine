@@ -2,6 +2,8 @@ using Amazon.Runtime;
 using Amazon.SQS;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Wolverine.Configuration;
 using Wolverine.Runtime;
 using Wolverine.Transports;
@@ -165,13 +167,14 @@ public class AmazonSqsTransportConfiguration : BrokerExpression<AmazonSqsTranspo
     /// of RabbitMQ's <c>EnableDeadLetterQueueRecovery()</c>.
     ///
     /// With no arguments, every distinct dead letter queue used by a listening SQS queue is drained.
-    /// Requires Wolverine's durable message storage (a database) to be configured.
+    /// Requires Wolverine's durable message storage (a database) to be configured. The recovery applies
+    /// to this broker only: a named broker (<c>AddNamedAmazonSqsBroker()</c>) that enables recovery
+    /// drains its own dead letter queues with its own SQS client
     /// </summary>
     /// <returns></returns>
     public AmazonSqsTransportConfiguration EnableDeadLetterQueueRecovery()
     {
-        ensureRecoveryServicesRegistered();
-        return this;
+        return EnableDeadLetterQueueRecovery(_ => { });
     }
 
     /// <summary>
@@ -179,44 +182,57 @@ public class AmazonSqsTransportConfiguration : BrokerExpression<AmazonSqsTranspo
     /// recovers the messages into Wolverine's durable dead letter storage. Use this overload when
     /// the dead letter queues you want to recover from are not directly attached to a Wolverine
     /// listener (for example, queues fed by an SQS native redrive policy you manage yourself).
+    /// The queue names belong to this broker only
     /// </summary>
     /// <param name="deadLetterQueueNames">The names of the SQS dead letter queues to drain.</param>
     /// <returns></returns>
     public AmazonSqsTransportConfiguration EnableDeadLetterQueueRecovery(params string[] deadLetterQueueNames)
     {
-        var settings = ensureRecoveryServicesRegistered();
-        foreach (var name in deadLetterQueueNames)
+        return EnableDeadLetterQueueRecovery(settings =>
         {
-            var sanitized = AmazonSqsTransport.SanitizeSqsName(name);
-            if (!settings.QueueNames.Contains(sanitized))
+            foreach (var name in deadLetterQueueNames)
             {
-                settings.QueueNames.Add(sanitized);
+                var sanitized = AmazonSqsTransport.SanitizeSqsName(name);
+                if (!settings.QueueNames.Contains(sanitized))
+                {
+                    settings.QueueNames.Add(sanitized);
+                }
             }
-        }
+        });
+    }
 
+    /// <summary>
+    /// Enable a background listener that drains this broker's Amazon SQS dead letter queue(s) into
+    /// Wolverine's durable dead letter storage, and configure the recovery for this broker, such as
+    /// which dead letter queues to drain
+    /// </summary>
+    /// <param name="configure">Configures this broker's dead letter queue recovery</param>
+    /// <returns></returns>
+    public AmazonSqsTransportConfiguration EnableDeadLetterQueueRecovery(
+        Action<AmazonSqsDeadLetterQueueRecoverySettings> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+
+        Transport.DeadLetterQueueRecovery ??= new AmazonSqsDeadLetterQueueRecoverySettings();
+        configure(Transport.DeadLetterQueueRecovery);
+        ensureRecoveryServicesRegistered();
         return this;
     }
 
-    private AmazonSqsDeadLetterQueueRecoverySettings ensureRecoveryServicesRegistered()
+    private void ensureRecoveryServicesRegistered()
     {
-        var existing = Options.Services
-            .Where(s => s.ServiceType == typeof(AmazonSqsDeadLetterQueueRecoverySettings))
-            .Select(s => s.ImplementationInstance)
-            .OfType<AmazonSqsDeadLetterQueueRecoverySettings>()
-            .FirstOrDefault();
+        // GH-6066. Kept for anything that resolves the settings from the container. It is the settings of the
+        // first broker to enable recovery, and each broker's own are on AmazonSqsTransport.DeadLetterQueueRecovery
+        Options.Services.TryAddSingleton(Transport.DeadLetterQueueRecovery!);
 
-        if (existing != null)
-        {
-            Transport.DeadLetterQueueRecovery = existing;
-            return existing;
-        }
+        // One listener for the whole application, which runs a separate consumer for every Amazon SQS broker
+        // that enables recovery, each over that broker's own SQS client
+        if (Options.Services.Any(x => x.ServiceType == typeof(SqsDeadLetterQueueRecoveryRegistration))) return;
 
-        var settings = new AmazonSqsDeadLetterQueueRecoverySettings();
-        Transport.DeadLetterQueueRecovery = settings;
-        Options.Services.AddSingleton(settings);
-        Options.Services.AddSingleton(Transport);
-        Options.Services.AddHostedService<SqsDeadLetterQueueListener>();
-        return settings;
+        Options.Services.AddSingleton<SqsDeadLetterQueueRecoveryRegistration>();
+        Options.Services.AddHostedService(sp => new SqsDeadLetterQueueListener(
+            sp.GetRequiredService<IWolverineRuntime>(),
+            sp.GetRequiredService<ILogger<SqsDeadLetterQueueListener>>()));
     }
 
     /// <summary>

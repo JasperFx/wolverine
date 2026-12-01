@@ -1099,7 +1099,7 @@ public class AmazonSqsQueue : Endpoint, IBrokerQueue, IMassTransitInteropEndpoin
 
     // A configured native dead letter queue reports Native, promoted to NativeWithRecovery when
     // EnableDeadLetterQueueRecovery() drains that dead letter queue, by the same rule
-    // SqsDeadLetterQueueListener uses to pick its queues (GH-5313).
+    // SqsDeadLetterQueueListener uses to pick its queues (GH-5313), with this broker's own settings (GH-6066).
     public override DeadLetterStorageMode DeadLetterStorage
     {
         get
