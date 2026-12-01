@@ -89,6 +89,13 @@ public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsy
     /// </summary>
     public bool EnableDeadLetterQueueRecovery { get; set; }
 
+    /// <summary>
+    /// This broker's dead letter queue recovery settings: which dead letter queues are read over this broker's
+    /// connection when <see cref="EnableDeadLetterQueueRecovery"/> is on. With no queue names, the recovery
+    /// reads this broker's <see cref="DeadLetterQueue"/>
+    /// </summary>
+    public DeadLetterQueueRecoverySettings DeadLetterQueueRecovery { get; } = new();
+
     internal RabbitMqChannelCallback? Callback { get; private set; }
 
     internal ConnectionMonitor ListeningConnection => _listenerConnection ?? throw new InvalidOperationException(NotInitializedMessage(ConnectionRole.Listening));

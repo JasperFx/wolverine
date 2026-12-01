@@ -215,6 +215,10 @@ public class dead_letter_queue_recovery_with_custom_queues : IAsyncLifetime
     {
         var settings = _host.Services.GetRequiredService<DeadLetterQueueRecoverySettings>();
         settings.QueueNames.ShouldContain(_customDlqName);
+
+        // GH-6049. They are the default broker's own settings
+        _host.GetRuntime().Options.Transports.GetOrCreate<RabbitMqTransport>()
+            .DeadLetterQueueRecovery.ShouldBeSameAs(settings);
     }
 }
 
