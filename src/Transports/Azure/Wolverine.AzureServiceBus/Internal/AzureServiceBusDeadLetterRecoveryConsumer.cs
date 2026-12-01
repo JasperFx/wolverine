@@ -1,6 +1,7 @@
 using Azure.Messaging.ServiceBus;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
+using Wolverine.Configuration;
 using Wolverine.Runtime;
 using Wolverine.Transports;
 
@@ -32,17 +33,31 @@ internal sealed class AzureServiceBusDeadLetterRecoveryConsumer
     public AzureServiceBusDeadLetterQueueRecoverySettings Settings => _settings;
 
     /// <summary>
-    /// The names of the dead letter sources this consumer drains on its broker
+    /// The names of the dead letter sources this consumer drains in the broker's own namespace
     /// </summary>
-    internal IReadOnlyList<string> SourceNames() => resolveSources().Select(x => x.Name).ToArray();
+    internal IReadOnlyList<string> SourceNames() =>
+        resolveSources().Where(x => x.TenantId == null).Select(x => x.Name).ToArray();
+
+    /// <summary>
+    /// Every dead letter source this consumer drains: the broker's own and, for each tenant added with
+    /// AddTenantByConnectionString(), the tenant aware sources in that tenant's namespace (GH-6070)
+    /// </summary>
+    internal IReadOnlyList<DrainSource> Sources() => resolveSources();
 
     /// <summary>
     /// Describes one dead letter source to drain. A managed source is a normal Wolverine dead letter
     /// queue (full envelope, exception metadata in application properties); a sub-queue source is a
     /// native <c>$DeadLetterQueue</c> (exception metadata in DeadLetterReason/DeadLetterErrorDescription).
+    /// <see cref="Transport"/> is the transport whose client reads the source: the broker itself, or a tenant's
+    /// own transport for a source in that tenant's namespace, in which case <see cref="TenantId"/> is that tenant
     /// </summary>
-    private sealed record DrainSource(string Name, bool IsSubQueue, AzureServiceBusEndpoint? Endpoint,
-        Func<ServiceBusReceiver> CreateReceiver);
+    internal sealed record DrainSource(string Name, bool IsSubQueue, AzureServiceBusEndpoint? Endpoint,
+        AzureServiceBusTransport Transport, string? TenantId, Func<ServiceBusClient, ServiceBusReceiver> CreateReceiverFrom)
+    {
+        public ServiceBusReceiver CreateReceiver() => CreateReceiverFrom(Transport.BusClient);
+
+        public string Description => TenantId == null ? Name : $"{Name} (tenant '{TenantId}')";
+    }
 
     /// <summary>
     /// Drains every dead letter source of this broker until <paramref name="stoppingToken"/> is cancelled. Never throws
@@ -60,6 +75,7 @@ internal sealed class AzureServiceBusDeadLetterRecoveryConsumer
                 return;
             }
 
+            // One loop per source, tenant sources included, so one tenant namespace's outage never stops the others
             var tasks = sources.Select(source => drainLoopAsync(source, stoppingToken)).ToArray();
             await Task.WhenAll(tasks);
         }
@@ -82,40 +98,73 @@ internal sealed class AzureServiceBusDeadLetterRecoveryConsumer
         var sources = new List<DrainSource>();
 
         // Wolverine-managed dead letter queues — where buffered/durable endpoints move failures.
-        var managedDlqNames = listeningQueues
+        // Resolve each managed dead letter queue as a real endpoint so the recovered envelope gets
+        // a non-null Destination/Uri and that queue's own envelope mapper.
+        var managedDlqs = listeningQueues
             .Select(x => x.DeadLetterQueueName)
             .Where(x => x.IsNotEmpty())
             .Distinct()
-            .Select(x => x!);
+            .Select(x => _transport.Queues[x!])
+            .ToArray();
 
-        foreach (var name in managedDlqNames)
+        addSources(sources, _transport, null, managedDlqs, listeningQueues, listeningSubscriptions);
+
+        // GH-6070. A tenant aware queue or subscription also listens in each tenant's namespace, over that tenant's
+        // own transport (see BuildListenerForQueue / BuildListenerForSubscription), so its native dead letters sit
+        // in that namespace. A buffered or durable one dead letters through a tenanted sender to the managed dead
+        // letter queue in the tenant's namespace when that queue is itself tenant aware (BuildInlineSenderForQueue).
+        // Global endpoints only ever live in the broker's own namespace.
+        if (_transport.Tenants.Any())
         {
-            var dlqName = name;
-            // Resolve the managed dead letter queue as a real endpoint so the recovered envelope gets
-            // a non-null Destination/Uri and that queue's own envelope mapper.
-            var dlqEndpoint = _transport.Queues[dlqName];
-            sources.Add(new DrainSource(dlqName, false, dlqEndpoint,
-                () => _transport.BusClient.CreateReceiver(dlqName)));
+            var tenantDlqs = managedDlqs.Where(isTenantAware).ToArray();
+            var tenantQueues = listeningQueues.Where(isTenantAware).ToArray();
+            var tenantSubscriptions = listeningSubscriptions.Where(isTenantAware).ToArray();
+
+            foreach (var tenant in _transport.Tenants)
+            {
+                // The same credential fallback the broker applies before it uses a tenant's client
+                tenant.Transport.NamedKeyCredential ??= _transport.NamedKeyCredential;
+                tenant.Transport.SasCredential ??= _transport.SasCredential;
+                tenant.Transport.TokenCredential ??= _transport.TokenCredential;
+
+                addSources(sources, tenant.Transport, tenant.TenantId, tenantDlqs, tenantQueues, tenantSubscriptions);
+            }
+        }
+
+        return sources.Where(x => _settings.Drains(_transport, x.Name)).ToList();
+    }
+
+    private static bool isTenantAware(AzureServiceBusEndpoint endpoint) =>
+        endpoint.TenancyBehavior == TenancyBehavior.TenantAware;
+
+    private static void addSources(List<DrainSource> sources, AzureServiceBusTransport transport, string? tenantId,
+        IEnumerable<AzureServiceBusQueue> managedDlqs, IEnumerable<AzureServiceBusQueue> listeningQueues,
+        IEnumerable<AzureServiceBusSubscription> listeningSubscriptions)
+    {
+        foreach (var dlq in managedDlqs)
+        {
+            var dlqName = dlq.QueueName;
+            sources.Add(new DrainSource(dlqName, false, dlq, transport, tenantId,
+                client => client.CreateReceiver(dlqName)));
         }
 
         // Native $DeadLetterQueue sub-queues — inline endpoints and ASB-native dead letters.
         foreach (var queue in listeningQueues)
         {
             var queueName = queue.QueueName;
-            sources.Add(new DrainSource(queueName, true, queue,
-                () => _transport.BusClient.CreateReceiver(queueName,
+            sources.Add(new DrainSource(queueName, true, queue, transport, tenantId,
+                client => client.CreateReceiver(queueName,
                     new ServiceBusReceiverOptions { SubQueue = SubQueue.DeadLetter })));
         }
 
         foreach (var subscription in listeningSubscriptions)
         {
-            var sub = subscription;
-            sources.Add(new DrainSource(sub.SubscriptionName, true, sub,
-                () => _transport.BusClient.CreateReceiver(sub.Topic.TopicName, sub.SubscriptionName,
+            var topicName = subscription.Topic.TopicName;
+            var subscriptionName = subscription.SubscriptionName;
+            sources.Add(new DrainSource(subscriptionName, true, subscription, transport, tenantId,
+                client => client.CreateReceiver(topicName, subscriptionName,
                     new ServiceBusReceiverOptions { SubQueue = SubQueue.DeadLetter })));
         }
-
-        return sources.Where(x => _settings.Drains(_transport, x.Name)).ToList();
     }
 
     private async Task drainLoopAsync(DrainSource source, CancellationToken stoppingToken)
@@ -127,7 +176,7 @@ internal sealed class AzureServiceBusDeadLetterRecoveryConsumer
 
         _logger.LogInformation(
             "Started Azure Service Bus dead letter recovery listener on '{Source}' ({Kind}) of broker '{Broker}'. Messages will be recovered to durable storage.",
-            source.Name, source.IsSubQueue ? "native sub-queue" : "managed queue", _transport.Protocol);
+            source.Description, source.IsSubQueue ? "native sub-queue" : "managed queue", _transport.Protocol);
 
         try
         {
@@ -171,7 +220,7 @@ internal sealed class AzureServiceBusDeadLetterRecoveryConsumer
                     var pause = failedCount > 5 ? 5.Seconds() : (failedCount * 200).Milliseconds();
                     _logger.LogError(e,
                         "Error while recovering dead letters from Azure Service Bus source '{Source}' of broker '{Broker}'",
-                        source.Name, _transport.Protocol);
+                        source.Description, _transport.Protocol);
 
                     // Rebuild the receiver on the next pass in case the connection went bad
                     if (receiver != null)
@@ -202,7 +251,7 @@ internal sealed class AzureServiceBusDeadLetterRecoveryConsumer
         catch (Exception e)
         {
             _logger.LogDebug(e, "Error disposing the dead letter recovery receiver for '{Source}' of broker '{Broker}'",
-                source.Name, _transport.Protocol);
+                source.Description, _transport.Protocol);
         }
     }
 
@@ -230,7 +279,7 @@ internal sealed class AzureServiceBusDeadLetterRecoveryConsumer
             {
                 _logger.LogWarning(readError,
                     "Could not reconstruct a Wolverine envelope from Azure Service Bus dead letter message {MessageId} on '{Source}'. Persisting a minimal envelope.",
-                    message.MessageId, source.Name);
+                    message.MessageId, source.Description);
 
                 envelope = new Envelope
                 {
@@ -243,6 +292,12 @@ internal sealed class AzureServiceBusDeadLetterRecoveryConsumer
             if (envelope.Id == Guid.Empty)
             {
                 envelope.Id = Guid.NewGuid();
+            }
+
+            // GH-6070: a dead letter read from a tenant's namespace belongs to that tenant, whatever the message said
+            if (source.TenantId != null)
+            {
+                envelope.TenantId = source.TenantId;
             }
 
             envelope.Destination ??= source.Endpoint?.Uri;
@@ -261,7 +316,7 @@ internal sealed class AzureServiceBusDeadLetterRecoveryConsumer
 
             _logger.LogInformation(
                 "Recovered dead letter {MessageId} (type={MessageType}) from Azure Service Bus '{Source}' to durable storage. Reason: {Reason}",
-                envelope.Id, envelope.MessageType ?? "unknown", source.Name, exceptionType);
+                envelope.Id, envelope.MessageType ?? "unknown", source.Description, exceptionType);
         }
         catch (Exception e)
         {
@@ -269,7 +324,7 @@ internal sealed class AzureServiceBusDeadLetterRecoveryConsumer
             // failure doesn't lose the dead letter.
             _logger.LogError(e,
                 "Failed to recover Azure Service Bus dead letter message {MessageId} from '{Source}'",
-                message.MessageId, source.Name);
+                message.MessageId, source.Description);
         }
     }
 
