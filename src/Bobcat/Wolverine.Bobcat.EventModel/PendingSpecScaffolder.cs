@@ -319,7 +319,7 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                 if (slice.CommandType is not { } command) return nothing("the Command slice declares no command type, so there is no act to specify.");
 
                 // What scaffold writes: an endpoint for an HTTP trigger where the application maps them, else a handler
-                ScenarioAct act = slice.TriggerKind == TriggerKind.Http && wolverineHttp
+                ScenarioAct act = SliceScaffolder.ScaffoldsHttpEndpoint(slice.TriggerKind, wolverineHttp)
                     ? new HttpRequest("POST", SliceScaffolder.RouteFor(SliceScaffolder.IdentifierFor(slice.Name)), named(command), None)
                     : new MessageReceived(named(command), None);
 
@@ -415,7 +415,7 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                     .Any(x => EventModelSliceDescriptor.SameType(x, read)));
                 var (given, note) = aggregate ? givenFor(model, slice, [read], named) : ([], null);
 
-                if (slice.TriggerKind == TriggerKind.Http && wolverineHttp)
+                if (SliceScaffolder.ScaffoldsHttpEndpoint(slice.TriggerKind, wolverineHttp))
                 {
                     // The route scaffold gives the GET: the slice's own, else /api/{read-model}/{id}
                     var route = slice.TriggerOrigin?.HttpRoute is { Length: > 0 } declared

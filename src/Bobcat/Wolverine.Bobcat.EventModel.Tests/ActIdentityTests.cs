@@ -24,14 +24,14 @@ public class ActIdentityTests
 
         code.ShouldContain("await GivenEvents<FosterApplication>(theFosterApplication, Specify<FosterCaregiverApproved>());");
         code.ShouldContain(
-            "await WhenPosted(Specify<PlaceDogInFoster>().With(x => x.FosterApplicationId, theFosterApplication), \"/api/place-dog-in-foster\");");
+            "await WhenReceived(Specify<PlaceDogInFoster>().With(x => x.FosterApplicationId, theFosterApplication));");
     }
 
     [Fact]
     public void a_sibling_command_with_the_conventional_id_is_bound_as_before()
     {
         generate().ShouldContain(
-            "await WhenPosted(Specify<ApproveFosterCaregiver>().With(x => x.Id, theFosterApplication), \"/api/approve-foster-caregiver\");");
+            "await WhenReceived(Specify<ApproveFosterCaregiver>().With(x => x.Id, theFosterApplication));");
     }
 
     [Fact]

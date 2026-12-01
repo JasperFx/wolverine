@@ -617,6 +617,24 @@ public static class SliceScaffolder
         return string.Join(newline, lines);
     }
 
+    /// <summary>
+    ///     GH-6085. Whether a command or query slice with this trigger is scaffolded as a Wolverine.Http endpoint (a
+    ///     command at <see cref="RouteFor" />) rather than a handler the message bus delivers to. Only
+    ///     <see cref="TriggerKind.Http" /> is, and only where the application maps Wolverine.Http endpoints.
+    ///     <see cref="TriggerKind.Human" /> is a person acting through a UI, which is not a transport: the UI sends the
+    ///     command, so it is a message handler, like <see cref="TriggerKind.MessageHandler" /> and
+    ///     <see cref="TriggerKind.JobScheduler" />.
+    /// </summary>
+    /// <remarks>
+    ///     One rule for every writer that has to agree with the skeleton: <c>scaffold</c> itself, the pending
+    ///     specifications <c>scaffold --pending-specs</c> writes, and <c>write-specs</c>, whose act is
+    ///     <c>WhenPosted</c> at this route exactly when this is true and <c>WhenReceived</c> otherwise.
+    /// </remarks>
+    /// <param name="trigger">The slice's trigger kind; null when nothing declares one.</param>
+    /// <param name="wolverineHttp">Whether the application maps Wolverine.Http endpoints.</param>
+    public static bool ScaffoldsHttpEndpoint(TriggerKind? trigger, bool wolverineHttp = true)
+        => trigger == TriggerKind.Http && wolverineHttp;
+
     /// <summary>PascalCase identifier for a slice or domain name: <c>OrderPlaced (Billing)</c> → <c>OrderPlacedBilling</c>.</summary>
     public static string IdentifierFor(string name)
     {
@@ -768,19 +786,17 @@ public static class SliceScaffolder
                     break;
 
                 case TriggerKind.Http:
-                    writeSlice(slice, slice.CommandType, http: true);
-                    break;
-
                 case TriggerKind.MessageHandler:
                 case TriggerKind.JobScheduler:
-                    writeSlice(slice, slice.CommandType, http: false);
+                    writeSlice(slice, slice.CommandType, http: ScaffoldsHttpEndpoint(slice.TriggerKind, _options.WolverineHttp));
                     break;
 
                 case TriggerKind.Human:
                     // GH-4884: a screen is not a transport. Every command an import of a board produces is
                     // screen-triggered, and the specs generated beside it send the command through the
                     // message bus, so a message handler is what they can drive. Said in the report.
-                    writeSlice(slice, slice.CommandType, http: false,
+                    // GH-6085: write-specs acts on it with WhenReceived by the same rule
+                    writeSlice(slice, slice.CommandType, http: ScaffoldsHttpEndpoint(slice.TriggerKind, _options.WolverineHttp),
                         note: " Triggered by a person (TriggerKind.Human), so it is scaffolded as a message handler the UI sends to; declare .TriggeredBy(TriggerKind.Http) instead for an HTTP endpoint.");
                     break;
 
@@ -824,16 +840,13 @@ public static class SliceScaffolder
                     break;
 
                 case TriggerKind.Http:
-                    writeQuery(slice, http: true);
-                    break;
-
                 case TriggerKind.MessageHandler:
                 case TriggerKind.JobScheduler:
-                    writeQuery(slice, http: false);
+                    writeQuery(slice, http: ScaffoldsHttpEndpoint(slice.TriggerKind, _options.WolverineHttp));
                     break;
 
                 case TriggerKind.Human:
-                    writeQuery(slice, http: false,
+                    writeQuery(slice, http: ScaffoldsHttpEndpoint(slice.TriggerKind, _options.WolverineHttp),
                         note: " Triggered by a person (TriggerKind.Human), so it is scaffolded as a query handler the UI invokes; declare .TriggeredBy(TriggerKind.Http) instead for a GET endpoint.");
                     break;
 

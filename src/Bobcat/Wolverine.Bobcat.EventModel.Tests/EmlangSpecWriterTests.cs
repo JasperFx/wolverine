@@ -59,9 +59,9 @@ public class EmlangSpecWriterTests
                 then:
         """;
 
-    // The Kitchen's Add item slice is triggered by a screen (t: Website / Menu), which the default --acts board reads as an
-    // HTTP endpoint (GH-6004). These tests are about the message form the writer always had, so they ask for it; the HTTP
-    // form is ScenarioModelSpecTests'.
+    // The Kitchen's Add item slice is triggered by a screen (t: Website / Menu), a Human trigger, which the default --acts
+    // board reads as a message the UI sends, as scaffold does (GH-6085). These tests are about the message form the writer
+    // always had, so they ask for it outright; the HTTP form is ScenarioModelSpecTests'.
     private static (GeneratedSpecs Specs, CSharpModelWriter.Output Stubs) generate(string yaml, ActStyle acts = ActStyle.Message)
     {
         var board = EmlangReader.Read(yaml);

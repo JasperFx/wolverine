@@ -538,11 +538,15 @@ The full table is in [the command-line guide](/guide/command-line#writing-specif
 
 The one thing a board rarely says is whether a command arrives over HTTP or as a message, and the specification has
 to agree with the skeleton `scaffold` writes for the slice. The `--acts` flag settles it. The default, `board`, uses the
-board's `apiEndpoint` when the command has one; otherwise a command a screen triggers is an HTTP endpoint at the route
-`scaffold` writes for it, and a command an automation triggers, or nothing triggers, is a message. `--acts http` makes
-every command an endpoint and `--acts message` makes every command a message, which is what `write-specs` wrote before
-7.0. The K9CRUSH board has no screens, so its specifications read the same either way; a board with screens writes its
-commands like this under the default:
+board's `apiEndpoint` when the command has one; otherwise it follows the slice's trigger by the same rule as `scaffold`:
+a command triggered by `TriggerKind.Http` is an HTTP endpoint at the route `scaffold` writes for it, and every other
+command is a message. A command a screen precedes is imported `TriggerKind.Human`, which `scaffold` writes as a message
+handler the UI sends to, so its specification is `WhenReceived` until the review declares it
+`TriggeredBy(TriggerKind.Http)`; `write-specs` reads the compiled definition, so a specification it writes after that
+edit posts to the endpoint. `--acts http` makes every command an endpoint and `--acts message` makes every command a
+message, which is what `write-specs` wrote before 7.0. The K9CRUSH board has no screens, so its specifications read the
+same either way; a command declared `TriggeredBy(TriggerKind.Http)` is written like this under the default:
+<!-- JEREMY: GH-6085, factual rewrite of this paragraph: a screen-triggered (Human) command is now WhenReceived, matching scaffold's message handler; before, it was posted to a route scaffold only writes for Http. -->
 
 ```csharp
 [BobcatFeature("AddItemToOrder")]

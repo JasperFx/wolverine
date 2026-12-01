@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
 using JasperFx.CodeGeneration;
+using JasperFx.Events.EventModeling;
 
 using Bobcat.EventModel;
 using Bobcat.EventModel.Emlang;
@@ -35,10 +36,11 @@ public sealed record GeneratedSpecs(
 public enum ActStyle
 {
     /// <summary>
-    /// The default: the board's <c>apiEndpoint</c> when the command has one; else the trigger decides. A command a
-    /// screen triggers is an HTTP endpoint, at the route <c>scaffold</c> writes, and the specification says which
-    /// board field would have settled it; a command an automation triggers, or nothing on the board triggers, is a
-    /// message.
+    /// The default: the board's <c>apiEndpoint</c> when the command has one; else the trigger decides, by the rule
+    /// <c>scaffold</c> writes the slice by (GH-6085): a command triggered by <c>Http</c> is an HTTP endpoint at the
+    /// route <c>scaffold</c> writes, and every other command is a message received. A screen on the board is a
+    /// <c>Human</c> trigger, which <c>scaffold</c> writes as a message handler the UI sends to. The trigger is the
+    /// application's compiled definition's when it declares one, else the board's.
     /// </summary>
     Board,
 
@@ -1400,7 +1402,16 @@ public static class EmlangSpecWriter
 
                 case MessageReceived when _command is not null:
                     if (httpFor(_slice)) conventionalHttp();
-                    else emit("await WhenReceived(", addressed(_command), ");");
+                    else
+                    {
+                        if (_context.Acts == ActStyle.Board && triggerOf(_slice) == TriggerKind.Human)
+                        {
+                            _lines.Add($"// Triggered by a person (TriggerKind.Human): scaffold writes a message handler the UI sends {_command.TypeName} to.");
+                            _lines.Add("// Declare .TriggeredBy(TriggerKind.Http) for an HTTP endpoint, and make this act WhenPosted at its route");
+                        }
+
+                        emit("await WhenReceived(", addressed(_command), ");");
+                    }
                     break;
 
                 case MessagePublished when _command is not null:
@@ -1441,14 +1452,28 @@ public static class EmlangSpecWriter
 
         /// <summary>
         /// Whether a command the board gives no <c>apiEndpoint</c> is an HTTP endpoint (<c>--acts</c>): always under
-        /// <c>http</c>, never under <c>message</c>, and under <c>board</c> when a screen triggers the slice.
+        /// <c>http</c>, never under <c>message</c>, and under <c>board</c> exactly when <c>scaffold</c> writes the slice as
+        /// one (GH-6085, <see cref="SliceScaffolder.ScaffoldsHttpEndpoint"/>): a slice triggered by <c>Http</c>. A
+        /// <c>Human</c> trigger, the screen in front of a command on a board, is a message handler the UI sends to.
         /// </summary>
         private bool httpFor(CuratedSlice? slice) => _context.Acts switch
         {
             ActStyle.Http => true,
             ActStyle.Message => false,
-            _ => slice?.Trigger?.Kind == "Human",
+            _ => SliceScaffolder.ScaffoldsHttpEndpoint(triggerOf(slice)),
         };
+
+        /// <summary>
+        /// GH-6085: the kind that triggers the slice, as <c>scaffold</c> will read it: the application's compiled
+        /// definition when it declares one (so a trigger reviewed from <c>Human</c> to <c>Http</c> is followed), else
+        /// the board's, which is what the import writes into the definition. Null when neither says.
+        /// </summary>
+        private TriggerKind? triggerOf(CuratedSlice? slice)
+        {
+            if (slice is null) return null;
+            if (_context.Declared.TriggerOf(slice.Name, _command?.TypeName) is { } declared) return declared;
+            return Enum.TryParse<TriggerKind>(slice.Trigger?.Kind, ignoreCase: true, out var kind) ? kind : null;
+        }
 
         /// <summary>
         /// The command as an HTTP endpoint the board never named: POSTed at the route <c>scaffold</c> writes for it,

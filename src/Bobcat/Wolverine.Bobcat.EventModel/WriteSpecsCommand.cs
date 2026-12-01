@@ -16,7 +16,7 @@ public class WriteSpecsInput
     [Description("An eventmodelers.ai export (a board backup or config.json), an emlang model (YAML), a dcb.events Playground model (JSON) or an ESDM document (YAML)")]
     public string FilePath { get; set; } = string.Empty;
 
-    [Description("How a command example's act is written: board (the default) uses the board's apiEndpoint when the command has one, else a screen-triggered command is an HTTP endpoint at the route scaffold writes and anything else is a message; http makes every command an HTTP endpoint; message makes every command a message received")]
+    [Description("How a command example's act is written: board (the default) uses the board's apiEndpoint when the command has one, else follows the trigger as scaffold does: a command triggered by Http is an HTTP endpoint at the route scaffold writes, and anything else, a screen's Human trigger included, is a message; http makes every command an HTTP endpoint; message makes every command a message received")]
     [FlagAlias("acts", true)]
     public string? ActsFlag { get; set; }
 

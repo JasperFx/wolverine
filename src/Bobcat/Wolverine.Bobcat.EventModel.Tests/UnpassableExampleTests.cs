@@ -198,9 +198,9 @@ public class UnpassableExampleTests
 
         // The blocked path's step says status: Adopted
         code.ShouldContain("""
-                    await WhenPosted(Specify<UpdateListingStatus>()
+                    await WhenReceived(Specify<UpdateListingStatus>()
                         .With(x => x.Status, "Adopted")
-                        .With(x => x.Id, theDogListing), "/api/update-listing-status");
+                        .With(x => x.Id, theDogListing));
             """);
     }
 
@@ -209,7 +209,7 @@ public class UnpassableExampleTests
     {
         // The first step's status is "Available | NotReadyYet | InFoster | PendingAdoption": none of them in particular
         code(write().AllCode(), "listing_status_updated")
-            .ShouldContain("await WhenPosted(Specify<UpdateListingStatus>().With(x => x.Id, theDogListing), \"/api/update-listing-status\");");
+            .ShouldContain("await WhenReceived(Specify<UpdateListingStatus>().With(x => x.Id, theDogListing));");
     }
 
     [Fact]
