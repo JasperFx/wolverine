@@ -803,6 +803,17 @@ public class AmazonSqsQueue : Endpoint, IBrokerQueue, IMassTransitInteropEndpoin
     }
 
     /// <summary>
+    /// GH-6073. The name of the dead letter queue this queue's tenant twin (see <see cref="BuildTenantSibling"/>)
+    /// redrives to on a tenant's own account or region, resolved by the same rule as the twin without building
+    /// it: the name set explicitly on this listener wins, otherwise the transport-wide default, which
+    /// <see cref="AmazonSqsTenant.Compile"/> seeds onto every tenant's transport from this queue's parent
+    /// </summary>
+    internal string? TenantDeadLetterQueueName()
+    {
+        return _deadLetterQueueNameSetExplicitly ? _deadLetterQueueName : _parent.DefaultDeadLetterQueueName;
+    }
+
+    /// <summary>
     /// Broker-per-tenant (GH-3304): materialize this queue's tenant-specific twin on the given tenant's child
     /// transport — same queue name and configuration, but bound to the tenant's own SQS client and its own
     /// QueueUrl cache (which is why a fresh endpoint is required rather than reusing this one). The tenant twin is
@@ -811,6 +822,7 @@ public class AmazonSqsQueue : Endpoint, IBrokerQueue, IMassTransitInteropEndpoin
     /// </summary>
     internal AmazonSqsQueue BuildTenantSibling(AmazonSqsTenant tenant)
     {
+        // Keep in step with TenantDeadLetterQueueName below (GH-6073)
         var sibling = tenant.Transport.Queues[QueueName];
 
         sibling.Mode = Mode;
