@@ -42,6 +42,13 @@ internal class FlushOutgoingMessagesOnCommit : DocumentSessionListenerBase
         // Mark as handled!
         if (_context.Envelope.Destination != null)
         {
+            // GH-6051: an earlier save of this execution already committed the mark, and AfterCommitAsync flipped the
+            // status. Marking again matches no row, and the handled-elsewhere fence (GH-5423) tells its own row from
+            // another execution's by the keep_until a save writes, so a second save with a new keep_until took its
+            // own committed mark for another execution's, rolled back and discarded the envelope. A resumed stale
+            // node still holds its envelope as Incoming, so the fence still runs for it
+            if (_context.Envelope.Status == EnvelopeStatus.Handled) return Task.CompletedTask;
+
             // F13: a handler that rescheduled its envelope handed the row back as Scheduled; marking it here lost the run
             if (_context.Envelope.WasPersistedInInbox && !_context.HasRescheduledEnvelope)
             {
