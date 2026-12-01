@@ -13,7 +13,22 @@ public static class DynamicObjectCreationExtensions
     /// <param name="runtime"></param>
     /// <param name="creation"></param>
     /// <exception cref="ArgumentNullException"></exception>
-    public static async Task ModifyRabbitMqObjects(this IWolverineRuntime runtime, Action<RabbitMqObjects> creation)
+    public static Task ModifyRabbitMqObjects(this IWolverineRuntime runtime, Action<RabbitMqObjects> creation)
+    {
+        return runtime.ModifyRabbitMqObjects(creation, null);
+    }
+
+    /// <summary>
+    /// Runtime creation of Rabbit MQ queues, exchanges, and bindings on a specific broker. Pass the
+    /// <paramref name="brokerName"/> of a broker registered with <c>AddNamedRabbitMqBroker()</c>, or null for the
+    /// default broker. GH-6065.
+    /// </summary>
+    /// <param name="runtime"></param>
+    /// <param name="creation"></param>
+    /// <param name="brokerName">The named broker, or null for the default Rabbit MQ broker</param>
+    /// <exception cref="ArgumentNullException"></exception>
+    public static async Task ModifyRabbitMqObjects(this IWolverineRuntime runtime, Action<RabbitMqObjects> creation,
+        BrokerName? brokerName)
     {
         if (runtime == null)
         {
@@ -25,7 +40,7 @@ public static class DynamicObjectCreationExtensions
             throw new ArgumentNullException(nameof(creation));
         }
 
-        var transport = runtime.Options.Transports.GetOrCreate<RabbitMqTransport>();
+        var transport = findTransport(runtime, brokerName);
         var objects = new RabbitMqObjects(transport, runtime.LoggerFactory.CreateLogger<RabbitMqObjects>());
 
         creation(objects);
@@ -39,9 +54,22 @@ public static class DynamicObjectCreationExtensions
     /// <param name="queueName"></param>
     /// <param name="exchangeName"></param>
     /// <param name="routingKey">Binding key name</param>
-    public static async Task UnBindRabbitMqQueue(this IWolverineRuntime runtime, string queueName, string exchangeName, string routingKey)
+    public static Task UnBindRabbitMqQueue(this IWolverineRuntime runtime, string queueName, string exchangeName, string routingKey)
     {
-        var transport = runtime.Options.Transports.GetOrCreate<RabbitMqTransport>();
+        return runtime.UnBindRabbitMqQueue(queueName, exchangeName, routingKey, null);
+    }
+
+    /// <summary>
+    /// Will un-bind a queue to an exchange on a specific broker. GH-6065.
+    /// </summary>
+    /// <param name="queueName"></param>
+    /// <param name="exchangeName"></param>
+    /// <param name="routingKey">Binding key name</param>
+    /// <param name="brokerName">The named broker, or null for the default Rabbit MQ broker</param>
+    public static async Task UnBindRabbitMqQueue(this IWolverineRuntime runtime, string queueName, string exchangeName, string routingKey,
+        BrokerName? brokerName)
+    {
+        var transport = findTransport(runtime, brokerName);
         await transport.WithAdminChannelAsync(model => model.QueueUnbindAsync(queueName, exchangeName, routingKey));
     }
 
@@ -52,10 +80,38 @@ public static class DynamicObjectCreationExtensions
     /// <param name="destinationExchangeName">The destination exchange name</param>
     /// <param name="sourceExchangeName">The source exchange name</param>
     /// <param name="routingKey">Binding key name</param>
-    public static async Task UnBindRabbitMqExchange(this IWolverineRuntime runtime, string destinationExchangeName, string sourceExchangeName, string routingKey)
+    public static Task UnBindRabbitMqExchange(this IWolverineRuntime runtime, string destinationExchangeName, string sourceExchangeName, string routingKey)
     {
-        var transport = runtime.Options.Transports.GetOrCreate<RabbitMqTransport>();
+        return runtime.UnBindRabbitMqExchange(destinationExchangeName, sourceExchangeName, routingKey, null);
+    }
+
+    /// <summary>
+    /// Will un-bind an exchange-to-exchange binding on a specific broker. GH-6065.
+    /// </summary>
+    /// <param name="runtime"></param>
+    /// <param name="destinationExchangeName">The destination exchange name</param>
+    /// <param name="sourceExchangeName">The source exchange name</param>
+    /// <param name="routingKey">Binding key name</param>
+    /// <param name="brokerName">The named broker, or null for the default Rabbit MQ broker</param>
+    public static async Task UnBindRabbitMqExchange(this IWolverineRuntime runtime, string destinationExchangeName, string sourceExchangeName, string routingKey,
+        BrokerName? brokerName)
+    {
+        var transport = findTransport(runtime, brokerName);
         await transport.WithAdminChannelAsync(model => model.ExchangeUnbindAsync(destinationExchangeName, sourceExchangeName, routingKey));
+    }
+
+    private static RabbitMqTransport findTransport(IWolverineRuntime runtime, BrokerName? brokerName)
+    {
+        if (brokerName == null)
+        {
+            return runtime.Options.Transports.GetOrCreate<RabbitMqTransport>();
+        }
+
+        // A named broker has to be registered already: creating one here, after startup, would yield an
+        // unconnected transport
+        return runtime.Options.Transports.OfType<RabbitMqTransport>().FirstOrDefault(x => x.Protocol == brokerName.Name)
+               ?? throw new ArgumentOutOfRangeException(nameof(brokerName),
+                   $"No Rabbit MQ broker named '{brokerName.Name}' is registered. Use AddNamedRabbitMqBroker() to register it.");
     }
 }
 

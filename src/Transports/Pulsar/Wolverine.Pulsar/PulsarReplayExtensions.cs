@@ -16,12 +16,35 @@ public static class PulsarReplayExtensions
     /// <param name="host">A running Wolverine host configured with the Pulsar transport.</param>
     /// <param name="request">The bounded window to replay.</param>
     /// <param name="token"></param>
-    public static async Task<PulsarReplayResult> ReplayPulsarTopicAsync(this IHost host, PulsarReplayRequest request,
+    public static Task<PulsarReplayResult> ReplayPulsarTopicAsync(this IHost host, PulsarReplayRequest request,
         CancellationToken token = default)
     {
+        return host.ReplayPulsarTopicAsync(request, null, token);
+    }
+
+    /// <summary>
+    /// Run a bounded, one-shot Pulsar replay against a specific named broker registered with
+    /// <c>AddNamedPulsarBroker()</c>, or the default broker when <paramref name="brokerName"/> is null. See
+    /// <see cref="ReplayPulsarTopicAsync(IHost, PulsarReplayRequest, CancellationToken)"/>. GH-6065.
+    /// </summary>
+    public static async Task<PulsarReplayResult> ReplayPulsarTopicAsync(this IHost host, PulsarReplayRequest request,
+        string? brokerName, CancellationToken token = default)
+    {
         var runtime = host.GetRuntime();
-        var transport = runtime.Options.Transports.GetOrCreate<PulsarTransport>();
+        var transport = FindTransport(runtime.Options.Transports, brokerName);
 
         return await new PulsarReplay(transport, runtime).ExecuteAsync(request, token);
+    }
+
+    internal static PulsarTransport FindTransport(TransportCollection transports, string? brokerName)
+    {
+        if (brokerName == null)
+        {
+            return transports.GetOrCreate<PulsarTransport>();
+        }
+
+        return transports.OfType<PulsarTransport>().FirstOrDefault(x => x.Protocol == brokerName)
+               ?? throw new ArgumentOutOfRangeException(nameof(brokerName),
+                   $"No Pulsar broker named '{brokerName}' is registered. Use AddNamedPulsarBroker() to register it.");
     }
 }
