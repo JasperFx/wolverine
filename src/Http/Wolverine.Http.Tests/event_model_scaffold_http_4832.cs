@@ -46,6 +46,27 @@ public class event_model_scaffold_http_4832
     }
 
     [Fact]
+    public void a_human_triggered_command_and_query_scaffold_as_endpoints_that_compile()
+    {
+        // GH-6085: a board's person acts through a screen, and write-specs --acts board posts the command's examples at
+        // the route the scaffold writes, and reads the query over HTTP, so the scaffold writes endpoints there
+        var builder = new EventModelBuilder();
+        builder.Slice("ConfirmAppointment").TriggeredBy("Confirm Appointment", TriggerKind.Human)
+            .Command<ConfirmAppointmentRequest>().Against<Appointment>().Emits<AppointmentConfirmed>();
+        builder.Query<AppointmentCard>("Card").TriggeredBy(TriggerKind.Human);
+
+        var plan = planFor(builder, strongTypedIds: false);
+
+        var confirm = plan.Files.Single(x => x.RelativePath.EndsWith("ConfirmAppointment.cs")).Code;
+        confirm.ShouldContain("public static class ConfirmAppointmentEndpoint");
+        confirm.ShouldContain($"[WolverinePost(\"{SliceScaffolder.RouteFor("ConfirmAppointment")}\")]");
+
+        plan.Files.Single(x => x.RelativePath.EndsWith("Card.cs")).Code.ShouldContain("[WolverineGet(");
+
+        compile(plan).ShouldBeEmpty();
+    }
+
+    [Fact]
     public void the_scaffolded_get_endpoints_compile()
     {
         // GH-4975: a Query over HTTP is a GET that reads an aggregate ([ReadModel]) or a document ([Entity])

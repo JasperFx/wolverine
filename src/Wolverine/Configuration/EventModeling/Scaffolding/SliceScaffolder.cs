@@ -631,6 +631,15 @@ public static class SliceScaffolder
         return identifier.Length == 0 || char.IsDigit(identifier[0]) ? "_" + identifier : identifier;
     }
 
+    /// <summary>
+    /// Whether the scaffold writes a command or query slice with this trigger as an HTTP endpoint rather than a handler:
+    /// an <see cref="TriggerKind.Http"/> trigger, or a person's (<see cref="TriggerKind.Human"/>, a screen, which is where
+    /// <c>write-specs --acts board</c> posts its examples, GH-6085), in an application that maps Wolverine HTTP endpoints.
+    /// <c>scaffold --pending-specs</c> asks the same, so a skeleton's act reaches what the scaffold wrote.
+    /// </summary>
+    public static bool ScaffoldsHttp(TriggerKind? trigger, bool wolverineHttp)
+        => wolverineHttp && trigger is TriggerKind.Http or TriggerKind.Human;
+
     /// <summary>The route a scaffolded HTTP endpoint is given: <c>ConfirmAppointment</c> → <c>/api/confirm-appointment</c>.</summary>
     public static string RouteFor(string identifier)
     {
@@ -776,12 +785,18 @@ public static class SliceScaffolder
                     writeSlice(slice, slice.CommandType, http: false);
                     break;
 
+                case TriggerKind.Human when _options.WolverineHttp:
+                    // GH-6085: a person on a board acts through a screen, and write-specs' default (--acts board,
+                    // GH-6004) POSTs a screen-triggered command at RouteFor(command), "the route scaffold writes for
+                    // it". So the endpoint at that route is what the generated specs can reach. GH-4884 made this a
+                    // message handler when the generated specs still sent every command through the bus.
+                    writeSlice(slice, slice.CommandType, http: true,
+                        note: " Triggered by a person (TriggerKind.Human), so it is scaffolded as the HTTP endpoint a screen posts to, at the route write-specs --acts board posts to; declare .TriggeredBy(TriggerKind.MessageHandler) instead for a message handler the UI sends.");
+                    break;
+
                 case TriggerKind.Human:
-                    // GH-4884: a screen is not a transport. Every command an import of a board produces is
-                    // screen-triggered, and the specs generated beside it send the command through the
-                    // message bus, so a message handler is what they can drive. Said in the report.
                     writeSlice(slice, slice.CommandType, http: false,
-                        note: " Triggered by a person (TriggerKind.Human), so it is scaffolded as a message handler the UI sends to; declare .TriggeredBy(TriggerKind.Http) instead for an HTTP endpoint.");
+                        note: " Triggered by a person (TriggerKind.Human), and the application maps no Wolverine HTTP endpoints, so it is scaffolded as a message handler the UI sends to. Specs from write-specs --acts board post to it: write them with --acts message, or reference WolverineFx.Http, call AddWolverineHttp() and MapWolverineEndpoints(), and scaffold again.");
                     break;
 
                 case TriggerKind.Grpc:
@@ -832,9 +847,15 @@ public static class SliceScaffolder
                     writeQuery(slice, http: false);
                     break;
 
+                case TriggerKind.Human when _options.WolverineHttp:
+                    // GH-6085: write-specs reads a query over HTTP at RouteFor(query), so the GET endpoint is what it reaches
+                    writeQuery(slice, http: true,
+                        note: " Triggered by a person (TriggerKind.Human), so it is scaffolded as the GET endpoint a screen reads, at the route write-specs reads it from; declare .TriggeredBy(TriggerKind.MessageHandler) instead for a query handler the UI invokes.");
+                    break;
+
                 case TriggerKind.Human:
                     writeQuery(slice, http: false,
-                        note: " Triggered by a person (TriggerKind.Human), so it is scaffolded as a query handler the UI invokes; declare .TriggeredBy(TriggerKind.Http) instead for a GET endpoint.");
+                        note: " Triggered by a person (TriggerKind.Human), and the application maps no Wolverine HTTP endpoints, so it is scaffolded as a query handler the UI invokes. Specs from write-specs read it over HTTP: reference WolverineFx.Http, call AddWolverineHttp() and MapWolverineEndpoints(), and scaffold again.");
                     break;
 
                 case TriggerKind.Grpc:

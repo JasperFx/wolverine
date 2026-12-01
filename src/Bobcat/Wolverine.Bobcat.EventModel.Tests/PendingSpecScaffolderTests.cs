@@ -231,15 +231,18 @@ public class PendingSpecScaffolderTests : IDisposable
     }
 
     [Fact]
-    public void a_human_triggered_command_is_a_message_as_its_skeleton_is()
+    public void a_human_triggered_command_is_posted_at_the_endpoint_its_skeleton_is()
     {
+        // GH-6085: a person's command is scaffolded as the HTTP endpoint a screen posts to
         var code = fileOf(plan(m =>
         {
             scheduling(m);
             m.Slice("CancelAppointment").TriggeredBy(TriggerKind.Human).Command<CancelAppointment>().Against<Appointment>().Emits<AppointmentCancelled>();
         }), "CancelAppointment");
 
-        code.ShouldContain("await WhenReceived(Specify<CancelAppointment>());");
+        code.ShouldContain("await WhenPosted(Specify<CancelAppointment>()");
+        code.ShouldContain("\"/api/cancel-appointment\"");
+        code.ShouldNotContain("WhenReceived");
     }
 
     // ---------------------------------------------------------------- the other patterns
