@@ -1,8 +1,11 @@
 using Azure.Messaging.ServiceBus.Administration;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Wolverine.AzureServiceBus.Internal;
 using Wolverine.Configuration;
+using Wolverine.Runtime;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
 
@@ -222,14 +225,14 @@ public class AzureServiceBusConfiguration : BrokerExpression<AzureServiceBusTran
     /// <returns></returns>
     public AzureServiceBusConfiguration EnableDeadLetterQueueRecovery()
     {
-        ensureRecoveryServicesRegistered();
-        return this;
+        return EnableDeadLetterQueueRecovery(_ => { });
     }
 
     /// <summary>
     /// Enable a background listener that drains the native Azure Service Bus dead letter sub-queues
     /// of only the named queues (or subscription endpoint names), recovering the messages into
-    /// Wolverine's durable dead letter storage.
+    /// Wolverine's durable dead letter storage. The names belong to this broker only: a named broker
+    /// (AddNamedAzureServiceBusBroker()) keeps its own list.
     /// </summary>
     /// <param name="queueOrSubscriptionNames">
     /// The queue names — or subscription endpoint names — whose native dead letter sub-queues should
@@ -238,38 +241,54 @@ public class AzureServiceBusConfiguration : BrokerExpression<AzureServiceBusTran
     /// <returns></returns>
     public AzureServiceBusConfiguration EnableDeadLetterQueueRecovery(params string[] queueOrSubscriptionNames)
     {
-        var settings = ensureRecoveryServicesRegistered();
-        foreach (var name in queueOrSubscriptionNames)
+        return EnableDeadLetterQueueRecovery(settings =>
         {
-            if (!settings.EndpointNames.Contains(name))
+            foreach (var name in queueOrSubscriptionNames)
             {
-                settings.EndpointNames.Add(name);
+                if (!settings.EndpointNames.Contains(name))
+                {
+                    settings.EndpointNames.Add(name);
+                }
             }
-        }
+        });
+    }
 
+    /// <summary>
+    /// Enable dead letter queue recovery on this broker and configure it, such as which queues or
+    /// subscriptions to drain. Each broker, the default one and every named broker, has its own
+    /// settings on <see cref="AzureServiceBusTransport.DeadLetterQueueRecovery"/> and is drained
+    /// over its own client.
+    /// </summary>
+    /// <param name="configure">Configures this broker's dead letter queue recovery</param>
+    /// <returns></returns>
+    public AzureServiceBusConfiguration EnableDeadLetterQueueRecovery(
+        Action<AzureServiceBusDeadLetterQueueRecoverySettings> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+
+        Transport.DeadLetterQueueRecovery ??= new AzureServiceBusDeadLetterQueueRecoverySettings();
+        configure(Transport.DeadLetterQueueRecovery);
+        ensureRecoveryServicesRegistered();
         return this;
     }
 
-    private AzureServiceBusDeadLetterQueueRecoverySettings ensureRecoveryServicesRegistered()
+    private void ensureRecoveryServicesRegistered()
     {
-        var existing = Options.Services
-            .Where(s => s.ServiceType == typeof(AzureServiceBusDeadLetterQueueRecoverySettings))
-            .Select(s => s.ImplementationInstance)
-            .OfType<AzureServiceBusDeadLetterQueueRecoverySettings>()
-            .FirstOrDefault();
+        // GH-6063. Kept for anything that resolves the settings from the container. It is the settings of the
+        // first broker to enable recovery, and each broker's own are on AzureServiceBusTransport.DeadLetterQueueRecovery
+        Options.Services.TryAddSingleton(Transport.DeadLetterQueueRecovery!);
 
-        if (existing != null)
+        // One listener for the whole application, which runs a separate recovery consumer for every Azure Service
+        // Bus broker that enables recovery, each over that broker's own client
+        if (Options.Services.Any(x => x.ServiceType == typeof(AzureServiceBusDeadLetterQueueRecoveryRegistration)))
         {
-            Transport.DeadLetterQueueRecovery = existing;
-            return existing;
+            return;
         }
 
-        var settings = new AzureServiceBusDeadLetterQueueRecoverySettings();
-        Transport.DeadLetterQueueRecovery = settings;
-        Options.Services.AddSingleton(settings);
-        Options.Services.AddSingleton(Transport);
-        Options.Services.AddHostedService<AzureServiceBusDeadLetterQueueListener>();
-        return settings;
+        Options.Services.AddSingleton<AzureServiceBusDeadLetterQueueRecoveryRegistration>();
+        Options.Services.AddHostedService(sp => new AzureServiceBusDeadLetterQueueListener(
+            sp.GetRequiredService<IWolverineRuntime>(),
+            sp.GetRequiredService<ILogger<AzureServiceBusDeadLetterQueueListener>>()));
     }
 
     /// <summary>

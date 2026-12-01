@@ -236,6 +236,21 @@ opts.UseAzureServiceBus(connectionString)
     .EnableDeadLetterQueueRecovery("orders", "shipments");
 ```
 
+Dead letter recovery belongs to the broker you enable it on. A named broker
+(`AddNamedAzureServiceBusBroker()`) that enables recovery has its dead letter sources drained over its
+own client, with its own list of names, so each namespace recovers its own dead letters <Badge type="tip" text="7.0" />:
+
+```csharp
+opts.UseAzureServiceBus(connectionString)
+    .EnableDeadLetterQueueRecovery("orders");
+
+opts.AddNamedAzureServiceBusBroker(new BrokerName("payments"), paymentsConnectionString)
+    .EnableDeadLetterQueueRecovery(x => x.EndpointNames.Add("payments"));
+```
+
+A dead letter source that cannot be read is retried with a backoff and does not stop the recovery of
+the other sources or of the other brokers.
+
 The original exception type and message are preserved: from the stamped failure metadata for messages
 in the managed dead letter queue, or from the native `DeadLetterReason`/`DeadLetterErrorDescription`
 for messages in a native sub-queue. A message is only completed off its source *after* it has been
