@@ -1,6 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.Client;
 using Wolverine.Configuration;
+using Wolverine.Runtime;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
 
@@ -294,6 +297,8 @@ public class RabbitMqTransportExpression : BrokerExpression<RabbitMqTransport, R
     /// This bridges RabbitMQ's native DLX with Wolverine's database-backed DLQ management,
     /// enabling tools like CritterWatch to query, replay, and discard dead letters.
     /// Use this when you want native RabbitMQ dead lettering AND database-backed DLQ visibility.
+    /// The recovery applies to this broker only: a named broker (AddNamedRabbitMqBroker()) that
+    /// enables recovery reads its dead letter queues over its own connection
     /// </summary>
     public RabbitMqTransportExpression EnableDeadLetterQueueRecovery()
     {
@@ -306,39 +311,54 @@ public class RabbitMqTransportExpression : BrokerExpression<RabbitMqTransport, R
     /// Enable a background listener on specific RabbitMQ dead letter queues that recovers
     /// dead-lettered messages into Wolverine's persistent dead letter storage (database).
     /// Use this overload when you have custom DLQ queue names beyond the default
-    /// wolverine-dead-letter-queue.
+    /// wolverine-dead-letter-queue. The queue names belong to this broker only
     /// </summary>
     /// <param name="queueNames">One or more RabbitMQ queue names to listen to for dead letter recovery</param>
     public RabbitMqTransportExpression EnableDeadLetterQueueRecovery(params string[] queueNames)
     {
-        Transport.EnableDeadLetterQueueRecovery = true;
-        var settings = ensureRecoveryServicesRegistered();
-        foreach (var name in queueNames)
+        return EnableDeadLetterQueueRecovery(settings =>
         {
-            if (!settings.QueueNames.Contains(name))
+            foreach (var name in queueNames)
             {
-                settings.QueueNames.Add(name);
+                if (!settings.QueueNames.Contains(name))
+                {
+                    settings.QueueNames.Add(name);
+                }
             }
-        }
+        });
+    }
+
+    /// <summary>
+    /// Enable a background listener on this broker's RabbitMQ dead letter queues that recovers
+    /// dead-lettered messages into Wolverine's persistent dead letter storage (database), and
+    /// configure the recovery for this broker, such as which queues to read and the prefetch count
+    /// </summary>
+    /// <param name="configure">Configures this broker's dead letter queue recovery</param>
+    public RabbitMqTransportExpression EnableDeadLetterQueueRecovery(Action<DeadLetterQueueRecoverySettings> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+
+        Transport.EnableDeadLetterQueueRecovery = true;
+        configure(Transport.DeadLetterQueueRecovery);
+        ensureRecoveryServicesRegistered();
         return this;
     }
 
-    private DeadLetterQueueRecoverySettings ensureRecoveryServicesRegistered()
+    private void ensureRecoveryServicesRegistered()
     {
-        // Check if already registered by looking for existing settings
-        var existing = Options.Services
-            .Where(s => s.ServiceType == typeof(DeadLetterQueueRecoverySettings))
-            .Select(s => s.ImplementationInstance)
-            .OfType<DeadLetterQueueRecoverySettings>()
-            .FirstOrDefault();
+        // GH-6049. Kept for anything that resolves the settings from the container. It is the settings of the
+        // first broker to enable recovery, and each broker's own are on RabbitMqTransport.DeadLetterQueueRecovery
+        Options.Services.TryAddSingleton(Transport.DeadLetterQueueRecovery);
 
-        if (existing != null) return existing;
+        // One listener for the whole application, which runs a separate consumer for every Rabbit MQ broker that
+        // enables recovery, each over that broker's own connection. AddHostedService() would drop a second
+        // registration anyway, so this is explicit about registering it once
+        if (Options.Services.Any(x => x.ServiceType == typeof(DeadLetterQueueRecoveryRegistration))) return;
 
-        var settings = new DeadLetterQueueRecoverySettings();
-        Options.Services.AddSingleton(settings);
-        Options.Services.AddSingleton(Transport);
-        Options.Services.AddHostedService<DeadLetterQueueListener>();
-        return settings;
+        Options.Services.AddSingleton<DeadLetterQueueRecoveryRegistration>();
+        Options.Services.AddHostedService(sp => new DeadLetterQueueListener(
+            sp.GetRequiredService<IWolverineRuntime>(),
+            sp.GetRequiredService<ILogger<DeadLetterQueueListener>>()));
     }
 
     /// <summary>
