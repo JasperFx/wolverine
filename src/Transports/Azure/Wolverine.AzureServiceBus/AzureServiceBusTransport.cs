@@ -159,8 +159,9 @@ public partial class AzureServiceBusTransport : BrokerTransport<AzureServiceBusE
     }
 
     /// <summary>
-    /// The dead letter recovery settings when <c>EnableDeadLetterQueueRecovery()</c> is on, otherwise
-    /// null. Queues and subscriptions read it to report
+    /// This broker's dead letter recovery settings when <c>EnableDeadLetterQueueRecovery()</c> is on for
+    /// this broker, otherwise null. Every broker, the default one and each named broker, has its own
+    /// (GH-6063), and its dead letters are drained over its own client. Queues and subscriptions read it to report
     /// <see cref="Wolverine.Configuration.DeadLetterStorageMode.NativeWithRecovery"/> when the recovery
     /// listener drains their dead letters.
     /// </summary>

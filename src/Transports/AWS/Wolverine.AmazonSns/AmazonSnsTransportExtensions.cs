@@ -26,6 +26,8 @@ public static class AmazonSnsTransportExtensions
         {
             // Default broker: pair the SNS-side SQS client + subscription-queue provisioning with the shared
             // default SQS transport so both target the same account/region and share the user's SQS config.
+            // GH-6065: the unnamed lookup resolves the DEFAULT SQS broker, never a named SQS broker that happened
+            // to be registered first (which may live in another account).
             transport.SQS ??= transports.GetOrCreate<AmazonSqsTransport>();
         }
         else if (transport.SQS == null)

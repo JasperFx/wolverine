@@ -132,6 +132,21 @@ opts.UseAmazonSqsTransport()
 The names are sanitized with the same `SanitizeSqsName` normalization used everywhere else, so dots
 become hyphens consistently.
 
+Dead letter recovery belongs to the broker you enable it on. A named broker (`AddNamedAmazonSqsBroker()`)
+that enables recovery has its dead letter queues drained with its own SQS client, so brokers in different
+accounts or regions each recover their own dead letters <Badge type="tip" text="7.0" />:
+
+```csharp
+opts.UseAmazonSqsTransport()
+    .EnableDeadLetterQueueRecovery("orders-dlq");
+
+opts.AddNamedAmazonSqsBroker(new BrokerName("payments"), config => config.RegionEndpoint = RegionEndpoint.EUWest1)
+    .EnableDeadLetterQueueRecovery(x => x.QueueNames.Add("payments-dlq"));
+```
+
+A dead letter queue that cannot be read, such as one that does not exist yet, is retried with a
+backoff and does not stop the recovery of the other queues.
+
 Each recovered message is reconstructed back into a Wolverine `Envelope`. When Wolverine itself moved
 the message to the dead letter queue, the original exception type and message are preserved (stamped
 on the envelope when it failed). A message is only deleted from the SQS dead letter queue *after* it
