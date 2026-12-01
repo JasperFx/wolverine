@@ -1102,11 +1102,40 @@ public class AmazonSqsQueue : Endpoint, IBrokerQueue, IMassTransitInteropEndpoin
         {
             var dlq = _parent.Queues[DeadLetterQueueName];
             deadLetterSender = new InlineSqsSender(runtime, dlq);
+
+            if (_parent.Tenants.Any() && TenancyBehavior == TenancyBehavior.TenantAware)
+            {
+                deadLetterSender = buildTenantedDeadLetterSender(runtime, deadLetterSender);
+            }
+
             return true;
         }
 
         deadLetterSender = default;
         return false;
+    }
+
+    // GH-6080. A buffered or durable receiver builds one dead letter sender for the whole endpoint, but a tenant-aware
+    // queue also listens on every tenant's own account or region (BuildListenerAsync). Route each dead letter by its
+    // tenant id to the dead letter queue that tenant's own listener uses, over the tenant's own client: the queue the
+    // inline path (SqsListener) dead letters into. Always FallbackToDefault, whatever the transport's
+    // TenantedIdBehavior, because a dead letter must never be refused or dropped: a message with no tenant id, the
+    // default tenant's, or one no registered tenant matches (see UnknownBrokerTenantGuard) goes to this broker's own
+    // dead letter queue, as before
+    private ISender buildTenantedDeadLetterSender(IWolverineRuntime runtime, ISender defaultSender)
+    {
+        var tenanted = new TenantedSender(Uri, TenantedIdBehavior.FallbackToDefault, defaultSender);
+
+        var tenantDeadLetterQueueName = TenantDeadLetterQueueName();
+        if (tenantDeadLetterQueueName.IsEmpty()) return tenanted;
+
+        foreach (var tenant in _parent.Tenants)
+        {
+            var tenantDeadLetterQueue = tenant.Transport.Queues[tenantDeadLetterQueueName!];
+            tenanted.RegisterSender(tenant.TenantId, new InlineSqsSender(runtime, tenantDeadLetterQueue));
+        }
+
+        return tenanted;
     }
 
     // A configured native dead letter queue reports Native, promoted to NativeWithRecovery when
