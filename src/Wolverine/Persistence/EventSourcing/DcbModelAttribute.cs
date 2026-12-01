@@ -114,15 +114,16 @@ public class DcbModelAttribute : WolverineParameterAttribute, IDataRequirement, 
             var loader = provider.BuildLoadBoundaryFrame(modelType);
             chain.Middleware.Add(loader);
 
-            // GH-4940: tell a tracked session which tag query this boundary was loaded over. One frame here,
-            // reading the same EventTagQuery variable as the store's load, rather than a hook in every store
-            chain.Middleware.Add(new RecordLoadedBoundaryFrame(modelType));
-
             boundary = loader.Creates.FirstOrDefault(x => x.VariableType == boundaryType)
                        ?? throw new InvalidOperationException(
                            $"The {provider.StoreName} integration's {loader.GetType().FullNameInCode()} did not create a variable of type " +
                            $"{boundaryType.FullNameInCode()}. {nameof(IEventSourcingFrameProvider)}.{nameof(IEventSourcingFrameProvider.BuildLoadBoundaryFrame)} " +
                            "must return a frame that creates exactly one event boundary variable for the model type.");
+
+            // GH-4940 / GH-6054: tell a tracked session which tag query this boundary was loaded over, and record the
+            // folded events on the handler's activity. One frame here, reading the same EventTagQuery variable as the
+            // store's load and the boundary it created, rather than a hook in every store
+            chain.Middleware.Add(new RecordLoadedBoundaryFrame(boundary));
         }
 
         // Set up event capture: return values from the handler get appended via the boundary

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
@@ -26,6 +27,23 @@ public static class DcbBoundaryTracking
             runtime.RecordLoadedBoundary(context, modelType, query);
         }
     }
+
+    /// <summary>
+    ///     GH-6054. Record that the work <paramref name="context" /> is handling (null for an HTTP endpoint with no
+    ///     message context) loaded <paramref name="boundary" /> over <paramref name="query" />: an
+    ///     <c>wolverine.dcb.boundary.loaded</c> event on the current activity, when one is listened to, and the
+    ///     tracked session's record, when one is active.
+    /// </summary>
+    public static void Loaded<T>(MessageContext? context, EventTagQuery query, IEventBoundary<T> boundary)
+        where T : class
+    {
+        Activity.Current.RecordDcbBoundaryLoaded(typeof(T), query, boundary.Events, boundary.LastSeenSequence);
+
+        if (context != null)
+        {
+            Record(context, typeof(T), query);
+        }
+    }
 }
 
 /// <summary>
@@ -35,13 +53,14 @@ public static class DcbBoundaryTracking
 /// </summary>
 internal class RecordLoadedBoundaryFrame : SyncFrame
 {
-    private readonly Type _modelType;
+    private readonly Variable _boundary;
     private Variable? _context;
     private Variable? _query;
 
-    public RecordLoadedBoundaryFrame(Type modelType)
+    public RecordLoadedBoundaryFrame(Variable boundary)
     {
-        _modelType = modelType;
+        _boundary = boundary;
+        uses.Add(boundary);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
@@ -50,29 +69,23 @@ internal class RecordLoadedBoundaryFrame : SyncFrame
         yield return _query;
 
         // Every message handler has one, and an HTTP endpoint that opens an outbox session has one too. A
-        // chain without one has no tracked session to tell, so it records nothing.
+        // chain without one has no tracked session to tell, but still has an activity to record on
         _context = chain.TryFindVariable(typeof(MessageContext), VariableSource.All);
         if (_context != null) yield return _context;
     }
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
-        if (_context != null)
-        {
-            writer.WriteLine(
-                $"{typeof(DcbBoundaryTracking).FullNameInCode()}.{nameof(DcbBoundaryTracking.Record)}({_context.Usage}, typeof({_modelType.FullNameInCode()}), {_query!.Usage});");
-        }
+        writer.WriteLine(
+            $"{typeof(DcbBoundaryTracking).FullNameInCode()}.{nameof(DcbBoundaryTracking.Loaded)}({_context?.Usage ?? "null"}, {_query!.Usage}, {_boundary.Usage});");
 
         Next?.GenerateCode(method, writer);
     }
 
     public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
     {
-        if (_context != null)
-        {
-            writer.WriteLine(
-                $"{typeof(DcbBoundaryTracking).FSharpName()}.{nameof(DcbBoundaryTracking.Record)}({_context.FSharpUsage}, typeof<{_modelType.FSharpName()}>, {_query!.FSharpUsage})");
-        }
+        writer.WriteLine(
+            $"{typeof(DcbBoundaryTracking).FSharpName()}.{nameof(DcbBoundaryTracking.Loaded)}({_context?.FSharpUsage ?? "null"}, {_query!.FSharpUsage}, {_boundary.FSharpUsage})");
 
         Next?.GenerateFSharpCode(method, writer);
     }
