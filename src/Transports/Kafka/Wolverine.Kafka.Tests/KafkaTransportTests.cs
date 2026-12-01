@@ -176,6 +176,25 @@ public class KafkaTransportTests
     }
 
     [Fact]
+    public void producer_options_that_differ_only_by_partitioner_get_their_own_producers()
+    {
+        var transport = new KafkaTransport();
+
+        KafkaProducerOptions options(PartitionerType? partitioner) =>
+            new() { BootstrapServers = "localhost:9092", Partitioner = partitioner };
+
+        var murmur2 = transport.Producers.For(options(PartitionerType.Murmur2));
+        transport.Producers.For(options(PartitionerType.Murmur2)).ShouldBeSameAs(murmur2);
+
+        var consistentRandom = transport.Producers.For(options(PartitionerType.ConsistentRandom));
+        consistentRandom.ShouldNotBeSameAs(murmur2);
+        consistentRandom.Config.Partitioner.ShouldBe(PartitionerType.ConsistentRandom);
+
+        transport.Producers.For(options(null)).ShouldNotBeSameAs(murmur2);
+        transport.Producers.Count.ShouldBe(3);
+    }
+
+    [Fact]
     public async Task disposing_the_transport_disposes_its_tenants_producers()
     {
         var transport = new KafkaTransport { ProducerConfig = { BootstrapServers = "localhost:9092" } };
