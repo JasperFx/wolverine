@@ -48,9 +48,10 @@ public sealed record PendingSpecPlan(
 /// </para>
 /// <para>
 /// <b>The act agrees with the skeleton <c>scaffold</c> writes for the slice</b>, which is what <c>write-specs --acts</c>
-/// is for: a command slice declared <c>TriggeredBy(TriggerKind.Http)</c> in an application that maps Wolverine.Http
-/// endpoints is <c>WhenPosted</c> at the route the endpoint skeleton gets; any other command is <c>WhenReceived</c>,
-/// because every other trigger is scaffolded as a message handler.
+/// is for: a command slice declared <c>TriggeredBy(TriggerKind.Http)</c> or <c>TriggeredBy(TriggerKind.Human)</c> in an
+/// application that maps Wolverine.Http endpoints is <c>WhenPosted</c> at the route the endpoint skeleton gets
+/// (<see cref="SliceScaffolder.ScaffoldsHttp"/>, GH-6085); any other command is <c>WhenReceived</c>, because every other
+/// trigger is scaffolded as a message handler.
 /// </para>
 /// <para>
 /// <b>Given events come from the model, never from a guess.</b> A slice that starts its stream arranges nothing. A
@@ -319,7 +320,7 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                 if (slice.CommandType is not { } command) return nothing("the Command slice declares no command type, so there is no act to specify.");
 
                 // What scaffold writes: an endpoint for an HTTP trigger where the application maps them, else a handler
-                ScenarioAct act = slice.TriggerKind == TriggerKind.Http && wolverineHttp
+                ScenarioAct act = SliceScaffolder.ScaffoldsHttp(slice.TriggerKind, wolverineHttp)
                     ? new HttpRequest("POST", SliceScaffolder.RouteFor(SliceScaffolder.IdentifierFor(slice.Name)), named(command), None)
                     : new MessageReceived(named(command), None);
 
@@ -415,7 +416,7 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                     .Any(x => EventModelSliceDescriptor.SameType(x, read)));
                 var (given, note) = aggregate ? givenFor(model, slice, [read], named) : ([], null);
 
-                if (slice.TriggerKind == TriggerKind.Http && wolverineHttp)
+                if (SliceScaffolder.ScaffoldsHttp(slice.TriggerKind, wolverineHttp))
                 {
                     // The route scaffold gives the GET: the slice's own, else /api/{read-model}/{id}
                     var route = slice.TriggerOrigin?.HttpRoute is { Length: > 0 } declared

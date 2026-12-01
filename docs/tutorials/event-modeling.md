@@ -697,8 +697,10 @@ A few things to note about what the scaffold does:
   `Apply` at all and an `emitted-event-stream-ambiguous` notice instead
 * A view declared with `AsMultiStream()` gets its projection class, plus a note telling you to register it with an
   `Async` lifecycle
-* A slice triggered by `TriggerKind.Human` becomes a message handler that your UI sends to. Declare
-  `TriggeredBy(TriggerKind.Http)` instead if you want a Wolverine.HTTP endpoint
+* A slice triggered by `TriggerKind.Human` (a person at a screen, which is how a board's commands import) becomes the
+  Wolverine.HTTP endpoint the screen posts to, at the route `write-specs` posts its examples to, or a GET endpoint for a
+  query. Declare `TriggeredBy(TriggerKind.MessageHandler)` instead if you want a message handler your UI sends to. An
+  application that maps no Wolverine.HTTP endpoints gets the handler, and the report says so
 * **It never overwrites a file.** An implemented slice isn't declared-only anymore, so running the scaffold a second time
   is a no-op
 
