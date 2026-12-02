@@ -354,8 +354,7 @@ public class KafkaListenerConfiguration : InteroperableListenerConfiguration<Kaf
     /// Configure the consumer options for only this topic. This overrides the default
     /// settings at the transport level. This is not combinatorial with the parent configuration
     /// and overwrites the consumer options from the parent, except that settings left unset here
-    /// still take the parent's connection settings, group id and isolation level, and its static
-    /// membership while the topic stays in the parent's group
+    /// still take the parent's connection settings, group id and isolation level
     /// </summary>
     /// <param name="configuration"></param>
     /// <returns></returns>

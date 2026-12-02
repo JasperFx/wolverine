@@ -7,7 +7,8 @@ namespace Wolverine.Kafka.Tests;
 
 /// <summary>
 /// GH-6098: consumers read committed records by default, as 6.x's librdkafka consumers did, and a topic with
-/// consumer options of its own inherits the node-wide isolation level and static membership it leaves unset.
+/// consumer options of its own inherits the node-wide isolation level when it leaves it unset. It does not inherit
+/// the node-wide static membership id, which a second consumer in the group cannot share.
 /// </summary>
 public class kafka_read_committed_default_6098
 {
@@ -62,23 +63,11 @@ public class kafka_read_committed_default_6098
     }
 
     [Fact]
-    public void a_topic_with_its_own_options_keeps_the_node_wide_static_membership()
+    public void a_topic_with_its_own_options_does_not_take_the_node_wide_static_membership()
     {
         var kafka = buildTransport(x => x.UseStaticMembership("node-1"));
 
-        effectiveConfigOf(kafka, "earliest", x => x.BeginAtEarliest()).GroupInstanceId.ShouldBe("node-1");
-    }
-
-    [Fact]
-    public void a_topic_in_a_group_of_its_own_does_not_take_the_node_wide_static_membership()
-    {
-        // A retry tier, or a listener with its own GroupId, is not the node's member of the node's group
-        var kafka = buildTransport(x => x.UseStaticMembership("node-1"));
-
-        var config = effectiveConfigOf(kafka, "own-group", x => x.ConfigureConsumer(c => c.GroupId = "app-retry"));
-
-        config.GroupId.ShouldBe("app-retry");
-        config.GroupInstanceId.ShouldBeNull();
+        effectiveConfigOf(kafka, "earliest", x => x.BeginAtEarliest()).GroupInstanceId.ShouldBeNull();
     }
 
     [Fact]

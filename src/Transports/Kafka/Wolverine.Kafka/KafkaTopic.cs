@@ -147,24 +147,17 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
 
     /// <summary>
     /// Gets the effective consumer options for this topic, inheriting the parent's connection settings, GroupId
-    /// and IsolationLevel where the topic does not set them, and its static membership while the topic stays in
-    /// the parent's consumer group
+    /// and IsolationLevel where the topic does not set them
     /// </summary>
     internal KafkaConsumerOptions GetEffectiveConsumerConfig()
     {
         if (ConsumerConfig != null)
         {
-            var parent = Parent.ConsumerConfig;
-            ConsumerConfig.InheritClientDefaultsFrom(parent);
-            ConsumerConfig.GroupId ??= parent.GroupId;
-            ConsumerConfig.IsolationLevel ??= parent.IsolationLevel;
-
-            // GH-6098. The node's group.instance.id is its membership of the node's group. A topic in a group of
-            // its own, such as a retry tier, keeps its own, so two consumers there never claim the same instance id
-            if (ConsumerConfig.GroupId == parent.GroupId)
-            {
-                ConsumerConfig.GroupInstanceId ??= parent.GroupInstanceId;
-            }
+            // Not GroupInstanceId: every consumer in a group needs an instance id of its own, so a second consumer
+            // with the node's id would be refused by the broker
+            ConsumerConfig.InheritClientDefaultsFrom(Parent.ConsumerConfig);
+            ConsumerConfig.GroupId ??= Parent.ConsumerConfig.GroupId;
+            ConsumerConfig.IsolationLevel ??= Parent.ConsumerConfig.IsolationLevel;
         }
 
         return ConsumerConfig ?? Parent.ConsumerConfig;
