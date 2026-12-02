@@ -22,6 +22,9 @@
 
     <ItemGroup>
         <PackageReference Include="Dekaf" />
+        <PackageReference Include="Dekaf.Compression.Lz4" />
+        <PackageReference Include="Dekaf.Compression.Snappy" />
+        <PackageReference Include="Dekaf.Compression.Zstd" />
         <PackageReference Include="Dekaf.SchemaRegistry.Avro" />
         <PackageReference Include="Dekaf.SchemaRegistry.Json" />
     </ItemGroup>
