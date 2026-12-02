@@ -200,8 +200,7 @@ public class WolverineDiagnosticsCommandTests
     [Fact]
     public async Task describe_routing_handled_message_is_known_to_handler_graph()
     {
-        // Note: in MediatorOnly (lightweight) mode, local routing assignments are not populated,
-        // so runtime.RoutingFor() returns no routes. We verify discovery and CanHandle instead.
+        // The local queue routes a lightweight start describes are covered by describe_routing_shows_local_queues_6117
         DynamicCodeBuilder.WithinCodegenCommand = true;
         try
         {

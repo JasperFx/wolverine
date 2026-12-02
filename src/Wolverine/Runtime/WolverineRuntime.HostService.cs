@@ -61,10 +61,42 @@ public partial class WolverineRuntime
 
         if (!isMetadataOnly) return;
 
+        applyLightweightMode();
+    }
+
+    // GH-6117. The durability mode the application itself asked for, before a lightweight (metadata-only) start
+    // replaced it with MediatorOnly. Decides whether describing the routing should show local queues
+    private DurabilityMode? _applicationDurabilityMode;
+
+    private void applyLightweightMode()
+    {
+        _applicationDurabilityMode ??= Options.Durability.Mode;
+
         Options.ExternalTransportsAreStubbed = true;
         Options.Durability.DurabilityAgentEnabled = false;
         Options.Durability.Mode = DurabilityMode.MediatorOnly;
         Options.LightweightMode = true;
+    }
+
+    /// <summary>
+    /// GH-6117. A lightweight start (describe, describe-routing, codegen) runs no transports, so the local queues
+    /// were never assigned to the message types they handle and every locally handled message described as "no
+    /// routes". When the application itself runs local queues (Balanced or Solo), assign them here, exactly as a
+    /// real start does, without starting a listener or a sending agent
+    /// </summary>
+    private void discoverLocalQueuesForLightweightDescription()
+    {
+        if (!Options.LightweightMode) return;
+        if (_applicationDurabilityMode is not (DurabilityMode.Balanced or DurabilityMode.Solo)) return;
+
+        discoverListenersFromConventions();
+
+        // Endpoint policies such as UseDurableLocalQueues() apply when an endpoint compiles, which a real start
+        // does as the transports initialize. Without this the queues just assigned describe with their defaults
+        foreach (var queue in Options.LocalRouting.AllQueues())
+        {
+            queue.Compile(this);
+        }
     }
 
     // GH-4902. When nothing was set explicitly and every message store prefers the same envelope id layout --
@@ -375,6 +407,7 @@ public partial class WolverineRuntime
                     break;
 
                 case DurabilityMode.MediatorOnly:
+                    discoverLocalQueuesForLightweightDescription();
                     break;
             }
 
@@ -1434,10 +1467,7 @@ public partial class WolverineRuntime
             return Task.CompletedTask;
         }
 
-        Options.ExternalTransportsAreStubbed = true;
-        Options.Durability.DurabilityAgentEnabled = false;
-        Options.Durability.Mode = DurabilityMode.MediatorOnly;
-        Options.LightweightMode = true;
+        applyLightweightMode();
 
         // So that you get valid information in the describe command and other diagnostics
         foreach (var endpoint in Options.Transports.AllEndpoints())

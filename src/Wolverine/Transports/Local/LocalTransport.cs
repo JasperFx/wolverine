@@ -377,8 +377,16 @@ internal class LocalTransport : TransportBase<LocalQueue>, ILocalMessageRoutingC
         }
     }
 
+    /// <summary>
+    ///     GH-6117. Message types given a local queue explicitly (<c>LocalQueueFor&lt;T&gt;()</c> or
+    ///     <see cref="IConfigureLocalQueue"/>), as opposed to the local routing convention. Only read by diagnostics
+    /// </summary>
+    internal HashSet<Type> ExplicitlyConfiguredMessageTypes { get; } = new();
+
     internal LocalQueueConfiguration ConfigureQueueFor(Type messageType)
     {
+        ExplicitlyConfiguredMessageTypes.Add(messageType);
+
         var configuration = new LocalQueueConfiguration(() => FindQueueForMessageType(messageType));
         _delayedConfigurations.Add(configuration);
 
