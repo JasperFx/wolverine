@@ -644,10 +644,30 @@ public partial class WolverineRuntime
     {
         if (_hasAppliedAsyncExtensions) return;
 
-        var asyncExtensions = _container.GetAllInstances<IAsyncWolverineExtension>();
-        foreach (var extension in asyncExtensions)
+        // GH-6117. An async extension may choose the durability mode. In a lightweight start, let it see and change the
+        // application's own mode rather than the MediatorOnly the lightweight start forced, keep what it chose for
+        // describing the routing, and force MediatorOnly again: a lightweight start never runs agents or transports
+        var lightweightStart = Options.LightweightMode && _applicationDurabilityMode.HasValue;
+        if (lightweightStart)
         {
-            await extension.Configure(Options);
+            Options.Durability.Mode = _applicationDurabilityMode!.Value;
+        }
+
+        try
+        {
+            var asyncExtensions = _container.GetAllInstances<IAsyncWolverineExtension>();
+            foreach (var extension in asyncExtensions)
+            {
+                await extension.Configure(Options);
+            }
+        }
+        finally
+        {
+            if (lightweightStart)
+            {
+                _applicationDurabilityMode = Options.Durability.Mode;
+                Options.Durability.Mode = DurabilityMode.MediatorOnly;
+            }
         }
 
         _hasAppliedAsyncExtensions = true;

@@ -192,6 +192,55 @@ public class describe_routing_shows_local_queues_6117
     }
 
     [Fact]
+    public async Task an_explicit_queue_for_a_message_with_several_handler_types_does_not_make_their_routes_explicit()
+    {
+        // With several handler types, LocalQueueFor<T>() configures the message type's queue, which nothing routes
+        // to. The routes go to the handler types' queues by convention
+        using var host = await startForDiagnosticsAsync(opts =>
+        {
+            configure(opts);
+            opts.LocalQueueFor<SharedMessage6117>().Sequential();
+        });
+
+        var options = host.GetRuntime().Options;
+        foreach (var route in describedRoutesFor(host, typeof(SharedMessage6117)))
+        {
+            WolverineDiagnosticsCommand.DetermineResolutionMethod(typeof(SharedMessage6117), route, true, options)
+                .ShouldBe("Local handler convention");
+        }
+    }
+
+    [Fact]
+    public async Task an_async_extension_that_chooses_mediator_only_leaves_no_local_routes()
+    {
+        using var host = await startForDiagnosticsAsync(opts =>
+        {
+            configure(opts);
+            opts.Services.AddAsyncWolverineExtension<ChoosesMediatorOnly6117>();
+        });
+
+        describedRoutesFor(host, typeof(SingleMessage6117)).ShouldBeEmpty();
+        host.GetRuntime().Options.Durability.Mode.ShouldBe(DurabilityMode.MediatorOnly);
+    }
+
+    [Fact]
+    public async Task an_async_extension_sees_the_application_mode_and_the_lightweight_start_stays_mediator_only()
+    {
+        var extension = new RecordsMode6117();
+        using var host = await startForDiagnosticsAsync(opts =>
+        {
+            configure(opts);
+            opts.Durability.Mode = DurabilityMode.Solo;
+            opts.Services.AddSingleton<IAsyncWolverineExtension>(extension);
+        });
+
+        extension.Seen.ShouldBe(DurabilityMode.Solo);
+        host.GetRuntime().Options.Durability.Mode.ShouldBe(DurabilityMode.MediatorOnly);
+        describedRoutesFor(host, typeof(SingleMessage6117))
+            .ShouldBe([new Uri("local://coretests.diagnostics.singlemessage6117")]);
+    }
+
+    [Fact]
     public async Task a_mediator_only_application_still_has_no_local_routes()
     {
         // MediatorOnly runs no local queues at run time, so describing it must not invent any
@@ -214,6 +263,26 @@ public class describe_routing_shows_local_queues_6117
         });
 
         describedRoutesFor(host, typeof(SingleMessage6117)).ShouldBeEmpty();
+    }
+}
+
+public class ChoosesMediatorOnly6117 : IAsyncWolverineExtension
+{
+    public ValueTask Configure(WolverineOptions options)
+    {
+        options.Durability.Mode = DurabilityMode.MediatorOnly;
+        return ValueTask.CompletedTask;
+    }
+}
+
+public class RecordsMode6117 : IAsyncWolverineExtension
+{
+    public DurabilityMode? Seen { get; private set; }
+
+    public ValueTask Configure(WolverineOptions options)
+    {
+        Seen = options.Durability.Mode;
+        return ValueTask.CompletedTask;
     }
 }
 
