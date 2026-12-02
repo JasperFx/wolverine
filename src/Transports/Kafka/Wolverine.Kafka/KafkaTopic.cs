@@ -222,7 +222,10 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
 
             foreach (var tenant in Parent.Tenants)
             {
-                var tenantConfig = cloneConsumerConfigForTenant(config, tenant);
+                var tenantConfig = GetTenantConsumerConfig(tenant);
+                ApplyHotTailConfig(tenantConfig, runtime);
+                KafkaOffsetCommitter.ApplyTo(tenantConfig, CommitMode);
+
                 var tenantReceiver = new ReceiverWithRules(receiver, [new TenantIdRule(tenant.TenantId)]);
                 var tenantRebalance = new KafkaRebalanceRelay();
                 var tenantListener = new KafkaListener(this, tenantConfig,
@@ -239,16 +242,24 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     }
 
     /// <summary>
-    /// Clone an already-resolved effective consumer config (commit strategy + hot-tail already applied) and
-    /// re-point it at the tenant's cluster. The GroupId is deliberately preserved unchanged — each tenant is a
-    /// separate cluster, so offsets are isolated and there is no reason to suffix the group id (GH-3303).
+    /// The consumer options for this topic's listener on a tenant's own cluster (GH-3303): the tenant's bootstrap
+    /// servers, TLS and credentials, and this topic's other consumer overrides on top of the tenant's consumer
+    /// options, just as the tenant's producers use the tenant's options (GH-6100). The GroupId is not suffixed —
+    /// each tenant is a separate cluster, so offsets are isolated.
     /// </summary>
-    internal static KafkaConsumerOptions cloneConsumerConfigForTenant(KafkaConsumerOptions source, KafkaTenant tenant)
+    internal KafkaConsumerOptions GetTenantConsumerConfig(KafkaTenant tenant)
     {
-        var clone = source.Clone();
-        clone.BootstrapServers = tenant.Transport.ConsumerConfig.BootstrapServers;
+        var config = ConsumerConfig?.Clone() ?? new KafkaConsumerOptions();
 
-        return clone;
+        // GetEffectiveConsumerConfig() fills the topic's unset group and client ids in from the default cluster. Those
+        // are the default cluster's identities rather than the topic's own, so the tenant's take their place
+        if (config.GroupId == Parent.ConsumerConfig.GroupId) config.GroupId = null;
+        if (config.ClientId == Parent.ConsumerConfig.ClientId) config.ClientId = null;
+
+        config.ConnectLike(tenant.Transport.ConsumerConfig);
+        config.InheritDefaultsFrom(tenant.Transport.ConsumerConfig);
+
+        return config;
     }
 
     /// <summary>
