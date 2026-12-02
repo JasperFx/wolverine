@@ -390,6 +390,25 @@ opts.ListenToKafkaTopic("events")
 You can always override any consumer setting per-topic using `ConfigureConsumer()`. Note that this
 **completely replaces** the parent-level consumer configuration -- it is not combinatorial.
 
+### Group membership timeouts <Badge type="tip" text="7.0" />
+
+Kafka consumers speak only the [KIP-848](https://cwiki.apache.org/confluence/display/KAFKA/KIP-848%3A+The+Next+Generation+of+the+Consumer+Rebalance+Protocol)
+group protocol, where the broker runs group membership:
+
+- `SessionTimeout` is how long the client tolerates failing heartbeats before it rejoins its group. It is not sent to
+  the broker: the broker's `group.consumer.session.timeout.ms` decides when a member is evicted.
+- `HeartbeatInterval` is used only until the broker sends its `group.consumer.heartbeat.interval.ms`, which then sets
+  the cadence.
+- There is no max poll interval setting: 6.x's `MaxPollIntervalMs` has no counterpart, and Dekaf enforces 300 seconds,
+  which `ConfigureConsumerBuilders()` cannot raise either ([thomhurst/Dekaf#4278](https://github.com/thomhurst/Dekaf/issues/4278)
+  asks for it to be made public). A member that does not poll for 5 minutes leaves its group.
+
+::: warning Long handlers on the consume loop
+Inline listeners (`ProcessInline()`) and the [retry-tier listeners](#non-blocking-retry-topics) run the handler on the
+consume loop. A handler that runs longer than 5 minutes makes the consumer leave its group, so it loses its partition,
+and the record is processed again by the member that takes the partition over.
+:::
+
 ## Scaling Out / Concurrency
 
 The Kafka-native way to scale out message processing is to **run more nodes in the same consumer group**.
