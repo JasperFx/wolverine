@@ -7,12 +7,14 @@ using JasperFx.CommandLine;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Spectre.Console;
 using Wolverine.Attributes;
 using Wolverine.Configuration;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Handlers;
 using Wolverine.Runtime.Routing;
+using Wolverine.Tracking;
 using Wolverine.Transports.Local;
 
 namespace Wolverine.Diagnostics;
@@ -120,6 +122,15 @@ public class WolverineDiagnosticsCommand : JasperFxAsyncCommand<WolverineDiagnos
         }
     }
 
+    // GH-6119. As describe does: start Wolverine alone, in its lightweight mode, never the host. Starting the host
+    // started every other hosted service too -- an async projection daemon, which then logged its own cancellation
+    // as fail: entries once the command's host went away, and Kestrel -- for commands that only read the handler
+    // graph and the routing.
+    private static Task startWolverineOnlyAsync(IHost host)
+    {
+        return host.GetRuntime().StartLightweightAsync();
+    }
+
     private static async Task<bool> RunCodegenPreviewAsync(WolverineDiagnosticsInput input)
     {
         if (input.HandlerFlag.IsEmpty() && input.RouteFlag.IsEmpty() && input.GrpcFlag.IsEmpty())
@@ -137,10 +148,9 @@ public class WolverineDiagnosticsCommand : JasperFxAsyncCommand<WolverineDiagnos
         {
             using var host = input.BuildHost();
 
-            // Starting the host with WithinCodegenCommand=true applies lightweight mode
-            // automatically (stubs transports, disables durability). This is necessary to
-            // ensure HandlerGraph.Compile() runs and HTTP chains are registered.
-            await host.StartAsync();
+            // Starting Wolverine in its lightweight mode (transports stubbed, durability disabled) is
+            // necessary to ensure HandlerGraph.Compile() runs and HTTP chains are registered.
+            await startWolverineOnlyAsync(host);
 
             var services = host.Services;
             var serviceVariableSource = services.GetService<IServiceVariableSource>();
@@ -478,7 +488,7 @@ public class WolverineDiagnosticsCommand : JasperFxAsyncCommand<WolverineDiagnos
         try
         {
             using var host = input.BuildHost();
-            await host.StartAsync();
+            await startWolverineOnlyAsync(host);
 
             var runtime = host.Services.GetRequiredService<IWolverineRuntime>();
 
