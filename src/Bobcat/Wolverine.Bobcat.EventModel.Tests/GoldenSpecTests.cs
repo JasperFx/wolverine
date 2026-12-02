@@ -58,4 +58,12 @@ public class GoldenSpecTests
         var result = DcbPlaygroundReader.ToCurated(Boards.Dcb, "Courses", "Courses");
         Goldens.Check("dcb-course-simple", EmlangSpecWriter.Write(null, result.Model, "Courses", "Courses.Specs", "marten", null, ActStyle.Board));
     }
+
+    [Fact]
+    public void the_dcb_playground_model_with_a_tag_written_by_value()
+    {
+        // GH-6096: the week is a tag but not an identity, so .Tagged(...) carries its value ("12") as the example gives it
+        var result = DcbPlaygroundReader.ToCurated(Boards.DcbDeveloperHours, "Staffing", "Staffing");
+        Goldens.Check("dcb-developer-hours", EmlangSpecWriter.Write(null, result.Model, "Staffing", "Staffing.Specs", "marten", null, ActStyle.Board));
+    }
 }

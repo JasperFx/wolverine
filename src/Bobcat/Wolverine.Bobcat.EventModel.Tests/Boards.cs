@@ -355,6 +355,13 @@ internal static class Boards
     /// </summary>
     internal static string Dcb => File.ReadAllText(Fixture("dcb", "course-simple.dcb.json"));
 
+    /// <summary>
+    /// The Playground repository's MIT-licensed <c>fixtures/developer-hours.dcb.json</c> (GH-6096): one command over
+    /// events carrying up to three tags, one of them an integer week that the specifications tag by value rather than
+    /// through an identity variable.
+    /// </summary>
+    internal static string DcbDeveloperHours => File.ReadAllText(Fixture("dcb", "developer-hours.dcb.json"));
+
     private static string Fixture(string folder, string file, [System.Runtime.CompilerServices.CallerFilePath] string path = "")
         => Path.Combine(Path.GetDirectoryName(path)!, "Fixtures", folder, file);
 }
