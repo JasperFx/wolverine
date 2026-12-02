@@ -41,9 +41,12 @@ internal sealed class KafkaReplay
 
         // Looked up rather than indexed: the indexer adds an endpoint for any name it is given, and a replay
         // of a topic the application does not configure, or of a misspelt name, must not leave one behind.
+        // Compiled before its mapper is built, so a transient topic gets the serializers and other settings
+        // the endpoint policies give a topic; a configured one is already compiled.
         var topic = _transport.Topics.TryFind(request.Topic, out var configured)
             ? configured
             : new KafkaTopic(_transport, request.Topic, EndpointRole.Application);
+        topic.Compile(_runtime);
         var mapper = topic.EnsureEnvelopeMapper(_runtime);
         var messageTypeName = topic.MessageType?.ToMessageTypeName();
         var pipeline = _runtime.Pipeline;

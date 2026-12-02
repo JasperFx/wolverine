@@ -1,11 +1,17 @@
 using System.Collections.Concurrent;
+using System.Text;
 using Confluent.Kafka;
+using Confluent.Kafka.Admin;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
 using Wolverine.ComplianceTests;
+using Wolverine.Configuration;
 using Wolverine.Kafka.Internals;
+using Wolverine.Runtime;
+using Wolverine.Runtime.Serialization;
 using Wolverine.Tracking;
+using Wolverine.Util;
 
 namespace Wolverine.Kafka.Tests;
 
@@ -130,6 +136,48 @@ public class kafka_replay
         }
     }
 
+    // GH-6102: a topic that exists but that the application does not configure is replayed through a transient
+    // endpoint, which must still get the serializers the endpoint policies give a topic.
+    [Fact]
+    public async Task replaying_an_unconfigured_topic_uses_the_serializers_of_its_endpoint_policies()
+    {
+        var topic = "unconfigured-" + Guid.NewGuid();
+        using (var admin = new AdminClientBuilder(
+                   new AdminClientConfig { BootstrapServers = KafkaContainerFixture.ConnectionString }).Build())
+        {
+            await admin.CreateTopicsAsync([new TopicSpecification { Name = topic, NumPartitions = 1, ReplicationFactor = 1 }]);
+        }
+
+        using (var producer = new ProducerBuilder<string, byte[]>(
+                   new ProducerConfig { BootstrapServers = KafkaContainerFixture.ConnectionString }).Build())
+        {
+            await producer.ProduceAsync(topic, new Message<string, byte[]>
+            {
+                Key = "k",
+                Value = Encoding.UTF8.GetBytes("from-the-policy-serializer"),
+                Headers = new Headers
+                {
+                    { EnvelopeConstants.ContentTypeKey, Encoding.UTF8.GetBytes(PolicyTextSerializer.TextContentType) },
+                    { EnvelopeConstants.MessageTypeKey, Encoding.UTF8.GetBytes(typeof(PolicyTextMessage).ToMessageTypeName()) }
+                }
+            }, TestContext.Current.CancellationToken);
+        }
+
+        using var host = await WolverineHost.ForAsync(opts =>
+        {
+            opts.UseKafka(KafkaContainerFixture.ConnectionString);
+            opts.Policies.Add(new PolicyTextSerializerPolicy());
+            opts.Services.AddSingleton<PolicyTextSink>();
+            opts.Discovery.DisableConventionalDiscovery().IncludeType<PolicyTextHandler>();
+        });
+
+        var result = await host.ReplayKafkaTopicAsync(new KafkaReplayRequest { Topic = topic },
+            token: TestContext.Current.CancellationToken);
+
+        result.RecordsReplayed.ShouldBe(1);
+        host.Services.GetRequiredService<PolicyTextSink>().Received.ShouldBe(["from-the-policy-serializer"]);
+    }
+
     // A full-cluster metadata request, which never auto-creates a topic.
     private static string[] listAllTopics()
     {
@@ -148,5 +196,42 @@ public class kafka_replay
         }
 
         throw new TimeoutException($"Only received {bag.Count} of {count} expected messages within {timeoutMs}ms");
+    }
+}
+
+public record PolicyTextMessage(string Text);
+
+public class PolicyTextSink
+{
+    public ConcurrentQueue<string> Received { get; } = new();
+}
+
+public class PolicyTextHandler
+{
+    public void Handle(PolicyTextMessage message, PolicyTextSink sink) => sink.Received.Enqueue(message.Text);
+}
+
+// Reads a record's raw bytes as the text of a PolicyTextMessage. Registered on Kafka topics by an endpoint
+// policy only, so nothing else can read a record with its content type.
+public class PolicyTextSerializer : IMessageSerializer
+{
+    public const string TextContentType = "text/x-policy-text";
+
+    public string ContentType => TextContentType;
+
+    public byte[] Write(Envelope envelope) => WriteMessage(envelope.Message!);
+
+    public object ReadFromData(Type messageType, Envelope envelope) => ReadFromData(envelope.Data!);
+
+    public object ReadFromData(byte[] data) => new PolicyTextMessage(Encoding.UTF8.GetString(data));
+
+    public byte[] WriteMessage(object message) => Encoding.UTF8.GetBytes(((PolicyTextMessage)message).Text);
+}
+
+public class PolicyTextSerializerPolicy : IEndpointPolicy
+{
+    public void Apply(Endpoint endpoint, IWolverineRuntime runtime)
+    {
+        if (endpoint is KafkaTopic) endpoint.RegisterSerializer(new PolicyTextSerializer());
     }
 }
