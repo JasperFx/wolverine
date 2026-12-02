@@ -55,7 +55,7 @@ public class GoldenSpecTests
     [Fact]
     public void the_dcb_playground_model()
     {
-        var result = DcbPlaygroundReader.ToCurated(Boards.Dcb, "Duplication", "Duplication");
-        Goldens.Check("dcb-prevent-record-duplication", EmlangSpecWriter.Write(null, result.Model, "Duplication", "Duplication.Specs", "marten", null, ActStyle.Board));
+        var result = DcbPlaygroundReader.ToCurated(Boards.Dcb, "Courses", "Courses");
+        Goldens.Check("dcb-course-simple", EmlangSpecWriter.Write(null, result.Model, "Courses", "Courses.Specs", "marten", null, ActStyle.Board));
     }
 }

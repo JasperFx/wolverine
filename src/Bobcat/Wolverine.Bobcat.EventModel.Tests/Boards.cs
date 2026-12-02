@@ -348,10 +348,12 @@ internal static class Boards
         """;
 
     /// <summary>
-    /// A dcb.events Playground model (bobcat#849), one of the nine Bobcat vendors: two commands' worth of scenarios over
-    /// tagged events, a rejection and an acceptance. Read from <c>Fixtures/dcb/</c>, where its licence sits beside it.
+    /// A dcb.events Playground model (bobcat#849's reader): the Playground repository's own MIT-licensed
+    /// <c>fixtures/course-simple.dcb.json</c> (GH-6096), five commands and their projections over events tagged by
+    /// course and student, with refusals, acceptances, untitled scenarios and examples naming many courses or students.
+    /// Read from <c>Fixtures/dcb/</c>, where its licence sits beside it.
     /// </summary>
-    internal static string Dcb => File.ReadAllText(Fixture("dcb", "prevent-record-duplication.dcb.json"));
+    internal static string Dcb => File.ReadAllText(Fixture("dcb", "course-simple.dcb.json"));
 
     private static string Fixture(string folder, string file, [System.Runtime.CompilerServices.CallerFilePath] string path = "")
         => Path.Combine(Path.GetDirectoryName(path)!, "Fixtures", folder, file);

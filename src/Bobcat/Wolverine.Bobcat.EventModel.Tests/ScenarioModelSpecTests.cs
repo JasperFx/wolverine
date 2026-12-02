@@ -435,20 +435,25 @@ public class ScenarioModelSpecTests
     [Fact]
     public void a_dcb_playground_model_is_written_with_no_board_behind_it()
     {
-        var result = global::Bobcat.EventModel.Dcb.DcbPlaygroundReader.ToCurated(Boards.Dcb, "Orders", "Orders");
-        var specs = EmlangSpecWriter.Write(null, result.Model, "Orders", null, null, null, ActStyle.Board);
+        var result = global::Bobcat.EventModel.Dcb.DcbPlaygroundReader.ToCurated(Boards.Dcb, "Courses", "Courses");
+        var specs = EmlangSpecWriter.Write(null, result.Model, "Courses", null, null, null, ActStyle.Board);
 
-        specs.Specs.ShouldBe(2);
+        // One specification per scenario, the projections' scenarios included
+        specs.Specs.ShouldBe(34);
         var code = specs.AllCode();
 
         // A dcb command has no screen and no apiEndpoint: a message
-        code.ShouldContain("public class place_order(AppFixture app) : OrdersSpec(app)");
-        code.ShouldContain("await WhenReceived(Specify<PlaceOrder>()");
-        code.ShouldContain("ThenRefusedWith(\"Order was already placed\");");
+        code.ShouldContain("public class subscribe_student_to_course(AppFixture app) : CoursesSpec(app)");
+        code.ShouldContain("await WhenReceived(Specify<SubscribeStudentToCourse>()");
+        code.ShouldContain("ThenRefusedWith(\"Course is full\");");
 
         // The given carries its tags, by the tag values the example gives, and a DCB command carries its own tag
         // values rather than a stream's conventional Id
-        code.ShouldContain(".Tagged(theOrder, \"11111\"));");
+        code.ShouldContain(".Tagged(theCourse, theStudent));");
         code.ShouldNotContain("x => x.Id,");
+
+        // An example naming several courses numbers them, and the act names the last of them
+        code.ShouldContain("var theCourse11 = \"c11\";");
+        code.ShouldContain(".With(x => x.CourseId, theCourse11)");
     }
 }

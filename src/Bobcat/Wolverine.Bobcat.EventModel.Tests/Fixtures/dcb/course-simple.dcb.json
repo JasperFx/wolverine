@@ -1,0 +1,1602 @@
+{
+  "$schema": "https://dcb.events/schemas/model/v10.json",
+  "dcbModelVersion": "10.0",
+  "name": "Course Example (simple)",
+  "customTypeDefinitions": [
+    {
+      "name": "CourseStatus",
+      "schema": {
+        "type": "string",
+        "enum": [
+          "NonExistent",
+          "Existent",
+          "Archived"
+        ]
+      }
+    },
+    {
+      "name": "StudentId",
+      "schema": {
+        "type": "string"
+      },
+      "isTag": true
+    },
+    {
+      "name": "CourseId",
+      "schema": {
+        "type": "string"
+      },
+      "isTag": true
+    }
+  ],
+  "eventDefinitions": [
+    {
+      "name": "CourseDefined",
+      "properties": [
+        {
+          "name": "courseId",
+          "propertyType": "CourseId",
+          "isOptional": false,
+          "isList": false
+        },
+        {
+          "name": "capacity",
+          "propertyType": "integer",
+          "isOptional": false,
+          "isList": false
+        }
+      ],
+      "tags": [
+        "courseId"
+      ]
+    },
+    {
+      "name": "CourseCapacityChanged",
+      "properties": [
+        {
+          "name": "courseId",
+          "propertyType": "CourseId",
+          "isOptional": false,
+          "isList": false
+        },
+        {
+          "name": "newCapacity",
+          "propertyType": "integer",
+          "isOptional": false,
+          "isList": false
+        }
+      ],
+      "tags": [
+        "courseId"
+      ]
+    },
+    {
+      "name": "CourseArchived",
+      "properties": [
+        {
+          "name": "courseId",
+          "propertyType": "CourseId",
+          "isOptional": false,
+          "isList": false
+        }
+      ],
+      "tags": [
+        "courseId"
+      ]
+    },
+    {
+      "name": "StudentSubscribedToCourse",
+      "properties": [
+        {
+          "name": "courseId",
+          "propertyType": "CourseId",
+          "isOptional": false,
+          "isList": false
+        },
+        {
+          "name": "studentId",
+          "propertyType": "StudentId",
+          "isOptional": false,
+          "isList": false
+        }
+      ],
+      "tags": [
+        "courseId",
+        "studentId"
+      ]
+    },
+    {
+      "name": "StudentUnsubscribedFromCourse",
+      "properties": [
+        {
+          "name": "courseId",
+          "propertyType": "CourseId",
+          "isOptional": false,
+          "isList": false
+        },
+        {
+          "name": "studentId",
+          "propertyType": "StudentId",
+          "isOptional": false,
+          "isList": false
+        }
+      ],
+      "tags": [
+        "courseId",
+        "studentId"
+      ]
+    }
+  ],
+  "entityDefinitions": [],
+  "projectionDefinitions": [
+    {
+      "name": "CourseStatus",
+      "tags": [
+        {
+          "name": "courseId",
+          "tagType": "CourseId"
+        }
+      ],
+      "valueType": "CourseStatus",
+      "isList": false,
+      "initialValue": {
+        "enumMember": "NonExistent"
+      },
+      "handlers": [
+        {
+          "event": "CourseDefined",
+          "operation": "set",
+          "value": {
+            "enumMember": "Existent"
+          }
+        },
+        {
+          "event": "CourseArchived",
+          "operation": "set",
+          "value": {
+            "enumMember": "Archived"
+          }
+        }
+      ]
+    },
+    {
+      "name": "CourseCapacity",
+      "tags": [
+        {
+          "name": "courseId",
+          "tagType": "CourseId"
+        }
+      ],
+      "valueType": "integer",
+      "isList": false,
+      "initialValue": 0,
+      "handlers": [
+        {
+          "event": "CourseDefined",
+          "operation": "set",
+          "value": {
+            "eventProperty": "capacity"
+          }
+        },
+        {
+          "event": "CourseCapacityChanged",
+          "operation": "set",
+          "value": {
+            "eventProperty": "newCapacity"
+          }
+        }
+      ]
+    },
+    {
+      "name": "CourseSubscribedStudentIds",
+      "tags": [
+        {
+          "name": "courseId",
+          "tagType": "CourseId"
+        }
+      ],
+      "valueType": "StudentId",
+      "isList": true,
+      "initialValue": [],
+      "handlers": [
+        {
+          "event": "StudentSubscribedToCourse",
+          "operation": "append",
+          "value": {
+            "eventProperty": "studentId"
+          }
+        },
+        {
+          "event": "StudentUnsubscribedFromCourse",
+          "operation": "remove",
+          "value": {
+            "eventProperty": "studentId"
+          }
+        }
+      ]
+    },
+    {
+      "name": "CourseSubscriptionCount",
+      "tags": [
+        {
+          "name": "courseId",
+          "tagType": "CourseId"
+        }
+      ],
+      "valueType": "integer",
+      "isList": false,
+      "initialValue": 0,
+      "handlers": [
+        {
+          "event": "StudentSubscribedToCourse",
+          "operation": "increment",
+          "value": 1
+        },
+        {
+          "event": "StudentUnsubscribedFromCourse",
+          "operation": "decrement",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "name": "StudentSubscriptionCount",
+      "tags": [
+        {
+          "name": "studentId",
+          "tagType": "StudentId"
+        }
+      ],
+      "valueType": "integer",
+      "isList": false,
+      "initialValue": 0,
+      "handlers": [
+        {
+          "event": "StudentSubscribedToCourse",
+          "operation": "increment",
+          "value": 1
+        },
+        {
+          "event": "StudentUnsubscribedFromCourse",
+          "operation": "decrement",
+          "value": 1
+        }
+      ]
+    }
+  ],
+  "commandDefinitions": [
+    {
+      "name": "DefineCourse",
+      "properties": [
+        {
+          "name": "courseId",
+          "propertyType": "CourseId",
+          "isOptional": false,
+          "isList": false
+        },
+        {
+          "name": "capacity",
+          "propertyType": "integer",
+          "isOptional": false,
+          "isList": false
+        }
+      ],
+      "boundary": [],
+      "conditions": [
+        {
+          "leftHandSide": {
+            "projection": "CourseStatus",
+            "tags": {
+              "courseId": {
+                "parameterName": "courseId"
+              }
+            }
+          },
+          "predicate": "equals",
+          "rightHandSide": {
+            "enumMember": "NonExistent"
+          },
+          "rejection": "Course already exists"
+        }
+      ],
+      "publishes": [
+        {
+          "name": "CourseDefined",
+          "parameters": {
+            "courseId": {
+              "parameterName": "courseId"
+            },
+            "capacity": {
+              "parameterName": "capacity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "ChangeCourseCapacity",
+      "properties": [
+        {
+          "name": "courseId",
+          "propertyType": "CourseId",
+          "isOptional": false,
+          "isList": false
+        },
+        {
+          "name": "newCapacity",
+          "propertyType": "integer",
+          "isOptional": false,
+          "isList": false
+        }
+      ],
+      "boundary": [],
+      "conditions": [
+        {
+          "leftHandSide": {
+            "projection": "CourseStatus",
+            "tags": {
+              "courseId": {
+                "parameterName": "courseId"
+              }
+            }
+          },
+          "predicate": "equals",
+          "rightHandSide": {
+            "enumMember": "Existent"
+          },
+          "rejection": "Course is not active"
+        },
+        {
+          "leftHandSide": {
+            "projection": "CourseSubscriptionCount",
+            "tags": {
+              "courseId": {
+                "parameterName": "courseId"
+              }
+            }
+          },
+          "predicate": "lessThanOrEquals",
+          "rightHandSide": {
+            "parameterName": "newCapacity"
+          },
+          "rejection": "Course has more subscriptions than that"
+        },
+        {
+          "leftHandSide": {
+            "projection": "CourseCapacity",
+            "tags": {
+              "courseId": {
+                "parameterName": "courseId"
+              }
+            }
+          },
+          "predicate": "equals",
+          "rightHandSide": {
+            "parameterName": "newCapacity"
+          },
+          "negate": true,
+          "rejection": "Capacity is unchanged"
+        }
+      ],
+      "publishes": [
+        {
+          "name": "CourseCapacityChanged",
+          "parameters": {
+            "courseId": {
+              "parameterName": "courseId"
+            },
+            "newCapacity": {
+              "parameterName": "newCapacity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "ArchiveCourse",
+      "properties": [
+        {
+          "name": "courseId",
+          "propertyType": "CourseId",
+          "isOptional": false,
+          "isList": false
+        }
+      ],
+      "boundary": [],
+      "conditions": [
+        {
+          "leftHandSide": {
+            "projection": "CourseStatus",
+            "tags": {
+              "courseId": {
+                "parameterName": "courseId"
+              }
+            }
+          },
+          "predicate": "equals",
+          "rightHandSide": {
+            "enumMember": "Existent"
+          },
+          "rejection": "Course is not active"
+        }
+      ],
+      "publishes": [
+        {
+          "name": "CourseArchived",
+          "parameters": {
+            "courseId": {
+              "parameterName": "courseId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "SubscribeStudentToCourse",
+      "properties": [
+        {
+          "name": "courseId",
+          "propertyType": "CourseId",
+          "isOptional": false,
+          "isList": false
+        },
+        {
+          "name": "studentId",
+          "propertyType": "StudentId",
+          "isOptional": false,
+          "isList": false
+        }
+      ],
+      "boundary": [],
+      "conditions": [
+        {
+          "leftHandSide": {
+            "projection": "CourseStatus",
+            "tags": {
+              "courseId": {
+                "parameterName": "courseId"
+              }
+            }
+          },
+          "predicate": "equals",
+          "rightHandSide": {
+            "enumMember": "Existent"
+          },
+          "rejection": "Course is not active"
+        },
+        {
+          "leftHandSide": {
+            "projection": "CourseSubscriptionCount",
+            "tags": {
+              "courseId": {
+                "parameterName": "courseId"
+              }
+            }
+          },
+          "predicate": "lessThan",
+          "rightHandSide": {
+            "projection": "CourseCapacity",
+            "tags": {
+              "courseId": {
+                "parameterName": "courseId"
+              }
+            }
+          },
+          "rejection": "Course is full"
+        },
+        {
+          "leftHandSide": {
+            "projection": "CourseSubscribedStudentIds",
+            "tags": {
+              "courseId": {
+                "parameterName": "courseId"
+              }
+            }
+          },
+          "predicate": "contains",
+          "rightHandSide": {
+            "parameterName": "studentId"
+          },
+          "negate": true,
+          "rejection": "Student is already subscribed"
+        },
+        {
+          "leftHandSide": {
+            "projection": "StudentSubscriptionCount",
+            "tags": {
+              "studentId": {
+                "parameterName": "studentId"
+              }
+            }
+          },
+          "predicate": "lessThan",
+          "rightHandSide": 10,
+          "rejection": "Student is subscribed to too many courses"
+        }
+      ],
+      "publishes": [
+        {
+          "name": "StudentSubscribedToCourse",
+          "parameters": {
+            "courseId": {
+              "parameterName": "courseId"
+            },
+            "studentId": {
+              "parameterName": "studentId"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "UnsubscribeStudentFromCourse",
+      "properties": [
+        {
+          "name": "courseId",
+          "propertyType": "CourseId",
+          "isOptional": false,
+          "isList": false
+        },
+        {
+          "name": "studentId",
+          "propertyType": "StudentId",
+          "isOptional": false,
+          "isList": false
+        }
+      ],
+      "boundary": [],
+      "conditions": [
+        {
+          "leftHandSide": {
+            "projection": "CourseStatus",
+            "tags": {
+              "courseId": {
+                "parameterName": "courseId"
+              }
+            }
+          },
+          "predicate": "equals",
+          "rightHandSide": {
+            "enumMember": "Existent"
+          },
+          "rejection": "Course is not active"
+        },
+        {
+          "leftHandSide": {
+            "projection": "CourseSubscribedStudentIds",
+            "tags": {
+              "courseId": {
+                "parameterName": "courseId"
+              }
+            }
+          },
+          "predicate": "contains",
+          "rightHandSide": {
+            "parameterName": "studentId"
+          },
+          "rejection": "Student is not subscribed"
+        }
+      ],
+      "publishes": [
+        {
+          "name": "StudentUnsubscribedFromCourse",
+          "parameters": {
+            "courseId": {
+              "parameterName": "courseId"
+            },
+            "studentId": {
+              "parameterName": "studentId"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "scenarioDefinitions": [
+    {
+      "id": "58ad3591-7119-4faf-afc6-8551510ff6f3",
+      "command": "DefineCourse",
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        }
+      ],
+      "when": {
+        "arguments": {
+          "courseId": "c1",
+          "capacity": 123
+        }
+      },
+      "then": {
+        "outcome": "rejected",
+        "events": [],
+        "rejection": "Course already exists"
+      }
+    },
+    {
+      "id": "5559c038-93c6-4a3c-8584-6928e5ba895e",
+      "command": "DefineCourse",
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        },
+        {
+          "event": "CourseArchived",
+          "data": {
+            "courseId": "c1"
+          }
+        }
+      ],
+      "when": {
+        "arguments": {
+          "courseId": "c1",
+          "capacity": 123
+        }
+      },
+      "then": {
+        "outcome": "rejected",
+        "events": [],
+        "rejection": "Course already exists"
+      }
+    },
+    {
+      "id": "87b88865-77ac-4eee-acd6-bcc619381f4c",
+      "command": "DefineCourse",
+      "given": [],
+      "when": {
+        "arguments": {
+          "courseId": "c1",
+          "capacity": 123
+        }
+      },
+      "then": {
+        "outcome": "published",
+        "events": [
+          {
+            "type": "CourseDefined",
+            "data": {
+              "courseId": "c1",
+              "capacity": 123
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "f587d9d4-a7b7-4d2a-94c9-8496e5d25992",
+      "command": "ChangeCourseCapacity",
+      "given": [],
+      "when": {
+        "arguments": {
+          "courseId": "c1",
+          "newCapacity": 123
+        }
+      },
+      "then": {
+        "outcome": "rejected",
+        "events": [],
+        "rejection": "Course is not active"
+      }
+    },
+    {
+      "id": "b4db1996-266e-4348-91f9-a363a82e0f2e",
+      "command": "ChangeCourseCapacity",
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        }
+      ],
+      "when": {
+        "arguments": {
+          "courseId": "c1",
+          "newCapacity": 123
+        }
+      },
+      "then": {
+        "outcome": "rejected",
+        "events": [],
+        "rejection": "Capacity is unchanged"
+      }
+    },
+    {
+      "id": "a28646c9-3acb-4b95-b476-6c424e4ee6dc",
+      "command": "ChangeCourseCapacity",
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 2
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s2"
+          }
+        }
+      ],
+      "when": {
+        "arguments": {
+          "courseId": "c1",
+          "newCapacity": 1
+        }
+      },
+      "then": {
+        "outcome": "rejected",
+        "events": [],
+        "rejection": "Course has more subscriptions than that"
+      }
+    },
+    {
+      "id": "46e39ef3-3364-4a44-9c9b-1a3d38a937e1",
+      "command": "ChangeCourseCapacity",
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        }
+      ],
+      "when": {
+        "arguments": {
+          "courseId": "c1",
+          "newCapacity": 100
+        }
+      },
+      "then": {
+        "outcome": "published",
+        "events": [
+          {
+            "type": "CourseCapacityChanged",
+            "data": {
+              "courseId": "c1",
+              "newCapacity": 100
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "165aa88b-3beb-46db-8298-2c8cd61ceffc",
+      "command": "ArchiveCourse",
+      "given": [],
+      "when": {
+        "arguments": {
+          "courseId": "c1"
+        }
+      },
+      "then": {
+        "outcome": "rejected",
+        "events": [],
+        "rejection": "Course is not active"
+      }
+    },
+    {
+      "id": "f0d8fa35-23b4-4a4c-951b-2c63fe22aa70",
+      "command": "ArchiveCourse",
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        },
+        {
+          "event": "CourseArchived",
+          "data": {
+            "courseId": "c1"
+          }
+        }
+      ],
+      "when": {
+        "arguments": {
+          "courseId": "c1"
+        }
+      },
+      "then": {
+        "outcome": "rejected",
+        "events": [],
+        "rejection": "Course is not active"
+      }
+    },
+    {
+      "id": "6eb548dd-d9bc-404d-b8b8-a82f9cbe9bb5",
+      "command": "ArchiveCourse",
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        }
+      ],
+      "when": {
+        "arguments": {
+          "courseId": "c1"
+        }
+      },
+      "then": {
+        "outcome": "published",
+        "events": [
+          {
+            "type": "CourseArchived",
+            "data": {
+              "courseId": "c1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "4fde988a-3fc3-4fc9-a748-7434ac4d4553",
+      "command": "SubscribeStudentToCourse",
+      "given": [],
+      "when": {
+        "arguments": {
+          "courseId": "c1",
+          "studentId": "s1"
+        }
+      },
+      "then": {
+        "outcome": "rejected",
+        "events": [],
+        "rejection": "Course is not active"
+      }
+    },
+    {
+      "id": "a9e0695f-3f17-4716-9656-aea90caea078",
+      "command": "SubscribeStudentToCourse",
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 2
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s2"
+          }
+        }
+      ],
+      "when": {
+        "arguments": {
+          "courseId": "c1",
+          "studentId": "s3"
+        }
+      },
+      "then": {
+        "outcome": "rejected",
+        "events": [],
+        "rejection": "Course is full"
+      }
+    },
+    {
+      "id": "416446e0-8589-4c90-b0b2-064c4d14598d",
+      "command": "SubscribeStudentToCourse",
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 2
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s1"
+          }
+        }
+      ],
+      "when": {
+        "arguments": {
+          "courseId": "c1",
+          "studentId": "s1"
+        }
+      },
+      "then": {
+        "outcome": "rejected",
+        "events": [],
+        "rejection": "Student is already subscribed"
+      }
+    },
+    {
+      "id": "b9beaf9a-7467-4e4f-acc8-16674e27b0c2",
+      "command": "SubscribeStudentToCourse",
+      "given": [
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c2",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c3",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c4",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c5",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c6",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c7",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c8",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c9",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c10",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c11",
+            "capacity": 123
+          }
+        }
+      ],
+      "when": {
+        "arguments": {
+          "courseId": "c11",
+          "studentId": "s1"
+        }
+      },
+      "then": {
+        "outcome": "rejected",
+        "events": [],
+        "rejection": "Student is subscribed to too many courses"
+      }
+    },
+    {
+      "id": "6e8de96d-dac2-4a0e-9785-3fab4f5ac237",
+      "command": "SubscribeStudentToCourse",
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        }
+      ],
+      "when": {
+        "arguments": {
+          "courseId": "c1",
+          "studentId": "s1"
+        }
+      },
+      "then": {
+        "outcome": "published",
+        "events": [
+          {
+            "type": "StudentSubscribedToCourse",
+            "data": {
+              "courseId": "c1",
+              "studentId": "s1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "4081614d-ffa5-4a90-bd61-c3d59b875042",
+      "command": "UnsubscribeStudentFromCourse",
+      "given": [],
+      "when": {
+        "arguments": {
+          "courseId": "c1",
+          "studentId": "s1"
+        }
+      },
+      "then": {
+        "outcome": "rejected",
+        "events": [],
+        "rejection": "Course is not active"
+      }
+    },
+    {
+      "id": "6197d4cb-edd4-4b1a-92be-ebbce83b3d18",
+      "command": "UnsubscribeStudentFromCourse",
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        }
+      ],
+      "when": {
+        "arguments": {
+          "courseId": "c1",
+          "studentId": "s1"
+        }
+      },
+      "then": {
+        "outcome": "rejected",
+        "events": [],
+        "rejection": "Student is not subscribed"
+      }
+    },
+    {
+      "id": "b4e51edb-b9a9-47d7-a128-9fdd619d1f65",
+      "command": "UnsubscribeStudentFromCourse",
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s1"
+          }
+        }
+      ],
+      "when": {
+        "arguments": {
+          "courseId": "c1",
+          "studentId": "s1"
+        }
+      },
+      "then": {
+        "outcome": "published",
+        "events": [
+          {
+            "type": "StudentUnsubscribedFromCourse",
+            "data": {
+              "courseId": "c1",
+              "studentId": "s1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "f0f9c2e7-21b8-4344-b830-c609bdedf0fa",
+      "command": "UnsubscribeStudentFromCourse",
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentUnsubscribedFromCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s1"
+          }
+        }
+      ],
+      "when": {
+        "arguments": {
+          "courseId": "c1",
+          "studentId": "s1"
+        }
+      },
+      "then": {
+        "outcome": "rejected",
+        "events": [],
+        "rejection": "Student is not subscribed"
+      }
+    }
+  ],
+  "projectionScenarioDefinitions": [
+    {
+      "id": "e281e4cd-1be9-19a9-8817-7da08a1f7532",
+      "projection": "CourseStatus",
+      "tags": {
+        "courseId": {
+          "tagType": "CourseId",
+          "tagValue": "c1"
+        }
+      },
+      "given": [],
+      "then": "NonExistent"
+    },
+    {
+      "id": "fbd1f8cb-ac1c-fe02-b926-2b20c585e406",
+      "projection": "CourseCapacity",
+      "tags": {
+        "courseId": {
+          "tagType": "CourseId",
+          "tagValue": "c1"
+        }
+      },
+      "given": [],
+      "then": 0
+    },
+    {
+      "id": "232b59bc-f685-9af3-3556-72c5e8af32f0",
+      "projection": "CourseSubscriptionCount",
+      "tags": {
+        "courseId": {
+          "tagType": "CourseId",
+          "tagValue": "c1"
+        }
+      },
+      "given": [],
+      "then": 0
+    },
+    {
+      "id": "0c491928-51a6-f3cc-3b98-18eb8c964a96",
+      "projection": "CourseSubscribedStudentIds",
+      "tags": {
+        "courseId": {
+          "tagType": "CourseId",
+          "tagValue": "c1"
+        }
+      },
+      "given": [],
+      "then": []
+    },
+    {
+      "id": "242308c4-56d7-7948-46c6-6dc5005aa8e4",
+      "projection": "CourseStatus",
+      "tags": {
+        "courseId": {
+          "tagType": "CourseId",
+          "tagValue": "c1"
+        }
+      },
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        }
+      ],
+      "then": "Existent"
+    },
+    {
+      "id": "2d7c9440-7fcc-878a-e633-3907d7568887",
+      "projection": "CourseCapacity",
+      "tags": {
+        "courseId": {
+          "tagType": "CourseId",
+          "tagValue": "c1"
+        }
+      },
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        }
+      ],
+      "then": 123
+    },
+    {
+      "id": "665765f2-7c79-46ce-d68e-ec02c248c5ea",
+      "projection": "CourseSubscriptionCount",
+      "tags": {
+        "courseId": {
+          "tagType": "CourseId",
+          "tagValue": "c1"
+        }
+      },
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        }
+      ],
+      "then": 0
+    },
+    {
+      "id": "65f58455-b091-00d6-42d6-d0a4172423cd",
+      "projection": "CourseSubscribedStudentIds",
+      "tags": {
+        "courseId": {
+          "tagType": "CourseId",
+          "tagValue": "c1"
+        }
+      },
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        }
+      ],
+      "then": []
+    },
+    {
+      "id": "773da23c-9a87-bfd4-2e2b-345819b903a6",
+      "projection": "CourseStatus",
+      "tags": {
+        "courseId": {
+          "tagType": "CourseId",
+          "tagValue": "c1"
+        }
+      },
+      "given": [
+        {
+          "event": "CourseArchived",
+          "data": {
+            "courseId": "c1"
+          }
+        }
+      ],
+      "then": "Archived"
+    },
+    {
+      "id": "100f466d-87c5-cffc-f4b6-eff034beaed9",
+      "projection": "CourseStatus",
+      "tags": {
+        "courseId": {
+          "tagType": "CourseId",
+          "tagValue": "c1"
+        }
+      },
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s2"
+          }
+        },
+        {
+          "event": "StudentUnsubscribedFromCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s1"
+          }
+        }
+      ],
+      "then": "Existent"
+    },
+    {
+      "id": "f5f72b17-8e3b-8dc1-df8b-577f1e879516",
+      "projection": "CourseCapacity",
+      "tags": {
+        "courseId": {
+          "tagType": "CourseId",
+          "tagValue": "c1"
+        }
+      },
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s2"
+          }
+        },
+        {
+          "event": "StudentUnsubscribedFromCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s1"
+          }
+        }
+      ],
+      "then": 123
+    },
+    {
+      "id": "76a87201-51ff-da61-b1ce-7852f71982c0",
+      "projection": "CourseSubscriptionCount",
+      "tags": {
+        "courseId": {
+          "tagType": "CourseId",
+          "tagValue": "c1"
+        }
+      },
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s2"
+          }
+        },
+        {
+          "event": "StudentUnsubscribedFromCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s1"
+          }
+        }
+      ],
+      "then": 1
+    },
+    {
+      "id": "def50f18-63a8-6524-e1ab-b8ee522b4b1a",
+      "projection": "CourseSubscribedStudentIds",
+      "tags": {
+        "courseId": {
+          "tagType": "CourseId",
+          "tagValue": "c1"
+        }
+      },
+      "given": [
+        {
+          "event": "CourseDefined",
+          "data": {
+            "courseId": "c1",
+            "capacity": 123
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s2"
+          }
+        },
+        {
+          "event": "StudentUnsubscribedFromCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s1"
+          }
+        }
+      ],
+      "then": [
+        "s2"
+      ]
+    },
+    {
+      "id": "6855d6ad-ab98-5684-0992-18d16fa5e9b1",
+      "projection": "StudentSubscriptionCount",
+      "tags": {
+        "studentId": {
+          "tagType": "StudentId",
+          "tagValue": "s1"
+        }
+      },
+      "given": [],
+      "then": 0
+    },
+    {
+      "id": "7647ef77-6908-6602-aa17-39b63f6f9700",
+      "projection": "StudentSubscriptionCount",
+      "tags": {
+        "studentId": {
+          "tagType": "StudentId",
+          "tagValue": "s1"
+        }
+      },
+      "given": [
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentSubscribedToCourse",
+          "data": {
+            "courseId": "c2",
+            "studentId": "s1"
+          }
+        },
+        {
+          "event": "StudentUnsubscribedFromCourse",
+          "data": {
+            "courseId": "c1",
+            "studentId": "s1"
+          }
+        }
+      ],
+      "then": 1
+    }
+  ],
+  "sandbox": {
+    "steps": [
+      {
+        "command": "DefineCourse",
+        "args": {
+          "courseId": "course1",
+          "capacity": 30
+        }
+      },
+      {
+        "command": "ChangeCourseCapacity",
+        "args": {
+          "courseId": "course1",
+          "newCapacity": 35
+        }
+      },
+      {
+        "command": "SubscribeStudentToCourse",
+        "args": {
+          "courseId": "course1",
+          "studentId": "student1"
+        }
+      },
+      {
+        "command": "SubscribeStudentToCourse",
+        "args": {
+          "courseId": "course1",
+          "studentId": "student2"
+        }
+      },
+      {
+        "command": "DefineCourse",
+        "args": {
+          "courseId": "course2",
+          "capacity": 20
+        }
+      },
+      {
+        "command": "SubscribeStudentToCourse",
+        "args": {
+          "courseId": "course2",
+          "studentId": "student1"
+        }
+      },
+      {
+        "command": "SubscribeStudentToCourse",
+        "args": {
+          "courseId": "course2",
+          "studentId": "student3"
+        }
+      },
+      {
+        "command": "ArchiveCourse",
+        "args": {
+          "courseId": "course1"
+        }
+      }
+    ]
+  }
+}
