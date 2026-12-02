@@ -522,10 +522,31 @@ text to standard output, narrowed by `--chapter`, `--domain` and `--hotspots-onl
 dotnet run -- event-model --format mermaid                        # writes event-model.mmd
 dotnet run -- event-model --format mermaid --output docs/orders.mmd
 dotnet run -- describe-event-model --mermaid --chapter BookingAppointments > booking.mmd
+dotnet run -- describe-event-model --mermaid --chapter BookingAppointments --out booking.mmd
 ```
 
 `--output` names the file for either format; `--json` keeps naming the JSON file. A monitor takes the JSON
 descriptor only, so `--url` does not go with `--format mermaid`.
+
+#### The export alone on standard output <Badge type="tip" text="7.0" />
+
+While `describe-event-model` writes `--mermaid` or `--emspec` to standard output (GH-6084), nothing else goes there:
+the host's console logging, Wolverine's handler discovery and any Spectre.Console output from building the host go to
+standard error. The diagram starts with its `---` header and the EM Spec JSON with its opening `{`.
+
+Some output is printed before the command runs, so Wolverine cannot move it: `dotnet run`'s own build output
+(`Building...`), JasperFx's `Searching '<assembly>' for commands` lines from command discovery, and whatever the
+application logs while `Program.cs` builds its host before handing over to the command. What a pre-built host logs
+once the command runs goes to standard error like the rest. `--out <file>` writes
+the export, and nothing else, to the file, so it is the form to use under `dotnet run`. Without `--mermaid` or
+`--emspec`, `--out` writes the plain-text report.
+
+```bash
+dotnet run -- describe-event-model --emspec --out booking.json
+dotnet run -- describe-event-model --out model.txt
+```
+
+<!-- JEREMY: GH-6084. The JasperFx "Searching ... for commands" banner is still on stdout (JasperFx/jasperfx#1328). Reword this section if JasperFx moves it. -->
 
 Each slice becomes a run of numbered frames by its pattern:
 
@@ -652,11 +673,13 @@ output, narrowed by `--chapter`, `--domain` and `--hotspots-only` the way the re
 dotnet run -- event-model --format emspec                          # writes event-model.emspec.json
 dotnet run -- event-model --format emspec --output docs/config.json
 dotnet run -- describe-event-model --emspec --chapter BookingAppointments > booking.json
+dotnet run -- describe-event-model --emspec --chapter BookingAppointments --out booking.json
 dotnet run -- event-model --format emspec --specs ../Orders.Specs/bin/Debug/net10.0/Orders.Specs.dll
 ```
 
 As with the diagram, `--output` names the file, `--json` keeps naming the descriptor's JSON file, and `--url` does not
-go with it.
+go with it. `describe-event-model --emspec` keeps standard output to the JSON alone, and `--out` writes it to a file
+(see [The export alone on standard output](#the-export-alone-on-standard-output)).
 
 Every slice becomes one EM Spec slice: its `sliceType` from the pattern (Command `STATE_CHANGE`, View and Query
 `STATE_VIEW`, Automation `AUTOMATION`, Translation `TRANSLATION`; a slice with no pattern is a state change), its domain
@@ -1299,3 +1322,22 @@ definition's declaration too.
 
 The command is additive: a specification file is written only when it does not exist, a second run adds a `[Fact]`
 for each new example to the class bound to its feature and changes nothing already there, and `--force` overwrites.
+
+### What a re-run adds to the stubs <Badge type="tip" text="7.0" />
+
+A stub that already exists gains a member on a re-run only when a specification names it (GH-6086): one the run
+writes, or one already in the spec project. A member the review deleted from a stub, such as a board prop that
+duplicates the aggregate's identity, stays deleted when no specification names it. Each member left out is a `⚠` line
+in the report and a callout in `--json`:
+
+| Code | When |
+| --- | --- |
+| `field-removed-in-code` | The board gives the type the member, and neither the stub, the definition's `model.Shape<T>()` nor any specification names it |
+| `field-differs-from-board` | The definition's `model.Shape<T>()` still declares the member, but the stub does not and no specification names it |
+
+Nothing is added in either case. A member new on the board looks the same as one removed by hand, so it is reported
+the same way: add it to the type by hand if the board is right. A type with behaviour of its own (anything beyond a
+record's positional parameters or a class's auto-properties) gains no member either way, and `--force` overwrites the
+stubs as before.
+
+<!-- JEREMY: GH-6086. "Names it" is by identifier: a member counts as named when its name appears as an identifier (x.SurrenderRequestId, nameof(...)) or a string literal in a specification, whichever type it is on. `field-removed-in-code` is a new code on Wolverine's side; Bobcat's merge itself still appends board members to a stub (bobcat#851) when it is used without write-specs. Check the code name and the two messages. -->

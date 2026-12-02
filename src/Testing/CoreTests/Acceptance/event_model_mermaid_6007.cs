@@ -288,7 +288,7 @@ public class event_model_mermaid_6007
         var (succeeded, output) = await runAsync(new DescribeEventModelCommand(), input);
 
         succeeded.ShouldBeTrue(output);
-        // The host logs its discovery to the console too, so the diagram follows the log lines
+        // GH-6084: the host logs to standard error while an export is on standard output (Bug_6084_describe_event_model_export_alone)
         output.ReplaceLineEndings("\n").ShouldContain("---\ntitle: \"mermaid-6007\"\n---\neventmodeling\n");
         output.ShouldContain("cmd RenameThing");
         output.ShouldNotContain("Event Model 'mermaid-6007'");
