@@ -372,8 +372,6 @@ from nowhere the model can see, is computed on the model rather than kept on a s
 model's `incompleteInformation` array and `describe-event-model` does not print it. See
 [A field from nowhere is a question](https://shared-libs.jasperfx.net/event-modeling/hotspots#a-field-from-nowhere-is-a-question).
 
-<!-- JEREMY: GH-6009 added this cross-reference; Wolverine's docs never mentioned IncompleteInformation. It says what the code does today (EventModelReport prints slice hotspots, pattern violations and model hotspots only). Should describe-event-model print these too? Not filed. -->
-
 ### What the derived model says about a slice <Badge type="tip" text="7.0" />
 
 Beside the roles above, Wolverine fills the Event Model's round-two roles (JasperFx 3.17: jasperfx#1297, #1298
@@ -395,10 +393,6 @@ comes from a registration, an attribute, a signature, a return type or an XML do
 A declared field the code lacks is a disagreement once the type exists; a field the code has and the declaration
 does not is not (jasperfx#1299's rule). A `ScheduledMessage<T>` or `TimeoutMessage` a handler returns is also reported as
 a message the slice publishes, which it was not before.
-
-<!-- JEREMY: the derived actor's name. The code only knows the roles, so the actor is named "claims-adjuster" until
-     the merge, where it takes the declared persona's name ("Adjuster") when one exists -- is that the rule you
-     want, or should a derived actor carry no name at all? -->
 
 `describe-event-model` prints these as facts under each slice, in this order where a slice has them:
 
@@ -464,11 +458,7 @@ A specification written on WolverineFx.Bobcat states its refusals, boundary expe
 time steps from the vocabulary itself; see
 [What a specification's body states](/guide/testing-with-bobcat#what-a-specifications-body-states).
 
-<!-- JEREMY: the manifest carries bodies from Bobcat 1.2.2 (JasperFx/bobcat#861), and WolverineFx.Bobcat's refusal, boundary and time steps reach them from GH-6022; worth naming the Bobcat version here? -->
-
 ### Rules, questions and inferred hints <Badge type="tip" text="7.0" />
-
-<!-- JEREMY: GH-6047. New subsection, drafted for you to rewrite; the behaviour is as described. -->
 
 On JasperFx 3.19, a slice can carry Example Mapping's rules and questions (`.Rule("...")`, `.Question("...")`,
 jasperfx#1307), and a definition can mark a hint as a guess with `.Inferred()` (jasperfx#1308). See
@@ -545,8 +535,6 @@ the export, and nothing else, to the file, so it is the form to use under `dotne
 dotnet run -- describe-event-model --emspec --out booking.json
 dotnet run -- describe-event-model --out model.txt
 ```
-
-<!-- JEREMY: GH-6084. The JasperFx "Searching ... for commands" banner is still on stdout (JasperFx/jasperfx#1328). Reword this section if JasperFx moves it. -->
 
 Each slice becomes a run of numbered frames by its pattern:
 
@@ -666,7 +654,7 @@ declare is marked `undeclared`, and a slice with five rules or more gets a `spli
 the format [eventmodelers.ai](https://app.eventmodelers.ai) exports and imports and the one published
 [JSON Schema](https://github.com/dilgerma/event-modeling-spec) in the Event Modeling space. A model that started in
 code can be opened on a board, a board's export and a code export can be diffed, and the file goes back through
-`bobcat import-event-model`, which reads this format. `describe-event-model --emspec` prints the same JSON to standard
+`critterstack import-event-model`, which reads this format. `describe-event-model --emspec` prints the same JSON to standard
 output, narrowed by `--chapter`, `--domain` and `--hotspots-only` the way the report is.
 
 ```bash
@@ -685,8 +673,8 @@ Every slice becomes one EM Spec slice: its `sliceType` from the pattern (Command
 `STATE_VIEW`, Automation `AUTOMATION`, Translation `TRANSLATION`; a slice with no pattern is a state change), its domain
 as the `context`, its chapter, its aggregates, its description, and its actor as `actors[]` with the roles it requires.
 The `status` is the board's vocabulary read off the model: `Done` when code is behind the slice (the derived rung),
-`InProgress` when specifications alone are, `Planned` for a declaration alone, and `Blocked` or `Informational` when a
-specification body says so.
+`InProgress` when specifications alone are, `Planned` for a declaration alone, and `Blocked` when one of its examples is pending (an example no implementation can pass as written)
+or `Informational` when its examples only document.
 
 | Element | Where it comes from |
 |---------|---------------------|
@@ -806,13 +794,8 @@ A slice's Example Mapping rules, its questions and its inferred hints have no fi
 `comments`, in the shape a specification's `comments` take (`{ "description": "Rule: Only a proposed slot can be
 confirmed" }`, `"Question: …"`, `"Inferred: Against Appointment (a guess, not a decision)"`), with the same marks as the
 Mermaid comments. Every specification also says the rule it claims as a `Rule:` comment, with or without a body.
-`bobcat import-event-model` does not read the slice comments back: an inferred hint stays a comment rather than
+`critterstack import-event-model` does not read the slice comments back: an inferred hint stays a comment rather than
 becoming a decision on the way back in.
-
-<!-- JEREMY: two choices here are yours. The slice status mapping (Done for a derived slice, InProgress for one
-     specified only, Planned for a declaration) is a reading of the board's vocabulary, not the platform's; and slice
-     descriptions are written past the schema beside the fields #6019 names, because #6005 only just started deriving
-     them. Drop it and the slice is as strict as the schema wants. -->
 
 ### Publishing to a monitor
 
@@ -821,8 +804,6 @@ design-time loop to a single command. The examples here publish to Bobcat's free
 [`bobcat ui`](https://bobcat.jasperfx.net/bobcat-ui#the-event-model-canvas), which draws the model at
 `http://localhost:5525/event-model`. [critterstack](https://github.com/JasperFx/critterstack), coming with the .NET 11
 release train, serves the same canvas on the same port, and `bobcat ui` stands aside for it when it is running.
-
-<!-- JEREMY: Stoat's 5526/5527 replaced by bobcat ui / critterstack on 5525; recheck once critterstack ships. -->
 
 ```bash
 dotnet watch run -- event-model --url http://localhost:5525/api/event-model
@@ -1057,7 +1038,7 @@ dotnet run -- scaffold --strong-typed-ids      # a strong-typed id for every agg
 
 Each slice is written to its own file, in a folder and namespace per chapter:
 `Features/Scheduling/ConfirmAppointment.cs` in `MyApp.Scheduling`, or `Features/` and the root namespace for a slice
-with no chapter. That is the layout Bobcat's `import-event-model` writes, so a handler whose command already exists is
+with no chapter. That is the layout `critterstack import-event-model` writes, so a handler whose command already exists is
 added to the command's file, and anything new lands beside it. Skeletons are always in Wolverine's store-agnostic
 style, so the same code runs on the in-memory prototyping store, Marten, Polecat or Fisher:
 
@@ -1106,9 +1087,7 @@ reveals is reported as `UNKNOWN` rather than guessed.
 
 ### Inferred hints <Badge type="tip" text="7.0" />
 
-<!-- JEREMY: GH-6047. Drafted for you to rewrite. Two choices to check: (1) the model cannot tell Bobcat's inferred-against from stream-start-unknown (the marker carries no reason), so scaffold says stream-start-unknown when no slice in the model starts that aggregate's stream and inferred-against otherwise; (2) a guessed pattern or trigger has no import code, so they got two new ones, inferred-pattern and inferred-trigger. -->
-
-A hint a definition marks with `.Inferred()` (JasperFx 3.19, jasperfx#1308) is a guess, usually one `bobcat
+A hint a definition marks with `.Inferred()` (JasperFx 3.19, jasperfx#1308) is a guess, usually one `critterstack
 import-event-model` made from a board. `scaffold` still writes the slice exactly as the hint says, but the report says
 so first, one `⚠ WARN` line per guess, under the code the import gives the same guess:
 
@@ -1138,8 +1117,6 @@ says so, but the notice stays until the marker is deleted, because a skeleton `s
 guess read back. A pending specification `--pending-specs` writes for the slice carries the same TODO lines.
 
 ### Pending specifications for declared slices <Badge type="tip" text="7.0" />
-
-<!-- JEREMY: GH-6009. Everything in this subsection is drafted for you to rewrite: the behaviour is as described, the wording is mine. -->
 
 A slice declared in code with no board behind it has no specification until somebody writes one, so nothing says it
 is uncovered. `--pending-specs` writes the skeletons while it scaffolds: one pending
@@ -1235,8 +1212,6 @@ WROTE ../MyApp.Specs/Scheduling/ConfirmAppointment.cs -- ConfirmAppointment: pen
 SKIPPED CancelAppointment: the model already binds 1 specification(s) to the slice ('CancelAppointment/cancels a booked appointment'), so no pending specification was written.
 ```
 
-<!-- JEREMY: three decisions to check. (1) There is no --acts on scaffold: the act follows the skeleton scaffold writes for the slice. Since GH-6085 a TriggerKind.Human command is scaffolded as an endpoint where the app maps Wolverine.HTTP, so its skeleton is WhenPosted, as write-specs' default (board) rule posts it. (2) "Has a specification" is per slice, not per identity: once a slice has any spec, a Refuses() reason added later gets no skeleton, the same way its guard is not added to an existing handler. (3) The pending hotspot reaches the model through Bobcat's generated event-model source in the spec assembly; `describe-event-model --specs` on an assembly whose specs are all pending reports "carries no specification manifest" and shows no hotspot. -->
-
 ## Writing Specifications from a Board <Badge type="tip" text="7.0" />
 
 `write-specs` comes with the `WolverineFx.Bobcat.EventModel` package and writes one
@@ -1287,7 +1262,7 @@ A slice whose act is an HTTP request or a query gets a feature class over `Wolve
 | A foreign event entering a translation slice | `WhenPublished(...)` |
 | An automation slice's example | The trigger event is received, `ThenMessageSent(command)` checks the command it issued, and the events are checked with `ThenCaused(...)` since the cascade appended them |
 | An emitted event | `ThenEvents(...)`, `ThenEventsOn<Aggregate>` per stream when the command decides against several, `ThenStreamIsStartedWithEvents` when the act starts the stream; `.Tagged(...)` for its tags; a `generated` field is left out of the partial and the comment says so |
-| A read model as one document | `ThenReadModel<T>(id, ...)` on the identity the example names, else on the key of the stream the test arranged or started (the one a single-stream view is keyed by, strong-typed or not); `ThenSingleReadModel<T>` only when the test has neither <!-- JEREMY: GH-6026 — before, a given that named no identity value produced ThenSingleReadModel with a comment, as the regenerated CritterCrush queue specs showed --> |
+| A read model as one document | `ThenReadModel<T>(id, ...)` on the identity the example names, else on the key of the stream the test arranged or started (the one a single-stream view is keyed by, strong-typed or not); `ThenSingleReadModel<T>` only when the test has neither |
 | A list read model's `examples` rows | `ThenDocuments<T>(Expect.InAnyOrder(...))`: the rows are the whole answer, in any order; a source that marks them as a subset gets `Expect.Containing` |
 | `expectEmptyList` | `ThenNoReadModel<T>()` |
 | A refusal | `ThenRefusedWith(reason, ...)` naming the values the reason mentions; a validation refusal is `ThenValidationFails`; under an HTTP act a refusal naming nothing is `ThenRefusedWithProblem(...)` and a not-found is `ThenNotFound()` |
@@ -1295,15 +1270,13 @@ A slice whose act is an HTTP request or a query gets a feature class over `Wolve
 | An accepted command that appends nothing | `ThenTheActSucceeded()` and `ThenNoEvents()` |
 | A consistency boundary the source states | `ThenTheConsistencyBoundaryIs(EventTagQuery.For(...))`, with `ThenAConcurrentEventWouldConflict` and `ThenAConcurrentEventWouldNotConflict` for the events it names |
 | A `Blocked` or `Informational` slice | `[BobcatSpec(Pending = true)]` instead of `[Fact]`, so the specification is reported skipped rather than failing |
-| An example no implementation can pass | `[BobcatSpec(Pending = true)]`, with a `// Pending:` comment per gap and the body as the example gives it, and a `⚠` line in the report. The gaps: a command that appends to a stream (it decides against an aggregate and starts none) with an event expected and nothing arranged; a read model expected with nothing arranged and no act; an event, refusal or message expected with no act; and an example the import attached to no slice, written into `{Chapter}Unattached.cs`. Give the example what it lacks, then make it a `[Fact]` <!-- JEREMY: GH-6077 stub style. Pending rather than Lifecycle = Lifecycle.Acceptance, which the CritterCrush sample used by hand: Bobcat documents Acceptance for a spec written before the behaviour is done and Pending for a stub that cannot run, and these cannot pass whatever is built, only once the example changes. Pending also matches the writer's other stubs (Blocked/Informational slices, scaffold --pending-specs) and records a PendingSpecification hotspot on the slice. The cost: the body does not run, so nothing reports it ready to promote. --> |
+| An example no implementation can pass | `[BobcatSpec(Pending = true)]`, with a `// Pending:` comment per gap and the body as the example gives it, and a `⚠` line in the report. The gaps: a command that appends to a stream (it decides against an aggregate and starts none) with an event expected and nothing arranged; a read model expected with nothing arranged and no act; an event, refusal or message expected with no act; and an example the import attached to no slice, written into `{Chapter}Unattached.cs`. Give the example what it lacks, then make it a `[Fact]` |
 | A `contextNote`, a slice description, an actor | Comments on the specification |
 
 A kind the writer has no form for is reported in the run's output, never guessed. The optional rule name a dcb.events
 or ESDM example carries is read but not yet written (JasperFx/bobcat#575).
 
 ### Guesses the compiled model still marks <Badge type="tip" text="7.0" />
-
-<!-- JEREMY: GH-6047. Drafted for you to rewrite. write-specs reads the compiled definitions from the application's source-generated manifest (it still never builds the host), so a definition whose constructor needs services is skipped silently. -->
 
 `write-specs` reads the board, but it runs inside the application, so it also reads the `EventModelDefinition`s the
 application was compiled with, without building its host. For every slice it writes specifications for, each hint
@@ -1339,5 +1312,3 @@ Nothing is added in either case. A member new on the board looks the same as one
 the same way: add it to the type by hand if the board is right. A type with behaviour of its own (anything beyond a
 record's positional parameters or a class's auto-properties) gains no member either way, and `--force` overwrites the
 stubs as before.
-
-<!-- JEREMY: GH-6086. "Names it" is by identifier: a member counts as named when its name appears as an identifier (x.SurrenderRequestId, nameof(...)) or a string literal in a specification, whichever type it is on. `field-removed-in-code` is a new code on Wolverine's side; Bobcat's merge itself still appends board members to a stub (bobcat#851) when it is used without write-specs. Check the code name and the two messages. -->

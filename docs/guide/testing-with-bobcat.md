@@ -702,8 +702,6 @@ merged (see [Exporting the Event Model](/guide/command-line#exporting-the-event-
 
 ### What a specification's body states {#what-a-specifications-body-states} <Badge type="tip" text="7.0" />
 
-<!-- JEREMY: new section for GH-6022, written from the generator's behaviour on Bobcat 1.2.2; yours to reword. -->
-
 The roles give a slice its shape. The same build also writes each specification's **body**, the example it states:
 the events given, the one act and the outcomes. `describe-event-model --specs` prints it under the slice and a
 monitor draws it beside the specification's verdict (see
@@ -731,8 +729,6 @@ query. The one exception is a time step: a `TimeSpan` is never a constant, so th
 test wrote it, `TimeSpan.FromDays(14)` or `5.Minutes()`. `WhenActing` and `WhenTracked` run a lambda and leave the
 act unsaid. `ThenNotEmitted<T>` and `ThenCommandRefused()` state nothing.
 
-<!-- JEREMY: ThenNotEmitted<T> was named in GH-6022 for NothingEmitted but it only says "no T", so it was left off; see the PR. -->
-
 The last act is the specification's. When that is a time step or `WhenScheduledMessagesAreExecuted`, the message
 received before it arranged the specification and is no longer the slice's command, so bind such a specification to
 the slice it is about, as the [saga samples](https://github.com/JasperFx/wolverine/tree/main/src/Samples/EventSourcedSagas)
@@ -747,8 +743,6 @@ public async Task an_unpaid_fulfillment_is_cancelled_when_its_payment_times_out(
     // ...
 }
 ```
-
-<!-- JEREMY: the paragraph above is a behaviour change worth your eye: before GH-6022 the StartOrderFulfillment in that spec was stamped as the slice's command. -->
 
 Like the roles, both attributes are read off the method a test calls: an `override` inherits them, and a method that
 hides or forwards to a vocabulary step has to re-declare them, or the step drops out of the body.
