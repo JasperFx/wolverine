@@ -1,4 +1,5 @@
 using Confluent.Kafka;
+using DotNet.Testcontainers.Containers;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -46,15 +47,17 @@ public class KafkaPerTenantConnectionTests : IAsyncLifetime
 
         try
         {
-            // Must be a Kafka 4.0+ image: the Dekaf client only speaks the KIP-848 consumer protocol
-            _clusterB = new KafkaBuilder().WithImage("confluentinc/cp-kafka:8.0.0").Build();
+            // Must be a Kafka 4.0+ image: the Dekaf client only speaks the KIP-848 consumer protocol. Kafka 4.0 has
+            // no ZooKeeper, so the container has to start in KRaft mode
+            _clusterB = new KafkaBuilder().WithImage("confluentinc/cp-kafka:8.0.0").WithKRaft().Build();
             await _clusterB.StartAsync();
             _clusterBServers = StripScheme(_clusterB.GetBootstrapAddress());
 
             _output.WriteLine($"Cluster A (shared): {_clusterAServers}");
             _output.WriteLine($"Cluster B (tenant): {_clusterBServers}");
         }
-        catch (Exception e)
+        // A container that starts and then exits is misconfigured, and fails the tests rather than skipping them
+        catch (Exception e) when (e is not ContainerNotRunningException)
         {
             // Docker not available for the second cluster — skip rather than fail CI.
             _output.WriteLine("Skipping: could not start tenant Kafka cluster: " + e.Message);
