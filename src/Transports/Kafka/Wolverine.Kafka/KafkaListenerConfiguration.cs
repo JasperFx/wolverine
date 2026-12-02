@@ -196,8 +196,8 @@ public class KafkaListenerConfiguration : InteroperableListenerConfiguration<Kaf
 
     /// <summary>
     /// Set this listener's consumer isolation level to <c>read_committed</c>, so records from aborted
-    /// Kafka transactions are skipped when reading transactionally-written topics. Default is
-    /// <c>read_uncommitted</c>. See GH-3149.
+    /// Kafka transactions are skipped when reading transactionally-written topics. A listener inherits the
+    /// node's isolation level, which is <c>read_committed</c> by default (GH-6098). See GH-3149.
     /// </summary>
     public KafkaListenerConfiguration UseReadCommitted()
     {
@@ -353,7 +353,9 @@ public class KafkaListenerConfiguration : InteroperableListenerConfiguration<Kaf
     /// <summary>
     /// Configure the consumer options for only this topic. This overrides the default
     /// settings at the transport level. This is not combinatorial with the parent configuration
-    /// and overwrites all consumer options from the parent
+    /// and overwrites the consumer options from the parent, except that settings left unset here
+    /// still take the parent's connection settings, group id and isolation level, and its static
+    /// membership while the topic stays in the parent's group
     /// </summary>
     /// <param name="configuration"></param>
     /// <returns></returns>

@@ -12,6 +12,7 @@ using Wolverine.Runtime;
 using Wolverine.Runtime.Routing;
 using Wolverine.Transports;
 using DekafClient = Dekaf.Kafka;
+using IsolationLevel = Dekaf.Protocol.Messages.IsolationLevel;
 
 namespace Wolverine.Kafka.Internals;
 
@@ -53,8 +54,11 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
     [IgnoreDescription]
     public Action<ProducerBuilder<string, byte[]>> ConfigureProducerBuilders { get; internal set; } = _ => {};
 
+    // GH-6098. Dekaf reads uncommitted records unless told otherwise, where 6.x's librdkafka read committed ones,
+    // so consumers would see records of aborted and still open transactions. A topic's own consumer options
+    // inherit this unless they set an isolation level themselves.
     [IgnoreDescription]
-    public KafkaConsumerOptions ConsumerConfig { get; internal set; } = new();
+    public KafkaConsumerOptions ConsumerConfig { get; internal set; } = new() { IsolationLevel = IsolationLevel.ReadCommitted };
     [IgnoreDescription]
     public Action<ConsumerBuilder<string, byte[]>> ConfigureConsumerBuilders { get; internal set; } = _ => {};
 

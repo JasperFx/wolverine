@@ -159,7 +159,8 @@ public class KafkaTransportExpression : BrokerExpression<KafkaTransport, KafkaTo
     /// <summary>
     /// Set the consumer isolation level for every consumer on this node to <c>read_committed</c>, so
     /// records from aborted Kafka transactions are skipped when reading transactionally-written topics.
-    /// Default is <c>read_uncommitted</c>. See GH-3149.
+    /// This is the default (GH-6098); set <see cref="KafkaConsumerOptions.IsolationLevel" /> to
+    /// <c>ReadUncommitted</c> in <see cref="ConfigureConsumers" /> to read every record. See GH-3149.
     /// </summary>
     public KafkaTransportExpression UseReadCommitted()
     {

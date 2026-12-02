@@ -95,6 +95,11 @@ public class KafkaConsumerOptions : KafkaClientOptions
 
     public TimeSpan? AutoCommitInterval { get; set; }
 
+    /// <summary>
+    /// Whether records of aborted and still open Kafka transactions are read. The transport's consumers default
+    /// to <see cref="Dekaf.Protocol.Messages.IsolationLevel.ReadCommitted" />, as librdkafka's did in 6.x (GH-6098),
+    /// and a topic's own options inherit the transport's value when they leave this unset
+    /// </summary>
     public IsolationLevel? IsolationLevel { get; set; }
 
     public int? MaxPollRecords { get; set; }

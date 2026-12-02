@@ -97,10 +97,10 @@ public class kafka_eos_building_blocks
     [Fact]
     public void defaults_are_unchanged()
     {
-        // A vanilla transport touches neither setting before it starts. GH-5201 resolves the idempotent producer
-        // default when the transport connects; see kafka_idempotent_producer_default_5201.
+        // GH-5201 resolves the idempotent producer default when the transport connects; see
+        // kafka_idempotent_producer_default_5201. Consumers read committed records from the start (GH-6098).
         var transport = new KafkaTransport();
         transport.ProducerConfig.EnableIdempotence.ShouldBeNull();
-        transport.ConsumerConfig.IsolationLevel.ShouldBeNull();
+        transport.ConsumerConfig.IsolationLevel.ShouldBe(IsolationLevel.ReadCommitted);
     }
 }
