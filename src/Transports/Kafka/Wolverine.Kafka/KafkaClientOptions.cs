@@ -57,6 +57,16 @@ public abstract class KafkaClientOptions
         SaslUsername ??= parent.SaslUsername;
         SaslPassword ??= parent.SaslPassword;
     }
+
+    // The cluster, TLS and credentials of another client, e.g. those of a broker-per-tenant cluster
+    internal void ConnectLike(KafkaClientOptions other)
+    {
+        BootstrapServers = other.BootstrapServers;
+        UseTls = other.UseTls;
+        SaslMechanism = other.SaslMechanism;
+        SaslUsername = other.SaslUsername;
+        SaslPassword = other.SaslPassword;
+    }
 }
 
 public class KafkaConsumerOptions : KafkaClientOptions

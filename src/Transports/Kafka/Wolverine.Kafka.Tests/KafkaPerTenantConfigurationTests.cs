@@ -1,9 +1,12 @@
+using Dekaf.Security.Sasl;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
 using Wolverine.Configuration;
+using Wolverine.ErrorHandling;
 using Wolverine.Kafka.Internals;
 using Wolverine.Tracking;
+using Wolverine.Transports;
 using Wolverine.Transports.Sending;
 using Xunit;
 
@@ -125,6 +128,68 @@ public class KafkaPerTenantConfigurationTests
 
         var agent = (SendingAgent)runtime.Endpoints.GetOrBuildSendingAgent(topic.Uri);
         agent.Sender.ShouldBeOfType<TenantedSender>();
+    }
+
+    [Fact]
+    public async Task tenant_listeners_connect_with_the_tenant_cluster_and_credentials()
+    {
+        // GH-6100. No broker needed: the listeners build their consumers at startup, and nothing listens on
+        // these ports
+        using var host = await Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                opts.UseKafka("127.0.0.1:1")
+                    .ConfigureClient(c =>
+                    {
+                        c.SaslMechanism = SaslMechanism.Plain;
+                        c.SaslUsername = "shared-user";
+                        c.SaslPassword = "shared-secret";
+                    })
+                    .AddTenant("tenant-b", t => t.ConfigureClient(c =>
+                    {
+                        c.BootstrapServers = "127.0.0.1:2";
+                        c.SaslUsername = "tenant-b-user";
+                        c.SaslPassword = "tenant-b-secret";
+                    }));
+
+                opts.ListenToKafkaTopic("orders").ConfigureConsumer(c => c.GroupId = "orders-group");
+                opts.OnException<InvalidOperationException>().MoveToKafkaRetryTopic(1.Seconds());
+
+                opts.Discovery.DisableConventionalDiscovery();
+            })
+            .StartAsync(TestContext.Current.CancellationToken);
+
+        var runtime = host.GetRuntime();
+        var transport = runtime.Options.Transports.GetOrCreate<KafkaTransport>();
+        var retryTier = transport.Topics.Single(x => x.RetryTierDelay != null);
+
+        // The retry tier's listeners take the same path
+        var listeners = new[]
+        {
+            (Uri: new Uri("kafka://topic/orders"), GroupId: "orders-group"),
+            (Uri: retryTier.Uri, GroupId: retryTier.ConsumerConfig!.GroupId)
+        };
+
+        foreach (var (uri, groupId) in listeners)
+        {
+            var agent = runtime.Endpoints.FindListeningAgent(uri).ShouldBeOfType<ListeningAgent>();
+            var compound = agent.Listener.ShouldBeOfType<CompoundListener>();
+            compound.Inner.Count.ShouldBe(2);
+
+            var shared = compound.Inner[0].ShouldBeOfType<KafkaListener>().Config;
+            shared.BootstrapServers.ShouldBe("127.0.0.1:1");
+            shared.SaslUsername.ShouldBe("shared-user");
+            shared.SaslPassword.ShouldBe("shared-secret");
+
+            var tenant = compound.Inner[1].ShouldBeOfType<KafkaListener>().Config;
+            tenant.BootstrapServers.ShouldBe("127.0.0.1:2");
+            tenant.SaslMechanism.ShouldBe(SaslMechanism.Plain);
+            tenant.SaslUsername.ShouldBe("tenant-b-user");
+            tenant.SaslPassword.ShouldBe("tenant-b-secret");
+
+            // The topic's own consumer settings still apply on the tenant's cluster
+            tenant.GroupId.ShouldBe(groupId);
+        }
     }
 }
 
