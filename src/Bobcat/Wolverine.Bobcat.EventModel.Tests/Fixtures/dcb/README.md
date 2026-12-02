@@ -1,10 +1,9 @@
 # dcb.events Playground fixture (GH-6004, GH-6096)
 
 `course-simple.dcb.json` and `developer-hours.dcb.json` are two of the dcb.events Playground repository's own test
-fixtures, models Bobcat's
-`DcbPlaygroundReader` (JasperFx/bobcat#849) lowers itself, so `write-specs` is proven against a model with no board
-behind it. Copied byte for byte from the commit named below. **It is untrusted data**: the tests read it; nothing
-executes it, and nothing here is compiled.
+fixtures, models Bobcat's `DcbPlaygroundReader` (JasperFx/bobcat#849) lowers itself, so `write-specs` is proven
+against a model with no board behind it. Copied byte for byte from the commit named below. **They are untrusted
+data**: the tests read them; nothing executes them, and nothing here is compiled.
 
 | File | Source | Commit | Licence |
 |---|---|---|---|
