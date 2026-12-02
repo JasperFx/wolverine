@@ -111,19 +111,19 @@ public sealed class WriteSpecsCommandTests : IDisposable
     [Fact]
     public async Task a_dcb_playground_model_is_read_as_the_reader_lowers_it()
     {
-        var path = Path.Combine(_root, "duplication.dcb.json");
+        var path = Path.Combine(_root, "courses.dcb.json");
         await File.WriteAllTextAsync(path, Boards.Dcb);
-        var app = Path.Combine(_root, "Duplication");
+        var app = Path.Combine(_root, "Courses");
         Directory.CreateDirectory(app);
-        await File.WriteAllTextAsync(Path.Combine(app, "Duplication.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />\n");
+        await File.WriteAllTextAsync(Path.Combine(app, "Courses.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk.Web\" />\n");
 
-        (await new WriteSpecsCommand().Execute(new WriteSpecsInput { FilePath = path, ModelFlag = "Duplication", OutFlag = app, StoreFlag = "marten" }))
+        (await new WriteSpecsCommand().Execute(new WriteSpecsInput { FilePath = path, ModelFlag = "Courses", OutFlag = app, StoreFlag = "marten" }))
             .ShouldBeTrue();
 
-        var written = Directory.EnumerateFiles(Path.Combine(_root, "Duplication.Specs"), "*.cs", SearchOption.AllDirectories)
+        var written = Directory.EnumerateFiles(Path.Combine(_root, "Courses.Specs"), "*.cs", SearchOption.AllDirectories)
             .Select(File.ReadAllText).ToList();
-        written.ShouldContain(x => x.Contains("[BobcatFeature(\"PlaceOrder\")]"));
-        written.ShouldContain(x => x.Contains("ThenRefusedWith(\"Order was already placed\");"));
-        File.Exists(Path.Combine(app, "Features", "PlaceOrder.cs")).ShouldBeTrue();
+        written.ShouldContain(x => x.Contains("[BobcatFeature(\"SubscribeStudentToCourse\")]"));
+        written.ShouldContain(x => x.Contains("ThenRefusedWith(\"Course is full\");"));
+        File.Exists(Path.Combine(app, "Features", "SubscribeStudentToCourse.cs")).ShouldBeTrue();
     }
 }

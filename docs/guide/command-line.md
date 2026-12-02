@@ -524,10 +524,14 @@ While `describe-event-model` writes `--mermaid` or `--emspec` to standard output
 the host's console logging, Wolverine's handler discovery and any Spectre.Console output from building the host go to
 standard error. The diagram starts with its `---` header and the EM Spec JSON with its opening `{`.
 
-Some output is printed before the command runs, so Wolverine cannot move it: `dotnet run`'s own build output
-(`Building...`), JasperFx's `Searching '<assembly>' for commands` lines from command discovery, and whatever the
-application logs while `Program.cs` builds its host before handing over to the command. What a pre-built host logs
-once the command runs goes to standard error like the rest. `--out <file>` writes
+<!-- JEREMY: draft for your rewrite (GH-6095), replacing the sentence that said Wolverine could not move what
+Program.cs logs before the command runs. -->
+That includes what the application logs while `Program.cs` builds its host and maps its endpoints, before it hands
+over to the command: Wolverine reads the process's command line when it is registered, so with `--mermaid` or
+`--emspec` and no `--out`, the console logger writes to standard error from its first line (GH-6095). Some output is
+printed before the command runs and does not go through that logger, so Wolverine cannot move it: `dotnet run`'s own
+build output (`Building...`), JasperFx's `Searching '<assembly>' for commands` lines from command discovery, and
+anything `Program.cs` writes to the console itself. `--out <file>` writes
 the export, and nothing else, to the file, so it is the form to use under `dotnet run`. Without `--mermaid` or
 `--emspec`, `--out` writes the plain-text report.
 

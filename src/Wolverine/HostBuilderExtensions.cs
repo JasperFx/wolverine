@@ -143,6 +143,11 @@ public static class HostBuilderExtensions
 
         services.AddJasperFx();
 
+        // GH-6095: `describe-event-model --mermaid` / `--emspec` on standard output. Program.cs can log before the
+        // command runs (MapWolverineEndpoints starts the runtime and discovers the endpoints), so the console logging
+        // goes to standard error from the start, not only once the command has the host.
+        StandardOutputExport.RouteConsoleLoggingToStandardError(services, Environment.GetCommandLineArgs());
+
         // GH-3576: in a Wolverine host, Wolverine owns the application-assembly reuse warning. JasperFx detects
         // the same divergence one level down and Marten/Polecat/Fisher log JasperFx's copy at startup, so a
         // host running both used to warn twice -- and JasperFx's copy is a false positive whenever
