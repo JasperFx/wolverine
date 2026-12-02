@@ -43,10 +43,11 @@ internal sealed class KafkaProducerPool : IAsyncDisposable
         bool? EnableIdempotence,
         Acks? Acks,
         TimeSpan? Linger,
-        int? BatchSize)
+        int? BatchSize,
+        PartitionerType? Partitioner)
     {
         public static Key Of(KafkaProducerOptions options) => new(options.BootstrapServers, options.ClientId,
             options.UseTls, options.SaslMechanism, options.SaslUsername, options.SaslPassword,
-            options.EnableIdempotence, options.Acks, options.Linger, options.BatchSize);
+            options.EnableIdempotence, options.Acks, options.Linger, options.BatchSize, options.Partitioner);
     }
 }
