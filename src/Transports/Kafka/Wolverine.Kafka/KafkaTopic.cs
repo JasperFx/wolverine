@@ -247,6 +247,12 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     internal KafkaConsumerOptions GetTenantConsumerConfig(KafkaTenant tenant)
     {
         var config = ConsumerConfig?.Clone() ?? new KafkaConsumerOptions();
+
+        // GetEffectiveConsumerConfig() fills the topic's unset group and client ids in from the default cluster. Those
+        // are the default cluster's identities rather than the topic's own, so the tenant's take their place
+        if (config.GroupId == Parent.ConsumerConfig.GroupId) config.GroupId = null;
+        if (config.ClientId == Parent.ConsumerConfig.ClientId) config.ClientId = null;
+
         config.ConnectLike(tenant.Transport.ConsumerConfig);
         config.InheritDefaultsFrom(tenant.Transport.ConsumerConfig);
 

@@ -1,3 +1,4 @@
+using Dekaf.Consumer;
 using Dekaf.Security.Sasl;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
@@ -190,6 +191,45 @@ public class KafkaPerTenantConfigurationTests
             // The topic's own consumer settings still apply on the tenant's cluster
             tenant.GroupId.ShouldBe(groupId);
         }
+    }
+
+    [Fact]
+    public async Task tenant_listeners_keep_the_tenant_group_and_client_id_when_the_topic_sets_neither()
+    {
+        // GH-6100. The topic's consumer options exist, but only for BeginAtEarliest(), so the group and client id
+        // filled into them from the default cluster are not the topic's own
+        using var host = await Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                opts.UseKafka("127.0.0.1:1")
+                    .ConfigureClient(c => c.ClientId = "shared-client")
+                    .ConfigureConsumers(c => c.GroupId = "shared-group")
+                    .AddTenant("tenant-b", t => t
+                        .ConfigureClient(c =>
+                        {
+                            c.BootstrapServers = "127.0.0.1:2";
+                            c.ClientId = "tenant-b-client";
+                        })
+                        .ConfigureConsumers(c => c.GroupId = "tenant-b-group"));
+
+                opts.ListenToKafkaTopic("orders").BeginAtEarliest();
+
+                opts.Discovery.DisableConventionalDiscovery();
+            })
+            .StartAsync(TestContext.Current.CancellationToken);
+
+        var agent = host.GetRuntime().Endpoints.FindListeningAgent(new Uri("kafka://topic/orders"))
+            .ShouldBeOfType<ListeningAgent>();
+        var compound = agent.Listener.ShouldBeOfType<CompoundListener>();
+
+        var shared = compound.Inner[0].ShouldBeOfType<KafkaListener>().Config;
+        shared.GroupId.ShouldBe("shared-group");
+        shared.ClientId.ShouldBe("shared-client");
+
+        var tenant = compound.Inner[1].ShouldBeOfType<KafkaListener>().Config;
+        tenant.GroupId.ShouldBe("tenant-b-group");
+        tenant.ClientId.ShouldBe("tenant-b-client");
+        tenant.AutoOffsetReset.ShouldBe(AutoOffsetReset.Earliest);
     }
 }
 
