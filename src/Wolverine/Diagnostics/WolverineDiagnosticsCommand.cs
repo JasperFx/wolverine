@@ -904,7 +904,7 @@ public class WolverineDiagnosticsCommand : JasperFxAsyncCommand<WolverineDiagnos
         return options.Transports.AllEndpoints().FirstOrDefault(e => e.Uri == uri);
     }
 
-    private static string DetermineResolutionMethod(Type messageType, Uri routeUri, bool isLocal,
+    internal static string DetermineResolutionMethod(Type messageType, Uri routeUri, bool isLocal,
         WolverineOptions options)
     {
         if (isLocal)
@@ -913,8 +913,13 @@ public class WolverineDiagnosticsCommand : JasperFxAsyncCommand<WolverineDiagnos
             var hasAttr = messageType.GetCustomAttributes(typeof(LocalQueueAttribute), false).Any();
             if (hasAttr) return "LocalQueue attribute";
 
-            // Check for explicit local queue assignment
-            if (options.LocalRouting.Assignments.TryGetValue(messageType, out _))
+            // Check for explicit local queue assignment. GH-6117: the local routing convention assigns every
+            // locally handled message type a queue too, so the assignment alone does not make it explicit. And with
+            // several handler types, LocalQueueFor<T>() configures the message type's queue, which nothing routes
+            // to: the routes go to the handler types' queues, by convention
+            if (options.LocalRouting.ExplicitlyConfiguredMessageTypes.Contains(messageType)
+                && options.LocalRouting.Assignments.TryGetValue(messageType, out var explicitQueue)
+                && explicitQueue.Uri == routeUri)
             {
                 return "Explicit local routing";
             }
