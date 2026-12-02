@@ -417,13 +417,15 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
     // GH-6109: every consumer in a group needs a group.instance.id of its own, and each listener runs its own
     // consumer. The broker refuses all but one of the consumers that share an id with UNRELEASED_INSTANCE_ID,
     // and Dekaf only logs that at Debug, so say it here. A stopgap until each listener gets an id of its own.
+    // A listener can point ConfigureConsumer(...) at a cluster of its own, where the same group and id are another
+    // group, so the cluster is part of the key.
     internal void WarnOnSharedGroupInstanceIds(ILogger logger)
     {
         var shared = endpoints()
             .Where(x => x.IsListener && !x.IsHotTail)
             .Select(x => (Endpoint: x, Config: x.GetEffectiveConsumerConfig()))
             .Where(x => x.Config.GroupInstanceId.IsNotEmpty())
-            .GroupBy(x => (x.Config.GroupId, x.Config.GroupInstanceId))
+            .GroupBy(x => (x.Config.BootstrapServers, x.Config.GroupId, x.Config.GroupInstanceId))
             .Where(x => x.Count() > 1);
 
         foreach (var group in shared)

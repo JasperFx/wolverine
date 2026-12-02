@@ -73,6 +73,28 @@ public class kafka_shared_static_membership_warning_6109
         logger.Warnings.ShouldBeEmpty();
     }
 
+    [Fact]
+    public void listeners_on_different_clusters_are_not_warned_about()
+    {
+        var transport = buildTransport("probe-a", "probe-b");
+        transport.ConsumerConfig.BootstrapServers = "cluster-one:9092";
+
+        // Same group and the node's id, but its own cluster, where that is another group
+        var config = new KafkaListenerConfiguration(transport.Topics["probe-b"]);
+        config.ConfigureConsumer(c =>
+        {
+            c.BootstrapServers = "cluster-two:9092";
+            c.GroupInstanceId = "node-1";
+        });
+        ((IDelayedEndpointConfiguration)config).Apply();
+
+        var logger = new RecordingLogger();
+
+        transport.WarnOnSharedGroupInstanceIds(logger);
+
+        logger.Warnings.ShouldBeEmpty();
+    }
+
     private sealed class RecordingLogger : ILogger
     {
         public List<string> Warnings { get; } = [];
