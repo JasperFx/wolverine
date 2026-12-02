@@ -146,15 +146,18 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     }
 
     /// <summary>
-    /// Gets the effective consumer options for this topic, inheriting the parent's connection settings and
-    /// GroupId where the topic does not set them
+    /// Gets the effective consumer options for this topic, inheriting the parent's connection settings, GroupId
+    /// and IsolationLevel where the topic does not set them
     /// </summary>
     internal KafkaConsumerOptions GetEffectiveConsumerConfig()
     {
         if (ConsumerConfig != null)
         {
+            // Not GroupInstanceId: every consumer in a group needs an instance id of its own, so a second consumer
+            // with the node's id would be refused by the broker
             ConsumerConfig.InheritClientDefaultsFrom(Parent.ConsumerConfig);
             ConsumerConfig.GroupId ??= Parent.ConsumerConfig.GroupId;
+            ConsumerConfig.IsolationLevel ??= Parent.ConsumerConfig.IsolationLevel;
         }
 
         return ConsumerConfig ?? Parent.ConsumerConfig;

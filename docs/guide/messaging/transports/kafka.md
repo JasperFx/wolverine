@@ -648,15 +648,17 @@ older than 2.8 also required the `IdempotentWrite` ACL on the cluster.
 
 ### `read_committed` isolation
 
-When you consume a topic that is written by Kafka transactions, set the consumer to skip records from
-aborted transactions:
+Consumers read with `read_committed` by default, so records from aborted Kafka transactions are skipped,
+and records of an open transaction are only read once it commits. `UseReadCommitted()` says so explicitly:
 
 ```csharp
 opts.UseKafka(connectionString).UseReadCommitted();             // node-wide
 opts.ListenToKafkaTopic("orders").UseReadCommitted();           // per listener
 ```
 
-The default is `read_uncommitted`.
+To read every record, transactional or not, set `IsolationLevel.ReadUncommitted` in `ConfigureConsumers(...)`,
+or in a listener's `ConfigureConsumer(...)`. A listener with consumer options of its own, such as
+`BeginAtEarliest()` or `ConfigureConsumer(...)`, inherits the node's isolation level unless it sets one.
 
 ### Handler idempotency
 
