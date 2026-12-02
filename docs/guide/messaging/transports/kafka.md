@@ -416,18 +416,26 @@ opts.UseKafka(connectionString)
 
 Also available per-listener on `ListenToKafkaTopic(...).UseStaticMembership(...)`.
 
-::: warning group.instance.id must be unique per node and stable across restarts
-Static membership only works when each node uses a **distinct** `group.instance.id` that **stays the same**
-across restarts of that node. Two nodes sharing one id makes Kafka treat them as a single member and fence
-one out -- silently losing messages. The default resolution (`POD_NAME` → `HOSTNAME` → machine name) matches
-the k8s `StatefulSet` idiom; supply your own when those aren't suitable:
+::: warning group.instance.id must be unique per consumer in a group and stable across restarts
+Static membership only works when every consumer in a consumer group uses a **distinct** `group.instance.id`
+that **stays the same** across restarts. Each listener runs a consumer of its own, and every listener without
+consumer options of its own joins the transport's group with the node-wide `UseStaticMembership(...)` id, so
+that id works for **one such listener per node**. When two consumers in a group claim the same id, whether two
+listeners on one node or two nodes sharing an id, the broker refuses all but the first with
+`UNRELEASED_INSTANCE_ID`: the others never join the group and never receive a message.
+
+With several listeners in one group, give each its own stable id with
+`ListenToKafkaTopic(...).UseStaticMembership(...)` instead of a node-wide one. The default resolution
+(`POD_NAME` → `HOSTNAME` → machine name) matches the k8s `StatefulSet` idiom; supply your own when those
+aren't suitable:
 
 ```csharp
 .UseStaticMembership(() => Environment.GetEnvironmentVariable("MY_INSTANCE"))
 ```
 
-Wolverine logs the resolved `group.instance.id` at startup so you can verify per-node uniqueness, and warns
-if no stable value could be resolved. Avoid a single hard-coded literal applied to every node.
+Wolverine logs the resolved `group.instance.id` at startup so you can verify it, warns if no stable value
+could be resolved, and warns when two or more listeners would join one group with the same id. Avoid a single
+hard-coded literal applied to every node.
 :::
 
 ### By-Key Concurrency Within a Partition 

@@ -380,8 +380,8 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
             .ToList();
     }
 
-    // GH-3139: surface the resolved group.instance.id so operators can verify per-node uniqueness, and
-    // warn loudly if static membership was requested but no stable id could be resolved.
+    // GH-3139: surface the resolved group.instance.id so operators can verify it, and warn loudly if static
+    // membership was requested but no stable id could be resolved.
     private void warnOnStaticMembership(IWolverineRuntime runtime)
     {
         var logger = runtime.LoggerFactory.CreateLogger<KafkaTransport>();
@@ -393,13 +393,13 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
             if (string.IsNullOrWhiteSpace(instanceId))
             {
                 logger.LogWarning(
-                    "Kafka static membership was requested ({Scope}) but no stable group.instance.id could be resolved (checked the supplied source, POD_NAME, HOSTNAME, and machine name). Static membership will not take effect and rolling restarts may trigger partition rebalancing. Provide an explicit per-node id via UseStaticMembership(...).",
+                    "Kafka static membership was requested ({Scope}) but no stable group.instance.id could be resolved (checked the supplied source, POD_NAME, HOSTNAME, and machine name). Static membership will not take effect and rolling restarts may trigger partition rebalancing. Provide an explicit id via UseStaticMembership(...).",
                     scope);
             }
             else
             {
                 logger.LogInformation(
-                    "Kafka static membership enabled ({Scope}) with group.instance.id '{InstanceId}'. Ensure this value is unique per node and stable across restarts of the same node.",
+                    "Kafka static membership enabled ({Scope}) with group.instance.id '{InstanceId}'. Ensure this value is unique per consumer in its group and stable across restarts of the same node.",
                     scope, instanceId);
             }
         }
@@ -409,6 +409,28 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
         foreach (var topic in Topics.Where(x => x.StaticMembershipRequested))
         {
             Check(true, topic.GetEffectiveConsumerConfig().GroupInstanceId, $"topic '{topic.TopicName}'");
+        }
+
+        WarnOnSharedGroupInstanceIds(logger);
+    }
+
+    // GH-6109: every consumer in a group needs a group.instance.id of its own, and each listener runs its own
+    // consumer. The broker refuses all but one of the consumers that share an id with UNRELEASED_INSTANCE_ID,
+    // and Dekaf only logs that at Debug, so say it here. A stopgap until each listener gets an id of its own.
+    internal void WarnOnSharedGroupInstanceIds(ILogger logger)
+    {
+        var shared = endpoints()
+            .Where(x => x.IsListener && !x.IsHotTail)
+            .Select(x => (Endpoint: x, Config: x.GetEffectiveConsumerConfig()))
+            .Where(x => x.Config.GroupInstanceId.IsNotEmpty())
+            .GroupBy(x => (x.Config.GroupId, x.Config.GroupInstanceId))
+            .Where(x => x.Count() > 1);
+
+        foreach (var group in shared)
+        {
+            logger.LogWarning(
+                "Kafka listeners {Listeners} would all join consumer group '{GroupId}' with group.instance.id '{InstanceId}'. Every consumer in a group needs a group.instance.id of its own, so the broker refuses all but one of them with UNRELEASED_INSTANCE_ID and the others never receive messages. Give each listener its own id with ListenToKafkaTopic(...).UseStaticMembership(...), or use static membership for one listener per group. See GH-6109.",
+                string.Join(", ", group.Select(x => x.Endpoint.Uri)), group.Key.GroupId, group.Key.GroupInstanceId);
         }
     }
 

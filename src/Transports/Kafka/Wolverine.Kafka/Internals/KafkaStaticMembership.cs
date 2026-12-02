@@ -2,7 +2,7 @@ namespace Wolverine.Kafka.Internals;
 
 /// <summary>
 /// Resolves a Kafka <c>group.instance.id</c> for static group membership (GH-3139). The id must be
-/// unique per node and stable across restarts of the same logical node, so it is sourced from an
+/// unique per consumer in a group and stable across restarts of the same logical node, so it is sourced from an
 /// explicit value or — by default — the environment conventions used by k8s StatefulSets.
 /// </summary>
 internal static class KafkaStaticMembership

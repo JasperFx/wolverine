@@ -95,7 +95,9 @@ public class KafkaListenerConfiguration : InteroperableListenerConfiguration<Kaf
     /// Enable Kafka static group membership (<c>group.instance.id</c>) for this listener so rolling
     /// restarts of the same node don't churn partitions. The id is resolved from
     /// <paramref name="instanceId"/> if supplied, otherwise from <c>POD_NAME</c>, then <c>HOSTNAME</c>,
-    /// then the machine name. Must be unique per node and stable across restarts. See GH-3139.
+    /// then the machine name. Must be unique per consumer in the listener's consumer group and stable across
+    /// restarts: two listeners in one group with the same id make the broker refuse one of them with
+    /// <c>UNRELEASED_INSTANCE_ID</c>, so it never consumes. See GH-3139 and GH-6109.
     /// </summary>
     public KafkaListenerConfiguration UseStaticMembership(Func<string?>? instanceId = null)
     {
@@ -110,7 +112,7 @@ public class KafkaListenerConfiguration : InteroperableListenerConfiguration<Kaf
 
     /// <summary>
     /// Enable Kafka static group membership with an explicit <c>group.instance.id</c>. Discouraged unless
-    /// the value is guaranteed unique per node. See GH-3139.
+    /// the value is guaranteed unique per consumer in the listener's consumer group. See GH-3139 and GH-6109.
     /// </summary>
     public KafkaListenerConfiguration UseStaticMembership(string instanceId)
     {
