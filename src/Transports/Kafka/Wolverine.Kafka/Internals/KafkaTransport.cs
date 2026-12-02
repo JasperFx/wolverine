@@ -1,8 +1,13 @@
 using System.Collections.Concurrent;
 using Dekaf;
 using Dekaf.Admin;
+using Dekaf.Compression;
+using Dekaf.Compression.Lz4;
+using Dekaf.Compression.Snappy;
+using Dekaf.Compression.Zstd;
 using Dekaf.Consumer;
 using Dekaf.Producer;
+using Dekaf.Protocol.Records;
 using JasperFx.Core;
 using JasperFx.Descriptors;
 using Microsoft.Extensions.DependencyInjection;
@@ -147,9 +152,26 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
             new TopicRoutingRule()); // t
     }
 
+    /// <summary>
+    /// GH-6099. Dekaf itself only decompresses gzip, and a listener that fetches an LZ4, Zstd or Snappy batch
+    /// fails on it and fetches it again forever. 6.x read every codec through librdkafka, so the transport
+    /// registers the other three in the process-wide registry Dekaf's clients use. A codec that is already
+    /// registered is left alone, so this is idempotent and an application's own registration (with its own
+    /// compression level) wins.
+    /// </summary>
+    private static void registerCompressionCodecs()
+    {
+        var registry = CompressionCodecRegistry.Default;
+        if (!registry.IsSupported(CompressionType.Lz4)) registry.AddLz4();
+        if (!registry.IsSupported(CompressionType.Zstd)) registry.AddZstd();
+        if (!registry.IsSupported(CompressionType.Snappy)) registry.AddSnappy();
+    }
+
     public override async ValueTask ConnectAsync(IWolverineRuntime runtime)
     {
         LoggerFactory ??= runtime.LoggerFactory;
+
+        registerCompressionCodecs();
 
         var namedConnection = runtime.Services.GetService<KafkaNamedConnectionSource>();
         if (namedConnection != null)

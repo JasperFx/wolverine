@@ -44,6 +44,9 @@
     <PackageVersion Include="Confluent.SchemaRegistry.Serdes.Json" Version="2.14.0" />
     <PackageVersion Include="coverlet.collector" Version="6.0.4" />
     <PackageVersion Include="Dekaf" Version="1.31.0" />
+    <PackageVersion Include="Dekaf.Compression.Lz4" Version="1.31.0" />
+    <PackageVersion Include="Dekaf.Compression.Snappy" Version="1.31.0" />
+    <PackageVersion Include="Dekaf.Compression.Zstd" Version="1.31.0" />
     <PackageVersion Include="Dekaf.SchemaRegistry" Version="1.31.0" />
     <PackageVersion Include="Dekaf.SchemaRegistry.Avro" Version="1.31.0" />
     <PackageVersion Include="Dekaf.SchemaRegistry.Json" Version="1.31.0" />
