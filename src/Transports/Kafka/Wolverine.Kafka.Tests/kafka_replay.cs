@@ -1,9 +1,17 @@
 using System.Collections.Concurrent;
+using System.Text;
 using Confluent.Kafka;
+using Confluent.Kafka.Admin;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
 using Wolverine.ComplianceTests;
+using Wolverine.Configuration;
+using Wolverine.Kafka.Internals;
+using Wolverine.Runtime;
+using Wolverine.Runtime.Serialization;
+using Wolverine.Tracking;
+using Wolverine.Util;
 
 namespace Wolverine.Kafka.Tests;
 
@@ -99,6 +107,85 @@ public class kafka_replay
         sink.Received.OrderBy(x => x).ShouldBe(["new-0", "new-1", "new-2"]);
     }
 
+    // GH-6102: describing the topic used to ask the broker to auto-create it, and the replay added an endpoint
+    // for whatever name it was given.
+    [Fact]
+    public async Task replaying_a_missing_topic_fails_without_creating_the_topic_or_an_endpoint()
+    {
+        var topic = "missing-" + Guid.NewGuid();
+
+        using var host = await WolverineHost.ForAsync(opts =>
+        {
+            opts.UseKafka(KafkaContainerFixture.ConnectionString);
+            opts.Discovery.DisableConventionalDiscovery();
+        });
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() =>
+            host.ReplayKafkaTopicAsync(new KafkaReplayRequest { Topic = topic },
+                token: TestContext.Current.CancellationToken));
+        ex.Message.ShouldContain("UnknownTopicOrPartition");
+
+        host.GetRuntime().Options.Transports.GetOrCreate<KafkaTransport>().Topics
+            .TryFind(topic, out _).ShouldBeFalse();
+
+        // The broker creates an auto-created topic in the background, so keep looking for a few seconds.
+        for (var i = 0; i < 6; i++)
+        {
+            listAllTopics().ShouldNotContain(topic);
+            await Task.Delay(500, TestContext.Current.CancellationToken);
+        }
+    }
+
+    // GH-6102: a topic that exists but that the application does not configure is replayed through a transient
+    // endpoint, which must still get the serializers the endpoint policies give a topic.
+    [Fact]
+    public async Task replaying_an_unconfigured_topic_uses_the_serializers_of_its_endpoint_policies()
+    {
+        var topic = "unconfigured-" + Guid.NewGuid();
+        using (var admin = new AdminClientBuilder(
+                   new AdminClientConfig { BootstrapServers = KafkaContainerFixture.ConnectionString }).Build())
+        {
+            await admin.CreateTopicsAsync([new TopicSpecification { Name = topic, NumPartitions = 1, ReplicationFactor = 1 }]);
+        }
+
+        using (var producer = new ProducerBuilder<string, byte[]>(
+                   new ProducerConfig { BootstrapServers = KafkaContainerFixture.ConnectionString }).Build())
+        {
+            await producer.ProduceAsync(topic, new Message<string, byte[]>
+            {
+                Key = "k",
+                Value = Encoding.UTF8.GetBytes("from-the-policy-serializer"),
+                Headers = new Headers
+                {
+                    { EnvelopeConstants.ContentTypeKey, Encoding.UTF8.GetBytes(PolicyTextSerializer.TextContentType) },
+                    { EnvelopeConstants.MessageTypeKey, Encoding.UTF8.GetBytes(typeof(PolicyTextMessage).ToMessageTypeName()) }
+                }
+            }, TestContext.Current.CancellationToken);
+        }
+
+        using var host = await WolverineHost.ForAsync(opts =>
+        {
+            opts.UseKafka(KafkaContainerFixture.ConnectionString);
+            opts.Policies.Add(new PolicyTextSerializerPolicy());
+            opts.Services.AddSingleton<PolicyTextSink>();
+            opts.Discovery.DisableConventionalDiscovery().IncludeType<PolicyTextHandler>();
+        });
+
+        var result = await host.ReplayKafkaTopicAsync(new KafkaReplayRequest { Topic = topic },
+            token: TestContext.Current.CancellationToken);
+
+        result.RecordsReplayed.ShouldBe(1);
+        host.Services.GetRequiredService<PolicyTextSink>().Received.ShouldBe(["from-the-policy-serializer"]);
+    }
+
+    // A full-cluster metadata request, which never auto-creates a topic.
+    private static string[] listAllTopics()
+    {
+        using var admin = new AdminClientBuilder(
+            new AdminClientConfig { BootstrapServers = KafkaContainerFixture.ConnectionString }).Build();
+        return admin.GetMetadata(TimeSpan.FromSeconds(10)).Topics.Select(x => x.Topic).ToArray();
+    }
+
     private static async Task waitForCountAsync(ConcurrentBag<string> bag, int count, int timeoutMs = 30000)
     {
         var cutoff = DateTimeOffset.UtcNow.AddMilliseconds(timeoutMs);
@@ -109,5 +196,42 @@ public class kafka_replay
         }
 
         throw new TimeoutException($"Only received {bag.Count} of {count} expected messages within {timeoutMs}ms");
+    }
+}
+
+public record PolicyTextMessage(string Text);
+
+public class PolicyTextSink
+{
+    public ConcurrentQueue<string> Received { get; } = new();
+}
+
+public class PolicyTextHandler
+{
+    public void Handle(PolicyTextMessage message, PolicyTextSink sink) => sink.Received.Enqueue(message.Text);
+}
+
+// Reads a record's raw bytes as the text of a PolicyTextMessage. Registered on Kafka topics by an endpoint
+// policy only, so nothing else can read a record with its content type.
+public class PolicyTextSerializer : IMessageSerializer
+{
+    public const string TextContentType = "text/x-policy-text";
+
+    public string ContentType => TextContentType;
+
+    public byte[] Write(Envelope envelope) => WriteMessage(envelope.Message!);
+
+    public object ReadFromData(Type messageType, Envelope envelope) => ReadFromData(envelope.Data!);
+
+    public object ReadFromData(byte[] data) => new PolicyTextMessage(Encoding.UTF8.GetString(data));
+
+    public byte[] WriteMessage(object message) => Encoding.UTF8.GetBytes(((PolicyTextMessage)message).Text);
+}
+
+public class PolicyTextSerializerPolicy : IEndpointPolicy
+{
+    public void Apply(Endpoint endpoint, IWolverineRuntime runtime)
+    {
+        if (endpoint is KafkaTopic) endpoint.RegisterSerializer(new PolicyTextSerializer());
     }
 }
