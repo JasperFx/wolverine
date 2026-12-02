@@ -4,6 +4,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
 using Wolverine.ComplianceTests;
+using Wolverine.Kafka.Internals;
+using Wolverine.Tracking;
 
 namespace Wolverine.Kafka.Tests;
 
@@ -97,6 +99,43 @@ public class kafka_replay
         result.RecordsReplayed.ShouldBe(3);
         await waitForCountAsync(sink.Received, 3);
         sink.Received.OrderBy(x => x).ShouldBe(["new-0", "new-1", "new-2"]);
+    }
+
+    // GH-6102: describing the topic used to ask the broker to auto-create it, and the replay added an endpoint
+    // for whatever name it was given.
+    [Fact]
+    public async Task replaying_a_missing_topic_fails_without_creating_the_topic_or_an_endpoint()
+    {
+        var topic = "missing-" + Guid.NewGuid();
+
+        using var host = await WolverineHost.ForAsync(opts =>
+        {
+            opts.UseKafka(KafkaContainerFixture.ConnectionString);
+            opts.Discovery.DisableConventionalDiscovery();
+        });
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() =>
+            host.ReplayKafkaTopicAsync(new KafkaReplayRequest { Topic = topic },
+                token: TestContext.Current.CancellationToken));
+        ex.Message.ShouldContain("UnknownTopicOrPartition");
+
+        host.GetRuntime().Options.Transports.GetOrCreate<KafkaTransport>().Topics
+            .TryFind(topic, out _).ShouldBeFalse();
+
+        // The broker creates an auto-created topic in the background, so keep looking for a few seconds.
+        for (var i = 0; i < 6; i++)
+        {
+            listAllTopics().ShouldNotContain(topic);
+            await Task.Delay(500, TestContext.Current.CancellationToken);
+        }
+    }
+
+    // A full-cluster metadata request, which never auto-creates a topic.
+    private static string[] listAllTopics()
+    {
+        using var admin = new AdminClientBuilder(
+            new AdminClientConfig { BootstrapServers = KafkaContainerFixture.ConnectionString }).Build();
+        return admin.GetMetadata(TimeSpan.FromSeconds(10)).Topics.Select(x => x.Topic).ToArray();
     }
 
     private static async Task waitForCountAsync(ConcurrentBag<string> bag, int count, int timeoutMs = 30000)
