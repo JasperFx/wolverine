@@ -1062,6 +1062,7 @@ style, so the same code runs on the in-memory prototyping store, Marten, Polecat
 | `.Reads<T>()` / `.Produces<T>()` | an `[Entity] T` parameter / an `IStorageAction<T>` return |
 | an aggregate or view declared **by name** | a class with an `Apply` method per event it folds |
 | an aggregate or view that **already exists** | the `Apply` methods it is missing, added to the end of its class |
+| a single-stream `View` <Badge type="tip" text="7.0" /> | an `EDIT` notice (`register-view-projection`) to register the view with the event store, `opts.Projections.Snapshot<T>(SnapshotLifecycle.Async)`; the slice stays declared-only until a projection of the view is registered, so the notice comes back on every run until then |
 | any other role declared **by name** | a `public record` stub to give fields |
 | `--strong-typed-ids`, or `model.Aggregate<T>().IdentifiedBy<TId>()` | a `public readonly record struct TId(Guid Value) : IParsable<TId>` with a `System.Text.Json` converter that writes the bare Guid, threaded through the aggregate's `Id`, its commands, stream starts and queries; a declared identity wins over the flag, an aggregate class that already exists keeps its own `Id` (with a notice), and a `string` identity is a natural key the command carries |
 | a command or event declared **by name** | a command stub carries the stream it identifies as `Id`, or `{Aggregate}Id` each when it identifies several; an event carries ids only in a multi-stream or DCB slice |
