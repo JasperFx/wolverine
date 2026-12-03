@@ -27,7 +27,7 @@ namespace Wolverine.Persistence.Durability;
 internal class DurabilityPassInbox : ISendingAgent
 {
     private readonly WolverineRuntime _runtime;
-    private readonly IMessageInbox _inbox;
+    private readonly IMessageInbox? _inbox;
     private readonly IMessageTracker _messageLogger;
     private readonly IMessageSerializer _serializer;
     private readonly ILogger _logger;
@@ -36,10 +36,16 @@ internal class DurabilityPassInbox : ISendingAgent
     private readonly bool _routesHandledMessageTypes;
     private readonly Endpoint[] _explicitLocalQueues;
 
-    public DurabilityPassInbox(WolverineRuntime runtime, LocalTransport? localTransport, bool routesHandledMessageTypes)
+    // GH-6122. Built by a lightweight (describe, codegen) start only to describe the routes, so it reads no message
+    // store and refuses to send
+    private readonly bool _describeOnly;
+
+    public DurabilityPassInbox(WolverineRuntime runtime, LocalTransport? localTransport, bool routesHandledMessageTypes,
+        bool describeOnly = false)
     {
         _runtime = runtime;
         _routesHandledMessageTypes = routesHandledMessageTypes;
+        _describeOnly = describeOnly;
 
         // An explicit PublishMessage<T>().ToLocalQueue("name") rule
         _explicitLocalQueues = localTransport?.AllQueues()
@@ -61,10 +67,21 @@ internal class DurabilityPassInbox : ISendingAgent
         _messageLogger = runtime.MessageTrackingFor(endpoint);
         _logger = runtime.LoggerFactory.CreateLogger<DurabilityPassInbox>();
 
+        if (describeOnly) return;
+
         // Same as the durable local queue: an envelope already stamped with an ancillary store is written there
         _inbox = runtime.Stores != null && runtime.Stores.HasAnyAncillaryStores()
             ? new DelegatingMessageInbox(runtime.Storage.Inbox, runtime.Stores)
             : runtime.Storage.Inbox;
+    }
+
+    private void assertCanSend()
+    {
+        if (_describeOnly)
+        {
+            throw new InvalidOperationException(
+                "This durability pass inbox was built by a lightweight (describe or codegen) start to describe routes, and cannot send");
+        }
     }
 
     /// <summary>
@@ -113,6 +130,7 @@ internal class DurabilityPassInbox : ISendingAgent
     // The envelope was already written by the outbox transaction it was persisted with. The pass runs it
     public ValueTask EnqueueOutgoingAsync(Envelope envelope)
     {
+        assertCanSend();
         _messageLogger.Sent(envelope);
         return ValueTask.CompletedTask;
     }
@@ -120,6 +138,8 @@ internal class DurabilityPassInbox : ISendingAgent
     // No transaction to write it with, so write it now
     public ValueTask StoreAndForwardAsync(Envelope envelope)
     {
+        assertCanSend();
+
         if (envelope.Data == null || envelope.Data.Length == 0)
         {
             if (envelope.Message is null)
@@ -145,7 +165,7 @@ internal class DurabilityPassInbox : ISendingAgent
 
         try
         {
-            await DurableWriteRetry.ExecuteAsync(() => _inbox.StoreIncomingAsync(envelope), envelope, _logger,
+            await DurableWriteRetry.ExecuteAsync(() => _inbox!.StoreIncomingAsync(envelope), envelope, _logger,
                 _runtime.Cancellation).ConfigureAwait(false);
 
             envelope.WasPersistedInInbox = true;
