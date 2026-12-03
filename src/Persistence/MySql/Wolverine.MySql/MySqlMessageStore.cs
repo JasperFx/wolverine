@@ -134,6 +134,30 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
     }
 
     /// <summary>
+    /// GH-6142. Mark-as-handled locks the inbox row by primary key and then its status and owner index entries;
+    /// an owner release or the stale-inbox sweep that reached its rows through those indexes locked them the other
+    /// way round, and InnoDB rolled one of the two back as a deadlock victim. See IReleaseOwnershipByKey.
+    /// </summary>
+    protected override bool releasesOwnershipByKey => true;
+
+    /// <summary>
+    /// GH-6142. Error 1213, "Deadlock found when trying to get lock".
+    /// </summary>
+    protected override bool isDeadlock(Exception exception)
+    {
+        return exception is MySqlException { ErrorCode: MySqlErrorCode.LockDeadlock };
+    }
+
+    /// <summary>
+    /// GH-6142. A plain select is a consistent read in InnoDB, so it neither takes nor waits on a lock.
+    /// </summary>
+    protected override string ownershipKeyReadSql(string table, string columns, string predicate, int? maxRows)
+    {
+        var sql = base.ownershipKeyReadSql(table, columns, predicate, maxRows);
+        return maxRows.HasValue ? $"{sql} limit {maxRows.Value}" : sql;
+    }
+
+    /// <summary>
     /// GH-5428. Bound the handled-envelope reap, as PostgreSQL, SQL Server and SQLite already do, so each
     /// statement holds its locks briefly instead of the whole expired range at once. The
     /// idx_wolverine_incoming_envelopes_keep_until index keeps it from locking rows it will not delete.

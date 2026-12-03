@@ -225,6 +225,19 @@ internal class ReleaseOrphanedMessagesCommand : IAgentCommand
     private async Task<int> releaseAsync(DbObjectName table, string deadOwnerList, CancellationToken cancellationToken)
     {
         var batchSize = _settings.OrphanedMessageReleaseBatchSize;
+
+        // GH-6142: a provider whose owner update deadlocks with mark-as-handled finds the rows first and releases
+        // them by key, within the same per-cycle cap as the batched form below
+        if (_database is IReleaseOwnershipByKey { ReleasesOwnershipByKey: true } byKey)
+        {
+            return await byKey.ReleaseOwnershipByKeyAsync(
+                new OwnershipRelease(table.ToString(), table.Name == DatabaseConstants.IncomingTable,
+                    $"{DatabaseConstants.OwnerId} in ({deadOwnerList})")
+                {
+                    MaxRows = batchSize * _settings.OrphanedMessageReleaseMaxBatchesPerCycle
+                }, cancellationToken);
+        }
+
         var sql = _database.BatchedReleaseOwnershipSql(table, deadOwnerList, batchSize);
 
         await using var conn = await _database.DataSource.OpenConnectionAsync(cancellationToken);
