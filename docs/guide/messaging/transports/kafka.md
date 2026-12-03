@@ -1047,11 +1047,12 @@ tenants by subject prefix on a *shared* connection.)
 
 When `AutoProvision()` is enabled, Wolverine provisions the shared topic topology -- including the dead letter
 queue topic -- on **every** tenant cluster, not just the default one, since each is an independent broker. A tenant
-listener's dead-lettered messages are likewise produced to the DLQ topic on that tenant's own cluster.
+listener's dead-lettered messages are likewise produced to the DLQ topic on that tenant's own cluster, and so are
+the messages it moves to a [non-blocking retry topic](#non-blocking-retry-topics): every tenant cluster runs its own
+retry-tier listeners.
 
 ::: warning Out of scope
-Per-tenant [non-blocking retry topics](#non-blocking-retry-topics) and [topic replay](#replaying-a-topic) are bound
-to the default cluster only; they are not currently fanned out per tenant.
+[Topic replay](#replaying-a-topic) is bound to the default cluster only; it is not currently fanned out per tenant.
 :::
 
 ## Non-Blocking Retry Topics

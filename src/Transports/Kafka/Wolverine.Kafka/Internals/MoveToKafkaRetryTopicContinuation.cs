@@ -94,8 +94,11 @@ internal sealed class MoveToKafkaRetryTopicContinuation : UserDefinedContinuatio
 
         try
         {
+            // GH-6129: produced to the cluster the failing listener consumes, as its dead letters are, so a tenant's
+            // record stays on the tenant's own cluster, where that tenant's retry-tier listeners read it.
             // ProduceAsync completes on the broker's ack, so the record is durable once it returns
-            var producer = await transport.ProducerFor(retryTopic).GetAsync();
+            var cluster = envelope.Listener is KafkaListener listener ? listener.ClusterTransport : transport;
+            var producer = await cluster.ProducerFor(retryTopic).GetAsync();
             await producer.ProduceAsync(record.ToProducerMessage(retryTopicName), CancellationToken.None);
 
             // Commit the *source* offset so the partition advances past this message.
