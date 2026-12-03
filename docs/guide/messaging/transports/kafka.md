@@ -435,24 +435,24 @@ Also available per-listener on `ListenToKafkaTopic(...).UseStaticMembership(...)
 
 ::: warning group.instance.id must be unique per consumer in a group and stable across restarts
 Static membership only works when every consumer in a consumer group uses a **distinct** `group.instance.id`
-that **stays the same** across restarts. Each listener runs a consumer of its own, and every listener without
-consumer options of its own joins the transport's group with the node-wide `UseStaticMembership(...)` id, so
-that id works for **one such listener per node**. When two consumers in a group claim the same id, whether two
-listeners on one node or two nodes sharing an id, the broker refuses all but the first with
-`UNRELEASED_INSTANCE_ID`: the others never join the group and never receive a message.
+that **stays the same** across restarts. When two consumers in a group claim the same id, the broker refuses
+all but the first with `UNRELEASED_INSTANCE_ID`: the others never join the group and never receive a message.
 
-With several listeners in one group, give each its own stable id with
-`ListenToKafkaTopic(...).UseStaticMembership(...)` instead of a node-wide one. The default resolution
-(`POD_NAME` → `HOSTNAME` → machine name) matches the k8s `StatefulSet` idiom; supply your own when those
-aren't suitable:
+Each listener runs a consumer of its own, so the node-wide `UseStaticMembership(...)` id is not used verbatim
+<Badge type="tip" text="7.0" />: every listener without consumer options of its own uses
+`{node id}-{endpoint name}`, for example `orders-api-0-orders` for the `orders` topic on pod `orders-api-0`.
+That is distinct for each listener on a node and stable across restarts, so the node-wide id only has to be
+unique per node. A listener's own `ListenToKafkaTopic(...).UseStaticMembership(...)` id is used as given. The
+default resolution (`POD_NAME` → `HOSTNAME` → machine name) matches the k8s `StatefulSet` idiom; supply your
+own when those aren't suitable:
 
 ```csharp
 .UseStaticMembership(() => Environment.GetEnvironmentVariable("MY_INSTANCE"))
 ```
 
 Wolverine logs the resolved `group.instance.id` at startup so you can verify it, warns if no stable value
-could be resolved, and warns when two or more listeners would join one group with the same id. Avoid a single
-hard-coded literal applied to every node.
+could be resolved, and warns when two or more listeners would join one group with the same id (the same explicit
+id given to two listeners). Avoid a single hard-coded literal applied to every node.
 :::
 
 ### By-Key Concurrency Within a Partition 

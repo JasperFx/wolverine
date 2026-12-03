@@ -106,6 +106,18 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
     // The partitions the consume loop paused for back pressure. Only the consume loop touches it
     private readonly HashSet<TopicPartition> _pausedForBackPressure = new();
 
+    // GH-6128. How many consume attempts in a row failed because the consumer has ended for good, and whether this
+    // listener has already asked its listening agent for a rebuild. Only the consume loop touches the counter
+    private int _endedConsumerFailures;
+    private int _rebuildRequested;
+    private bool _consumerProvedHealthy;
+
+    /// <summary>
+    /// GH-6128. Consecutive "consumer has ended" failures before the listener is rebuilt. More than one, so a single
+    /// misclassified error never costs a rebuild.
+    /// </summary>
+    internal const int EndedConsumerFailuresBeforeRebuild = 3;
+
     public KafkaListener(KafkaTopic topic, KafkaConsumerOptions config,
         IKafkaConsumer<string, byte[]> consumer, string[] topicNames, IReceiver receiver,
         ILogger<KafkaListener> logger, TimeSpan drainTimeout, KafkaTransport? tenantTransport = null)
@@ -223,6 +235,25 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
             // StopAsync interrupted the poll. The next pass stops fetching
             return true;
         }
+        catch (Exception e) when (IsConsumerEnded(e))
+        {
+            // GH-6128. Dekaf ends a consumer's fetching for good on these, and every later ConsumeOneAsync throws
+            // again, so the receive loop's retry alone never recovers. Rethrown so the loop still logs and backs off
+            if (++_endedConsumerFailures >= EndedConsumerFailuresBeforeRebuild)
+            {
+                requestRebuild(e);
+            }
+
+            throw;
+        }
+
+        _endedConsumerFailures = 0;
+        if (!_consumerProvedHealthy)
+        {
+            // This consumer works, so the next rebuild of the topic's listener starts from the shortest delay again
+            _consumerProvedHealthy = true;
+            _endpoint.ConsumerProvedHealthy();
+        }
 
         if (maybe == null)
         {
@@ -288,6 +319,71 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// GH-6128. Whether a consume failure means this consumer has stopped fetching for good: an authentication or
+    /// authorization failure, or any other non-retriable Kafka error (OffsetOutOfRange under AutoOffsetReset.None,
+    /// say). Dekaf wraps fetch errors in a <see cref="Dekaf.Errors.ConsumeException"/>, so the wrapper is looked
+    /// through and the error it carries decides.
+    /// </summary>
+    internal static bool IsConsumerEnded(Exception exception)
+    {
+        for (var e = exception; e != null; e = e.InnerException)
+        {
+            switch (e)
+            {
+                case Dekaf.Errors.AuthenticationException:
+                case Dekaf.Errors.AuthorizationException:
+                    return true;
+                case Dekaf.Errors.ConsumeException:
+                    continue;
+                case Dekaf.Errors.KafkaException kafka:
+                    return !kafka.IsRetriable;
+            }
+        }
+
+        return false;
+    }
+
+    // GH-6128. A new consumer is the only thing that reads the partitions again, so ask the listening agent to
+    // rebuild this listener -- which builds a new one with a new consumer -- once the cause may have cleared. Off the
+    // receive loop: the restart stops this listener and waits for that very loop to finish.
+    private void requestRebuild(Exception cause)
+    {
+        if (Interlocked.Exchange(ref _rebuildRequested, 1) == 1) return;
+
+        var agent = _endpoint.Runtime?.Endpoints.FindListeningAgent(Address);
+        if (agent == null)
+        {
+            _logger.LogError(cause,
+                "The Kafka consumer for {Uri} has stopped fetching for good and no listening agent was found to rebuild it",
+                Address);
+            return;
+        }
+
+        var delay = _endpoint.NextConsumerRebuildDelay();
+        _logger.LogError(cause,
+            "The Kafka consumer for {Uri} has stopped fetching for good; rebuilding the listener with a new consumer in {Delay}",
+            Address, delay);
+
+        var stopping = _cancellation.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay, stopping);
+                await agent.RestartAsync();
+            }
+            catch (OperationCanceledException)
+            {
+                // The listener was stopped or torn down meanwhile, so whoever did that decides what happens next
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Could not rebuild the Kafka listener for {Uri}", Address);
+            }
+        }, CancellationToken.None);
     }
 
     // Tracks the record so no commit passes it, then maps it. Null for a poison pill, which is completed instead.

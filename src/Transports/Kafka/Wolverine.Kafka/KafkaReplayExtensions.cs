@@ -26,6 +26,21 @@ public static class KafkaReplayExtensions
         string? brokerName, CancellationToken token = default)
     {
         var runtime = host.GetRuntime();
+
+        // GH-6126. On a host that was built but never started no handler is compiled, so every record would find
+        // no handler, be counted as replayed and silently do nothing. Refuse rather than report a false success.
+        try
+        {
+            runtime.AssertHasStarted();
+        }
+        catch (WolverineHasNotStartedException e)
+        {
+            throw new InvalidOperationException(
+                "A Kafka replay needs a started host: until it starts, Wolverine has compiled no handlers and every " +
+                "replayed record would be dropped. Call IHost.StartAsync() first, or use the kafka-replay command, " +
+                "which starts the host with its external listeners disabled.", e);
+        }
+
         var transport = brokerName == null
             ? runtime.Options.Transports.GetOrCreate<KafkaTransport>()
             : runtime.Options.Transports.GetOrCreate<KafkaTransport>(new BrokerName(brokerName));

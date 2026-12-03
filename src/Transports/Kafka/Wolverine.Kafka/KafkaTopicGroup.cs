@@ -52,25 +52,8 @@ public class KafkaTopicGroup : KafkaTopic, IBrokerEndpoint
 
     // Re-implement IBrokerEndpoint for multi-topic support
 
-    new public async ValueTask<bool> CheckAsync()
-    {
-        if (Parent.Usage == KafkaUsage.ConsumeOnly) return true;
-
-        try
-        {
-            await using var client = await Parent.CreateProducerAsync(Parent.ProducerConfig);
-            foreach (var topicName in TopicNames)
-            {
-                await client.ProduceAsync(topicName, "ping", "ping"u8.ToArray(), CancellationToken.None);
-            }
-
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
+    // GH-6132. Reads the topics' metadata rather than producing into them; see KafkaTransport.TopicsExistAsync
+    new public ValueTask<bool> CheckAsync() => Parent.TopicsExistAsync(TopicNames);
 
     new public async ValueTask TeardownAsync(ILogger logger)
     {
