@@ -41,10 +41,13 @@ internal class EventForwardingRouter : IMessageRouteSource
                 return runtime.RoutingFor(wrappedType).Routes;
             }
 
-            MessageRoute[] innerRoutes = new ExplicitRouting().FindRoutes(wrappedType, runtime).OfType<MessageRoute>().ToArray();
+            // Keep every IMessageRoute the explicit rules produce, not only MessageRoute: a partitioned topology
+            // that matches IEvent<T> yields a ShardedMessageRoute, and filtering it out silently sent the event to
+            // its conventional local queue instead of the topology's slot queues.
+            IMessageRoute[] innerRoutes = new ExplicitRouting().FindRoutes(wrappedType, runtime).ToArray();
             if (!innerRoutes.Any())
             {
-                innerRoutes = new LocalRouting().FindRoutes(wrappedType, runtime).OfType<MessageRoute>().ToArray();
+                innerRoutes = new LocalRouting().FindRoutes(wrappedType, runtime).ToArray();
             }
 
             // First look for explicit transformations
