@@ -15,7 +15,8 @@ public abstract partial class MessageDatabase<T> : IFeatureSchema
         yield break;
     }
 
-    public ISchemaObject[] Objects => AllObjects().ToArray();
+    // GH-6137: every migration of the store reads its objects from here, and never drops what they do not declare
+    public ISchemaObject[] Objects => AddOnlyStoreSchema.AddOnly(AllObjects());
 
     Type IFeatureSchema.StorageType => GetType();
 
