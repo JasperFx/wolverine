@@ -270,7 +270,19 @@ internal class OracleQueueSender : IOracleQueueSender
                 insertCmd.With("type", messageType);
                 insertCmd.Parameters.Add(new OracleParameter("expires", OracleDbType.TimeStampTZ) { Value = (object?)keepUntil ?? DBNull.Value });
                 insertCmd.Parameters.Add(new OracleParameter("time", OracleDbType.TimeStampTZ) { Value = envelope.ScheduledTime!.Value });
-                await insertCmd.ExecuteNonQueryAsync(cancellationToken);
+
+                try
+                {
+                    await insertCmd.ExecuteNonQueryAsync(cancellationToken);
+                }
+                catch (OracleException e) when (e.Number == 1) // ORA-00001: unique constraint violated
+                {
+                    // GH-6156. Already scheduled, so all that is left is to retire the outgoing row. Oracle rolls back
+                    // only the failed statement, so this transaction still holds the row lock the SELECT ... FOR
+                    // UPDATE above took, and the delete below has to run inside it. The cleanup used to delete on a
+                    // second connection while this transaction was still open, and that delete waited on this
+                    // method's own lock, forever without a lock timeout
+                }
 
                 // Delete from outgoing
                 await using var deleteCmd = conn.CreateCommand(
@@ -285,22 +297,6 @@ internal class OracleQueueSender : IOracleQueueSender
             }
 
             await tx.CommitAsync(cancellationToken);
-        }
-        catch (OracleException e) when (e.Number == 1) // ORA-00001: unique constraint violated
-        {
-            // Clean up outgoing on duplicate
-            await using var cleanConn = await _dataSource.OpenConnectionAsync(cancellationToken);
-            try
-            {
-                await using var cleanCmd = cleanConn.CreateCommand(
-                    $"DELETE FROM {_queue.Parent.MessageStorageSchemaName}.{DatabaseConstants.OutgoingTable} WHERE id = :id");
-                cleanCmd.With("id", envelope.Id);
-                await cleanCmd.ExecuteNonQueryAsync(cancellationToken);
-            }
-            finally
-            {
-                await cleanConn.CloseAsync();
-            }
         }
         finally
         {
