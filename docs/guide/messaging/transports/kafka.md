@@ -1072,9 +1072,9 @@ opts.OnException<TransientException>()
 Each delay defines a tier. Wolverine auto-derives one retry topic per delay, named off the source topic
 (`orders.retry.1s`, `orders.retry.30s`, `orders.retry.5m`), auto-provisions them (when `AutoProvision()` is
 on), and runs a delayed consumer for each. Retry/exception metadata (source topic, tier, attempt count,
-first-failure time, exception) travels in headers. Every Kafka listener topic gets tiers except the dead letter
-topic and Wolverine's own tier topics, so a topic of your own that happens to contain `.retry.` in its name, like
-`billing.retry.requests`, gets tiers like any other.
+first-failure time, exception) travels in headers. Every Kafka listener topic gets tiers, including each topic of a
+`ListenToKafkaTopics(...)` group, except the dead letter topic and Wolverine's own tier topics, so a topic of your
+own that happens to contain `.retry.` in its name, like `billing.retry.requests`, gets tiers like any other.
 
 ::: tip Prefer the durable inbox when you have a database
 This is the **DB-free** retry path. If your app uses a database, Wolverine's `ScheduleRetry(...)` (→ the

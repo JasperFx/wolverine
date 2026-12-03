@@ -341,7 +341,7 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
                 // database DLQ, and on a storeless host it was simply dropped. The test covering this
                 // passed vacuously for months by consuming another suite's residue off the shared default
                 // DLQ topic.
-                tierTopic.NativeDeadLetterQueueEnabled = Topics[source].NativeDeadLetterQueueEnabled;
+                tierTopic.NativeDeadLetterQueueEnabled = retryTierSourceListener(source).NativeDeadLetterQueueEnabled;
                 // Stable group + earliest so a tier consumer never misses a just-produced retry record
                 // (a Latest consumer races the producer). Reads + commits its own retry-topic offsets.
                 tierTopic.ConsumerConfig = new KafkaConsumerOptions
@@ -365,19 +365,30 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
     /// </summary>
     internal IReadOnlyList<string> RetryTierSourceTopics(IReadOnlyCollection<TimeSpan> delays)
     {
-        var listeners = Topics
-            .Where(t => t.IsListener && t.TopicName != DeadLetterQueueTopicName
-                        && t.TopicName != KafkaTopic.WolverineTopicsName)
+        // GH-6127: the topics of a ListenToKafkaTopics(...) group are listened to as well, and the retry continuation
+        // moves their failures to {topic}.retry.{delay} the same way
+        var listened = Topics
+            .Where(t => t.IsListener && t.RetryTierDelay == null)
+            .Select(t => t.TopicName)
+            .Concat(TopicGroups.Where(g => g.IsListener).SelectMany(g => g.TopicNames))
+            .Where(name => name != DeadLetterQueueTopicName && name != KafkaTopic.WolverineTopicsName)
+            .Distinct()
             .ToList();
 
-        var tierNames = listeners
-            .SelectMany(t => delays.Select(delay => KafkaRetryNaming.RetryTopicName(t.TopicName, delay)))
+        var tierNames = listened
+            .SelectMany(name => delays.Select(delay => KafkaRetryNaming.RetryTopicName(name, delay)))
             .ToHashSet();
 
-        return listeners
-            .Where(t => t.RetryTierDelay == null && !tierNames.Contains(t.TopicName))
-            .Select(t => t.TopicName)
-            .ToList();
+        return listened.Where(name => !tierNames.Contains(name)).ToList();
+    }
+
+    // The listener a retry tier's source topic is read by: its own topic, or else the topic group that subscribes to
+    // it. Looked up without the Topics indexer, which would register a topic for every group member.
+    private KafkaTopic retryTierSourceListener(string topicName)
+    {
+        return Topics.TryFind(topicName, out var topic) && topic.IsListener
+            ? topic
+            : TopicGroups.First(g => g.IsListener && g.TopicNames.Contains(topicName));
     }
 
     // GH-3139: surface the resolved group.instance.id so operators can verify per-node uniqueness, and
