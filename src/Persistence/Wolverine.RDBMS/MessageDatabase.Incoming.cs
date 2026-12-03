@@ -387,52 +387,14 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
     }
 
     /// <summary>
-    /// GH-6142. How many times a mark-as-handled that was chosen as a deadlock victim is tried before the failure goes
-    /// back to the caller
-    /// </summary>
-    internal const int MarkAsHandledDeadlockAttempts = 3;
-
-    /// <summary>
     /// GH-6142. True when <paramref name="exception"/> says this statement was rolled back as a deadlock victim, so
     /// running it again is expected to succeed. Recognized by MySQL and SQL Server
     /// </summary>
     protected virtual bool isDeadlock(Exception exception) => false;
 
-    /// <summary>
-    /// GH-6142. A mark-as-handled that loses a deadlock is retried here, and logged at Information, rather than in
-    /// DurableReceiver's retry block, which logs every failure at Error. A deadlock victim's work is rolled back, and
-    /// marking a row Handled again changes nothing that matters, so the statements are safe to repeat. A deadlock on the last attempt, and any other failure, goes back to the
-    /// caller as before
-    /// </summary>
-    private async Task retryDeadlockedMarkAsync(int count, Func<Task> mark)
+    private Task retryDeadlockedMarkAsync(int count, Func<Task> mark)
     {
-        for (var attempt = 1;; attempt++)
-        {
-            try
-            {
-                await mark().ConfigureAwait(false);
-                return;
-            }
-            catch (Exception e) when (attempt < MarkAsHandledDeadlockAttempts && isDeadlockOrWraps(e) &&
-                                      !_cancellation.IsCancellationRequested)
-            {
-                Logger.LogInformation(
-                    "Marking {Count} envelope(s) as handled in database {Database} was chosen as a deadlock victim; retrying (attempt {Attempt} of {Attempts}): {Message}",
-                    count, Name, attempt, MarkAsHandledDeadlockAttempts, e.Message);
-
-                await Task.Delay(attempt * 25, _cancellation).ConfigureAwait(false);
-            }
-        }
-    }
-
-    private bool isDeadlockOrWraps(Exception? exception)
-    {
-        for (var e = exception; e != null; e = e.InnerException)
-        {
-            if (isDeadlock(e)) return true;
-        }
-
-        return false;
+        return MarkAsHandledDeadlockRetry.ExecuteAsync(count, Name, mark, isDeadlock, Logger, _cancellation);
     }
 
     /// <summary>
