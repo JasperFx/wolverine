@@ -293,6 +293,10 @@ public static async Task<ServiceAlertOverrides?> Get(string serviceName, IDocume
 
 The generated OpenAPI follows: the endpoint advertises `200` and `204` rather than `200` and `404`.
 
+On .NET 11, Microsoft.AspNetCore.OpenApi describes every response of an endpoint with a nullable return as
+`oneOf: [null, T]`. Wolverine never writes that `null`, so Wolverine.Http removes the `null` branch again and the
+`200` (and any `400` `ProblemDetails`) response references its type directly. <Badge type="tip" text="7.0" />
+
 `[NoContentIfMissing]` can also go on the endpoint *class*, where it applies to every endpoint method in
 that class. A method level declaration always wins over a class level one, and `[NotFoundIfMissing]` is
 how a single method opts back out.

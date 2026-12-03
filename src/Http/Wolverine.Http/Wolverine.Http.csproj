@@ -41,6 +41,17 @@
         -->
     </ItemGroup>
 
+    <ItemGroup Condition=" '$(TargetFramework)' == 'net11.0' ">
+        <!--
+          GH-6113: on .NET 11 only, Wolverine.Http registers an IOpenApiOperationTransformer that undoes
+          ASP.NET Core 11's oneOf [null, T] wrapping of every response of an endpoint with a nullable
+          resource return (Wolverine answers null with an empty 404/204, never a null body). net10.0 does
+          not wrap, so it takes no dependency. ExcludeAssets keeps the package's XML comment source
+          generator and build targets out of this project; neither flows to consumers either way.
+        -->
+        <PackageReference Include="Microsoft.AspNetCore.OpenApi" ExcludeAssets="analyzers;build" />
+    </ItemGroup>
+
     <ItemGroup>
         <!--
             The Wolverine.CritterWatch.Http companion package uses

@@ -66,7 +66,11 @@ public class openapi_3_2_document_shape : IAsyncLifetime
         operations(v32).ShouldBe(expected);
     }
 
-    /// <summary>route + verb -> request content types and response codes, the shape a client is generated from</summary>
+    /// <summary>
+    ///     route + verb -> request content types, then each response code with its content types and schemas: the
+    ///     shape a client is generated from. GH-6113 added the response schemas, which is where a nullable
+    ///     <c>oneOf: [null, T]</c> would show up.
+    /// </summary>
     private static string[] operations(string text)
     {
         using var document = JsonDocument.Parse(text);
@@ -79,12 +83,27 @@ public class openapi_3_2_document_shape : IAsyncLifetime
                     ? string.Join(",", body.GetProperty("content").EnumerateObject().Select(x => x.Name))
                     : "";
                 var responses = string.Join(",",
-                    operation.Value.GetProperty("responses").EnumerateObject().Select(x => x.Name));
+                    operation.Value.GetProperty("responses").EnumerateObject().Select(describeResponse));
                 list.Add($"{operation.Name.ToUpperInvariant()} {path.Name} [{content}] -> {responses}");
             }
         }
 
         return list.OrderBy(x => x).ToArray();
+    }
+
+    private static string describeResponse(JsonProperty response)
+    {
+        if (!response.Value.TryGetProperty("content", out var content))
+        {
+            return response.Name;
+        }
+
+        var media = content.EnumerateObject().Select(x =>
+            x.Value.TryGetProperty("schema", out var schema)
+                ? $"{x.Name}={JsonSerializer.Serialize(schema)}"
+                : x.Name);
+
+        return $"{response.Name}{{{string.Join(";", media)}}}";
     }
 
     private static void assertShape(string text)
@@ -115,6 +134,13 @@ public class openapi_3_2_document_shape : IAsyncLifetime
         // DataAnnotations middleware advertises its validation problem response
         var validated = paths.GetProperty("/compat/validation/sync").GetProperty("post").GetProperty("responses");
         validated.TryGetProperty("400", out _).ShouldBeTrue();
+
+        // GH-6113: a Task<T?> endpoint's 200 and 400 are the resource and ProblemDetails, never oneOf [null, T]
+        var nullable = paths.GetProperty("/compat/nullable/{name}").GetProperty("get").GetProperty("responses");
+        nullable.GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema")
+            .GetProperty("$ref").GetString().ShouldBe("#/components/schemas/CompatDto");
+        nullable.GetProperty("400").GetProperty("content").GetProperty("application/problem+json")
+            .GetProperty("schema").GetProperty("$ref").GetString().ShouldBe("#/components/schemas/ProblemDetails");
     }
 }
 #endif
