@@ -2107,6 +2107,107 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
         stored.ExceptionMessage.ShouldBe("Kaboom!");
     }
 
+    // One message id received at two destinations: under IdAndDestination these are two different messages
+    private (Envelope First, Envelope Second) oneIdAtTwoDestinations()
+    {
+        var first = ObjectMother.Envelope();
+        first.Status = EnvelopeStatus.Incoming;
+        first.Destination = new Uri("stub://one");
+
+        var second = ObjectMother.Envelope();
+        second.Id = first.Id;
+        second.Status = EnvelopeStatus.Incoming;
+        second.Destination = new Uri("stub://two");
+
+        return (first, second);
+    }
+
+    /// <summary>
+    /// GH-6158. Under <see cref="MessageIdentity.IdAndDestination"/> dead-lettering one destination's copy of a message
+    /// retires that copy's inbox row only. The copy at the other destination is a different message whose own handler
+    /// may not have run yet
+    /// </summary>
+    [Fact]
+    public async Task dead_lettering_one_destination_leaves_the_same_id_at_another_destination_alone()
+    {
+        if (identityStyle() != MessageIdentity.IdAndDestination) return;
+
+        var (first, second) = oneIdAtTwoDestinations();
+        await thePersistence.Inbox.StoreIncomingAsync(first);
+        await thePersistence.Inbox.StoreIncomingAsync(second);
+
+        await thePersistence.Inbox.MoveToDeadLetterStorageAsync(first, new DivideByZeroException("Kaboom!"));
+
+        var incoming = await thePersistence.Admin.AllIncomingAsync();
+        incoming.ShouldNotContain(x => x.Id == first.Id && x.Destination == first.Destination);
+        incoming.ShouldContain(x => x.Id == second.Id && x.Destination == second.Destination,
+            "The copy of the message at the other destination was not dead lettered, so its inbox row has to stay");
+    }
+
+    /// <summary>
+    /// GH-6153. Under <see cref="MessageIdentity.IdAndDestination"/> each destination's copy of a message gets a dead
+    /// letter of its own. RavenDB and Cosmos DB keyed the dead letter by the envelope id alone, so the second dead
+    /// letter overwrote the first while both inbox rows were deleted: one destination's dead letter was lost
+    /// </summary>
+    [Fact]
+    public async Task the_same_id_dead_lettered_at_two_destinations_keeps_both_dead_letters()
+    {
+        if (identityStyle() != MessageIdentity.IdAndDestination) return;
+
+        var (first, second) = oneIdAtTwoDestinations();
+        await thePersistence.Inbox.StoreIncomingAsync(first);
+        await thePersistence.Inbox.StoreIncomingAsync(second);
+
+        await thePersistence.Inbox.MoveToDeadLetterStorageAsync(first, new DivideByZeroException("one"));
+        await thePersistence.Inbox.MoveToDeadLetterStorageAsync(second, new DivideByZeroException("two"));
+
+        (await thePersistence.Admin.AllIncomingAsync()).ShouldNotContain(x => x.Id == first.Id);
+
+        var all = await thePersistence.DeadLetters.QueryAsync(new DeadLetterEnvelopeQuery(TimeRange.AllTime()),
+            CancellationToken.None);
+        all.Envelopes.Where(x => x.Id == first.Id).Select(x => x.ExceptionMessage).OrderBy(x => x)
+            .ShouldBe(["one", "two"]);
+
+        var byIds = await thePersistence.DeadLetters.QueryAsync(new DeadLetterEnvelopeQuery([first.Id]),
+            CancellationToken.None);
+        byIds.Envelopes.Select(x => x.ExceptionMessage).OrderBy(x => x).ShouldBe(["one", "two"]);
+
+        (await thePersistence.DeadLetters.DeadLetterEnvelopeByIdAsync(first.Id)).ShouldNotBeNull();
+    }
+
+    /// <summary>
+    /// GH-6153. Replaying or discarding by message id reaches the dead letter of every destination that id was
+    /// dead lettered at
+    /// </summary>
+    [Fact]
+    public async Task replay_and_discard_by_id_reach_the_dead_letter_of_every_destination()
+    {
+        if (identityStyle() != MessageIdentity.IdAndDestination) return;
+
+        var (first, second) = oneIdAtTwoDestinations();
+        await thePersistence.Inbox.StoreIncomingAsync(first);
+        await thePersistence.Inbox.StoreIncomingAsync(second);
+        await thePersistence.Inbox.MoveToDeadLetterStorageAsync(first, new DivideByZeroException("one"));
+        await thePersistence.Inbox.MoveToDeadLetterStorageAsync(second, new DivideByZeroException("two"));
+
+        var replayed = await thePersistence.DeadLetters.ReplayMatchingAsync(new DeadLetterEnvelopeQuery([first.Id]),
+            CancellationToken.None);
+        // A store may not report counts (DeadLetterOperationResult.NotReported)
+        if (replayed.Affected.HasValue) replayed.Affected.Value.ShouldBe(2);
+
+        var afterReplay = await thePersistence.DeadLetters.QueryAsync(new DeadLetterEnvelopeQuery([first.Id]),
+            CancellationToken.None);
+        afterReplay.Envelopes.Count.ShouldBe(2);
+        afterReplay.Envelopes.ShouldAllBe(x => x.Replayable);
+
+        var discarded = await thePersistence.DeadLetters.DiscardMatchingAsync(new DeadLetterEnvelopeQuery([first.Id]),
+            CancellationToken.None);
+        if (discarded.Affected.HasValue) discarded.Affected.Value.ShouldBe(2);
+
+        (await thePersistence.DeadLetters.QueryAsync(new DeadLetterEnvelopeQuery([first.Id]), CancellationToken.None))
+            .Envelopes.ShouldBeEmpty();
+    }
+
     /// <summary>
     /// Contract test for https://github.com/JasperFx/wolverine/issues/2576.
     ///

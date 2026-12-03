@@ -99,7 +99,11 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
     private async Task stageDeadLetterMoveAsync(IAsyncDocumentSession session, Envelope envelope, Exception? exception)
     {
         session.Delete(_identity(envelope));
-        var dlq = new DeadLetterMessage(envelope, exception, _options.Durability.DeadLetterFingerprinter);
+        var dlq = new DeadLetterMessage(envelope, exception, _options.Durability.DeadLetterFingerprinter)
+        {
+            // GH-6153. Includes the destination under MessageIdentity.IdAndDestination
+            Id = DeadLetterIdFor(envelope)
+        };
 
         if (envelope.DeliverBy.HasValue)
         {
