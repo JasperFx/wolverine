@@ -678,7 +678,8 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
             eventTable.AddColumn("event_name", "varchar(500)").NotNull();
             // GH-5498: the age sweep filters on timestamp. Without this index it was a full scan that
             // next-key locked every row in the table under REPEATABLE READ and deadlocked with the row trim.
-            // It has to live here: an index added outside Wolverine is dropped by the next migration.
+            // It has to live here, so that every migration creates it. (Before GH-6137 an index added outside Wolverine
+            // was also dropped by the next migration; the store's tables are add-only now.)
             eventTable.AddColumn<DateTimeOffset>("timestamp").DefaultValueByExpression("(UTC_TIMESTAMP(6))").NotNull()
                 .AddIndex();
             eventTable.AddColumn("description", $"varchar({NodeRecord.DescriptionLength})").AllowNulls();

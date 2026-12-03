@@ -150,7 +150,8 @@ internal partial class OracleMessageStore
     {
         await using var conn = await _dataSource.OpenConnectionAsync(_cancellation);
 
-        var objects = AllObjects().ToArray();
+        // GH-6137: never drop what the store's objects do not declare
+        var objects = AddOnlyStoreSchema.AddOnly(AllObjects());
         foreach (var obj in objects)
         {
             // The Oracle builder, not the default one: ODP.NET will not execute several statements
