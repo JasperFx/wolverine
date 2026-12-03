@@ -14,18 +14,24 @@ public partial class CosmosDbMessageStore : IDeadLetters
         return $"deadletter|{id}";
     }
 
+    /// <summary>
+    /// GH-6153. The document id of the dead letter for this envelope. Under <see cref="MessageIdentity.IdOnly" />, and
+    /// for an envelope with no destination, it is <c>deadletter|{id}</c> as it always was. Under
+    /// <see cref="MessageIdentity.IdAndDestination" /> the destination is part of the message's identity, so it is part
+    /// of the dead letter's id too: keyed by the envelope id alone, the dead letter of one destination overwrote the
+    /// other's
+    /// </summary>
+    internal string DeadLetterIdFor(Envelope envelope)
+    {
+        return _options.Durability.MessageIdentity == MessageIdentity.IdAndDestination && envelope.Destination != null
+            ? $"deadletter|{envelope.Id}|{destinationIdPart(envelope)}"
+            : DlqId(envelope.Id);
+    }
+
     public async Task<DeadLetterEnvelope?> DeadLetterEnvelopeByIdAsync(Guid id, string? tenantId = null)
     {
-        try
-        {
-            var response = await _container.ReadItemAsync<DeadLetterMessage>(DlqId(id),
-                new PartitionKey(DocumentTypes.DeadLetterPartition));
-            return response.Resource.ToEnvelope();
-        }
-        catch (CosmosException e) when (e.StatusCode == HttpStatusCode.NotFound)
-        {
-            return null;
-        }
+        var messages = await readByIdsAsync([id], CancellationToken.None);
+        return messages.FirstOrDefault()?.ToEnvelope();
     }
 
     public async Task<IReadOnlyList<DeadLetterQueueCount>> SummarizeAllAsync(string serviceName, TimeRange range,
@@ -81,20 +87,7 @@ public partial class CosmosDbMessageStore : IDeadLetters
     {
         if (query.MessageIds != null && query.MessageIds.Any())
         {
-            var envelopes = new List<DeadLetterEnvelope>();
-            foreach (var id in query.MessageIds)
-            {
-                try
-                {
-                    var response = await _container.ReadItemAsync<DeadLetterMessage>(DlqId(id),
-                        new PartitionKey(DocumentTypes.DeadLetterPartition), cancellationToken: token);
-                    envelopes.Add(response.Resource.ToEnvelope());
-                }
-                catch (CosmosException e) when (e.StatusCode == HttpStatusCode.NotFound)
-                {
-                    // Skip missing
-                }
-            }
+            var envelopes = (await readByIdsAsync(query.MessageIds, token)).Select(x => x.ToEnvelope()).ToList();
 
             envelopes = envelopes.Where(e => query.MatchesHeaders(e.Envelope) && query.MatchesArchived(e.ArchivedAt)).ToList();
 
@@ -284,8 +277,20 @@ public partial class CosmosDbMessageStore : IDeadLetters
         return await LoadDeadLettersByQuery(query, archived, token);
     }
 
+    /// <summary>
+    /// Every dead letter stored for these envelope ids. Under <see cref="MessageIdentity.IdOnly" /> that is the point
+    /// read of <c>deadletter|{id}</c> it always was. GH-6153: under <see cref="MessageIdentity.IdAndDestination" /> an id
+    /// has a dead letter per destination, and a dead letter written by an earlier version is still at
+    /// <c>deadletter|{id}</c>, so they are found by their envelope id, which every dead letter has always carried. No
+    /// migration is needed
+    /// </summary>
     private async Task<List<DeadLetterMessage>> readByIdsAsync(Guid[] ids, CancellationToken token)
     {
+        if (_options.Durability.MessageIdentity == MessageIdentity.IdAndDestination)
+        {
+            return await queryByEnvelopeIdsAsync(ids, token);
+        }
+
         var messages = new List<DeadLetterMessage>();
         foreach (var id in ids)
         {
@@ -299,6 +304,31 @@ public partial class CosmosDbMessageStore : IDeadLetters
             {
                 // Skip missing
             }
+        }
+
+        return messages;
+    }
+
+    private async Task<List<DeadLetterMessage>> queryByEnvelopeIdsAsync(Guid[] ids, CancellationToken token)
+    {
+        var messages = new List<DeadLetterMessage>();
+        if (ids.Length == 0) return messages;
+
+        var query = new QueryDefinition(
+                "SELECT * FROM c WHERE c.docType = @docType AND ARRAY_CONTAINS(@envelopeIds, c.envelopeId)")
+            .WithParameter("@docType", DocumentTypes.DeadLetter)
+            .WithParameter("@envelopeIds", ids.Distinct().ToArray());
+
+        using var iterator = _container.GetItemQueryIterator<DeadLetterMessage>(query,
+            requestOptions: new QueryRequestOptions
+            {
+                PartitionKey = new PartitionKey(DocumentTypes.DeadLetterPartition)
+            });
+
+        while (iterator.HasMoreResults)
+        {
+            var response = await iterator.ReadNextAsync(token);
+            messages.AddRange(response);
         }
 
         return messages;
@@ -382,23 +412,25 @@ public partial class CosmosDbMessageStore : IDeadLetters
 
     public async Task EditAndReplayAsync(Guid envelopeId, byte[] newBody, CancellationToken token)
     {
-        try
+        // GH-6153. Under IdAndDestination, the dead letter of every destination this envelope id was dead lettered at,
+        // as the relational stores update every row with the id
+        foreach (var message in await readByIdsAsync([envelopeId], token))
         {
-            var response = await _container.ReadItemAsync<DeadLetterMessage>(DlqId(envelopeId),
-                new PartitionKey(DocumentTypes.DeadLetterPartition), cancellationToken: token);
-            var message = response.Resource;
-
             // Deserialize the stored envelope, replace its Data with the new message body, re-serialize
             var envelope = EnvelopeSerializer.Deserialize(message.Body);
             envelope.Data = newBody;
             message.Body = EnvelopeSerializer.Serialize(envelope);
             message.Replayable = true;
-            await _container.ReplaceItemAsync(message, message.Id,
-                new PartitionKey(DocumentTypes.DeadLetterPartition), cancellationToken: token);
-        }
-        catch (CosmosException e) when (e.StatusCode == HttpStatusCode.NotFound)
-        {
-            // Already gone
+
+            try
+            {
+                await _container.ReplaceItemAsync(message, message.Id,
+                    new PartitionKey(DocumentTypes.DeadLetterPartition), cancellationToken: token);
+            }
+            catch (CosmosException e) when (e.StatusCode == HttpStatusCode.NotFound)
+            {
+                // Already gone
+            }
         }
     }
 
