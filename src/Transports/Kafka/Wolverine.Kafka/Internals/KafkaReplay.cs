@@ -90,8 +90,22 @@ internal sealed class KafkaReplay
 
         // Disposing the consumer closes it. With no group there is nothing to commit, so the live group's offsets
         // are untouched.
-        while (remaining.Count > 0 && !token.IsCancellationRequested)
+        while (!token.IsCancellationRequested)
         {
+            // GH-6131. A partition is done once the consumer's position reaches its end, not when a record at
+            // end - 1 arrives: the position also moves past the commit and abort markers of transactions and
+            // past aborted records, which are never handed out, so a range that ends with one of them ends too.
+            foreach (var finished in remaining.Where(x => consumer.Positions.GetPosition(x) >= ends[x]).ToList())
+            {
+                remaining.Remove(finished);
+                consumer.Partitions.Pause([finished]);
+            }
+
+            if (remaining.Count == 0)
+            {
+                break;
+            }
+
             ConsumeResult<string, byte[]>? maybe;
             try
             {
@@ -116,9 +130,7 @@ internal sealed class KafkaReplay
 
             if (result.Offset >= ends[tp])
             {
-                // Reached this partition's end boundary; stop pulling from it.
-                remaining.Remove(tp);
-                consumer.Partitions.Pause([tp]);
+                // Past this partition's end boundary, so not replayed. The position check above ends it.
                 continue;
             }
 
@@ -141,12 +153,6 @@ internal sealed class KafkaReplay
 
             await pipeline.InvokeAsync(envelope, callback);
             replayed++;
-
-            if (result.Offset + 1 >= ends[tp])
-            {
-                remaining.Remove(tp);
-                consumer.Partitions.Pause([tp]);
-            }
         }
 
         _logger.LogInformation("Finished Kafka replay of topic {Topic}: {Count} record(s) replayed",
