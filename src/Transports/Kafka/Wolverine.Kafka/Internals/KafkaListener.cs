@@ -153,10 +153,11 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
         _loop.Start();
 
         // Registered with the transport of the cluster it consumes, for the health check
-        clusterTransport.TrackClient(this);
+        ClusterTransport.TrackClient(this);
     }
 
-    private KafkaTransport clusterTransport => _tenantTransport ?? _endpoint.Parent;
+    // The cluster this listener consumes: a tenant's own under broker-per-tenant (GH-3303), else its topic's transport
+    internal KafkaTransport ClusterTransport => _tenantTransport ?? _endpoint.Parent;
 
     // One consume-and-dispatch pass. ConsumeOneAsync waits up to the poll timeout for a record; a null result means
     // a quiet topic, so just loop. An OperationCanceledException from shutdown ends the loop; any other consume
@@ -566,7 +567,7 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
 
     public async ValueTask DisposeAsync()
     {
-        clusterTransport.ForgetClient(this);
+        ClusterTransport.ForgetClient(this);
         await teardownAsync();
 
         if (_loopUnresponsive)
@@ -710,7 +711,7 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
     public async Task MoveToErrorsAsync(Envelope envelope, Exception exception)
     {
         // Broker-per-tenant (GH-3303): a tenant listener must DLQ onto its own cluster, not the shared one.
-        var transport = clusterTransport;
+        var transport = ClusterTransport;
         var dlqTopicName = transport.DeadLetterQueueTopicName;
 
         try
