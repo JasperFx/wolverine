@@ -81,7 +81,8 @@ internal partial class OracleMessageStore : IDatabase
 
         public override IFeatureSchema[] BuildFeatureSchemas() => [this];
 
-        public ISchemaObject[] Objects => _store.AllObjects().ToArray();
+        // GH-6137: never drop what the store's objects do not declare
+        public ISchemaObject[] Objects => AddOnlyStoreSchema.AddOnly(_store.AllObjects());
 
         Type IFeatureSchema.StorageType => typeof(OracleMessageStore);
 

@@ -43,8 +43,10 @@ internal class MessageStoreResource : IStatefulResource
         // An explicit setup call ("resources setup" / IHost.SetupResources()) is itself the
         // intent to provision the storage, so Setup always migrates with CreateOrUpdate
         // regardless of the configured AutoCreate — including CreateOnly. This is deliberately
-        // broader than Weasel's DatabaseResource.Setup, which only promotes None to CreateOrUpdate;
-        // CreateOrUpdate never drops existing data, so it's safe for the explicit setup path
+        // broader than Weasel's DatabaseResource.Setup, which only promotes None to CreateOrUpdate.
+        // CreateOrUpdate drops what a table model does not declare (jasperfx#873), but the relational
+        // stores mark their tables AddOnlyMigrations (GH-6137), so an older version's setup keeps the
+        // columns and indexes a newer version added
         return _persistence.Admin.MigrateAsync(AutoCreate.CreateOrUpdate);
     }
 
