@@ -247,17 +247,17 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
         // transport, re-pointing it at the tenant's own cluster. Producers/consumers/admin clients are lazy,
         // so there is no live connection to open here — but when AutoProvision is on we must create the shared
         // topic topology (including the DLQ topic) on every tenant cluster, since each is a separate broker.
-        if (Tenants.Any())
+        foreach (var tenant in Tenants)
         {
-            foreach (var tenant in Tenants)
-            {
-                tenant.Compile(this, runtime.Options);
-            }
+            tenant.Compile(this, runtime.Options);
+        }
 
-            if (AutoProvision)
-            {
-                await provisionTenantTopicsAsync(runtime);
-            }
+        // GH-6109: once the retry tiers and the tenants' options exist, so every consumer the listeners build is counted
+        WarnOnSharedGroupInstanceIds(runtime.LoggerFactory.CreateLogger<KafkaTransport>());
+
+        if (Tenants.Any() && AutoProvision)
+        {
+            await provisionTenantTopicsAsync(runtime);
         }
     }
 
@@ -380,8 +380,8 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
             .ToList();
     }
 
-    // GH-3139: surface the resolved group.instance.id so operators can verify per-node uniqueness, and
-    // warn loudly if static membership was requested but no stable id could be resolved.
+    // GH-3139: surface the resolved group.instance.id so operators can verify it, and warn loudly if static
+    // membership was requested but no stable id could be resolved.
     private void warnOnStaticMembership(IWolverineRuntime runtime)
     {
         var logger = runtime.LoggerFactory.CreateLogger<KafkaTransport>();
@@ -393,13 +393,13 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
             if (string.IsNullOrWhiteSpace(instanceId))
             {
                 logger.LogWarning(
-                    "Kafka static membership was requested ({Scope}) but no stable group.instance.id could be resolved (checked the supplied source, POD_NAME, HOSTNAME, and machine name). Static membership will not take effect and rolling restarts may trigger partition rebalancing. Provide an explicit per-node id via UseStaticMembership(...).",
+                    "Kafka static membership was requested ({Scope}) but no stable group.instance.id could be resolved (checked the supplied source, POD_NAME, HOSTNAME, and machine name). Static membership will not take effect and rolling restarts may trigger partition rebalancing. Provide an explicit id via UseStaticMembership(...).",
                     scope);
             }
             else
             {
                 logger.LogInformation(
-                    "Kafka static membership enabled ({Scope}) with group.instance.id '{InstanceId}'. Ensure this value is unique per node and stable across restarts of the same node.",
+                    "Kafka static membership enabled ({Scope}) with group.instance.id '{InstanceId}'. Ensure this value is unique per consumer in its group and stable across restarts of the same node.",
                     scope, instanceId);
             }
         }
@@ -409,6 +409,42 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
         foreach (var topic in Topics.Where(x => x.StaticMembershipRequested))
         {
             Check(true, topic.GetEffectiveConsumerConfig().GroupInstanceId, $"topic '{topic.TopicName}'");
+        }
+    }
+
+    // GH-6109: every consumer in a group needs a group.instance.id of its own, and each listener runs its own
+    // consumer. The broker refuses all but one of the consumers that share an id with UNRELEASED_INSTANCE_ID,
+    // and Dekaf only logs that at Debug, so say it here. A stopgap until each listener gets an id of its own.
+    // A listener can point ConfigureConsumer(...) at a cluster of its own, and each tenant has one, where the same
+    // group and id are another group, so the cluster is part of the key.
+    internal void WarnOnSharedGroupInstanceIds(ILogger logger)
+    {
+        var shared = endpoints()
+            .Where(x => x.IsListener && !x.IsHotTail)
+            .SelectMany(consumersOf)
+            .Where(x => x.Config.GroupInstanceId.IsNotEmpty())
+            .GroupBy(x => (x.Config.BootstrapServers, x.Config.GroupId, x.Config.GroupInstanceId))
+            .Where(x => x.Count() > 1);
+
+        foreach (var group in shared)
+        {
+            logger.LogWarning(
+                "Kafka listeners {Listeners} would all join consumer group '{GroupId}' with group.instance.id '{InstanceId}'. Every consumer in a group needs a group.instance.id of its own, so the broker refuses all but one of them with UNRELEASED_INSTANCE_ID and the others never receive messages. Give each listener its own id with ListenToKafkaTopic(...).UseStaticMembership(...), or use static membership for one listener per group. See GH-6109.",
+                string.Join(", ", group.Select(x => x.Listener)), group.Key.GroupId, group.Key.GroupInstanceId);
+        }
+    }
+
+    // The consumers a listening endpoint builds: one on the default cluster, and one on each tenant's cluster when it
+    // is tenant aware (KafkaTopic.BuildListenerAsync)
+    private IEnumerable<(string Listener, KafkaConsumerOptions Config)> consumersOf(KafkaTopic endpoint)
+    {
+        yield return (endpoint.Uri.ToString(), endpoint.GetEffectiveConsumerConfig());
+
+        if (endpoint.TenancyBehavior != TenancyBehavior.TenantAware) yield break;
+
+        foreach (var tenant in Tenants)
+        {
+            yield return ($"{endpoint.Uri} (tenant '{tenant.TenantId}')", endpoint.GetTenantConsumerConfig(tenant));
         }
     }
 

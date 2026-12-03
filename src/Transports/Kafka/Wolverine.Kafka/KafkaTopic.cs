@@ -259,6 +259,11 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
         config.ConnectLike(tenant.Transport.ConsumerConfig);
         config.InheritDefaultsFrom(tenant.Transport.ConsumerConfig);
 
+        // GH-6109: as on the default cluster, a topic with consumer options of its own, a retry tier included, keeps
+        // only its own group.instance.id. The node's is the one plain listener's, and every consumer in a group needs
+        // one of its own
+        if (ConsumerConfig != null) config.GroupInstanceId = ConsumerConfig.GroupInstanceId;
+
         return config;
     }
 
