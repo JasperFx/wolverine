@@ -109,6 +109,13 @@ internal class DurabilityAgent : IAgent
         {
             var batch = new DatabaseOperationBatch(_database, buildOperationBatch());
             _runningBlock.Post(batch);
+
+            // GH-6142: the stale-inbox sweep runs on its own when it cannot be one statement in the batch
+            if (_runtime.Options.Durability.InboxStaleTime.HasValue && StaleInboxSweep.RunsOnItsOwn(_database))
+            {
+                _runningBlock.Post(new ReleaseStaleIncomingEnvelopesCommand(_database, _runtime.Options.Durability,
+                    DateTimeOffset.UtcNow));
+            }
         }, _settings, recoveryStart, _settings.ScheduledJobPollingTime);
 
         // GH-3971: the orphaned-message sweep used to be appended to the recovery batch above, which put
@@ -398,7 +405,8 @@ internal class DurabilityAgent : IAgent
             ops.Add(new BumpStaleOutgoingEnvelopesOperation(_database.DbObjectNameFor(DatabaseConstants.OutgoingTable), _runtime.Options.Durability, now));
         }
 
-        if (_runtime.Options.Durability.InboxStaleTime.HasValue)
+        // GH-6142: or as a command of its own, posted after this batch. See ReleaseStaleIncomingEnvelopesCommand
+        if (_runtime.Options.Durability.InboxStaleTime.HasValue && !StaleInboxSweep.RunsOnItsOwn(_database))
         {
             ops.Add(new BumpStaleIncomingEnvelopesOperation(incomingTable, _runtime.Options.Durability, now));
         }

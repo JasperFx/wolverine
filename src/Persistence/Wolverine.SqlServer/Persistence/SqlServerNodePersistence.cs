@@ -92,20 +92,18 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
 
     public async Task DeleteAsync(Guid nodeId, int assignedNodeNumber)
     {
-        await using var conn = new SqlConnection(_settings.ConnectionString);
-        await conn.OpenAsync();
+        await using (var conn = new SqlConnection(_settings.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await CommandExtensions.CreateCommand(conn, $"delete from {_nodeTable} where id = @id")
+                .With("id", nodeId)
+                .ExecuteNonQueryAsync();
+            await conn.CloseAsync();
+        }
 
-        // GH-4739: the `owner_id <> 0` clauses are what let these two updates seek the FILTERED owner
-        // indexes (predicate `owner_id <> 0`) rather than scan the tables. A parameterized
-        // `owner_id = @number` alone cannot use a filtered index -- the cached plan must stay correct for
-        // @number = 0 -- so a departing node held update locks across the whole inbox while the fleet was
-        // mid-deploy, which is exactly the statement the GH-4739 reporter caught in Query Store.
-        await CommandExtensions.CreateCommand(conn, $"delete from {_nodeTable} where id = @id;update {_settings.SchemaName}.{IncomingTable} set {OwnerId} = 0 where {OwnerId} = @number and {OwnerId} <> 0;update {_settings.SchemaName}.{OutgoingTable} set {OwnerId} = 0 where {OwnerId} = @number and {OwnerId} <> 0;")
-            .With("id", nodeId)
-            .With("number", assignedNodeNumber)
-            .ExecuteNonQueryAsync();
-
-        await conn.CloseAsync();
+        // GH-6142: the node's envelopes go back to any node by key, not with an update that seeks the owner index,
+        // which deadlocked with mark-as-handled. The GH-4739 `owner_id <> 0` clause is in that release's predicate
+        await _database.Admin.ReleaseAllOwnershipAsync(assignedNodeNumber);
     }
 
     public async Task<IReadOnlyList<WolverineNode>> LoadAllNodesAsync(CancellationToken cancellationToken)
