@@ -1,4 +1,5 @@
 using JasperFx.Core;
+using Microsoft.Data.SqlClient;
 using Wolverine.RDBMS;
 
 namespace Wolverine.SqlServer.Transport;
@@ -161,5 +162,35 @@ select count(*) from @moved
     private static string sqlType(string column)
     {
         return column is Seq or QueueTable.QueueOrderColumn ? "bigint" : "datetimeoffset";
+    }
+
+    /// <summary>
+    ///     GH-6149. Runs <see cref="MoveScheduledToReadyQueue(SqlServerQueue, SqlServerQueueLayout, int)"/> in one
+    ///     transaction. Its DELETE and INSERT are separate statements, and autocommitted they committed one at a time:
+    ///     an INSERT that failed after the DELETE committed left the due rows only in the table variable, and they were
+    ///     lost
+    /// </summary>
+    internal static async Task<int> MoveScheduledToReadyQueueAsync(string connectionString, string sql,
+        CancellationToken cancellationToken)
+    {
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync(cancellationToken);
+
+        try
+        {
+            await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(cancellationToken);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = sql;
+            cmd.Transaction = tx;
+
+            var count = (int)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+            await tx.CommitAsync(cancellationToken);
+
+            return count;
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
     }
 }
