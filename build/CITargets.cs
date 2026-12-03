@@ -1851,6 +1851,13 @@ partial class Build
     // A couple of members sit outside what their shard's name suggests — StatefulResourceSmokeTests
     // with leader election, using_native_scheduling with conventional routing. That is balance
     // talking, not taxonomy, and it is why the numbers above are recorded here.
+    //
+    // Rebalanced 2026-12-03: the catch-all had grown to 18-19 minutes of the 20 minute job cap and was
+    // cancelled at it on two 6.0 PRs (#6143, #6144). Measured on 6.0 run 46553432336 (a green
+    // CIAzureServiceBus: ~16m of tests, 434 tests): Routing 8.6m and Leader 9.6m as whole jobs. The two
+    // most expensive catch-all classes move out, which takes ~5.4m off it and leaves all three at ~12-13m:
+    //   Bugs.Bug_1933_multi_tenant_conventional_routing  199.0s  -> Routing (it is conventional routing)
+    //   end_to_end                                       122.8s  -> Leader
 
     /// <summary>
     /// ASB shard 1: the two most expensive classes in the suite, 34.8% of its measured time in
@@ -1859,7 +1866,10 @@ partial class Build
     static readonly string[] AsbLeaderShard =
     [
         "Wolverine.AzureServiceBus.Tests.leader_election",            // 212.3s / 15 tests — 26% of the suite
-        "Wolverine.AzureServiceBus.Tests.StatefulResourceSmokeTests"  //  68.0s /  6 tests
+        "Wolverine.AzureServiceBus.Tests.StatefulResourceSmokeTests", //  68.0s /  6 tests
+        // The prefix matcher appends '.', so this takes end_to_end only, not end_to_end_with_CloudEvents
+        // or end_to_end_with_named_broker
+        "Wolverine.AzureServiceBus.Tests.end_to_end"                  // 122.8s, moved from the catch-all 2026-12-03
     ];
 
     /// <summary>
@@ -1868,7 +1878,8 @@ partial class Build
     static readonly string[] AsbRoutingShard =
     [
         "Wolverine.AzureServiceBus.Tests.ConventionalRouting",        // 221.6s / 22 tests — a real namespace
-        "Wolverine.AzureServiceBus.Tests.using_native_scheduling"     //  55.9s /  5 tests
+        "Wolverine.AzureServiceBus.Tests.using_native_scheduling",    //  55.9s /  5 tests
+        "Wolverine.AzureServiceBus.Tests.Bugs.Bug_1933_multi_tenant_conventional_routing" // 199.0s, moved 2026-12-03
     ];
 
     void runAzureServiceBusShard(Func<WorkerTest, bool> testFilter)
