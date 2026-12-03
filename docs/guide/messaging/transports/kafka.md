@@ -395,8 +395,10 @@ You can always override any consumer setting per-topic using `ConfigureConsumer(
 Kafka consumers speak only the [KIP-848](https://cwiki.apache.org/confluence/display/KAFKA/KIP-848%3A+The+Next+Generation+of+the+Consumer+Rebalance+Protocol)
 group protocol, where the broker runs group membership:
 
-- The session timeout and the heartbeat interval are the broker's `group.consumer.session.timeout.ms` and
-  `group.consumer.heartbeat.interval.ms`, so the consumer options have none.
+- `SessionTimeout` is how long the client tolerates failing heartbeats before it rejoins its group. It is not sent to
+  the broker: the broker's `group.consumer.session.timeout.ms` decides when a member is evicted.
+- `HeartbeatInterval` is used only until the broker sends its `group.consumer.heartbeat.interval.ms`, which then sets
+  the cadence.
 - There is no max poll interval setting: 6.x's `MaxPollIntervalMs` has no counterpart, and Dekaf enforces 300 seconds,
   which `ConfigureConsumerBuilders()` cannot raise either ([thomhurst/Dekaf#4278](https://github.com/thomhurst/Dekaf/issues/4278)
   asks for it to be made public). A member that does not poll for 5 minutes leaves its group.

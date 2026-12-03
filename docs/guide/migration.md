@@ -80,7 +80,7 @@ See [Analyzers](/guide/analyzers/) for the rules.
   - `SaslMechanism` is Dekaf's `Dekaf.Security.Sasl.SaslMechanism`. `Plain`, `ScramSha256` and `ScramSha512` are configured from these options; `Gssapi`, `OAuthBearer` and `AwsMskIam` stop the host from starting, and are configured on the builders with `WithGssapi(...)`, `WithOAuthBearer(...)` or `WithAwsMskIam(...)`.
   - `EnableAutoCommit = true` / `false` becomes `OffsetCommitMode = OffsetCommitMode.Auto` / `OffsetCommitMode.Manual`.
   - Millisecond integers become `TimeSpan`s named after Dekaf's builder methods: `AutoCommitIntervalMs` is `AutoCommitInterval`, and `LingerMs` is `Linger`.
-  - `SessionTimeoutMs` and `HeartbeatIntervalMs` have no 7.0 counterpart. Under KIP-848 the broker decides both, so set its `group.consumer.session.timeout.ms` and `group.consumer.heartbeat.interval.ms` instead.
+  - `SessionTimeoutMs` and `HeartbeatIntervalMs` become `SessionTimeout` and `HeartbeatInterval`, but under KIP-848 the broker decides both, so raising them no longer does what it did in 6.x. `SessionTimeout` is only how long the client tolerates failing heartbeats, and is not sent to the broker: the broker's `group.consumer.session.timeout.ms` evicts members. `HeartbeatInterval` is used only until the broker sends its `group.consumer.heartbeat.interval.ms`.
   - `MaxPollIntervalMs` has no 7.0 counterpart; see [Kafka behaviour changes](#kafka-behaviour-changes).
   - `AutoOffsetReset`, `IsolationLevel` and `Acks` are Dekaf's enums. `AutoOffsetReset.ByDuration` takes its window from `AutoOffsetResetDuration`.
 

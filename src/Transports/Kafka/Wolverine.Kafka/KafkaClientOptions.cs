@@ -116,6 +116,18 @@ public class KafkaConsumerOptions : KafkaClientOptions
     public int? FetchMaxBytes { get; set; }
     public int? MaxPartitionFetchBytes { get; set; }
 
+    /// <summary>
+    /// How long the client tolerates failing heartbeats before it rejoins its group; under KIP-848 it is not sent to
+    /// the broker, whose <c>group.consumer.session.timeout.ms</c> decides when a member is evicted
+    /// </summary>
+    public TimeSpan? SessionTimeout { get; set; }
+
+    /// <summary>
+    /// The heartbeat interval used only until the broker sends its <c>group.consumer.heartbeat.interval.ms</c>, which
+    /// sets the cadence under KIP-848
+    /// </summary>
+    public TimeSpan? HeartbeatInterval { get; set; }
+
     public KafkaConsumerOptions Clone()
     {
         return (KafkaConsumerOptions)MemberwiseClone();
@@ -135,6 +147,8 @@ public class KafkaConsumerOptions : KafkaClientOptions
         MaxPollRecords ??= parent.MaxPollRecords;
         FetchMaxBytes ??= parent.FetchMaxBytes;
         MaxPartitionFetchBytes ??= parent.MaxPartitionFetchBytes;
+        SessionTimeout ??= parent.SessionTimeout;
+        HeartbeatInterval ??= parent.HeartbeatInterval;
     }
 }
 
