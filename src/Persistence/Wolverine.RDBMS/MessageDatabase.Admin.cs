@@ -242,9 +242,23 @@ public abstract partial class MessageDatabase<T>
     /// because the plan has to remain correct for @id = 0. This runs on every clean shutdown
     /// (WolverineRuntime.HostService), so on a large inbox it is two full table scans in the shutdown path.
     /// </summary>
-    public Task ReleaseAllOwnershipAsync(int ownerId)
+    public async Task ReleaseAllOwnershipAsync(int ownerId)
     {
-        return CreateCommand(
+        // GH-6142: see IReleaseOwnershipByKey
+        if (releasesOwnershipByKey)
+        {
+            const string predicate = "owner_id = @id and owner_id <> 0";
+            var releases = (IReleaseOwnershipByKey)this;
+            await releases.ReleaseOwnershipByKeyAsync(
+                new OwnershipRelease(QuotedTableNameFor(DatabaseConstants.IncomingTable), true, predicate).With("id", ownerId),
+                _cancellation);
+            await releases.ReleaseOwnershipByKeyAsync(
+                new OwnershipRelease(QuotedTableNameFor(DatabaseConstants.OutgoingTable), false, predicate).With("id", ownerId),
+                _cancellation);
+            return;
+        }
+
+        await CreateCommand(
                 $"update {QuotedTableNameFor(DatabaseConstants.IncomingTable)} set owner_id = 0 where owner_id = @id and owner_id <> 0;update {QuotedTableNameFor(DatabaseConstants.OutgoingTable)} set owner_id = 0 where owner_id = @id and owner_id <> 0")
             .With("id", ownerId)
             .ExecuteNonQueryAsync(_cancellation);
