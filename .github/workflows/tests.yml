@@ -120,7 +120,10 @@ jobs:
             CIPolecatSagas
             CIPubsub
             CIPulsar
+            # Wolverine.RabbitMQ.Tests is sharded two ways by class: CIRabbitMQCluster takes leader election and
+            # the multi-node classes, CIRabbitMQ everything else. As one job it ran 18:22 of the 20 minute cap (2026-12-03).
             CIRabbitMQ
+            CIRabbitMQCluster
             CIRavenDb
             CIRedis
             CISqlite

@@ -1416,17 +1416,56 @@ partial class Build
             }
         });
 
+    // ─── RabbitMQ CI Targets ───────────────────────────────────────────
+    //
+    // Wolverine.RabbitMQ.Tests is sharded two ways by CLASS. As one job it ran 18:22 of the 20 minute cap on
+    // main (run 47126586149, 2026-12-03: ~3.7m of build and docker, ~15.75m of tests for 655 tests) and was
+    // cancelled at the cap on #6141. Per-class times from that run's log:
+    //
+    //   leader_election                               168.8s
+    //   native_ack_global_partitioning_failover       129.5s
+    //   Bugs.Bug_1716_weird_serialization_issue       120.5s   (not clustering: here for balance)
+    //   leader_pinned_listener                         26.6s
+    //   multi_node_exclusive_listener_failover         22.2s
+    //   multi_node_exclusive_listener_recovery         12.0s
+    //                                                 ~480s    -> CIRabbitMQCluster
+    //   everything else                               ~465s    -> CIRabbitMQ
+    //
+    // CIRabbitMQ is the negation of the cluster list, so a newly added class always runs somewhere. The prefix
+    // matcher appends '.', so each entry takes that class only.
+    static readonly string[] RabbitMqClusterShard =
+    [
+        "Wolverine.RabbitMQ.Tests.leader_election",
+        "Wolverine.RabbitMQ.Tests.native_ack_global_partitioning_failover",
+        "Wolverine.RabbitMQ.Tests.Bugs.Bug_1716_weird_serialization_issue",
+        "Wolverine.RabbitMQ.Tests.leader_pinned_listener",
+        "Wolverine.RabbitMQ.Tests.multi_node_exclusive_listener_failover",
+        "Wolverine.RabbitMQ.Tests.multi_node_exclusive_listener_recovery"
+    ];
+
+    void runRabbitMqShard(Func<WorkerTest, bool> testFilter)
+    {
+        var rabbitTests = RootDirectory / "src" / "Transports" / "RabbitMQ" / "Wolverine.RabbitMQ.Tests" / "Wolverine.RabbitMQ.Tests.csproj";
+
+        BuildTestProjects(rabbitTests);
+        StartDockerServices("rabbitmq", "postgresql", "sqlserver");
+
+        RunTestProject(rabbitTests, testFilter: testFilter);
+    }
+
+    /// <summary>
+    /// RabbitMQ shard 1: everything except <see cref="RabbitMqClusterShard"/>.
+    /// </summary>
     Target CIRabbitMQ => _ => _
         .ProceedAfterFailure()
-        .Executes(() =>
-        {
-            var rabbitTests = RootDirectory / "src" / "Transports" / "RabbitMQ" / "Wolverine.RabbitMQ.Tests" / "Wolverine.RabbitMQ.Tests.csproj";
+        .Executes(() => runRabbitMqShard(excludeNamespaces(RabbitMqClusterShard)));
 
-            BuildTestProjects(rabbitTests);
-            StartDockerServices("rabbitmq", "postgresql", "sqlserver");
-
-            RunTestProject(rabbitTests);
-        });
+    /// <summary>
+    /// RabbitMQ shard 2: leader election, multi-node failover and partitioning, plus Bug_1716 for balance.
+    /// </summary>
+    Target CIRabbitMQCluster => _ => _
+        .ProceedAfterFailure()
+        .Executes(() => runRabbitMqShard(includeNamespaces(RabbitMqClusterShard)));
 
     Target CICircuitBreaking => _ => _
         .ProceedAfterFailure()

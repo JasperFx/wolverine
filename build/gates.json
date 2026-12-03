@@ -318,7 +318,7 @@
     {
       "name": "Wolverine.RabbitMQ.Tests",
       "path": "src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Wolverine.RabbitMQ.Tests.csproj",
-      "ciTargets": "CIRabbitMQ",
+      "ciTargets": "CIRabbitMQ, CIRabbitMQCluster",
       "workers": 1,
       "postgres": "OwnDatabase",
       "sqlServer": "OwnDatabase",
