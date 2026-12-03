@@ -236,10 +236,7 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                 return true;
             }
 
-            var declaredOnly = model.Slices.Count(SliceScaffolder.IsDeclaredOnly);
-            Console.WriteLine(declaredOnly == 0
-                ? $"Every slice of the Event Model '{model.Name}' already has code behind it; nothing to scaffold."
-                : $"The Event Model '{model.Name}' has {declaredOnly} declared slice(s) with no code yet. Output: {output}{(input.DryRunFlag ? " (dry run, nothing written)" : "")}");
+            Console.WriteLine(Headline(model, report, output, input.DryRunFlag));
 
             foreach (var notice in report.Notices) Console.WriteLine(notice);
 
@@ -249,6 +246,28 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
         {
             DynamicCodeBuilder.WithinCodegenCommand = false;
         }
+    }
+
+    /// <summary>
+    ///     The first line of the text report. GH-6124: it says how many files the scaffold has to write for the
+    ///     declared-only slices, and when that is none -- a slice can stay declared-only after its code is written,
+    ///     a single-stream view until its projection is registered, and the notices below say what is left.
+    /// </summary>
+    internal static string Headline(EventModelDescriptor model, ScaffoldPlan report, string output, bool dryRun)
+    {
+        var declaredOnly = model.Slices.Count(SliceScaffolder.IsDeclaredOnly);
+        if (declaredOnly == 0)
+        {
+            return $"Every slice of the Event Model '{model.Name}' already has code behind it; nothing to scaffold.";
+        }
+
+        var files = report.Files.Select(x => x.RelativePath).Distinct(StringComparer.Ordinal).Count();
+        var work = files == 0
+            ? "the scaffold has nothing left to write for them, and the notices below say what is left"
+            : $"the scaffold has {files} file(s) to write for them";
+
+        return $"The Event Model '{model.Name}' has {declaredOnly} declared slice(s) the model sees no code behind yet; {work}. " +
+               $"Output: {output}{(dryRun ? " (dry run, nothing written)" : "")}";
     }
 
     /// <summary>Find the CLR type behind a descriptor; a name-only declaration matches a type of that name in the application.</summary>
