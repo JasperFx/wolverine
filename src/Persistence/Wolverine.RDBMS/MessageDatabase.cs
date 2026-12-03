@@ -611,12 +611,21 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
     {
         if (HasDisposed) return;
 
-        var impacted = await _dataSource
-            .CreateCommand(
-                $"update {QuotedTableNameFor(DatabaseConstants.IncomingTable)} set owner_id = 0 where owner_id = @owner and owner_id <> 0 and {DatabaseConstants.ReceivedAt} = @uri")
-            .With("owner", ownerId)
-            .With("uri", receivedAt.ToString(), AddressParameterType)
-            .ExecuteNonQueryAsync(_cancellation);
+        var predicate = $"owner_id = @owner and owner_id <> 0 and {DatabaseConstants.ReceivedAt} = @uri";
+
+        // GH-6142: the update below locks the owner index entries first, and deadlocks with a mark-as-handled
+        // for the same rows on the providers that lock index entries
+        var impacted = releasesOwnershipByKey
+            ? await ((IReleaseOwnershipByKey)this).ReleaseOwnershipByKeyAsync(
+                new OwnershipRelease(QuotedTableNameFor(DatabaseConstants.IncomingTable), true, predicate)
+                    .With("owner", ownerId)
+                    .With("uri", receivedAt.ToString(), AddressParameterType), _cancellation)
+            : await _dataSource
+                .CreateCommand(
+                    $"update {QuotedTableNameFor(DatabaseConstants.IncomingTable)} set owner_id = 0 where {predicate}")
+                .With("owner", ownerId)
+                .With("uri", receivedAt.ToString(), AddressParameterType)
+                .ExecuteNonQueryAsync(_cancellation);
 
         if (impacted == 0) return;
 

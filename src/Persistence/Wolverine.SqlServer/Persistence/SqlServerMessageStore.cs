@@ -283,6 +283,34 @@ public partial class SqlServerMessageStore : MessageDatabase<SqlConnection>, ICo
     // improvement, just not the constant-time one Postgres gets. The batched, indexable UPDATE below is
     // the larger half of the win and applies here unchanged.
 
+    /// <summary>
+    /// GH-6142. Mark-as-handled takes the clustered key lock and then the owner and status index keys, because it
+    /// changes both columns. An owner release or the stale-inbox sweep that seeks one of those indexes takes the
+    /// index key first and the clustered key second, and the two deadlocked (the GH-6027 note on the owner index
+    /// describes the drain-time case). See IReleaseOwnershipByKey.
+    /// </summary>
+    protected override bool releasesOwnershipByKey => true;
+
+    /// <summary>
+    /// GH-6142. Error 1205, chosen as the deadlock victim.
+    /// </summary>
+    protected override bool isDeadlock(Exception exception)
+    {
+        return exception is SqlException { Number: 1205 };
+    }
+
+    /// <summary>
+    /// GH-6142. A read under READ COMMITTED still takes shared locks, and one that looks up the clustered key from
+    /// an index can hold the index key's lock while it waits for the row's: the same cycle again. READPAST skips a
+    /// row another transaction holds, as the GH-5412 scheduled-message poll does. A row skipped is one being
+    /// written right now; if it still matches, the next release takes it.
+    /// </summary>
+    protected override string ownershipKeyReadSql(string table, string columns, string predicate, int? maxRows)
+    {
+        var top = maxRows.HasValue ? $"top ({maxRows.Value}) " : string.Empty;
+        return $"select {top}{columns} from {table} with (readpast, rowlock) where {predicate}";
+    }
+
     public override string? BatchedReleaseOwnershipSql(DbObjectName table, string deadOwnerList, int batchSize)
     {
         var owner = DatabaseConstants.OwnerId;

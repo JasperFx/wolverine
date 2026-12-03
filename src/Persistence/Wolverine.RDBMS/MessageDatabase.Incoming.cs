@@ -379,11 +379,22 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
         var keepUntil = DateTimeOffset.UtcNow.Add(Durability.KeepAfterMessageHandling);
         _markEnvelopeAsHandledById ??= MarkAsHandledSql("@id", "@uri");
 
-        return CreateCommand(_markEnvelopeAsHandledById)
+        return retryDeadlockedMarkAsync(1, () => CreateCommand(_markEnvelopeAsHandledById)
             .With("id", envelope.Id)
             .With("keepUntil", keepUntil)
             .With("uri", envelope.Destination!.ToString(), AddressParameterType)
-            .ExecuteNonQueryAsync(_cancellation);
+            .ExecuteNonQueryAsync(_cancellation));
+    }
+
+    /// <summary>
+    /// GH-6142. True when <paramref name="exception"/> says this statement was rolled back as a deadlock victim, so
+    /// running it again is expected to succeed. Recognized by MySQL and SQL Server
+    /// </summary>
+    protected virtual bool isDeadlock(Exception exception) => false;
+
+    private Task retryDeadlockedMarkAsync(int count, Func<Task> mark)
+    {
+        return MarkAsHandledDeadlockRetry.ExecuteAsync(count, Name, mark, isDeadlock, Logger, _cancellation);
     }
 
     /// <summary>
@@ -474,6 +485,15 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
         if (HasDisposed) return;
         var keepUntil = DateTimeOffset.UtcNow.Add(Durability.KeepAfterMessageHandling);
 
+        // GH-6142. Each statement in the batch commits on its own, so after a deadlock the ones that ran are
+        // Handled already and the rerun leaves them alone. Built again for each attempt
+        await retryDeadlockedMarkAsync(envelopes.Count,
+            () => executeCommandBatch(buildMarkIncomingAsHandledBatch(envelopes, keepUntil), _cancellation));
+    }
+
+    private DbCommandBuilder buildMarkIncomingAsHandledBatch(IReadOnlyList<Envelope> envelopes,
+        DateTimeOffset keepUntil)
+    {
         var builder = ToCommandBuilder();
         builder.AddNamedParameter("keepUntil", keepUntil);
 
@@ -523,7 +543,7 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
             builder.Append(";");
         }
 
-        await executeCommandBatch(builder, _cancellation);
+        return builder;
     }
 
     private async Task executeCommandBatch(DbCommandBuilder builder, CancellationToken token)
