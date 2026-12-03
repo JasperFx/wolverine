@@ -62,16 +62,6 @@ internal static class KafkaOptionsMapper
             builder.WithMaxPartitionFetchBytes(options.MaxPartitionFetchBytes.Value);
         }
 
-        if (options.SessionTimeout.HasValue)
-        {
-            builder.WithSessionTimeout(options.SessionTimeout.Value);
-        }
-
-        if (options.HeartbeatInterval.HasValue)
-        {
-            builder.WithHeartbeatInterval(options.HeartbeatInterval.Value);
-        }
-
         // Commit knobs. OffsetCommitMode.Manual means Wolverine commits offsets itself; anything else
         // leaves the background committer on (the Kafka client default). EnableAutoOffsetStore=false
         // limits the background committer to explicitly stored offsets. When storage is hands-off,

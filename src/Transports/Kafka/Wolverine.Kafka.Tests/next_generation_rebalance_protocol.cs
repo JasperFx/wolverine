@@ -75,7 +75,7 @@ public class next_generation_rebalance_protocol
                 // A per-topic ConfigureConsumer replaces the consumer config wholesale but inherits the
                 // transport's GroupId, so this topic joins the same group over the same protocol
                 opts.ListenToKafkaTopic("kip848-override")
-                    .ConfigureConsumer(c => c.SessionTimeout = TimeSpan.FromSeconds(15))
+                    .ConfigureConsumer(c => c.MaxPollRecords = 100)
                     .BeginAtEarliest();
             }).StartAsync(cancellationToken: TestContext.Current.CancellationToken);
 
@@ -88,7 +88,7 @@ public class next_generation_rebalance_protocol
 
         var overrideTopic = transport.Topics["kip848-override"];
         overrideTopic.ConsumerConfig.ShouldNotBeNull();
-        overrideTopic.ConsumerConfig!.SessionTimeout.ShouldBe(TimeSpan.FromSeconds(15));
+        overrideTopic.ConsumerConfig!.MaxPollRecords.ShouldBe(100);
     }
 }
 
