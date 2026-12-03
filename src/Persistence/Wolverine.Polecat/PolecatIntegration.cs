@@ -260,7 +260,7 @@ internal class PolecatEventRouter : IMessageRouteSource
                 return runtime.RoutingFor(wrappedType).Routes;
             }
 
-            MessageRoute[] innerRoutes = [];
+            IMessageRoute[] innerRoutes = [];
             if (messageType.IsConcrete())
             {
                 var inner = runtime.RoutingFor(wrappedType);
@@ -268,10 +268,10 @@ internal class PolecatEventRouter : IMessageRouteSource
             }
             else
             {
-                innerRoutes = new ExplicitRouting().FindRoutes(wrappedType, runtime).OfType<MessageRoute>().ToArray();
+                innerRoutes = new ExplicitRouting().FindRoutes(wrappedType, runtime).ToArray();
                 if (!innerRoutes.Any())
                 {
-                    innerRoutes = new LocalRouting().FindRoutes(wrappedType, runtime).OfType<MessageRoute>().ToArray();
+                    innerRoutes = new LocalRouting().FindRoutes(wrappedType, runtime).ToArray();
                 }
             }
 
