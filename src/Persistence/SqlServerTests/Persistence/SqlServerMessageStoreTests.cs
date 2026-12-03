@@ -23,14 +23,22 @@ using Wolverine.Transports.Local;
 
 namespace SqlServerTests.Persistence;
 
-public class SqlServerMessageStoreTests : MessageStoreCompliance
+public class SqlServerMessageStoreTests : MessageStoreCompliance, IClassFixture<SqlServerMessageStoreSchema>
 {
+    // GH-6157. Unique to this run, so a concurrent SqlServerTests run on the same server never shares these tables
+    private readonly string _schemaName;
+
+    public SqlServerMessageStoreTests(SqlServerMessageStoreSchema schema)
+    {
+        _schemaName = schema.Name;
+    }
+
     public override async Task<IHost> BuildCleanHost()
     {
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
-                opts.PersistMessagesWithSqlServer(Servers.SqlServerConnectionString, "receiver");
+                opts.PersistMessagesWithSqlServer(Servers.SqlServerConnectionString, _schemaName);
                 // Exercise the real RdbmsListenerStore impl in the IListenerStore
                 // compliance tests (GH-2685). When this flag is off the suite falls
                 // back to the NullListenerStore short-circuit in MessageStoreCompliance.
@@ -55,7 +63,7 @@ public class SqlServerMessageStoreTests : MessageStoreCompliance
 
         var hourAgo = DateTimeOffset.UtcNow.Add(1.Hours());
         var operation =
-            new DeleteExpiredEnvelopesOperation(new DbObjectName("receiver", DatabaseConstants.IncomingTable), hourAgo);
+            new DeleteExpiredEnvelopesOperation(new DbObjectName(_schemaName, DatabaseConstants.IncomingTable), hourAgo);
         var batch = new DatabaseOperationBatch((IMessageDatabase)thePersistence, [operation]);
         await theHost.InvokeAsync(batch);
 
@@ -81,7 +89,7 @@ public class SqlServerMessageStoreTests : MessageStoreCompliance
         {
             await conn.OpenAsync(TestContext.Current.CancellationToken);
             await conn.CreateCommand(
-                    $"update receiver.{DatabaseConstants.IncomingTable} set {DatabaseConstants.KeepUntil} = @cutoff where status = 'Handled'")
+                    $"update {_schemaName}.{DatabaseConstants.IncomingTable} set {DatabaseConstants.KeepUntil} = @cutoff where status = 'Handled'")
                 .With("cutoff", DateTimeOffset.UtcNow.Subtract(1.Hours()))
                 .ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
             await conn.CloseAsync();
@@ -222,7 +230,7 @@ public class SqlServerMessageStoreTests : MessageStoreCompliance
         using var conn = new SqlConnection(Servers.SqlServerConnectionString);
         await conn.OpenAsync(TestContext.Current.CancellationToken);
         await conn.CreateCommand(
-                $"update receiver.{DatabaseConstants.NodeRecordTableName} set timestamp = @time where node_number = 2")
+                $"update {_schemaName}.{DatabaseConstants.NodeRecordTableName} set timestamp = @time where node_number = 2")
             .With("time", DateTimeOffset.UtcNow.Subtract(10.Days()))
             .ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
         await conn.CloseAsync();
