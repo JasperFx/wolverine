@@ -110,6 +110,13 @@ internal class DurabilityAgent : IAgent
             var batch = new DatabaseOperationBatch(_database, buildOperationBatch());
             _runningBlock.Post(batch);
 
+            // GH-6151: likewise the outbox stale sweep
+            if (_runtime.Options.Durability.OutboxStaleTime.HasValue && StaleOutboxSweep.RunsOnItsOwn(_database))
+            {
+                _runningBlock.Post(new ReleaseStaleOutgoingEnvelopesCommand(_database, _runtime.Options.Durability,
+                    DateTimeOffset.UtcNow));
+            }
+
             // GH-6142: the stale-inbox sweep runs on its own when it cannot be one statement in the batch
             if (_runtime.Options.Durability.InboxStaleTime.HasValue && StaleInboxSweep.RunsOnItsOwn(_database))
             {
@@ -400,7 +407,8 @@ internal class DurabilityAgent : IAgent
         // unbounded UPDATE holding the shared recovery transaction, and its predicate could not use an
         // index. See buildOrphanSweepAsync / ReleaseOrphanedMessagesCommand.
 
-        if (_runtime.Options.Durability.OutboxStaleTime.HasValue)
+        // GH-6151: or as a command of its own, posted after this batch. See ReleaseStaleOutgoingEnvelopesCommand
+        if (_runtime.Options.Durability.OutboxStaleTime.HasValue && !StaleOutboxSweep.RunsOnItsOwn(_database))
         {
             ops.Add(new BumpStaleOutgoingEnvelopesOperation(_database.DbObjectNameFor(DatabaseConstants.OutgoingTable), _runtime.Options.Durability, now));
         }
