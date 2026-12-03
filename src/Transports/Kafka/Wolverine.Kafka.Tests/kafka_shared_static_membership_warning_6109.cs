@@ -95,6 +95,78 @@ public class kafka_shared_static_membership_warning_6109
         logger.Warnings.ShouldBeEmpty();
     }
 
+    private static KafkaTenant addTenant(KafkaTransport transport)
+    {
+        transport.ConsumerConfig.BootstrapServers = "127.0.0.1:1";
+        var tenant = new KafkaTenant("tenant-b") { BootstrapServers = "127.0.0.1:2" };
+        transport.Tenants[tenant.TenantId] = tenant;
+        // What ConnectAsync does for each tenant before the listeners are built
+        tenant.Compile(transport, new WolverineOptions());
+        return tenant;
+    }
+
+    // What registerRetryTopicListeners gives each tier topic
+    private static void addRetryTier(KafkaTransport transport, string name)
+    {
+        var tier = transport.Topics[name];
+        tier.IsListener = true;
+        tier.RetryTierDelay = TimeSpan.FromSeconds(5);
+        tier.ConsumerConfig = new KafkaConsumerOptions { GroupId = "app-retry", AutoOffsetReset = Dekaf.Consumer.AutoOffsetReset.Earliest };
+    }
+
+    [Fact]
+    public void on_a_tenant_cluster_only_a_plain_listener_takes_the_node_wide_static_membership()
+    {
+        var transport = buildTransport("orders", "payments");
+        var payments = new KafkaListenerConfiguration(transport.Topics["payments"]);
+        payments.BeginAtEarliest();
+        ((IDelayedEndpointConfiguration)payments).Apply();
+
+        string[] tiers = ["orders.retry.5s", "orders.retry.30s", "payments.retry.5s", "payments.retry.30s"];
+        foreach (var tier in tiers) addRetryTier(transport, tier);
+
+        var tenant = addTenant(transport);
+
+        transport.Topics["orders"].GetTenantConsumerConfig(tenant).GroupInstanceId.ShouldBe("node-1");
+        transport.Topics["payments"].GetTenantConsumerConfig(tenant).GroupInstanceId.ShouldBeNull();
+        foreach (var tier in tiers)
+        {
+            transport.Topics[tier].GetTenantConsumerConfig(tenant).GroupInstanceId.ShouldBeNull();
+        }
+
+        // Twelve consumers, six on each cluster, and only orders carries node-1 on either
+        var logger = new RecordingLogger();
+        transport.WarnOnSharedGroupInstanceIds(logger);
+        logger.Warnings.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void a_topic_keeps_its_own_static_membership_on_a_tenant_cluster()
+    {
+        var transport = buildTransport("orders");
+        var orders = new KafkaListenerConfiguration(transport.Topics["orders"]);
+        orders.BeginAtEarliest().UseStaticMembership("orders-1");
+        ((IDelayedEndpointConfiguration)orders).Apply();
+
+        var tenant = addTenant(transport);
+
+        transport.Topics["orders"].GetTenantConsumerConfig(tenant).GroupInstanceId.ShouldBe("orders-1");
+    }
+
+    [Fact]
+    public void two_plain_listeners_are_warned_about_on_each_cluster()
+    {
+        var transport = buildTransport("orders", "invoices");
+        addTenant(transport);
+        var logger = new RecordingLogger();
+
+        transport.WarnOnSharedGroupInstanceIds(logger);
+
+        logger.Warnings.Count.ShouldBe(2);
+        logger.Warnings.ShouldContain(x => x.Contains("orders") && x.Contains("invoices") && !x.Contains("tenant-b"));
+        logger.Warnings.ShouldContain(x => x.Contains("orders (tenant 'tenant-b')") && x.Contains("invoices (tenant 'tenant-b')"));
+    }
+
     private sealed class RecordingLogger : ILogger
     {
         public List<string> Warnings { get; } = [];

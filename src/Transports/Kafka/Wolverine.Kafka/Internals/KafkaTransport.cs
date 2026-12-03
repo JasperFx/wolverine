@@ -247,17 +247,17 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
         // transport, re-pointing it at the tenant's own cluster. Producers/consumers/admin clients are lazy,
         // so there is no live connection to open here — but when AutoProvision is on we must create the shared
         // topic topology (including the DLQ topic) on every tenant cluster, since each is a separate broker.
-        if (Tenants.Any())
+        foreach (var tenant in Tenants)
         {
-            foreach (var tenant in Tenants)
-            {
-                tenant.Compile(this, runtime.Options);
-            }
+            tenant.Compile(this, runtime.Options);
+        }
 
-            if (AutoProvision)
-            {
-                await provisionTenantTopicsAsync(runtime);
-            }
+        // GH-6109: once the retry tiers and the tenants' options exist, so every consumer the listeners build is counted
+        WarnOnSharedGroupInstanceIds(runtime.LoggerFactory.CreateLogger<KafkaTransport>());
+
+        if (Tenants.Any() && AutoProvision)
+        {
+            await provisionTenantTopicsAsync(runtime);
         }
     }
 
@@ -410,20 +410,18 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
         {
             Check(true, topic.GetEffectiveConsumerConfig().GroupInstanceId, $"topic '{topic.TopicName}'");
         }
-
-        WarnOnSharedGroupInstanceIds(logger);
     }
 
     // GH-6109: every consumer in a group needs a group.instance.id of its own, and each listener runs its own
     // consumer. The broker refuses all but one of the consumers that share an id with UNRELEASED_INSTANCE_ID,
     // and Dekaf only logs that at Debug, so say it here. A stopgap until each listener gets an id of its own.
-    // A listener can point ConfigureConsumer(...) at a cluster of its own, where the same group and id are another
-    // group, so the cluster is part of the key.
+    // A listener can point ConfigureConsumer(...) at a cluster of its own, and each tenant has one, where the same
+    // group and id are another group, so the cluster is part of the key.
     internal void WarnOnSharedGroupInstanceIds(ILogger logger)
     {
         var shared = endpoints()
             .Where(x => x.IsListener && !x.IsHotTail)
-            .Select(x => (Endpoint: x, Config: x.GetEffectiveConsumerConfig()))
+            .SelectMany(consumersOf)
             .Where(x => x.Config.GroupInstanceId.IsNotEmpty())
             .GroupBy(x => (x.Config.BootstrapServers, x.Config.GroupId, x.Config.GroupInstanceId))
             .Where(x => x.Count() > 1);
@@ -432,7 +430,21 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
         {
             logger.LogWarning(
                 "Kafka listeners {Listeners} would all join consumer group '{GroupId}' with group.instance.id '{InstanceId}'. Every consumer in a group needs a group.instance.id of its own, so the broker refuses all but one of them with UNRELEASED_INSTANCE_ID and the others never receive messages. Give each listener its own id with ListenToKafkaTopic(...).UseStaticMembership(...), or use static membership for one listener per group. See GH-6109.",
-                string.Join(", ", group.Select(x => x.Endpoint.Uri)), group.Key.GroupId, group.Key.GroupInstanceId);
+                string.Join(", ", group.Select(x => x.Listener)), group.Key.GroupId, group.Key.GroupInstanceId);
+        }
+    }
+
+    // The consumers a listening endpoint builds: one on the default cluster, and one on each tenant's cluster when it
+    // is tenant aware (KafkaTopic.BuildListenerAsync)
+    private IEnumerable<(string Listener, KafkaConsumerOptions Config)> consumersOf(KafkaTopic endpoint)
+    {
+        yield return (endpoint.Uri.ToString(), endpoint.GetEffectiveConsumerConfig());
+
+        if (endpoint.TenancyBehavior != TenancyBehavior.TenantAware) yield break;
+
+        foreach (var tenant in Tenants)
+        {
+            yield return ($"{endpoint.Uri} (tenant '{tenant.TenantId}')", endpoint.GetTenantConsumerConfig(tenant));
         }
     }
 
