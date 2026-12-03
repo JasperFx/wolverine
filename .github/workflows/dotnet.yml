@@ -10,6 +10,10 @@ on:
 env:
   config: Release
   disable_test_parallelization: true
+  # The CI diagnostics switch: off unless the repository variable CI_DIAGNOSTICS is 'true'. It gates the
+  # retry-ledger upload and the kernel OOM report below, and the build's own diagnostics (worker RSS sampling,
+  # dotnet-dump capture). The whole list is at the top of tests.yml.
+  CI_DIAGNOSTICS: ${{ vars.CI_DIAGNOSTICS }}
 
 jobs:
   build:
@@ -51,8 +55,10 @@ jobs:
       #
       # `always()` and not `failure()`: a cancelled job is neither success nor failure, and cancellation
       # is precisely the case this exists for.
+      #
+      # Behind the CI diagnostics switch: runs only when the repository variable CI_DIAGNOSTICS is 'true'.
       - name: Upload retry ledger
-        if: always()
+        if: always() && vars.CI_DIAGNOSTICS == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: test-ledger-dotnet-ci
@@ -63,8 +69,10 @@ jobs:
       # Only reachable when the runner itself survived. If the OOM killer took a *test* process rather
       # than the runner service, the kill is recorded here and nowhere else. Same `always()` reasoning
       # as the upload above.
+      #
+      # Behind the CI diagnostics switch: runs only when the repository variable CI_DIAGNOSTICS is 'true'.
       - name: Kernel OOM report
-        if: always()
+        if: always() && vars.CI_DIAGNOSTICS == 'true'
         run: |
           echo "::group::dmesg (OOM / kill events)"
           sudo dmesg | grep -iE "out of memory|oom-kill|killed process" || echo "no OOM events in dmesg"

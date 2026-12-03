@@ -24,6 +24,12 @@ using Serilog;
 // baseline, a stale baseline, or a renamed test all degrade to exactly today's behavior — count
 // balancing, with unknown tests charged the median of what is known.
 //
+// Since 2026-12-03 the roll-up (and the per-job uploads that carry these files to it) sit behind the
+// CI_DIAGNOSTICS switch at the top of tests.yml, off by default. The baseline only ever comes from main, and
+// with the switch off main publishes no new one: build/fetch-duration-baseline.sh takes the newest
+// `test-ledger-run` main published before the switch went off, by artifact name, until it expires (90 days).
+// After that the loop degrades as above, to count balancing.
+//
 // Honest scope note: lane balancing only bites where MaxParallelWorkers > 1 — today CISqlServer
 // (workers: 4) and local --test-workers runs. Everything else gets the data recorded for free,
 // which is also the groundwork for duration trend reporting (Bobcat #56 layer 3).
