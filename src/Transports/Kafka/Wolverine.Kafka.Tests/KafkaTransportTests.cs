@@ -2,10 +2,11 @@ using Dekaf.Security.Sasl;
 using Dekaf.Consumer;
 using Dekaf.Producer;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Shouldly;
 using Wolverine.Configuration;
 using Wolverine.Kafka.Internals;
+using Wolverine.Tracking;
 
 namespace Wolverine.Kafka.Tests;
 
@@ -505,45 +506,58 @@ public class KafkaListenerConfigurationTests
 
 public class UseKafkaUsingNamedConnectionTests
 {
-    [Fact]
-    public void registers_named_connection_source_that_reads_from_configuration()
+    // Nothing listens or publishes, so no client is built and no broker is needed
+    private static Task<IHost> startHostAsync(Dictionary<string, string?> settings, Action<WolverineOptions> configure)
     {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
+        return Host.CreateDefaultBuilder()
+            .ConfigureAppConfiguration(c => c.AddInMemoryCollection(settings))
+            .UseWolverine(opts =>
             {
-                ["ConnectionStrings:kafka"] = "broker1:9092,broker2:9092"
-            })
-            .Build();
+                configure(opts);
+                opts.Discovery.DisableConventionalDiscovery();
+            }).StartAsync(TestContext.Current.CancellationToken);
+    }
 
-        var options = new WolverineOptions();
-        options.UseKafkaUsingNamedConnection("kafka");
-        options.Services.AddSingleton<IConfiguration>(configuration);
-
-        var provider = options.Services.BuildServiceProvider();
-        var source = provider.GetRequiredService<KafkaNamedConnectionSource>();
-        source.BootstrapServers.ShouldBe("broker1:9092,broker2:9092");
+    private static void shouldPointAt(KafkaTransport transport, string bootstrapServers)
+    {
+        transport.ConsumerConfig.BootstrapServers.ShouldBe(bootstrapServers);
+        transport.ProducerConfig.BootstrapServers.ShouldBe(bootstrapServers);
+        transport.AdminClientConfig.BootstrapServers.ShouldBe(bootstrapServers);
     }
 
     [Fact]
-    public void throws_when_connection_string_is_missing()
+    public async Task applies_the_named_connection_to_the_default_broker()
     {
-        var configuration = new ConfigurationBuilder().Build();
+        using var host = await startHostAsync(new() { ["ConnectionStrings:kafka"] = "localhost:1,localhost:2" },
+            opts => opts.UseKafkaUsingNamedConnection("kafka"));
 
-        var options = new WolverineOptions();
-        options.UseKafkaUsingNamedConnection("kafka");
-        options.Services.AddSingleton<IConfiguration>(configuration);
+        shouldPointAt(host.GetRuntime().Options.Transports.GetOrCreate<KafkaTransport>(), "localhost:1,localhost:2");
+    }
 
-        var provider = options.Services.BuildServiceProvider();
+    [Fact]
+    public async Task does_not_apply_the_named_connection_to_a_named_broker()
+    {
+        // GH-6130: the named connection was copied over every Kafka transport, so a second broker's listeners and
+        // senders connected to the default cluster
+        var other = new BrokerName("other");
 
-        // Still an InvalidOperationException, which is what this asserted before GH-4527 replaced the bare
-        // throw -- MissingNamedConnectionStringsException derives from it precisely so this keeps working.
-        var ex = Should.Throw<MissingNamedConnectionStringsException>(() =>
-            provider.GetRequiredService<KafkaNamedConnectionSource>());
+        using var host = await startHostAsync(new() { ["ConnectionStrings:kafka"] = "localhost:1" }, opts =>
+        {
+            opts.UseKafkaUsingNamedConnection("kafka");
+            opts.AddNamedKafkaBroker(other, "localhost:2");
+        });
 
-        ex.ShouldBeAssignableTo<InvalidOperationException>();
-        ex.Message.ShouldContain("kafka");
+        var transports = host.GetRuntime().Options.Transports;
+        shouldPointAt(transports.GetOrCreate<KafkaTransport>(), "localhost:1");
+        shouldPointAt(transports.GetOrCreate<KafkaTransport>(other), "localhost:2");
+    }
 
-        // ...and it carries the richer detail the aggregated startup check produces
+    [Fact]
+    public async Task missing_named_connection_fails_startup()
+    {
+        var ex = await Should.ThrowAsync<MissingNamedConnectionStringsException>(() =>
+            startHostAsync(new(), opts => opts.UseKafkaUsingNamedConnection("kafka")));
+
         ex.Missing.Single().Name.ShouldBe("kafka");
         ex.Message.ShouldContain("builder.AddKafka(\"kafka\")");
     }

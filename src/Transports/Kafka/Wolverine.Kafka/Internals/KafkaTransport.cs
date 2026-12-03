@@ -10,7 +10,6 @@ using Dekaf.Producer;
 using Dekaf.Protocol.Records;
 using JasperFx.Core;
 using JasperFx.Descriptors;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Wolverine.Configuration;
 using Wolverine.Runtime;
@@ -20,12 +19,6 @@ using DekafClient = Dekaf.Kafka;
 using IsolationLevel = Dekaf.Protocol.Messages.IsolationLevel;
 
 namespace Wolverine.Kafka.Internals;
-
-internal class KafkaNamedConnectionSource
-{
-    public string BootstrapServers { get; }
-    public KafkaNamedConnectionSource(string bootstrapServers) => BootstrapServers = bootstrapServers;
-}
 
 public enum KafkaUsage
 {
@@ -176,14 +169,6 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
         LoggerFactory ??= runtime.LoggerFactory;
 
         registerCompressionCodecs();
-
-        var namedConnection = runtime.Services.GetService<KafkaNamedConnectionSource>();
-        if (namedConnection != null)
-        {
-            ConsumerConfig.BootstrapServers = namedConnection.BootstrapServers;
-            ProducerConfig.BootstrapServers = namedConnection.BootstrapServers;
-            AdminClientConfig.BootstrapServers = namedConnection.BootstrapServers;
-        }
 
         // GH-5201. Idempotent producers are the 7.0 default (Dekaf's own as well, but Wolverine owns it). 6.x ran on
         // Confluent.Kafka, whose producers were not, so RestoreV6Defaults() turns idempotence off wherever it was

@@ -1,7 +1,5 @@
 using Dekaf.Consumer;
 using JasperFx.Core.Reflection;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Wolverine.Configuration;
 using Wolverine.Kafka.Internal;
 using Wolverine.Kafka.Internals;
@@ -27,21 +25,13 @@ public static class KafkaTransportExtensions
     {
         var transport = options.KafkaTransport();
 
-        // GH-4527: declare the dependency so the runtime validates it -- together with every other named
-        // connection string this application needs -- in one pass at startup, before the message store
-        // migrates and before any transport connects, and so check-env can catch it before a deploy. The
-        // guard inside the factory below stays as a backstop for hosts assembled without IConfiguration.
-        var dependency = new NamedConfigurationDependency("Kafka", connectionStringName, "AddKafka");
-        options.RequireNamedConnectionString(dependency.Kind, dependency.Name, dependency.AspireResourceMethod);
-
-        options.Services.AddSingleton<KafkaNamedConnectionSource>(sp =>
+        // GH-4527 / GH-5126: validated with every other named connection string at startup, then applied to this
+        // transport only. GH-6130: never to an AddNamedKafkaBroker(...) transport, which has servers of its own.
+        options.ApplyNamedConnectionString("Kafka", connectionStringName, "AddKafka", bootstrapServers =>
         {
-            var configuration = sp.GetRequiredService<IConfiguration>();
-            var bootstrapServers = configuration.GetConnectionString(connectionStringName);
-            if (string.IsNullOrEmpty(bootstrapServers))
-                throw dependency.MissingException(configuration);
-
-            return new KafkaNamedConnectionSource(bootstrapServers);
+            transport.ConsumerConfig.BootstrapServers = bootstrapServers;
+            transport.ProducerConfig.BootstrapServers = bootstrapServers;
+            transport.AdminClientConfig.BootstrapServers = bootstrapServers;
         });
 
         if (configureConsumers != null) configureConsumers(transport.ConsumerConfig);
