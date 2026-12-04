@@ -194,6 +194,11 @@ internal class WorkerQueueMessageConsumer : AsyncDefaultBasicConsumer, IDisposab
             // GH-4012 item 4. Read AFTER the mapper so a custom envelope mapper cannot clear it -- this is
             // Wolverine's own bookkeeping, not user-mapped data.
             envelope.BrokerDeliveryCount = readDeathCount(properties.Headers);
+
+            if (_listener.KeepOriginalMessage)
+            {
+                envelope.KeepOriginalDelivery(properties, exchange, routingKey);
+            }
         }
         catch (Exception e)
         {

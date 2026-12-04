@@ -5,6 +5,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using NSubstitute.ReceivedExtensions;
+using RabbitMQ.Client;
 using JasperFx.Resources;
 using Shouldly;
 using Wolverine.ComplianceTests.Compliance;
@@ -189,13 +190,69 @@ public class MultiTenantedRabbitFixture : IAsyncLifetime
 // after was 502/502 -- one clean run, which is evidence and not proof. The fixed-queue-name
 // interference is untouched by this, and if it bites, the symptom is now a 15s timeout rather than
 // "no messages of type MultiTenantResponse". Keep reading the ledger artifact before theorising.
-public class multi_tenancy_through_virtual_hosts : IClassFixture<MultiTenantedRabbitFixture>
+public class multi_tenancy_through_virtual_hosts : IClassFixture<MultiTenantedRabbitFixture>, IAsyncDisposable
 {
     private readonly MultiTenantedRabbitFixture _fixture;
+    private readonly string queue = "keep-original-" + Guid.NewGuid();
+    private IHost? _host;
 
     public multi_tenancy_through_virtual_hosts(MultiTenantedRabbitFixture fixture)
     {
         _fixture = fixture;
+        FailingMessageHandler.Reset();
+    }
+
+    private string deadLetterQueue => queue + "-dlq";
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_host == null)
+        {
+            return;
+        }
+
+        await _host.StopAsync();
+        await _host.TeardownResources();
+        _host.Dispose();
+    }
+
+    private async Task startHost(Action<WolverineOptions> configure)
+    {
+        _host = await Host.CreateDefaultBuilder().UseWolverine(configure).StartAsync(Token);
+    }
+
+    private static async Task publishAsync(string queueName, BasicProperties properties)
+    {
+        await using var connection = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync(Token);
+        await using var channel = await connection.CreateChannelAsync(cancellationToken: Token);
+        await channel.BasicPublishAsync("", queueName, true, properties, MessageFromAnotherSystem.Body, Token);
+    }
+
+    private static async Task<BasicGetResult> nextMessageAsync(string virtualHost, string queueName)
+    {
+        await using var connection = await new ConnectionFactory { HostName = "localhost", VirtualHost = virtualHost }
+            .CreateConnectionAsync(Token);
+        await using var channel = await connection.CreateChannelAsync(cancellationToken: Token);
+
+        var deadline = DateTimeOffset.UtcNow.Add(30.Seconds());
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            var message = await channel.BasicGetAsync(queueName, true, Token);
+            if (message != null) return message;
+            await Task.Delay(100.Milliseconds(), Token);
+        }
+
+        throw new TimeoutException($"No message arrived in queue {queueName} on virtual host {virtualHost}");
+    }
+
+    private static async Task<uint> countAsync(string virtualHost, string queueName)
+    {
+        await using var connection = await new ConnectionFactory { HostName = "localhost", VirtualHost = virtualHost }
+            .CreateConnectionAsync(Token);
+        await using var channel = await connection.CreateChannelAsync(cancellationToken: Token);
+        return (await channel.QueueDeclarePassiveAsync(queueName, Token)).MessageCount;
     }
 
     [Fact]
@@ -309,6 +366,78 @@ public class multi_tenancy_through_virtual_hosts : IClassFixture<MultiTenantedRa
         
         // Not parallel
         listener.ShouldBeOfType<CompoundListener>();
+    }
+
+    [Fact]
+    public async Task dead_letter_copy_keeping_the_original_message_goes_to_the_tenants_virtual_host()
+    {
+        await startHost(opts =>
+        {
+            opts.UseRabbitMq().AutoProvision().AddTenant("one", "vh1").AddTenant("two", "vh2");
+            opts.ListenToRabbitQueue(queue).DefaultIncomingMessage<FailingMessage>()
+                .DeadLetterQueueing(new DeadLetterQueue(deadLetterQueue, DeadLetterQueueMode.InteropFriendly)
+                {
+                    KeepOriginalMessage = true
+                });
+        });
+        var received = MessageFromAnotherSystem.Properties();
+        received.Headers!["tenant-id"] = "one";
+
+        await publishAsync(queue, received);
+        var copy = await nextMessageAsync("vh1", deadLetterQueue);
+
+        copy.BasicProperties.MessageId.ShouldBe(received.MessageId);
+        copy.BasicProperties.HeaderText("original-routing-key").ShouldBe(queue);
+        (await countAsync("vh2", deadLetterQueue)).ShouldBe(0u);
+    }
+
+    [Fact]
+    public async Task transport_wide_keep_original_message_reaches_the_tenants_virtual_host()
+    {
+        await startHost(opts =>
+        {
+            opts.UseRabbitMq().AutoProvision().AddTenant("one", "vh1").AddTenant("two", "vh2")
+                .CustomizeDeadLetterQueueing(new DeadLetterQueue(deadLetterQueue, DeadLetterQueueMode.InteropFriendly)
+                {
+                    KeepOriginalMessage = true
+                });
+            opts.ListenToRabbitQueue(queue).DefaultIncomingMessage<FailingMessage>();
+        });
+        var received = MessageFromAnotherSystem.Properties();
+        received.Headers!["tenant-id"] = "one";
+
+        await publishAsync(queue, received);
+        var copy = await nextMessageAsync("vh1", deadLetterQueue);
+
+        copy.BasicProperties.MessageId.ShouldBe(received.MessageId);
+        copy.BasicProperties.HeaderText("original-routing-key").ShouldBe(queue);
+    }
+
+    [Fact]
+    public async Task dead_letter_copy_keeping_the_original_message_for_an_unknown_tenant_is_ignored_as_before()
+    {
+        await startHost(opts =>
+        {
+            opts.UseRabbitMq().AutoProvision().AddTenant("one", "vh1").AddTenant("two", "vh2")
+                .TenantIdBehavior(TenantedIdBehavior.IgnoreUnknownTenants);
+            opts.ListenToRabbitQueue(queue).DefaultIncomingMessage<FailingMessage>()
+                .DeadLetterQueueing(new DeadLetterQueue(deadLetterQueue, DeadLetterQueueMode.InteropFriendly)
+                {
+                    KeepOriginalMessage = true
+                });
+        });
+        var received = MessageFromAnotherSystem.Properties();
+        received.Headers!["tenant-id"] = "three";
+
+        await publishAsync(queue, received);
+        await FailingMessageHandler.Failed.WaitAsync(30.Seconds(), Token);
+        await _host!.StopAsync(Token);
+
+        FailingMessageHandler.Calls.ShouldBe(1);
+        (await countAsync("/", queue)).ShouldBe(0u);
+        (await countAsync("/", deadLetterQueue)).ShouldBe(0u);
+        (await countAsync("vh1", deadLetterQueue)).ShouldBe(0u);
+        (await countAsync("vh2", deadLetterQueue)).ShouldBe(0u);
     }
 }
 

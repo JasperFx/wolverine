@@ -75,6 +75,8 @@ internal class RabbitMqTenant
         Transport.DeadLetterQueue.BindingName = parent.DeadLetterQueue.BindingName;
         Transport.DeadLetterQueue.ConfigureQueue = parent.DeadLetterQueue.ConfigureQueue;
         Transport.DeadLetterQueue.ConfigureExchange = parent.DeadLetterQueue.ConfigureExchange;
+        Transport.DeadLetterQueue.KeepOriginalMessage = parent.DeadLetterQueue.KeepOriginalMessage;
+        Transport.DeadLetterQueue.ConfigureMessageCopy = parent.DeadLetterQueue.ConfigureMessageCopy;
     }
 
     public Task ConnectAsync(RabbitMqTransport parent, IWolverineRuntime runtime)
