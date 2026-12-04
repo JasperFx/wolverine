@@ -29,6 +29,20 @@ public class DatabaseFixture : RavenTestDriver
         return GetDocumentStore();
     }
 
+    /// <summary>
+    /// GH-6162: RavenTestDriver.Dispose() disposes every store this driver handed out, and disposing one of its
+    /// stores deletes that store's database, one request at a time. As the "raven" collection fixture this driver
+    /// hands out a fresh database to nearly every test in the run (several hundred), and none of them are disposed
+    /// until xUnit tears the collection fixture down after the last test: that teardown sat 60s idle locally, and on
+    /// CI runners it was most of the 113-201s between the last test and the supervisor killing the host. Every one of
+    /// those databases lives in the embedded test server, which runs in memory and goes away with this process, so
+    /// deleting them one by one buys nothing. A test that wants its database deleted earlier disposes its own store,
+    /// as several do.
+    /// </summary>
+    public override void Dispose()
+    {
+    }
+
     internal static void EnsureServerConfigured()
     {
         // Test classes run in parallel, and every RavenDB test class shares one embedded server. Setting
@@ -56,7 +70,15 @@ public class DatabaseFixture : RavenTestDriver
             Licensing = new ServerOptions.LicensingOptions
             {
                 ThrowOnInvalidOrMissingLicense = false // Don't require license for tests
-            }
+            },
+
+            // GH-6162: the embedded server is shut down from a ProcessExit handler, which asks it to stop and then
+            // waits up to GracefulShutdownTimeout before killing it. The server runs in memory and every database in
+            // it is thrown away with it, so there is nothing to shut down gracefully; the wait only held the test
+            // host open after the run had reported (measured: 5s with one database, ~30s with a run's worth of them),
+            // longer than the 5s Bobcat's supervisor gives a worker to exit before it kills it. With zero the host
+            // exits ~0.3s after the run summary.
+            GracefulShutdownTimeout = TimeSpan.Zero
         };
 
         // Check for brew-installed .NET 8 which has newer runtime
