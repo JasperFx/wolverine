@@ -95,11 +95,9 @@ public class bumping_stale_outbox_messages : IAsyncLifetime
         var envelopesBefore = await messageStore.Admin.AllOutgoingAsync();
         envelopesBefore.Count(x => x.OwnerId == 0).ShouldBe(0);
 
-        var operation = new BumpStaleOutgoingEnvelopesOperation(
-            new DbObjectName("stale_outbox", DatabaseConstants.OutgoingTable), theHost.GetRuntime().Options.Durability, DateTimeOffset.UtcNow);
-        
-        var batch = new DatabaseOperationBatch((IMessageDatabase)messageStore, [operation]);
-        await theHost.InvokeAsync(batch);
+        // GH-6151: on SQL Server the sweep reads the stale rows, then releases them by key
+        await theHost.InvokeAsync(StaleOutboxSweep.Build((IMessageDatabase)messageStore,
+            theHost.GetRuntime().Options.Durability, DateTimeOffset.UtcNow));
 
         var envelopesAfter = await messageStore.Admin.AllOutgoingAsync();
         envelopesAfter.Count(x => x.OwnerId == 0).ShouldBe(3);
