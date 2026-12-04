@@ -20,7 +20,8 @@ internal static class KafkaOptionsMapper
         // Since Dekaf 1.32 a consumer's metadata requests name the topics it subscribes to, and Dekaf consumers ask
         // the broker to auto-create missing topics by default, as Java's do. On a broker with auto.create.topics.enable
         // that created an ExternallyOwned() listener's topic. Topics are AutoProvision()'s to create, and librdkafka's
-        // consumers in 6.x did not ask either. ConfigureConsumerBuilders() can turn it back on
+        // consumers in 6.x did not ask either. ConfigureConsumerBuilders() can turn it back on. Dekaf releases after
+        // 1.32.1 make consumer auto-creation opt-in (thomhurst/Dekaf#4390), so this call can go with that upgrade
         builder.WithAllowAutoCreateTopics(false);
 
         if (options.GroupId.IsNotEmpty())
