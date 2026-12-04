@@ -239,17 +239,10 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth
         }
     }
 
-    public async Task<int> MoveScheduledToReadyQueueAsync(CancellationToken cancellationToken)
+    public Task<int> MoveScheduledToReadyQueueAsync(CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(_connectionString);
-        await conn.OpenAsync(cancellationToken);
-
-        var count = (int)await conn.CreateCommand(_moveScheduledToReadyQueueSql)
-            .ExecuteScalarAsync(cancellationToken);
-
-        await conn.CloseAsync();
-
-        return count;
+        return SqlServerQueueSql.MoveScheduledToReadyQueueAsync(_connectionString, _moveScheduledToReadyQueueSql,
+            cancellationToken);
     }
 
     public async Task DeleteExpiredAsync(CancellationToken cancellationToken)

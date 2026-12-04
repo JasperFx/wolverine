@@ -1,3 +1,4 @@
+using JasperFx.Core;
 using Dekaf.Admin;
 using Dekaf.Errors;
 using Dekaf.Protocol;
@@ -18,6 +19,27 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
 
     [IgnoreDescription]
     public KafkaTransport Parent { get; }
+
+    // GH-6128. Rebuilds of this topic's listener since a consumer last worked. Kept here, not on the listener,
+    // because every rebuild replaces the listener
+    private int _consumerRebuilds;
+
+    internal static readonly TimeSpan FirstConsumerRebuildDelay = TimeSpan.FromSeconds(5);
+    internal static readonly TimeSpan MaximumConsumerRebuildDelay = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// GH-6128. How long to wait before rebuilding this topic's listener after its consumer stopped for good: 5
+    /// seconds, doubling with each rebuild that did not help, up to 2 minutes. A credential rotation or an ACL
+    /// change is usually over within the first few, and a lasting outage costs one error line every 2 minutes.
+    /// </summary>
+    internal TimeSpan NextConsumerRebuildDelay()
+    {
+        var rebuilds = Interlocked.Increment(ref _consumerRebuilds);
+        var seconds = FirstConsumerRebuildDelay.TotalSeconds * Math.Pow(2, Math.Min(rebuilds - 1, 10));
+        return TimeSpan.FromSeconds(Math.Min(seconds, MaximumConsumerRebuildDelay.TotalSeconds));
+    }
+
+    internal void ConsumerProvedHealthy() => Interlocked.Exchange(ref _consumerRebuilds, 0);
 
     public KafkaTopic(KafkaTransport parent, string topicName, EndpointRole role) : base(new Uri($"{parent.Protocol}://topic/" + topicName), role)
     {
@@ -164,6 +186,44 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     }
 
     /// <summary>
+    /// GH-6109. The consumer options this topic's listener builds its consumer from on the default cluster. As
+    /// <see cref="GetEffectiveConsumerConfig" />, except that a listener without consumer options of its own, which
+    /// shares the transport's group, gets a <c>group.instance.id</c> of its own derived from the node-wide one (see
+    /// <see cref="ListenerGroupInstanceId" />). Every consumer in a group needs its own id: with the node-wide id on
+    /// every listener the broker refused all but one of them with UNRELEASED_INSTANCE_ID.
+    /// </summary>
+    internal KafkaConsumerOptions GetListenerConsumerConfig()
+    {
+        var config = GetEffectiveConsumerConfig();
+        if (ConsumerConfig != null || config.GroupInstanceId.IsEmpty()) return config;
+
+        // A copy, so the transport's own options keep the node-wide id for the next listener to derive from
+        config = config.Clone();
+        config.GroupInstanceId = ListenerGroupInstanceId(config.GroupInstanceId!);
+        return config;
+    }
+
+    /// <summary>
+    /// GH-6109. The <c>group.instance.id</c> a listener without consumer options of its own uses under a node-wide
+    /// <c>UseStaticMembership(...)</c>: the node's id and the endpoint name, as <c>{node}-{endpoint}</c>. Stable
+    /// across restarts of the node, because both parts are, and distinct for each listener on it, because endpoint
+    /// names are. Kafka accepts only letters, digits, '.', '_' and '-', up to 249 characters, so anything else
+    /// becomes '_' and a longer id keeps its first characters and ends in a hash of the whole.
+    /// </summary>
+    internal string ListenerGroupInstanceId(string nodeInstanceId)
+    {
+        var id = System.Text.RegularExpressions.Regex.Replace($"{nodeInstanceId}-{EndpointName}",
+            @"[^a-zA-Z0-9._\-]", "_");
+        if (id.Length <= MaximumGroupInstanceIdLength) return id;
+
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(id)))
+            [..16].ToLowerInvariant();
+        return id[..(MaximumGroupInstanceIdLength - hash.Length - 1)] + "-" + hash;
+    }
+
+    internal const int MaximumGroupInstanceIdLength = 249;
+
+    /// <summary>
     /// Gets the effective producer options for this topic, inheriting the parent's connection settings where
     /// the topic does not set them
     /// </summary>
@@ -192,7 +252,7 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     {
         EnvelopeMapper ??= BuildMapper(runtime);
 
-        var config = GetEffectiveConsumerConfig();
+        var config = GetListenerConsumerConfig();
 
         ApplyHotTailConfig(config, runtime);
 
@@ -264,6 +324,9 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
         // one of its own
         if (ConsumerConfig != null) config.GroupInstanceId = ConsumerConfig.GroupInstanceId;
 
+        // GH-6109: and a plain listener derives an id of its own from the node's, exactly as on the default cluster
+        else if (config.GroupInstanceId.IsNotEmpty()) config.GroupInstanceId = ListenerGroupInstanceId(config.GroupInstanceId!);
+
         return config;
     }
 
@@ -330,21 +393,12 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
 
     public async ValueTask<bool> CheckAsync()
     {
-        // Can't do anything about this
-        if (Parent.Usage == KafkaUsage.ConsumeOnly) return true;
-
         if (TopicName == WolverineTopicsName) return true; // don't care, this is just a marker
-        try
-        {
-            await using var client = await Parent.CreateProducerAsync(GetEffectiveProducerConfig());
-            await client.ProduceAsync(TopicName, "ping", "ping"u8.ToArray(), CancellationToken.None);
 
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
+        // GH-6132. Reads the topic's metadata rather than producing a "ping" record into it, so a check writes
+        // nothing and never creates a missing topic. That also makes it meaningful for a consume-only application,
+        // which it used to skip because it could not produce
+        return await Parent.TopicsExistAsync([TopicName]);
     }
 
     public async ValueTask TeardownAsync(ILogger logger)

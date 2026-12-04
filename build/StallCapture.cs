@@ -131,6 +131,17 @@ partial class Build
 
     static void captureAsyncStacks(int pid)
     {
+        // Behind the CI diagnostics switch (ciDiagnosticsOff in SupervisedTests.cs): in CI the capture runs
+        // only when the repository variable CI_DIAGNOSTICS is 'true'. It can install dotnet-dump (up to 2
+        // minutes) and spend up to 9 more collecting and analyzing inside a 20 minute job, and on the hosted
+        // runners `collect` has been failing to attach anyway ("Unable to connect to Process", CIRavenDb on
+        // main run 47174541236). The kill itself, the partial ledger and the stalled-test names are unaffected.
+        if (ciDiagnosticsOff)
+        {
+            Console.WriteLine($"[stall] async-stack capture for pid {pid} skipped: CI_DIAGNOSTICS is off");
+            return;
+        }
+
         try
         {
             var tool = ensureDotnetDump();

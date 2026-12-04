@@ -87,6 +87,13 @@ public partial class WolverineRuntime
     private void discoverLocalQueuesForLightweightDescription()
     {
         if (!Options.LightweightMode) return;
+
+        if (_applicationDurabilityMode == DurabilityMode.ServerlessWithOutbox)
+        {
+            describeDurabilityPassInbox();
+            return;
+        }
+
         if (_applicationDurabilityMode is not (DurabilityMode.Balanced or DurabilityMode.Solo)) return;
 
         discoverListenersFromConventions();
@@ -97,6 +104,27 @@ public partial class WolverineRuntime
         {
             queue.Compile(this);
         }
+    }
+
+    /// <summary>
+    /// GH-6122. Under <see cref="DurabilityMode.ServerlessWithOutbox" /> there are no local queues at run time, and a
+    /// locally handled message routes to the durability pass inbox. A lightweight start never reached that branch, so
+    /// every such message described as "no routes". Do what the real start does to routing -- read the local queue
+    /// configuration, remove the local transport, turn the local routing convention off, and put a pass inbox in
+    /// place -- but with an inbox that only describes: it reads no message store, is never stored as a sending agent,
+    /// and refuses to send
+    /// </summary>
+    private void describeDurabilityPassInbox()
+    {
+        var localTransport = Options.Transports.ForScheme(TransportConstants.Local) as LocalTransport;
+        var routesHandledMessageTypes = !Options.LocalRoutingConventionDisabled;
+
+        Options.Transports.RemoveLocal();
+        Options.Policies.DisableConventionalLocalRouting();
+
+        PassInbox = new DurabilityPassInbox(this, localTransport, routesHandledMessageTypes, describeOnly: true);
+
+        clearAllRouting();
     }
 
     // GH-4902. When nothing was set explicitly and every message store prefers the same envelope id layout --

@@ -1,7 +1,9 @@
 using System.Globalization;
 using JasperFx;
 using JasperFx.CommandLine;
+using Microsoft.Extensions.Hosting;
 using Spectre.Console;
+using Wolverine.Tracking;
 
 namespace Wolverine.Kafka.Internals;
 
@@ -48,12 +50,34 @@ public class KafkaReplayCommand : JasperFxAsyncCommand<KafkaReplayInput>
         var request = BuildRequest(input);
 
         AnsiConsole.MarkupLine($"Replaying Kafka topic [blue]{input.Topic}[/]...");
-        var result = await host.ReplayKafkaTopicAsync(request, input.BrokerFlag);
+        var result = await ReplayAsync(host, request, input.BrokerFlag);
 
         AnsiConsole.MarkupLine(
             $"[green]Replayed {result.RecordsReplayed} record(s) across {result.PartitionsReplayed} partition(s).[/]");
 
         return true;
+    }
+
+    /// <summary>
+    /// GH-6126. <c>BuildHost()</c> only builds the host, and on a host that never started no handler is compiled
+    /// and the transport never connected. So start it, but with every external listener disabled: the command's
+    /// process must not join the application's consumer groups or drain its queues. Handlers, local queues and
+    /// outgoing senders run as usual, so what a replayed handler cascades is still sent.
+    /// </summary>
+    internal static async Task<KafkaReplayResult> ReplayAsync(IHost host, KafkaReplayRequest request,
+        string? brokerName, CancellationToken token = default)
+    {
+        host.GetRuntime().Options.DisableAllExternalListeners = true;
+
+        await host.StartAsync(token);
+        try
+        {
+            return await host.ReplayKafkaTopicAsync(request, brokerName, token);
+        }
+        finally
+        {
+            await host.StopAsync(CancellationToken.None);
+        }
     }
 
     internal static KafkaReplayRequest BuildRequest(KafkaReplayInput input)
