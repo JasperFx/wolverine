@@ -137,6 +137,60 @@ using var host = await Host.CreateDefaultBuilder()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Samples.cs#L469-L489' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_disable_rabbit_mq_dead_letter_queue' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+## Keeping the Original Message
+
+In `InteropFriendly` mode and with enhanced dead lettering, Wolverine publishes a new message to the dead letter queue and builds it from the envelope, the same way it builds every message it sends. For a message from a system that doesn't use Wolverine, some AMQP properties and headers of that new message differ from what the sending system published:
+
+- `type` holds Wolverine's message type name.
+- A `message_id` that isn't a GUID is replaced with a new GUID.
+- Number and boolean header values are written as strings.
+
+If a tool that reads the dead letter queue needs the message as the sending system published it, for example to show it or to publish it again, set `KeepOriginalMessage` on the dead letter queue. Wolverine then publishes the received message with its body, AMQP properties and headers, and makes these changes:
+
+| Property or header | Change |
+|--------------------|--------|
+| Diagnostic headers | Added: the headers listed in [Enhanced Dead Lettering](#enhanced-dead-lettering-with-exception-metadata), and `failure-group`, `failure-title` and `attempts`. They replace received headers with the same names. |
+| `original-exchange` | Added: the exchange the message was published to. Empty for the default exchange. |
+| `original-routing-key` | Added: the routing key the message was published with. |
+| `expiration` | Removed, so the message doesn't expire in the dead letter queue. |
+
+The message reaches the dead letter queue through a different route than the one it was first published to, so `original-exchange` and `original-routing-key` keep the first route.
+
+Use `ConfigureMessageCopy` to change the message before Wolverine publishes it. Wolverine calls it with the envelope and the AMQP properties after making the changes listed in the table, and publishes the properties as `ConfigureMessageCopy` leaves them. Wolverine calls `ConfigureMessageCopy` only when `KeepOriginalMessage` is set.
+
+The following sample makes the message persistent and copies some diagnostic headers to `x-` names that another tool expects. The message keeps the delivery mode that the sending system chose, and RabbitMQ can lose a message that isn't persistent when it restarts:
+
+<!-- snippet: sample_rabbit_mq_keep_original_message_on_the_dead_letter_copy -->
+<a id='snippet-sample_rabbit_mq_keep_original_message_on_the_dead_letter_copy'></a>
+```cs
+opts.ListenToRabbitQueue(queueName)
+    .DeadLetterQueueing(new DeadLetterQueue(deadLetterQueueName, DeadLetterQueueMode.InteropFriendly)
+    {
+        KeepOriginalMessage = true,
+        ConfigureMessageCopy = (envelope, copy) =>
+        {
+            copy.Persistent = true;
+            // At this point Wolverine has already created the headers
+            copy.Headers!["x-original-exchange"] = copy.Headers["original-exchange"];
+            copy.Headers["x-original-routing-key"] = copy.Headers["original-routing-key"];
+            copy.Headers["x-exception-type"] = copy.Headers["exception-type"];
+            copy.Headers["x-exception-message"] = copy.Headers["exception-message"];
+            copy.Headers["x-dead-letter-reason"] = "consumer-processing-failed";
+        }
+    });
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/dead_letter_copy_keeping_the_original_message.cs#L217-L233' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_rabbit_mq_keep_original_message_on_the_dead_letter_copy' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`ConfigureMessageCopy` must not throw an exception. If it throws, Wolverine doesn't publish to the dead letter queue and gives the received message back to RabbitMQ, which delivers it again. Each delivery fails the same way, so the message stays in its queue until the code is fixed. The sample reads only headers that Wolverine sets before it calls `ConfigureMessageCopy`. To read a header that the sending system doesn't always set, use `TryGetValue`: for example, `copy.Headers["tenant-id"]` throws a `KeyNotFoundException` when the message has no `tenant-id` header.
+
+::: warning
+`KeepOriginalMessage` keeps the message that RabbitMQ delivered last:
+
+- With `RetryOnce()`, `RetryTimes()` and `RetryWithCooldown()`, Wolverine calls the handler again with the same delivered message, so the dead letter queue gets the message that the sending system published.
+- With `Requeue()`, `RequeueIndefinitely()`, `PauseThenRequeue()` and `MaximumAttempts`, Wolverine puts the message at the end of the queue. RabbitMQ can't move a delivered message there, so Wolverine publishes a new message built from the envelope and removes the delivered one. If the new message fails for the last time, the dead letter queue gets it instead of the message that the sending system published.
+:::
+
 ## Recovering Native Dead Letters to Durable Storage <Badge type="tip" text="6.9" />
 
 With native dead lettering, failed messages land in a RabbitMQ dead letter queue and are only visible

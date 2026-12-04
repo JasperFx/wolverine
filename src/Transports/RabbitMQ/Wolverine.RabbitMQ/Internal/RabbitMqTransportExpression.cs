@@ -518,6 +518,8 @@ public class RabbitMqTransportExpression : BrokerExpression<RabbitMqTransport, R
         Transport.DeadLetterQueue.BindingName = dlq.BindingName;
         Transport.DeadLetterQueue.ConfigureQueue = dlq.ConfigureQueue;
         Transport.DeadLetterQueue.ConfigureExchange = dlq.ConfigureExchange;
+        Transport.DeadLetterQueue.KeepOriginalMessage = dlq.KeepOriginalMessage;
+        Transport.DeadLetterQueue.ConfigureMessageCopy = dlq.ConfigureMessageCopy;
 
         return this;
     }
