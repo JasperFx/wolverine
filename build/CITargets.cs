@@ -1045,6 +1045,30 @@ partial class Build
     //
     // Note the root namespace `MartenTests` cannot be an *include* list entry — every shard's display names
     // start with it — which is precisely why the catch-all has to be the negation.
+    //
+    // GH-6163: CIMartenDistribution grew back to 17:31 and 17:29 of the 20 minute cap on main (runs 47126586149
+    // and 47173742063, 2026-12-03: ~2.5m of build and docker, ~15m of tests for 523 tests), most of the
+    // growth from the natural key matrices added to AggregateHandlerWorkflow since the split above. It is split again
+    // by CLASS, the way CIRabbitMQ was (#6141). Per-class times from run 47173742063's log:
+    //
+    //   natural_key_load_matrix                                  197.4s
+    //   natural_key_load_matrix_with_conjoined_tenancy           110.8s
+    //   natural_key_explicit_key_type                             24.6s
+    //   natural_key_decider_workflow                              18.9s
+    //   natural_key_aggregate_handler_workflow                    11.4s
+    //   natural_key_nullable_mapped_and_batched                    8.6s
+    //   tenant_partitioned_natural_key_aggregate                   6.7s
+    //   natural_key_read_aggregate                                 6.3s
+    //   MultiStream.multi_stream_batched_fetches_with_natural_keys 5.0s
+    //   natural_key_ambiguous_command                              3.2s
+    //   MultiStream.multi_stream_batched_fetches                  35.9s   (not natural keys: here for balance)
+    //   tenant_partitioned_aggregate_matrix                       16.2s   (not natural keys: here for balance)
+    //                                                            ~445s    -> CIMartenNaturalKeys
+    //   the rest of CIMartenDistribution's namespaces            ~448s    -> CIMartenDistribution
+    //
+    // CIMartenDistribution is its namespaces minus that class list, so a newly added class in one of them
+    // still runs there. The prefix matcher appends '.', so each entry takes that class only (the
+    // natural_key_load_matrix entry does not also take natural_key_load_matrix_with_conjoined_tenancy).
 
     AbsolutePath MartenTests => RootDirectory / "src" / "Persistence" / "MartenTests" / "MartenTests.csproj";
 
@@ -1058,6 +1082,23 @@ partial class Build
         "MartenTests.AncillaryStores",
         "MartenTests.Requirements",
         "MartenTests.Sample"
+    ];
+
+    // GH-6163: carved out of MartenDistributionNamespaces by class, see the measured numbers above.
+    static readonly string[] MartenNaturalKeysShard =
+    [
+        "MartenTests.AggregateHandlerWorkflow.natural_key_load_matrix",
+        "MartenTests.AggregateHandlerWorkflow.natural_key_load_matrix_with_conjoined_tenancy",
+        "MartenTests.AggregateHandlerWorkflow.natural_key_explicit_key_type",
+        "MartenTests.AggregateHandlerWorkflow.natural_key_decider_workflow",
+        "MartenTests.AggregateHandlerWorkflow.natural_key_aggregate_handler_workflow",
+        "MartenTests.AggregateHandlerWorkflow.natural_key_nullable_mapped_and_batched",
+        "MartenTests.AggregateHandlerWorkflow.tenant_partitioned_natural_key_aggregate",
+        "MartenTests.AggregateHandlerWorkflow.natural_key_read_aggregate",
+        "MartenTests.AggregateHandlerWorkflow.MultiStream.multi_stream_batched_fetches_with_natural_keys",
+        "MartenTests.AggregateHandlerWorkflow.natural_key_ambiguous_command",
+        "MartenTests.AggregateHandlerWorkflow.MultiStream.multi_stream_batched_fetches",
+        "MartenTests.AggregateHandlerWorkflow.tenant_partitioned_aggregate_matrix"
     ];
 
     // "MartenTests.Persistence" also claims MartenTests.Persistence.Sagas, which is where most of that
@@ -1092,11 +1133,25 @@ partial class Build
 
     /// <summary>
     /// Marten shard 1: multi-node agent distribution — the single most expensive namespace in the suite —
-    /// plus the aggregate handler workflow tests and ancillary stores.
+    /// plus the aggregate handler workflow tests and ancillary stores, less the classes
+    /// <see cref="CIMartenNaturalKeys"/> takes.
     /// </summary>
     Target CIMartenDistribution => _ => _
         .ProceedAfterFailure()
-        .Executes(() => runMartenShard(includeNamespaces(MartenDistributionNamespaces)));
+        .Executes(() =>
+        {
+            var namespaces = includeNamespaces(MartenDistributionNamespaces);
+            var notNaturalKeys = excludeNamespaces(MartenNaturalKeysShard);
+            runMartenShard(t => namespaces(t) && notNaturalKeys(t));
+        });
+
+    /// <summary>
+    /// Marten shard 4: the natural key matrices of AggregateHandlerWorkflow, plus two more of its classes for
+    /// balance (GH-6163). See <see cref="MartenNaturalKeysShard"/>.
+    /// </summary>
+    Target CIMartenNaturalKeys => _ => _
+        .ProceedAfterFailure()
+        .Executes(() => runMartenShard(includeNamespaces(MartenNaturalKeysShard)));
 
     /// <summary>
     /// Marten shard 2: multi-tenancy (the second most expensive namespace, since it provisions tenant

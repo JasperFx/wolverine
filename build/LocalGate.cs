@@ -238,7 +238,7 @@ partial class Build
         {
             Postgres = ServerUse.LaneServers, Services = ["rabbitmq"], SharesServices = ["rabbitmq"], Workers = 3
         },
-        new("src/Persistence/MartenTests/MartenTests.csproj", "CIMarten, CIMartenDistribution, CIMartenTenancy")
+        new("src/Persistence/MartenTests/MartenTests.csproj", "CIMarten, CIMartenDistribution, CIMartenNaturalKeys, CIMartenTenancy")
         {
             Postgres = ServerUse.LaneServers, Workers = 4
         },

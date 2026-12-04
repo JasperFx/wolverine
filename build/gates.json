@@ -59,7 +59,7 @@
     {
       "name": "MartenTests",
       "path": "src/Persistence/MartenTests/MartenTests.csproj",
-      "ciTargets": "CIMarten, CIMartenDistribution, CIMartenTenancy",
+      "ciTargets": "CIMarten, CIMartenDistribution, CIMartenNaturalKeys, CIMartenTenancy",
       "workers": 4,
       "postgres": "LaneServers",
       "services": [],
