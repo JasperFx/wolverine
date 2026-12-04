@@ -30,8 +30,7 @@ public partial class CosmosDbMessageStore : IMessageStoreWithAgentSupport
 
         _identity = options.Durability.MessageIdentity == MessageIdentity.IdOnly
             ? e => $"incoming|{e.Id}"
-            : e =>
-                $"incoming|{e.Id}|{CosmosSafeId(e.Destination?.ToString().Replace(":/", "").TrimEnd('/'))}";
+            : e => $"incoming|{e.Id}|{destinationIdPart(e)}";
 
         _leaderLockId = $"lock|leader";
         _scheduledLockId = $"lock|scheduled";
@@ -64,6 +63,12 @@ public partial class CosmosDbMessageStore : IMessageStoreWithAgentSupport
     internal static string? CosmosSafeId(string? value)
     {
         return value?.Replace('/', '|').Replace('\\', '|').Replace('?', '|').Replace('#', '|');
+    }
+
+    // The destination as it appears in a document id under MessageIdentity.IdAndDestination
+    private static string? destinationIdPart(Envelope envelope)
+    {
+        return CosmosSafeId(envelope.Destination?.ToString().Replace(":/", "").TrimEnd('/'));
     }
 
     public ValueTask DisposeAsync()

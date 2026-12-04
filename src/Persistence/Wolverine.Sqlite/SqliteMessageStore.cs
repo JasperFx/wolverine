@@ -375,6 +375,23 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
                 await using var cmd = conn.CreateCommand();
                 cmd.CommandText = "BEGIN EXCLUSIVE TRANSACTION";
                 await cmd.ExecuteNonQueryAsync(token);
+
+                // GH-6167. Weasel applies a change SQLite cannot ALTER (a primary key, for one) by SQLite's own table
+                // rebuild procedure, which sets PRAGMAs and opens its own transaction on this connection, and that
+                // fails inside the lock's: "cannot start a transaction within a transaction". So no such migration
+                // could ever run. When one is due, the lock is let go and the rebuild runs in its own transaction,
+                // which SQLite serialises with every other writer. The base migration reads the schema again before
+                // it applies anything, so a rebuild another process has already finished is not repeated. Two
+                // processes upgrading one file at the same moment can still both decide to rebuild; that window is
+                // the price of a rebuild at all, and MigrateAsync retries once, reading the schema again
+                if (await migrationRebuildsATableAsync(conn, token))
+                {
+                    await using var release = conn.CreateCommand();
+                    release.CommandText = "COMMIT";
+                    await release.ExecuteNonQueryAsync(token);
+                    return false;
+                }
+
                 return true;
             }
             catch (SqliteException ex) when (ex.SqliteErrorCode == 5 /* SQLITE_BUSY */
@@ -385,6 +402,15 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
         }
 
         return false;
+    }
+
+    // GH-6167. Whether the pending migration changes a table in a way only a rebuild can apply
+    private async Task<bool> migrationRebuildsATableAsync(SqliteConnection conn, CancellationToken token)
+    {
+        var migration = await SchemaMigration.DetermineAsync(conn, token, Objects);
+        return migration.Deltas.OfType<Weasel.Sqlite.Tables.TableDelta>()
+            .Any(x => x.CanRebuildInPlace &&
+                      (x.RequiresTableRecreation || x.Difference == SchemaPatchDifference.Invalid));
     }
 
     protected override async Task releaseMigrationLockAsync(int lockId, SqliteConnection conn, CancellationToken token)
