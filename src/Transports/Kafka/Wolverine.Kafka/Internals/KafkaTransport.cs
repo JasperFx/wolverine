@@ -13,6 +13,7 @@ using JasperFx.Descriptors;
 using Microsoft.Extensions.Logging;
 using Wolverine.Configuration;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Handlers;
 using Wolverine.Runtime.Routing;
 using Wolverine.Transports;
 using DekafClient = Dekaf.Kafka;
@@ -147,6 +148,17 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
         topics.RoutingType = RoutingMode.ByTopic;
         topics.OutgoingRules.Add(
             new TopicRoutingRule()); // t
+
+        // GH-6169. Here and not only where the tiers are registered, in ConnectAsync: a configuration that can never
+        // work would otherwise be retried until WolverineOptions.BrokerInitializationTimeout ran out
+        var delays = retryTierDelays(runtime);
+        if (delays.Count > 0)
+        {
+            foreach (var source in RetryTierSourceTopics(delays))
+            {
+                retryTierSourceBinding(runtime, source, delays.First());
+            }
+        }
     }
 
     /// <summary>
@@ -277,17 +289,7 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
     // if the policy could apply to non-Kafka endpoints (where it degrades to an inline retry).
     private void registerRetryTopicListeners(IWolverineRuntime runtime)
     {
-        var delays = new HashSet<TimeSpan>();
-        foreach (var rule in runtime.Options.HandlerGraph.Failures)
-        {
-            if (rule.InfiniteSource is MoveToKafkaRetryTopicContinuation continuation)
-            {
-                foreach (var delay in continuation.Delays)
-                {
-                    delays.Add(delay);
-                }
-            }
-        }
+        var delays = retryTierDelays(runtime);
 
         if (delays.Count == 0)
         {
@@ -334,6 +336,19 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
                     GroupId = $"{runtime.Options.ServiceName}-retry",
                     AutoOffsetReset = AutoOffsetReset.Earliest
                 };
+
+                // GH-6169: before Compile(), which registers the tier's sticky message handlers with the handler graph
+                var binding = retryTierSourceBinding(runtime, source, delay);
+                foreach (var chain in binding.Chains)
+                {
+                    chain.RegisterEndpoint(tierTopic);
+                }
+
+                foreach (var pair in binding.StickyMessageHandlers)
+                {
+                    tierTopic.RegisterStickyMessageHandler(pair.Key, pair.Value);
+                }
+
                 tierTopic.Compile(runtime);
 
                 logger.LogInformation("Registered Kafka retry-tier listener {Topic} (delay {Delay})",
@@ -371,9 +386,89 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
     // it. Looked up without the Topics indexer, which would register a topic for every group member.
     private KafkaTopic retryTierSourceListener(string topicName)
     {
-        return Topics.TryFind(topicName, out var topic) && topic.IsListener
-            ? topic
-            : TopicGroups.First(g => g.IsListener && g.TopicNames.Contains(topicName));
+        return retryTierSourceListeners(topicName).First();
+    }
+
+    // Every listener that reads a retry tier's source topic: its own topic first, then each topic group subscribing to it
+    private IEnumerable<KafkaTopic> retryTierSourceListeners(string topicName)
+    {
+        if (Topics.TryFind(topicName, out var topic) && topic.IsListener)
+        {
+            yield return topic;
+        }
+
+        foreach (var group in TopicGroups.Where(g => g.IsListener && g.TopicNames.Contains(topicName)))
+        {
+            yield return group;
+        }
+    }
+
+    // GH-6169: a retry tier is an endpoint of its own, registered here, after HandlerGraph.Compile() bound each handler
+    // chain to the endpoints its handler is sticky to. Without the source listener's bindings, a message moved to the
+    // tier found no chain for the tier: when every handler type of the message is sticky it was dead lettered on the
+    // first tier, and next to an unsticky handler type it was relayed to that type's local queue instead of retrying
+    // the handler that failed. The tier now runs exactly what its source listener runs.
+    //
+    // Tiers are Inline, so the ancillary store mapping of the durable inbox, built before the transports connect,
+    // does not need to know about them.
+    private RetryTierSourceBinding retryTierSourceBinding(IWolverineRuntime runtime, string source, TimeSpan delay)
+    {
+        var chains = runtime.Options.HandlerGraph.Chains;
+
+        var bindings = retryTierSourceListeners(source)
+            .Select(listener => new RetryTierSourceBinding(
+                listener,
+                chains.Where(c => c.Endpoints.Contains(listener)).ToArray(),
+                listener.AllStickyMessageHandlers().ToArray()))
+            .ToArray();
+
+        // A topic read by several listeners shares one set of tiers, and a tier cannot tell which listener a message
+        // was received by. That only works when they all run the same handlers
+        var first = bindings[0];
+        var different = bindings.Skip(1).FirstOrDefault(x => !x.RunsTheSameHandlersAs(first));
+        if (different != null)
+        {
+            throw new InvalidOperationException(
+                $"Kafka topic '{source}' is read by listeners {first.Listener.Uri} and {different.Listener.Uri}, which " +
+                "run different sticky handlers, and MoveToKafkaRetryTopic() moves failures on both to the same retry " +
+                $"topics ({KafkaRetryNaming.RetryTopicName(source, delay)} and its siblings). A retry " +
+                "topic cannot tell which listener a message came from, so it cannot run the right handler. Read the topic " +
+                "with one listener, or make the same handlers sticky to every listener that reads it.");
+        }
+
+        return first;
+    }
+
+    // The delays of every MoveToKafkaRetryTopic() policy in the global failure rules, one set of tiers per delay
+    private static HashSet<TimeSpan> retryTierDelays(IWolverineRuntime runtime)
+    {
+        var delays = new HashSet<TimeSpan>();
+        foreach (var rule in runtime.Options.HandlerGraph.Failures)
+        {
+            if (rule.InfiniteSource is MoveToKafkaRetryTopicContinuation continuation)
+            {
+                foreach (var delay in continuation.Delays)
+                {
+                    delays.Add(delay);
+                }
+            }
+        }
+
+        return delays;
+    }
+
+    private sealed record RetryTierSourceBinding(
+        KafkaTopic Listener,
+        HandlerChain[] Chains,
+        KeyValuePair<Type, IMessageHandler>[] StickyMessageHandlers)
+    {
+        public bool RunsTheSameHandlersAs(RetryTierSourceBinding other)
+        {
+            return Chains.ToHashSet().SetEquals(other.Chains) &&
+                   StickyMessageHandlers.Length == other.StickyMessageHandlers.Length &&
+                   StickyMessageHandlers.All(pair =>
+                       other.StickyMessageHandlers.Any(x => x.Key == pair.Key && ReferenceEquals(x.Value, pair.Value)));
+        }
     }
 
     // GH-3139: surface the resolved group.instance.id so operators can verify it, and warn loudly if static
