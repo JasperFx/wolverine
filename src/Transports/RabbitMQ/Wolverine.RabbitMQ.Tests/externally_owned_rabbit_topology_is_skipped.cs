@@ -300,7 +300,7 @@ public class externally_owned_rabbit_topology_is_skipped : IAsyncLifetime
             .UseWolverine(opts =>
             {
                 opts.UseRabbitMq();
-                opts.ListenToRabbitQueue(_ownedQueue, q => q.AutoDelete = true);
+                opts.ListenToRabbitQueue(_ownedQueue, q => q.AutoDelete = true).DisableDeadLetterQueueing();
             }).StartAsync(TestContext.Current.CancellationToken);
 
         (await QueueExistsAsync(_ownedQueue)).ShouldBeTrue();
@@ -313,7 +313,7 @@ public class externally_owned_rabbit_topology_is_skipped : IAsyncLifetime
             .UseWolverine(opts =>
             {
                 opts.UseRabbitMq();
-                opts.ListenToRabbitQueue(_ownedQueue, q => q.AutoDelete = true);
+                opts.ListenToRabbitQueue(_ownedQueue, q => q.AutoDelete = true).DisableDeadLetterQueueing();
             }).StartAsync(TestContext.Current.CancellationToken);
         var listenerChannel = FindListener(host, _ownedQueue).Channel!;
 
