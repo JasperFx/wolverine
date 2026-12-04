@@ -101,12 +101,15 @@ jobs:
             CIFisher
             CIGrpc
             CIKafka
-            # MartenTests is one Postgres project sharded three ways by namespace, each shard strictly
+            # MartenTests is one Postgres project sharded four ways (by namespace, then class), each shard strictly
             # sequential against a single database, balanced on MEASURED per-namespace durations. CIMarten
             # is the "everything else" shard, so a newly added namespace still runs somewhere. Replaces the
             # worker-lane split that got the runner OOM-killed. See #3771, #3762, #3350.
             CIMarten
             CIMartenDistribution
+            # CIMartenNaturalKeys takes the natural key matrices of AggregateHandlerWorkflow (plus two classes for
+            # balance) out of CIMartenDistribution, which had grown back to 17.5m of the 20 minute cap (#6163).
+            CIMartenNaturalKeys
             CIMartenTenancy
             CIMQTT
             CIMySql
