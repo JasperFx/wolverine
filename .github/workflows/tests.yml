@@ -27,6 +27,14 @@ on:
 env:
   config: Release
   disable_test_parallelization: true
+  # THE CI DIAGNOSTICS SWITCH. Off unless the repository variable CI_DIAGNOSTICS is exactly 'true'
+  # (Settings > Secrets and variables > Actions > Variables; or `gh variable set CI_DIAGNOSTICS --body true`).
+  # Turned off 2026-12-03 to cut queue time and noise while the Actions queue runs hours long. It gates, in
+  # this file: the flakiness roll-up job, the per-job retry-ledger uploads that only feed it, and the kernel
+  # OOM report; and, through this env var, the build's own diagnostics (worker RSS sampling and dotnet-dump
+  # async-stack capture, see ciDiagnosticsOff in build/SupervisedTests.cs). The same variable gates the same
+  # steps in dotnet.yml, and on main. Delete the variable (or set it to anything else) to turn them off again.
+  CI_DIAGNOSTICS: ${{ vars.CI_DIAGNOSTICS }}
 
 jobs:
   test:
@@ -138,7 +146,9 @@ jobs:
       # Best-effort: feeds Supervisor.KnownTestDurations so lanes balance by measured duration
       # instead of test count (build/TestDurations.cs). Lands OUTSIDE artifacts/ because the
       # build's Clean wipes artifacts/ on every invocation. Nothing downstream fails when this
-      # finds nothing — the run balances by count exactly as before.
+      # finds nothing — the run balances by count exactly as before. NOT behind CI_DIAGNOSTICS: with
+      # the roll-up off main publishes no new baseline, and this takes the newest one main published
+      # before it was turned off (artifacts are kept 90 days) — see build/fetch-duration-baseline.sh.
       - name: Fetch duration baseline
         continue-on-error: true
         env:
@@ -161,8 +171,10 @@ jobs:
       # GH-4098: `always()`, not `failure()`. A job cancelled at the 20-minute cap is neither success
       # nor failure, so `failure()` skipped this step on exactly the wedges it was written for --
       # #4083's CIMarten cancellations among them.
+      #
+      # Behind the CI diagnostics switch: runs only when the repository variable CI_DIAGNOSTICS is 'true'.
       - name: Kernel OOM report
-        if: always()
+        if: always() && vars.CI_DIAGNOSTICS == 'true'
         run: |
           echo "::group::dmesg (OOM / kill events)"
           sudo dmesg | grep -iE "out of memory|oom-kill|killed process" || echo "no OOM events in dmesg"
@@ -172,8 +184,12 @@ jobs:
       # The per-job half of GH-3787. `if: always()` because a job that FAILED is exactly the one
       # whose retry count is worth having -- and a job killed by the 20-minute cap uploads nothing
       # at all, which the roll-up below reports as unmeasured rather than as clean.
+      #
+      # Behind the CI diagnostics switch: the roll-up is the only reader of these artifacts, so the upload
+      # runs only when the repository variable CI_DIAGNOSTICS is 'true'. The retry counts themselves still
+      # reach every job's summary and annotations (build/RetryLedger.cs), switch or no switch.
       - name: Upload retry ledger
-        if: always()
+        if: always() && vars.CI_DIAGNOSTICS == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: test-ledger-${{ matrix.target }}
@@ -192,10 +208,15 @@ jobs:
   # 25 retries for four consecutive GREEN main runs, and the step from 1 to 22 between two adjacent
   # runs was the thing worth seeing. Nowhere had that number ever been written down to compare
   # against. Informational only -- it never fails the run.
+  #
+  # Behind the CI diagnostics switch: runs only when the repository variable CI_DIAGNOSTICS is 'true'. Off,
+  # the job is skipped the moment the test jobs finish and never waits for a runner, which is what used to
+  # leave it queued for hours on pull requests. On this branch it only ever reported: the baseline below is
+  # published from main alone.
   flakiness:
     name: Flakiness roll-up
     needs: test
-    if: always()
+    if: always() && vars.CI_DIAGNOSTICS == 'true'
     runs-on: ubuntu-latest
     permissions:
       actions: read

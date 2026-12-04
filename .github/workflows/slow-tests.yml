@@ -21,6 +21,9 @@ on:
 env:
   config: Release
   disable_test_parallelization: true
+  # The CI diagnostics switch (off unless the repository variable CI_DIAGNOSTICS is 'true'): here it only
+  # reaches the build's own diagnostics, worker RSS sampling and dotnet-dump capture. See the top of tests.yml.
+  CI_DIAGNOSTICS: ${{ vars.CI_DIAGNOSTICS }}
 
 jobs:
   slow-tests:
