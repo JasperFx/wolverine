@@ -382,12 +382,18 @@ internal class RabbitMqListener : RabbitMqChannelAgent, IListener, ISupportDeadL
 
         if (Queue.AutoDelete || _transport.AutoProvision)
         {
-            await Queue.DeclareAsync(channel, Logger);
+            if (!Queue.IsExternallyOwned)
+            {
+                await Queue.DeclareAsync(channel, Logger);
+            }
 
             if (Queue.DeadLetterQueue != null && Queue.DeadLetterQueue.Mode != DeadLetterQueueMode.WolverineStorage)
             {
                 var dlq = _transport.Queues[Queue.DeadLetterQueue.QueueName];
-                await dlq.DeclareAsync(channel, Logger);
+                if (!dlq.IsExternallyOwned)
+                {
+                    await dlq.DeclareAsync(channel, Logger);
+                }
             }
         }
 
@@ -474,7 +480,7 @@ internal class RabbitMqListener : RabbitMqChannelAgent, IListener, ISupportDeadL
             {
                 // The queue may have been deleted out from under the consumer. Declare it again when Wolverine owns
                 // that, exactly as starting up does
-                if (Queue.AutoDelete || _transport.AutoProvision)
+                if (!Queue.IsExternallyOwned && (Queue.AutoDelete || _transport.AutoProvision))
                 {
                     await Queue.DeclareAsync(channel, Logger);
                 }
