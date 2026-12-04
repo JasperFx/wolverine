@@ -17,6 +17,12 @@ internal static class KafkaOptionsMapper
         assertBootstrapServers(options);
         builder.WithBootstrapServers(options.BootstrapServers!);
 
+        // Since Dekaf 1.32 a consumer's metadata requests name the topics it subscribes to, and Dekaf consumers ask
+        // the broker to auto-create missing topics by default, as Java's do. On a broker with auto.create.topics.enable
+        // that created an ExternallyOwned() listener's topic. Topics are AutoProvision()'s to create, and librdkafka's
+        // consumers in 6.x did not ask either. ConfigureConsumerBuilders() can turn it back on
+        builder.WithAllowAutoCreateTopics(false);
+
         if (options.GroupId.IsNotEmpty())
         {
             builder.WithGroupId(options.GroupId);
@@ -70,6 +76,11 @@ internal static class KafkaOptionsMapper
         if (options.HeartbeatInterval.HasValue)
         {
             builder.WithHeartbeatInterval(options.HeartbeatInterval.Value);
+        }
+
+        if (options.MaxPollInterval.HasValue)
+        {
+            builder.WithMaxPollInterval(options.MaxPollInterval.Value);
         }
 
         // Commit knobs. OffsetCommitMode.Manual means Wolverine commits offsets itself; anything else
