@@ -400,7 +400,9 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
             }
         }
 
-        Check(StaticMembershipRequested, ConsumerConfig.GroupInstanceId, "transport");
+        // GH-6109: the node-wide id is not used verbatim by any listener; each plain listener derives its own from it
+        Check(StaticMembershipRequested, ConsumerConfig.GroupInstanceId,
+            "transport, node-wide: each listener without consumer options of its own uses '{id}-{endpoint name}'");
 
         foreach (var topic in Topics.Where(x => x.StaticMembershipRequested))
         {
@@ -410,8 +412,9 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
 
     // GH-6109: every consumer in a group needs a group.instance.id of its own, and each listener runs its own
     // consumer. The broker refuses all but one of the consumers that share an id with UNRELEASED_INSTANCE_ID,
-    // and Dekaf only logs that at Debug, so say it here. A stopgap until each listener gets an id of its own.
-    // A listener can point ConfigureConsumer(...) at a cluster of its own, and each tenant has one, where the same
+    // and Dekaf only logs that at Debug, so say it here. A listener without consumer options of its own derives an id
+    // of its own from a node-wide one (KafkaTopic.ListenerGroupInstanceId), so what is left to warn about is the same
+    // explicit id given to two listeners in one group. A listener can point ConfigureConsumer(...) at a cluster of its own, and each tenant has one, where the same
     // group and id are another group, so the cluster is part of the key.
     internal void WarnOnSharedGroupInstanceIds(ILogger logger)
     {
@@ -434,7 +437,7 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
     // is tenant aware (KafkaTopic.BuildListenerAsync)
     private IEnumerable<(string Listener, KafkaConsumerOptions Config)> consumersOf(KafkaTopic endpoint)
     {
-        yield return (endpoint.Uri.ToString(), endpoint.GetEffectiveConsumerConfig());
+        yield return (endpoint.Uri.ToString(), endpoint.GetListenerConsumerConfig());
 
         if (endpoint.TenancyBehavior != TenancyBehavior.TenantAware) yield break;
 
@@ -472,6 +475,10 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
     internal IKafkaConsumer<string, byte[]> CreateConsumer(KafkaConsumerOptions? config,
         IRebalanceListener? rebalanceListener = null)
     {
+        // GH-6126. Not only in ConnectAsync: a consumer built before the transport connects (a replay on a host
+        // that never ran ConnectAsync, say) must read compressed batches too. Idempotent.
+        registerCompressionCodecs();
+
         var consumerBuilder = DekafClient.CreateConsumer<string, byte[]>()
             .ApplyOptions(config ?? ConsumerConfig);
         if (LoggerFactory != null) consumerBuilder.WithLoggerFactory(LoggerFactory);
@@ -493,6 +500,35 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
         if (LoggerFactory != null) adminClientBuilder.WithLoggerFactory(LoggerFactory);
         ConfigureAdminClientBuilders(adminClientBuilder);
         return adminClientBuilder.Build();
+    }
+
+    private static readonly TimeSpan _topicCheckTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// GH-6132. Whether every one of these topics exists, read from the cluster's metadata through the admin client.
+    /// This is what <c>resources check</c> asks. It used to produce a "ping" record into each topic, which wrote a
+    /// record no consumer could read into every application topic on every check, and, under
+    /// <c>auto.create.topics.enable</c> (Kafka's default), created a missing topic with the broker's defaults rather
+    /// than its <see cref="KafkaTopic.Specification"/>. Auto-creation is turned off for the metadata request too.
+    /// </summary>
+    internal async ValueTask<bool> TopicsExistAsync(IReadOnlyCollection<string> topicNames)
+    {
+        if (topicNames.Count == 0) return true;
+
+        try
+        {
+            await using var admin = CreateAdminClient();
+            using var timeout = new CancellationTokenSource(_topicCheckTimeout);
+            var described = await admin.DescribeTopicsAsync(topicNames,
+                new DescribeTopicsOptions { AllowAutoTopicCreation = false }, timeout.Token);
+
+            return topicNames.All(name =>
+                described.TryGetValue(name, out var description) && description.ErrorCode == Dekaf.Protocol.ErrorCode.None);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     internal ICollection<IKafkaClientHealthSource> Clients => _clients.Keys;
