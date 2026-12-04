@@ -221,6 +221,53 @@ public class data_operations : IAsyncLifetime
         (await theQueue.CountAsync()).ShouldBe(20);
     }
 
+    // GH-6149. The promotion deleted the due rows and inserted them into the queue table as two autocommitted
+    // statements, so an insert that failed lost every due message in the batch
+    [Fact]
+    public async Task a_failed_promotion_leaves_the_due_messages_scheduled()
+    {
+        var systemTime = await theTransport.SystemTimeAsync();
+
+        for (int i = 0; i < 5; i++)
+        {
+            var envelope = ObjectMother.Envelope();
+            envelope.ScheduledTime = systemTime.Subtract(1.Days());
+            await theQueue.ScheduleMessageAsync(envelope, CancellationToken.None);
+        }
+
+        var queueTable = theQueue.QueueTable.Identifier;
+        var trigger = $"[{queueTable.Schema}].[tr_refuse_queue_inserts_6149]";
+
+        await executeAsync(
+            $"CREATE TRIGGER {trigger} ON {queueTable} INSTEAD OF INSERT AS BEGIN THROW 50001, 'queue insert refused', 1; END");
+
+        try
+        {
+            await Should.ThrowAsync<SqlException>(() => theQueue.MoveScheduledToReadyQueueAsync(CancellationToken.None));
+        }
+        finally
+        {
+            await executeAsync($"DROP TRIGGER IF EXISTS {trigger}");
+        }
+
+        (await theQueue.ScheduledCountAsync()).ShouldBe(5);
+        (await theQueue.CountAsync()).ShouldBe(0);
+
+        (await theQueue.MoveScheduledToReadyQueueAsync(CancellationToken.None)).ShouldBe(5);
+        (await theQueue.ScheduledCountAsync()).ShouldBe(0);
+        (await theQueue.CountAsync()).ShouldBe(5);
+    }
+
+    private static async Task executeAsync(string sql)
+    {
+        await using var conn = new SqlConnection(Servers.SqlServerConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        await cmd.ExecuteNonQueryAsync();
+        await conn.CloseAsync();
+    }
+
     [Fact]
     public async Task pop_off_buffered()
     {
