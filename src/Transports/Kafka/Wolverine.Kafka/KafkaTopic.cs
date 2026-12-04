@@ -168,8 +168,8 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     }
 
     /// <summary>
-    /// Gets the effective consumer options for this topic, inheriting the parent's connection settings, GroupId
-    /// and IsolationLevel where the topic does not set them
+    /// Gets the effective consumer options for this topic, inheriting the parent's connection settings, GroupId,
+    /// IsolationLevel and MaxPollInterval where the topic does not set them
     /// </summary>
     internal KafkaConsumerOptions GetEffectiveConsumerConfig()
     {
@@ -180,6 +180,10 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
             ConsumerConfig.InheritClientDefaultsFrom(Parent.ConsumerConfig);
             ConsumerConfig.GroupId ??= Parent.ConsumerConfig.GroupId;
             ConsumerConfig.IsolationLevel ??= Parent.ConsumerConfig.IsolationLevel;
+
+            // GH-6101: a retry tier, or a topic set up with BeginAtEarliest(), runs handlers as long as the node's
+            // other listeners do
+            ConsumerConfig.MaxPollInterval ??= Parent.ConsumerConfig.MaxPollInterval;
         }
 
         return ConsumerConfig ?? Parent.ConsumerConfig;
