@@ -91,6 +91,23 @@ internal class NativeScheduledMessages
     public void Forget(Guid envelopeId) => _messages.TryRemove(envelopeId, out _);
 
     /// <summary>
+    /// GH-3475. A transport that supports native cancellation binds the broker's handle, and itself, to the message
+    /// once it has really been scheduled in the broker. A message routed by another process, or one that was not
+    /// remembered when it was routed, is remembered from here on
+    /// </summary>
+    public void Bind(Envelope envelope, object nativeHandle, ISupportNativeScheduledCancellation canceller)
+    {
+        if (!_messages.TryGetValue(envelope.Id, out var message))
+        {
+            message = Record(envelope);
+            if (message == null) return;
+        }
+
+        message.NativeHandle = nativeHandle;
+        message.Canceller = canceller;
+    }
+
+    /// <summary>
     /// The remembered messages that match and are still waiting at <paramref name="now"/>. A remembered message whose
     /// time has passed is in the broker's hands, so it is forgotten here
     /// </summary>
@@ -141,7 +158,7 @@ internal class NativeScheduledMessages
 
         foreach (var message in matches)
         {
-            var canceller = findCanceller(runtime, message.Destination);
+            var canceller = message.Canceller ?? findCanceller(runtime, message.Destination);
             if (canceller == null)
             {
                 notCancellable++;
