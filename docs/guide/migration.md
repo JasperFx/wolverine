@@ -185,8 +185,7 @@ value, so `RestoreV6Defaults()` leaves it alone. If you still call `RestoreV5Def
 | `EnableDeterministicQueueOrdering` (PostgreSQL, SQL Server, MySQL, Oracle and SQLite transports) | off: new queue tables are dequeued in timestamp order alone | on for **new** queue tables: a `queue_order` identity column and indexes (an index over the rowid on SQLite) break timestamp ties. Existing tables keep their layout; see [queue tables](#new-queue-tables-get-deterministic-ordering-and-sql-server-s-throughput-layout) | `.DisableDeterministicQueueOrdering()` on the persistence registration | `queue_tables_new_only` |
 | `SqlServerTransport.OptimizeQueueThroughput` | off: new SQL Server queue tables get the classic layout | on for **new** queue tables: the throughput layout, a clustered `seq` identity. Existing tables keep their layout | `.UseClassicQueueLayout()` on the persistence registration (explicit, so it also rebuilds existing throughput tables) | `queue_tables_new_only` |
 | `JasperFxOptions.Production.GeneratedCodeMode` / `AssertAllPreGeneratedTypesExist` (Wolverine hosts) | `Dynamic` / `false`: a Production application compiles its handlers and HTTP endpoints at runtime, which needs `WolverineFx.RuntimeCompilation` | `Static` / `true`: a Production application loads pre-generated code, and fails at startup naming any type that is missing. Only when `UseWolverine()` is present, and not in a process with a test framework loaded; JasperFx's own default, and so a Marten, Polecat or Fisher application without Wolverine, is unchanged. See [deploying 7.0 to production](#deploying-7-0-to-production) | `services.CritterStackDefaults(x => x.Production.GeneratedCodeMode = TypeLoadMode.Dynamic)` | `restore_v6_defaults_tests` |
-| `DurabilitySettings.AlwaysMakeScheduledMessagesDurable` | `false`: a message scheduled to a buffered (non-durable) local queue waits in the in-process scheduler and is lost on restart | `true`: with a message store it is stored in the inbox as Scheduled and run by the scheduled message poller. Without a message store nothing changes and nothing is logged. See [durability defaults](#scheduled-messages-inbox-partitioning-dead-letter-expiration-and-stale-times-in-7-0) | `opts.Durability.AlwaysMakeScheduledMessagesDurable = false` | `restore_v6_defaults_tests` |
-| `DurabilitySettings.EnableInboxPartitioning` | `false` | `true`, honoured by the PostgreSQL message store only: the inbox table is `PARTITION BY LIST (status)`. **An existing inbox is rebuilt on the first 7.0 start, under an exclusive lock**, and one message can now exist as both Incoming and Scheduled; see [the PostgreSQL inbox](#the-postgresql-inbox-is-partitioned) | `opts.Durability.EnableInboxPartitioning = false` | `restore_v6_defaults_tests` |
+| `DurabilitySettings.AlwaysMakeScheduledMessagesDurable` | `false`: a message scheduled to a buffered (non-durable) local queue waits in the in-process scheduler and is lost on restart | `true`: with a message store it is stored in the inbox as Scheduled and run by the scheduled message poller. Without a message store nothing changes and nothing is logged. See [durability defaults](#scheduled-messages-dead-letter-expiration-and-stale-times-in-7-0) | `opts.Durability.AlwaysMakeScheduledMessagesDurable = false` | `restore_v6_defaults_tests` |
 | `DurabilitySettings.DeadLetterQueueExpirationEnabled` | `false`: database dead letters are kept until replayed or deleted | `true`: a dead letter expires `DeadLetterQueueExpiration` (10 days) after it is stored. The relational stores add the dead letter `expires` column and its index, an additive migration | `opts.Durability.DeadLetterQueueExpirationEnabled = false` | `restore_v6_defaults_tests` |
 | `DurabilitySettings.InboxStaleTime` / `OutboxStaleTime` | `null` (except under `ServerlessWithOutbox`: 5 minutes / 60 seconds) | 1 hour each outside `ServerlessWithOutbox`, which keeps its own values | `opts.Durability.InboxStaleTime = null;` and `opts.Durability.OutboxStaleTime = null;` | `restore_v6_defaults_tests` |
 | `DurabilitySettings.ScheduledJobMaxBatchesPerPoll` | not there: a scheduled job poll promotes one batch of `RecoveryBatchSize` due messages and waits for the next `ScheduledJobPollingTime` tick, about 20 a second per message store at the defaults | `100`: a poll keeps taking batches while each comes back full, until it runs out of due messages, batches or `ScheduledJobPollingTime`, or a local queue it fed is full. See [draining a burst of due messages](/guide/durability/leadership-and-troubleshooting#draining-a-burst-of-due-messages) | `opts.Durability.ScheduledJobMaxBatchesPerPoll = 1;` | `restore_v6_defaults_tests` |
@@ -517,10 +516,12 @@ unsettled and settles it with the original's outcome, and only acknowledges a re
 already processed (see [In flight versus already processed](/guide/messaging/listeners#in-flight-versus-already-processed)).
 Whether 7.x turns the guard on by default again is a separate decision.
 
-### Scheduled messages, inbox partitioning, dead letter expiration and stale times in 7.0
+### Scheduled messages, dead letter expiration and stale times in 7.0
 
-Four durability settings that were opt-in through 6.x are on in 7.0 (GH-5519, from GH-5344). `RestoreV6Defaults()` puts
-back all four, and an explicit setting wins over both, whichever order the two are in.
+Three durability settings that were opt-in through 6.x are on in 7.0 (GH-5519, from GH-5344). `RestoreV6Defaults()` puts
+back all three, and an explicit setting wins over both, whichever order the two are in. A fourth, PostgreSQL inbox
+partitioning, was on in the 7.0 previews and is an opt-in again in 7.0, as in 6.x; see
+[PostgreSQL inbox partitioning](#postgresql-inbox-partitioning-stays-opt-in).
 
 **Scheduled local messages are durable when there is a message store.** `AlwaysMakeScheduledMessagesDurable` is on, so
 a message scheduled to a buffered local queue is stored in the inbox as Scheduled, survives a restart and is run by the
@@ -547,42 +548,26 @@ time, any node may take it over. 1 hour is deliberately long:
 Under `ServerlessWithOutbox` the two keep that mode's defaults of 5 minutes and 60 seconds. The `timestamp` columns
 they read are already always created in 7.0 ([optional schema objects](#optional-message-storage-schema-objects-are-always-created-in-7-0)).
 
-#### The PostgreSQL inbox is partitioned
+#### PostgreSQL inbox partitioning stays opt-in
 
-`EnableInboxPartitioning` is on, and the PostgreSQL message store (including Marten's) honours it: the inbox table is
-`PARTITION BY LIST (status)`, with `incoming`, `scheduled` and `handled` partitions and the status in the primary key.
-The other relational stores keep their unpartitioned inbox and only use the partition-aware statements when you set
-`EnableInboxPartitioning = true` explicitly, as in 6.x.
+`EnableInboxPartitioning` is off by default in 7.0, as it was in 6.x, so upgrading leaves your PostgreSQL inbox as it is.
+The 7.0 previews (through 7.0.0-rc.5) turned it on for the PostgreSQL message store (GH-5519), and GH-6176 turned it off
+again before 7.0: in the pre-release performance round (GH-6093), a durable local queue on PostgreSQL with the
+partitioned inbox fell behind its publishers under load, and the median time from publishing a message to its handler
+went from about 1 ms to about 1.4 seconds. Marking a message handled in a partitioned inbox moves its row from the
+`incoming` partition to the `handled` one, which costs more than the in-place update of an unpartitioned inbox.
 
-**An existing inbox is rebuilt on the first 7.0 start.** PostgreSQL cannot partition a table in place, so with
-`AutoCreate.CreateOrUpdate` the first 7.0 node to start copies the table aside, drops it, creates it again partitioned
-and copies the rows back, in one transaction. Main database and every tenant database alike. The transaction takes an
-`ACCESS EXCLUSIVE` lock on the inbox first, so the copy sees every committed row and **every
-read and write of the inbox waits until the rebuild commits**. That takes as long as the copies take, so it grows with
-the number of rows, including the Handled rows kept for `KeepAfterMessageHandling`. As a guide, an inbox of 100,000
-rows with 500-byte bodies was rebuilt in well under a second on a laptop's PostgreSQL in Docker. Wolverine serializes its
-migrations with an advisory lock, so a second node starting at the same time waits and then finds nothing left to do. To keep the wait short, start the first 7.0 node while
-the inbox is small, and before a scheduled backlog builds up.
+Partitioning is still there for an inbox that keeps a large handled history (a long `KeepAfterMessageHandling`), where
+keeping those rows out of the `incoming` partition is worth that cost. See
+[optimizing the message store](/guide/durability/postgresql#optimizing-the-message-store) for what turning it on
+involves.
 
-Plan the rollout around it:
-
-* **6.x nodes don't know the inbox is partitioned** and don't use the partition-aware statements, and a 6.x node that
-  starts afterwards rebuilds the inbox unpartitioned again. Stop the 6.x nodes before the first 7.0 node starts, or set `opts.Durability.EnableInboxPartitioning = false` until every node runs 7.0,
-  then remove it and let the next start rebuild the inbox.
-* **With `AutoCreate.None`** nothing is migrated, but 7.0 still writes to the inbox as if it were partitioned. Apply
-  the migration first (`dotnet run -- resources setup`, `db-apply` or your own process), or keep partitioning off.
-* **One message can now exist as both Incoming and Scheduled.** PostgreSQL only enforces a primary key within a
-  partition, so a broker redelivery can be stored as Incoming while the earlier attempt is parked as a scheduled retry.
-  The scheduled message poller discards the scheduled copy in favour of the incoming one, which runs with the attempt
-  count it was stored with, so the retry budget restarts and the message can be tried more times than the error
-  policy nominally allows. A scheduled retry for a message that has meanwhile been handled is dropped. A redelivery
-  arriving while a handled copy is retained is still refused as a duplicate. The XML documentation on
-  `EnableInboxPartitioning` has the details.
-
-To keep the 6.x unpartitioned inbox, set `opts.Durability.EnableInboxPartitioning = false` or call
-`RestoreV6Defaults()`. Doing that after a 7.0 start has partitioned the inbox rebuilds it unpartitioned again, under the
-same exclusive lock. Where one message is stored more than once, it keeps the row that supersedes the others: the
-Handled row, then the Incoming one, then the Scheduled one.
+**If you ran a 7.0 preview on PostgreSQL**, its inbox was partitioned. Without `EnableInboxPartitioning = true`, the
+first 7.0 start rebuilds it unpartitioned again: it copies the table aside, drops it, creates it again and copies the
+rows back, in one transaction that takes an `ACCESS EXCLUSIVE` lock on the inbox first, so **every read and write of the
+inbox waits until the rebuild commits**. Where one message is stored more than once, it keeps the row that supersedes
+the others: the Handled row, then the Incoming one, then the Scheduled one. To keep the partitioned inbox instead, set
+`opts.Durability.EnableInboxPartitioning = true`.
 
 ### Dead and obsolete flags removed (BREAKING)
 
@@ -1075,7 +1060,7 @@ the main message database and every tenant database. Everything it adds is addit
 * the ordering indexes on existing SQLite queue tables
   ([queue tables](#new-queue-tables-get-deterministic-ordering-and-sql-server-s-throughput-layout))
 * the dead letter `expires` column and its index
-  ([dead letter expiration](#scheduled-messages-inbox-partitioning-dead-letter-expiration-and-stale-times-in-7-0))
+  ([dead letter expiration](#scheduled-messages-dead-letter-expiration-and-stale-times-in-7-0))
 * an index on `last_modified` for every lightweight saga table (PostgreSQL, SQL Server, MySQL, SQLite, Oracle)
 * a nullable `completed_at` column on every lightweight saga table
   ([retaining completed sagas](#saga-completedat-and-retaining-completed-sagas))
@@ -1084,9 +1069,6 @@ the main message database and every tenant database. Everything it adds is addit
   not behind a flag, so `RestoreV6Defaults()` does not avoid it
 * the nullable dead letter `tag` column and its index
   ([dead letter tags](/guide/durability/dead-letter-storage#dead-letter-tags)). Not behind a flag either
-
-On PostgreSQL it also **rebuilds the inbox table as a partitioned table**, which is not additive: see
-[the PostgreSQL inbox](#the-postgresql-inbox-is-partitioned) for the lock it takes and how to roll it out.
 
 Before the first 7.0 node starts:
 
@@ -1097,8 +1079,8 @@ Before the first 7.0 node starts:
 * **On PostgreSQL**, adding the outgoing `timestamp` column rewrites the outbox table under an exclusive lock. Migrate
   while a large outbox is drained.
 
-`RestoreV6Defaults()` turns off the deduplication tables, the optional schema objects, the dead letter expiration
-column and inbox partitioning, so it avoids all of this except the SQLite queue indexes, the saga `last_modified`
+`RestoreV6Defaults()` turns off the deduplication tables, the optional schema objects and the dead letter expiration
+column, so it avoids all of this except the SQLite queue indexes, the saga `last_modified`
 indexes, the saga `completed_at` column and the dead letter `saga_id` and `tag` columns.
 
 ### Transport timestamp headers are written in round-trip ISO 8601

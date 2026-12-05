@@ -84,7 +84,8 @@ public class static_multi_tenancy : MultiTenancyContext
             .ShouldBeOfType<MultiTenantedMessageStore>();
         var tables = await store.Main.As<PostgresqlMessageStore>().SchemaTables(TestContext.Current.CancellationToken);
 
-        // The 7.0 defaults add the hashed deduplication and deduplicated-responses tables (GH-5194) and partition the inbox by status (GH-5519)
+        // The 7.0 defaults add the hashed deduplication and deduplicated-responses tables (GH-5194); the inbox is not
+        // partitioned unless EnableInboxPartitioning is turned on (GH-6176)
         var expected = @"
 static_multi_tenancy2.blues
 static_multi_tenancy2.reds
@@ -95,10 +96,6 @@ static_multi_tenancy2.wolverine_dead_letters
 static_multi_tenancy2.wolverine_deduplicated_responses
 static_multi_tenancy2.wolverine_deduplication_hashed
 static_multi_tenancy2.wolverine_incoming_envelopes
-static_multi_tenancy2.wolverine_incoming_envelopes_default
-static_multi_tenancy2.wolverine_incoming_envelopes_handled
-static_multi_tenancy2.wolverine_incoming_envelopes_incoming
-static_multi_tenancy2.wolverine_incoming_envelopes_scheduled
 static_multi_tenancy2.wolverine_node_assignments
 static_multi_tenancy2.wolverine_node_records
 static_multi_tenancy2.wolverine_nodes
@@ -117,7 +114,8 @@ static_multi_tenancy2.wolverine_outgoing_envelopes
 
         await store.Source.RefreshAsync();
 
-        // The 7.0 defaults add the hashed deduplication and deduplicated-responses tables (GH-5194) and partition the inbox by status (GH-5519)
+        // The 7.0 defaults add the hashed deduplication and deduplicated-responses tables (GH-5194); the inbox is not
+        // partitioned unless EnableInboxPartitioning is turned on (GH-6176)
         var expected = @"
 static_multi_tenancy2.blues
 static_multi_tenancy2.reds
@@ -126,10 +124,6 @@ static_multi_tenancy2.wolverine_dead_letters
 static_multi_tenancy2.wolverine_deduplicated_responses
 static_multi_tenancy2.wolverine_deduplication_hashed
 static_multi_tenancy2.wolverine_incoming_envelopes
-static_multi_tenancy2.wolverine_incoming_envelopes_default
-static_multi_tenancy2.wolverine_incoming_envelopes_handled
-static_multi_tenancy2.wolverine_incoming_envelopes_incoming
-static_multi_tenancy2.wolverine_incoming_envelopes_scheduled
 static_multi_tenancy2.wolverine_outgoing_envelopes
 ".ReadLines().Where(x => x.IsNotEmpty()).ToArray();
 

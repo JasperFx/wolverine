@@ -502,26 +502,14 @@ public class DurabilitySettings : IDescribeMyself
     /// inbox rejected as a duplicate and the listener could not settle; it does not bound duplicate execution, and
     /// that pair does not reach it.
     ///
-    /// GH-5519: on by default since 7.0, for the PostgreSQL message store only. An existing unpartitioned inbox is
-    /// rebuilt as a partitioned one on the first 7.0 start, under an exclusive lock on the inbox table for as long as
-    /// the copy takes; see the migration guide. The other relational stores keep their unpartitioned inbox and only
-    /// use the partition-aware statements when this is set to true explicitly, as in 6.x. Set this to false, or call
-    /// <see cref="WolverineOptions.RestoreV6Defaults"/>, to keep PostgreSQL's 6.x unpartitioned inbox. A value set
-    /// explicitly always wins.
+    /// GH-6176: off by default, as in 6.x. It is an opt-in for an inbox that keeps a large handled history
+    /// (<see cref="KeepAfterMessageHandling"/>), not a general optimization: marking a message handled moves its row
+    /// from the incoming partition to the handled one, which made a durable local queue on PostgreSQL fall behind its
+    /// publishers under load (GH-6093). Turning it on for an existing unpartitioned inbox rebuilds the table as a
+    /// partitioned one on the next start, under an exclusive lock on the inbox table for as long as the copy takes;
+    /// see the migration guide.
     /// </summary>
-    public bool EnableInboxPartitioning
-    {
-        get => _enableInboxPartitioning ?? !V6DefaultsRestored;
-        set => _enableInboxPartitioning = value;
-    }
-
-    private bool? _enableInboxPartitioning;
-
-    /// <summary>
-    /// GH-5519. Whether a store other than PostgreSQL, which never took the 7.0 default, uses the partition-aware inbox
-    /// statements: only when <see cref="EnableInboxPartitioning"/> was set to true explicitly
-    /// </summary>
-    internal bool EnableInboxPartitioningExplicitly => _enableInboxPartitioning == true;
+    public bool EnableInboxPartitioning { get; set; }
 
     /// <summary>
     ///     Should the message durability agent be enabled during execution.

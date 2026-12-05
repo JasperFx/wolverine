@@ -85,12 +85,13 @@ public sealed partial class WolverineOptions
         // registered by UseWolverine() (ResolveProductionCodeGeneration) reads V6DefaultsRestored, so an explicit setting
         // still wins.
 
-        // GH-5519: four durability defaults read Durability.V6DefaultsRestored, set above, when they are resolved, so an
+        // GH-5519: three durability defaults read Durability.V6DefaultsRestored, set above, when they are resolved, so an
         // explicit setting still wins:
         // - Durability.AlwaysMakeScheduledMessagesDurable (on in 7.0; changes nothing without a message store)
-        // - Durability.EnableInboxPartitioning (on in 7.0, honoured by PostgreSQL only; other stores need it set explicitly)
         // - Durability.DeadLetterQueueExpirationEnabled (on in 7.0)
         // - Durability.InboxStaleTime / OutboxStaleTime (1 hour in 7.0 outside ServerlessWithOutbox, null in 6.x)
+        // GH-6176: Durability.EnableInboxPartitioning was a fourth until 7.0.0-rc.5. It is off again, as in 6.x, so
+        // there is nothing to restore.
 
         // GH-6002: a scheduled job poll drains due messages batch after batch in 7.0 (Durability.ScheduledJobMaxBatchesPerPoll,
         // 100), one batch per poll in 6.x. Nothing to assign: the getter reads Durability.V6DefaultsRestored, set above, so

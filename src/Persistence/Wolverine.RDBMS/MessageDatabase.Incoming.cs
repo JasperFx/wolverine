@@ -681,12 +681,11 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
     protected virtual bool incomingInsertRefusesHandled => false;
 
     /// <summary>
-    /// GH-5519. Whether this store's inbox statements take the partition-aware shape. PostgreSQL, the one store
-    /// whose inbox table is partitioned, follows <see cref="DurabilitySettings.EnableInboxPartitioning" /> and so its
-    /// 7.0 default. Every other store only does when that setting was turned on explicitly, as in 6.x, so the
-    /// PostgreSQL default never changes their statements. Read lazily, never in a constructor (GH-4216).
+    /// GH-5519. Whether this store's inbox statements take the partition-aware shape, which follows
+    /// <see cref="DurabilitySettings.EnableInboxPartitioning" /> (off by default, GH-6176). Read lazily, never in a
+    /// constructor (GH-4216).
     /// </summary>
-    protected virtual bool inboxPartitioned => Durability.EnableInboxPartitioningExplicitly;
+    protected virtual bool inboxPartitioned => Durability.EnableInboxPartitioning;
 
     /// <summary>
     /// GH-4320. The batched inbox INSERT, as one command. Virtual because the default shape -- one
