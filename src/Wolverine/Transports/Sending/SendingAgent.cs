@@ -457,7 +457,7 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
                 {
                     var outbox = resolveOutbox();
                     var lifecycle = new SendingEnvelopeLifecycle(envelope, _runtime, this, outbox);
-                    await continuation.ExecuteAsync(lifecycle, _runtime, DateTimeOffset.UtcNow, null);
+                    await continuation.ExecuteAsync(lifecycle, _runtime, _runtime.DurabilitySettings.Clock.GetUtcNow(), null);
                 }
                 catch (Exception ex)
                 {

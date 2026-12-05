@@ -210,7 +210,7 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable
         try
         {
             var lifecycle = new SendingEnvelopeLifecycle(envelope, _runtime, this, null);
-            await continuation.ExecuteAsync(lifecycle, _runtime, DateTimeOffset.UtcNow, null);
+            await continuation.ExecuteAsync(lifecycle, _runtime, _runtime.DurabilitySettings.Clock.GetUtcNow(), null);
             return true;
         }
         catch (Exception ex)
