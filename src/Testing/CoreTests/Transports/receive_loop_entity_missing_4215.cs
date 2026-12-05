@@ -1,5 +1,6 @@
 using JasperFx.Core;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 using Wolverine.Transports;
 using Xunit;
@@ -18,13 +19,14 @@ public class receive_loop_entity_missing_4215
     private sealed class EntityGoneException : Exception;
 
     private static BackgroundReceiveLoop loop(Func<CancellationToken, Task<bool>> body,
-        Func<CancellationToken, Task>? redeclare = null)
+        Func<CancellationToken, Task>? redeclare = null, TimeProvider? clock = null)
     {
         return new BackgroundReceiveLoop(new Uri("test://loop-4215"), NullLogger.Instance, body,
             CancellationToken.None, 20.Milliseconds())
         {
             IsEntityMissing = e => e is EntityGoneException,
-            RedeclareAsync = redeclare
+            RedeclareAsync = redeclare,
+            Clock = clock ?? TimeProvider.System
         };
     }
 
@@ -50,22 +52,30 @@ public class receive_loop_entity_missing_4215
         var declared = 0;
         var entityExists = false;
 
+        // GH-6180: the same five second backoff as recovering_clears_the_entity_missing_status, on a clock the test moves
+        var clock = new FakeTimeProvider();
+
         var theLoop = loop(
-            _ => entityExists ? Task.FromResult(false) : throw new EntityGoneException(),
+            _ => Volatile.Read(ref entityExists) ? Task.FromResult(false) : throw new EntityGoneException(),
             _ =>
             {
                 Interlocked.Increment(ref declared);
-                entityExists = true;
+                Volatile.Write(ref entityExists, true);
                 return Task.CompletedTask;
-            });
+            },
+            clock);
 
         theLoop.Start();
 
-        await waitUntil(() => declared > 0);
+        await waitUntil(() => Volatile.Read(ref declared) > 0);
 
         // The whole point: the application already knew how to declare the entity, because AutoProvision did
         // it at startup. Nothing simply re-ran that afterwards.
-        await waitUntil(() => theLoop.ReceiveLoopStatus == ReceiveLoopStatus.Running);
+        await waitUntil(() =>
+        {
+            clock.Advance(5.Seconds());
+            return theLoop.ReceiveLoopStatus == ReceiveLoopStatus.Running;
+        });
 
         await theLoop.DisposeAsync();
     }
@@ -77,14 +87,29 @@ public class receive_loop_entity_missing_4215
     [Fact]
     public async Task recovering_clears_the_entity_missing_status()
     {
-        var fail = true;
-        var theLoop = loop(_ => fail ? throw new EntityGoneException() : Task.FromResult(false));
+        // GH-6180: the five second backoff runs on a clock the test moves, so the recovery does not depend on a real
+        // five second wait finishing inside a deadline while a full suite competes for the machine
+        var clock = new FakeTimeProvider();
+        var fail = 1;
+        var theLoop = loop(_ => Volatile.Read(ref fail) == 1 ? throw new EntityGoneException() : Task.FromResult(false),
+            clock: clock);
 
         theLoop.Start();
         await waitUntil(() => theLoop.ReceiveLoopStatus == ReceiveLoopStatus.EntityMissing);
 
-        fail = false;
-        await waitUntil(() => theLoop.ReceiveLoopStatus == ReceiveLoopStatus.Running);
+        Volatile.Write(ref fail, 0);
+
+        // Still in the backoff: the diagnosis stands until the receive is retried
+        theLoop.ReceiveLoopStatus.ShouldBe(ReceiveLoopStatus.EntityMissing);
+
+        // Past the backoff, whether or not the loop had reached its wait when the status flipped
+        await waitUntil(() =>
+        {
+            clock.Advance(5.Seconds());
+            return theLoop.ReceiveLoopStatus == ReceiveLoopStatus.Running;
+        });
+
+        theLoop.ConsecutiveFailures.ShouldBe(0);
 
         await theLoop.DisposeAsync();
     }
@@ -129,7 +154,8 @@ public class receive_loop_entity_missing_4215
 
     private static async Task waitUntil(Func<bool> condition)
     {
-        var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+        // Generous: each wait is on a state change that happens promptly, so the deadline only ends a broken run
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
         while (DateTimeOffset.UtcNow < deadline)
         {
             if (condition()) return;

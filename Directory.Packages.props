@@ -127,6 +127,8 @@
     <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.9.0" />
     <PackageVersion Include="Microsoft.Extensions.ApiDescription.Server" Version="9.0.5" />
     <PackageVersion Include="Microsoft.FeatureManagement" Version="3.2.0" />
+    <!-- FakeTimeProvider, for CoreTests that drive a clock (GH-6174, GH-6180). No dependencies on net8.0 and later -->
+    <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.7.0" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <!-- SourceLink 8.0.0 pulls Microsoft.Build.Tasks.Git 8.0.0 exactly, which carries
          GHSA-23fw-v26w-5fgq. It arrives with PrivateAssets="All" from Directory.Build.props, so the
