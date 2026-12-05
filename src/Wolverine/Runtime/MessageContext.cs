@@ -676,15 +676,23 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
     ///     retries as any first durable write. A failure throws into the executor, so it is a failure of the message
     ///     and the message's error policies decide what happens next. The flush afterward only forwards them.
     /// </summary>
-    internal async Task PersistOutgoingBeforeCompletionAsync(CancellationToken cancellation)
+    internal Task PersistOutgoingBeforeCompletionAsync(CancellationToken cancellation)
     {
-        if (!Runtime.Options.Durability.PersistOutgoingMessagesBeforeCompletion) return;
+        // GH-6178: every message runs through here, so the checks that end it for nearly all of them stay out of
+        // the async state machine below. Its lambda's closure is allocated on entry to the method, before any
+        // check, which cost every plain InvokeAsync 24 B with the option off.
+        if (!Runtime.Options.Durability.PersistOutgoingMessagesBeforeCompletion) return Task.CompletedTask;
 
         // An enlisted outbox has already put these envelopes into its own transaction
-        if (!ReferenceEquals(Transaction, this)) return;
+        if (!ReferenceEquals(Transaction, this)) return Task.CompletedTask;
 
-        if (Storage is NullMessageStore) return;
+        if (Storage is NullMessageStore) return Task.CompletedTask;
 
+        return persistOutgoingBeforeCompletionAsync(cancellation);
+    }
+
+    private async Task persistOutgoingBeforeCompletionAsync(CancellationToken cancellation)
+    {
         Envelope[] outstanding;
         // System.Threading.Lock's scope is a ref struct, which C# 12 refuses in an async method
         _outstandingLock.Enter();
