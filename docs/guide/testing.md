@@ -1056,6 +1056,15 @@ always count from the virtual "now" at the moment they were scheduled. An absolu
 time on the session's clock when the application shares it, and otherwise as a time on the real clock. This is
 testing support only: nothing in Wolverine's runtime reads the session's clock.
 
+::: tip Wolverine reads the registered TimeProvider <Badge type="tip" text="7.0" />
+When the host registers a `TimeProvider`, Wolverine decides from that clock whether a message is scheduled for later,
+and a delay counts from it (GH-6174). So with a `FakeTimeProvider` frozen at a date in the past, a message the
+application schedules five days ahead of that clock stays scheduled, and runs when the session's clock passes it,
+instead of running at once because the time is long gone on the real clock. Wolverine's own timers still run in real
+time: retries, and the scheduled message poller of a message store, which runs a stored message once its time has
+passed on the real clock.
+:::
+
 Here's a saga that polls every five minutes under an overall deadline of an hour:
 
 <!-- snippet: sample_polling_saga_with_a_deadline -->

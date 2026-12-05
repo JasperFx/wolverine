@@ -33,13 +33,16 @@ internal class GlobalPartitionedRoute : IMessageRoute
         _nativeAcks = nativeAcks;
     }
 
+    private static TimeProvider clockOf(WolverineRuntime? runtime) => runtime?.DurabilitySettings.Clock ?? TimeProvider.System;
+
     public Envelope CreateForSending(object message, DeliveryOptions? options, ISendingAgent localDurableQueue,
         WolverineRuntime runtime, string? topicName)
     {
         var envelope = new Envelope(message);
 
-        // GH-6174: judged by the application's clock
-        var utcNow = runtime.DurabilitySettings.Clock.GetUtcNow();
+        // GH-6174: judged by the application's clock. The runtime is only dereferenced by the local shortcut below,
+        // which GH-3709's and GH-4673's tests rely on
+        var utcNow = clockOf(runtime).GetUtcNow();
         options?.Override(envelope, utcNow);
         var slot = envelope.SlotForSending(_externalSlots.Length, _partitioning);
 
