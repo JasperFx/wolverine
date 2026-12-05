@@ -122,6 +122,13 @@ public class DurabilityPassContext
 
     public DateTimeOffset Now => _clock();
 
+    /// <summary>
+    ///     GH-6181. "Now" for deciding whether a scheduled message is due: the application's clock
+    ///     (<see cref="DurabilitySettings.Clock" />), which every scheduled time, including the retries Wolverine
+    ///     schedules itself, was computed from. Stale-time cutoffs and the pass deadline stay on <see cref="Now" />
+    /// </summary>
+    internal DateTimeOffset ScheduledNow => Runtime.DurabilitySettings.Clock.GetUtcNow();
+
     public TimeSpan TimeRemaining
     {
         get

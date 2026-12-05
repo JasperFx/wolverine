@@ -597,7 +597,8 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
             var tx = await conn.BeginTransactionAsync(cancellationToken);
 
             var builder = new DbCommandBuilder(conn);
-            WriteLoadScheduledEnvelopeSql(builder, DateTimeOffset.UtcNow);
+            // GH-6181: due as the application's clock reads it, the clock every scheduled time was computed from
+            WriteLoadScheduledEnvelopeSql(builder, runtime.DurabilitySettings.Clock.GetUtcNow());
             await using var cmd = builder.Compile();
             cmd.Connection = conn;
             cmd.Transaction = tx;

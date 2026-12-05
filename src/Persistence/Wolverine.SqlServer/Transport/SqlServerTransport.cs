@@ -211,8 +211,16 @@ public class SqlServerTransport : BrokerTransport<SqlServerQueue>
         return Queues[queueName];
     }
 
+    /// <summary>
+    ///     GH-6181. The application's clock (<see cref="DurabilitySettings.Clock" />), which decides whether a message
+    ///     sent to one of these queues goes to its scheduled table
+    /// </summary>
+    internal TimeProvider Clock { get; private set; } = TimeProvider.System;
+
     public override async ValueTask ConnectAsync(IWolverineRuntime runtime)
     {
+        Clock = runtime.DurabilitySettings.Clock;
+
         // GH-5511. Before the first queue table is built: RestoreV6Defaults() gives new queue tables the 6.x layout
         ResolveQueueV6Defaults(runtime.Options);
 

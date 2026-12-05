@@ -227,8 +227,16 @@ public class PostgresqlTransport : BrokerTransport<PostgresqlQueue>, ITransportC
         return Queues[queueName];
     }
 
+    /// <summary>
+    ///     GH-6181. The application's clock (<see cref="DurabilitySettings.Clock" />), which decides whether a message
+    ///     sent to one of these queues goes to its scheduled table
+    /// </summary>
+    internal TimeProvider Clock { get; private set; } = TimeProvider.System;
+
     public override async ValueTask ConnectAsync(IWolverineRuntime runtime)
     {
+        Clock = runtime.DurabilitySettings.Clock;
+
         if (runtime.Storage is PostgresqlMessageStore store)
         {
             Store = store;
