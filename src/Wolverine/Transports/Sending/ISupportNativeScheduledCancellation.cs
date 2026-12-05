@@ -39,6 +39,12 @@ public sealed class NativeScheduledMessage
     public string? SagaId { get; init; }
 
     /// <summary>
+    /// GH-3475. The sender that actually scheduled the message, bound together with <see cref="NativeHandle"/>. With
+    /// a broker per tenant the endpoint's own sender is only a router, and only the tenant's sender can cancel
+    /// </summary>
+    public ISupportNativeScheduledCancellation? Canceller { get; set; }
+
+    /// <summary>
     /// The broker's own handle on the scheduled message, such as the sequence number Azure Service Bus answers with.
     /// A transport that supports native cancellation sets it once the message has actually been sent. Null until
     /// then, and always null for a transport that cannot cancel

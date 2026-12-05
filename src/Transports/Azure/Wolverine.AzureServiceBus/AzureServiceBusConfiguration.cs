@@ -40,6 +40,17 @@ public class AzureServiceBusConfiguration : BrokerExpression<AzureServiceBusTran
     /// care about.
     /// </summary>
     /// <returns></returns>
+    /// <summary>
+    /// GH-3475 (spike). Keep the sequence number of every message Azure Service Bus schedules natively, so that
+    /// IMessageBus.CancelScheduledAsync() and the CancelScheduled side effect can cancel it in Azure Service Bus.
+    /// The sequence number is only kept in this process's memory
+    /// </summary>
+    public AzureServiceBusConfiguration EnableNativeScheduledCancellation()
+    {
+        Transport.NativeScheduledCancellationEnabled = true;
+        return this;
+    }
+
     public AzureServiceBusConfiguration DeleteAllExistingObjectsOnStartup()
     {
         Transport.DeleteAllExistingObjectsOnStartup = true;
