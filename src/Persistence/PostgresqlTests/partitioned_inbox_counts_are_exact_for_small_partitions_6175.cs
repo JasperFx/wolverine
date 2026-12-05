@@ -1,4 +1,5 @@
 using IntegrationTests;
+using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Shouldly;
@@ -8,6 +9,7 @@ using Wolverine.Persistence.Durability;
 using Wolverine.Postgresql;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
+using Wolverine.Tracking;
 
 namespace PostgresqlTests;
 
@@ -28,14 +30,19 @@ public class partitioned_inbox_counts_are_exact_for_small_partitions_6175 : IAsy
 
     public async ValueTask InitializeAsync()
     {
+        // Fresh partitions for every test: one left with pages but no statistics by an earlier test would send every
+        // count down the exact GROUP BY fallback and hide the stale estimate
+        await executeAsync($"drop schema if exists {SchemaName} cascade");
+
         theHost = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
                 // An opt-in since GH-6176
                 opts.Durability.EnableInboxPartitioning = true;
 
-                // Nothing may claim, recover or analyze the rows this test writes behind Wolverine's back
-                opts.Durability.DurabilityAgentEnabled = false;
+                // Nothing may claim or recover the rows this test writes behind Wolverine's back while it runs
+                opts.Durability.Mode = DurabilityMode.Solo;
+                opts.Durability.ScheduledJobFirstExecution = 1.Hours();
 
                 opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, SchemaName);
             })
