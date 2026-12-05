@@ -141,7 +141,8 @@ internal class BatchMemberInbox : IDisposable
     public async ValueTask HandBackAsync(Envelope member)
     {
         member.OwnerId = TransportConstants.AnyNode;
-        member.ScheduledTime = DateTimeOffset.UtcNow.Add(DeadLetterRedeliveryDelay);
+        // GH-6181: on the application's clock, which the scheduled message poller compares it with
+        member.ScheduledTime = _runtime.DurabilitySettings.Clock.GetUtcNow().Add(DeadLetterRedeliveryDelay);
         member.Status = EnvelopeStatus.Scheduled;
         member.InBatch = false;
 

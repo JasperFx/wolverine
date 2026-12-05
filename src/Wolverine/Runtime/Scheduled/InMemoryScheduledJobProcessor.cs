@@ -19,8 +19,9 @@ public class InMemoryScheduledJobProcessor : IScheduledJobProcessor
     }
 
     /// <summary>
-    /// GH-6174. The application's clock (<see cref="DurabilitySettings.Clock" />), for the times the application
-    /// scheduled through <see cref="EnqueueOnApplicationClock" />
+    /// GH-6174 / GH-6181. The application's clock (<see cref="DurabilitySettings.Clock" />). Every time this scheduler
+    /// is handed, whether the application scheduled the message or Wolverine scheduled a retry of it, was computed from
+    /// this clock
     /// </summary>
     internal TimeProvider Clock { get; set; } = TimeProvider.System;
 
@@ -31,20 +32,11 @@ public class InMemoryScheduledJobProcessor : IScheduledJobProcessor
     internal InMemoryScheduledMessages? Index { get; set; }
 
     /// <summary>
-    /// Schedule the envelope for <paramref name="executionTime" /> on the real clock, as a retry Wolverine scheduled
-    /// itself is
+    /// Schedule the envelope for <paramref name="executionTime" /> as the application's clock reads it: the wait is as
+    /// long as that clock says is left. The wait itself is real time, so a test clock that is never moved never fires
+    /// it, and a tracked session plays it instead
     /// </summary>
     public void Enqueue(DateTimeOffset executionTime, Envelope envelope)
-    {
-        enqueue(executionTime, envelope, DateTimeOffset.UtcNow);
-    }
-
-    /// <summary>
-    /// GH-6174. Schedule the envelope for <paramref name="executionTime" /> as the application's clock reads it: a time
-    /// the application computed from its own TimeProvider waits as long as that clock says is left. The wait itself is
-    /// real time, so a test clock that is never moved never fires it, and a tracked session plays it instead
-    /// </summary>
-    internal void EnqueueOnApplicationClock(DateTimeOffset executionTime, Envelope envelope)
     {
         enqueue(executionTime, envelope, Clock.GetUtcNow());
     }
@@ -133,7 +125,7 @@ public class InMemoryScheduledJobProcessor : IScheduledJobProcessor
         private int _state = Waiting;
 
         public InMemoryScheduledJob(InMemoryScheduledJobProcessor parent, Envelope envelope,
-            DateTimeOffset executionTime) : this(parent, envelope, executionTime, DateTimeOffset.UtcNow)
+            DateTimeOffset executionTime) : this(parent, envelope, executionTime, parent.Clock.GetUtcNow())
         {
         }
 

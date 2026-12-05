@@ -44,6 +44,7 @@ list.
 | `Saga.LastModified` | not there | new `DateTimeOffset` property on the base `Saga`, set to UTC now by every saga store on insert and update *(schema change for EF Core sagas)* | EF Core: add a migration for the new column or `Ignore()` it. Nothing else; see [saga LastModified](#saga-lastmodified-is-set-by-every-saga-store) |
 | A saga type that declares its own `Version` | compiled with warning CS0108 and hid `Saga.Version`, the revision the saga stores check for concurrent updates, so the check could quietly stop working | **startup fails** with `InvalidSagaException` naming the saga type *(BREAKING)* | `Saga.Version` is the saga's revision. Remove your own `Version`, or rename it if it meant something else. A saga that implements `JasperFx.IRevisioned` needs nothing of its own |
 | `ITrackedSession.PlayScheduledMessagesAsync(timeout)` | a local scheduled message ran inline through `InvokeAsync()`, so a failure skipped dead-lettering and compensation and was thrown at the test | the message goes through its local queue as if its time had come: the endpoint's retries, dead-lettering and a saga's `Compensate` methods apply, and the session waits for them. It runs in the caller's async flow, so the queue's ordering and parallelism settings don't apply to it *(BREAKING for tests that expected the exception)* | Pass `playInline: true` to keep the 6.x behaviour. The new `PlayScheduledMessagesAsync(advanceBy:)` and Bobcat's `WhenTimePasses` and `WhenScheduledMessagesAreExecuted` work the same way. See [letting time pass](/guide/testing#letting-time-pass) |
+| A `TimeProvider` registered in the container | not read: scheduling, the durable scheduled message pollers and Wolverine's scheduled retries all used the real clock | the application's clock for whether a message is due, for every message store's and database queue's poller, and for the retries Wolverine schedules itself; housekeeping timers stay on the real clock | None in production. A test with a frozen `FakeTimeProvider` advances it to make durable scheduled work come due. See [scheduling reads the registered `TimeProvider`](#scheduling-reads-the-registered-timeprovider) |
 | `IMessageStore.ScheduledMessages` without a message store | `CancelAsync()` and `RescheduleAsync()` silently did nothing while the in-memory scheduler still ran the message | they cancel and reschedule the messages waiting in the in-memory scheduler | None. See [cancelling and rescheduling scheduled messages](#cancelling-and-rescheduling-scheduled-messages) |
 | A scheduled send held in Wolverine's store for an endpoint without native scheduling | stored as a wrapper envelope with a new random id | the wrapper's id is derived from the scheduled envelope's id, so cancelling by that id finds it | None |
 | A message sent with a `ScheduledTime` already in the past (such as `DateTimeOffset.MinValue`) or a zero `ScheduleDelay` | marked `Scheduled`: a durable local queue left it for the next scheduled-job poll, and a tracked session recorded it as scheduled and could play it a second time | sent right away like any other message | None |
@@ -570,6 +571,26 @@ rows back, in one transaction that takes an `ACCESS EXCLUSIVE` lock on the inbox
 inbox waits until the rebuild commits**. Where one message is stored more than once, it keeps the row that supersedes
 the others: the Handled row, then the Incoming one, then the Scheduled one. To keep the partitioned inbox instead, set
 `opts.Durability.EnableInboxPartitioning = true`.
+
+### Scheduling reads the registered `TimeProvider`
+
+When the container has a `TimeProvider` registered, Wolverine 7.0 uses it as the application's clock for scheduling
+(GH-6174, GH-6181). With none registered, which is the usual production setup, nothing changes.
+
+- Whether a message is scheduled for later, and when a delay (`ScheduleAsync(message, delay)`, `DelayedFor()`) comes due,
+  is decided on that clock.
+- The scheduled message poller of every message store (PostgreSQL, SQL Server, MySQL, Oracle, SQLite, RavenDB,
+  Cosmos DB, and Marten, Polecat, Fisher and EF Core through them) and of the database queues compares stored times
+  with that clock, passing it to the database as a parameter rather than using the database's own `now()`.
+- The retries Wolverine schedules itself (`ScheduleRetry()`, `RetryWithCooldown()` ending in a scheduled retry, a rate
+  limit's pause, redelivery after a dead letter write failed) are timed from that clock.
+
+Stale times, expiration, leases, heartbeats and the other housekeeping timers stay on the real clock, and so do
+recurring schedules for now (GH-6185). This matters mostly to tests: an application that registers a `FakeTimeProvider`
+frozen at a date in the past no longer sees a durable scheduled message or scheduled retry run at the next poll; it
+runs once the test moves the clock past its time. A test that froze the clock and relied on a durable scheduled retry
+firing in real time has to advance the clock now. A production application that registers a `TimeProvider` which is not
+the system clock gets its scheduled work on that clock too.
 
 ### Cancelling and rescheduling scheduled messages
 

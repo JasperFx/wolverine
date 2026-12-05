@@ -71,7 +71,7 @@ internal class InMemoryScheduledMessages : IScheduledMessages
             // in-memory scheduler, onto the application's clock like any time the application scheduled
             if (job.TryCancel())
             {
-                job.Processor.EnqueueOnApplicationClock(newExecutionTime, job.Envelope);
+                job.Processor.Enqueue(newExecutionTime, job.Envelope);
                 rescheduled++;
             }
             else

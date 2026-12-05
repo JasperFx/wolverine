@@ -56,7 +56,7 @@ public sealed partial class WolverineOptions
                 }
 
                 var continuation = new RateLimitContinuationSource().Build(ex, lifecycle.Envelope);
-                await continuation.ExecuteAsync(lifecycle, runtime, DateTimeOffset.UtcNow, null).ConfigureAwait(false);
+                await continuation.ExecuteAsync(lifecycle, runtime, runtime.DurabilitySettings.Clock.GetUtcNow(), null).ConfigureAwait(false);
             }, "Rate limit exceeded");
 
         Services.TryAddSingleton<IRateLimitStore, InMemoryRateLimitStore>();

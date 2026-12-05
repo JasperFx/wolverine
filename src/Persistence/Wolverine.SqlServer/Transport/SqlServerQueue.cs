@@ -450,7 +450,7 @@ WHEN NOT MATCHED THEN INSERT  ({DatabaseConstants.Id}, {DatabaseConstants.Body},
         buildTestSqlIfMissing();
         await using var conn = new SqlConnection(Parent.Settings.ConnectionString);
 
-        if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+        if (envelope.IsScheduledForLater(Parent.Clock.GetUtcNow()))
         {
             await scheduleMessageAsync(envelope, cancellationToken, conn);
         }
@@ -512,7 +512,7 @@ WHEN NOT MATCHED THEN INSERT  ({DatabaseConstants.Id}, {DatabaseConstants.Body},
     {
         buildTestSqlIfMissing();
         return SqlServerQueueSql.MoveScheduledToReadyQueueAsync(Parent.Settings.ConnectionString!,
-            _moveScheduledToReadyQueueSql!, cancellationToken);
+            _moveScheduledToReadyQueueSql!, Parent.Clock.GetUtcNow(), cancellationToken);
     }
 
     public async Task DeleteExpiredAsync(CancellationToken cancellationToken)

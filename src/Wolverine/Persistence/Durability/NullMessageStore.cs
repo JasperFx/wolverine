@@ -90,7 +90,7 @@ public class NullMessageStore : IMessageStore, IMessageInbox, IMessageOutbox, IM
         // A no-op store never throws; just schedule in memory when we can and otherwise do nothing.
         if (envelope.Status == EnvelopeStatus.Scheduled && envelope.ScheduledTime != null)
         {
-            scheduleOnApplicationClock(envelope.ScheduledTime.Value, envelope);
+            ScheduledJobs?.Enqueue(envelope.ScheduledTime.Value, envelope);
         }
 
         return Task.CompletedTask;
@@ -99,25 +99,13 @@ public class NullMessageStore : IMessageStore, IMessageInbox, IMessageOutbox, IM
     public Task StoreIncomingAsync(IReadOnlyList<Envelope> envelopes)
     {
         foreach (var envelope in envelopes.Where(x => x.Status == EnvelopeStatus.Scheduled))
-            scheduleOnApplicationClock(envelope.ScheduledTime!.Value, envelope);
+            ScheduledJobs?.Enqueue(envelope.ScheduledTime!.Value, envelope);
 
         return Task.CompletedTask;
     }
 
-    // GH-6174: a message the application scheduled, so its time is on the application's clock. A retry goes through
-    // RescheduleExistingEnvelopeForRetryAsync, on the real clock it was computed from
-    private void scheduleOnApplicationClock(DateTimeOffset executionTime, Envelope envelope)
-    {
-        if (ScheduledJobs is InMemoryScheduledJobProcessor inMemory)
-        {
-            inMemory.EnqueueOnApplicationClock(executionTime, envelope);
-        }
-        else
-        {
-            ScheduledJobs?.Enqueue(executionTime, envelope);
-        }
-    }
-
+    // GH-6174 / GH-6181: both a message the application scheduled and a retry Wolverine scheduled carry a time on the
+    // application's clock, which is the clock the in-memory scheduler reads
     public Task RescheduleExistingEnvelopeForRetryAsync(Envelope envelope)
     {
         if (envelope.ScheduledTime.HasValue)
