@@ -18,10 +18,35 @@ public class InMemoryScheduledJobProcessor : IScheduledJobProcessor
         _logger = logger ?? NullLogger.Instance;
     }
 
+    /// <summary>
+    /// GH-6174. The application's clock (<see cref="DurabilitySettings.Clock" />), for the times the application
+    /// scheduled through <see cref="EnqueueOnApplicationClock" />
+    /// </summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
+
+    /// <summary>
+    /// Schedule the envelope for <paramref name="executionTime" /> on the real clock, as a retry Wolverine scheduled
+    /// itself is
+    /// </summary>
     public void Enqueue(DateTimeOffset executionTime, Envelope envelope)
     {
+        enqueue(executionTime, envelope, DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>
+    /// GH-6174. Schedule the envelope for <paramref name="executionTime" /> as the application's clock reads it: a time
+    /// the application computed from its own TimeProvider waits as long as that clock says is left. The wait itself is
+    /// real time, so a test clock that is never moved never fires it, and a tracked session plays it instead
+    /// </summary>
+    internal void EnqueueOnApplicationClock(DateTimeOffset executionTime, Envelope envelope)
+    {
+        enqueue(executionTime, envelope, Clock.GetUtcNow());
+    }
+
+    private void enqueue(DateTimeOffset executionTime, Envelope envelope, DateTimeOffset now)
+    {
         _logger.LogDebug("Enqueuing envelope {EnvelopeId} ({MessageType}) for in-memory scheduled execution at {ExecutionTime}", envelope.Id, envelope.MessageType, executionTime);
-        _outstandingJobs[envelope.Id] = new InMemoryScheduledJob(this, envelope, executionTime);
+        _outstandingJobs[envelope.Id] = new InMemoryScheduledJob(this, envelope, executionTime, now);
     }
 
     public void PlayAll()
@@ -83,7 +108,13 @@ public class InMemoryScheduledJobProcessor : IScheduledJobProcessor
         private readonly Task _task;
 
         public InMemoryScheduledJob(InMemoryScheduledJobProcessor parent, Envelope envelope,
-            DateTimeOffset executionTime)
+            DateTimeOffset executionTime) : this(parent, envelope, executionTime, DateTimeOffset.UtcNow)
+        {
+        }
+
+        // GH-6174: now is read from the clock the execution time was computed from
+        internal InMemoryScheduledJob(InMemoryScheduledJobProcessor parent, Envelope envelope,
+            DateTimeOffset executionTime, DateTimeOffset now)
         {
             _parent = parent;
             ExecutionTime = executionTime.ToUniversalTime();
@@ -92,7 +123,7 @@ public class InMemoryScheduledJobProcessor : IScheduledJobProcessor
             Envelope = envelope;
 
             _cancellation = new CancellationTokenSource();
-            var delayTime = ExecutionTime.Subtract(DateTimeOffset.UtcNow);
+            var delayTime = ExecutionTime.Subtract(now);
             if (delayTime <= TimeSpan.Zero)
             {
                 _parent._logger.LogDebug("Scheduled envelope {EnvelopeId} ({MessageType}) firing immediately (execution time already passed)", envelope.Id, envelope.MessageType);

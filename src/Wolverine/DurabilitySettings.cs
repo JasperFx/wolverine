@@ -354,6 +354,15 @@ public class DurabilitySettings : IDescribeMyself
     internal bool V6DefaultsRestored { get; set; }
 
     /// <summary>
+    /// GH-6174. The application's clock: the <see cref="TimeProvider"/> registered in the container, or
+    /// <see cref="TimeProvider.System"/> when there is none. Set when the runtime is built. It decides whether a message
+    /// is scheduled for later, so a time the application computed from its own clock (a test's FakeTimeProvider, say) is
+    /// compared with that same clock. Wolverine's own timers, the scheduled message poller included, still run on the
+    /// real clock.
+    /// </summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
+
+    /// <summary>
     /// Whether the relational stores create the incoming envelope table's <c>timestamp</c> column
     /// </summary>
     internal bool ProvisionsIncomingTimestamp => AlwaysProvisionOptionalSchemaObjects || InboxStaleTime.HasValue;

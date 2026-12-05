@@ -56,11 +56,13 @@ internal class DestinationEndpoint : IDestinationEndpoint
             route.Rules[i].Modify(envelope);
         }
 
+        // GH-6174: judged by the application's clock
+        var utcNow = _parent.Runtime.DurabilitySettings.Clock.GetUtcNow();
+
         // Delivery options win
-        options?.Override(envelope);
+        options?.Override(envelope, utcNow);
 
         // adjust for local, scheduled send
-        var utcNow = DateTimeOffset.UtcNow;
         if (envelope.IsScheduledForLater(utcNow) && !_endpoint.Agent!.SupportsNativeScheduledSendFor(envelope, utcNow))
         {
             envelope = envelope.ForScheduledSend(localDurableQueue());
@@ -103,8 +105,8 @@ internal class DestinationEndpoint : IDestinationEndpoint
         
         configure?.Invoke(envelope);
         
-        // adjust for local, scheduled send
-        var utcNow = DateTimeOffset.UtcNow;
+        // adjust for local, scheduled send. GH-6174: judged by the application's clock
+        var utcNow = _parent.Runtime.DurabilitySettings.Clock.GetUtcNow();
         if (envelope.IsScheduledForLater(utcNow) && !_endpoint.Agent!.SupportsNativeScheduledSendFor(envelope, utcNow))
         {
             envelope = envelope.ForScheduledSend(localDurableQueue());

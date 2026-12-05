@@ -37,7 +37,10 @@ internal class GlobalPartitionedRoute : IMessageRoute
         WolverineRuntime runtime, string? topicName)
     {
         var envelope = new Envelope(message);
-        options?.Override(envelope);
+
+        // GH-6174: judged by the application's clock
+        var utcNow = runtime.DurabilitySettings.Clock.GetUtcNow();
+        options?.Override(envelope, utcNow);
         var slot = envelope.SlotForSending(_externalSlots.Length, _partitioning);
 
         // GH-3709. The local shortcut hands the message straight to the companion local queue when this
@@ -56,7 +59,7 @@ internal class GlobalPartitionedRoute : IMessageRoute
         // Parking it at the external slot instead makes ownership a question asked when it is due rather
         // than when it is sent. The owning node's listener picks it up; a non-owner forwards it to the
         // slot through the GH-4645 path. Both answers are correct whoever polls.
-        if (!_nativeAcks && !envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+        if (!_nativeAcks && !envelope.IsScheduledForLater(utcNow))
         {
             // Check if this slot's exclusive listener is active on the current node
             var externalEndpoint = _externalEndpoints[slot];

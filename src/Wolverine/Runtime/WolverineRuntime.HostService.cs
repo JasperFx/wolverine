@@ -925,7 +925,10 @@ public partial class WolverineRuntime
     private void startInMemoryScheduledJobs()
     {
         ScheduledJobs =
-            new InMemoryScheduledJobProcessor((ILocalQueue)Endpoints.AgentForLocalQueue(TransportConstants.Replies), Logger);
+            new InMemoryScheduledJobProcessor((ILocalQueue)Endpoints.AgentForLocalQueue(TransportConstants.Replies), Logger)
+            {
+                Clock = DurabilitySettings.Clock
+            };
 
         // Bit of a hack, but it's necessary. Came up in compliance tests
         if (Storage is NullMessageStore p)

@@ -71,7 +71,10 @@ internal class BufferedReceiver : ILocalQueue, IChannelCallback, ISupportNativeS
         _idempotency = endpoint.IdempotencyGuard;
         Pipeline = pipeline;
 
-        _scheduler = new InMemoryScheduledJobProcessor(this, _logger);
+        _scheduler = new InMemoryScheduledJobProcessor(this, _logger)
+        {
+            Clock = runtime.DurabilitySettings is { } durability ? durability.Clock : TimeProvider.System
+        };
 
         // Guard against a listener-less envelope (e.g. the empty all-zero system/agent-handshake
         // envelope produced during startup) reaching either retry block — env.Listener is null in
@@ -784,7 +787,9 @@ internal class BufferedReceiver : ILocalQueue, IChannelCallback, ISupportNativeS
     {
         _logger.LogDebug("Moving envelope {EnvelopeId} ({MessageType}) to scheduled status in buffered receiver until {ScheduledTime}", envelope.Id, envelope.MessageType, time);
         envelope.ScheduledTime = time;
-        ScheduleExecution(envelope);
+
+        // A retry: Wolverine computed the time from the real clock
+        _scheduler.Enqueue(time, envelope);
 
         return Task.CompletedTask;
     }
@@ -798,6 +803,8 @@ internal class BufferedReceiver : ILocalQueue, IChannelCallback, ISupportNativeS
         }
 
         _logger.LogDebug("Scheduling envelope {EnvelopeId} ({MessageType}) execution via in-memory scheduler at {ExecutionTime}", envelope.Id, envelope.MessageType, envelope.ScheduledTime.Value);
-        _scheduler.Enqueue(envelope.ScheduledTime.Value, envelope);
+
+        // GH-6174: a message the application scheduled, so its time is on the application's clock
+        _scheduler.EnqueueOnApplicationClock(envelope.ScheduledTime.Value, envelope);
     }
 }
