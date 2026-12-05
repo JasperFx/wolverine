@@ -71,16 +71,16 @@
          (build/SupervisedTests.cs): class-partitioned parallel workers, per-lane environments,
          and honest retry reporting. Referenced ONLY by the build project. 1.1.0 for Track.Heal and
          Supervisor.OnDegraded (JasperFx/bobcat#824), which GH-5545 wires. -->
-    <PackageVersion Include="Bobcat.Supervisor" Version="1.2.8" />
+    <PackageVersion Include="Bobcat.Supervisor" Version="1.3.1" />
     <!-- Bobcat itself, for the leadership-election compliance specifications in Wolverine.ComplianceTests and
          for WolverineFx.Bobcat / WolverineFx.Bobcat.Http, their tests and the samples that dogfood them (GH-4833).
          Everything that takes Bobcat is on one version; the 0.60.4 hold for WolverineFx.Bobcat ended with
          1.0.0-rc.1, which fixed JasperFx/bobcat#672. -->
-    <PackageVersion Include="Bobcat" Version="1.2.8" />
-    <PackageVersion Include="Bobcat.Xunit" Version="1.2.8" />
-    <PackageVersion Include="Bobcat.Generators" Version="1.2.8" />
+    <PackageVersion Include="Bobcat" Version="1.3.1" />
+    <PackageVersion Include="Bobcat.Xunit" Version="1.3.1" />
+    <PackageVersion Include="Bobcat.Generators" Version="1.3.1" />
     <!-- The eventmodelers.ai board reader WolverineFx.Bobcat.EventModel's spec writer reads with (GH-5082) -->
-    <PackageVersion Include="Bobcat.EventModel" Version="1.2.8" />
+    <PackageVersion Include="Bobcat.EventModel" Version="1.3.1" />
     <!-- JSON Schema validation of the EM Spec export in CoreTests and the BankAccountES specs (GH-6007), the
          version Bobcat's own tests validate its vendored schemas with -->
     <PackageVersion Include="JsonSchema.Net" Version="9.7.0" />
@@ -91,16 +91,16 @@
          of the rc.4 stores; 3.20.1 (jasperfx#1325) holds a per-identity rebuild requested before the shard's first
          commit is recorded instead of refusing it. JasperFx 3.19 (jasperfx#1307, #1308): Example Mapping (rules and questions) and .Inferred() hints on the
          event-model descriptor, GH-6047. 3.18 (jasperfx#1300) brought specification bodies, GH-6019 -->
-    <PackageVersion Include="JasperFx" Version="3.20.1" />
-    <PackageVersion Include="JasperFx.Events" Version="3.20.1" />
-    <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.20.1" />
-    <PackageVersion Include="JasperFx.Events.InMemory" Version="3.20.1" />
+    <PackageVersion Include="JasperFx" Version="3.20.2" />
+    <PackageVersion Include="JasperFx.Events" Version="3.20.2" />
+    <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.20.2" />
+    <PackageVersion Include="JasperFx.Events.InMemory" Version="3.20.2" />
     <!-- RuntimeCompiler is on its own line (the Roslyn compiler package), not the JasperFx one:
          6.0.0 goes with JasperFx 3.0 (net10.0;net11.0, Roslyn 5.9). 5.0.1 was jasperfx#1086,
          AssemblyGenerator sharing one Roslyn MetadataReference per assembly path across
          compilations instead of re-reading every referenced PE image into native memory each time. -->
     <PackageVersion Include="JasperFx.RuntimeCompiler" Version="6.0.0" />
-    <PackageVersion Include="JasperFx.SourceGenerator" Version="3.20.1" />
+    <PackageVersion Include="JasperFx.SourceGenerator" Version="3.20.2" />
     <PackageVersion Include="Lamar.Microsoft.DependencyInjection" Version="16.0.0" />
     <PackageVersion Include="Marten" Version="10.0.0-rc.4" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.1" />
