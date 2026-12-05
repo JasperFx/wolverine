@@ -39,3 +39,11 @@ your durability setup:
   published to SQS by Wolverine's scheduling agent when the time comes -- this is fully durable.
 * Without a message store, the message is held by the in-process, in-memory scheduler, and will
   be lost if the application restarts before the scheduled time.
+
+## Cancelling natively scheduled messages <Badge type="tip" text="7.0" />
+
+A message sent with an SQS delay sits in the queue until it's delivered, and Wolverine can't cancel or reschedule it
+there. `IMessageBus.CancelScheduledAsync()` and friends report it as `NotCancellable` instead of pretending. Messages
+scheduled further out than SQS allows are already held in Wolverine's own store, where they can be cancelled. If you
+need every scheduled message to stay cancellable, use `DisableNativeScheduledSend()` on the subscriber. See
+[Cancelling and Rescheduling Scheduled Messages](/guide/messaging/scheduled-cancellation).

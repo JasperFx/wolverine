@@ -1,4 +1,5 @@
 using JasperFx.Core.Reflection;
+using Wolverine.Persistence.Durability.ScheduledMessageManagement;
 using Wolverine.Runtime;
 
 namespace Wolverine;
@@ -90,6 +91,49 @@ public static class MessageBusExtensions
         options ??= new DeliveryOptions();
         options.ScheduleDelay = delay;
         return bus.PublishAsync(message, options);
+    }
+
+    /// <summary>
+    ///     GH-6187. Cancel one scheduled message by its envelope id, if it is still waiting for its time. Works for
+    ///     messages scheduled in the message store and in memory, and reports a message scheduled natively in a
+    ///     message broker as not cancellable
+    /// </summary>
+    public static Task<ScheduledMessageChangeResult> CancelScheduledAsync(this IMessageBus bus, Guid envelopeId,
+        CancellationToken token = default)
+    {
+        return bus.CancelScheduledAsync(new ScheduledMessageQuery { MessageIds = [envelopeId] }, token);
+    }
+
+    /// <summary>
+    ///     GH-6187. Cancel every scheduled message still waiting that was scheduled with this
+    ///     <see cref="DeliveryOptions.GroupId" />, such as <c>booking/{bookingId}</c>
+    /// </summary>
+    public static Task<ScheduledMessageChangeResult> CancelScheduledGroupAsync(this IMessageBus bus, string groupId,
+        CancellationToken token = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(groupId);
+        return bus.CancelScheduledAsync(new ScheduledMessageQuery { GroupId = groupId }, token);
+    }
+
+    /// <summary>
+    ///     GH-6187. Move one scheduled message, by its envelope id, to a new execution time if it is still waiting
+    /// </summary>
+    public static Task<ScheduledMessageChangeResult> RescheduleScheduledAsync(this IMessageBus bus, Guid envelopeId,
+        DateTimeOffset newExecutionTime, CancellationToken token = default)
+    {
+        return bus.RescheduleScheduledAsync(new ScheduledMessageQuery { MessageIds = [envelopeId] },
+            newExecutionTime, token);
+    }
+
+    /// <summary>
+    ///     GH-6187. Move every scheduled message still waiting that was scheduled with this
+    ///     <see cref="DeliveryOptions.GroupId" /> to a new execution time
+    /// </summary>
+    public static Task<ScheduledMessageChangeResult> RescheduleScheduledGroupAsync(this IMessageBus bus,
+        string groupId, DateTimeOffset newExecutionTime, CancellationToken token = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(groupId);
+        return bus.RescheduleScheduledAsync(new ScheduledMessageQuery { GroupId = groupId }, newExecutionTime, token);
     }
 }
 
@@ -292,4 +336,61 @@ public interface IMessageBus : ICommandBus
     /// <param name="options"></param>
     /// <returns></returns>
     ValueTask BroadcastToTopicAsync(string topicName, object message, DeliveryOptions? options = null);
+
+    /// <summary>
+    ///     GH-6187. Cancel every scheduled message matching the query that is still waiting for its time: messages
+    ///     scheduled in the message store (the main store, ancillary stores, and the tenant's database when this bus
+    ///     has a <see cref="TenantId" />) and messages scheduled in memory. A message that is already due or running
+    ///     is left alone and counted as too late, and a message scheduled natively in a broker that Wolverine cannot
+    ///     cancel there is counted as not cancellable. The query must name at least one filter.
+    /// </summary>
+    /// <param name="query">What to cancel. Without a <see cref="ScheduledMessageQuery.TenantId" />, this bus's tenant</param>
+    /// <param name="token"></param>
+    /// <exception cref="NotSupportedException">The <see cref="IMessageBus" /> is not one of Wolverine's own implementations</exception>
+    Task<ScheduledMessageChangeResult> CancelScheduledAsync(ScheduledMessageQuery query,
+        CancellationToken token = default)
+    {
+        throw new NotSupportedException(
+            $"{nameof(CancelScheduledAsync)}() requires one of Wolverine's own message bus implementations");
+    }
+
+    /// <summary>
+    ///     GH-6187. Move every scheduled message matching the query that is still waiting for its time to
+    ///     <paramref name="newExecutionTime" />, with the same reach and reporting as
+    ///     <see cref="CancelScheduledAsync" />. The query must name at least one filter.
+    /// </summary>
+    /// <param name="query">What to reschedule. Without a <see cref="ScheduledMessageQuery.TenantId" />, this bus's tenant</param>
+    /// <param name="newExecutionTime">When the messages should run instead</param>
+    /// <param name="token"></param>
+    /// <exception cref="NotSupportedException">The <see cref="IMessageBus" /> is not one of Wolverine's own implementations</exception>
+    Task<ScheduledMessageChangeResult> RescheduleScheduledAsync(ScheduledMessageQuery query,
+        DateTimeOffset newExecutionTime, CancellationToken token = default)
+    {
+        throw new NotSupportedException(
+            $"{nameof(RescheduleScheduledAsync)}() requires one of Wolverine's own message bus implementations");
+    }
+
+    /// <summary>
+    ///     GH-3475. Schedule a message the way ScheduleAsync() does, and get back a handle that can cancel or
+    ///     reschedule it later. The handle only carries the envelope ids, so it can be used long after this bus is gone
+    /// </summary>
+    /// <exception cref="NotSupportedException">The <see cref="IMessageBus" /> is not one of Wolverine's own implementations</exception>
+    ValueTask<IScheduledMessage> ScheduleWithCancellationAsync<T>(T message, DateTimeOffset time,
+        DeliveryOptions? options = null)
+    {
+        throw new NotSupportedException(
+            $"{nameof(ScheduleWithCancellationAsync)}() requires one of Wolverine's own message bus implementations");
+    }
+
+    /// <summary>
+    ///     GH-3475. Schedule a message to run after <paramref name="delay" />, and get back a handle that can cancel or
+    ///     reschedule it later
+    /// </summary>
+    /// <exception cref="NotSupportedException">The <see cref="IMessageBus" /> is not one of Wolverine's own implementations</exception>
+    ValueTask<IScheduledMessage> ScheduleWithCancellationAsync<T>(T message, TimeSpan delay,
+        DeliveryOptions? options = null)
+    {
+        throw new NotSupportedException(
+            $"{nameof(ScheduleWithCancellationAsync)}() requires one of Wolverine's own message bus implementations");
+    }
 }

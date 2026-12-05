@@ -1,4 +1,5 @@
 using JasperFx.Core;
+using Oracle.ManagedDataAccess.Client;
 using Wolverine.Oracle.Util;
 using Wolverine.Persistence.Durability.ScheduledMessageManagement;
 using Wolverine.RDBMS;
@@ -176,6 +177,104 @@ internal partial class OracleMessageStore
         {
             await conn.CloseAsync();
         }
+    }
+
+    // GH-6187. One delete of the matching rows still waiting for their time, and a count of the due ones left alone
+    async Task<ScheduledMessageChangeResult> IScheduledMessages.TryCancelAsync(ScheduledMessageQuery query,
+        DateTimeOffset now, CancellationToken token)
+    {
+        ScheduledMessageSagaFilter.AssertHasCriteria(query);
+
+        if (ScheduledMessageSagaFilter.AppliesTo(query))
+        {
+            var byIds = await ScheduledMessageSagaFilter.ResolveCancellationAsync(this, query, token);
+            if (byIds == null) return ScheduledMessageChangeResult.None;
+            query = byIds;
+        }
+
+        var builder = ToOracleCommandBuilder();
+        builder.Append(
+            $"DELETE FROM {SchemaName}.{DatabaseConstants.IncomingTable} WHERE {DatabaseConstants.Status} = '{EnvelopeStatus.Scheduled}'");
+        writeStillWaiting(builder, now);
+        writeScheduledMessageWhereClause(query, builder);
+
+        await using var conn = await _dataSource.OpenConnectionAsync(token);
+        try
+        {
+            var tooLate = await countDueAsync(conn, query, now, token);
+
+            await using var cmd = builder.Compile();
+            cmd.Connection = conn;
+            var cancelled = await cmd.ExecuteNonQueryAsync(token);
+
+            return new ScheduledMessageChangeResult { Cancelled = cancelled, TooLate = tooLate };
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+    }
+
+    async Task<ScheduledMessageChangeResult> IScheduledMessages.TryRescheduleAsync(ScheduledMessageQuery query,
+        DateTimeOffset newExecutionTime, DateTimeOffset now, CancellationToken token)
+    {
+        ScheduledMessageSagaFilter.AssertHasCriteria(query);
+
+        if (ScheduledMessageSagaFilter.AppliesTo(query))
+        {
+            var byIds = await ScheduledMessageSagaFilter.ResolveCancellationAsync(this, query, token);
+            if (byIds == null) return ScheduledMessageChangeResult.None;
+            query = byIds;
+        }
+
+        var builder = ToOracleCommandBuilder();
+        builder.Append(
+            $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} SET {DatabaseConstants.ExecutionTime} = ");
+        builder.AppendParameter(newExecutionTime.ToUniversalTime());
+        builder.Append($" WHERE {DatabaseConstants.Status} = '{EnvelopeStatus.Scheduled}'");
+        writeStillWaiting(builder, now);
+        writeScheduledMessageWhereClause(query, builder);
+
+        await using var conn = await _dataSource.OpenConnectionAsync(token);
+        try
+        {
+            var tooLate = await countDueAsync(conn, query, now, token);
+
+            await using var cmd = builder.Compile();
+            cmd.Connection = conn;
+            var rescheduled = await cmd.ExecuteNonQueryAsync(token);
+
+            return new ScheduledMessageChangeResult { Rescheduled = rescheduled, TooLate = tooLate };
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+    }
+
+    private async Task<int> countDueAsync(OracleConnection conn, ScheduledMessageQuery query,
+        DateTimeOffset now, CancellationToken token)
+    {
+        var builder = ToOracleCommandBuilder();
+        builder.Append(
+            $"SELECT COUNT(*) FROM {SchemaName}.{DatabaseConstants.IncomingTable} WHERE {DatabaseConstants.Status} = '{EnvelopeStatus.Scheduled}'");
+        builder.Append($" AND {DatabaseConstants.ExecutionTime} <= ");
+        builder.AppendParameter(now.ToUniversalTime());
+        writeScheduledMessageWhereClause(query, builder);
+
+        await using var cmd = builder.Compile();
+        cmd.Connection = conn;
+        var count = await cmd.ExecuteScalarAsync(token);
+
+        return count is null or DBNull ? 0 : Convert.ToInt32(count);
+    }
+
+    private static void writeStillWaiting(Weasel.Oracle.CommandBuilder builder, DateTimeOffset now)
+    {
+        builder.Append(
+            $" AND ({DatabaseConstants.ExecutionTime} IS NULL OR {DatabaseConstants.ExecutionTime} > ");
+        builder.AppendParameter(now.ToUniversalTime());
+        builder.Append(")");
     }
 
     async Task<IReadOnlyList<ScheduledMessageCount>> IScheduledMessages.SummarizeAsync(string serviceName, CancellationToken token)

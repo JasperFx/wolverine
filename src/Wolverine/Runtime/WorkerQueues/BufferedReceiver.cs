@@ -73,7 +73,10 @@ internal class BufferedReceiver : ILocalQueue, IChannelCallback, ISupportNativeS
 
         _scheduler = new InMemoryScheduledJobProcessor(this, _logger)
         {
-            Clock = runtime.DurabilitySettings is { } durability ? durability.Clock : TimeProvider.System
+            Clock = runtime.DurabilitySettings is { } durability ? durability.Clock : TimeProvider.System,
+
+            // GH-6187. Findable by cancelling and rescheduling
+            Index = (runtime as WolverineRuntime)?.InMemoryScheduled
         };
 
         // Guard against a listener-less envelope (e.g. the empty all-zero system/agent-handshake

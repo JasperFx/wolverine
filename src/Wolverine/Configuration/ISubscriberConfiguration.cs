@@ -19,6 +19,18 @@ public interface ISubscriberConfiguration<T> : IEndpointConfiguration<T> where T
     T BufferedInMemory();
 
     /// <summary>
+    ///     GH-6187. Never use the broker's own scheduled delivery for messages scheduled to this endpoint. Wolverine
+    ///     holds them in its message store (or its in-memory scheduler without one) until they are due instead, so
+    ///     they stay cancellable and reschedulable through Wolverine
+    /// </summary>
+    /// <returns></returns>
+    T DisableNativeScheduledSend()
+    {
+        throw new NotSupportedException(
+            $"{GetType().Name} does not support {nameof(DisableNativeScheduledSend)}()");
+    }
+
+    /// <summary>
     ///     Apply envelope customization rules to any outgoing
     ///     messages to this endpoint
     /// </summary>
