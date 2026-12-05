@@ -53,7 +53,7 @@ internal partial class OracleMessageStore
                 builder.Append(
                     $"SELECT {DatabaseConstants.IncomingFields} FROM {SchemaName}.{DatabaseConstants.IncomingTable} WHERE status = '{EnvelopeStatus.Scheduled}' AND execution_time <= ");
                 // GH-6181: due as the application's clock reads it, the clock every scheduled time was computed from
-                builder.AppendParameter(runtime.DurabilitySettings.Clock.GetUtcNow());
+                builder.AppendParameter(durabilitySettings.Clock.GetUtcNow());
                 builder.Append($" ORDER BY execution_time FETCH FIRST {_durability.RecoveryBatchSize} ROWS ONLY");
                 await using var cmd = builder.Compile();
                 cmd.Connection = conn;

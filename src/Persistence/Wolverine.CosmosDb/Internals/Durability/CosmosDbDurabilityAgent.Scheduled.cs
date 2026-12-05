@@ -52,7 +52,7 @@ public partial class CosmosDbDurabilityAgent
             .WithParameter("@docType", DocumentTypes.Incoming)
             .WithParameter("@status", EnvelopeStatus.Scheduled)
             // GH-6181: due as the application's clock reads it, the clock every scheduled time was computed from
-            .WithParameter("@now", _runtime.DurabilitySettings.Clock.GetUtcNow())
+            .WithParameter("@now", _settings.Clock.GetUtcNow())
             .WithParameter("@limit", _settings.RecoveryBatchSize);
 
         var incoming = new List<IncomingMessage>();

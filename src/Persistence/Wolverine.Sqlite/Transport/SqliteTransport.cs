@@ -170,7 +170,7 @@ public class SqliteTransport : BrokerTransport<SqliteQueue>, ITransportConfigure
 
     public override async ValueTask ConnectAsync(IWolverineRuntime runtime)
     {
-        Clock = runtime.DurabilitySettings.Clock;
+        Clock = runtime.DurabilitySettings?.Clock ?? TimeProvider.System;
 
         if (runtime.Storage is SqliteMessageStore store)
         {

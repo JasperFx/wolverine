@@ -49,7 +49,7 @@ public partial class RavenDbDurabilityAgent
     private async Task<ScheduledBatch> promoteOneScheduledBatchAsync(bool afterAnotherBatch, CancellationToken token)
     {
         // GH-6181: due as the application's clock reads it, the clock every scheduled time was computed from
-        var now = _runtime.DurabilitySettings.Clock.GetUtcNow();
+        var now = _settings.Clock.GetUtcNow();
 
         using var session = _store.OpenAsyncSession();
         var query = session.Query<IncomingMessage>();

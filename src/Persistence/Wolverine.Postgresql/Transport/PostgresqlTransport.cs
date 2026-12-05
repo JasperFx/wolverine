@@ -235,7 +235,7 @@ public class PostgresqlTransport : BrokerTransport<PostgresqlQueue>, ITransportC
 
     public override async ValueTask ConnectAsync(IWolverineRuntime runtime)
     {
-        Clock = runtime.DurabilitySettings.Clock;
+        Clock = runtime.DurabilitySettings?.Clock ?? TimeProvider.System;
 
         if (runtime.Storage is PostgresqlMessageStore store)
         {

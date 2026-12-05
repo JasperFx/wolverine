@@ -850,7 +850,7 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
             {
                 var builder = new DbCommandBuilder(conn);
                 // GH-6181: due as the application's clock reads it, the clock every scheduled time was computed from
-                WriteLoadScheduledEnvelopeSql(builder, runtime.DurabilitySettings.Clock.GetUtcNow());
+                WriteLoadScheduledEnvelopeSql(builder, durabilitySettings.Clock.GetUtcNow());
                 await using var cmd = builder.Compile();
                 cmd.Connection = conn;
                 cmd.Transaction = tx;

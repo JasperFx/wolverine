@@ -140,7 +140,7 @@ public class OracleTransport : BrokerTransport<OracleQueue>
 
     public override async ValueTask ConnectAsync(IWolverineRuntime runtime)
     {
-        Clock = runtime.DurabilitySettings.Clock;
+        Clock = runtime.DurabilitySettings?.Clock ?? TimeProvider.System;
 
         // GH-5511. Before the first queue table is built: RestoreV6Defaults() gives new queue tables the 6.x layout
         ResolveQueueV6Defaults(runtime.Options);
