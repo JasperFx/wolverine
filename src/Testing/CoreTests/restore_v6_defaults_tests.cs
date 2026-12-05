@@ -57,9 +57,6 @@ public class restore_v6_defaults_tests
             ["`DurabilitySettings.AlwaysMakeScheduledMessagesDurable`"] = (
                 o => o.Durability.AlwaysMakeScheduledMessagesDurable.ShouldBeTrue(),
                 o => o.Durability.AlwaysMakeScheduledMessagesDurable.ShouldBeFalse()),
-            ["`DurabilitySettings.EnableInboxPartitioning`"] = (
-                o => o.Durability.EnableInboxPartitioning.ShouldBeTrue(),
-                o => o.Durability.EnableInboxPartitioning.ShouldBeFalse()),
             ["`DurabilitySettings.DeadLetterQueueExpirationEnabled`"] = (
                 o => o.Durability.DeadLetterQueueExpirationEnabled.ShouldBeTrue(),
                 o => o.Durability.DeadLetterQueueExpirationEnabled.ShouldBeFalse()),

@@ -54,8 +54,8 @@ internal partial class PostgresqlMessageStore : MessageDatabase<NpgsqlConnection
 
     /// <summary>
     /// Row-count threshold below which <see cref="FetchCountsAsync"/> abandons the cheap
-    /// <c>pg_class.reltuples</c> estimate for the outgoing and dead letter tables and issues a
-    /// literal <c>select count(*)</c> instead. See GH-3885.
+    /// <c>pg_class.reltuples</c> estimate for the outgoing and dead letter tables, and for each partition of a
+    /// partitioned inbox, and issues a literal <c>select count(*)</c> instead. See GH-3885 and GH-6175.
     /// <para>
     /// The trade-off: PostgreSQL's autoanalyze only fires after roughly
     /// <c>50 + 0.1 * reltuples</c> tuples have changed, so a *small* table effectively never
@@ -578,6 +578,11 @@ where c.relname = '{tableName}';";
         // scales the estimate by the current relation size.
         // If any partition has data (pg_relation_size > 0) but stale stats
         // (reltuples <= 0), we fall back to exact GROUP BY count.
+        //
+        // GH-6175: and, as estimateTableCount does for the outgoing and dead letter tables (GH-3885), a partition whose
+        // estimate is below ExactCountThreshold is counted exactly. Autoanalyze needs ~(50 + 0.1 * reltuples) changed
+        // tuples to fire, so once it ran while messages were in flight, a small, quiet partition kept reporting them
+        // long after they were handled and deleted.
         var sql = $@"
 select p.partition_name, c.reltuples,
        pg_catalog.pg_relation_size(c.oid) as relation_size,
@@ -596,6 +601,7 @@ join (values
 join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{SchemaName}';";
 
         var needsFallback = false;
+        List<string>? smallPartitions = null;
 
         await using (var reader = await CreateCommand(sql).ExecuteReaderAsync())
         {
@@ -614,18 +620,13 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
                     break;
                 }
 
-                switch (partitionName)
+                if (estimate < ExactCountThreshold)
                 {
-                    case "Incoming":
-                        counts.Incoming = (int)estimate;
-                        break;
-                    case "Scheduled":
-                        counts.Scheduled = (int)estimate;
-                        break;
-                    case "Handled":
-                        counts.Handled = (int)estimate;
-                        break;
+                    (smallPartitions ??= []).Add(partitionName);
+                    continue;
                 }
+
+                setPartitionCount(counts, partitionName, (int)estimate);
             }
 
             await reader.CloseAsync();
@@ -634,6 +635,32 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
         if (needsFallback)
         {
             await fetchCountsWithGroupBy(counts);
+            return;
+        }
+
+        if (smallPartitions == null) return;
+
+        // count(*) is cheap at that size, and only the small partitions pay for it
+        foreach (var partitionName in smallPartitions)
+        {
+            var exact = await exactTableCount($"{DatabaseConstants.IncomingTable}_{partitionName.ToLowerInvariant()}");
+            setPartitionCount(counts, partitionName, exact);
+        }
+    }
+
+    private static void setPartitionCount(PersistedCounts counts, string partitionName, int count)
+    {
+        switch (partitionName)
+        {
+            case "Incoming":
+                counts.Incoming = count;
+                break;
+            case "Scheduled":
+                counts.Scheduled = count;
+                break;
+            case "Handled":
+                counts.Handled = count;
+                break;
         }
     }
 

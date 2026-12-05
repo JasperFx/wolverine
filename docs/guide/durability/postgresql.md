@@ -141,10 +141,8 @@ See [Aspire Integration](/guide/aspire) for the full picture.
 
 ## Optimizing the Message Store <Badge type="tip" text="5.3" />
 
-For PostgreSQL, Wolverine partitions the inbox table by envelope status as an optimization. This is on by default
-since 7.0 (it was opt-in in 5.x and 6.x), and the first 7.0 start rebuilds an existing unpartitioned inbox under an
-exclusive lock; see [the migration guide](/guide/migration#the-postgresql-inbox-is-partitioned) for how long that takes
-and how to roll it out. Set it explicitly to keep, or to turn off, partitioning:
+For PostgreSQL, Wolverine can partition the inbox table by envelope status, with `incoming`, `scheduled` and `handled`
+partitions and the status in the primary key. It is an opt-in:
 
 <!-- snippet: sample_enabling_inbox_partitioning -->
 <a id='snippet-sample_enabling_inbox_partitioning'></a>
@@ -156,6 +154,34 @@ var host = await Host.CreateDefaultBuilder()
 ```
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/compliance_using_table_partitioning.cs#L26-L33' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_enabling_inbox_partitioning' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+::: tip Opt-in <Badge type="tip" text="7.0" />
+Partitioning is off by default, as it was in 5.x and 6.x. The 7.0 previews turned it on for PostgreSQL, and 7.0 turned
+it off again (GH-6176): marking a message handled moves its row from the `incoming` partition to the `handled` one, a
+delete and an insert rather than an in-place update, and in the pre-release performance round (GH-6093) that made a
+durable local queue fall behind its publishers under load, taking the median time from publishing a message to its
+handler from about 1 ms to about 1.4 seconds. Turn it on for an inbox that keeps a large handled history (a long
+`KeepAfterMessageHandling`), where keeping those rows out of the `incoming` partition is worth that cost, and measure
+it under your own load first.
+:::
+
+**Turning it on rebuilds an existing inbox.** PostgreSQL cannot partition a table in place, so with
+`AutoCreate.CreateOrUpdate` the first node to start with partitioning on copies the table aside, drops it, creates it
+again partitioned and copies the rows back, in one transaction, in the main database and every tenant database alike.
+The transaction takes an `ACCESS EXCLUSIVE` lock on the inbox first, so the copy sees every committed row and **every
+read and write of the inbox waits until the rebuild commits**. That takes as long as the copies take, so it grows with
+the number of rows, including the Handled rows kept for `KeepAfterMessageHandling`. As a guide, an inbox of 100,000
+rows with 500-byte bodies was rebuilt in well under a second on a laptop's PostgreSQL in Docker. Wolverine serializes
+its migrations with an advisory lock, so a second node starting at the same time waits and then finds nothing left to
+do. Plan the rollout around it:
+
+* **Nodes without the setting don't know the inbox is partitioned** and don't use the partition-aware statements, and
+  one that starts afterwards rebuilds the inbox unpartitioned again. Turn it on for every node at once.
+* **With `AutoCreate.None`** nothing is migrated, but Wolverine still writes to the inbox as if it were partitioned.
+  Apply the migration first (`dotnet run -- resources setup`, `db-apply` or your own process).
+* **Turning it off again** rebuilds the inbox unpartitioned, under the same exclusive lock. Where one message is stored
+  more than once, it keeps the row that supersedes the others: the Handled row, then the Incoming one, then the
+  Scheduled one.
 
 ::: warning
 Partitioning also weakens the inbox's uniqueness guarantee. The primary key gains the `status` column,

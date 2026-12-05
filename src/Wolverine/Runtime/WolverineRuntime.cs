@@ -71,6 +71,10 @@ public sealed partial class WolverineRuntime : IWolverineRuntime, IWolverineRunt
         Options = options;
         Handlers = options.HandlerGraph;
 
+        // GH-6174: scheduling decisions read the application's clock, so a registered TimeProvider (a test's
+        // FakeTimeProvider, Bobcat's shared clock) is the "now" a scheduled time is compared with
+        options.Durability.Clock = container.Services.GetService<TimeProvider>() ?? TimeProvider.System;
+
         Envelope.IdGenerator = IdGeneratorFor(options.EnvelopeIdGeneration);
 
         _accumulator = new Lazy<MetricsAccumulator>(() => new MetricsAccumulator(this));
@@ -345,7 +349,16 @@ public sealed partial class WolverineRuntime : IWolverineRuntime, IWolverineRunt
 
         Logger.LogDebug("Scheduling envelope {EnvelopeId} ({MessageType}) for in-memory execution at {ExecutionTime}", envelope.Id, envelope.MessageType, executionTime);
         MessageTracking.Sent(envelope);
-        ScheduledJobs.Enqueue(executionTime, envelope);
+
+        // GH-6174: a message the application scheduled, so its time is on the application's clock
+        if (ScheduledJobs is InMemoryScheduledJobProcessor inMemory)
+        {
+            inMemory.EnqueueOnApplicationClock(executionTime, envelope);
+        }
+        else
+        {
+            ScheduledJobs.Enqueue(executionTime, envelope);
+        }
     }
 
     public IMessageStore FindAncillaryStoreForMarkerType(Type markerType)

@@ -93,7 +93,14 @@ public class DeliveryOptions
     /// </summary>
     public object? RoutingInformation { get; set; }
 
-    internal void Override(Envelope envelope)
+    internal void Override(Envelope envelope) => Override(envelope, DateTimeOffset.UtcNow);
+
+    /// <summary>
+    /// GH-6174. <paramref name="utcNow" /> is the application's clock (<see cref="DurabilitySettings.Clock" />), so a
+    /// scheduled time the application computed from its own TimeProvider is compared with that same clock, and a delay
+    /// counts from it
+    /// </summary>
+    internal void Override(Envelope envelope, DateTimeOffset utcNow)
     {
         if (_headers is { Count: > 0 })
         {
@@ -120,12 +127,13 @@ public class DeliveryOptions
         if (ScheduledTime.HasValue)
         {
             envelope.ScheduledTime = ScheduledTime;
-            if (ScheduledTime.Value > DateTimeOffset.UtcNow) envelope.Status = EnvelopeStatus.Scheduled;
+            if (ScheduledTime.Value > utcNow) envelope.Status = EnvelopeStatus.Scheduled;
         }
 
         if (ScheduleDelay.HasValue)
         {
             envelope.ScheduleDelay = ScheduleDelay;
+            envelope.ScheduledTime = utcNow.Add(ScheduleDelay.Value);
             if (ScheduleDelay.Value > TimeSpan.Zero) envelope.Status = EnvelopeStatus.Scheduled;
         }
 

@@ -33,10 +33,12 @@ public class durability_default_flips_with_a_store_5519
         durability.DeadLetterQueueExpirationEnabled.ShouldBeTrue();
         durability.InboxStaleTime.ShouldBe(1.Hours());
         durability.OutboxStaleTime.ShouldBe(1.Hours());
-        durability.EnableInboxPartitioning.ShouldBeTrue();
+
+        // GH-6176: inbox partitioning is an opt-in in 7.0, as in 6.x
+        durability.EnableInboxPartitioning.ShouldBeFalse();
 
         (await columnExistsAsync(schema, DatabaseConstants.DeadLetterTable, DatabaseConstants.Expires)).ShouldBeTrue();
-        (await isPartitionedAsync(schema)).ShouldBeTrue();
+        (await isPartitionedAsync(schema)).ShouldBeFalse();
     }
 
     [Fact]
@@ -62,7 +64,7 @@ public class durability_default_flips_with_a_store_5519
         using var host = await startAsync(schema, opts =>
         {
             opts.Durability.DeadLetterQueueExpirationEnabled = false;
-            opts.Durability.EnableInboxPartitioning = false;
+            opts.Durability.EnableInboxPartitioning = true;
             opts.Durability.InboxStaleTime = null;
             opts.Durability.OutboxStaleTime = 10.Minutes();
         });
@@ -72,7 +74,9 @@ public class durability_default_flips_with_a_store_5519
         durability.OutboxStaleTime.ShouldBe(10.Minutes());
 
         (await columnExistsAsync(schema, DatabaseConstants.DeadLetterTable, DatabaseConstants.Expires)).ShouldBeFalse();
-        (await isPartitionedAsync(schema)).ShouldBeFalse();
+
+        // The opt-in
+        (await isPartitionedAsync(schema)).ShouldBeTrue();
     }
 
     private static async Task<IHost> startAsync(string schema, Action<WolverineOptions> configure)

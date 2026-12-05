@@ -85,7 +85,7 @@ internal class BufferedLocalQueue : BufferedReceiver, ISendingAgent, IListenerCi
         // recovered by the scheduled-job poller after a crash. Recovery-path enqueues
         // (IListenerCircuit.EnqueueDirectlyAsync, line ~48) bypass this — those envelopes
         // came FROM the message store and must not be re-stored.
-        if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow)
+        if (envelope.IsScheduledForLater(_runtime.DurabilitySettings.Clock.GetUtcNow())
             && _runtime.Options.Durability.AlwaysMakeScheduledMessagesDurable
             && _runtime.Storage is not NullMessageStore)
         {
@@ -128,7 +128,7 @@ internal class BufferedLocalQueue : BufferedReceiver, ISendingAgent, IListenerCi
         _messageTracker.Sent(envelope);
         envelope.ReplyUri = envelope.ReplyUri ?? ReplyUri;
 
-        if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+        if (envelope.IsScheduledForLater(_runtime.DurabilitySettings.Clock.GetUtcNow()))
         {
             ScheduleExecution(envelope);
         }

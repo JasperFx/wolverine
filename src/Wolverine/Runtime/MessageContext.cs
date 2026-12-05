@@ -388,7 +388,7 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
                 _ => null
             };
 
-            if (agent == null || sender == null || agent.Latched || envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+            if (agent == null || sender == null || agent.Latched || envelope.IsScheduledForLater(Runtime.DurabilitySettings.Clock.GetUtcNow()))
             {
                 await flushEnvelopeAsync(envelope).ConfigureAwait(false);
                 continue;
@@ -604,7 +604,8 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
     {
         try
         {
-            var utcNow = DateTimeOffset.UtcNow;
+            // GH-6174: judged by the application's clock
+            var utcNow = Runtime.DurabilitySettings.Clock.GetUtcNow();
             if (envelope.IsScheduledForLater(utcNow))
             {
                 if (!envelope.Sender!.IsDurable)

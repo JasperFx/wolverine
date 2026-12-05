@@ -271,7 +271,7 @@ internal class DurableSendingAgent : SendingAgent
         // transactional middleware. Nothing can be trusted to run after a serverless request completes, so
         // send it right now instead of handing it to the background sending block
         if (_settings.Mode == DurabilityMode.ServerlessWithOutbox && !Latched &&
-            !envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+            !envelope.IsScheduledForLater(_settings.Clock.GetUtcNow()))
         {
             await sendInlineAsync(envelope);
         }

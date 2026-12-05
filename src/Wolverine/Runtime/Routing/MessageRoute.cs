@@ -229,8 +229,11 @@ public class MessageRoute : IMessageRoute, IMessageInvoker
             Rules[i].Modify(envelope);
         }
 
+        // GH-6174: the application's clock, so a time it scheduled from its own TimeProvider is judged by that clock
+        var utcNow = runtime.DurabilitySettings.Clock.GetUtcNow();
+
         // Delivery options win
-        options?.Override(envelope);
+        options?.Override(envelope, utcNow);
 
         // Will need the topic persisted, see https://github.com/JasperFx/wolverine/issues/1100
         if (sender.Endpoint.RoutingType == RoutingMode.ByTopic && envelope.TopicName.IsEmpty())
@@ -238,7 +241,6 @@ public class MessageRoute : IMessageRoute, IMessageInvoker
             envelope.TopicName = TopicRouting.DetermineTopicName(envelope);
         }
 
-        var utcNow = DateTimeOffset.UtcNow;
         if (envelope.IsScheduledForLater(utcNow))
         {
             if (IsLocal)

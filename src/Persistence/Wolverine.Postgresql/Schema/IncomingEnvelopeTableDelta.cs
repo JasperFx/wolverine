@@ -8,9 +8,9 @@ namespace Wolverine.Postgresql.Schema;
 
 /// <summary>
 /// GH-5519. The schema delta of the PostgreSQL inbox table. Identical to Weasel's, except when the inbox is rebuilt to
-/// change its partitioning: an unpartitioned 6.x inbox partitioned on the first 7.0 start, or a partitioned inbox going
-/// back to an unpartitioned one (<see cref="DurabilitySettings.EnableInboxPartitioning" /> set to false, or
-/// <see cref="WolverineOptions.RestoreV6Defaults" /> called, after a Wolverine 7.0 start partitioned it).
+/// change its partitioning: an unpartitioned inbox partitioned on the first start with
+/// <see cref="DurabilitySettings.EnableInboxPartitioning" /> turned on, or a partitioned inbox going back to an
+/// unpartitioned one (the setting turned off again, the default since GH-6176).
 /// </summary>
 /// <remarks>
 /// <para>Weasel writes the primary key change before its rebuild, and PostgreSQL refuses to give a partitioned table a

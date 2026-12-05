@@ -148,8 +148,8 @@ public class upgrading_an_id_only_inbox_to_id_and_destination_5139 : IAsyncLifet
             {
                 if (identity.HasValue) opts.Durability.MessageIdentity = identity.Value;
 
-                // Inbox partitioning (on by default since 7.0, GH-5519) adds status to the primary key;
-                // this is about the identity's part of it only
+                // Inbox partitioning (opt-in, GH-6176) adds status to the primary key; this is about the
+                // identity's part of it only
                 opts.Durability.EnableInboxPartitioning = false;
 
                 opts.Discovery.DisableConventionalDiscovery();

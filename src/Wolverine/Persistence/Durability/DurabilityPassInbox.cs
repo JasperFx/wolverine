@@ -151,7 +151,7 @@ internal class DurabilityPassInbox : ISendingAgent
             envelope.ContentType = _serializer.ContentType;
         }
 
-        envelope.Status = envelope.IsScheduledForLater(DateTimeOffset.UtcNow)
+        envelope.Status = envelope.IsScheduledForLater(_runtime.DurabilitySettings.Clock.GetUtcNow())
             ? EnvelopeStatus.Scheduled
             : EnvelopeStatus.Incoming;
         envelope.OwnerId = TransportConstants.AnyNode;

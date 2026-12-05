@@ -83,7 +83,7 @@ public class NullMessageStore : IMessageStore, IMessageInbox, IMessageOutbox, IM
         // A no-op store never throws; just schedule in memory when we can and otherwise do nothing.
         if (envelope.Status == EnvelopeStatus.Scheduled && envelope.ScheduledTime != null)
         {
-            ScheduledJobs?.Enqueue(envelope.ScheduledTime.Value, envelope);
+            scheduleOnApplicationClock(envelope.ScheduledTime.Value, envelope);
         }
 
         return Task.CompletedTask;
@@ -92,9 +92,23 @@ public class NullMessageStore : IMessageStore, IMessageInbox, IMessageOutbox, IM
     public Task StoreIncomingAsync(IReadOnlyList<Envelope> envelopes)
     {
         foreach (var envelope in envelopes.Where(x => x.Status == EnvelopeStatus.Scheduled))
-            ScheduledJobs?.Enqueue(envelope.ScheduledTime!.Value, envelope);
+            scheduleOnApplicationClock(envelope.ScheduledTime!.Value, envelope);
 
         return Task.CompletedTask;
+    }
+
+    // GH-6174: a message the application scheduled, so its time is on the application's clock. A retry goes through
+    // RescheduleExistingEnvelopeForRetryAsync, on the real clock it was computed from
+    private void scheduleOnApplicationClock(DateTimeOffset executionTime, Envelope envelope)
+    {
+        if (ScheduledJobs is InMemoryScheduledJobProcessor inMemory)
+        {
+            inMemory.EnqueueOnApplicationClock(executionTime, envelope);
+        }
+        else
+        {
+            ScheduledJobs?.Enqueue(executionTime, envelope);
+        }
     }
 
     public Task RescheduleExistingEnvelopeForRetryAsync(Envelope envelope)
