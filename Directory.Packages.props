@@ -86,7 +86,9 @@
     <PackageVersion Include="JsonSchema.Net" Version="9.7.0" />
   </ItemGroup>
   <ItemGroup>
-    <!-- JasperFx 3.21.1 (jasperfx#1348, #1352, #1353): every JasperFx source generator names its generated types per
+    <!-- JasperFx 3.21.2 (jasperfx#1356, #1357): typed tag rules, TagWith<TEvent, TTag>, and
+         EventRegistry.TagTypesFromRules(eventType), which the derived Event Model reports as an event's tags.
+         JasperFx 3.21.1 (jasperfx#1348, #1352, #1353): every JasperFx source generator names its generated types per
          assembly, so they no longer collide (CS0436) across InternalsVisibleTo assemblies (InMemoryTests drops its
          NoWarn), and two input types with one short name get distinct generated parsers.
          3.21 also brought tag rules (TagWith / TagEventsBy) on EventRegistry and tag type discovery from projection
@@ -99,16 +101,16 @@
          of the rc.4 stores; 3.20.1 (jasperfx#1325) holds a per-identity rebuild requested before the shard's first
          commit is recorded instead of refusing it. JasperFx 3.19 (jasperfx#1307, #1308): Example Mapping (rules and questions) and .Inferred() hints on the
          event-model descriptor, GH-6047. 3.18 (jasperfx#1300) brought specification bodies, GH-6019 -->
-    <PackageVersion Include="JasperFx" Version="3.21.1" />
-    <PackageVersion Include="JasperFx.Events" Version="3.21.1" />
-    <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.21.1" />
-    <PackageVersion Include="JasperFx.Events.InMemory" Version="3.21.1" />
+    <PackageVersion Include="JasperFx" Version="3.21.2" />
+    <PackageVersion Include="JasperFx.Events" Version="3.21.2" />
+    <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.21.2" />
+    <PackageVersion Include="JasperFx.Events.InMemory" Version="3.21.2" />
     <!-- RuntimeCompiler is on its own line (the Roslyn compiler package), not the JasperFx one:
          6.0.0 goes with JasperFx 3.0 (net10.0;net11.0, Roslyn 5.9). 5.0.1 was jasperfx#1086,
          AssemblyGenerator sharing one Roslyn MetadataReference per assembly path across
          compilations instead of re-reading every referenced PE image into native memory each time. -->
     <PackageVersion Include="JasperFx.RuntimeCompiler" Version="6.0.0" />
-    <PackageVersion Include="JasperFx.SourceGenerator" Version="3.21.1" />
+    <PackageVersion Include="JasperFx.SourceGenerator" Version="3.21.2" />
     <PackageVersion Include="Lamar.Microsoft.DependencyInjection" Version="16.0.0" />
     <PackageVersion Include="Marten" Version="10.0.0-rc.5" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.1" />

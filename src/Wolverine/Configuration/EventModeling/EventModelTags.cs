@@ -31,11 +31,16 @@ public static class EventModelTags
     ///     <c>[DcbTag]</c> member's tag type (jasperfx#1342, GH-6189), which the store tags the event with wherever
     ///     it is built, then one per registered tag type the event has exactly one public readable property of --
     ///     the rule <see cref="EventTagInference" /> applies. A <c>[DcbTag]</c> member is authoritative for its tag
-    ///     type, so another plain property of the same type doesn't take the tag away. Tag rules
-    ///     (<c>TagWith</c> / <c>TagEventsBy</c>) are delegates and can't be read, so they are left out.
+    ///     type, so another plain property of the same type doesn't take the tag away. A typed tag rule
+    ///     (<c>TagWith&lt;TEvent, TTag&gt;</c>, jasperfx#1356) declares its tag type, so the tags the store's rules add
+    ///     to the event, rules on its base types and interfaces included, are reported beside the <c>[DcbTag]</c> ones.
+    ///     An untyped rule (<c>TagWith&lt;TEvent&gt;</c> / <c>TagEventsBy</c>) is a delegate returning
+    ///     <c>object</c> and can't be read, so its tags are left out.
     /// </summary>
     public static IReadOnlyList<string> TagsOf(Type eventType, EventModelDerivation derivation)
-        => DcbTagMembers.TagTypesOf(eventType).Select(EventTagDescriptor.NameFor)
+        => DcbTagMembers.TagTypesOf(eventType)
+            .Concat(derivation.TagTypesFromRules(eventType))
+            .Select(EventTagDescriptor.NameFor)
             .Concat(TagMembersOf(eventType, derivation).Select(x => x.Tag))
             .Distinct(StringComparer.Ordinal)
             .ToList();

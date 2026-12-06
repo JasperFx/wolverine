@@ -1,5 +1,6 @@
 using IntegrationTests;
 using JasperFx.CodeGeneration;
+using JasperFx.Events;
 using JasperFx.Events.EventModeling;
 using JasperFx.Events.Projections;
 using Marten;
@@ -14,7 +15,8 @@ namespace MartenTests.Dcb.ImpliedTags;
 
 // GH-6207: describe-event-model over a Marten host whose events are tagged implicitly. The tag catalogue includes
 // the tag type Marten discovered from a projection identity, and an event's [DcbTag] members are reported as its
-// tags (GH-6189). A tag rule is a delegate, so the tag it adds can't be derived from the code and is left out.
+// tags (GH-6189). A typed tag rule, TagWith<TEvent, TTag>, declares its tag type, so the tag it adds is reported too
+// (jasperfx#1356). An untyped rule, TagWith<TEvent>, is a delegate returning object, so its tag is still left out.
 public class event_model_implied_tags_6207 : IAsyncLifetime
 {
     private IHost _host = null!;
@@ -34,8 +36,14 @@ public class event_model_implied_tags_6207 : IAsyncLifetime
 
                         m.Events.RegisterTagType<WorkshopId>("workshop").ForAggregate<SeatAllocation>();
                         m.Events.RegisterTagType<AttendeeId>("attendee").ForAggregate<SeatAllocation>();
-                        m.Events.TagWith<AttendeeRegistered>(e => new AttendeeId(e.Attendee));
-                        m.Events.TagWith<SeatReserved>(e => new AttendeeId(e.Attendee));
+                        // Typed rules. StoreOptions.Events is IEventStoreOptions, which doesn't declare the typed
+                        // overload yet (marten#6239); the EventGraph behind it is the EventRegistry that does
+                        var registry = (EventRegistry)m.Events;
+                        registry.TagWith<AttendeeRegistered, AttendeeId>(e => new AttendeeId(e.Attendee));
+                        registry.TagWith<SeatReserved, AttendeeId>(e => new AttendeeId(e.Attendee));
+
+                        // Untyped on purpose: nothing outside the delegate says which tag type it returns
+                        m.Events.TagWith<AttendeeCheckedIn>(e => new AttendeeId(e.Attendee));
 
                         m.Projections.Add<RoomScheduleProjection>(ProjectionLifecycle.Live);
                     })
@@ -44,6 +52,7 @@ public class event_model_implied_tags_6207 : IAsyncLifetime
 
                 opts.Discovery.DisableConventionalDiscovery()
                     .IncludeType(typeof(ReserveSeatHandler))
+                    .IncludeType(typeof(CheckInAttendeeHandler))
                     .IncludeType(typeof(BookRoomHandler));
             }).Build();
 
@@ -68,13 +77,23 @@ public class event_model_implied_tags_6207 : IAsyncLifetime
     }
 
     [Fact]
-    public void an_event_tagged_by_a_dcb_tag_member_reports_that_tag()
+    public void an_event_tagged_by_a_dcb_tag_member_and_a_typed_rule_reports_both_tags()
     {
         var s = slice(nameof(ReserveSeat));
         s.EmittedEvents.Select(x => x.Name).ShouldBe([nameof(SeatReserved)]);
 
-        // [DcbTag] on Workshop is derived; the attendee tag comes from a tag rule, which can't be read
-        s.TagsFor(s.EmittedEvents[0]).ShouldBe(["workshopId"]);
+        // [DcbTag] on Workshop, then the attendee tag from TagWith<SeatReserved, AttendeeId>
+        s.TagsFor(s.EmittedEvents[0]).ShouldBe(["workshopId", "attendeeId"]);
+    }
+
+    [Fact]
+    public void an_untyped_rule_s_tag_is_still_left_out()
+    {
+        var s = slice(nameof(CheckInAttendee));
+        s.EmittedEvents.Select(x => x.Name).ShouldBe([nameof(AttendeeCheckedIn)]);
+
+        // TagWith<AttendeeCheckedIn>(...) returns object, so the model can't say which tag it adds
+        s.TagsFor(s.EmittedEvents[0]).ShouldBeEmpty();
     }
 
     [Fact]
@@ -100,7 +119,8 @@ public class event_model_implied_tags_6207 : IAsyncLifetime
     {
         var text = EventModelReport.Plain(_model).ReplaceLineEndings("\n");
 
-        text.ShouldContain("tags: SeatReserved [workshopId]");
+        text.ShouldContain("tags: SeatReserved [workshopId, attendeeId]");
+        text.ShouldNotContain("tags: AttendeeCheckedIn");
         text.ShouldContain("tags: RoomBooked [roomId]");
     }
 }

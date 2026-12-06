@@ -49,7 +49,7 @@ internal class SweepExpiredNodeRecordsCommand : IAgentCommand
         {
             await _sweep.DeleteExpiredNodeRecordsAsync(cutoff, cancellationToken);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (Exception e) when (_database.IsCancelledBy(e, cancellationToken))
         {
             // Orderly shutdown
         }

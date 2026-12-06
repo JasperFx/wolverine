@@ -91,33 +91,7 @@ public class Bug_6142_owner_releases_deadlock_with_mark_as_handled : IAsyncLifet
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
 
-        var releasing = Task.Run(async () =>
-        {
-            while (!stop.IsCancellationRequested)
-            {
-                try
-                {
-                    await release(stop.Token);
-                }
-                catch (Exception e) when (isDeadlock(e))
-                {
-                    Interlocked.Increment(ref releaseDeadlocks);
-                }
-                catch (OperationCanceledException) when (stop.IsCancellationRequested)
-                {
-                    return;
-                }
-
-                try
-                {
-                    await Task.Delay(50, stop.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-            }
-        }, Token);
+        var releasing = releaseUntilStoppedAsync(release, stop.Token, () => Interlocked.Increment(ref releaseDeadlocks));
 
         var marking = Enumerable.Range(0, Workers).Select(_ => Task.Run(async () =>
         {
@@ -157,6 +131,98 @@ public class Bug_6142_owner_releases_deadlock_with_mark_as_handled : IAsyncLifet
 
         markDeadlocks.ShouldBe(0, "Marking envelopes as handled was chosen as a deadlock victim");
         releaseDeadlocks.ShouldBe(0, "The release was chosen as a deadlock victim");
+    }
+
+    /// <summary>
+    /// GH-6218. The flake this class had: <c>stop</c> fired while a release was inside a SQL statement, SqlClient
+    /// reported that as a <see cref="SqlException" /> ("Operation cancelled by user."), the loop only stopped on
+    /// <see cref="OperationCanceledException" />, and the test failed on its own shutdown. Here the release is held
+    /// inside its statement on purpose, by a table lock, so the cancellation always lands mid-statement.
+    /// </summary>
+    [Fact]
+    public async Task a_release_cancelled_mid_statement_stops_the_loop_cleanly()
+    {
+        await using var locker = new SqlConnection(Servers.SqlServerConnectionString);
+        await locker.OpenAsync(Token);
+        var lockerSession = Convert.ToInt32(await locker.CreateCommand("select @@SPID").ExecuteScalarAsync(Token));
+
+        await using var tx = (SqlTransaction)await locker.BeginTransactionAsync(Token);
+        var takeLock = locker.CreateCommand(
+            $"select count(*) from {SchemaName}.{DatabaseConstants.IncomingTable} with (tablockx, holdlock)");
+        takeLock.Transaction = tx;
+        await takeLock.ExecuteScalarAsync(Token);
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var deadlocks = 0;
+        var releasing = releaseUntilStoppedAsync(token =>
+                StaleInboxSweep.Build(theDatabase, theRuntime.Options.Durability, DateTimeOffset.UtcNow)
+                    .ExecuteAsync(theRuntime, token),
+            stop.Token, () => Interlocked.Increment(ref deadlocks));
+
+        await waitUntilBlockedByAsync(lockerSession);
+        await stop.CancelAsync();
+
+        // Throws the SqlException before GH-6218
+        await releasing.WaitAsync(30.Seconds(), Token);
+
+        await tx.RollbackAsync(Token);
+        deadlocks.ShouldBe(0);
+    }
+
+    // Runs the release every 50 milliseconds until stop fires, counting deadlocks
+    private static Task releaseUntilStoppedAsync(Func<CancellationToken, Task> release, CancellationToken stop,
+        Action onDeadlock)
+    {
+        return Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    await release(stop);
+                }
+                catch (Exception e) when (isDeadlock(e))
+                {
+                    onDeadlock();
+                }
+                catch (Exception e) when (SqlServerCancellation.IsCancelledBy(e, stop))
+                {
+                    // GH-6218: stopping mid-statement surfaces as a SqlException, not an OperationCanceledException
+                    return;
+                }
+
+                try
+                {
+                    await Task.Delay(50, stop);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+        }, Token);
+    }
+
+    // Until some request is waiting on a lock held by the given session
+    private static async Task waitUntilBlockedByAsync(int session)
+    {
+        await using var conn = new SqlConnection(Servers.SqlServerConnectionString);
+        await conn.OpenAsync(Token);
+
+        var deadline = DateTimeOffset.UtcNow.Add(10.Seconds());
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            var blocked = Convert.ToInt32(await conn
+                .CreateCommand("select count(*) from sys.dm_exec_requests where blocking_session_id = @session")
+                .With("session", session)
+                .ExecuteScalarAsync(Token));
+
+            if (blocked > 0) return;
+
+            await Task.Delay(25, Token);
+        }
+
+        throw new TimeoutException($"Nothing was blocked by session {session} within 10 seconds");
     }
 
     private static bool isDeadlock(Exception? e)
