@@ -483,9 +483,13 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
         var discardIds = string.Join(",", discards.Select(e => $"'{e.Id:D}'"));
         var reassignIds = string.Join(",", reassigned.Select(e => $"'{e.Id:D}'"));
 
+        // GH-6215: a node claims only the rows that are still unowned, so two nodes recovering the same destination at
+        // once never both take a row. Releasing rows back to any node stays unconditional
+        var claimOnlyUnowned = nodeId == TransportConstants.AnyNode ? "" : $" and owner_id = {TransportConstants.AnyNode}";
+
         await using var cmd = CreateCommand(
             $"delete from {this.TableNameFor(DatabaseConstants.OutgoingTable)} WHERE lower(id) IN ({discardIds});" +
-            $"update {this.TableNameFor(DatabaseConstants.OutgoingTable)} set owner_id = @node where lower(id) IN ({reassignIds})");
+            $"update {this.TableNameFor(DatabaseConstants.OutgoingTable)} set owner_id = @node where lower(id) IN ({reassignIds}){claimOnlyUnowned}");
         cmd.Parameters.Add(new SqliteParameter("@node", nodeId));
 
         await cmd.ExecuteNonQueryAsync(_cancellation);

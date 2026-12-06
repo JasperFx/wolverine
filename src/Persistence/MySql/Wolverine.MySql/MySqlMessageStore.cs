@@ -327,8 +327,11 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
             {
                 await using var reassignCmd = conn.CreateCommand();
                 var reassignPlaceholders = MySqlCommandExtensions.WithEnvelopeIds(reassignCmd, "rid", reassigned);
+                // GH-6215: a node claims only the rows that are still unowned, so two nodes recovering the same
+                // destination at once never both take a row. Releasing rows back to any node stays unconditional
                 reassignCmd.CommandText =
-                    $"UPDATE {SchemaName}.{DatabaseConstants.OutgoingTable} SET owner_id = @node WHERE id IN ({reassignPlaceholders})";
+                    $"UPDATE {SchemaName}.{DatabaseConstants.OutgoingTable} SET owner_id = @node WHERE id IN ({reassignPlaceholders})" +
+                    (nodeId == TransportConstants.AnyNode ? "" : $" AND owner_id = {TransportConstants.AnyNode}");
                 reassignCmd.Parameters.AddWithValue("@node", nodeId);
                 await reassignCmd.ExecuteNonQueryAsync(_cancellation);
             }

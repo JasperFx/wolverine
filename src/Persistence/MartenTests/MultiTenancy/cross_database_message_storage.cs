@@ -840,9 +840,11 @@ public class cross_database_message_storage : MultiTenancyContext, IAsyncLifetim
         envelopes.Add(envelopeFor(null));
         envelopes.Add(envelopeFor(null));
 
+        // GH-6215. Unowned, as the outbox recovery reads them before it discards and claims them. A node claims only the
+        // rows that are still unowned, so a row another node owns is never taken from it
         foreach (var envelope in envelopes)
         {
-            await Stores.Outbox.StoreOutgoingAsync(envelope, 3);
+            await Stores.Outbox.StoreOutgoingAsync(envelope, TransportConstants.AnyNode);
         }
 
         var discards = new Envelope[] { envelopes[0], envelopes[1], envelopes[2], envelopes[18] };
