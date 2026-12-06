@@ -85,7 +85,7 @@ behaves here, because it's checked against the same expectations.
 
 ## Where to start
 
-The [`ConjoinedMultiTenantedEfCore` sample app](https://github.com/JasperFx/wolverine/tree/main/src/Samples/ConjoinedMultiTenantedEfCore)
-in the Wolverine repo is the full tour: tenanted entities, HTTP tenant detection, stamping and
+The [`ConjoinedMultiTenantedEfCore` sample app](https://github.com/JasperFx/CritterStackSamples/tree/main/ConjoinedMultiTenantedEfCore)
+in the CritterStackSamples repository is the full tour: tenanted entities, HTTP tenant detection, stamping and
 rejection in action, the partitioning opt-in, and the tenant registry. The reference documentation
 is at [EF Core multi-tenancy](https://wolverinefx.net/guide/durability/efcore/multi-tenancy.html).

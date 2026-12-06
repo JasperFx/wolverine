@@ -338,7 +338,7 @@ For finer-grained control -- enabling/disabling a tenant, or per-tenant work fro
 
 ::: tip
 The complete, runnable version of everything below -- HTTP tenant detection, seeded tenants, a guided `curl` tour, and the
-optional partitioning switch -- is the [`ConjoinedMultiTenantedEfCore` sample application](https://github.com/JasperFx/wolverine/tree/main/src/Samples/ConjoinedMultiTenantedEfCore).
+optional partitioning switch -- is the [`ConjoinedMultiTenantedEfCore` sample application](https://github.com/JasperFx/CritterStackSamples/tree/main/ConjoinedMultiTenantedEfCore).
 :::
 
 The whole point of conjoined tenancy is that your *application* code stops carrying tenancy plumbing. Start with an
@@ -371,7 +371,7 @@ public class Product
     public decimal ListPrice { get; set; }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/ConjoinedMultiTenantedEfCore/Invoicing/Invoice.cs#L27-L50' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_conjoined_invoice_entity' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ConjoinedMultiTenantedEfCore/Invoice.cs#L34-L57' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_conjoined_invoice_entity' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The `DbContext` is completely vanilla. There is no `tenant_id` mapping, no `HasQueryFilter()` to remember for each new
@@ -405,7 +405,7 @@ public class InvoicingDbContext : DbContext
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/ConjoinedMultiTenantedEfCore/Invoicing/InvoicingDbContext.cs#L15-L40' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_conjoined_vanilla_dbcontext' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ConjoinedMultiTenantedEfCore/InvoicingDbContext.cs#L22-L47' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_conjoined_vanilla_dbcontext' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Detect the tenant once, where you configure Wolverine's HTTP endpoints. From here on nothing in your endpoints or
@@ -428,7 +428,7 @@ app.MapWolverineEndpoints(opts =>
     opts.TenantId.AssertExists();
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/ConjoinedMultiTenantedEfCore/Program.cs#L112-L126' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_conjoined_http_tenant_detection' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ConjoinedMultiTenantedEfCore/Program.cs#L125-L139' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_conjoined_http_tenant_detection' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 A write endpoint just adds the entity. It never reads a header, never sets `TenantId`, and never calls
@@ -456,7 +456,7 @@ public static (CreationResponse<InvoiceCreated>, InvoiceCreated) Create(
     return (CreationResponse.For(created, $"/invoices/{invoice.Id}"), created);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/ConjoinedMultiTenantedEfCore/Invoicing/InvoiceEndpoints.cs#L29-L47' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_conjoined_stamp_on_insert_endpoint' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ConjoinedMultiTenantedEfCore/InvoiceEndpoints.cs#L36-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_conjoined_stamp_on_insert_endpoint' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Read endpoints are just as clean. There is no `Where(x => x.TenantId == ...)` anywhere -- the global query filter binds
@@ -479,7 +479,7 @@ public static Task<Invoice?> GetById(Guid id, InvoicingDbContext db)
     return db.Invoices.FindAsync(id).AsTask();
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/ConjoinedMultiTenantedEfCore/Invoicing/InvoiceEndpoints.cs#L55-L69' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_conjoined_tenant_scoped_query' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ConjoinedMultiTenantedEfCore/InvoiceEndpoints.cs#L62-L76' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_conjoined_tenant_scoped_query' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The `InvoiceCreated` message cascaded from that write endpoint carries the tenant id on its envelope, so a message
@@ -494,31 +494,24 @@ public static class InvoiceCreatedHandler
     // Toy business rule: small invoices are approved automatically
     public const decimal AutoApprovalLimit = 500;
 
-    public static async Task Handle(InvoiceCreated message, InvoicingDbContext db, ILogger logger)
+    public static IStorageAction<Invoice> Handle(InvoiceCreated message, [Entity] Invoice invoice, ILogger logger)
     {
-        // Tenant-scoped load -- a message for tenant "acme" can never touch
-        // an "initech" invoice, even though both live in the same table
-        var invoice = await db.Invoices.FindAsync(message.InvoiceId);
-        if (invoice == null)
-        {
-            return;
-        }
-
-        if (invoice.Amount <= AutoApprovalLimit)
-        {
-            invoice.Status = InvoiceStatus.Approved;
-            logger.LogInformation("Auto-approved invoice {InvoiceId} for tenant {TenantId}",
-                invoice.Id, invoice.TenantId);
-        }
-        else
+        if (invoice.Amount > AutoApprovalLimit)
         {
             logger.LogInformation("Invoice {InvoiceId} for tenant {TenantId} needs manual approval",
                 invoice.Id, invoice.TenantId);
+            return Storage.Nothing<Invoice>();
         }
+
+        invoice.Status = InvoiceStatus.Approved;
+        logger.LogInformation("Auto-approved invoice {InvoiceId} for tenant {TenantId}",
+            invoice.Id, invoice.TenantId);
+
+        return Storage.Update(invoice);
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/ConjoinedMultiTenantedEfCore/Invoicing/InvoiceCreatedHandler.cs#L16-L45' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_conjoined_tenant_scoped_handler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ConjoinedMultiTenantedEfCore/InvoiceCreatedHandler.cs#L24-L46' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_conjoined_tenant_scoped_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Finally, the write-side guard. Even if application code deliberately smuggles another tenant's row out with
@@ -565,7 +558,7 @@ public static class CrossTenantWriteDemo
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/ConjoinedMultiTenantedEfCore/Demos/CrossTenantWriteDemo.cs#L28-L65' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_conjoined_cross_tenant_write_rejection' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ConjoinedMultiTenantedEfCore/CrossTenantWriteDemo.cs#L35-L72' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_conjoined_cross_tenant_write_rejection' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ### With Marten Owning the Message Store <Badge type="tip" text="6.30" />

@@ -103,8 +103,6 @@ container:
 <!-- snippet: sample_aspire_pulsar_apphost -->
 <a id='snippet-sample_aspire_pulsar_apphost'></a>
 ```cs
-using Wolverine.Aspire.Hosting;
-
 var builder = DistributedApplication.CreateBuilder(args);
 
 // A Pulsar broker, run as `bin/pulsar standalone` in a container. The name "pulsar" becomes the
@@ -116,11 +114,12 @@ builder.AddProject<Projects.AspireWithPulsar_Pinger>("pinger")
     .WithReference(pulsar)
     // The pinger does not start until the broker's health endpoint answers
     .WaitFor(pulsar)
+    // GET /health, mapped by MapCritterStackDefaultEndpoints() in the pinger
     .WithHttpHealthCheck("/health");
 
 await builder.Build().RunAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/AspireWithPulsar/AppHost/Program.cs#L1-L18' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_aspire_pulsar_apphost' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/AspireWithPulsar/AppHostProgram.cs#L18-L34' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_aspire_pulsar_apphost' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Any project that references the broker gets its service URL, `pulsar://{host}:{port}`, as the connection string with
@@ -132,11 +131,9 @@ service, it's just the named connection from above:
 ```cs
 var builder = WebApplication.CreateBuilder(args);
 
-// The shared Aspire service defaults: OpenTelemetry for Wolverine, exported to the Aspire
-// dashboard, plus the default health checks
-builder.AddServiceDefaults();
-
-builder.UseWolverine(opts =>
+// WolverineFx.ServiceDefaults: OpenTelemetry for the whole Critter Stack, exported to the Aspire
+// dashboard, and the default health checks. Then UseWolverine() with this configuration
+builder.UseWolverineFromAspire(opts =>
 {
     // Reads the "pulsar" connection string, which the AppHost's AddPulsar("pulsar") +
     // WithReference(pulsar) injected as the broker's service URL
@@ -152,13 +149,16 @@ builder.UseWolverine(opts =>
     opts.ListenToPulsarTopic("persistent://public/default/pings").BeginAtEarliest();
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/AspireWithPulsar/Pinger/Program.cs#L5-L27' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_aspire_pulsar_service_setup' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/AspireWithPulsar/PingerProgram.cs#L21-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_aspire_pulsar_service_setup' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+`UseWolverineFromAspire()` comes from [WolverineFx.ServiceDefaults](/guide/aspire#wolverinefx-servicedefaults): it's
+`UseWolverine()` plus the Critter Stack's OpenTelemetry and health check defaults for an Aspire service.
 
 The broker runs the same `apachepulsar/pulsar` image Wolverine's own tests use, on random host ports unless you pass
 `port` and `adminPort` to `AddPulsar()`. A referencing project also gets the URL of Pulsar's admin REST API as the
 `{NAME}_ADMINURL` environment variable (`PULSAR_ADMINURL` for a resource named "pulsar") if you need to call it
-yourself. There's a working sample in `src/Samples/AspireWithPulsar`.
+yourself. There's a working sample in [AspireWithPulsar](https://github.com/JasperFx/CritterStackSamples/tree/main/AspireWithPulsar).
 
 See [Aspire Integration](/guide/aspire) for the full picture.
 

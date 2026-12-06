@@ -180,10 +180,12 @@ hosted service starts:
 <a id='snippet-sample_resource_setup_on_startup'></a>
 ```cs
 // This is rebuilding the persistent storage database schema on startup
-builder.Host.UseResourceSetupOnStartup();
+builder.Services.AddResourceSetupOnStartup();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/EFCoreSample/ItemService/Program.cs#L68-L72' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_resource_setup_on_startup' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/EFCoreSample/Program.cs#L98-L102' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_resource_setup_on_startup' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+The full sample is [EFCoreSample](https://github.com/JasperFx/CritterStackSamples/tree/main/EFCoreSample) in the CritterStackSamples repository.
 
 ::: warning
 The setup hosted service is an *explicit* setup operation, just like `resources setup`, so it does **not**
@@ -210,9 +212,9 @@ shown in this last line of a `Program` code file:
 <a id='snippet-sample_using_jasperfx_for_command_line_parsing'></a>
 ```cs
 // Opt into using JasperFx for command parsing
-await app.RunJasperFxCommands(args);
+return await app.RunJasperFxCommands(args);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/EFCoreSample/ItemService/Program.cs#L95-L99' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_jasperfx_for_command_line_parsing' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/EFCoreSample/Program.cs#L115-L119' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_jasperfx_for_command_line_parsing' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 And you're using the message persistence from either the `WolverineFx.SqlServer` or `WolverineFx.Postgresql`
@@ -250,7 +252,8 @@ The available commands are:
   wolverine-diagnostics   Wolverine diagnostics tools for inspecting generated code and runtime behavior
 ```
 
-That's the list from a Wolverine application using Marten, the `OrderSagaSample` in the Wolverine codebase. The exact
+That's the list from a Wolverine application using Marten, the
+[OrderSagaSample](https://github.com/JasperFx/CritterStackSamples/tree/main/OrderSagaSample) in the CritterStackSamples repository. The exact
 list depends on what you have installed. The `marten`, `projections`, `projection-run`, `event-query` and
 `stream-query` commands come with Marten's event store, and other Wolverine packages bring their own, like `openapi`
 from `WolverineFx.Http`, `kafka-replay` from `WolverineFx.Kafka` and `write-specs` from `WolverineFx.Bobcat.EventModel`.

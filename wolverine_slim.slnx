@@ -11,8 +11,6 @@
   <Project Path="src/Persistence/Wolverine.Postgresql/Wolverine.Postgresql.csproj" />
   <Project Path="src/Persistence/Wolverine.RDBMS/Wolverine.RDBMS.csproj" />
   <Project Path="src/Persistence/Wolverine.SqlServer/Wolverine.SqlServer.csproj" />
-  <Project Path="src/Samples/MultiTenantedTodoService/MultiTenantedTodoService/MultiTenantedTodoWebService.csproj" />
-  <Project Path="src/Samples/MultiTenantedTodoService/MultiTenantedTodoWebService.Tests/MultiTenantedTodoWebService.Tests.csproj" />
   <Project Path="src/Wolverine/Wolverine.csproj" />
   <!-- Built through the references, never by the solution itself: see wolverine.slnx (GH-5622) -->
   <Project Path="src/Wolverine.Analyzers/Wolverine.Analyzers.csproj">

@@ -1,7 +1,7 @@
 # Samples
 
-Eight end-to-end samples live under
-[`src/Samples/`](https://github.com/JasperFx/wolverine/tree/main/src/Samples). Most follow the
+Eight end-to-end samples live in the
+[CritterStackSamples](https://github.com/JasperFx/CritterStackSamples) repository, each in a folder of its own. Most follow the
 classic trio shape (server, client, shared messages); `OrderChainWithGrpc` is a quartet because its
 proof-point is a **chain** between two Wolverine servers. Each sample is a real Kestrel HTTP/2
 host plus separate client / service projects -- `dotnet run` them side by side.
@@ -32,7 +32,7 @@ changes is whether your business code knows about gRPC.
 
 ## PingPongWithGrpc
 
-Layout: [`src/Samples/PingPongWithGrpc/`](https://github.com/JasperFx/wolverine/tree/main/src/Samples/PingPongWithGrpc)
+Layout: [`PingPongWithGrpc/`](https://github.com/JasperFx/CritterStackSamples/tree/main/PingPongWithGrpc)
 with three projects -- `Messages`, `Ponger` (server), `Pinger` (client).
 
 The minimal unary case. A `Pinger` client sends a `PingRequest`; the `Ponger` server replies with a
@@ -63,7 +63,7 @@ simultaneously -- Wolverine's core value proposition applied to gRPC.
 
 ## PingPongWithGrpcStreaming
 
-Layout: [`src/Samples/PingPongWithGrpcStreaming/`](https://github.com/JasperFx/wolverine/tree/main/src/Samples/PingPongWithGrpcStreaming).
+Layout: [`PingPongWithGrpcStreaming/`](https://github.com/JasperFx/CritterStackSamples/tree/main/PingPongWithGrpcStreaming).
 
 Same shape as PingPong, but the server emits a stream of replies. The handler returns
 `IAsyncEnumerable<PongReply>`; the service shim forwards through `Bus.StreamAsync<T>`:
@@ -89,7 +89,7 @@ for testing or for non-gRPC consumers.
 
 ## GreeterCodeFirstGrpc
 
-Layout: [`src/Samples/GreeterCodeFirstGrpc/`](https://github.com/JasperFx/wolverine/tree/main/src/Samples/GreeterCodeFirstGrpc)
+Layout: [`GreeterCodeFirstGrpc/`](https://github.com/JasperFx/CritterStackSamples/tree/main/GreeterCodeFirstGrpc)
 with three projects -- `Messages`, `Server`, `Client`.
 
 The generated-implementation showcase. The only artifacts in the server project are handlers and
@@ -118,17 +118,14 @@ Wolverine host: `AddCodeFirstGrpc()` and an `AddWolverineGrpc()` call that names
 `IncludeAssembly` is needed, because nothing in `Messages` is discovered by scanning:
 
 ```csharp
-builder.Host.UseWolverine(opts =>
-{
-    opts.ApplicationAssembly = typeof(Program).Assembly;
-});
+builder.Host.UseWolverine();
 builder.Services.AddCodeFirstGrpc();
 builder.Services.AddWolverineGrpc(grpc => grpc.IncludeCodeFirstContract<IGreeterCodeFirstService>());
 ```
 
 Putting `[WolverineGrpcService]` on the interface and scanning the `Messages` assembly with
 `opts.Discovery.IncludeAssembly(...)` is the equivalent attribute-driven form; it costs the
-contracts project a `WolverineFx.Grpc` reference. See
+contracts project a `WolverineFx.Grpc` reference, and none of the samples uses it any more. See
 [Registering a contract without the attribute](./contracts#registering-a-contract-without-the-attribute).
 
 ### Compared to grpc-dotnet's Coder
@@ -141,7 +138,7 @@ official example.
 
 ## ProgressTrackerWithGrpc
 
-Layout: [`src/Samples/ProgressTrackerWithGrpc/`](https://github.com/JasperFx/wolverine/tree/main/src/Samples/ProgressTrackerWithGrpc)
+Layout: [`ProgressTrackerWithGrpc/`](https://github.com/JasperFx/CritterStackSamples/tree/main/ProgressTrackerWithGrpc)
 with three projects -- `Messages`, `Server`, `Client`.
 
 A realistic server-streaming sample built on the generated-implementation path. The client submits
@@ -202,7 +199,7 @@ cancellation story are identical on the wire; only the authoring model differs.
 
 ## GreeterProtoFirstGrpc
 
-Layout: [`src/Samples/GreeterProtoFirstGrpc/`](https://github.com/JasperFx/wolverine/tree/main/src/Samples/GreeterProtoFirstGrpc)
+Layout: [`GreeterProtoFirstGrpc/`](https://github.com/JasperFx/CritterStackSamples/tree/main/GreeterProtoFirstGrpc)
 with `Messages`, `Server`, `Client`.
 
 A proto-first sample that exercises four things at once: unary RPC, server streaming, client
@@ -239,7 +236,7 @@ grpc-dotnet Greeter doesn't show this because there's no handler pipeline to map
 
 ## RacerWithGrpc
 
-Layout: [`src/Samples/RacerWithGrpc/`](https://github.com/JasperFx/wolverine/tree/main/src/Samples/RacerWithGrpc)
+Layout: [`RacerWithGrpc/`](https://github.com/JasperFx/CritterStackSamples/tree/main/RacerWithGrpc)
 with `RacerContracts`, `RacerServer`, `RacerClient`.
 
 Bidirectional streaming via a manual per-item bridge. The client sends a stream of race commands;
@@ -280,7 +277,7 @@ with outbound streaming.
 
 ## GreeterWithGrpcErrors
 
-Layout: [`src/Samples/GreeterWithGrpcErrors/`](https://github.com/JasperFx/wolverine/tree/main/src/Samples/GreeterWithGrpcErrors)
+Layout: [`GreeterWithGrpcErrors/`](https://github.com/JasperFx/CritterStackSamples/tree/main/GreeterWithGrpcErrors)
 with `Messages`, `Server`, `Client`, and a `README.md` walking through both error paths.
 
 The "rich errors" showcase. Demonstrates both halves of the `google.rpc.Status` pipeline:
@@ -309,7 +306,7 @@ pipeline, a bridge package, and per-exception declarative mapping do the work.
 
 ## OrderChainWithGrpc
 
-Layout: [`src/Samples/OrderChainWithGrpc/`](https://github.com/JasperFx/wolverine/tree/main/src/Samples/OrderChainWithGrpc)
+Layout: [`OrderChainWithGrpc/`](https://github.com/JasperFx/CritterStackSamples/tree/main/OrderChainWithGrpc)
 with four projects -- `Contracts`, `OrderServer` (upstream, port 5006), `InventoryServer`
 (downstream, port 5007), and `OrderClient` (a plain grpc-dotnet console that kicks the chain off).
 
@@ -340,10 +337,11 @@ The one registration line that makes the whole thing work (see `OrderServer/Prog
 // Metadata wiring, no custom interceptors.
 builder.Services.AddWolverineGrpcClient<IInventoryService>(o =>
 {
-    o.Address = new Uri("http://localhost:5007");
+    // http://localhost:5007 in appsettings.json
+    o.Address = new Uri(builder.Configuration["InventoryServer:Url"]!);
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/OrderChainWithGrpc/OrderServer/Program.cs#L28-L37' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_order_chain_add_wolverine_grpc_client' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/OrderChainWithGrpc/OrderServerProgram.cs#L37-L47' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_order_chain_add_wolverine_grpc_client' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 **What to copy**: `AddWolverineGrpcClient<T>()` in the calling service + an ordinary Wolverine
@@ -353,13 +351,14 @@ exception mapping, channel management -- Wolverine and `Grpc.Net.ClientFactory` 
 ### Running the sample
 
 ```bash
-# Three terminals, bottom-up:
-dotnet run --project src/Samples/OrderChainWithGrpc/InventoryServer
-dotnet run --project src/Samples/OrderChainWithGrpc/OrderServer
-dotnet run --project src/Samples/OrderChainWithGrpc/OrderClient
+# From the root of a CritterStackSamples clone, in three terminals, bottom-up:
+dotnet run --project OrderChainWithGrpc/InventoryServer
+dotnet run --project OrderChainWithGrpc/OrderServer
+dotnet run --project OrderChainWithGrpc/OrderClient
 ```
 
-The client's success path prints the reservation plus the correlation-id seen on both hops; the
+The client calls as tenant `acme`. Its success path prints the reservation, the correlation id seen
+at the OrderServer and at the InventoryServer, and the tenant id the InventoryServer saw; the
 failure path prints the `NotFound` surfaced by the upstream server.
 
 ### Compared to grpc-dotnet examples

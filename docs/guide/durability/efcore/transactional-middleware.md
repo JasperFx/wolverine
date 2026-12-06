@@ -10,34 +10,44 @@ builder.Host.UseWolverine(opts =>
 {
     // Setting up Sql Server-backed message storage
     // This requires a reference to Wolverine.SqlServer
-    opts.PersistMessagesWithSqlServer(connectionString!, "wolverine");
+    opts.PersistMessagesWithSqlServer(connectionString, "wolverine");
 
     // Set up Entity Framework Core as the support
     // for Wolverine's transactional middleware
     opts.UseEntityFrameworkCoreTransactions();
+
+    // Let Wolverine build and migrate the tables of the registered
+    // DbContext types along with its own, instead of EF Core migrations
+    opts.UseEntityFrameworkCoreWolverineManagedMigrations();
+
+    // Wrap every handler and endpoint that uses a DbContext
+    // in the EF Core transactional middleware
+    opts.Policies.AutoApplyTransactions();
 
     // Enrolling all local queues into the
     // durable inbox/outbox processing
     opts.Policies.UseDurableLocalQueues();
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/EFCoreSample/ItemService/Program.cs#L50-L66' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_registering_efcore_middleware' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/EFCoreSample/Program.cs#L72-L96' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_registering_efcore_middleware' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ::: tip
-When using the opt in `Handlers.AutoApplyTransactions()` option, Wolverine can detect that your handler method uses a `DbContext` if it's a method argument,
+When using the opt in `Policies.AutoApplyTransactions()` option, Wolverine can detect that your handler method uses a `DbContext` if it's a method argument,
 a dependency of any service injected as a method argument, or a dependency of any service injected as a constructor
 argument of the handler class.
 :::
 
-That will enroll EF Core as both a strategy for stateful saga support and for transactional middleware. With this
-option added, Wolverine will wrap transactional middleware around any message handler that has a dependency on any
+That will enroll EF Core as both a strategy for stateful saga support and for transactional middleware. With
+`AutoApplyTransactions()` added as well, Wolverine will wrap transactional middleware around any message handler that has a dependency on any
 type of `DbContext` like this one:
 
 <!-- snippet: sample_handler_using_efcore -->
 <a id='snippet-sample_handler_using_efcore'></a>
 ```cs
-[Transactional]
+// AutoApplyTransactions() in Program.cs sees the DbContext argument, and wraps
+// this handler in EF Core transactional middleware: it calls SaveChangesAsync()
+// and commits the cascaded ItemCreated through the outbox in the same transaction
 public static ItemCreated Handle(
     // This would be the message
     CreateItemCommand command,
@@ -49,6 +59,7 @@ public static ItemCreated Handle(
     // Create a new Item entity
     var item = new Item
     {
+        Id = Guid.CreateVersion7(),
         Name = command.Name
     };
 
@@ -59,14 +70,13 @@ public static ItemCreated Handle(
     // This event being returned
     // by the handler will be automatically sent
     // out as a "cascading" message
-    return new ItemCreated
-    {
-        Id = item.Id
-    };
+    return new ItemCreated(item.Id);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/EFCoreSample/ItemService/CreateItemCommandHandler.cs#L7-L36' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_handler_using_efcore' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/EFCoreSample/CreateItemCommandHandler.cs#L12-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_handler_using_efcore' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+The full sample is [EFCoreSample](https://github.com/JasperFx/CritterStackSamples/tree/main/EFCoreSample) in the CritterStackSamples repository.
 
 When using the transactional middleware around a message handler, the `DbContext` is used to persist
 the outgoing messages as part of Wolverine's outbox support.

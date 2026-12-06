@@ -17,7 +17,7 @@ Some important facts to know:
 ## Database per Tenant
 
 ::: info
-All of these samples are taken from the [MultiTenantedTodoWebService sample project](https://github.com/JasperFx/wolverine/tree/main/src/Samples/MultiTenantedTodoService/MultiTenantedTodoService);
+All of these samples are taken from the [MultiTenantedTodoService sample project](https://github.com/JasperFx/CritterStackSamples/tree/main/MultiTenantedTodoService) in the CritterStackSamples repository.
 :::
 
 To get started using Wolverine with Marten's database per tenant strategy, configure Marten multi-tenancy as you normally
@@ -32,22 +32,34 @@ builder.Services.AddMarten(m =>
         // Not necessary to do this for the runtime, but does help the codegen
         // and diagnostics
         m.Schema.For<Todo>();
-        
+
         // With multi-tenancy through a database per tenant
         m.MultiTenantedDatabases(tenancy =>
         {
-            // You would probably be pulling the connection strings out of configuration,
-            // but it's late in the afternoon and I'm being lazy building out this sample!
-            tenancy.AddSingleTenantDatabase("Host=localhost;Port=5433;Database=tenant1;Username=postgres;password=postgres", "tenant1");
-            tenancy.AddSingleTenantDatabase("Host=localhost;Port=5433;Database=tenant2;Username=postgres;password=postgres", "tenant2");
-            tenancy.AddSingleTenantDatabase("Host=localhost;Port=5433;Database=tenant3;Username=postgres;password=postgres", "tenant3");
+            foreach (var tenantId in tenantIds)
+            {
+                tenancy.AddSingleTenantDatabase(builder.Configuration.GetConnectionString(tenantId)!, tenantId);
+            }
+        });
+
+        // Create any tenant database that isn't there yet
+        m.CreateDatabasesForTenants(c =>
+        {
+            c.MaintenanceDatabase(new NpgsqlConnectionStringBuilder(connectionString) { Database = "postgres" }.ConnectionString);
+            foreach (var tenantId in tenantIds)
+            {
+                c.ForTenant(tenantId).CheckAgainstPgDatabase();
+            }
         });
 
         m.DatabaseSchemaName = "mttodo";
     })
-    .IntegrateWithWolverine(x => x.MainDatabaseConnectionString = connectionString);
+    .IntegrateWithWolverine(x => x.MainDatabaseConnectionString = connectionString)
+
+    // Build the tenant databases' schema at startup
+    .ApplyAllDatabaseChangesOnStartup();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/MultiTenantedTodoService/MultiTenantedTodoService/Program.cs#L13-L35' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_wolverine_for_marten_multi_tenancy' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/MultiTenantedTodoService/Program.cs#L33-L67' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_wolverine_for_marten_multi_tenancy' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 And you'll probably want this as well to make sure the message storage is in all the databases upfront:
@@ -57,7 +69,7 @@ And you'll probably want this as well to make sure the message storage is in all
 ```cs
 builder.Services.AddResourceSetupOnStartup();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/MultiTenantedTodoService/MultiTenantedTodoService/Program.cs#L37-L40' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_add_resource_setup_on_startup' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/MultiTenantedTodoService/Program.cs#L69-L72' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_add_resource_setup_on_startup' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Lastly, this is the Wolverine set up:
@@ -77,7 +89,7 @@ builder.Host.UseWolverine(opts =>
     opts.Policies.UseDurableLocalQueues();
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/MultiTenantedTodoService/MultiTenantedTodoService/Program.cs#L42-L55' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_setup_for_marten_multitenancy' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/MultiTenantedTodoService/Program.cs#L80-L93' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_setup_for_marten_multitenancy' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 From there, you should be completely ready to use Marten + Wolverine with usages like this:
@@ -86,30 +98,29 @@ From there, you should be completely ready to use Marten + Wolverine with usages
 <a id='snippet-sample_invoke_for_tenant'></a>
 ```cs
 // While this is still valid....
-[WolverineDelete("/todoitems/{tenant}/longhand")]
+[WolverineDelete("/todoitems/{tenant}/{id}/longhand")]
 public static async Task Delete(
     string tenant,
-    DeleteTodo command,
+    Guid id,
     IMessageBus bus)
 {
     // Invoke inline for the specified tenant
-    await bus.InvokeForTenantAsync(tenant, command);
+    await bus.InvokeForTenantAsync(tenant, new DeleteTodo(id));
 }
 
-// Wolverine.HTTP 1.7 added multi-tenancy support so
+// Wolverine.HTTP detects the tenant id itself, so
 // this short hand works without the extra jump through
 // "Wolverine as Mediator"
-[WolverineDelete("/todoitems/{tenant}")]
-public static void Delete(
-    DeleteTodo command, IDocumentSession session)
+[WolverineDelete("/todoitems/{tenant}/{id}")]
+public static IStorageAction<Todo> Delete([Entity] Todo todo)
 {
-    // Just mark this document as deleted,
+    // Just say this document is to be deleted,
     // and Wolverine middleware takes care of the rest
-    // including the multi-tenancy detection now
-    session.Delete<Todo>(command.Id);
+    // including the multi-tenancy detection
+    return Storage.Delete(todo);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/MultiTenantedTodoService/MultiTenantedTodoService/Endpoints.cs#L72-L97' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_invoke_for_tenant' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/MultiTenantedTodoService/TodoEndpoints.cs#L60-L84' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_invoke_for_tenant' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 

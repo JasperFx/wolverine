@@ -194,8 +194,9 @@ The two halves are also available separately as `ConfigureCritterStackOpenTeleme
 
 If you'd rather keep the Aspire template's "service defaults" project that every service in the Aspire solution
 references, register the sources and meters there. Here's the one the
-[RabbitMQ](https://github.com/JasperFx/wolverine/tree/main/src/Samples/AspireWithRabbitMq) and
-[Kafka](https://github.com/JasperFx/wolverine/tree/main/src/Samples/AspireWithKafka) Aspire samples share:
+[RabbitMQ Aspire sample](https://github.com/JasperFx/CritterStackSamples/tree/main/AspireWithRabbitMq/ServiceDefaults) keeps
+(the other Aspire samples, [Kafka](https://github.com/JasperFx/CritterStackSamples/tree/main/AspireWithKafka) among them,
+use `WolverineFx.ServiceDefaults` instead):
 
 <!-- snippet: sample_aspire_service_defaults -->
 <a id='snippet-sample_aspire_service_defaults'></a>
@@ -283,7 +284,7 @@ public static class ServiceDefaultsExtensions
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/AspireServiceDefaults/Extensions.cs#L12-L95' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_aspire_service_defaults' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/AspireWithRabbitMq/ServiceDefaultsExtensions.cs#L16-L99' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_aspire_service_defaults' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 As of 7.0 Wolverine names its `Meter` exactly `Wolverine`, so `AddMeter("Wolverine")` is enough. Before 7.0 it was

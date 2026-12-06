@@ -25,7 +25,7 @@ public class Bug_3576_one_application_assembly_reuse_warning_per_host
         var previousWolverine = WolverineOptions.RememberedApplicationAssembly;
 
         // Act as a later host in a process whose first host registered from another assembly.
-        var pinnedElsewhere = typeof(OrderSagaSample.Order).Assembly;
+        var pinnedElsewhere = typeof(MartenIntegration).Assembly;
         JasperFxOptions.RememberedApplicationAssembly = pinnedElsewhere;
         WolverineOptions.RememberedApplicationAssembly = pinnedElsewhere;
 
@@ -63,7 +63,7 @@ public class Bug_3576_one_application_assembly_reuse_warning_per_host
             .ToArray();
 
         reuseWarnings.Length.ShouldBe(1, string.Join(Environment.NewLine, reuseWarnings));
-        reuseWarnings[0].ShouldStartWith("Wolverine adopted application assembly 'OrderSagaSample'");
+        reuseWarnings[0].ShouldStartWith($"Wolverine adopted application assembly '{pinnedElsewhere.GetName().Name}'");
     }
 
     private sealed class CapturingLoggerProvider : ILoggerProvider

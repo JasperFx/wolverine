@@ -21,7 +21,7 @@ The Dekaf client speaks only the [KIP-848](https://cwiki.apache.org/confluence/d
 ## Aspire Integration
 
 ::: tip
-See the full [Aspire + Wolverine Kafka sample](https://github.com/JasperFx/wolverine/tree/main/src/Samples/AspireWithKafka) for a working end-to-end example, and
+See the full [Aspire + Wolverine Kafka sample](https://github.com/JasperFx/CritterStackSamples/tree/main/AspireWithKafka) for a working end-to-end example, and
 [Aspire Integration](/guide/aspire) for how the named connection strings work across every Wolverine transport and
 message store.
 :::
