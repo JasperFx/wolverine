@@ -435,6 +435,22 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
 
     private string writePromotionSql(DbCommand command, IReadOnlyList<Envelope> envelopes)
     {
+        return $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} SET owner_id = @owner, status = '{EnvelopeStatus.Incoming}'{restartIncomingStaleClock} " +
+               $"WHERE status = '{EnvelopeStatus.Scheduled}' AND {DatabaseConstants.ExecutionTime} <= @now AND ({writeIdentityClauses(command, envelopes)})";
+    }
+
+    /// <summary>
+    ///     GH-6190. MySQL's UPDATE has no RETURNING, so the rows the promotion claimed are read back in the same
+    ///     transaction: the selected identities that are now Incoming and owned by this node.
+    /// </summary>
+    private string writeClaimedSql(DbCommand command, IReadOnlyList<Envelope> envelopes)
+    {
+        return $"SELECT {DatabaseConstants.Id}, {DatabaseConstants.ReceivedAt} FROM {SchemaName}.{DatabaseConstants.IncomingTable} " +
+               $"WHERE status = '{EnvelopeStatus.Incoming}' AND owner_id = @owner AND ({writeIdentityClauses(command, envelopes)})";
+    }
+
+    private string writeIdentityClauses(DbCommand command, IReadOnlyList<Envelope> envelopes)
+    {
         var matchesById = Durability.MessageIdentity == MessageIdentity.IdOnly;
         var clauses = new List<string>(envelopes.Count);
 
@@ -459,8 +475,7 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
             clauses.Add($"(id = @id_{i} AND {DatabaseConstants.ReceivedAt} = @uri_{i})");
         }
 
-        return $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} SET owner_id = @owner, status = '{EnvelopeStatus.Incoming}'{restartIncomingStaleClock} " +
-               $"WHERE status = '{EnvelopeStatus.Scheduled}' AND ({string.Join(" OR ", clauses)})";
+        return string.Join(" OR ", clauses);
     }
 
     public override Task PollForScheduledMessagesAsync(IWolverineRuntime runtime, ILogger logger,
@@ -497,7 +512,8 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
             {
                 var builder = new DbCommandBuilder(new MySqlCommand());
                 // GH-6181: due as the application's clock reads it, the clock every scheduled time was computed from
-                WriteLoadScheduledEnvelopeSql(builder, durabilitySettings.Clock.GetUtcNow());
+                var now = durabilitySettings.Clock.GetUtcNow();
+                WriteLoadScheduledEnvelopeSql(builder, now);
                 await using var cmd = (MySqlCommand)builder.Compile();
                 cmd.Connection = conn;
                 cmd.Transaction = tx;
@@ -517,11 +533,23 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
                     return ScheduledBatch.None;
                 }
 
+                var fetched = envelopes.Count;
+
+                // GH-6190: the read above takes no row locks, so a row cancelled (deleted) or rescheduled (moved
+                // later) since then is not promoted here, and only the rows this promotion claimed may run
                 await using var reassignCmd = conn.CreateCommand();
                 reassignCmd.Transaction = tx;
                 reassignCmd.CommandText = writePromotionSql(reassignCmd, envelopes);
                 reassignCmd.Parameters.AddWithValue("@owner", durabilitySettings.AssignedNodeNumber);
+                reassignCmd.Parameters.AddWithValue("@now", now);
                 await reassignCmd.ExecuteNonQueryAsync(_cancellation);
+
+                await using var claimedCmd = conn.CreateCommand();
+                claimedCmd.Transaction = tx;
+                claimedCmd.CommandText = writeClaimedSql(claimedCmd, envelopes);
+                claimedCmd.Parameters.AddWithValue("@owner", durabilitySettings.AssignedNodeNumber);
+                var claimed = await DatabasePersistence.ReadClaimedRowsAsync(claimedCmd, _cancellation);
+                envelopes = DatabasePersistence.ClaimedByPromotion(envelopes, claimed);
 
                 await using var releaseLockCmd2 = conn.CreateCommand();
                 releaseLockCmd2.Transaction = tx;
@@ -538,7 +566,7 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
 
                 await runtime.EnqueueDirectlyAsync(envelopes);
 
-                return new ScheduledBatch(envelopes.Count, envelopes);
+                return new ScheduledBatch(fetched, envelopes);
             }
 
             // Another node holds the scheduled job lock. Closing the connection ends the transaction
