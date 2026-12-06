@@ -31,6 +31,51 @@ public class scheduled_message_cancellation_compliance_with_marten : ScheduledMe
     }
 }
 
+// GH-6200. Scheduled messages still waiting, unsent, in Marten's outbox
+public class outbox_scheduled_message_cancellation_compliance_with_marten
+    : OutboxScheduledMessageCancellationCompliance
+{
+    protected override void configureStorage(WolverineOptions opts)
+    {
+        opts.Services.AddMarten(m =>
+            {
+                m.Connection(Servers.PostgresConnectionString);
+                m.DatabaseSchemaName = "outbox_cancel_6200_marten";
+            })
+            .IntegrateWithWolverine(x => x.MessageStorageSchemaName = "outbox_cancel_6200_marten");
+    }
+
+    [Fact]
+    public async Task a_message_a_marten_session_schedules_waits_in_the_inbox_and_is_cancelled_there()
+    {
+        theDestination.Unavailable = true;
+
+        // Inside a transaction, a message scheduled for a broker that schedules natively is held in the inbox until it
+        // is due, not in the outbox
+        using (var scope = theHost.Services.CreateScope())
+        {
+            var outbox = scope.ServiceProvider.GetRequiredService<IMartenOutbox>();
+            var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+            outbox.Enroll(session);
+
+            await outbox.ScheduleAsync(new OutboxReminder("1"), 1.Hours(), inGroup("booking/1"));
+            await session.SaveChangesAsync(Token);
+        }
+
+        (await outboxRowsAsync("booking/1")).ShouldBeEmpty();
+
+        var result = await theHost.MessageBus().CancelScheduledGroupAsync("booking/1", Token);
+
+        result.Cancelled.ShouldBe(1);
+        result.TooLate.ShouldBe(0);
+        result.NotCancellable.ShouldBe(0);
+
+        var waiting = await theHost.GetRuntime().Storage.ScheduledMessages.QueryAsync(
+            new ScheduledMessageQuery { GroupId = "booking/1" }, Token);
+        waiting.TotalCount.ShouldBe(0);
+    }
+}
+
 /// <summary>
 /// GH-6187. The CancelScheduled side effect in a Marten handler happens with the handler's transaction: once it
 /// commits, and not at all when it fails. Scheduled messages written through an ancillary Marten store are found by

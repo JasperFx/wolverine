@@ -8,9 +8,10 @@ using Wolverine.Transports;
 namespace Wolverine.Runtime.Scheduled;
 
 /// <summary>
-/// GH-6187. Cancels or reschedules scheduled messages wherever Wolverine holds them: messages a broker scheduled
-/// natively (reported, or cancelled where the transport supports it), the in-memory schedulers, and every message
-/// store, main and ancillary, routed to the tenant's database where there is one
+/// GH-6187. Cancels or reschedules scheduled messages wherever Wolverine holds them: messages still waiting unsent in a
+/// durable outbox (GH-6200), messages a broker scheduled natively (reported, or cancelled where the transport supports
+/// it), the in-memory schedulers, and every message store, main and ancillary, routed to the tenant's database where
+/// there is one
 /// </summary>
 internal static class ScheduledMessageCoordinator
 {
@@ -24,14 +25,22 @@ internal static class ScheduledMessageCoordinator
         var scoped = Scope(query, tenantId);
         var result = ScheduledMessageChangeResult.None;
 
+        var stores = StoresFor(runtime, contextStore);
+
         if (runtime is WolverineRuntime wolverineRuntime)
         {
-            result += await wolverineRuntime.NativeScheduled.TryCancelAsync(runtime, scoped, now, token)
+            // GH-6200. First the messages still waiting in an outbox, unsent, so the broker never gets them
+            var outbox = await OutboxScheduledMessages.TryCancelAsync(wolverineRuntime, stores, scoped, now, token)
                 .ConfigureAwait(false);
+            result += outbox.Result;
+
+            result += await wolverineRuntime.NativeScheduled.TryCancelAsync(runtime, scoped, now, token, outbox)
+                .ConfigureAwait(false);
+            result += outbox.BeingSentTooLate();
             result += wolverineRuntime.InMemoryScheduled.TryCancel(scoped);
         }
 
-        foreach (var store in StoresFor(runtime, contextStore))
+        foreach (var store in stores)
         {
             result += await store.ScheduledMessages.TryCancelAsync(scoped, now, token).ConfigureAwait(false);
         }
@@ -53,14 +62,24 @@ internal static class ScheduledMessageCoordinator
         var scoped = Scope(query, tenantId);
         var result = ScheduledMessageChangeResult.None;
 
+        var stores = StoresFor(runtime, contextStore);
+
         if (runtime is WolverineRuntime wolverineRuntime)
         {
-            result += await wolverineRuntime.NativeScheduled.TryRescheduleAsync(runtime, scoped, newExecutionTime, now, token)
+            // GH-6200. First the messages still waiting in an outbox, unsent, so the broker gets them at the new time
+            var outbox = await OutboxScheduledMessages
+                .TryRescheduleAsync(wolverineRuntime, stores, scoped, newExecutionTime, now, token)
                 .ConfigureAwait(false);
+            result += outbox.Result;
+
+            result += await wolverineRuntime.NativeScheduled.TryRescheduleAsync(runtime, scoped, newExecutionTime, now,
+                    token, outbox)
+                .ConfigureAwait(false);
+            result += outbox.BeingSentTooLate();
             result += wolverineRuntime.InMemoryScheduled.TryReschedule(scoped, newExecutionTime);
         }
 
-        foreach (var store in StoresFor(runtime, contextStore))
+        foreach (var store in stores)
         {
             result += await store.ScheduledMessages.TryRescheduleAsync(scoped, newExecutionTime, now, token)
                 .ConfigureAwait(false);

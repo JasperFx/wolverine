@@ -297,10 +297,12 @@ internal class NativeScheduledMessages
     /// Cancel the matching messages through the broker where its sender supports native cancellation, and count the
     /// rest as not cancellable
     /// </summary>
+    /// <param name="outbox">GH-6200. What the outbox already answered for, left out here</param>
     public async Task<ScheduledMessageChangeResult> TryCancelAsync(IWolverineRuntime runtime,
-        ScheduledMessageQuery query, DateTimeOffset now, CancellationToken token)
+        ScheduledMessageQuery query, DateTimeOffset now, CancellationToken token,
+        OutboxScheduledMessages.Outcome? outbox = null)
     {
-        var matches = await CandidatesAsync(runtime, query, now, token).ConfigureAwait(false);
+        var matches = without(await CandidatesAsync(runtime, query, now, token).ConfigureAwait(false), outbox);
         if (matches.Count == 0) return ScheduledMessageChangeResult.None;
 
         var cancelled = 0;
@@ -355,10 +357,12 @@ internal class NativeScheduledMessages
     /// that scheduled them can (<see cref="ISupportNativeScheduledCancellation.TryRescheduleScheduledAsync"/>), and
     /// count the rest as not cancellable. Every match is not cancellable when the transport keeps no handles
     /// </summary>
+    /// <param name="outbox">GH-6200. What the outbox already answered for, left out here</param>
     public async Task<ScheduledMessageChangeResult> TryRescheduleAsync(IWolverineRuntime runtime,
-        ScheduledMessageQuery query, DateTimeOffset newExecutionTime, DateTimeOffset now, CancellationToken token)
+        ScheduledMessageQuery query, DateTimeOffset newExecutionTime, DateTimeOffset now, CancellationToken token,
+        OutboxScheduledMessages.Outcome? outbox = null)
     {
-        var matches = await CandidatesAsync(runtime, query, now, token).ConfigureAwait(false);
+        var matches = without(await CandidatesAsync(runtime, query, now, token).ConfigureAwait(false), outbox);
         if (matches.Count == 0) return ScheduledMessageChangeResult.None;
 
         var rescheduled = 0;
@@ -418,6 +422,26 @@ internal class NativeScheduledMessages
 
         return new ScheduledMessageChangeResult
             { Rescheduled = rescheduled, TooLate = tooLate, NotCancellable = notCancellable };
+    }
+
+    // GH-6200. A message the outbox answered for is left out. One still in the outbox but on its way to the broker is
+    // only answered for here once the broker has it
+    private static IReadOnlyList<NativeScheduledMessage> without(IReadOnlyList<NativeScheduledMessage> matches,
+        OutboxScheduledMessages.Outcome? outbox)
+    {
+        if (outbox == null || matches.Count == 0) return matches;
+        if (outbox.Answered.Count == 0 && outbox.BeingSent.Count == 0) return matches;
+
+        return matches.Where(x => outbox.LeavesToBroker(x.EnvelopeId, x.NativeHandle != null)).ToList();
+    }
+
+    /// <summary>
+    /// GH-6200. Remember the new time of a message that was rescheduled while it still waited in the outbox, so it is
+    /// matched by its new time until it reaches the broker
+    /// </summary>
+    public void Rescheduled(Envelope envelope)
+    {
+        if (_messages.ContainsKey(envelope.Id)) Record(envelope);
     }
 
     private async Task rememberRescheduledAsync(IWolverineRuntime runtime, NativeScheduledMessage original,

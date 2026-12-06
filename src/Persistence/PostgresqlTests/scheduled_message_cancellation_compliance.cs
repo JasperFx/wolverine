@@ -13,3 +13,12 @@ public class scheduled_message_cancellation_compliance : ScheduledMessageCancell
         opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, "cancel_compliance");
     }
 }
+
+// GH-6200
+public class outbox_scheduled_message_cancellation_compliance : OutboxScheduledMessageCancellationCompliance
+{
+    protected override void configureStorage(WolverineOptions opts)
+    {
+        opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, "outbox_cancel_6200");
+    }
+}

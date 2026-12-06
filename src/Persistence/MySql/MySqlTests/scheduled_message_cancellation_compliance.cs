@@ -14,3 +14,13 @@ public class scheduled_message_cancellation_compliance : ScheduledMessageCancell
         opts.PersistMessagesWithMySql(Servers.MySqlConnectionString, "cancel_compliance");
     }
 }
+
+// GH-6200
+[Collection("mysql")]
+public class outbox_scheduled_message_cancellation_compliance : OutboxScheduledMessageCancellationCompliance
+{
+    protected override void configureStorage(WolverineOptions opts)
+    {
+        opts.PersistMessagesWithMySql(Servers.MySqlConnectionString, "outbox_cancel_6200");
+    }
+}
