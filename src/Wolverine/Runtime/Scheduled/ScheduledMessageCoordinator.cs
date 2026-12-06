@@ -55,7 +55,8 @@ internal static class ScheduledMessageCoordinator
 
         if (runtime is WolverineRuntime wolverineRuntime)
         {
-            result += wolverineRuntime.NativeScheduled.TryReschedule(scoped, now);
+            result += await wolverineRuntime.NativeScheduled.TryRescheduleAsync(runtime, scoped, newExecutionTime, now, token)
+                .ConfigureAwait(false);
             result += wolverineRuntime.InMemoryScheduled.TryReschedule(scoped, newExecutionTime);
         }
 

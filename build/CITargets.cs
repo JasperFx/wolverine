@@ -2090,12 +2090,19 @@ partial class Build
     /// ASB shard 2: the whole ConventionalRouting namespace, plus native scheduling and the GH-5196 strict
     /// tenancy tests to balance it. strict_tenancy_5196 landed in the "everything else" shard, which already ran
     /// 18-19.5 minutes on main, and pushed it past the 20 minute job cap; this shard and the leader shard ran ~9.
+    /// GH-3475's native scheduled cancellation classes join it for the same reason: the "everything else" shard has no
+    /// room, and their tenant class uses the second emulator pair like strict_tenancy_5196.
     /// </summary>
     static readonly string[] AsbRoutingShard =
     [
         "Wolverine.AzureServiceBus.Tests.ConventionalRouting",        // 221.6s / 22 tests — a real namespace
         "Wolverine.AzureServiceBus.Tests.using_native_scheduling",    //  55.9s /  5 tests
-        "Wolverine.AzureServiceBus.Tests.strict_tenancy_5196"         // GH-5196, uses the second emulator pair
+        "Wolverine.AzureServiceBus.Tests.strict_tenancy_5196",        // GH-5196, uses the second emulator pair
+        // GH-3475
+        "Wolverine.AzureServiceBus.Tests.native_scheduled_cancellation_3475",
+        "Wolverine.AzureServiceBus.Tests.native_scheduled_cancellation_across_nodes_3475",
+        "Wolverine.AzureServiceBus.Tests.native_scheduled_cancellation_tenants_3475", // uses the second emulator pair
+        "Wolverine.AzureServiceBus.Tests.native_scheduled_cancellation_emulator_limitation_3475" // explicit only
     ];
 
     void runAzureServiceBusShard(Func<WorkerTest, bool> testFilter)

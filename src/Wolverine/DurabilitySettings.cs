@@ -762,6 +762,19 @@ public class DurabilitySettings : IDescribeMyself
     internal bool EnableRecurringMessages { get; set; }
 
     /// <summary>
+    ///     GH-3475. Does any transport keep the broker's handle on messages it scheduled natively, so that they can be
+    ///     cancelled or rescheduled from any node? Flipped by a transport option, such as Azure Service Bus's
+    ///     <c>EnableNativeScheduledCancellation()</c>, never by hand.
+    ///
+    ///     <para>
+    ///     When <see langword="true" />, the main relational store provisions the <c>wolverine_native_scheduled</c>
+    ///     table and builds a real <see cref="Persistence.Durability.INativeScheduledMessageStore" />. When
+    ///     <see langword="false" />, providers return the null store and provision nothing.
+    ///     </para>
+    /// </summary>
+    internal bool TrackNativeScheduledMessages { get; set; }
+
+    /// <summary>
     ///     Governs the page size for how many persisted incoming or outgoing messages
     ///     will be loaded at one time for attempted retries or scheduled jobs
     /// </summary>
@@ -1585,6 +1598,7 @@ public class DurabilitySettings : IDescribeMyself
 
         desc.AddValue(nameof(EnableDeduplicatedResponses), EnableDeduplicatedResponses);
         desc.AddValue(nameof(EnableRecurringMessages), EnableRecurringMessages);
+        if (TrackNativeScheduledMessages) desc.AddValue(nameof(TrackNativeScheduledMessages), TrackNativeScheduledMessages);
 
         if (OutboxStaleTime.HasValue) desc.AddValue(nameof(OutboxStaleTime), OutboxStaleTime.Value);
         desc.AddValue(nameof(AlwaysProvisionOptionalSchemaObjects), AlwaysProvisionOptionalSchemaObjects);
