@@ -1,6 +1,7 @@
 using IntegrationTests;
 using JasperFx;
 using JasperFx.Core;
+using JasperFx.Events;
 using JasperFx.Events.Daemon;
 using JasperFx.Events.Projections;
 using Marten;
@@ -25,16 +26,14 @@ namespace MartenTests.Distribution;
 /// </summary>
 public class parked_identities_health_check_5716 : IAsyncLifetime
 {
-    private const string SchemaName = "parked_5716";
+    // GH-6223: a schema of this test's own. A fixed name was shared by every MartenTests process on the same
+    // database, so the sibling fact running in another process between this fact's drop and its host's start left
+    // its own parked and poisoned streams behind for this shard to count
+    private readonly string _schemaName = $"parked_5716_{Guid.NewGuid():N}"[..20];
 
     private IHost _host = null!;
 
-    public async ValueTask InitializeAsync()
-    {
-        await using var conn = new NpgsqlConnection(Servers.PostgresConnectionString);
-        await conn.OpenAsync(TestContext.Current.CancellationToken);
-        await conn.DropSchemaAsync(SchemaName);
-    }
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
     private async Task startHostAsync(Action<StoreOptions>? configure = null)
     {
@@ -50,7 +49,7 @@ public class parked_identities_health_check_5716 : IAsyncLifetime
                     {
                         m.DisableNpgsqlLogging = true;
                         m.Connection(Servers.PostgresConnectionString);
-                        m.DatabaseSchemaName = SchemaName;
+                        m.DatabaseSchemaName = _schemaName;
 
                         m.Projections.Add<ParkingTallyProjection>(ProjectionLifecycle.Async);
 
@@ -66,11 +65,16 @@ public class parked_identities_health_check_5716 : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
-        if (_host == null) return;
+        if (_host != null)
+        {
+            _host.GetRuntime().Agents.DisableHealthChecks();
+            await _host.StopAsync();
+            _host.Dispose();
+        }
 
-        _host.GetRuntime().Agents.DisableHealthChecks();
-        await _host.StopAsync();
-        _host.Dispose();
+        await using var conn = new NpgsqlConnection(Servers.PostgresConnectionString);
+        await conn.OpenAsync();
+        await conn.DropSchemaAsync(_schemaName);
     }
 
     [Fact]
@@ -91,6 +95,9 @@ public class parked_identities_health_check_5716 : IAsyncLifetime
         await waitUntilAsync(() => Task.FromResult(agent.ParkedCount == 1), "the poison stream to be parked");
         await waitUntilAsync(async () => (await loadAsync(good))?.Total == 5, "the good stream to be projected");
 
+        // The one identity parked is the poison stream
+        (await fetchParkedAsync()).ShouldHaveSingleItem().IdentityText.ShouldBe(poison.ToString());
+
         var result = await agent.CheckHealthAsync(new HealthCheckContext(), TestContext.Current.CancellationToken);
 
         result.Status.ShouldBe(HealthStatus.Degraded);
@@ -105,8 +112,10 @@ public class parked_identities_health_check_5716 : IAsyncLifetime
         await startHostAsync(m => m.Projections.Errors.MaxParkedIdentitiesPerShard = 1);
         var agent = await findTheProjectionAgentAsync();
 
-        await appendAsync(session => session.Events.StartStream<ParkingTally>(Guid.NewGuid(), new TallyPoisoned()));
+        var first = Guid.NewGuid();
+        await appendAsync(session => session.Events.StartStream<ParkingTally>(first, new TallyPoisoned()));
         await waitUntilAsync(() => Task.FromResult(agent.ParkedCount == 1), "the first poison stream to be parked");
+        (await fetchParkedAsync()).ShouldHaveSingleItem().IdentityText.ShouldBe(first.ToString());
 
         // Parking a second identity would go past the limit, so the shard pauses instead
         await appendAsync(session => session.Events.StartStream<ParkingTally>(Guid.NewGuid(), new TallyPoisoned()));
@@ -141,6 +150,11 @@ public class parked_identities_health_check_5716 : IAsyncLifetime
         append(session);
         await session.SaveChangesAsync(TestContext.Current.CancellationToken);
     }
+
+    // What the store holds parked for the ParkingTally projection
+    private Task<IReadOnlyList<ParkedIdentity>> fetchParkedAsync()
+        => ((IEventDatabase)_host.DocumentStore().Storage.Database).FetchParkedIdentitiesAsync(
+            new ParkedIdentityQuery { ProjectionName = "ParkingTally" }, TestContext.Current.CancellationToken);
 
     private async Task<ParkingTally?> loadAsync(Guid id)
     {
