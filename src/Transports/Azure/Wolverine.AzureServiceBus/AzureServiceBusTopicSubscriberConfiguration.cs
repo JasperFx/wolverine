@@ -36,6 +36,17 @@ public class AzureServiceBusTopicSubscriberConfiguration : InteroperableSubscrib
     }
 
     /// <summary>
+    /// GH-3475. Leave this topic out of the broker's <c>EnableNativeScheduledCancellation()</c>. Its scheduled messages
+    /// join outgoing batches again, and cancelling or rescheduling them reports them as not cancellable
+    /// </summary>
+    /// <returns></returns>
+    public AzureServiceBusTopicSubscriberConfiguration DisableNativeScheduledCancellation()
+    {
+        add(e => e.NativeScheduledCancellationDisabled = true);
+        return this;
+    }
+
+    /// <summary>
     /// Utilize custom envelope mapping for Amazon Service Bus interoperability with external non-Wolverine systems
     /// </summary>
     /// <param name="mapper"></param>

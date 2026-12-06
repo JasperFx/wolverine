@@ -68,6 +68,12 @@ public abstract class AzureServiceBusEndpoint : Endpoint<IAzureServiceBusEnvelop
     public TimeSpan? IdleDelay { get; set; }
 
     /// <summary>
+    ///     GH-3475. Leave this endpoint out of <c>EnableNativeScheduledCancellation()</c>: its scheduled messages
+    ///     join outgoing batches again, and Wolverine reports them as not cancellable
+    /// </summary>
+    public bool NativeScheduledCancellationDisabled { get; set; }
+
+    /// <summary>
     ///     The number of messages that the underlying Azure Service Bus receiver eagerly buffers
     ///     on the client ahead of any ReceiveMessagesAsync() calls. Falls back to the transport-wide
     ///     default (see AzureServiceBusTransport.PrefetchCount) unless explicitly set on this

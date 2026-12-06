@@ -1202,6 +1202,12 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
             yield return new RecurringMessagesTable(SchemaName);
         }
 
+        // GH-3475. The broker's handles on natively scheduled messages — Main store only, behind its opt-in
+        if (NativeScheduledMessages.Enabled)
+        {
+            yield return new NativeScheduledTable(SchemaName);
+        }
+
         foreach (var table in _externalTables)
         {
             yield return table;
@@ -1320,6 +1326,9 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
         
         return storage;
     }
+
+    // GH-3475. This provider creates the wolverine_native_scheduled table
+    protected override bool NativeScheduledSupported => true;
 
     protected override void writeMessageIdArrayQueryList(DbCommandBuilder builder, Guid[] messageIds)
     {

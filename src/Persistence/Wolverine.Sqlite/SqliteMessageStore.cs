@@ -760,6 +760,12 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
             yield return new RecurringMessagesTable(SchemaName);
         }
 
+        // GH-3475. Main store only, behind its opt-in. See the PostgreSQL twin.
+        if (NativeScheduledMessages.Enabled)
+        {
+            yield return new NativeScheduledTable(SchemaName);
+        }
+
         foreach (var table in _externalTables)
         {
             yield return table;
@@ -907,6 +913,9 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
 
         return storage;
     }
+
+    // GH-3475. This provider creates the wolverine_native_scheduled table
+    protected override bool NativeScheduledSupported => true;
 
     protected override void writeMessageIdArrayQueryList(DbCommandBuilder builder, Guid[] messageIds)
     {

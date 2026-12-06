@@ -24,8 +24,8 @@ public class InlineAzureServiceBusSender : ISender, ISupportNativeScheduledCance
     }
 
     /// <summary>
-    /// GH-3475 (spike). Set when native scheduled cancellation is enabled: where the sequence number of a natively
-    /// scheduled message is kept
+    /// GH-3475. Set when native scheduled cancellation is enabled for this endpoint: where the sequence number of a
+    /// natively scheduled message is kept
     /// </summary>
     internal NativeScheduledMessages? NativeScheduled { get; set; }
 
@@ -59,12 +59,11 @@ public class InlineAzureServiceBusSender : ISender, ISupportNativeScheduledCance
         // GH-5767: a listener's requeue copy needs its own MessageId and the session it was received in
         AzureServiceBusRequeue.StampCopy(envelope, message);
 
-        // GH-3475 (spike). Scheduled through ScheduleMessageAsync, which answers with the sequence number to cancel by
+        // GH-3475. Scheduled through ScheduleMessageAsync, which answers with the sequence number to cancel by
         if (NativeScheduled != null && envelope.ScheduledTime.HasValue)
         {
-            var sequenceNumber =
-                await _sender.ScheduleMessageAsync(message, message.ScheduledEnqueueTime, _cancellationToken);
-            NativeScheduled.Bind(envelope, sequenceNumber, this);
+            await AzureServiceBusScheduledCancellation.ScheduleAsync(_sender, NativeScheduled, this, envelope, message,
+                _cancellationToken);
             return;
         }
 
@@ -76,29 +75,12 @@ public class InlineAzureServiceBusSender : ISender, ISupportNativeScheduledCance
     {
         return AzureServiceBusScheduledCancellation.TryCancelAsync(_sender, message, _logger, token);
     }
-}
 
-/// <summary>
-/// GH-3475 (spike). Cancelling a message Azure Service Bus scheduled, by the sequence number it answered with
-/// </summary>
-internal static class AzureServiceBusScheduledCancellation
-{
-    public static async Task<bool> TryCancelAsync(ServiceBusSender sender, NativeScheduledMessage message,
-        ILogger logger, CancellationToken token)
+    /// <inheritdoc />
+    public Task<NativeRescheduleResult> TryRescheduleScheduledAsync(NativeScheduledMessage message, Envelope envelope,
+        DateTimeOffset newExecutionTime, CancellationToken token)
     {
-        if (message.NativeHandle is not long sequenceNumber) return false;
-
-        try
-        {
-            await sender.CancelScheduledMessageAsync(sequenceNumber, token);
-            return true;
-        }
-        catch (ServiceBusException e) when (e.Reason == ServiceBusFailureReason.MessageNotFound)
-        {
-            // Already enqueued for delivery, or cancelled before
-            logger.LogDebug(e, "Scheduled message {EnvelopeId} (sequence number {SequenceNumber}) is no longer scheduled in Azure Service Bus",
-                message.EnvelopeId, sequenceNumber);
-            return false;
-        }
+        return AzureServiceBusScheduledCancellation.TryRescheduleAsync(_sender, _mapper, message, envelope,
+            newExecutionTime, _logger, token);
     }
 }

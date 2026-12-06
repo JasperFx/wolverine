@@ -971,6 +971,10 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
     // above: the master is authoritative, per-tenant rows would be duplicates.
     public IRecurringMessageStore RecurringMessages => Main.RecurringMessages;
 
+    // GH-3475. A broker's handle on a natively scheduled message is bookkeeping about the broker, not tenant data, so
+    // it lives in the main store with the tenant id as a column
+    public INativeScheduledMessageStore NativeScheduledMessages => Main.NativeScheduledMessages;
+
     // Logical deduplication claims live in the main store, as [DeduplicatedWithResponse] claims already do.
     // Left at the interface default, every [Deduplicated] chain threw on its first keyed message.
     public IDeduplicationStore Deduplication => Main.Deduplication;

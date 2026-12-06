@@ -26,8 +26,8 @@ public class AzureServiceBusSenderProtocol : ISenderProtocolWithNativeScheduling
     }
 
     /// <summary>
-    /// GH-3475 (spike). Set when native scheduled cancellation is enabled: where the sequence number of a natively
-    /// scheduled message is kept
+    /// GH-3475. Set when native scheduled cancellation is enabled for this endpoint: where the sequence number of a
+    /// natively scheduled message is kept
     /// </summary>
     internal NativeScheduledMessages? NativeScheduled { get; set; }
 
@@ -37,8 +37,18 @@ public class AzureServiceBusSenderProtocol : ISenderProtocolWithNativeScheduling
         return AzureServiceBusScheduledCancellation.TryCancelAsync(_sender, message, _logger, token);
     }
 
-    // GH-3475 (spike). A scheduled message goes on its own through ScheduleMessageAsync, which answers with the sequence
-    // number to cancel it by, instead of in a batch. Answers the batch left to send, or null when nothing is left
+    /// <inheritdoc />
+    public Task<NativeRescheduleResult> TryRescheduleScheduledAsync(NativeScheduledMessage message, Envelope envelope,
+        DateTimeOffset newExecutionTime, CancellationToken token)
+    {
+        return AzureServiceBusScheduledCancellation.TryRescheduleAsync(_sender, _mapper, message, envelope,
+            newExecutionTime, _logger, token);
+    }
+
+    // GH-3475. A scheduled message goes on its own through ScheduleMessageAsync, which answers with the sequence
+    // number to cancel it by, instead of in a batch. Answers the batch left to send, or null when nothing is left.
+    // When scheduling one fails, the ones already scheduled are reported sent and every other envelope in the batch,
+    // the unscheduled ones included (none of them were sent yet), is reported failed for the outbox to retry
     private async Task<OutgoingMessageBatch?> scheduleOnTheirOwnAsync(ISenderCallback callback,
         List<(Envelope Envelope, ServiceBusMessage Message)> messages, OutgoingMessageBatch batch)
     {
@@ -50,9 +60,8 @@ public class AzureServiceBusSenderProtocol : ISenderProtocolWithNativeScheduling
         {
             foreach (var (envelope, message) in scheduled)
             {
-                var sequenceNumber =
-                    await _sender.ScheduleMessageAsync(message, message.ScheduledEnqueueTime, _runtime.Cancellation);
-                NativeScheduled!.Bind(envelope, sequenceNumber, this);
+                await AzureServiceBusScheduledCancellation.ScheduleAsync(_sender, NativeScheduled!, this, envelope,
+                    message, _runtime.Cancellation);
                 sent.Add(envelope);
             }
         }

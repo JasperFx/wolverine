@@ -33,6 +33,23 @@ public class AzureServiceBusConfiguration : BrokerExpression<AzureServiceBusTran
     }
     
     /// <summary>
+    /// GH-3475. Make the messages Azure Service Bus schedules natively cancellable and reschedulable through
+    /// Wolverine: <c>IMessageBus.CancelScheduledAsync()</c>, <c>RescheduleScheduledAsync()</c>, the
+    /// <c>IScheduledMessage</c> handle and the <c>CancelScheduled</c> side effect. Every scheduled message is then sent
+    /// through <c>ServiceBusSender.ScheduleMessageAsync</c>, one round trip each instead of joining a batch, and the
+    /// sequence number Azure Service Bus answers with is kept in this process and, with a relational message store,
+    /// in the main store's <c>wolverine_native_scheduled</c> table so any node can cancel it, also after a restart.
+    /// Applies to every queue and topic of this broker, and to its tenants' namespaces; leave an endpoint out with
+    /// <c>DisableNativeScheduledCancellation()</c> on its subscriber configuration
+    /// </summary>
+    public AzureServiceBusConfiguration EnableNativeScheduledCancellation()
+    {
+        Transport.NativeScheduledCancellationEnabled = true;
+        Options.Durability.TrackNativeScheduledMessages = true;
+        return this;
+    }
+
+    /// <summary>
     /// CAUTION!!! This directs Wolverine to delete *every* queue and topic in the connected Azure Service
     /// Bus namespace at application start up, before any objects are provisioned. This is destructive and
     /// irreversible, and is only meant for local development or automated testing against the Azure Service
@@ -40,17 +57,6 @@ public class AzureServiceBusConfiguration : BrokerExpression<AzureServiceBusTran
     /// care about.
     /// </summary>
     /// <returns></returns>
-    /// <summary>
-    /// GH-3475 (spike). Keep the sequence number of every message Azure Service Bus schedules natively, so that
-    /// IMessageBus.CancelScheduledAsync() and the CancelScheduled side effect can cancel it in Azure Service Bus.
-    /// The sequence number is only kept in this process's memory
-    /// </summary>
-    public AzureServiceBusConfiguration EnableNativeScheduledCancellation()
-    {
-        Transport.NativeScheduledCancellationEnabled = true;
-        return this;
-    }
-
     public AzureServiceBusConfiguration DeleteAllExistingObjectsOnStartup()
     {
         Transport.DeleteAllExistingObjectsOnStartup = true;

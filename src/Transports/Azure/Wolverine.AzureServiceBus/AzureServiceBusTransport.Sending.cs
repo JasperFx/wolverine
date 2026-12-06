@@ -37,7 +37,7 @@ public partial class AzureServiceBusTransport
             var inlineSender = new InlineAzureServiceBusSender(topic, mapper, sender,
                 runtime.LoggerFactory.CreateLogger<InlineAzureServiceBusSender>(), runtime.Cancellation)
             {
-                NativeScheduled = nativeScheduledFor(runtime)
+                NativeScheduled = nativeScheduledFor(runtime, topic)
             };
 
             return inlineSender;
@@ -45,7 +45,7 @@ public partial class AzureServiceBusTransport
 
         var protocol = new AzureServiceBusSenderProtocol(runtime, topic, mapper, sender)
         {
-            NativeScheduled = nativeScheduledFor(runtime)
+            NativeScheduled = nativeScheduledFor(runtime, topic)
         };
 
         return new BatchedSender(topic, protocol, runtime.DurabilitySettings.Cancellation, runtime.LoggerFactory.CreateLogger<AzureServiceBusSenderProtocol>());
@@ -80,7 +80,7 @@ public partial class AzureServiceBusTransport
         return new InlineAzureServiceBusSender(topic, mapper, sender,
             runtime.LoggerFactory.CreateLogger<InlineAzureServiceBusSender>(), runtime.Cancellation)
         {
-            NativeScheduled = nativeScheduledFor(runtime)
+            NativeScheduled = nativeScheduledFor(runtime, topic)
         };
     }
 
@@ -112,7 +112,7 @@ public partial class AzureServiceBusTransport
         return new InlineAzureServiceBusSender(queue, mapper, sender,
             runtime.LoggerFactory.CreateLogger<InlineAzureServiceBusSender>(), runtime.Cancellation)
         {
-            NativeScheduled = nativeScheduledFor(runtime)
+            NativeScheduled = nativeScheduledFor(runtime, queue)
         };
     }
 
@@ -140,7 +140,7 @@ public partial class AzureServiceBusTransport
             var inlineSender = new InlineAzureServiceBusSender(queue, mapper, sender,
                 runtime.LoggerFactory.CreateLogger<InlineAzureServiceBusSender>(), runtime.Cancellation)
             {
-                NativeScheduled = nativeScheduledFor(runtime)
+                NativeScheduled = nativeScheduledFor(runtime, queue)
             };
 
             return inlineSender;
@@ -148,17 +148,20 @@ public partial class AzureServiceBusTransport
 
         var protocol = new AzureServiceBusSenderProtocol(runtime, queue, mapper, sender)
         {
-            NativeScheduled = nativeScheduledFor(runtime)
+            NativeScheduled = nativeScheduledFor(runtime, queue)
         };
 
         return new BatchedSender(queue, protocol, runtime.DurabilitySettings.Cancellation, runtime.LoggerFactory.CreateLogger<AzureServiceBusSenderProtocol>());
     }
 
 
-    // GH-3475 (spike). A tenant's transport is its own AzureServiceBusTransport, so the parent copies the setting onto
-    // each tenant's transport before building its sender
-    private NativeScheduledMessages? nativeScheduledFor(IWolverineRuntime runtime)
+    // GH-3475. A tenant's transport is its own AzureServiceBusTransport, so the parent copies the setting onto each
+    // tenant's transport before building its sender. The endpoint is the parent's own, so its opt-out holds for
+    // every tenant
+    private NativeScheduledMessages? nativeScheduledFor(IWolverineRuntime runtime, AzureServiceBusEndpoint endpoint)
     {
-        return NativeScheduledCancellationEnabled ? (runtime as WolverineRuntime)?.NativeScheduled : null;
+        if (!NativeScheduledCancellationEnabled || endpoint.NativeScheduledCancellationDisabled) return null;
+
+        return (runtime as WolverineRuntime)?.NativeScheduled;
     }
 }

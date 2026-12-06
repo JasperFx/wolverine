@@ -52,11 +52,12 @@ public partial class AzureServiceBusTransport : BrokerTransport<AzureServiceBusE
     public bool DeleteAllExistingObjectsOnStartup { get; set; }
 
     /// <summary>
-    /// GH-3475 (spike). Schedule natively scheduled messages through ServiceBusSender.ScheduleMessageAsync and keep the
+    /// GH-3475. Schedule natively scheduled messages through ServiceBusSender.ScheduleMessageAsync and keep the
     /// sequence number Azure Service Bus answers with, so IMessageBus.CancelScheduledAsync() can cancel them in Azure
-    /// Service Bus. Off by default: every scheduled message then costs its own round trip instead of joining a batch
+    /// Service Bus. Off by default: every scheduled message then costs its own round trip instead of joining a batch.
+    /// Turned on with <see cref="AzureServiceBusConfiguration.EnableNativeScheduledCancellation"/>
     /// </summary>
-    public bool NativeScheduledCancellationEnabled { get; set; }
+    public bool NativeScheduledCancellationEnabled { get; internal set; }
 
     public async Task DeleteAllObjectsAsync()
     {
