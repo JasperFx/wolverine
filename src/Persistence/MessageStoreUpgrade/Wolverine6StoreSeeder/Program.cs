@@ -73,6 +73,11 @@ Task<IHost> buildHost(bool durabilityAgent) => Host.CreateDefaultBuilder()
         opts.ServiceName = "UpgradeSeeder";
         opts.Discovery.DisableConventionalDiscovery();
 
+        // Generate handler code at runtime, as 6.x does by default. Stated explicitly so the repository's
+        // "every sample says how it runs its generated code" check (GH-5703) knows this process never needs
+        // pre-built types
+        opts.CodeGeneration.TypeLoadMode = JasperFx.CodeGeneration.TypeLoadMode.Dynamic;
+
         // No 6.x node may run what the 7.0 tests are going to look for, so the scheduled message poller never
         // gets to run while this process is up
         opts.Durability.ScheduledJobFirstExecution = TimeSpan.FromHours(1);
