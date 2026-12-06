@@ -678,6 +678,14 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
                 else
                 {
                     Runtime.Logger.LogDebug("Envelope {EnvelopeId} ({MessageType}) is scheduled with durable sender to {Destination}, relying on durable inbox scheduling", envelope.Id, envelope.MessageType, envelope.Destination);
+
+                    // GH-6200. Held in the inbox until it is due, where cancelling and rescheduling find it, and only
+                    // then sent on. Remembered as natively scheduled when it was routed, it would also be counted as
+                    // not cancellable
+                    if (Runtime is WolverineRuntime wolverineRuntime)
+                    {
+                        wolverineRuntime.NativeScheduled.Forget(envelope.Id);
+                    }
                 }
 
                 // If NullMessageStore, then we're calling a different Send method that is marking the message
