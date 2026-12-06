@@ -81,21 +81,22 @@ From here, [How gRPC Handlers Work](./handlers) walks through what `MapWolverine
 wires up and why a gRPC handler is just an ordinary Wolverine handler with a thin service shim on top.
 
 ::: tip Runnable Samples
-Eight end-to-end samples live under `src/Samples/`. Most are the classic trio shape (server, client,
+Eight end-to-end samples live in the [CritterStackSamples](https://github.com/JasperFx/CritterStackSamples)
+repository. Most are the classic trio shape (server, client,
 shared messages); `OrderChainWithGrpc` is a quartet because its proof-point is a chain between two
 Wolverine servers. `dotnet run` them side by side. See [Samples](./samples) for full walkthroughs
 and comparisons to the official `grpc-dotnet` examples.
 
 | Sample | Shape | What to copy |
 |--------|-------|--------------|
-| [PingPongWithGrpc](https://github.com/JasperFx/wolverine/tree/main/src/Samples/PingPongWithGrpc)                     | Code-first **unary** | `[ServiceContract]` + `WolverineGrpcServiceBase` forwarding to a plain handler |
-| [PingPongWithGrpcStreaming](https://github.com/JasperFx/wolverine/tree/main/src/Samples/PingPongWithGrpcStreaming)   | Code-first **server streaming** | Handler returning `IAsyncEnumerable<T>`, forwarded via `Bus.StreamAsync<T>` |
-| [GreeterCodeFirstGrpc](https://github.com/JasperFx/wolverine/tree/main/src/Samples/GreeterCodeFirstGrpc)             | Code-first **generated implementation** | `[ServiceContract]` interface registered with `IncludeCodeFirstContract<T>()` -- Wolverine generates the service class; no concrete class written, no Wolverine reference from the contracts project |
-| [GreeterProtoFirstGrpc](https://github.com/JasperFx/wolverine/tree/main/src/Samples/GreeterProtoFirstGrpc)           | **Proto-first** unary + server streaming + client streaming + exception mapping | Abstract `[WolverineGrpcService]` stub subclassing a generated `*Base` + handlers |
-| [RacerWithGrpc](https://github.com/JasperFx/wolverine/tree/main/src/Samples/RacerWithGrpc)                           | Code-first **bidirectional streaming** | Per-update bridge: client `IAsyncEnumerable<TReq>` → `Bus.StreamAsync<TResp>` for each item |
-| [GreeterWithGrpcErrors](https://github.com/JasperFx/wolverine/tree/main/src/Samples/GreeterWithGrpcErrors)           | Code-first **rich error details** | FluentValidation → `BadRequest` plus inline `MapException` → `PreconditionFailure`, with a client that unpacks both |
-| [ProgressTrackerWithGrpc](https://github.com/JasperFx/wolverine/tree/main/src/Samples/ProgressTrackerWithGrpc)       | Code-first **server streaming + cancellation** | Realistic job-progress stream: handler yields `JobProgress` updates; client cancels mid-stream |
-| [OrderChainWithGrpc](https://github.com/JasperFx/wolverine/tree/main/src/Samples/OrderChainWithGrpc)                 | **Wolverine → Wolverine chain** via `AddWolverineGrpcClient<T>()` | Typed client injected into a handler; envelope propagation + typed-exception round-trip with zero user plumbing |
+| [PingPongWithGrpc](https://github.com/JasperFx/CritterStackSamples/tree/main/PingPongWithGrpc)                     | Code-first **unary** | `[ServiceContract]` + `WolverineGrpcServiceBase` forwarding to a plain handler |
+| [PingPongWithGrpcStreaming](https://github.com/JasperFx/CritterStackSamples/tree/main/PingPongWithGrpcStreaming)   | Code-first **server streaming** | Handler returning `IAsyncEnumerable<T>`, forwarded via `Bus.StreamAsync<T>` |
+| [GreeterCodeFirstGrpc](https://github.com/JasperFx/CritterStackSamples/tree/main/GreeterCodeFirstGrpc)             | Code-first **generated implementation** | `[ServiceContract]` interface registered with `IncludeCodeFirstContract<T>()` -- Wolverine generates the service class; no concrete class written, no Wolverine reference from the contracts project |
+| [GreeterProtoFirstGrpc](https://github.com/JasperFx/CritterStackSamples/tree/main/GreeterProtoFirstGrpc)           | **Proto-first** unary + server streaming + client streaming + exception mapping | Abstract `[WolverineGrpcService]` stub subclassing a generated `*Base` + handlers |
+| [RacerWithGrpc](https://github.com/JasperFx/CritterStackSamples/tree/main/RacerWithGrpc)                           | Code-first **bidirectional streaming** | Per-update bridge: client `IAsyncEnumerable<TReq>` → `Bus.StreamAsync<TResp>` for each item |
+| [GreeterWithGrpcErrors](https://github.com/JasperFx/CritterStackSamples/tree/main/GreeterWithGrpcErrors)           | Code-first **rich error details** | FluentValidation → `BadRequest` plus inline `MapException` → `PreconditionFailure`, with a client that unpacks both |
+| [ProgressTrackerWithGrpc](https://github.com/JasperFx/CritterStackSamples/tree/main/ProgressTrackerWithGrpc)       | Code-first **server streaming + cancellation** | Realistic job-progress stream: handler yields `JobProgress` updates; client cancels mid-stream |
+| [OrderChainWithGrpc](https://github.com/JasperFx/CritterStackSamples/tree/main/OrderChainWithGrpc)                 | **Wolverine → Wolverine chain** via `AddWolverineGrpcClient<T>()` | Typed client injected into a handler; envelope propagation + typed-exception round-trip with zero user plumbing |
 :::
 
 ## API Reference

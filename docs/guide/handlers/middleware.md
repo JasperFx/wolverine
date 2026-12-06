@@ -237,11 +237,11 @@ by the incoming message and aborts the message processing if it is not found:
 ```cs
 // This is *a* way to build middleware in Wolverine by basically just
 // writing functions/methods. There's a naming convention that
-// looks for Before/BeforeAsync or After/AfterAsync
+// looks for Before/BeforeAsync, Load/LoadAsync, or After/AfterAsync
 public static class AccountLookupMiddleware
 {
     // The message *has* to be first in the parameter list
-    // Before or BeforeAsync tells Wolverine this method should be called before the actual action
+    // Load or LoadAsync tells Wolverine this method should be called before the actual action
     public static async Task<(HandlerContinuation, Account?, OutgoingMessages)> LoadAsync(
         IAccountCommand command,
         ILogger logger,
@@ -266,11 +266,13 @@ public static class AccountLookupMiddleware
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/Middleware/AppWithMiddleware/Account.cs#L74-L106' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_accountlookupmiddleware' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L84-L115' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_accountlookupmiddleware' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Notice that the middleware above uses a tuple as the return value so that it can both pass an `Account` entity to the inner handler and also
 to return the continuation directing Wolverine to continue or stop the message processing. 
+
+The full sample is [Middleware](https://github.com/JasperFx/CritterStackSamples/tree/main/Middleware) in the CritterStackSamples repository.
 
 ## Sending Messages From Middleware
 
@@ -351,7 +353,7 @@ public interface IAccountCommand
     Guid AccountId { get; }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/Middleware/AppWithMiddleware/Account.cs#L35-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_iaccountcommand' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L44-L49' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_iaccountcommand' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 We can apply the `AccountMiddleware` from the section above to only these message types by telling Wolverine to only apply this middleware 
@@ -369,6 +371,10 @@ builder.Host.UseWolverine(opts =>
 
     opts.UseFluentValidation();
 
+    // Every handler that touches Marten runs in a Marten transaction,
+    // with Wolverine's outbox, and without a [Transactional] attribute
+    opts.Policies.AutoApplyTransactions();
+
     // Explicit routing for the AccountUpdated
     // message handling. This has precedence over conventional routing
     opts.PublishMessage<AccountUpdated>()
@@ -382,7 +388,7 @@ builder.Host.UseWolverine(opts =>
         .BufferedInMemory();
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/Middleware/AppWithMiddleware/Program.cs#L30-L53' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_registering_middleware_by_message_type' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Program.cs#L48-L74' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_registering_middleware_by_message_type' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Wolverine determines the message type for a middleware class method by assuming that the first

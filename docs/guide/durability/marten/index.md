@@ -61,25 +61,32 @@ builder.Host.UseWolverine(opts =>
 <a id='snippet-sample_integrating_wolverine_with_marten-1'></a>
 ```cs
 var builder = WebApplication.CreateBuilder(args);
-builder.Host.ApplyJasperFxExtensions();
+
+var connectionString = builder.Configuration.GetConnectionString("postgres")
+                       ?? throw new InvalidOperationException("No ConnectionStrings:postgres configured");
 
 builder.Services.AddMarten(opts =>
     {
-        var connectionString = builder
-            .Configuration
-            .GetConnectionString("postgres");
-
-        opts.Connection(connectionString!);
+        opts.Connection(connectionString);
         opts.DatabaseSchemaName = "orders";
+
+        // Create the web_api_with_marten database itself if it isn't there yet
+        opts.CreateDatabasesForTenants(c =>
+            c.MaintenanceDatabase(new NpgsqlConnectionStringBuilder(connectionString) { Database = "postgres" }.ConnectionString)
+                .ForTenant()
+                .CheckAgainstPgDatabase());
     })
     // Optionally add Marten/Postgresql integration
     // with Wolverine's outbox
-    .IntegrateWithWolverine();
+    .IntegrateWithWolverine()
 
-// You can also place the Wolverine database objects
-// into a different database schema, in this case
-// named "wolverine_messages"
-//.IntegrateWithWolverine("wolverine_messages");
+    // You can also place the Wolverine database objects
+    // into a different database schema, in this case
+    // named "wolverine_messages"
+    //.IntegrateWithWolverine(x => x.MessageStorageSchemaName = "wolverine_messages")
+
+    // Build the schema (Marten's and Wolverine's tables) when the application starts
+    .ApplyAllDatabaseChangesOnStartup();
 
 builder.Host.UseWolverine(opts =>
 {
@@ -88,12 +95,16 @@ builder.Host.UseWolverine(opts =>
     // local queue
     opts.LocalQueue("important")
         .UseDurableInbox();
+
+    // ...and OrderCreated is important
+    opts.PublishMessage<OrderCreated>()
+        .ToLocalQueue("important");
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WebApiWithMarten/Program.cs#L8-L39' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_integrating_wolverine_with_marten-1' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/WebApiWithMarten/Program.cs#L23-L65' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_integrating_wolverine_with_marten-1' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-For more information, see [durable messaging](/guide/durability/) and the [sample Marten + Wolverine project](https://github.com/JasperFx/wolverine/tree/main/src/Samples/WebApiWithMarten).
+For more information, see [durable messaging](/guide/durability/) and the [sample Marten + Wolverine project](https://github.com/JasperFx/CritterStackSamples/tree/main/WebApiWithMarten).
 
 Using the `IntegrateWithWolverine()` extension method behind your call to `AddMarten()` will:
 

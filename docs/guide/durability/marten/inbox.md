@@ -41,25 +41,32 @@ builder.Host.UseWolverine(opts =>
 <a id='snippet-sample_integrating_wolverine_with_marten-1'></a>
 ```cs
 var builder = WebApplication.CreateBuilder(args);
-builder.Host.ApplyJasperFxExtensions();
+
+var connectionString = builder.Configuration.GetConnectionString("postgres")
+                       ?? throw new InvalidOperationException("No ConnectionStrings:postgres configured");
 
 builder.Services.AddMarten(opts =>
     {
-        var connectionString = builder
-            .Configuration
-            .GetConnectionString("postgres");
-
-        opts.Connection(connectionString!);
+        opts.Connection(connectionString);
         opts.DatabaseSchemaName = "orders";
+
+        // Create the web_api_with_marten database itself if it isn't there yet
+        opts.CreateDatabasesForTenants(c =>
+            c.MaintenanceDatabase(new NpgsqlConnectionStringBuilder(connectionString) { Database = "postgres" }.ConnectionString)
+                .ForTenant()
+                .CheckAgainstPgDatabase());
     })
     // Optionally add Marten/Postgresql integration
     // with Wolverine's outbox
-    .IntegrateWithWolverine();
+    .IntegrateWithWolverine()
 
-// You can also place the Wolverine database objects
-// into a different database schema, in this case
-// named "wolverine_messages"
-//.IntegrateWithWolverine("wolverine_messages");
+    // You can also place the Wolverine database objects
+    // into a different database schema, in this case
+    // named "wolverine_messages"
+    //.IntegrateWithWolverine(x => x.MessageStorageSchemaName = "wolverine_messages")
+
+    // Build the schema (Marten's and Wolverine's tables) when the application starts
+    .ApplyAllDatabaseChangesOnStartup();
 
 builder.Host.UseWolverine(opts =>
 {
@@ -68,10 +75,16 @@ builder.Host.UseWolverine(opts =>
     // local queue
     opts.LocalQueue("important")
         .UseDurableInbox();
+
+    // ...and OrderCreated is important
+    opts.PublishMessage<OrderCreated>()
+        .ToLocalQueue("important");
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WebApiWithMarten/Program.cs#L8-L39' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_integrating_wolverine_with_marten-1' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/WebApiWithMarten/Program.cs#L23-L65' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_integrating_wolverine_with_marten-1' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+The full sample is [WebApiWithMarten](https://github.com/JasperFx/CritterStackSamples/tree/main/WebApiWithMarten) in the CritterStackSamples repository.
 
 But this time, focus on the Wolverine configuration of the local queue named "important." By marking this local queue as persistent, any messages sent to this queue
 in memory are first persisted to the underlying Postgresql database, and deleted when the message is successfully processed. This allows Wolverine to grant a stronger
@@ -89,9 +102,10 @@ Or finally, it's less code to opt into Wolverine's outbox by delegating to the [
 <!-- snippet: sample_delegate_to_command_bus_from_minimal_api -->
 <a id='snippet-sample_delegate_to_command_bus_from_minimal_api'></a>
 ```cs
-// Delegate directly to Wolverine commands -- More efficient recipe coming later...
-app.MapPost("/orders/create2", (CreateOrder command, IMessageBus bus)
+// Delegate directly to Wolverine commands. app.MapPostToWolverine<CreateOrder>("/orders/create")
+// from Wolverine.Http does the same with a little less overhead
+app.MapPost("/orders/create", (CreateOrder command, IMessageBus bus)
     => bus.InvokeAsync(command));
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WebApiWithMarten/Program.cs#L48-L53' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_delegate_to_command_bus_from_minimal_api' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/WebApiWithMarten/Program.cs#L77-L83' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_delegate_to_command_bus_from_minimal_api' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->

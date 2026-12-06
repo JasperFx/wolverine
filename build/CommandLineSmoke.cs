@@ -9,10 +9,11 @@ using Serilog;
 
 // GH-5125. command-line.yml's describe-handlers and event-model smoke tests, which used to be inline
 // shell in that workflow, so nothing but CI could run them. As a target, the workflow and LocalGate run
-// the same checks. Each runs the Quickstart sample's own command line, the way an application would.
+// the same checks. Each runs the Quickstart application's own command line, the way an application would. GH-6188: that
+// is src/Testing/CommandLineQuickstart, the Quickstart sample as it was when the sample moved to CritterStackSamples.
 partial class Build
 {
-    AbsolutePath QuickstartSample => RootDirectory / "src" / "Samples" / "Quickstart";
+    AbsolutePath QuickstartSample => RootDirectory / "src" / "Testing" / "CommandLineQuickstart";
 
     /// <summary>
     /// <c>wolverine-diagnostics describe-handlers</c> finds a known handler, matches a partial name to

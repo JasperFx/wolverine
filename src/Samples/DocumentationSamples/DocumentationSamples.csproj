@@ -7,4 +7,30 @@
         <ProjectReference Include="..\..\Transports\RabbitMQ\Wolverine.RabbitMQ\Wolverine.RabbitMQ.csproj"/>
     </ItemGroup>
 
+    <!-- GH-6188: the snippets the docs draw from the sample applications that moved to
+         https://github.com/JasperFx/CritterStackSamples live here, one folder per sample, so the docs stay
+         compile-checked by Wolverine's own build -->
+    <ItemGroup>
+        <ProjectReference Include="..\..\Http\Wolverine.Http.Marten\Wolverine.Http.Marten.csproj"/>
+        <ProjectReference Include="..\..\Extensions\Wolverine.FluentValidation\Wolverine.FluentValidation.csproj"/>
+        <ProjectReference Include="..\..\Persistence\Wolverine.EntityFrameworkCore\Wolverine.EntityFrameworkCore.csproj"/>
+        <ProjectReference Include="..\..\Persistence\Wolverine.SqlServer\Wolverine.SqlServer.csproj"/>
+        <ProjectReference Include="..\..\Persistence\Wolverine.Postgresql\Wolverine.Postgresql.csproj"/>
+        <ProjectReference Include="..\..\Wolverine.Grpc\Wolverine.Grpc.csproj"/>
+        <ProjectReference Include="..\..\Wolverine.ServiceDefaults\Wolverine.ServiceDefaults.csproj"/>
+        <ProjectReference Include="..\..\Transports\SignalR\Wolverine.SignalR\Wolverine.SignalR.csproj"/>
+        <ProjectReference Include="..\..\Transports\Pulsar\Wolverine.Pulsar\Wolverine.Pulsar.csproj"/>
+        <ProjectReference Include="..\..\Transports\Pulsar\Wolverine.Aspire.Hosting.Pulsar\Wolverine.Aspire.Hosting.Pulsar.csproj"/>
+        <ProjectReference Include="..\..\Transports\AWS\Wolverine.AmazonSqs\Wolverine.AmazonSqs.csproj"/>
+        <ProjectReference Include="..\..\Transports\AWS\Wolverine.AmazonSns\Wolverine.AmazonSns.csproj"/>
+        <ProjectReference Include="..\..\Transports\AWS\Wolverine.Aspire.Hosting.LocalStack\Wolverine.Aspire.Hosting.LocalStack.csproj"/>
+        <ProjectReference Include="..\..\Transports\GCP\Wolverine.Pubsub\Wolverine.Pubsub.csproj"/>
+        <ProjectReference Include="..\..\Transports\GCP\Wolverine.Aspire.Hosting.Pubsub\Wolverine.Aspire.Hosting.Pubsub.csproj"/>
+        <PackageReference Include="Alba" />
+        <PackageReference Include="Aspire.Hosting" />
+        <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+        <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
+        <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    </ItemGroup>
+
 </Project>

@@ -416,27 +416,6 @@ partial class Build
         {
             Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase
         },
-        new("src/Samples/IncidentService/IncidentService.Tests/IncidentService.Tests.csproj", "CIBobcat")
-        {
-            Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase
-        },
-        new("src/Samples/ProcessManagerViaHandlers/ProcessManagerViaHandlers.Tests/ProcessManagerViaHandlers.Tests.csproj", "CIBobcat")
-        {
-            Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase
-        },
-        new("src/Samples/SagaFaults/SagaFaults.Specs/SagaFaults.Specs.csproj", "CIBobcat")
-        {
-            Postgres = ServerUse.OwnDatabase
-        },
-        new("src/Samples/EventSourcedSagas/EventSourcedSagas.Specs/EventSourcedSagas.Specs.csproj", "CIBobcat")
-        {
-            // Marten on PostgreSQL, Polecat on SQL Server, Fisher on a SQLite file of its own
-            Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase
-        },
-        new("src/Samples/SagaWorkflows/SagaWorkflows.Specs/SagaWorkflows.Specs.csproj", "CIBobcat")
-        {
-            Postgres = ServerUse.OwnDatabase
-        },
 
         // ─── CIExtensions ───
         new("src/Extensions/Wolverine.AI.Tests/Wolverine.AI.Tests.csproj", "CIExtensions"),
@@ -505,7 +484,7 @@ partial class Build
     /// </summary>
     static readonly (string Target, string Workflow, string[] Inputs)[] GateExtras =
     [
-        ("CICommandLineSmoke", "command-line.yml", ["src/Samples/Quickstart/"]),
+        ("CICommandLineSmoke", "command-line.yml", ["src/Testing/CommandLineQuickstart/"]),
         ("CIAotSmoke", "tests.yml", ["src/Testing/Wolverine.AotSmoke", "src/Testing/Wolverine.AI.AotSmoke/"]),
         ("BobcatSamples", "bobcat-samples.yml", ["src/Samples/Bobcat/"]),
         ("CICodegenTest", "command-line.yml", ["src/Testing/ConsoleApp/"]),

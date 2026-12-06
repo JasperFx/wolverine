@@ -110,22 +110,24 @@ repetitive over time. Using Wolverine's transactional middleware support for Mar
 // Note that we're able to avoid doing any kind of asynchronous
 // code in this handler
 [Transactional]
-public static OrderCreated Handle(CreateOrder command, IDocumentSession session)
+public static (OrderCreated, IStorageAction<Order>) Handle(CreateOrder command)
 {
     var order = new Order
     {
+        Id = Guid.CreateVersion7(),
         Description = command.Description
     };
 
-    // Register the new document with Marten
-    session.Store(order);
+    return (
+        // Utilizing Wolverine's "cascading messages" functionality
+        // to have this message sent through Wolverine
+        new OrderCreated(order.Id),
 
-    // Utilizing Wolverine's "cascading messages" functionality
-    // to have this message sent through Wolverine
-    return new OrderCreated(order.Id);
+        // Register the new document with Marten
+        Storage.Insert(order));
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WebApiWithMarten/Order.cs#L50-L69' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_shorthand_order_handler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/WebApiWithMarten/OrderHandlers.cs#L19-L40' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_shorthand_order_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Or if you need to take more control over how the outgoing `OrderCreated` message is sent, you can use this slightly different alternative:
@@ -134,28 +136,29 @@ Or if you need to take more control over how the outgoing `OrderCreated` message
 <a id='snippet-sample_shorthand_order_handler_alternative'></a>
 ```cs
 [Transactional]
-public static ValueTask Handle(
-    CreateOrder command,
-    IDocumentSession session,
-    IMessageBus bus)
+public static (DeliveryMessage<OrderCreated>, IStorageAction<Order>) Handle(CreateUrgentOrder command)
 {
     var order = new Order
     {
+        Id = Guid.CreateVersion7(),
         Description = command.Description
     };
 
-    // Register the new document with Marten
-    session.Store(order);
+    return (
+        // Still a cascading message, but with some control over how
+        // it's sent: this one is discarded if it isn't delivered
+        // within 5 minutes
+        new OrderCreated(order.Id)
+            .WithDeliveryOptions(new DeliveryOptions { DeliverWithin = 5.Minutes() }),
 
-    // Utilizing Wolverine's "cascading messages" functionality
-    // to have this message sent through Wolverine
-    return bus.SendAsync(
-        new OrderCreated(order.Id),
-        new DeliveryOptions { DeliverWithin = 5.Minutes() });
+        // Register the new document with Marten
+        Storage.Insert(order));
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WebApiWithMarten/Order.cs#L74-L96' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_shorthand_order_handler_alternative' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/WebApiWithMarten/OrderHandlers.cs#L45-L66' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_shorthand_order_handler_alternative' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+The full sample is [WebApiWithMarten](https://github.com/JasperFx/CritterStackSamples/tree/main/WebApiWithMarten) in the CritterStackSamples repository.
 
 In both cases Wolverine's transactional middleware for Marten is taking care of registering the Marten session with Wolverine's outbox before you call into the message handler, and
 also calling Marten's `IDocumentSession.SaveChangesAsync()` afterward. Used judiciously, this might allow you to avoid more messy or noisy asynchronous code in your

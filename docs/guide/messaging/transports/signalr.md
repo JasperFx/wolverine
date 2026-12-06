@@ -7,7 +7,7 @@ team has heavily dog-fooded this feature.
 :::
 
 ::: tip
-Much of the sample code is taken from a runnable sample application in the Wolverine codebase called [WolverineChat](https://github.com/JasperFx/wolverine/tree/main/src/Samples/WolverineChat).
+Much of the sample code is taken from a runnable sample application called [WolverineChat](https://github.com/JasperFx/CritterStackSamples/tree/main/WolverineChat).
 :::
 
 The [SignalR library](https://dotnet.microsoft.com/en-us/apps/aspnet/signalr) from Microsoft isn't hard to use from Wolverine for simplistic WebSockets
@@ -36,37 +36,40 @@ use this syntax in the `Program` file of your web application:
 ```cs
 builder.UseWolverine(opts =>
 {
-    // This is the only single line of code necessary
-    // to wire SignalR services into Wolverine itself
-    // This does also call IServiceCollection.AddSignalR()
-    // to register DI services for SignalR as well
-    opts.UseSignalR(o =>
+    var azureSignalR = builder.Configuration.GetConnectionString("azure-signalr");
+    if (string.IsNullOrEmpty(azureSignalR))
     {
-        // Optionally configure the SignalR HubOptions
-        // for the WolverineHub
-        o.ClientTimeoutInterval = 10.Seconds();
-    });
+        // This is the only single line of code necessary
+        // to wire SignalR services into Wolverine itself
+        // This does also call IServiceCollection.AddSignalR()
+        // to register DI services for SignalR as well
+        opts.UseSignalR(o =>
+        {
+            // Optionally configure the SignalR HubOptions
+            // for the WolverineHub
+            o.ClientTimeoutInterval = 10.Seconds();
+        });
+    }
+    else
+    {
+        // Instead of self-hosting, it's also possible to
+        // use Azure SignalR. Only one of the two SignalR
+        // registrations is necessary. Both register the
+        // required services in DI
+        opts.UseAzureSignalR(hub =>
+        {
+            // Optionally configure the SignalR HubOptions
+            // for the WolverineHub
+            hub.ClientTimeoutInterval = 10.Seconds();
+        }, service =>
+        {
+            // And optionally configure the Azure SignalR
+            // options for the connection.
+            service.ApplicationName = "wolverine";
+            service.ConnectionString = azureSignalR;
+        });
+    }
 
-    // Instead of self-hosting, it's also possible to
-    // use Azure SignalR. Only one of the two SignalR
-    // registrations are necessary. Both register the
-    // required services in DI
-    opts.UseAzureSignalR(hub =>
-    {
-        // Optionally configure the SignalR HubOptions
-        // for the WolverineHub
-        hub.ClientTimeoutInterval = 10.Seconds();
-    }, service =>
-    {
-        // And optionally configure the Azure SignalR
-        // options for the connection.
-        service.ApplicationName = "wolverine";
-
-        // You probably want one of these from your
-        // configuration somehow
-        service.ConnectionString = "Endpoint=https://myresource.service.signalr.net;AccessKey=...;Version=1.0;";
-    });
-    
     // Using explicit routing to send specific
     // messages to SignalR
     opts.Publish(x =>
@@ -79,7 +82,7 @@ builder.UseWolverine(opts =>
     });
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineChat/Program.cs#L12-L58' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_signalr_on_server_side' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/WolverineChat/Program.cs#L23-L71' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_signalr_on_server_side' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 That handles the Wolverine configuration and the SignalR service registrations, but you will also need to map
@@ -90,21 +93,17 @@ an HTTP route for the SignalR hub with this Wolverine.SignalR helper:
 ```cs
 var app = builder.Build();
 
-app.UseRouting();
+// wwwroot/index.html and wwwroot/chat.js are the browser side of the chat
+app.UseDefaultFiles();
+app.UseStaticFiles();
 
-app.UseAuthorization();
-
-app.MapStaticAssets();
-app.MapRazorPages()
-    .WithStaticAssets();
-
-// This line puts the SignalR hub for Wolverine at the 
+// This line puts the SignalR hub for Wolverine at the
 // designated route for your clients
 app.MapWolverineSignalRHub("/api/messages");
 
 return await app.RunJasperFxCommands(args);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineChat/Program.cs#L62-L80' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_map_wolverine_signalrhub' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/WolverineChat/Program.cs#L76-L88' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_map_wolverine_signalrhub' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Custom hubs
@@ -150,7 +149,7 @@ like this:
 // message routing
 public interface WolverineChatWebSocketMessage : WebSocketMessage;
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineChat/Server.cs#L7-L12' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverinechatwebsocketmessage' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/WolverineChat/Chat.cs#L14-L18' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverinechatwebsocketmessage' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The Wolverine `WebSocketMessage` marker interface does have a little bit of impact in that:
@@ -169,7 +168,7 @@ public record ResponseMessage(string User, string Text) : WolverineChatWebSocket
 
 public record Ping(int Number) : WolverineChatWebSocketMessage;
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineChat/Server.cs#L14-L20' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_signalr_message_types' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/WolverineChat/Chat.cs#L20-L25' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_signalr_message_types' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 will result in these message type names according to Wolverine:
@@ -249,56 +248,58 @@ builder.UseWolverine(opts =>
 
 It's not mandatory, but in developing and dogfooding the Wolverine.SignalR transport, we've found it helpful to use
 the actual [signalr Javascript library](https://learn.microsoft.com/en-us/aspnet/core/signalr/javascript-client) and
-our sample SignalR application uses that library for the browser to server communication.
+our sample SignalR application uses that library for the browser to server communication. The browser side of the
+sample is a plain static page, `wwwroot/index.html`, and this script,
+[`wwwroot/chat.js`](https://github.com/JasperFx/CritterStackSamples/blob/main/WolverineChat/WolverineChat/wwwroot/chat.js):
 
 ```js
 "use strict";
 
 // Connect to the server endpoint
-var connection = new signalR.HubConnectionBuilder().withUrl("/api/messages").build();
+const connection = new signalR.HubConnectionBuilder().withUrl("/api/messages").build();
 
-//Disable the send button until connection is established.
+// Disable the send button until connection is established.
 document.getElementById("sendButton").disabled = true;
 
 // Receiving messages from the server
 connection.on("ReceiveMessage", function (json) {
-   // Note that you will need to deserialize the raw JSON
-   // string
-   const message = JSON.parse(json);
+    // Note that you will need to deserialize the raw JSON
+    // string
+    const message = JSON.parse(json);
 
-   // The client code will need to effectively do a logical
-   // switch on the message.type. The "real" message is 
-   // the data element
-   if (message.type == 'ping'){
-      console.log("Got ping " + message.data.number);
-   }
-   else{
-      const li = document.createElement("li");
-      document.getElementById("messagesList").appendChild(li);
-      li.textContent = `${message.data.user} says ${message.data.text}`;
-   }
+    // The client code will need to effectively do a logical
+    // switch on the message.type. The "real" message is
+    // the data element
+    if (message.type === "ping") {
+        document.getElementById("pings").textContent = `Got ping ${message.data.number} from the server`;
+    }
+    else {
+        const li = document.createElement("li");
+        document.getElementById("messagesList").appendChild(li);
+        li.textContent = `${message.data.user} says ${message.data.text}`;
+    }
 });
 
 connection.start().then(function () {
-   document.getElementById("sendButton").disabled = false;
+    document.getElementById("sendButton").disabled = false;
 }).catch(function (err) {
-   return console.error(err.toString());
+    return console.error(err.toString());
 });
 
 document.getElementById("sendButton").addEventListener("click", function (event) {
-   const user = document.getElementById("userInput").value;
-   const text = document.getElementById("messageInput").value;
+    const user = document.getElementById("userInput").value;
+    const text = document.getElementById("messageInput").value;
 
-   // Remember that we need to wrap the raw message in this slim
-   // CloudEvents wrapper
-   const message = {type: 'chat_message', data: {'text': text, 'user': user}};
+    // Remember that we need to wrap the raw message in this slim
+    // CloudEvents wrapper
+    const message = { type: "chat_message", data: { text: text, user: user } };
 
-   // The WolverineHub method to call is ReceiveMessage with a single argument
-   // for the raw JSON
-   connection.invoke("ReceiveMessage", JSON.stringify(message)).catch(function (err) {
-      return console.error(err.toString());
-   });
-   event.preventDefault();
+    // The WolverineHub method to call is ReceiveMessage with a single argument
+    // for the raw JSON
+    connection.invoke("ReceiveMessage", JSON.stringify(message)).catch(function (err) {
+        return console.error(err.toString());
+    });
+    event.preventDefault();
 });
 ```
 
@@ -316,30 +317,23 @@ For the most part, sending a message to SignalR is just like sending messages wi
 <!-- snippet: sample_signalr_pinging -->
 <a id='snippet-sample_signalr_pinging'></a>
 ```cs
-public class Pinging : BackgroundService
+public class Pinging(IWolverineRuntime runtime) : BackgroundService
 {
-    private readonly IWolverineRuntime _runtime;
-
-    public Pinging(IWolverineRuntime runtime)
-    {
-        _runtime = runtime;
-    }
-
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
         var number = 0;
-        while (!stoppingToken.IsCancellationRequested)
+
+        while (await timer.WaitForNextTickAsync(stoppingToken))
         {
-            await Task.Delay(1.Seconds(), stoppingToken);
-            
             // This is being published to all connected SignalR
             // applications
-            await new MessageBus(_runtime).PublishAsync(new Ping(++number));
+            await new MessageBus(runtime).PublishAsync(new Ping(++number));
         }
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineChat/Server.cs#L30-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_signalr_pinging' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/WolverineChat/Chat.cs#L36-L52' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_signalr_pinging' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The call above will occasionally send a `Ping` message to all connected clients. But of course, you'll frequently want

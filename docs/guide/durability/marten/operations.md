@@ -152,7 +152,7 @@ public static class TodoListEndpoint
         CreateTodoListRequest request
     )
     {
-        var listId = SequentialGuid.NextPostgresOrder();
+        var listId = Guid.CreateVersion7();
         var result = new TodoListCreated(listId, request.Title);
         var startStream = MartenOps.StartStream<TodoList>(listId, result);
 
@@ -160,8 +160,10 @@ public static class TodoListEndpoint
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TodoWebService/TodoWebService/TodoListEndpoint.cs#L15-L31' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_start_stream_side_effect' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/TodoWebService/TodoList.cs#L28-L44' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_start_stream_side_effect' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+The full sample is [TodoWebService](https://github.com/JasperFx/CritterStackSamples/tree/main/TodoWebService) in the CritterStackSamples repository.
 
 The major advantage of using a Marten side effect is to help keep your Wolverine handlers or HTTP endpoints 
 be a pure function that can be easily unit tested through measuring the expected return values. Using `IMartenOp` also
