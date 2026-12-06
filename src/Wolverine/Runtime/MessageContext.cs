@@ -202,6 +202,13 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
 
     public Task FlushOutgoingMessagesAsync()
     {
+        // GH-6187. Scheduled message changes a side effect asked for inside a transaction, applied now that it
+        // has committed and before the outgoing messages go out
+        if (_scheduledChangesAfterCommit != null)
+        {
+            return applyScheduledChangesThenFlushAsync(false);
+        }
+
         // GH-5016: nothing can be trusted to run after a serverless request completes, so every flush sends
         // inline -- including the plain FlushOutgoingMessages postprocessor of a handler or HTTP endpoint that
         // has no transactional middleware to do it on commit
@@ -224,12 +231,54 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
     /// </summary>
     internal Task FlushOutgoingMessagesFromPipelineAsync()
     {
+        if (_scheduledChangesAfterCommit != null)
+        {
+            return applyScheduledChangesThenFlushAsync(true);
+        }
+
         if (Runtime.Options.Durability.Mode == DurabilityMode.ServerlessWithOutbox)
         {
             return sendAllOutgoingMessagesInlineAsync(true);
         }
 
         return flushOutgoingMessagesAsync(true);
+    }
+
+    private List<Func<CancellationToken, Task>>? _scheduledChangesAfterCommit;
+
+    /// <summary>
+    ///     GH-6187. Is this context enlisted in a transaction of its own, a Marten session or a DbContext, whose commit
+    ///     flushes the outgoing messages?
+    /// </summary>
+    internal bool IsInExternalTransaction => Transaction != null && !ReferenceEquals(Transaction, this);
+
+    /// <summary>
+    ///     GH-6187. Cancel or reschedule scheduled messages once the handler's transaction commits, together with
+    ///     its outgoing messages, so a handler that fails or rolls back changes nothing
+    /// </summary>
+    internal void ApplyScheduledChangeAfterCommit(Func<CancellationToken, Task> change)
+    {
+        (_scheduledChangesAfterCommit ??= new()).Add(change);
+    }
+
+    private async Task applyScheduledChangesThenFlushAsync(bool fromPipeline)
+    {
+        var changes = _scheduledChangesAfterCommit!;
+        _scheduledChangesAfterCommit = null;
+
+        foreach (var change in changes)
+        {
+            await change(Runtime.Cancellation).ConfigureAwait(false);
+        }
+
+        if (Runtime.Options.Durability.Mode == DurabilityMode.ServerlessWithOutbox)
+        {
+            await sendAllOutgoingMessagesInlineAsync(fromPipeline).ConfigureAwait(false);
+        }
+        else
+        {
+            await flushOutgoingMessagesAsync(fromPipeline).ConfigureAwait(false);
+        }
     }
 
     private async Task flushOutgoingMessagesAsync(bool fromPipeline)
@@ -1277,6 +1326,7 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
     public async ValueTask ClearAllAsync()
     {
         Scheduled.Clear();
+        _scheduledChangesAfterCommit = null;
         // System.Threading.Lock's scope is a ref struct, which C# 12 refuses in an async method
         _outstandingLock.Enter();
         try
@@ -1572,6 +1622,7 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         _sagaId = null;
         ScheduledSagaTimeouts = null;
         SupersededSagaTimeouts = null;
+        _scheduledChangesAfterCommit = null;
         _rescheduled = false;
         _eagerIdempotencyStamped = false;
         Tracker = null;

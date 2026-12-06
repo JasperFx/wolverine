@@ -535,6 +535,12 @@ public static (Order, OrderTimeout) Start(StartOrder order, ILogger<Order> logge
 
 ### Finding, Rescheduling and Cancelling Scheduled Messages by GroupId <Badge type="tip" text="7.0" />
 
+::: tip
+Wolverine 7.0 also lets you cancel and reschedule scheduled messages straight from `IMessageBus`, or as side effects
+from handlers and HTTP endpoints, and that covers the in-memory scheduler and ancillary stores too, and tells you
+what it actually changed. See [Cancelling and Rescheduling Scheduled Messages](/guide/messaging/scheduled-cancellation).
+:::
+
 A business entity often owns several scheduled messages: a booking might have a payment reminder and a check-in
 notice waiting. When the booking changes or is cancelled, you need to find that pending work without tracking each
 envelope id yourself. Schedule the messages with the entity's identifier as the envelope's `GroupId`, then manage

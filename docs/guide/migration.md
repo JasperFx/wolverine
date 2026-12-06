@@ -45,6 +45,8 @@ list.
 | A saga type that declares its own `Version` | compiled with warning CS0108 and hid `Saga.Version`, the revision the saga stores check for concurrent updates, so the check could quietly stop working | **startup fails** with `InvalidSagaException` naming the saga type *(BREAKING)* | `Saga.Version` is the saga's revision. Remove your own `Version`, or rename it if it meant something else. A saga that implements `JasperFx.IRevisioned` needs nothing of its own |
 | `ITrackedSession.PlayScheduledMessagesAsync(timeout)` | a local scheduled message ran inline through `InvokeAsync()`, so a failure skipped dead-lettering and compensation and was thrown at the test | the message goes through its local queue as if its time had come: the endpoint's retries, dead-lettering and a saga's `Compensate` methods apply, and the session waits for them. It runs in the caller's async flow, so the queue's ordering and parallelism settings don't apply to it *(BREAKING for tests that expected the exception)* | Pass `playInline: true` to keep the 6.x behaviour. The new `PlayScheduledMessagesAsync(advanceBy:)` and Bobcat's `WhenTimePasses` and `WhenScheduledMessagesAreExecuted` work the same way. See [letting time pass](/guide/testing#letting-time-pass) |
 | A `TimeProvider` registered in the container | not read: scheduling, the durable scheduled message pollers and Wolverine's scheduled retries all used the real clock | the application's clock for whether a message is due, for every message store's and database queue's poller, and for the retries Wolverine schedules itself; housekeeping timers stay on the real clock | None in production. A test with a frozen `FakeTimeProvider` advances it to make durable scheduled work come due. See [scheduling reads the registered `TimeProvider`](#scheduling-reads-the-registered-timeprovider) |
+| `IMessageStore.ScheduledMessages` without a message store | `CancelAsync()` and `RescheduleAsync()` silently did nothing while the in-memory scheduler still ran the message | they cancel and reschedule the messages waiting in the in-memory scheduler | None. See [cancelling and rescheduling scheduled messages](#cancelling-and-rescheduling-scheduled-messages) |
+| A scheduled send held in Wolverine's store for an endpoint without native scheduling | stored as a wrapper envelope with a new random id | the wrapper's id is derived from the scheduled envelope's id, so cancelling by that id finds it | None |
 | A message sent with a `ScheduledTime` already in the past (such as `DateTimeOffset.MinValue`) or a zero `ScheduleDelay` | marked `Scheduled`: a durable local queue left it for the next scheduled-job poll, and a tracked session recorded it as scheduled and could play it a second time | sent right away like any other message | None |
 | Roslyn analyzers | none | **`WolverineFx.Analyzers`**, a dependency of `WolverineFx`: rules `WOLV0001`-`WOLV0004`, all warnings, on by default | Fix what they report, or lower a rule's severity in `.editorconfig` (`dotnet_diagnostic.WOLV0004.severity = none`). Builds that treat warnings as errors fail on them; see [Wolverine's analyzers](#wolverine-s-analyzers-are-on-by-default) |
 | Code generation in the `Production` profile (Wolverine hosts) | `TypeLoadMode.Dynamic`: compiled at runtime | `TypeLoadMode.Static` with `AssertAllPreGeneratedTypesExist`: pre-generated code is required *(BREAKING for applications that deploy without `codegen write`)* | Run `dotnet run -- codegen write` in the build, or call `RestoreV6Defaults()`. See [deploying 7.0 to production](#deploying-7-0-to-production) |
@@ -589,6 +591,25 @@ frozen at a date in the past no longer sees a durable scheduled message or sched
 runs once the test moves the clock past its time. A test that froze the clock and relied on a durable scheduled retry
 firing in real time has to advance the clock now. A production application that registers a `TimeProvider` which is not
 the system clock gets its scheduled work on that clock too.
+
+### Cancelling and rescheduling scheduled messages
+
+7.0 adds `IMessageBus.CancelScheduledAsync()`, `RescheduleScheduledAsync()` and `ScheduleWithCancellationAsync()`,
+the `CancelScheduled` and `RescheduleScheduled` side effects, and `DisableNativeScheduledSend()` on subscribers (GH-6187,
+GH-5602). They're all new API, so nothing needs to change. A few existing behaviours did change along the way:
+
+- Without a message store, `IMessageStore.ScheduledMessages` now works on Wolverine's in-memory scheduler. Before 7.0
+  its `CancelAsync()` and `RescheduleAsync()` did nothing, and the message still ran.
+- A message in the in-memory scheduler can no longer run after a cancel that reported it cancelled. Firing and
+  cancelling race on the scheduled job's own state, and exactly one of them wins.
+- A message scheduled for an endpoint without native scheduling is held in the store inside a wrapper envelope. The
+  wrapper's id used to be a new random id. It's now derived from the id of the envelope you scheduled, so cancelling by
+  that id finds it. Wrappers stored by 6.x keep their random ids, so cancel those by query (such as by `GroupId`).
+- `IScheduledMessages` has two new default interface methods, `TryCancelAsync()` and `TryRescheduleAsync()`, that
+  report what they changed. A custom message store gets a working default and only needs to override them to do the
+  work in one statement.
+
+See [Cancelling and Rescheduling Scheduled Messages](/guide/messaging/scheduled-cancellation).
 
 ### Dead and obsolete flags removed (BREAKING)
 

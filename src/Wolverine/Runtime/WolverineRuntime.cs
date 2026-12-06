@@ -261,6 +261,19 @@ public sealed partial class WolverineRuntime : IWolverineRuntime, IWolverineRunt
 
     internal IScheduledJobProcessor ScheduledJobs { get; private set; } = null!;
 
+    /// <summary>
+    /// GH-6187. Every message waiting in this application's in-memory schedulers, for cancelling and rescheduling
+    /// </summary>
+    internal InMemoryScheduledMessages InMemoryScheduled { get; } = new(new Uri("wolverine://scheduled/in-memory"));
+
+    private NativeScheduledMessages? _nativeScheduled;
+
+    /// <summary>
+    /// GH-6187. The messages this process handed to a broker to schedule natively and that are not due yet
+    /// </summary>
+    internal NativeScheduledMessages NativeScheduled =>
+        _nativeScheduled ??= new NativeScheduledMessages(DurabilitySettings, Logger);
+
     public IMessageInvoker FindInvoker(Type messageType)
     {
         return _invokers[messageType];

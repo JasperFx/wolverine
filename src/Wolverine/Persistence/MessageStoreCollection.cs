@@ -122,6 +122,14 @@ public class MessageStoreCollection : IAgentFamily, IAsyncDisposable
         return preferences.Length == 1 ? preferences[0] : null;
     }
 
+    /// <summary>
+    /// GH-6187. Every ancillary message store, with a multi-tenanted one as itself so it can still route by tenant
+    /// </summary>
+    internal IEnumerable<IMessageStore> AncillaryStores()
+    {
+        return _ancillaryStores.Enumerate().Select(x => x.Value).Distinct();
+    }
+
     public bool HasAnyAncillaryStores()
     {
         return !_ancillaryStores.IsEmpty;

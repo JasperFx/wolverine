@@ -69,6 +69,7 @@ internal class DestinationEndpoint : IDestinationEndpoint
         }
 
         _parent.TrackEnvelopeCorrelation(envelope, Activity.Current);
+        _parent.RememberIfScheduledNatively(envelope);
 
         return _parent.PersistOrSendAsync(envelope);
     }
@@ -113,6 +114,7 @@ internal class DestinationEndpoint : IDestinationEndpoint
         }
 
         _parent.TrackEnvelopeCorrelation(envelope, Activity.Current);
+        _parent.RememberIfScheduledNatively(envelope);
 
         return _parent.PersistOrSendAsync(envelope);
     }

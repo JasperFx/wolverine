@@ -446,6 +446,13 @@ public abstract class Endpoint : ICircuitParameters, IDescribesProperties
     public bool TelemetryEnabled { get; set; } = true;
 
     /// <summary>
+    /// GH-6187. Never hand scheduled messages for this endpoint to the broker's own scheduling, even when the
+    /// transport supports it. Wolverine holds them in its message store (or its in-memory scheduler without one)
+    /// until they are due, which keeps them cancellable and reschedulable through Wolverine
+    /// </summary>
+    public bool NativeScheduledSendDisabled { get; set; }
+
+    /// <summary>
     /// When using <see cref="EndpointMode.Inline"/>, setting this to <c>true</c> will allow
     /// already-ingested messages to continue processing while the receiver is draining, only
     /// deferring messages after the drain has fully completed. When <c>false</c> (the default),

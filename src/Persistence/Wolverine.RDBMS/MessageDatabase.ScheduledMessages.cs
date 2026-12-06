@@ -1,3 +1,4 @@
+using DbConnection = System.Data.Common.DbConnection;
 using JasperFx.Core;
 using Weasel.Core;
 using Wolverine.Persistence.Durability.ScheduledMessageManagement;
@@ -179,6 +180,122 @@ public abstract partial class MessageDatabase<T>
         {
             await conn.CloseAsync();
         }
+    }
+
+    /// <summary>
+    /// GH-6187. One delete of the matching rows still waiting for their time, and a count of the matching rows that
+    /// are already due. A due row stays: the scheduler may have read it already and will run it either way
+    /// </summary>
+    public async Task<ScheduledMessageChangeResult> TryCancelAsync(ScheduledMessageQuery query, DateTimeOffset now,
+        CancellationToken token)
+    {
+        ScheduledMessageSagaFilter.AssertHasCriteria(query);
+
+        if (ScheduledMessageSagaFilter.AppliesTo(query))
+        {
+            var byIds = await ScheduledMessageSagaFilter.ResolveCancellationAsync(this, query, token);
+            if (byIds == null) return ScheduledMessageChangeResult.None;
+            query = byIds;
+        }
+
+        var builder = ToCommandBuilder();
+        builder.Append(
+            $"delete from {QuotedTableNameFor(DatabaseConstants.IncomingTable)} where {DatabaseConstants.Status} = '{EnvelopeStatus.Scheduled}'");
+        writeStillWaiting(builder, now);
+        writeScheduledMessageWhereClause(query, builder);
+
+        await using var conn = await DataSource.OpenConnectionAsync(token);
+        try
+        {
+            var tooLate = await countDueAsync(conn, query, now, token);
+
+            await using var cmd = builder.Compile();
+            cmd.Connection = conn;
+            var cancelled = await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+
+            return new ScheduledMessageChangeResult { Cancelled = cancelled, TooLate = tooLate };
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+    }
+
+    /// <summary>
+    /// GH-6187. One update of the matching rows still waiting for their time, and a count of the matching rows that
+    /// are already due
+    /// </summary>
+    public async Task<ScheduledMessageChangeResult> TryRescheduleAsync(ScheduledMessageQuery query,
+        DateTimeOffset newExecutionTime, DateTimeOffset now, CancellationToken token)
+    {
+        ScheduledMessageSagaFilter.AssertHasCriteria(query);
+
+        if (ScheduledMessageSagaFilter.AppliesTo(query))
+        {
+            var byIds = await ScheduledMessageSagaFilter.ResolveCancellationAsync(this, query, token);
+            if (byIds == null) return ScheduledMessageChangeResult.None;
+            query = byIds;
+        }
+
+        var builder = ToCommandBuilder();
+        builder.Append(
+            $"update {QuotedTableNameFor(DatabaseConstants.IncomingTable)} set {DatabaseConstants.ExecutionTime} = ");
+        builder.AppendParameter(newExecutionTime.ToUniversalTime());
+        builder.Append($" where {DatabaseConstants.Status} = '{EnvelopeStatus.Scheduled}'");
+        writeStillWaiting(builder, now);
+        writeScheduledMessageWhereClause(query, builder);
+
+        await using var conn = await DataSource.OpenConnectionAsync(token);
+        try
+        {
+            var tooLate = await countDueAsync(conn, query, now, token);
+
+            await using var cmd = builder.Compile();
+            cmd.Connection = conn;
+            var rescheduled = await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+
+            return new ScheduledMessageChangeResult { Rescheduled = rescheduled, TooLate = tooLate };
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+    }
+
+    private async Task<int> countDueAsync(DbConnection conn, ScheduledMessageQuery query, DateTimeOffset now,
+        CancellationToken token)
+    {
+        var builder = ToCommandBuilder();
+        builder.Append(
+            $"select count(*) from {QuotedTableNameFor(DatabaseConstants.IncomingTable)} where {DatabaseConstants.Status} = '{EnvelopeStatus.Scheduled}'");
+        writeAlreadyDue(builder, now);
+        writeScheduledMessageWhereClause(query, builder);
+
+        await using var cmd = builder.Compile();
+        cmd.Connection = conn;
+        var count = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+
+        return count is null or DBNull ? 0 : Convert.ToInt32(count);
+    }
+
+    /// <summary>
+    /// GH-6187. Only rows whose execution time is still ahead of <paramref name="now"/>, or that have none
+    /// </summary>
+    protected virtual void writeStillWaiting(DbCommandBuilder builder, DateTimeOffset now)
+    {
+        builder.Append(
+            $" and ({DatabaseConstants.ExecutionTime} is null or {DatabaseConstants.ExecutionTime} > ");
+        builder.AppendParameter(now.ToUniversalTime());
+        builder.Append(")");
+    }
+
+    /// <summary>
+    /// GH-6187. Only rows whose execution time has come by <paramref name="now"/>
+    /// </summary>
+    protected virtual void writeAlreadyDue(DbCommandBuilder builder, DateTimeOffset now)
+    {
+        builder.Append($" and {DatabaseConstants.ExecutionTime} <= ");
+        builder.AppendParameter(now.ToUniversalTime());
     }
 
     public async Task<IReadOnlyList<ScheduledMessageCount>> SummarizeAsync(string serviceName, CancellationToken token)

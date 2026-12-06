@@ -13,6 +13,9 @@ public class BatchedSender : ISender, ISenderRequiresCallback, IConditionalNativ
     private readonly ILogger _logger;
 
     private readonly ISenderProtocol _protocol;
+
+    // GH-6187. The protocol may support native cancellation of scheduled messages
+    internal ISenderProtocol Protocol => _protocol;
     private readonly int _batchSize;
     private readonly IBlock<Envelope> _serializing;
     private ISenderCallback? _callback;
