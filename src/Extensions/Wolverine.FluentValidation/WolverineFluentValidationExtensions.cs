@@ -5,6 +5,7 @@ using JasperFx.Core.IoC;
 using JasperFx.Core.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Wolverine.ErrorHandling;
 using Wolverine.FluentValidation.Internals;
@@ -79,18 +80,26 @@ public static class WolverineFluentValidationExtensions
         {
             if (behavior == RegistrationBehavior.DiscoverAndRegisterValidators)
             {
+                // GH-6193: scan the application assembly the host is going to settle on, without assigning it.
+                // Writing JasperFx's guess into ApplicationAssembly made it look like an explicit choice, so under
+                // WebApplicationFactory / Alba the test project was scanned for handlers instead of the application
+                // IHostEnvironment.ApplicationName names (the GH-5667 fix never ran)
+                var assemblies = options.Assemblies.ToList();
                 if (options.ApplicationAssembly == null)
                 {
                     using var provider = options.Services.BuildServiceProvider();
                     var jasperFxOptions = provider.GetService<IOptions<JasperFxOptions>>();
-                    if (jasperFxOptions?.Value != null)
-                    {
-                        options.ApplicationAssembly = jasperFxOptions.Value.ApplicationAssembly;
-                    }
-                    else
+                    if (jasperFxOptions?.Value == null)
                     {
                         throw new InvalidOperationException(
                             "Wolverine (and JasperFx) have not been able to determine the ApplicationAssembly. Please set that explicitly");
+                    }
+
+                    var application = options.ProvisionalApplicationAssembly(provider.GetService<IHostEnvironment>(),
+                        jasperFxOptions.Value);
+                    if (application != null && !assemblies.Contains(application))
+                    {
+                        assemblies.Insert(0, application);
                     }
                 }
 
@@ -99,7 +108,7 @@ public static class WolverineFluentValidationExtensions
                 if (includeInternalTypes)
                 {
                     var scanResults =
-                        global::FluentValidation.AssemblyScanner.FindValidatorsInAssemblies(options.Assemblies,
+                        global::FluentValidation.AssemblyScanner.FindValidatorsInAssemblies(assemblies,
                             includeInternalTypes: true);
 
                     foreach (var result in scanResults)
@@ -116,7 +125,7 @@ public static class WolverineFluentValidationExtensions
                 {
                     options.Services.Scan(x =>
                     {
-                        foreach (var assembly in options.Assemblies) x.Assembly(assembly);
+                        foreach (var assembly in assemblies) x.Assembly(assembly);
 
                         x.ConnectImplementationsToTypesClosing(typeof(IValidator<>),
                             type => type.HasConstructorsWithArguments()
