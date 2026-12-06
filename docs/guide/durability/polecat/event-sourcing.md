@@ -1013,3 +1013,92 @@ public static StudentSubscribedToCourse Handle(
     // ...
 }
 ```
+
+### Implied Tags <Badge type="tip" text="7.0" />
+
+As with Marten, an event can carry its own DCB tags with Polecat 6, so no `WithTag()` is needed where it is appended:
+`[DcbTag]` members, tag rules (`opts.Events.TagWith<TEvent>(...)` or `TagEventsBy(...)`), and tag types discovered
+from the strong-typed identity of an aggregate projection (on by default). The tags are applied wherever Polecat builds
+the event, including a `[DcbModel]` or `[BoundaryModel]` handler's appends and an HTTP endpoint's. See
+[Implied Tags](/guide/durability/marten/event-sourcing#implied-tags) on the Marten page for the full walk-through.
+
+<!-- snippet: sample_polecat_implied_dcb_tags_events -->
+<a id='snippet-sample_polecat_implied_dcb_tags_events'></a>
+```cs
+public record WorkshopId(Guid Value);
+
+public record AttendeeId(Guid Value);
+
+// Tagged through [DcbTag] members only
+public record WorkshopScheduled([property: DcbTag] WorkshopId Workshop, int Capacity);
+
+public record WorkshopExtended([property: DcbTag] WorkshopId Workshop, int ExtraSeats);
+
+// Tagged through a tag rule only: the attendee is a plain Guid, which no [DcbTag] member could tag
+public record AttendeeRegistered(Guid Attendee, string Name);
+
+public record AttendeeCheckedIn(Guid Attendee);
+
+// Both: [DcbTag] tags the workshop, a tag rule tags the attendee
+public record SeatReserved([property: DcbTag] WorkshopId Workshop, Guid Attendee);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PolecatTests/Dcb/ImpliedTags/WorkshopDomain.cs#L12-L31' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_polecat_implied_dcb_tags_events' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_polecat_implied_dcb_tags_configuration -->
+<a id='snippet-sample_polecat_implied_dcb_tags_configuration'></a>
+```cs
+opts.Services.AddPolecat(m =>
+    {
+        m.ConnectionString = Servers.SqlServerConnectionString;
+        m.DatabaseSchemaName = "implied_dcb_tags";
+
+        // A [DcbTag] member or a tag rule never registers its tag type
+        m.Events.RegisterTagType<WorkshopId>("workshop").ForAggregate<SeatAllocation>();
+        m.Events.RegisterTagType<AttendeeId>("attendee").ForAggregate<SeatAllocation>();
+
+        // Tag rules for the events that carry the attendee as a plain Guid
+        m.Events.TagWith<AttendeeRegistered>(e => new AttendeeId(e.Attendee));
+        m.Events.TagWith<AttendeeCheckedIn>(e => new AttendeeId(e.Attendee));
+        m.Events.TagWith<SeatReserved>(e => new AttendeeId(e.Attendee));
+
+        // No RegisterTagType<RoomId>(): tag type discovery (on by default) registers the
+        // projection's identity as a tag type
+        m.Projections.Add<RoomScheduleProjection>(ProjectionLifecycle.Live);
+    })
+    .UseLightweightSessions()
+    // Forward committed events, with their implied tags, to Wolverine handlers
+    .IntegrateWithWolverine(i => i.UseFastEventForwarding = true);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PolecatTests/Dcb/ImpliedTags/implied_dcb_tags_6207.cs#L46-L70' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_polecat_implied_dcb_tags_configuration' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_polecat_implied_dcb_tags_handler -->
+<a id='snippet-sample_polecat_implied_dcb_tags_handler'></a>
+```cs
+// A decision over both: the workshop's events are tagged by [DcbTag], the attendee's by a tag rule, and the
+// SeatReserved it appends gets both tags the same way, with no WithTag anywhere
+public record ReserveSeat(WorkshopId Workshop, AttendeeId Attendee);
+
+public static class ReserveSeatHandler
+{
+    public static EventTagQuery Load(ReserveSeat command)
+        => EventTagQuery.For(command.Workshop).AndEventsOfType<WorkshopScheduled, WorkshopExtended, SeatReserved>()
+            .Or(command.Attendee).AndEventsOfType<AttendeeRegistered>();
+
+    public static SeatReserved Handle(ReserveSeat command, [DcbModel] SeatAllocation? allocation)
+    {
+        if (allocation is not { Scheduled: true }) throw new InvalidOperationException("The workshop was never scheduled");
+        if (!allocation.Registered) throw new InvalidOperationException("The attendee never registered");
+        if (allocation.Reserved >= allocation.Capacity) throw new InvalidOperationException("The workshop is full");
+
+        return new SeatReserved(command.Workshop, command.Attendee.Value);
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PolecatTests/Dcb/ImpliedTags/WorkshopDomain.cs#L85-L107' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_polecat_implied_dcb_tags_handler' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+A concurrent decision over the same boundary fails with a `DcbConcurrencyException`, which a retry policy
+(`opts.OnException<DcbConcurrencyException>().RetryTimes(3)`) decides again, and which Wolverine.Http maps to a
+`409 Conflict`.
