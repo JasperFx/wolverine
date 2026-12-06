@@ -382,8 +382,7 @@ message type nor envelope ids) and matches the rest in memory. The outbox is nor
 `CancelScheduledGroupAsync()` to cost more while a broker has been down for a while and the outbox has piled up.
 
 This works with every relational message store: PostgreSQL, SQL Server, MySQL, SQLite and Oracle, and Marten, Polecat,
-Fisher and EF Core on top of them, and with RavenDB. The CosmosDB store doesn't look in its outbox yet, so a natively
-scheduled message waiting there is still reported as `NotCancellable`.
+Fisher and EF Core on top of them, and with RavenDB and CosmosDB.
 
 ## Through the message store
 
