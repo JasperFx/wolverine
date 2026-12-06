@@ -8,8 +8,9 @@ returned from a message handler or an HTTP endpoint, wherever Wolverine is holdi
 * In the message store (the database backed [durable inbox](/guide/durability/)), including ancillary stores and the
   tenant's own database when you use a database per tenant
 * In Wolverine's in-memory scheduler, which is what you get with buffered local queues or with no message store at all
-* In a message broker that scheduled the message natively. Wolverine can't take those back today, but it will
-  tell you so instead of pretending. See [Natively scheduled messages](#natively-scheduled-messages) below.
+* In a message broker that scheduled the message natively. Azure Service Bus can cancel and reschedule those if you
+  opt in. For the other brokers Wolverine can't take them back, but it will tell you so instead of pretending. See
+  [Natively scheduled messages](#natively-scheduled-messages) below.
 
 ## Identifying scheduled messages
 
@@ -115,7 +116,8 @@ Every one of these calls returns a `ScheduledMessageChangeResult`:
   they may still run. When you cancel by envelope id, an id Wolverine no longer has waiting counts as too late as
   well, and that includes a message that already ran and is gone
 * `NotCancellable` is how many matching messages a message broker scheduled natively, which Wolverine can't cancel
-  or move there
+  or move there. With Azure Service Bus and `EnableNativeScheduledCancellation()`, that's only a message that hasn't
+  reached Azure Service Bus yet, or one whose sequence number Wolverine can't find
 
 Wolverine never half cancels a message. A scheduled message is either still waiting and gets changed, or it's too
 late. "Due" is decided by the application's clock, meaning the `TimeProvider` you registered in your container, or
@@ -239,8 +241,8 @@ them. Once the broker has the message though, Wolverine has nothing left to canc
 this process scheduled natively until they're due, so cancelling or rescheduling reports them as `NotCancellable`
 rather than quietly claiming success. That memory is per process and isn't durable.
 
-Azure Service Bus does support native cancellation, and that's being worked on in
-[GH-3475](https://github.com/JasperFx/wolverine/issues/3475).
+The exception is Azure Service Bus, which can cancel a message it scheduled if you opt in. See
+[Azure Service Bus](#azure-service-bus) below.
 
 If you need those messages to stay cancellable, tell Wolverine to keep scheduled messages for that endpoint in its own
 store with `DisableNativeScheduledSend()`. They're held in the durable inbox (or the in-memory scheduler without a
@@ -290,6 +292,56 @@ public async Task an_endpoint_that_disables_native_scheduling_keeps_its_messages
 ```
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Runtime/Scheduled/cancelling_and_rescheduling_scheduled_messages.cs#L184-L219' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_natively_scheduled_messages_are_not_cancellable' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+### Azure Service Bus
+
+Azure Service Bus hands back a sequence number for every message it schedules, and it can cancel a scheduled message
+by that number. Opt in on the broker, and Wolverine keeps those sequence numbers so the same calls from above cancel
+and reschedule messages Azure Service Bus is holding:
+
+```cs
+opts.UseAzureServiceBus(connectionString).EnableNativeScheduledCancellation();
+
+opts.PublishMessage<PaymentReminder>().ToAzureServiceBusQueue("reminders");
+
+// Somewhere else
+var scheduled = await bus.ScheduleWithCancellationAsync(new PaymentReminder(bookingId), 3.Days());
+
+// Later
+var result = await scheduled.CancelAsync();
+// or bus.CancelScheduledGroupAsync(...), bus.RescheduleScheduledAsync(...), the CancelScheduled side effect...
+```
+
+Here's how it works, and what it costs:
+
+* It's off by default. With it on, every scheduled message goes to Azure Service Bus through `ScheduleMessageAsync()`,
+  one round trip per message, instead of riding along in a batch with everything else. Messages that aren't scheduled
+  are batched exactly as before. If a queue or topic schedules a lot of messages you'll never cancel, leave it out
+  with `DisableNativeScheduledCancellation()` on its subscriber configuration.
+* It applies to every queue and topic of that broker, including the namespaces of tenants you added with
+  `AddTenantByConnectionString()`. A message scheduled for a tenant is cancelled in that tenant's namespace.
+* With a relational message store (PostgreSQL, SQL Server, MySQL or SQLite, and Marten, Polecat and EF Core on top of
+  them), Wolverine keeps each sequence number in a new `wolverine_native_scheduled` table in the main store, along with
+  the destination, the tenant id, the group id and a copy of the envelope. That's what lets any node cancel or
+  reschedule the message, including the node that scheduled it after a restart. The table is only created when you opt
+  in, and Wolverine clears out the rows of messages that are already due as it goes.
+* Without a message store, or with one that doesn't have that table (Oracle, RavenDB, CosmosDB), the sequence numbers
+  only live in the memory of the process that scheduled the messages, so only that process can cancel them.
+* A message that hasn't reached Azure Service Bus yet, say one still sitting in the outbox, has no sequence number, so
+  cancelling it reports `NotCancellable`.
+* A message Azure Service Bus already delivered, or one somebody else already cancelled, comes back as `TooLate`.
+* Azure Service Bus can't move a scheduled message, so rescheduling one schedules a copy at the new time first and then
+  cancels the original. The copy keeps the same Wolverine envelope id, so the `IScheduledMessage` handle and anything
+  else that cancels by envelope id still finds it, but gets an Azure Service Bus `MessageId` of its own so duplicate
+  detection on the queue doesn't throw it away. If the original turns out to be too late, Wolverine cancels the copy
+  again and reports `TooLate`. The worst case, a failure while taking the copy back, is the message being delivered
+  twice, never lost.
+
+::: warning
+The Azure Service Bus emulator (2.0.1 at the time of writing) has a bug: it takes a cancelled scheduled message off
+the queue, but still delivers it when its time comes. Real Azure Service Bus doesn't. Don't be surprised by cancelled
+messages showing up in local testing against the emulator.
+:::
 
 ## Through the message store
 

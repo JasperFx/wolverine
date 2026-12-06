@@ -608,6 +608,11 @@ GH-5602). They're all new API, so nothing needs to change. A few existing behavi
 - `IScheduledMessages` has two new default interface methods, `TryCancelAsync()` and `TryRescheduleAsync()`, that
   report what they changed. A custom message store gets a working default and only needs to override them to do the
   work in one statement.
+- Azure Service Bus can cancel and reschedule the messages it scheduled natively with the new, opt-in
+  `EnableNativeScheduledCancellation()` (GH-3475). Turning it on adds a `wolverine_native_scheduled` table to the main
+  relational message store on the next migration, and sends each scheduled message to Azure Service Bus on its own
+  instead of in a batch. Nothing changes if you don't turn it on. `IMessageStore` has a new default interface member,
+  `NativeScheduledMessages`, that a custom message store doesn't need to implement.
 
 See [Cancelling and Rescheduling Scheduled Messages](/guide/messaging/scheduled-cancellation).
 
