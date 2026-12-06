@@ -838,9 +838,11 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
             list.Add(envelope);
         }
 
+        // GH-6204. Unowned, as the outbox recovery reads them before it discards and claims them. A store may claim only
+        // the rows that are still unowned, so a row another node owns is never taken from it
         foreach (var envelope in list)
         {
-            await thePersistence.Outbox.StoreOutgoingAsync(envelope, 111);
+            await thePersistence.Outbox.StoreOutgoingAsync(envelope, TransportConstants.AnyNode);
         }
 
         var toDiscard = new[] { list[2], list[3], list[7] };
