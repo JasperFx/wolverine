@@ -71,6 +71,13 @@ public class BatchedSender : ISender, ISenderRequiresCallback, IConditionalNativ
 
     public async Task<bool> PingAsync()
     {
+        // GH-6229. A protocol that can probe its broker answers itself, so nothing is written into the destination,
+        // and the answer is whether the broker was reached rather than whether the protocol returned
+        if (_protocol is ISenderProtocolWithPing probe)
+        {
+            return await probe.PingAsync();
+        }
+
         if (_callback == null)
         {
             throw new InvalidOperationException("This sender has not been registered.");

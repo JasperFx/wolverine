@@ -21,9 +21,43 @@ public class CompoundListener : IListener
 {
     public readonly List<IListener> Inner = new();
 
+    // GH-6227. Guards Inner against TryReplace once the listener is stopping
+    private readonly object _lock = new();
+    private bool _stopped;
+
     public CompoundListener(Uri address)
     {
         Address = address;
+    }
+
+    /// <summary>
+    ///     GH-6227. Swaps one of the inner listeners for a new one, so that one broker connection (a tenant's, under
+    ///     broker-per-tenant) can be rebuilt without stopping the others. Returns false once this listener is stopping
+    ///     or <paramref name="current" /> is no longer one of its listeners; the caller then still owns
+    ///     <paramref name="replacement" /> and has to dispose it. On true, the caller still owns
+    ///     <paramref name="current" />
+    /// </summary>
+    public bool TryReplace(IListener current, IListener replacement)
+    {
+        lock (_lock)
+        {
+            if (_stopped) return false;
+
+            var index = Inner.IndexOf(current);
+            if (index < 0) return false;
+
+            Inner[index] = replacement;
+            return true;
+        }
+    }
+
+    private IListener[] stopAndTakeInner()
+    {
+        lock (_lock)
+        {
+            _stopped = true;
+            return Inner.ToArray();
+        }
     }
 
     public IHandlerPipeline? Pipeline => Inner.First().Pipeline;
@@ -41,7 +75,7 @@ public class CompoundListener : IListener
     public async ValueTask DisposeAsync()
     {
         var exceptions = new List<Exception>();
-        foreach (var listener in Inner)
+        foreach (var listener in stopAndTakeInner())
         {
             try
             {
@@ -62,7 +96,7 @@ public class CompoundListener : IListener
     public async ValueTask StopAsync()
     {
         var exceptions = new List<Exception>();
-        foreach (var listener in Inner)
+        foreach (var listener in stopAndTakeInner())
         {
             try
             {

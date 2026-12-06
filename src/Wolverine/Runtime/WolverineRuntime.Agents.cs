@@ -339,6 +339,15 @@ public partial class WolverineRuntime : IAgentRuntime
 
     private async Task startAgentsAsync()
     {
+        // GH-6226. A command started beside a running Solo application (kafka-replay). It must not clear the node
+        // table, release the running application's inbox and outbox rows, poll its scheduled messages or run its
+        // agents and recurring schedules. It keeps its own per-process node number, so the release on stop only
+        // touches what it took itself
+        if (Options.Durability.Mode == DurabilityMode.Solo && Options.Durability.SoloStartWithoutNodeAgents)
+        {
+            return;
+        }
+
         if (Storage is NullMessageStore)
         {
             // A Solo host is always logically node 1, even with no durable store to coordinate

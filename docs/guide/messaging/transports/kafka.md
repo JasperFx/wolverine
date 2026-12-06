@@ -272,6 +272,14 @@ is the consumer flushed and closed. So a deploy or a restart doesn't hand the ne
 did. Anything still running when the drain times out isn't committed, and gets redelivered like it would after a
 crash.
 
+A rebalance gets the same treatment for the partitions it takes away. When a deploy, a scale out or a restart moves a
+partition to another node, the node giving it up waits for the messages still running on that partition before it
+lets go, then commits their offsets, so the next owner doesn't run them a second time while they're still running here.
+The wait is bounded by `DurabilitySettings.DrainTimeout`, and never more than 30 seconds: Dekaf doesn't heartbeat
+while it waits, and the broker's `group.consumer.session.timeout.ms` (45 seconds by default) would otherwise fence the
+node. A message still running after that is logged as a warning and redelivered to the next owner. Raising
+`MaxPollInterval` doesn't lengthen this wait.
+
 ### Offset Commit Behavior in the Listener
 
 The `KafkaListener` advances the consumer offset (commits the *specific* `TopicPartitionOffset` of the
@@ -534,6 +542,14 @@ There is also a CLI verb wrapping the same API:
 dotnet run -- kafka-replay orders --from-timestamp 2026-06-18T12:00:00Z
 dotnet run -- kafka-replay orders --from-offset 1500 --to-offset 2000 --partitions 0,1
 ```
+
+The command is meant to run while the application itself is up. It starts the application's host with every
+external listener disabled, so it never joins the application's consumer groups or drains its queues, while
+handlers, local queues and senders run as usual. When the application uses `DurabilityMode.Solo`, the command's
+host also starts without Solo's node agents and scheduled message polling, and under a node number of its own, so it
+leaves the running application's inbox and outbox rows alone. The rest of the host starts too, including your own
+hosted services and, in a web application, the web server, so run the command where it does not need the running
+application's port.
 
 ::: warning Replayed messages are re-handled
 Each replayed record flows through your handlers again, exactly like live consumption. Handlers should be
@@ -1063,6 +1079,19 @@ retry-tier listeners.
 [Topic replay](#replaying-a-topic) is bound to the default cluster only; it is not currently fanned out per tenant.
 :::
 
+### When a cluster's consumer stops for good <Badge type="tip" text="7.0" />
+
+A Kafka consumer stops fetching for good after an authentication failure or an error of its consumer group, such as
+`GroupAuthorizationFailed`. After three such failures in a row, Wolverine rebuilds the listener with a new consumer:
+5 seconds later, doubling with each rebuild that does not help, up to 2 minutes. Each cluster keeps its own count, so
+one tenant whose credentials were revoked doesn't hurry the rebuilds of another, and only that tenant's listener is
+rebuilt: the default cluster's consumer and the other tenants' keep their partitions and don't rebalance. While a
+listener waits for its rebuild, the transport health check reports Degraded.
+
+Fetch errors that concern a single partition (a missing topic ACL, an out-of-range offset under
+`AutoOffsetReset.None`) don't stop the consumer and don't trigger a rebuild, because a new consumer can't fix them. The
+partition is fetched again after its backoff and the error is logged until you fix the cause.
+
 ## Non-Blocking Retry Topics
 
 For pure-Kafka apps that can't lean on a database, Wolverine offers **Spring/Uber-style non-blocking retry
@@ -1288,7 +1317,14 @@ The flag is per-endpoint, so externally-owned and owned topics can coexist in th
 `ExternallyOwned()` and the [Topic Creation Options](#topic-creation-options) above are the two ends of a single spectrum: use `Specification()` / `TopicCreation()` to customize how Wolverine creates topics you *do* own, and `ExternallyOwned()` to bow out entirely for topics you don't. They compose freely -- you can mix all three on listeners in the same host.
 
 ::: tip
-`dotnet run -- resources check` is **not** skipped for externally-owned topics. The check sends a small "ping" probe to verify each topic is reachable, which requires `Produce` access on that topic (or `KafkaUsage.ConsumeOnly` at the transport level, which skips the probe entirely). If your externally-owned topics are consume-only at the topic level but the transport publishes to other topics, prefer running `resources check` against a limited configuration, or skip it for those topics.
+`dotnet run -- resources check` is **not** skipped for externally-owned topics. The check reads each topic's metadata through the admin client, with topic auto-creation off, so it needs `Describe` access on the topic and writes nothing into it.
+:::
+
+::: info
+Wolverine writes nothing into a topic to probe the broker. When a sender has been latched after a Kafka outage,
+the probe that decides whether to resume it reads the topic's metadata, with auto-creation off, and resumes the
+sender only once the cluster answers. Before 7.0 that probe produced a raw `ping` record into the application's
+topic, which a consumer that is not Wolverine (a Kafka Connect sink, a schema registry deserializer) could not read.
 :::
 
 ## Disabling all Sending

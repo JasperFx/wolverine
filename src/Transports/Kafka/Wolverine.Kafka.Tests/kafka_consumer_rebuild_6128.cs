@@ -16,7 +16,8 @@ public class kafka_consumer_rebuild_6128
     [Fact]
     public void a_non_retriable_kafka_error_ends_the_consumer()
     {
-        var error = new KafkaException(ErrorCode.TopicAuthorizationFailed, "not allowed");
+        // GH-6227: one that is not an error Dekaf delivers for a single partition, as TopicAuthorizationFailed is
+        var error = new KafkaException(ErrorCode.GroupAuthorizationFailed, "not allowed");
         error.IsRetriable.ShouldBeFalse();
 
         KafkaListener.IsConsumerEnded(error).ShouldBeTrue();
@@ -35,9 +36,9 @@ public class kafka_consumer_rebuild_6128
     public void the_kafka_error_inside_another_exception_decides()
     {
         var wrapped = new InvalidOperationException("consume failed",
-            new KafkaException(ErrorCode.OffsetOutOfRange, "out of range"));
+            new KafkaException(ErrorCode.GroupAuthorizationFailed, "not allowed"));
 
-        KafkaListener.IsConsumerEnded(wrapped).ShouldBe(!((KafkaException)wrapped.InnerException!).IsRetriable);
+        KafkaListener.IsConsumerEnded(wrapped).ShouldBeTrue();
     }
 
     [Fact]
