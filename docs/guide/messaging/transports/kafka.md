@@ -543,6 +543,14 @@ dotnet run -- kafka-replay orders --from-timestamp 2026-06-18T12:00:00Z
 dotnet run -- kafka-replay orders --from-offset 1500 --to-offset 2000 --partitions 0,1
 ```
 
+The command is meant to run while the application itself is up. It starts the application's host with every
+external listener disabled, so it never joins the application's consumer groups or drains its queues, while
+handlers, local queues and senders run as usual. When the application uses `DurabilityMode.Solo`, the command's
+host also starts without Solo's node agents and scheduled message polling, and under a node number of its own, so it
+leaves the running application's inbox and outbox rows alone. The rest of the host starts too, including your own
+hosted services and, in a web application, the web server, so run the command where it does not need the running
+application's port.
+
 ::: warning Replayed messages are re-handled
 Each replayed record flows through your handlers again, exactly like live consumption. Handlers should be
 **idempotent** (the same expectation as any at-least-once reprocessing). If you use the durable inbox,
