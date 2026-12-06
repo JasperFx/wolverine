@@ -20,8 +20,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="Alba" Version="9.0.0" />
-    <!-- The .NET Aspire samples (src/Samples/AspireWithRabbitMq, src/Samples/AspireWithKafka). Keep these on
-         the same version as the Aspire.AppHost.Sdk those AppHost projects declare. -->
+    <!-- The Aspire AppHost Wolverine.Aspire.Hosting.Tests starts (src/Testing/AspireTestApps). Keep these on
+         the same version as the Aspire.AppHost.Sdk that AppHost project declares. -->
     <PackageVersion Include="Aspire.Hosting.Kafka" Version="13.6.5" />
     <PackageVersion Include="Aspire.Hosting.RabbitMQ" Version="13.6.5" />
     <!-- Wolverine's own Aspire hosting integrations (WolverineFx.Aspire.Hosting.*, GH-5603/5604/5605) and their

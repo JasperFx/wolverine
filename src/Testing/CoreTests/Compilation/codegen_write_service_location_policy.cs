@@ -270,7 +270,7 @@ public static class TransparentWidgetHandler
     }
 }
 
-// --- Quickstart-shaped fixtures (mirror src/Samples/Quickstart) ---
+// --- Quickstart-shaped fixtures (mirror src/Testing/CommandLineQuickstart) ---
 
 public class QuickstartUserRepository;
 public class QuickstartIssueRepository;

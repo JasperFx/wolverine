@@ -16,7 +16,8 @@ using Wolverine.Tracking;
 namespace Wolverine.Bobcat;
 
 // GH-5415: vocabulary for specifying event-sourced sagas -- their snapshot, completion, retention and history -- and a
-// service that refuses to start. Written with the specifications in src/Samples/EventSourcedSagas, wording awaiting
+// service that refuses to start. Written with the specifications of the EventSourcedSagas sample (now in JasperFx/CritterStackSamples; the framework
+// checks among them are in Wolverine.Bobcat.Tests), wording awaiting
 // review in SPEC-REVIEW-5415.md.
 public partial class WolverineScenario
 {

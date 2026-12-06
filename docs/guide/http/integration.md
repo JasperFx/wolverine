@@ -20,7 +20,7 @@ dotnet add package WolverineFx.HTTP
 ```
 
 ::: tip
-The [sample project for this page is on GitHub](https://github.com/JasperFx/wolverine/tree/main/src/Samples/TodoWebService/TodoWebService).
+The [sample project for this page is on GitHub](https://github.com/JasperFx/CritterStackSamples/tree/main/TodoWebService/TodoWebService).
 :::
 
 From there, let's jump into the application bootstrapping. Stealing the [sample "Todo" project idea from the Minimal API documentation](https://learn.microsoft.com/en-us/aspnet/core/tutorials/min-web-api?tabs=visual-studio) (and
@@ -29,24 +29,27 @@ shifting to [Marten](https://martendb.io) for persistence just out of personal p
 <!-- snippet: sample_bootstrapping_wolverine_http -->
 <a id='snippet-sample_bootstrapping_wolverine_http'></a>
 ```cs
-using Marten;
-using JasperFx;
-using JasperFx.Resources;
-using Wolverine;
-using Wolverine.Http;
-using Wolverine.Marten;
-
 var builder = WebApplication.CreateBuilder(args);
+
+var connectionString = builder.Configuration.GetConnectionString("postgres")
+                       ?? throw new InvalidOperationException("No ConnectionStrings:postgres configured");
 
 // Adding Marten for persistence
 builder.Services.AddMarten(opts =>
     {
-        opts.Connection(builder.Configuration.GetConnectionString("Marten")!);
+        opts.Connection(connectionString);
         opts.DatabaseSchemaName = "todo";
-    })
-    .IntegrateWithWolverine();
 
-builder.Services.AddResourceSetupOnStartup();
+        // Create the todo_web_service database itself if it isn't there yet
+        opts.CreateDatabasesForTenants(c =>
+            c.MaintenanceDatabase(new NpgsqlConnectionStringBuilder(connectionString) { Database = "postgres" }.ConnectionString)
+                .ForTenant()
+                .CheckAgainstPgDatabase());
+    })
+    // Marten is Wolverine's transactional inbox and outbox
+    .IntegrateWithWolverine()
+    // Build the schema (Marten's and Wolverine's tables) when the application starts
+    .ApplyAllDatabaseChangesOnStartup();
 
 // Wolverine usage is required for WolverineFx.Http
 builder.Host.UseWolverine(opts =>
@@ -76,10 +79,10 @@ app.MapWolverineEndpoints();
 
 return await app.RunJasperFxCommands(args);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TodoWebService/TodoWebService/Program.cs#L1-L49' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bootstrapping_wolverine_http' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/TodoWebService/Program.cs#L22-L73' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bootstrapping_wolverine_http' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-Do note that the only thing in that sample that pertains to `WolverineFx.Http` itself is the call to `IEndpointRouteBuilder.MapWolverineEndpoints()`.
+Do note that the only things in that sample that pertain to `WolverineFx.Http` itself are the calls to `AddWolverineHttp()` and `IEndpointRouteBuilder.MapWolverineEndpoints()`.
 
 Let's move on to "Hello, World" with a new Wolverine http endpoint from this class we'll add to the sample project:
 
@@ -92,7 +95,7 @@ public class HelloEndpoint
     public string Get() => "Hello.";
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TodoWebService/TodoWebService/HelloEndpoint.cs#L5-L12' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hello_world_with_wolverine_http' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/TodoWebService/HelloEndpoint.cs#L12-L19' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hello_world_with_wolverine_http' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 At application startup, WolverineFx.Http will find the `HelloEndpoint.Get()` method and treat it as a Wolverine http endpoint with
@@ -107,7 +110,7 @@ by this [Alba](https://jasperfx.github.io/alba) specification:
 [Fact]
 public async Task hello_world()
 {
-    var result = await _host.Scenario(x =>
+    var result = await Host.Scenario(x =>
     {
         x.Get.Url("/");
         x.Header("content-type").SingleValueShouldEqual("text/plain");
@@ -117,7 +120,7 @@ public async Task hello_world()
     text.ShouldBe("Hello.");
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TodoWebService/TodoWebServiceTests/end_to_end.cs#L29-L43' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_testing_hello_world_for_http' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/TodoWebService/Tests/end_to_end.cs#L13-L27' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_testing_hello_world_for_http' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Moving on to the actual `Todo` problem domain, let's assume we've got a class like this:
@@ -127,15 +130,15 @@ Moving on to the actual `Todo` problem domain, let's assume we've got a class li
 ```cs
 public class Todo
 {
-    public int Id { get; set; }
+    public Guid Id { get; set; }
     public string? Name { get; set; }
     public bool IsComplete { get; set; }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TodoWebService/TodoWebService/Endpoints.cs#L7-L15' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_todo' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/TodoWebService/Todo.cs#L10-L18' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_todo' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-In a sample class called [TodoEndpoints](https://github.com/JasperFx/wolverine/blob/main/src/Samples/TodoWebService/TodoWebService/Endpoints.cs)
+In a sample class called [TodoEndpoints](https://github.com/JasperFx/CritterStackSamples/blob/main/TodoWebService/TodoWebService/Todos/TodoEndpoints.cs)
 let's add an HTTP service endpoint for listing all the known `Todo` documents:
 
 <!-- snippet: sample_get_to_json -->
@@ -145,7 +148,7 @@ let's add an HTTP service endpoint for listing all the known `Todo` documents:
 public static Task<IReadOnlyList<Todo>> Get(IQuerySession session)
     => session.Query<Todo>().ToListAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TodoWebService/TodoWebService/Endpoints.cs#L27-L32' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_get_to_json' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/TodoWebService/TodoEndpoints.cs#L17-L22' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_get_to_json' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 As you'd guess, this method will serialize all the known `Todo` documents from the database into the HTTP response
@@ -158,13 +161,13 @@ Consider this endpoint just to return the data for a single `Todo` document:
 <!-- snippet: sample_gettodo -->
 <a id='snippet-sample_gettodo'></a>
 ```cs
-// Wolverine can infer the 200/404 status codes for you here
-// so there's no code noise just to satisfy OpenAPI tooling
+// [Entity] loads the Todo by the "id" route argument, and Wolverine
+// writes a 404 when there isn't one, so there's no code noise for that
+// case and OpenAPI still knows about both the 200 and the 404
 [WolverineGet("/todoitems/{id}")]
-public static Task<Todo?> GetTodo(int id, IQuerySession session, CancellationToken cancellation)
-    => session.LoadAsync<Todo>(id, cancellation);
+public static Todo GetTodo([Entity] Todo todo) => todo;
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TodoWebService/TodoWebService/Endpoints.cs#L38-L45' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_gettodo' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/TodoWebService/TodoEndpoints.cs#L28-L35' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_gettodo' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 At this point it's effectively de rigueur for any web service to support [OpenAPI](https://www.openapis.org/) documentation directly
@@ -180,24 +183,31 @@ call succeeds. And, oh, yeah, let's make sure this endpoint is actively using Wo
 <a id='snippet-sample_posting_new_todo_with_middleware'></a>
 ```cs
 [WolverinePost("/todoitems")]
-public static async Task<IResult> Create(CreateTodo command, IDocumentSession session, IMessageBus bus)
+public static (CreationResponse<Guid>, TodoCreated, IStorageAction<Todo>) Create(CreateTodo command)
 {
-    var todo = new Todo { Name = command.Name };
-    session.Store(todo);
+    var todo = new Todo { Id = Guid.CreateVersion7(), Name = command.Name };
 
-    // Going to raise an event within out system to be processed later
-    await bus.PublishAsync(new TodoCreated(todo.Id));
+    return (
+        // The 201 response, with a Location header
+        new CreationResponse<Guid>($"/todoitems/{todo.Id}", todo.Id),
 
-    return Results.Created($"/todoitems/{todo.Id}", todo);
+        // An event to be processed later in the background. A "cascaded" message
+        // goes through Wolverine's transactional outbox, so it's only sent
+        // once the new Todo has been committed
+        new TodoCreated(todo.Id),
+
+        // Store the new Todo. Wolverine's Marten transactional middleware
+        // commits it, so there's no SaveChangesAsync() call here
+        Storage.Insert(todo));
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TodoWebService/TodoWebService/Endpoints.cs#L47-L60' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_posting_new_todo_with_middleware' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/TodoWebService/TodoEndpoints.cs#L37-L57' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_posting_new_todo_with_middleware' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-The endpoint code above is automatically enrolled in the Marten transactional middleware by simple virtue of having a
-dependency on Marten's `IDocumentSession`. By also taking in the `IMessageBus` dependency, WolverineFx.Http is wrapping the
-transactional outbox behavior around the method so that the `TodoCreated` message is only sent after the database transaction
-succeeds.
+The endpoint code above is automatically enrolled in the Marten transactional middleware by simple virtue of returning a
+storage action (`Storage.Insert()`) that Wolverine applies with Marten's `IDocumentSession`. Because the `TodoCreated` message
+is returned as a [cascading message](/guide/handlers/cascading), WolverineFx.Http is wrapping the transactional outbox behavior
+around the method so that the `TodoCreated` message is only sent after the database transaction succeeds.
 
 ::: tip
 WolverineFx.Http allows you to place any number of endpoint methods on any public class that follows the naming conventions,
@@ -213,24 +223,24 @@ and also how WolverineFx.Http supports middleware, consider this more complex en
 ```cs
 public static class UpdateTodoEndpoint
 {
-    public static async Task<(Todo? todo, IResult result)> LoadAsync(UpdateTodo command, IDocumentSession session)
-    {
-        var todo = await session.LoadAsync<Todo>(command.Id);
-        return todo != null
-            ? (todo, new WolverineContinue())
-            : (todo, Results.NotFound());
-    }
+    // Wolverine calls this before the endpoint method. Anything other than
+    // WolverineContinue.NoProblems stops the request with a 400 and these ProblemDetails
+    public static ProblemDetails Validate(UpdateTodo command)
+        => string.IsNullOrWhiteSpace(command.Name)
+            ? new ProblemDetails { Detail = "A Todo needs a name", Status = 400 }
+            : WolverineContinue.NoProblems;
 
-    [WolverinePut("/todoitems")]
-    public static void Put(UpdateTodo command, Todo todo, IDocumentSession session)
+    // [Entity] loads the Todo, or stops the request with a 404 if it doesn't exist
+    [WolverinePut("/todoitems/{id}")]
+    public static IStorageAction<Todo> Put(UpdateTodo command, [Entity] Todo todo)
     {
-        todo.Name = todo.Name;
-        todo.IsComplete = todo.IsComplete;
-        session.Store(todo);
+        todo.Name = command.Name;
+        todo.IsComplete = command.IsComplete;
+        return Storage.Update(todo);
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TodoWebService/TodoWebService/Endpoints.cs#L77-L97' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_updatetodoendpoint' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/TodoWebService/TodoEndpoints.cs#L63-L83' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_updatetodoendpoint' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## How it Works

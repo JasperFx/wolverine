@@ -11,7 +11,7 @@ using Wolverine.Util;
 namespace Wolverine.Bobcat;
 
 // GH-5553 / GH-5554 / GH-5556: vocabulary for specifying faults, dead letters and sagas across services.
-// Written with the specifications in src/Samples/SagaFaults, wording settled by Jeremy on 2026-11-17 and 2026-11-18.
+// Written with the specifications of the SagaFaults sample (now in JasperFx/CritterStackSamples), wording settled by Jeremy on 2026-11-17 and 2026-11-18.
 // The seams -- a crash right after a dead-letter move, a move that rolls back, another message saving a saga while it is
 // compensated -- go through internal test hooks in Wolverine.
 public partial class WolverineScenario

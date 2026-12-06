@@ -4,7 +4,7 @@ using Marten;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using JasperFx.Resources;
-using OrderSagaSample;
+using MartenTests.Saga.OrderSample;
 using Shouldly;
 using Wolverine;
 using Wolverine.Marten;

@@ -74,7 +74,7 @@ public class pubsub_hosting
     {
         var cancellation = TestContext.Current.CancellationToken;
 
-        await using var app = await SampleAppHost.StartAsync<Projects.AspireWithPubsub_AppHost>("pubsub", cancellation);
+        await using var app = await SampleAppHost.StartAsync("pubsub", "pubsub", cancellation);
         await app.ShouldRoundTripAPingAsync(cancellation);
     }
 }

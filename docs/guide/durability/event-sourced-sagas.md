@@ -115,7 +115,7 @@ public class OrderFulfillment : EventSourcedSaga
     public void Apply(OrderFulfillmentCancelled e) => CancellationReason = e.Reason;
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/EventSourcedSagas/EventSourcedSagas.Specs/Fulfillment/OrderFulfillment.cs#L15-L112' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_event_sourced_saga' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/EventSourcedSagas/OrderFulfillment.cs#L22-L119' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_event_sourced_saga' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 That's all the configuration there is. Integrate the event store with Wolverine as usual (`IntegrateWithWolverine()`),
@@ -180,7 +180,7 @@ public class SupportTicket : EventSourcedSaga
     public void Apply(TicketOpened e) => Subject = e.Subject;
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/EventSourcedSagas/EventSourcedSagas.Specs/Support/SupportTicket.cs#L15-L28' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_event_sourced_saga_completed_by_MarkCompleted' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/EventSourcedSagas/SupportTicket.cs#L23-L36' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_event_sourced_saga_completed_by_MarkCompleted' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The `EventSourcedSaga` base type applies `SagaCompleted` itself and sets `CompletedAt` to the event's timestamp, so
@@ -245,7 +245,7 @@ public class ReturnRequest : EventSourcedSaga
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/EventSourcedSagas/EventSourcedSagas.Specs/Returns/ReturnRequest.cs#L25-L70' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_event_sourced_saga_with_evolve' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/EventSourcedSagas/ReturnRequest.cs#L33-L78' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_event_sourced_saga_with_evolve' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Wolverine's own events (`SagaCompleted` and the compensation events below) still reach the base type's `Apply` methods:
@@ -343,8 +343,8 @@ message history that is read the same way, without the time travel; see
 
 ## Testing
 
-Everything above is specified with [Bobcat](/guide/testing-with-bobcat) in
-`src/Samples/EventSourcedSagas`, on Marten, Polecat and Fisher. Arrange an event-sourced saga with
+Everything above is specified with [Bobcat](/guide/testing-with-bobcat) in the
+[EventSourcedSagas sample](https://github.com/JasperFx/CritterStackSamples/tree/main/EventSourcedSagas), on Marten, Polecat and Fisher. Arrange an event-sourced saga with
 `GivenEvents<TSaga>(id, ...)` rather than `GivenSaga<TSaga>()`, and fire its timeouts with
 `WhenScheduledMessagesAreExecuted()` (`ITrackedSession.PlayScheduledMessagesAsync()` outside Bobcat). Bobcat steps made
 for event-sourced sagas include `ThenTheSagaIsCompleted`, `ThenTheSagaSnapshot`, `ThenTheSagaIsKeptAs`,

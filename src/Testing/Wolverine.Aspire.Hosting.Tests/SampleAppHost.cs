@@ -8,19 +8,23 @@ using Xunit;
 namespace Wolverine.Aspire.Hosting.Tests;
 
 /// <summary>
-/// Starts one of the AspireWith* sample AppHosts and drives its "pinger" project: every sample pinger publishes a
-/// ping through the broker on POST /pings, handles it from the same broker, and reports how many it has handled on
-/// GET /pings.
+/// Starts AspireTestApps.AppHost with one broker and drives its "pinger" project: the pinger publishes a ping through
+/// the broker on POST /pings, answers it with a pong through the same broker, and reports how many pongs it has
+/// handled on GET /pings. GH-6188: these were the AspireWith* sample AppHosts until the samples moved to
+/// https://github.com/JasperFx/CritterStackSamples.
 /// </summary>
 public static class SampleAppHost
 {
     public static readonly TimeSpan StartupTimeout = TimeSpan.FromMinutes(4);
     public static readonly TimeSpan DeliveryTimeout = TimeSpan.FromMinutes(1);
 
-    public static async Task<DistributedApplication> StartAsync<TAppHost>(string brokerResource,
-        CancellationToken cancellation) where TAppHost : class
+    /// <param name="broker">The Broker=... argument AspireTestApps.AppHost picks the broker by</param>
+    /// <param name="brokerResource">The name of the broker's resource in the AppHost</param>
+    public static async Task<DistributedApplication> StartAsync(string broker, string brokerResource,
+        CancellationToken cancellation)
     {
-        var builder = await DistributedApplicationTestingBuilder.CreateAsync<TAppHost>(cancellation);
+        var builder = await DistributedApplicationTestingBuilder.CreateAsync<Projects.AspireTestApps_AppHost>(
+            [$"Broker={broker}"], cancellation);
         var app = await builder.BuildAsync(cancellation);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -56,7 +60,7 @@ public static class SampleAppHost
             await Task.Delay(250, cancellation);
         }
 
-        handled.ShouldBeGreaterThan(0, "The pinger published a ping through the broker but never handled it");
+        handled.ShouldBeGreaterThan(0, "The pinger published a ping through the broker but never handled its pong");
     }
 
     /// <summary>

@@ -192,8 +192,6 @@ services in a container:
 <!-- snippet: sample_aspire_localstack_apphost -->
 <a id='snippet-sample_aspire_localstack_apphost'></a>
 ```cs
-using Wolverine.Aspire.Hosting;
-
 var builder = DistributedApplication.CreateBuilder(args);
 
 // LocalStack running SQS and SNS in a container. The name "aws" becomes the connection string
@@ -207,11 +205,12 @@ builder.AddProject<Projects.AspireWithLocalStack_Pinger>("pinger")
     .WithReference(aws)
     // The pinger does not start until LocalStack's health endpoint answers
     .WaitFor(aws)
+    // GET /health, mapped by MapCritterStackDefaultEndpoints() in the pinger
     .WithHttpHealthCheck("/health");
 
 await builder.Build().RunAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/AspireWithLocalStack/AppHost/Program.cs#L1-L20' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_aspire_localstack_apphost' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/AspireWithLocalStack/AppHostProgram.cs#L18-L36' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_aspire_localstack_apphost' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Any project that references it gets LocalStack's endpoint as the connection string with the resource's name, and
@@ -223,11 +222,9 @@ service just use that name:
 ```cs
 var builder = WebApplication.CreateBuilder(args);
 
-// The shared Aspire service defaults: OpenTelemetry for Wolverine, exported to the Aspire
-// dashboard, plus the default health checks
-builder.AddServiceDefaults();
-
-builder.UseWolverine(opts =>
+// WolverineFx.ServiceDefaults: OpenTelemetry for the whole Critter Stack, exported to the Aspire
+// dashboard, and the default health checks. Then UseWolverine() with this configuration
+builder.UseWolverineFromAspire(opts =>
 {
     // Both read the "aws" connection string, which the AppHost's AddLocalStack("aws") +
     // WithReference(aws) injected as LocalStack's endpoint
@@ -243,14 +240,17 @@ builder.UseWolverine(opts =>
     opts.ListenToSqsQueue("pongs").ReceiveSnsTopicMessage();
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/AspireWithLocalStack/Pinger/Program.cs#L6-L28' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_aspire_localstack_service_setup' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/AspireWithLocalStack/PingerProgram.cs#L22-L42' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_aspire_localstack_service_setup' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+`UseWolverineFromAspire()` comes from [WolverineFx.ServiceDefaults](/guide/aspire#wolverinefx-servicedefaults): it's
+`UseWolverine()` plus the Critter Stack's OpenTelemetry and health check defaults for an Aspire service.
 
 `WithReference()` also sets `AWS_ENDPOINT_URL`, `AWS_REGION`, `AWS_DEFAULT_REGION` and placeholder
 `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` in the project, so any AWS SDK client your service builds for itself
 talks to LocalStack too. The region is `us-east-1` unless you pass another one to `AddLocalStack()`, and LocalStack
 runs on a random host port unless you pass `port`. It's the same `localstack/localstack:4` image Wolverine's own tests
-use. There's a working sample in `src/Samples/AspireWithLocalStack`.
+use. There's a working sample in [AspireWithLocalStack](https://github.com/JasperFx/CritterStackSamples/tree/main/AspireWithLocalStack).
 
 The extension methods are in the `Wolverine.Aspire.Hosting` namespace, so add `using Wolverine.Aspire.Hosting;` to the
 AppHost's `Program.cs`.

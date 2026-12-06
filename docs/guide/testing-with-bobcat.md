@@ -501,7 +501,7 @@ so a green suite pays nothing for them, and each is capped at 200 rows with "…
 A specification about failures usually spans two services, each a host of its own in the test process. `AlsoTrack(host)`
 tracks the second one in every act, and `DeadLettersFailTheAct = false` makes a dead letter an outcome to judge rather
 than a failed act. Steps that take `by` name a service by its `ServiceName`. The
-[SagaFaults sample](https://github.com/JasperFx/wolverine/tree/main/src/Samples/SagaFaults) uses all of these.
+[SagaFaults sample](https://github.com/JasperFx/CritterStackSamples/tree/main/SagaFaults) uses all of these.
 
 | Step | |
 |---|---|
@@ -731,7 +731,7 @@ act unsaid. `ThenNotEmitted<T>` and `ThenCommandRefused()` state nothing.
 
 The last act is the specification's. When that is a time step or `WhenScheduledMessagesAreExecuted`, the message
 received before it arranged the specification and is no longer the slice's command, so bind such a specification to
-the slice it is about, as the [saga samples](https://github.com/JasperFx/wolverine/tree/main/src/Samples/EventSourcedSagas)
+the slice it is about, as the [saga samples](https://github.com/JasperFx/CritterStackSamples/tree/main/EventSourcedSagas)
 do for a timeout:
 
 ```csharp

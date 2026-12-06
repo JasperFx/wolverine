@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-    <!-- GH-5603/5604/5605: Wolverine's Aspire hosting integrations. Each sample AppHost is started through
+    <!-- GH-5603/5604/5605: Wolverine's Aspire hosting integrations. The test AppHost (src/Testing/AspireTestApps) is started through
          Aspire.Hosting.Testing, so its broker or emulator runs in a container of its own on random host ports
          (never the shared docker-compose services), and its Wolverine service sends and receives through it. -->
     <PropertyGroup>
@@ -22,15 +22,11 @@
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="..\..\Samples\AspireWithLocalStack\AppHost\AspireWithLocalStack.AppHost.csproj" />
+        <!-- GH-6188: the AppHost the tests start, one broker at a time -->
+        <ProjectReference Include="..\AspireTestApps\AspireTestApps.AppHost\AspireTestApps.AppHost.csproj" />
         <ProjectReference Include="..\..\Transports\AWS\Wolverine.Aspire.Hosting.LocalStack\Wolverine.Aspire.Hosting.LocalStack.csproj" />
-        <ProjectReference Include="..\..\Samples\AspireWithPubsub\AppHost\AspireWithPubsub.AppHost.csproj" />
         <ProjectReference Include="..\..\Transports\GCP\Wolverine.Aspire.Hosting.Pubsub\Wolverine.Aspire.Hosting.Pubsub.csproj" />
-        <ProjectReference Include="..\..\Samples\AspireWithPulsar\AppHost\AspireWithPulsar.AppHost.csproj" />
         <ProjectReference Include="..\..\Transports\Pulsar\Wolverine.Aspire.Hosting.Pulsar\Wolverine.Aspire.Hosting.Pulsar.csproj" />
-        <!-- GH-5624: the older samples, started to prove the AppHost starts its services -->
-        <ProjectReference Include="..\..\Samples\AspireWithKafka\AppHost\AspireWithKafka.AppHost.csproj" />
-        <ProjectReference Include="..\..\Samples\AspireWithRabbitMq\AppHost\AspireWithRabbitMq.AppHost.csproj" />
     </ItemGroup>
 
     <ItemGroup>

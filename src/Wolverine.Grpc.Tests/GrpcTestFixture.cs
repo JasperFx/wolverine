@@ -13,7 +13,7 @@ namespace Wolverine.Grpc.Tests;
 /// <summary>
 ///     Shared fixture that boots an in-process ASP.NET Core + Wolverine gRPC host over the
 ///     ASP.NET Core TestHost (no real network port). The services + handlers under test live
-///     in the <c>src/Samples/PingPongWithGrpc</c> and <c>src/Samples/PingPongWithGrpcStreaming</c>
+///     in the <c>src/Testing/GrpcTestApps/PingPongWithGrpc</c> and <c>src/Testing/GrpcTestApps/PingPongWithGrpcStreaming</c>
 ///     sample projects — this fixture pulls them in via <see cref="Discovery"/> and maps them.
 /// </summary>
 public class GrpcTestFixture : IAsyncLifetime

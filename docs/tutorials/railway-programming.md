@@ -96,21 +96,21 @@ public static class CategoriseIncidentEndpoint
     // "NoProblems"
     public static ProblemDetails Validate(Incident incident)
     {
-        return incident.Status == IncidentStatus.Closed 
-            ? new ProblemDetails { Detail = "Incident is already closed" } 
-            
+        return incident.Status == IncidentStatus.Closed
+            ? new ProblemDetails { Detail = "Incident is already closed" }
+
             // All good, keep going!
             : WolverineContinue.NoProblems;
     }
-    
+
     // This tells Wolverine that the first "return value" is NOT the response
     // body
     [EmptyResponse]
     [WolverinePost("/api/incidents/{incidentId:guid}/category")]
     public static IncidentCategorised Post(
         // the actual command
-        CategoriseIncident command, 
-        
+        CategoriseIncident command,
+
         // Wolverine is generating code to look up the Incident aggregate
         // data for the event stream with this id
         [Aggregate("incidentId")] Incident incident)
@@ -121,8 +121,10 @@ public static class CategoriseIncidentEndpoint
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/IncidentService/IncidentService/CategoriseIncident.cs#L8-L48' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_categoriseincident' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/IncidentService/CategoriseIncident.cs#L14-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_categoriseincident' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+The full sample is [IncidentService](https://github.com/JasperFx/CritterStackSamples/tree/main/IncidentService) in the CritterStackSamples repository.
 
 The value `WolverineContinue.NoProblems` tells Wolverine that everything is good, full speed ahead. Anything else will write the `ProblemDetails`
 value out to the response, return a 400 status code (or whatever you decide to use), and stop processing. Returning a `ProblemDetails`

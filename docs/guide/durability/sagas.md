@@ -29,7 +29,7 @@ see [Event-Sourced Sagas](/guide/durability/event-sourced-sagas).
 
 ## Your First Saga
 
-*See the [OrderSagaSample](https://github.com/JasperFx/wolverine/tree/main/src/Samples/OrderSagaSample) project in GitHub for all the
+*See the [OrderSagaSample](https://github.com/JasperFx/CritterStackSamples/tree/main/OrderSagaSample) project in GitHub for all the
 sample code in this section.*
 
 Jumping right into an example, consider a very simple order management service that will have steps to:
@@ -91,7 +91,7 @@ public class Order : Saga
 
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/OrderSagaSample/OrderSaga.cs#L6-L69' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_order_saga' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/OrderSagaSample/OrderSaga.cs#L13-L76' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_order_saga' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 A few explanatory notes on this code before we move on to detailed documentation:
@@ -107,50 +107,44 @@ Now, to add saga persistence, I'm going to lean on the [Marten integration](/gui
 <!-- snippet: sample_bootstrapping_order_saga_sample -->
 <a id='snippet-sample_bootstrapping_order_saga_sample'></a>
 ```cs
-using Marten;
-using JasperFx;
-using JasperFx.Resources;
-using OrderSagaSample;
-using Wolverine;
-using Wolverine.Marten;
-
 var builder = WebApplication.CreateBuilder(args);
 
-// Not 100% necessary, but enables some extra command line diagnostics
-builder.Host.ApplyJasperFxExtensions();
+var connectionString = builder.Configuration.GetConnectionString("postgres")
+                       ?? throw new InvalidOperationException("No ConnectionStrings:postgres configured");
 
 // Adding Marten
 builder.Services.AddMarten(opts =>
     {
-        var connectionString = builder.Configuration.GetConnectionString("Marten");
-        opts.Connection(connectionString!);
+        opts.Connection(connectionString);
         opts.DatabaseSchemaName = "orders";
+
+        // Create the order_saga_sample database itself if it isn't there yet
+        opts.CreateDatabasesForTenants(c =>
+            c.MaintenanceDatabase(new NpgsqlConnectionStringBuilder(connectionString) { Database = "postgres" }.ConnectionString)
+                .ForTenant()
+                .CheckAgainstPgDatabase());
     })
 
-    // Adding the Wolverine integration for Marten.
-    .IntegrateWithWolverine();
+    // Adding the Wolverine integration for Marten. This is all it takes
+    // for Marten to store the Order saga, and to be Wolverine's inbox and outbox
+    .IntegrateWithWolverine()
 
-builder.Services.AddOpenApi();
-
-// Do all necessary database setup on startup
-builder.Services.AddResourceSetupOnStartup();
+    // Build the schema (Marten's and Wolverine's tables) when the application starts
+    .ApplyAllDatabaseChangesOnStartup();
 
 // The defaults are good enough here
 builder.Host.UseWolverine();
 
+builder.Services.AddWolverineHttp();
+
 var app = builder.Build();
 
-// Just delegating to Wolverine's local command bus for all
-app.MapPost("/start", (StartOrder start, IMessageBus bus) => bus.InvokeAsync(start));
-app.MapPost("/complete", (CompleteOrder complete, IMessageBus bus) => bus.InvokeAsync(complete));
-app.MapGet("/all", (IQuerySession session) => session.Query<Order>().ToListAsync());
-app.MapGet("/", () => Results.Redirect("/openapi/v1.json"));
-
-app.MapOpenApi();
+// The HTTP endpoints are in Orders/OrderEndpoints.cs
+app.MapWolverineEndpoints();
 
 return await app.RunJasperFxCommands(args);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/OrderSagaSample/Program.cs#L1-L46' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bootstrapping_order_saga_sample' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/OrderSagaSample/Program.cs#L22-L60' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bootstrapping_order_saga_sample' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The call to `IServiceCollection.AddMarten().IntegrateWithWolverine()` adds the Marten backed saga persistence to your application. No other configuration
@@ -417,7 +411,7 @@ public static (Order, OrderTimeout) Start(StartOrder order, ILogger<Order> logge
     return (new Order{Id = order.OrderId}, new OrderTimeout(order.OrderId));
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/OrderSagaSample/OrderSaga.cs#L22-L33' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_starting_a_saga_inside_a_handler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/OrderSagaSample/OrderSaga.cs#L29-L40' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_starting_a_saga_inside_a_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ::: warning
@@ -557,7 +551,7 @@ public static void NotFound(CompleteOrder complete, ILogger<Order> logger)
     logger.LogInformation("Tried to complete order {Id}, but it cannot be found", complete.Id);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/OrderSagaSample/OrderSaga.cs#L60-L66' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_not_found' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/OrderSagaSample/OrderSaga.cs#L67-L73' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_not_found' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Note that you will have to explicitly use `IMessageBus` as an argument to a `NotFound` method to send out any messages
@@ -683,8 +677,10 @@ public class Order : Saga
     public static UnmatchedPayment IdNotProvided(CardCharged charged) => new(charged.Amount);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/SagaFaults/SagaFaults.Specs/Orders/FaultHandlingOrder.cs#L8-L55' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_saga_that_hears_about_its_failed_steps' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaFaults/FaultHandlingOrder.cs#L15-L62' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_saga_that_hears_about_its_failed_steps' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+The full sample is [SagaFaults](https://github.com/JasperFx/CritterStackSamples/tree/main/SagaFaults) in the CritterStackSamples repository.
 
 Because the saga declares `Handle(Fault<ReserveInventory>)`, every `ReserveInventory` it sends carries a
 `wolverine.fault.reply-to` header with the saga service's own reply address. When that `ReserveInventory` is dead
@@ -744,7 +740,7 @@ public class Order : CompensatingSaga, IRevisioned
 
     // ReserveInventory failed in the inventory service with OutOfStockException, or a subclass, after that service's
     // retries. Only an ExceptionInfo crosses the wire, so a failure in another service is a RemoteFailure<TException>,
-    // matched through the exception's type hierarchy (GH-5555)
+    // matched through the exception's type hierarchy
     public object[] Compensate(ReserveInventory failed, RemoteFailure<OutOfStockException> failure)
         => [new CancelOrder(Id), new NotifyCustomer(Id, $"{failed.Sku} is out of stock")];
 
@@ -761,7 +757,7 @@ public class Order : CompensatingSaga, IRevisioned
     public static OrderAlreadyClosed NotFound(Fault<ReserveInventory> fault) => new(fault.Message.Sku);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/SagaFaults/SagaFaults.Specs/Orders/CompensatingOrder.cs#L16-L62' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_saga_that_compensates' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaFaults/CompensatingOrder.cs#L23-L69' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_saga_that_compensates' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 A `Compensate` method takes the failed message first, then the exception, in one of three forms:
@@ -881,28 +877,31 @@ cover either way. Here is Restate's trip booking example as a saga:
 <!-- snippet: sample_undo_stack_trip -->
 <a id='snippet-sample_undo_stack_trip'></a>
 ```cs
+[RetainWhenCompleted(Days = 7)]
 public class Trip : CompensatingSaga, IRevisioned
 {
     public Guid Id { get; set; }
     public string CustomerId { get; set; } = "";
+    public CarRequest Car { get; set; } = null!;
+    public HotelRequest Hotel { get; set; } = null!;
 
     public static (Trip, BookFlight) Start(BookTrip command)
     {
-        var trip = new Trip { Id = command.TripId, CustomerId = command.CustomerId };
+        var trip = new Trip { Id = command.TripId, CustomerId = command.CustomerId, Car = command.Car, Hotel = command.Hotel };
         trip.PushUndo(new CancelFlight(trip.Id, trip.CustomerId), "flight", confirmedBy: typeof(FlightCancelled));
-        return (trip, new BookFlight(trip.Id, trip.CustomerId));
+        return (trip, new BookFlight(trip.Id, trip.CustomerId, command.Flight));
     }
 
     public BookCar Handle(FlightBooked booked)
     {
         PushUndo(new CancelCar(Id, CustomerId), "car", confirmedBy: typeof(CarCancelled));
-        return new BookCar(Id, CustomerId);
+        return new BookCar(Id, CustomerId, Car);
     }
 
     public BookHotel Handle(CarBooked booked)
     {
-        PushUndo(new CancelHotel(Id, CustomerId), "hotel");
-        return new BookHotel(Id, CustomerId);
+        PushUndo(new CancelHotel(Id, CustomerId), "hotel", confirmedBy: typeof(HotelCancelled));
+        return new BookHotel(Id, CustomerId, Hotel);
     }
 
     // TripBooked is what the trip says when it's finished, so the catch-all below doesn't cover it
@@ -913,18 +912,17 @@ public class Trip : CompensatingSaga, IRevisioned
         return new TripBooked(Id);
     }
 
-    // A refusal, wherever the provider runs: cancel everything, newest first, each one confirmed before the next
-    public UndoSequence Compensate(object failed, RemoteFailure<BookingRefusedException> refused) => UndoSequentially();
-
-    // No cars at all: the trip can't happen. Cancel everything one at a time as above, then close the trip
-    public UndoSequence Compensate(BookCar failed, RemoteFailure<NoCarsException> noCars)
-        => UndoSequentially(completeWhenDone: true);
+    // A refusal, wherever the provider runs: tell the traveller why, then cancel everything, newest first, each one
+    // confirmed before the next, and close the trip once the last cancellation is confirmed. An outage matches nothing
+    // here, so that booking is dead lettered after its retries and the trip waits until someone replays it
+    public (TripCancelled, UndoSequence) Compensate(object failed, RemoteFailure<BookingRefusedException> refused)
+        => (new TripCancelled(Id, refused.Message), UndoSequentially(completeWhenDone: true));
 
     // No rooms: give the car back too, all at once, but keep the flight
     public OutgoingMessages Compensate(BookHotel failed, RemoteFailure<NoRoomsException> noRooms) => UndoMessagesSince("car");
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/SagaWorkflows/SagaWorkflows.Specs/TripBooking/Trip.cs#L11-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_undo_stack_trip' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/Trip.cs#L62-L107' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_undo_stack_trip' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 **Push before the step.** An undo pushed in a handler that also sends a message is *pending*: that message is its step,
@@ -952,26 +950,28 @@ undo sequence alone:
 <!-- snippet: sample_compensate_returns_an_event_with_the_undo_sequence -->
 <a id='snippet-sample_compensate_returns_an_event_with_the_undo_sequence'></a>
 ```cs
-public class EventSourcedTripThatSaysWhy : EventSourcedSaga
+public class EventSourcedTrip : EventSourcedSaga
 {
     public Guid Id { get; set; }
     public string CustomerId { get; set; } = "";
+    public CarRequest Car { get; set; } = null!;
+    public HotelRequest Hotel { get; set; } = null!;
 
     public static (TripStarted, SagaUndoPushed, OutgoingMessages) Start(BookTrip command)
-        => (new TripStarted(command.TripId, command.CustomerId),
+        => (new TripStarted(command.TripId, command.CustomerId, command.Car, command.Hotel),
             PushedUndo(new CancelFlight(command.TripId, command.CustomerId), "flight", confirmedBy: typeof(FlightCancelled)),
-            [new BookFlight(command.TripId, command.CustomerId)]);
+            [new BookFlight(command.TripId, command.CustomerId, command.Flight)]);
 
     public OutgoingMessages Handle(FlightBooked booked)
     {
         PushUndo(new CancelCar(Id, CustomerId), "car", confirmedBy: typeof(CarCancelled));
-        return [new BookCar(Id, CustomerId)];
+        return [new BookCar(Id, CustomerId, Car)];
     }
 
     public OutgoingMessages Handle(CarBooked booked)
     {
-        PushUndo(new CancelHotel(Id, CustomerId), "hotel");
-        return [new BookHotel(Id, CustomerId)];
+        PushUndo(new CancelHotel(Id, CustomerId), "hotel", confirmedBy: typeof(HotelCancelled));
+        return [new BookHotel(Id, CustomerId, Hotel)];
     }
 
     public (SagaCompleted, OutgoingMessages) Handle(HotelBooked booked) => (new SagaCompleted(), [new TripBooked(Id)]);
@@ -995,10 +995,12 @@ public class EventSourcedTripThatSaysWhy : EventSourcedSaga
     {
         Id = e.TripId;
         CustomerId = e.CustomerId;
+        Car = e.Car;
+        Hotel = e.Hotel;
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/SagaWorkflows/SagaWorkflows.Specs/TripBooking/TripsThatSayWhy.cs#L17-L63' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_compensate_returns_an_event_with_the_undo_sequence' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/EventSourcedTrip.cs#L27-L77' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_compensate_returns_an_event_with_the_undo_sequence' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 **How undo messages are kept.** The stack is saved with the saga's state. Each undo message is stored as
@@ -1028,7 +1030,7 @@ public void Handle(CompleteOrder complete, ILogger<Order> logger)
     MarkCompleted();
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/OrderSagaSample/OrderSaga.cs#L35-L45' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_saga_mark_completed' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/OrderSagaSample/OrderSaga.cs#L42-L52' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_saga_mark_completed' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Keeping Completed Sagas <Badge type="tip" text="7.0" />
@@ -1202,7 +1204,7 @@ or for every saga in the application:
 ```cs
 opts.Policies.RecordSagaHistory();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/SagaFaults/SagaFaults.Specs/TwoServices.cs#L207-L209' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_record_saga_history_for_every_saga' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaFaults/OrdersProgram.cs#L72-L74' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_record_saga_history_for_every_saga' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 It's off by default, because every message the saga handles writes one more row.
@@ -1339,7 +1341,7 @@ for any logical message that will be scheduled in the future like so:
 // a one minute delay
 public record OrderTimeout(string Id) : TimeoutMessage(1.Minutes());
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/OrderSagaSample/OrderSaga.cs#L11-L16' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_ordertimeout' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/OrderSagaSample/OrderSaga.cs#L18-L23' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_ordertimeout' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 That `OrderTimeout` message can be published with normal cascaded messages (or by calling `IMessageBus.PublishAsync()` if you prefer)
@@ -1358,7 +1360,7 @@ public static (Order, OrderTimeout) Start(StartOrder order, ILogger<Order> logge
     return (new Order{Id = order.OrderId}, new OrderTimeout(order.OrderId));
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/OrderSagaSample/OrderSaga.cs#L22-L33' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_starting_a_saga_inside_a_handler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/OrderSagaSample/OrderSaga.cs#L29-L40' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_starting_a_saga_inside_a_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 And the handler for the message type is just a normal handler signature:
@@ -1376,7 +1378,7 @@ public void Handle(OrderTimeout timeout, ILogger<Order> logger)
     MarkCompleted();
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/OrderSagaSample/OrderSaga.cs#L47-L58' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_handling_a_timeout_message' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/OrderSagaSample/OrderSaga.cs#L54-L65' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_handling_a_timeout_message' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ### Replacing Earlier Timeouts <Badge type="tip" text="7.0" />
@@ -1394,80 +1396,99 @@ of that type replaces the older ones with `[ReplacesEarlierTimeouts]`:
 public record BillingPeriodEnded([property: SagaIdentity] Guid SubscriptionId, int Period, TimeSpan Delay)
     : TimeoutMessage(Delay);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/SagaWorkflows/SagaWorkflows.Specs/Subscriptions/Messages.cs#L25-L29' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_replaces_earlier_timeouts' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/SubscriptionMessages.cs#L41-L45' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_replaces_earlier_timeouts' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Now, any time the saga schedules a new `BillingPeriodEnded`, Wolverine remembers that one as the latest for that saga.
 If an earlier `BillingPeriodEnded` still fires, it's logged at `Debug` and discarded before it ever gets to your
 `Handle()` method, and where the message store can, the superseded scheduled message is deleted outright when its
-replacement is scheduled. Here's the whole saga from the `SagaWorkflows` sample. Note that the `Handle(ChangePlan)`
+replacement is scheduled. Here's the whole saga from the
+[SagasVsDurableWorkflows](https://github.com/JasperFx/CritterStackSamples/tree/main/SagasVsDurableWorkflows) sample in
+the CritterStackSamples repository. Note that the `Handle(ChangePlan)`
 method just returns a new `BillingPeriodEnded`, with no "is this the timeout for the current period?" guard anywhere:
 
 <!-- snippet: sample_subscription_saga -->
 <a id='snippet-sample_subscription_saga'></a>
 ```cs
 [SagaMissing(SagaMissingBehavior.Discard)]
+[RetainWhenCompleted(Days = 30)]
 public class Subscription : Saga, IRevisioned
 {
     public Guid Id { get; set; }
+
     public string CustomerId { get; set; } = "";
-    public decimal Charge { get; set; }
     public TimeSpan BillingPeriod { get; set; }
     public int MaxBillingPeriods { get; set; }
 
+    // Everything Temporal's queries read is a property here
+    public bool InTrial { get; set; } = true;
     public int BillingPeriodNumber { get; set; } = 1;
+    public decimal BillingPeriodCharge { get; set; }
     public decimal TotalCharged { get; set; }
 
-    public static (Subscription, BillingPeriodEnded) Start(StartSubscription command)
+    public static (Subscription, SendEmail, TrialEnded) Start(StartSubscription command)
         => (new Subscription
             {
                 Id = command.SubscriptionId,
                 CustomerId = command.CustomerId,
-                Charge = command.Charge,
                 BillingPeriod = command.BillingPeriod,
-                MaxBillingPeriods = command.MaxBillingPeriods
+                MaxBillingPeriods = command.MaxBillingPeriods,
+                BillingPeriodCharge = command.InitialCharge
             },
-            new BillingPeriodEnded(command.SubscriptionId, 1, command.BillingPeriod));
+            new SendEmail(command.SubscriptionId, command.CustomerId, EmailKind.Welcome),
+            new TrialEnded(command.SubscriptionId, command.TrialPeriod));
 
-    // No "is this the timeout for the current period?" guard: a timeout a later one replaced never gets here
-    public OutgoingMessages Handle(BillingPeriodEnded ended)
+    public OutgoingMessages Handle(TrialEnded _)
     {
-        var charge = new ChargeCustomer(Id, CustomerId, BillingPeriodNumber, Charge);
-        TotalCharged += Charge;
-        BillingPeriodNumber++;
-
-        if (BillingPeriodNumber > MaxBillingPeriods)
-        {
-            MarkCompleted();
-            return [charge, new SubscriptionEnded(Id, CustomerId, "All billing periods were charged")];
-        }
-
-        return [charge, new BillingPeriodEnded(Id, BillingPeriodNumber, BillingPeriod)];
+        InTrial = false;
+        return chargeOrFinish();
     }
 
-    // The new plan's first billing period starts now. The BillingPeriodEnded this returns replaces the pending one
+    // No "is this the timeout for the current period?" guard: a timeout a later one replaced never gets here
+    public OutgoingMessages Handle(BillingPeriodEnded ended) => chargeOrFinish();
+
+    public SendEmail Handle(CancelSubscription _)
+    {
+        // Temporal notices a cancellation after the trial only when its sleep() wakes up. A saga hears it at once
+        MarkCompleted();
+        return new SendEmail(Id, CustomerId, InTrial ? EmailKind.CancelledDuringTrial : EmailKind.SubscriptionFinished);
+    }
+
+    public void Handle(UpdateBillingCharge update) => BillingPeriodCharge = update.Amount;
+
+    // The new plan's billing period starts now. The BillingPeriodEnded this returns replaces the pending one
     public BillingPeriodEnded Handle(ChangePlan change)
     {
-        Charge = change.Charge;
+        BillingPeriodCharge = change.Charge;
         BillingPeriod = change.BillingPeriod;
         return new BillingPeriodEnded(Id, BillingPeriodNumber, BillingPeriod);
     }
 
-    public SubscriptionEnded Handle(CancelSubscription cancel)
+    // The body of Temporal's while (true) loop: one billing period per timeout
+    private OutgoingMessages chargeOrFinish()
     {
-        MarkCompleted();
-        return new SubscriptionEnded(Id, CustomerId, "Cancelled by the customer");
+        if (BillingPeriodNumber > MaxBillingPeriods)
+        {
+            MarkCompleted();
+            return [new SendEmail(Id, CustomerId, EmailKind.SubscriptionOver)];
+        }
+
+        var charge = new ChargeCustomer(Id, CustomerId, BillingPeriodNumber, BillingPeriodCharge);
+        TotalCharged += BillingPeriodCharge;
+        BillingPeriodNumber++;
+
+        return [charge, new BillingPeriodEnded(Id, BillingPeriodNumber, BillingPeriod)];
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/SagaWorkflows/SagaWorkflows.Specs/Subscriptions/Subscription.cs#L8-L62' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_subscription_saga' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/Subscription.cs#L16-L87' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_subscription_saga' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The attribute keys the replacement by the timeout's message type. If you want several timeout types to replace each
 other, or you need to key it by something else, override `TimeoutKey` instead:
 
 ```cs
-public record TrialEnded(Guid SubscriptionId) : TimeoutMessage(14.Days())
+public record TrialEnded([property: SagaIdentity] Guid SubscriptionId, TimeSpan Delay) : TimeoutMessage(Delay)
 {
     // Any timeout this saga schedules with the "billing" key replaces
     // the earlier ones with the same key

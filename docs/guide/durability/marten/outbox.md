@@ -21,20 +21,21 @@ You could attempt to use some sort of [two phase commit](https://martinfowler.co
 between your database and the messaging infrastructure, but that has historically been problematic. This is where the "outbox" pattern comes into play to guarantee
 that the outgoing message and database transaction both succeed or fail, and that the message is only sent out after the database transaction has succeeded.
 
-Imagine a simple example where a Wolverine handler is receiving a `CreateOrder` command that will span a brand new Marten `Order` document and also publish
+Imagine a simple example where a Wolverine handler is receiving a `CreateOrderLonghand` command that will span a brand new Marten `Order` document and also publish
 an `OrderCreated` event through Wolverine messaging. Using the outbox, that handler **in explicit, long hand form** is this:
 
 <!-- snippet: sample_longhand_order_handler -->
 <a id='snippet-sample_longhand_order_handler'></a>
 ```cs
 public static async Task Handle(
-    CreateOrder command,
+    CreateOrderLonghand command,
     IDocumentSession session,
     IMartenOutbox outbox,
     CancellationToken cancellation)
 {
     var order = new Order
     {
+        Id = Guid.CreateVersion7(),
         Description = command.Description
     };
 
@@ -51,7 +52,7 @@ public static async Task Handle(
     await session.SaveChangesAsync(cancellation);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WebApiWithMarten/Order.cs#L101-L126' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_longhand_order_handler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/WebApiWithMarten/OrderHandlers.cs#L71-L97' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_longhand_order_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 In the code above, the `OrderCreated` message is registered with the Wolverine `IMessageContext` for the current message, but nothing more than that is actually happening at that point.
@@ -79,7 +80,7 @@ handling code would be:
 ```cs
 public class CreateOrderController : ControllerBase
 {
-    [HttpPost("/orders/create2")]
+    [HttpPost("/orders/controller")]
     public async Task Create(
         [FromBody] CreateOrder command,
         [FromServices] IDocumentSession session,
@@ -87,6 +88,7 @@ public class CreateOrderController : ControllerBase
     {
         var order = new Order
         {
+            Id = Guid.CreateVersion7(),
             Description = command.Description
         };
 
@@ -102,7 +104,7 @@ public class CreateOrderController : ControllerBase
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WebApiWithMarten/Order.cs#L20-L46' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_createordercontroller' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/WebApiWithMarten/CreateOrderController.cs#L16-L43' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_createordercontroller' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 From a Minimal API, that could be this:
@@ -110,10 +112,11 @@ From a Minimal API, that could be this:
 <!-- snippet: sample_create_order_through_minimal_api -->
 <a id='snippet-sample_create_order_through_minimal_api'></a>
 ```cs
-app.MapPost("/orders/create3", async (CreateOrder command, IDocumentSession session, IMartenOutbox outbox) =>
+app.MapPost("/orders/minimal", async (CreateOrder command, IDocumentSession session, IMartenOutbox outbox) =>
 {
     var order = new Order
     {
+        Id = Guid.CreateVersion7(),
         Description = command.Description
     };
 
@@ -128,6 +131,7 @@ app.MapPost("/orders/create3", async (CreateOrder command, IDocumentSession sess
     await session.SaveChangesAsync();
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WebApiWithMarten/Program.cs#L56-L75' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_create_order_through_minimal_api' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/WebApiWithMarten/Program.cs#L85-L105' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_create_order_through_minimal_api' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+The full sample is [WebApiWithMarten](https://github.com/JasperFx/CritterStackSamples/tree/main/WebApiWithMarten) in the CritterStackSamples repository.
