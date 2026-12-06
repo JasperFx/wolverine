@@ -1,6 +1,8 @@
+using FluentValidation;
 using JasperFx;
 using Marten;
 using Wolverine;
+using Wolverine.FluentValidation;
 using Wolverine.Http;
 
 namespace ApplicationAssemblyWebApp;
@@ -21,7 +23,15 @@ public class Program
             return opts;
         });
 
-        builder.Host.UseWolverine();
+        builder.Host.UseWolverine(opts =>
+        {
+            // GH-6193: UseFluentValidation() used to write JasperFx's guess (the test project, under Alba) into
+            // ApplicationAssembly while it discovered validators, which skipped the GH-5667 fix
+            if (builder.Configuration.GetValue<bool>("UseFluentValidation"))
+            {
+                opts.UseFluentValidation();
+            }
+        });
         builder.Services.AddWolverineHttp();
 
         var app = builder.Build();
@@ -34,6 +44,15 @@ public class Program
 public record PingApplication(string Name);
 
 public record PongApplication(string Name);
+
+// Discovered by UseFluentValidation() when it scans this assembly (GH-6193)
+public class PingApplicationValidator : AbstractValidator<PingApplication>
+{
+    public PingApplicationValidator()
+    {
+        RuleFor(x => x.Name).NotEmpty();
+    }
+}
 
 public static class PingApplicationHandler
 {

@@ -571,8 +571,10 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
             clauses.Add($"({idMatch} and {DatabaseConstants.ReceivedAt} = @uri{i})");
         }
 
+        // GH-6190: only rows still Scheduled and still due, and say which ones were claimed
         return $"update {tableName} set owner_id = @owner, status = '{EnvelopeStatus.Incoming}'{restartIncomingStaleClock} " +
-               $"where status = '{EnvelopeStatus.Scheduled}' and ({string.Join(" or ", clauses)})";
+               $"where status = '{EnvelopeStatus.Scheduled}' and datetime(execution_time) <= datetime(@now) and ({string.Join(" or ", clauses)}) " +
+               $"returning {DatabaseConstants.Id}, {DatabaseConstants.ReceivedAt}";
     }
 
     public override Task PollForScheduledMessagesAsync(IWolverineRuntime runtime, ILogger logger,
@@ -598,7 +600,8 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
 
             var builder = new DbCommandBuilder(conn);
             // GH-6181: due as the application's clock reads it, the clock every scheduled time was computed from
-            WriteLoadScheduledEnvelopeSql(builder, durabilitySettings.Clock.GetUtcNow());
+            var now = durabilitySettings.Clock.GetUtcNow();
+            WriteLoadScheduledEnvelopeSql(builder, now);
             await using var cmd = builder.Compile();
             cmd.Connection = conn;
             cmd.Transaction = tx;
@@ -612,12 +615,19 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
                 return ScheduledBatch.None;
             }
 
+            var fetched = envelopes.Count;
+
+            // GH-6190: the read above takes no row locks, so a row cancelled (deleted) or rescheduled (moved
+            // later) since then is not promoted here, and only the rows this promotion claimed may run
             await using var reassign = conn.CreateCommand("");
             reassign.CommandText = writePromotionSql(reassign, this.TableNameFor(DatabaseConstants.IncomingTable),
                 envelopes);
             reassign.Transaction = tx;
-            await reassign.With("owner", durabilitySettings.AssignedNodeNumber)
-                .ExecuteNonQueryAsync(_cancellation);
+            reassign.With("owner", durabilitySettings.AssignedNodeNumber)
+                .With("now", now.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss"));
+
+            var claimed = await DatabasePersistence.ReadClaimedRowsAsync(reassign, _cancellation);
+            envelopes = DatabasePersistence.ClaimedByPromotion(envelopes, claimed);
 
             await tx.CommitAsync(cancellationToken);
 
@@ -628,7 +638,7 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
 
             await runtime.EnqueueDirectlyAsync(envelopes);
 
-            return new ScheduledBatch(envelopes.Count, envelopes);
+            return new ScheduledBatch(fetched, envelopes);
         }
         finally
         {

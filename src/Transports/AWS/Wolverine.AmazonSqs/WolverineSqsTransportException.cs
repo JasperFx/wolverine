@@ -1,10 +1,16 @@
+using JasperFx;
+
 namespace Wolverine.AmazonSqs;
 
 public class WolverineSqsTransportException : Exception
 {
     public WolverineSqsTransportException(string? message, Exception? innerException) : base(message, innerException)
     {
+        HelpLink = WolverineErrorReference.For("wolverine-sqs-transport-exception");
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }
 
 /// <summary>
@@ -18,5 +24,6 @@ public class SqsMessageTooLargeException : WolverineSqsTransportException
 {
     public SqsMessageTooLargeException(string? message) : base(message, null)
     {
+        HelpLink = WolverineErrorReference.For("sqs-message-too-large-exception");
     }
 }

@@ -67,6 +67,9 @@ internal class RecurringTimerAgent : IAgent
         _skippedCounter = skippedCounter;
         _publisher = new RecurringOccurrencePublisher(runtime, logger);
         Uri = RecurringTimerAgentFamily.UriFor(message.Name);
+
+        // GH-6185: occurrences and waits follow the application's clock, as on the scheduled path
+        TimeProvider = RecurringMessageAgent.ApplicationClock(runtime);
     }
 
     public RecurringMessage Message { get; }
@@ -79,9 +82,10 @@ internal class RecurringTimerAgent : IAgent
         $"Recurring timer for schedule '{Message.Name}' ({Message.Schedule}), publishing {Message.MessageType.Name} as each occurrence comes due";
 
     /// <summary>
-    /// Settable purely as a test seam, matching <see cref="RecurringMessageAgent.TimeProvider" />.
+    /// The clock occurrences are computed from and the waits wait on: the application's clock by default
+    /// (GH-6185), matching <see cref="RecurringMessageAgent.TimeProvider" />. Settable as a test seam.
     /// </summary>
-    public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
+    public TimeProvider TimeProvider { get; set; }
 
     /// <summary>
     /// The longest the agent goes without re-reading the pause mark on the schedule's tracking row,

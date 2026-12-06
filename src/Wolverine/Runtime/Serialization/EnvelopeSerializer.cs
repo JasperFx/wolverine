@@ -316,7 +316,18 @@ public static class EnvelopeSerializer
     /// </summary>
     public static (string? TenantId, string? SagaId) TryReadTenantAndSagaId(byte[]? body)
     {
-        if (body == null || body.Length == 0) return (null, null);
+        var (tenantId, sagaId, _) = TryReadStoredIdentity(body);
+        return (tenantId, sagaId);
+    }
+
+    /// <summary>
+    /// The tenant and saga ids carried by a stored envelope body and, GH-6191, the real message type when the body
+    /// is the wrapper of a scheduled send held for an endpoint without native scheduling (null otherwise). All null
+    /// when the body is empty or cannot be read.
+    /// </summary>
+    public static (string? TenantId, string? SagaId, string? WrappedMessageType) TryReadStoredIdentity(byte[]? body)
+    {
+        if (body == null || body.Length == 0) return (null, null, null);
 
         try
         {
@@ -328,14 +339,14 @@ public static class EnvelopeSerializer
                 envelope.Data is { Length: > 0 } inner)
             {
                 var wrapped = Deserialize(inner);
-                return (envelope.TenantId ?? wrapped.TenantId, envelope.SagaId ?? wrapped.SagaId);
+                return (envelope.TenantId ?? wrapped.TenantId, envelope.SagaId ?? wrapped.SagaId, wrapped.MessageType);
             }
 
-            return (envelope.TenantId, envelope.SagaId);
+            return (envelope.TenantId, envelope.SagaId, null);
         }
         catch (Exception)
         {
-            return (null, null);
+            return (null, null, null);
         }
     }
 

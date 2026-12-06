@@ -125,7 +125,9 @@ public class version_source_override : PostgresqlContext, IAsyncLifetime
             theHost.InvokeMessageAndWaitAsync(
                 new IncrementWithParamVersionSource(streamId, MyVersion: 3)));
 
-        exception.Message.ShouldBe("Expected the existing version to be 3, but was 0");
+        // JasperFx 3.21 (jasperfx#1341) ends the message with a line linking to its error reference page
+        exception.Message.ShouldBe(ExceptionHelpLink.AppendTo("Expected the existing version to be 3, but was 0",
+            ExceptionHelpLink.JasperFxErrorReference + "concurrency-exception"));
 
         await using var session = theStore.LightweightSession();
         (await session.Events.FetchStreamStateAsync(streamId, TestContext.Current.CancellationToken)).ShouldBeNull();
@@ -140,7 +142,9 @@ public class version_source_override : PostgresqlContext, IAsyncLifetime
             theHost.InvokeMessageAndWaitAsync(
                 new IncrementWithCustomVersion(streamId, ExpectedVersion: 3)));
 
-        exception.Message.ShouldBe("Expected the existing version to be 3, but was 0");
+        // JasperFx 3.21 (jasperfx#1341) ends the message with a line linking to its error reference page
+        exception.Message.ShouldBe(ExceptionHelpLink.AppendTo("Expected the existing version to be 3, but was 0",
+            ExceptionHelpLink.JasperFxErrorReference + "concurrency-exception"));
 
         await using var session = theStore.LightweightSession();
         (await session.Events.FetchStreamStateAsync(streamId, TestContext.Current.CancellationToken)).ShouldBeNull();

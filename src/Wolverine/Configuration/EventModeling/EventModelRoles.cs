@@ -451,10 +451,13 @@ public static class EventModelRoles
     private static IReadOnlyList<EmittedEventTags> eventTagsOf(RoleSet roles, EventModelDerivation derivation, bool loadsByTags)
     {
         var dcb = loadsByTags || roles.AggregateKinds.Values.Any(x => x == AggregateKind.BoundaryModel);
-        if (derivation.TagTypes.Count == 0 && !dcb) return Array.Empty<EmittedEventTags>();
+
+        // GH-6189: an event's [DcbTag] members are tags the store writes in any case, registry or not
+        var inferred = derivation.TagTypes.Count > 0 || dcb;
 
         return roles.EmittedEvents
-            .Select(e => new EmittedEventTags(TypeDescriptor.For(e), EventModelTags.TagsOf(e, derivation)))
+            .Select(e => new EmittedEventTags(TypeDescriptor.For(e),
+                inferred ? EventModelTags.TagsOf(e, derivation) : EventModelTags.DeclaredTagsOf(e)))
             .Where(x => x.Tags.Count > 0)
             .ToList();
     }

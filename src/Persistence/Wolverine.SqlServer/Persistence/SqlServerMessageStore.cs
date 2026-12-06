@@ -615,7 +615,8 @@ group by o.name, ps.index_id, i.name";
         }
 
         return $"update {SchemaName}.{DatabaseConstants.IncomingTable} set owner_id = @owner, status = '{EnvelopeStatus.Incoming}'{restartIncomingStaleClock} " +
-               $"where status = '{EnvelopeStatus.Scheduled}' and ({string.Join(" or ", clauses)})";
+               $"output inserted.{DatabaseConstants.Id}, inserted.{DatabaseConstants.ReceivedAt} " +
+               $"where status = '{EnvelopeStatus.Scheduled}' and {DatabaseConstants.ExecutionTime} <= @now and ({string.Join(" or ", clauses)})";
     }
 
     public override void WriteLoadScheduledEnvelopeSql(DbCommandBuilder builder, DateTimeOffset utcNow)
@@ -748,7 +749,8 @@ group by o.name, ps.index_id, i.name";
             {
                 var builder = new SqlServerDbCommandBuilder(conn);
                 // GH-6181: due as the application's clock reads it, the clock every scheduled time was computed from
-                WriteLoadScheduledEnvelopeSql(builder, durabilitySettings.Clock.GetUtcNow());
+                var now = durabilitySettings.Clock.GetUtcNow();
+                WriteLoadScheduledEnvelopeSql(builder, now);
                 await using var cmd = builder.Compile();
                 cmd.Connection = conn;
                 cmd.Transaction = tx;
@@ -762,17 +764,24 @@ group by o.name, ps.index_id, i.name";
                     return ScheduledBatch.None;
                 }
 
+                var fetched = envelopes.Count;
+
                 // GH-5412: always the inline statement, which matches each selected row by its primary key. The
                 // uspMarkIncomingOwnership procedure joined a table-valued parameter, which has no statistics, so
                 // SQL Server scanned the Scheduled rows and waited on any row a handler held, including rows the
                 // poll never selected. That wait is the other half of the deadlock with handlers. (GH-5022: the
                 // procedure could not restart the InboxStaleTime clock either.)
+                // GH-6190: the read above takes no row locks (READPAST), so a row cancelled (deleted) or rescheduled
+                // (moved later) since then is not promoted here, and only the rows this statement claimed may run
                 await using (var reassign = conn.CreateCommand("", tx))
                 {
                     reassign.CommandText = writePromotionSql(reassign, envelopes);
-                    await reassign
+                    reassign
                         .With("owner", durabilitySettings.AssignedNodeNumber)
-                        .ExecuteNonQueryAsync(_cancellation);
+                        .With("now", now);
+
+                    var claimed = await DatabasePersistence.ReadClaimedRowsAsync(reassign, _cancellation);
+                    envelopes = DatabasePersistence.ClaimedByPromotion(envelopes, claimed);
                 }
 
                 await tx.CommitAsync(cancellationToken);
@@ -785,7 +794,7 @@ group by o.name, ps.index_id, i.name";
                 // Judging that there's very little chance of errors here
                 await runtime.EnqueueDirectlyAsync(envelopes);
 
-                return new ScheduledBatch(envelopes.Count, envelopes);
+                return new ScheduledBatch(fetched, envelopes);
             }
 
             // Another node holds the scheduled job lock. Closing the connection ends the transaction

@@ -87,7 +87,7 @@ internal sealed class InlineStatusDetailsProvider<TException> : IGrpcStatusDetai
         var status = new Status
         {
             Code = (int)_code,
-            Message = typed.Message
+            Message = WolverineErrorReference.MessageForClients(typed)
         };
 
         foreach (var detail in _details(typed, context))

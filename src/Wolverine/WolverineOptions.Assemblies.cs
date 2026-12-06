@@ -310,6 +310,28 @@ public sealed partial class WolverineOptions
         }
     }
 
+    /// <summary>
+    /// GH-6193. The application assembly <see cref="ReadHostEnvironment"/> and <see cref="ReadJasperFxOptions(JasperFxOptions)"/>
+    /// are going to settle on, for an extension that has to scan it while services are still being registered, such
+    /// as <c>UseFluentValidation()</c> discovering validators. It assigns nothing: an extension that wrote its guess
+    /// into <see cref="ApplicationAssembly"/> made it look like an explicit choice, and the host's own name for the
+    /// application (GH-5667) was then never read.
+    /// </summary>
+    internal Assembly? ProvisionalApplicationAssembly(IHostEnvironment? environment, JasperFxOptions? jasperfx)
+    {
+        if (_applicationAssembly != null) return _applicationAssembly;
+
+        var fromJasperFx = jasperfx?.ApplicationAssembly;
+        var entryAssembly = Assembly.GetEntryAssembly();
+        if (IsGuessedApplicationAssembly(fromJasperFx, JasperFxOptions.RememberedApplicationAssembly, entryAssembly)
+            && AssemblyNamedByHost(environment?.ApplicationName, entryAssembly) is { } named)
+        {
+            return named;
+        }
+
+        return fromJasperFx;
+    }
+
     // GH-5667. Whether JasperFx's application assembly is a guess rather than an explicit choice. JasperFx doesn't
     // record which it was, but a guess is always one of these: nothing yet, the process-wide pin (which the first
     // host's guess set), the entry assembly (what JasperFx guesses when the entry assembly references a JasperFx

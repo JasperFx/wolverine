@@ -92,6 +92,19 @@ public abstract partial class MessageDatabase<T>
 
     public async Task CancelAsync(ScheduledMessageQuery query, CancellationToken token)
     {
+        if (ScheduledMessageSagaFilter.MatchesWrappedMessageTypeOnly(query))
+        {
+        // GH-6191: by the stored message type in one statement, then the scheduled sends of that type held as
+        // wrappers, by id
+            await CancelAsync(ScheduledMessageSagaFilter.ByStoredMessageType(query), token);
+            if (await ScheduledMessageSagaFilter.ResolveWrappedAsync(this, query, token) is { } wrapped)
+            {
+                await CancelAsync(wrapped, token);
+            }
+
+            return;
+        }
+
         if (ScheduledMessageSagaFilter.AppliesTo(query))
         {
             var bySagaIds = await ScheduledMessageSagaFilter.ResolveCancellationAsync(this, query, token);
@@ -150,6 +163,19 @@ public abstract partial class MessageDatabase<T>
     {
         ScheduledMessageSagaFilter.AssertHasCriteria(query);
 
+        if (ScheduledMessageSagaFilter.MatchesWrappedMessageTypeOnly(query))
+        {
+        // GH-6191: by the stored message type in one statement, then the scheduled sends of that type held as
+        // wrappers, by id
+            await RescheduleAsync(ScheduledMessageSagaFilter.ByStoredMessageType(query), newExecutionTime, token);
+            if (await ScheduledMessageSagaFilter.ResolveWrappedAsync(this, query, token) is { } wrapped)
+            {
+                await RescheduleAsync(wrapped, newExecutionTime, token);
+            }
+
+            return;
+        }
+
         if (ScheduledMessageSagaFilter.AppliesTo(query))
         {
             var byIds = await ScheduledMessageSagaFilter.ResolveCancellationAsync(this, query, token);
@@ -191,6 +217,19 @@ public abstract partial class MessageDatabase<T>
     {
         ScheduledMessageSagaFilter.AssertHasCriteria(query);
 
+        if (ScheduledMessageSagaFilter.MatchesWrappedMessageTypeOnly(query))
+        {
+        // GH-6191: by the stored message type in one statement, then the scheduled sends of that type held as
+        // wrappers, by id
+            var result = await TryCancelAsync(ScheduledMessageSagaFilter.ByStoredMessageType(query), now, token);
+            if (await ScheduledMessageSagaFilter.ResolveWrappedAsync(this, query, token) is { } wrapped)
+            {
+                result += await TryCancelAsync(wrapped, now, token);
+            }
+
+            return result;
+        }
+
         if (ScheduledMessageSagaFilter.AppliesTo(query))
         {
             var byIds = await ScheduledMessageSagaFilter.ResolveCancellationAsync(this, query, token);
@@ -229,6 +268,20 @@ public abstract partial class MessageDatabase<T>
         DateTimeOffset newExecutionTime, DateTimeOffset now, CancellationToken token)
     {
         ScheduledMessageSagaFilter.AssertHasCriteria(query);
+
+        if (ScheduledMessageSagaFilter.MatchesWrappedMessageTypeOnly(query))
+        {
+        // GH-6191: by the stored message type in one statement, then the scheduled sends of that type held as
+        // wrappers, by id
+            var result = await TryRescheduleAsync(ScheduledMessageSagaFilter.ByStoredMessageType(query),
+                newExecutionTime, now, token);
+            if (await ScheduledMessageSagaFilter.ResolveWrappedAsync(this, query, token) is { } wrapped)
+            {
+                result += await TryRescheduleAsync(wrapped, newExecutionTime, now, token);
+            }
+
+            return result;
+        }
 
         if (ScheduledMessageSagaFilter.AppliesTo(query))
         {
@@ -326,7 +379,8 @@ public abstract partial class MessageDatabase<T>
             await conn.CloseAsync();
         }
 
-        return results;
+        // GH-6191: scheduled sends held as wrappers are counted by their real message type
+        return await ScheduledMessageSagaFilter.CountWrappedByMessageTypeAsync(this, results, token);
     }
 
     protected virtual string toTopClause(ScheduledMessageQuery query)

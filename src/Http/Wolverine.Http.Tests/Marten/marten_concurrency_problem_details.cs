@@ -47,7 +47,11 @@ public class marten_concurrency_problem_details(AppFixture fixture) : Integratio
         });
 
         // EventStreamUnexpectedMaxEventIdException names the stream it could not append to
-        (await result.ReadAsTextAsync()).ShouldContain("Unexpected starting version number");
+        var body = await result.ReadAsTextAsync();
+        body.ShouldContain("Unexpected starting version number");
+
+        // GH-6202: the exception's error reference line stays out of the response
+        body.ShouldNotContain("See https://");
     }
 
     [Fact]
@@ -171,7 +175,11 @@ public class marten_concurrency_problem_details(AppFixture fixture) : Integratio
             x.ContentTypeShouldBe("application/problem+json");
         });
 
-        (await result.ReadAsTextAsync()).ShouldContain("Optimistic concurrency check failed");
+        var body = await result.ReadAsTextAsync();
+        body.ShouldContain("Optimistic concurrency check failed");
+
+        // GH-6202: no inner exception's error reference line reaches the response either
+        body.ShouldNotContain("See https://");
     }
 
     [Fact]

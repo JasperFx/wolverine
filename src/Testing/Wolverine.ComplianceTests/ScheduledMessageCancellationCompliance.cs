@@ -203,6 +203,83 @@ public abstract class ScheduledMessageCancellationCompliance : IAsyncLifetime
         result.Cancelled.ShouldBe(2);
         result.TooLate.ShouldBe(0);
     }
+
+    // GH-6191. A message held as a wrapper for an endpoint without native scheduling is stored with the wrapper's
+    // message type, "scheduled-envelope". Scheduled message management finds and reports it by its real one
+    private static readonly string NoticeType = typeof(CancellationComplianceNotice).ToMessageTypeName();
+    private static readonly string ReminderType = typeof(CancellationComplianceReminder).ToMessageTypeName();
+
+    [Fact]
+    public async Task query_by_message_type_finds_a_message_held_as_a_wrapper()
+    {
+        var bus = theHost.MessageBus();
+        await scheduleBothAsync(bus, "1", "booking/1");
+
+        var notices = await storeScheduledMessages.QueryAsync(new ScheduledMessageQuery { MessageType = NoticeType },
+            CancellationToken.None);
+
+        notices.TotalCount.ShouldBe(1);
+        notices.Messages.Single().MessageType.ShouldBe(NoticeType);
+
+        var all = await storeScheduledMessages.QueryAsync(new ScheduledMessageQuery { GroupId = "booking/1" },
+            CancellationToken.None);
+        all.Messages.Select(x => x.MessageType).OrderBy(x => x).ShouldBe(new[] { NoticeType, ReminderType }.Order());
+    }
+
+    [Fact]
+    public async Task summary_counts_a_message_held_as_a_wrapper_by_its_real_type()
+    {
+        var bus = theHost.MessageBus();
+        await scheduleBothAsync(bus, "1", "booking/1");
+        await scheduleBothAsync(bus, "2", "booking/2");
+
+        var counts = await storeScheduledMessages.SummarizeAsync("compliance", CancellationToken.None);
+
+        counts.ShouldNotContain(x => x.MessageType == Wolverine.Transports.TransportConstants.ScheduledEnvelope);
+        counts.Single(x => x.MessageType == NoticeType).Count.ShouldBe(2);
+        counts.Single(x => x.MessageType == ReminderType).Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task cancel_by_message_type_cancels_a_message_held_as_a_wrapper()
+    {
+        var bus = theHost.MessageBus();
+        await scheduleBothAsync(bus, "1", "booking/1");
+
+        await storeScheduledMessages.CancelAsync(new ScheduledMessageQuery { MessageType = NoticeType },
+            CancellationToken.None);
+
+        var remaining = await storeScheduledMessages.QueryAsync(new ScheduledMessageQuery { GroupId = "booking/1" },
+            CancellationToken.None);
+        remaining.Messages.Select(x => x.MessageType).ShouldBe([ReminderType]);
+    }
+
+    [Fact]
+    public async Task try_cancel_and_reschedule_by_message_type_change_a_message_held_as_a_wrapper()
+    {
+        var bus = theHost.MessageBus();
+        await scheduleBothAsync(bus, "1", "booking/1");
+        await scheduleBothAsync(bus, "2", "booking/2");
+
+        var now = DateTimeOffset.UtcNow;
+        var newTime = now.AddDays(3);
+
+        var rescheduled = await storeScheduledMessages.TryRescheduleAsync(
+            new ScheduledMessageQuery { MessageType = NoticeType, GroupId = "booking/1" }, newTime, now,
+            CancellationToken.None);
+        rescheduled.Rescheduled.ShouldBe(1);
+
+        var notice = await storeScheduledMessages.QueryAsync(
+            new ScheduledMessageQuery { MessageType = NoticeType, GroupId = "booking/1" }, CancellationToken.None);
+        notice.Messages.Single().ScheduledTime!.Value.ShouldBeGreaterThan(now.AddDays(2));
+
+        var cancelled = await storeScheduledMessages.TryCancelAsync(
+            new ScheduledMessageQuery { MessageType = NoticeType }, now, CancellationToken.None);
+        cancelled.Cancelled.ShouldBe(2);
+
+        (await countInStoreAsync("booking/1")).ShouldBe(1);
+        (await countInStoreAsync("booking/2")).ShouldBe(1);
+    }
 }
 
 public record CancellationComplianceReminder(string BookingId);

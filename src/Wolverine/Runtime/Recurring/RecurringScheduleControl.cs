@@ -30,7 +30,11 @@ public class RecurringSchedulePausedException : Exception
         : base($"The recurring message schedule '{name}' is paused and cannot be triggered. " +
                "Pausing a schedule means it must not fire; resume it first if you want it to run.")
     {
+        HelpLink = WolverineErrorReference.For("recurring-schedule-paused-exception");
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }
 
 /// <summary>
@@ -145,7 +149,7 @@ internal class RecurringScheduleControl : IRecurringScheduleControl
             // tick, whichever node it runs on. Deliberately NOT also marking the local agent —
             // a local mark that a resume on another node cannot clear would pause the schedule
             // forever.
-            await store.PauseAsync(name, DateTimeOffset.UtcNow, token);
+            await store.PauseAsync(name, applicationNow(), token);
         }
         else
         {
@@ -191,7 +195,7 @@ internal class RecurringScheduleControl : IRecurringScheduleControl
         {
             // Same durable channel as pause, for the same reason: the agent is usually on another
             // node. A false answer here means the row says paused — the one refusal this verb has.
-            if (!await store.RequestTriggerAsync(name, DateTimeOffset.UtcNow, token))
+            if (!await store.RequestTriggerAsync(name, applicationNow(), token))
             {
                 throw new RecurringSchedulePausedException(name);
             }
@@ -231,7 +235,7 @@ internal class RecurringScheduleControl : IRecurringScheduleControl
         // through its agent alone -- never through PauseAsync, which mirrors onto a row -- has no row
         // for the overlay above to mark, and used to be missing from this answer altogether. Report it
         // from the restriction, so the one visible pause state exists whichever way it was paused.
-        var now = DateTimeOffset.UtcNow;
+        var now = applicationNow();
         foreach (var name in pausedTimers.Where(name => reported.All(row => row.Name != name)).Order())
         {
             reported.Add(new RecurringMessageRecord
@@ -269,6 +273,10 @@ internal class RecurringScheduleControl : IRecurringScheduleControl
     }
 
     private bool isStoreless => _runtime.Storage is NullMessageStore;
+
+    // GH-6185: pause marks, trigger requests and manual occurrences carry the time the recurring agents read,
+    // the application's clock
+    private DateTimeOffset applicationNow() => RecurringMessageAgent.ApplicationClock(_runtime).GetUtcNow();
 
     /// <summary>
     /// GH-5168. A timer schedule pauses by pausing its agent: an agent restriction, which is durable,
@@ -308,7 +316,7 @@ internal class RecurringScheduleControl : IRecurringScheduleControl
         var store = _runtime.Storage.RecurringMessages;
         if (store.Enabled)
         {
-            await store.PauseAsync(message.Name, DateTimeOffset.UtcNow, token);
+            await store.PauseAsync(message.Name, applicationNow(), token);
         }
     }
 
@@ -378,7 +386,7 @@ internal class RecurringScheduleControl : IRecurringScheduleControl
             if (row is { Paused: true }) throw new RecurringSchedulePausedException(message.Name);
         }
 
-        await _publisher.Value.PublishManualOccurrenceAsync(message, DateTimeOffset.UtcNow);
+        await _publisher.Value.PublishManualOccurrenceAsync(message, applicationNow());
     }
 
     private RecurringMessage assertKnown(string name)

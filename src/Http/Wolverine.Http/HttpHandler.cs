@@ -1136,7 +1136,7 @@ public abstract partial class HttpHandler
                 Type = $"https://httpstatuses.com/{e.StatusCode}",
                 Title = "Request body could not be read",
                 Status = e.StatusCode,
-                Detail = e.Message,
+                Detail = WolverineErrorReference.MessageForClients(e),
                 Instance = context.Request.Path
             }).ExecuteAsync(context);
 
@@ -1155,7 +1155,7 @@ public abstract partial class HttpHandler
                     Type = "https://httpstatuses.com/400",
                     Title = "Invalid JSON format",
                     Status = StatusCodes.Status400BadRequest,
-                    Detail = jsonException.Message,
+                    Detail = WolverineErrorReference.MessageForClients(jsonException),
                     Instance = context.Request.Path,
                     Extensions =
                     {

@@ -97,7 +97,8 @@ public static class WolverineGrpcExceptionMapper
                 "Could not determine a saga id for this request. A saga started or continued over a gRPC hop must carry its identity ON THE MESSAGE BODY: the 'saga-id' envelope header is not propagated across a gRPC call, so a header-identified saga cannot work over gRPC. Put the saga identity on the request message itself (a property Wolverine can match to the saga id, or one marked with [SagaIdentity]). See https://wolverinefx.net/guide/grpc/sagas.html";
         }
 
-        return exception.Message;
+        // GH-6202: without the error reference line the exception's own message ends with
+        return WolverineErrorReference.MessageForClients(exception);
     }
 
     /// <summary>

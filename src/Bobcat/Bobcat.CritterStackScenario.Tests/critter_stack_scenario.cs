@@ -1442,10 +1442,12 @@ public class a_catch_up_timeout_with_no_read
         ex.Timeout.ShouldBe(TimeSpan.FromSeconds(3));
         ex.ReadType.ShouldBeNull();
         ex.Identity.ShouldBeNull();
-        ex.Message.ShouldBe(
+        // GH-6186: and the last line links to the exception's page in the Wolverine error reference
+        ex.Message.ShouldBe(global::JasperFx.ExceptionHelpLink.AppendTo(
             "Waiting for 'the async daemons have caught up' timed out after 3s. Behind: 'WalletSummary:All' at 7 of 12. "
             + "This is the environment (a daemon behind, stopped or not running), not evidence about any read model. "
-            + "The store said: TimeoutException: No event activity was detected within the timeout span");
+            + "The store said: TimeoutException: No event activity was detected within the timeout span",
+            global::Wolverine.WolverineErrorReference.For("projection-catch-up-timeout-exception")));
 
         // Inside a recording the step errors on its own line
         var recording = await Recordings.RecordAsync(async () =>

@@ -124,7 +124,8 @@ public static class ConflictMapping
         {
             Status = ConflictStatusCode,
             Title = "Conflict",
-            Detail = ex.Message
+            // GH-6202: the message without the error reference line its exception ends with
+            Detail = WolverineErrorReference.MessageForClients(ex)
         };
     }
 

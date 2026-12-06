@@ -1,3 +1,4 @@
+using JasperFx;
 using JasperFx.Core;
 
 namespace Wolverine.Transports;
@@ -11,6 +12,7 @@ public class MessageTooLargeException : Exception
     public MessageTooLargeException(Envelope envelope, long maxSizeInBytes)
         : this(envelope, maxSizeInBytes, null)
     {
+        HelpLink = WolverineErrorReference.For("message-too-large-exception");
     }
 
     /// <summary>
@@ -26,6 +28,7 @@ public class MessageTooLargeException : Exception
     public MessageTooLargeException(Envelope envelope, long maxSizeInBytes, string? remedy)
         : base(buildMessage(envelope, maxSizeInBytes, remedy))
     {
+        HelpLink = WolverineErrorReference.For("message-too-large-exception");
         EnvelopeId = envelope.Id;
         MessageType = envelope.MessageType;
         MaxSizeInBytes = maxSizeInBytes;
@@ -49,4 +52,7 @@ public class MessageTooLargeException : Exception
     /// transport supplied none.
     /// </summary>
     public string? Remedy { get; }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }

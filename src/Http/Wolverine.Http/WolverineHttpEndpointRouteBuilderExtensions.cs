@@ -36,7 +36,11 @@ public class WolverineRequiredException : Exception
         "Wolverine is either not added to this application through IHostBuilder.UseWolverine() or is invalid",
         innerException)
     {
+        HelpLink = WolverineErrorReference.For("wolverine-required-exception");
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }
 
 public static class WolverineHttpEndpointRouteBuilderExtensions

@@ -1,3 +1,4 @@
+using JasperFx;
 using Microsoft.EntityFrameworkCore;
 
 namespace Wolverine.EntityFrameworkCore;
@@ -15,6 +16,7 @@ public class CrossTenantWriteException : InvalidOperationException
         EntityState state) : base(
         $"Cannot apply a '{state}' change to an entity of type {entityType.FullName} belonging to tenant '{entityTenantId}' through a DbContext scoped to tenant '{contextTenantId}'. A conjoined multi-tenanted DbContext can only write data for its own tenant.")
     {
+        HelpLink = WolverineErrorReference.For("cross-tenant-write-exception");
         EntityType = entityType;
         EntityTenantId = entityTenantId;
         ContextTenantId = contextTenantId;
@@ -29,6 +31,7 @@ public class CrossTenantWriteException : InvalidOperationException
     public CrossTenantWriteException(Type entityType, string contextTenantId, string reason) : base(
         $"Refusing a set-based write against {entityType.FullName} through a DbContext scoped to tenant '{contextTenantId}'. {reason}")
     {
+        HelpLink = WolverineErrorReference.For("cross-tenant-write-exception");
         EntityType = entityType;
         ContextTenantId = contextTenantId;
         State = EntityState.Modified;
@@ -38,4 +41,7 @@ public class CrossTenantWriteException : InvalidOperationException
     public string? EntityTenantId { get; }
     public string ContextTenantId { get; }
     public EntityState State { get; }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }
