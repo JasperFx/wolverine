@@ -537,9 +537,13 @@ where c.relname = '{tableName}';";
         // Without it the stuck-scheduled-poller health signal read PersistedCounts.Scheduled, which
         // counts envelopes that are simply not due yet, and reported a stuck poller for any deliberate
         // delay longer than (check interval x threshold).
+        //
+        // GH-6181: "due" is the application's clock, as it is for the poller, so a message scheduled under a test
+        // clock is not counted as due (and the poller as stuck) while that clock says it is not
         await using var reader = await CreateCommand(
-                $"select status, count(*), count(*) filter (where {DatabaseConstants.ExecutionTime} <= now()) " +
+                $"select status, count(*), count(*) filter (where {DatabaseConstants.ExecutionTime} <= :now) " +
                 $"from {QuotedSchemaName}.{DatabaseConstants.IncomingTable} group by status")
+            .With("now", Durability.Clock.GetUtcNow())
             .ExecuteReaderAsync();
 
         // Zero rather than null: this store DOES report the due count, so "no scheduled envelopes at
@@ -845,7 +849,8 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
             if (await tx.TryGetGlobalTxLock(Settings.ScheduledJobLockId, cancellationToken) == AttainLockResult.Success)
             {
                 var builder = new DbCommandBuilder(conn);
-                WriteLoadScheduledEnvelopeSql(builder, DateTimeOffset.UtcNow);
+                // GH-6181: due as the application's clock reads it, the clock every scheduled time was computed from
+                WriteLoadScheduledEnvelopeSql(builder, durabilitySettings.Clock.GetUtcNow());
                 await using var cmd = builder.Compile();
                 cmd.Connection = conn;
                 cmd.Transaction = tx;

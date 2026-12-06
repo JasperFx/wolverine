@@ -1060,9 +1060,14 @@ testing support only: nothing in Wolverine's runtime reads the session's clock.
 When the host registers a `TimeProvider`, Wolverine decides from that clock whether a message is scheduled for later,
 and a delay counts from it (GH-6174). So with a `FakeTimeProvider` frozen at a date in the past, a message the
 application schedules five days ahead of that clock stays scheduled, and runs when the session's clock passes it,
-instead of running at once because the time is long gone on the real clock. Wolverine's own timers still run in real
-time: retries, and the scheduled message poller of a message store, which runs a stored message once its time has
-passed on the real clock.
+instead of running at once because the time is long gone on the real clock.
+
+The durable side reads the same clock (GH-6181). The scheduled message poller of a message store, and of a database
+queue, runs a stored message once its time has passed on the registered `TimeProvider`, and the retries Wolverine
+schedules itself (`ScheduleRetry()`, a rate limit's pause) are timed from it too. So under a frozen clock a durable
+scheduled message or scheduled retry waits until the test moves the clock past it, then runs at the next poll, within
+`ScheduledJobPollingTime`. The poller itself still polls in real time, and stale times, expiry and other housekeeping
+stay on the real clock. Recurring schedules still compute their occurrences from the real clock (GH-6185).
 :::
 
 Here's a saga that polls every five minutes under an overall deadline of an hour:

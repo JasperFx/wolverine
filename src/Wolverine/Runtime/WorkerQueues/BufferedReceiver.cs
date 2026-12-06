@@ -788,7 +788,7 @@ internal class BufferedReceiver : ILocalQueue, IChannelCallback, ISupportNativeS
         _logger.LogDebug("Moving envelope {EnvelopeId} ({MessageType}) to scheduled status in buffered receiver until {ScheduledTime}", envelope.Id, envelope.MessageType, time);
         envelope.ScheduledTime = time;
 
-        // A retry: Wolverine computed the time from the real clock
+        // A retry: GH-6181, Wolverine computed the time from the application's clock, which the scheduler reads
         _scheduler.Enqueue(time, envelope);
 
         return Task.CompletedTask;
@@ -804,7 +804,7 @@ internal class BufferedReceiver : ILocalQueue, IChannelCallback, ISupportNativeS
 
         _logger.LogDebug("Scheduling envelope {EnvelopeId} ({MessageType}) execution via in-memory scheduler at {ExecutionTime}", envelope.Id, envelope.MessageType, envelope.ScheduledTime.Value);
 
-        // GH-6174: a message the application scheduled, so its time is on the application's clock
-        _scheduler.EnqueueOnApplicationClock(envelope.ScheduledTime.Value, envelope);
+        // GH-6174 / GH-6181: the time is on the application's clock, and so is the scheduler
+        _scheduler.Enqueue(envelope.ScheduledTime.Value, envelope);
     }
 }

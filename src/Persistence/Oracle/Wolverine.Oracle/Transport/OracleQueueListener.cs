@@ -246,11 +246,14 @@ internal class OracleQueueListener : IListener
 
             // Select scheduled messages that are ready and lock them. The rows are inserted into the
             // ready queue one at a time in this order, so their timestamps (and the identity
-            // tie-breaker when it is enabled) preserve the scheduled order.
+            // tie-breaker when it is enabled) preserve the scheduled order. GH-6181: ready as the application's clock
+            // reads it, the clock every scheduled time was computed from, rather than the database's SYSTIMESTAMP
             await using var selectCmd = CreateCmd(
                 $"SELECT id, body, message_type, keep_until FROM {_scheduledTableName} " +
-                $"WHERE {DatabaseConstants.ExecutionTime} <= SYSTIMESTAMP AT TIME ZONE 'UTC' " +
+                $"WHERE {DatabaseConstants.ExecutionTime} <= :now " +
                 $"ORDER BY {_scheduledOrderBy} FOR UPDATE SKIP LOCKED");
+            selectCmd.Parameters.Add(new OracleParameter("now", OracleDbType.TimeStampTZ)
+                { Value = _settings.Clock.GetUtcNow() });
 
             var idsToMove = new List<Guid>();
             var bodies = new List<byte[]>();

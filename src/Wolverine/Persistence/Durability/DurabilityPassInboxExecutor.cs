@@ -218,7 +218,7 @@ internal class DurabilityPassInboxExecutor : IHandlerPipeline
             }
             else
             {
-                await continuation.ExecuteAsync(context, _runtime, DateTimeOffset.UtcNow, activity)
+                await continuation.ExecuteAsync(context, _runtime, _runtime.DurabilitySettings.Clock.GetUtcNow(), activity)
                     .ConfigureAwait(false);
 
                 // A failure acknowledgement or Fault<T> published by the error handling

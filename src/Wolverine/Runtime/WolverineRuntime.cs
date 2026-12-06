@@ -350,15 +350,8 @@ public sealed partial class WolverineRuntime : IWolverineRuntime, IWolverineRunt
         Logger.LogDebug("Scheduling envelope {EnvelopeId} ({MessageType}) for in-memory execution at {ExecutionTime}", envelope.Id, envelope.MessageType, executionTime);
         MessageTracking.Sent(envelope);
 
-        // GH-6174: a message the application scheduled, so its time is on the application's clock
-        if (ScheduledJobs is InMemoryScheduledJobProcessor inMemory)
-        {
-            inMemory.EnqueueOnApplicationClock(executionTime, envelope);
-        }
-        else
-        {
-            ScheduledJobs.Enqueue(executionTime, envelope);
-        }
+        // GH-6174 / GH-6181: the time is on the application's clock, and so is the in-memory scheduler
+        ScheduledJobs.Enqueue(executionTime, envelope);
     }
 
     public IMessageStore FindAncillaryStoreForMarkerType(Type markerType)

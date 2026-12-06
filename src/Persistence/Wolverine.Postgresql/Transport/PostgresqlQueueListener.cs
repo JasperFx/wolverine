@@ -272,7 +272,7 @@ SELECT message.{DatabaseConstants.Body} from message ORDER BY message.timestamp{
 WITH moved AS (
     DELETE FROM {_scheduledTableName} WHERE CTID IN (
         SELECT ctid FROM {_scheduledTableName}
-        WHERE {DatabaseConstants.ExecutionTime} <= now()
+        WHERE {DatabaseConstants.ExecutionTime} <= ?
           AND id NOT IN (SELECT id FROM {_queueTableName})
         ORDER BY {DatabaseConstants.ExecutionTime}{scheduledOrder}
         LIMIT ? FOR UPDATE SKIP LOCKED
@@ -285,8 +285,12 @@ WITH moved AS (
 )
 SELECT count(*) FROM moved");
 
-            parameters[0].Value = _settings.RecoveryBatchSize;
-            parameters[0].NpgsqlDbType = NpgsqlDbType.Integer;
+            // GH-6181: due as the application's clock reads it, the clock every scheduled time was computed from,
+            // rather than the database's now()
+            parameters[0].Value = _settings.Clock.GetUtcNow();
+            parameters[0].NpgsqlDbType = NpgsqlDbType.TimestampTz;
+            parameters[1].Value = _settings.RecoveryBatchSize;
+            parameters[1].NpgsqlDbType = NpgsqlDbType.Integer;
 
             await using var batch = builder.Compile();
             batch.Connection = conn;

@@ -106,7 +106,7 @@ internal class OracleQueueSender : IOracleQueueSender
     {
         if (_queue.Mode == EndpointMode.Durable && envelope.WasPersistedInOutbox)
         {
-            if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+            if (envelope.IsScheduledForLater(_queue.Parent.Clock.GetUtcNow()))
             {
                 await MoveFromOutgoingToScheduledAsync(envelope, CancellationToken.None);
             }
@@ -140,7 +140,7 @@ internal class OracleQueueSender : IOracleQueueSender
         {
             await using var tx = (OracleTransaction)await conn.BeginTransactionAsync(cancellationToken);
 
-            if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+            if (envelope.IsScheduledForLater(_queue.Parent.Clock.GetUtcNow()))
             {
                 await writeToScheduledTableAsync(envelope, cancellationToken, conn, tx);
             }
@@ -309,7 +309,7 @@ internal class OracleQueueSender : IOracleQueueSender
         await using var conn = await _dataSource.OpenConnectionAsync(cancellationToken);
         try
         {
-            if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+            if (envelope.IsScheduledForLater(_queue.Parent.Clock.GetUtcNow()))
             {
                 await writeToScheduledTableAsync(envelope, cancellationToken, conn);
             }

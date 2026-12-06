@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Globalization;
 using JasperFx.Core;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
@@ -239,10 +240,11 @@ internal class SqliteQueueListener : IListener
     }
 
     /// <summary>
-    ///     Promotes the scheduled messages due at <paramref name="cutoff"/> (a julianday value, read from
-    ///     the database once per call when null). The INSERT and the DELETE must use the same cutoff:
-    ///     julianday('now') is evaluated per statement, so a message that came due between the two was
-    ///     deleted without ever being promoted
+    ///     Promotes the scheduled messages due at <paramref name="cutoff"/> (a julianday value, computed once per
+    ///     call when null). The INSERT and the DELETE must use the same cutoff: julianday('now') is evaluated per
+    ///     statement, so a message that came due between the two was deleted without ever being promoted.
+    ///     GH-6181: when null, the cutoff is the application's clock (<see cref="DurabilitySettings.Clock" />), the
+    ///     clock every scheduled time was computed from, rather than the database's own 'now'
     /// </summary>
     internal async Task<long> MoveScheduledToReadyQueueAsync(double? cutoff, CancellationToken cancellationToken)
     {
@@ -259,7 +261,10 @@ internal class SqliteQueueListener : IListener
             {
                 await using var nowCommand = conn.CreateCommand();
                 nowCommand.Transaction = tx;
-                nowCommand.CommandText = "SELECT julianday('now')";
+                nowCommand.CommandText = "SELECT julianday(@now)";
+                nowCommand.With("now",
+                    _settings.Clock.GetUtcNow().UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss.fffffff",
+                        CultureInfo.InvariantCulture));
                 cutoff = Convert.ToDouble(await nowCommand.ExecuteScalarAsync(cancellationToken));
             }
 

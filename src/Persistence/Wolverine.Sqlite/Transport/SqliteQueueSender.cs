@@ -104,7 +104,7 @@ values (@id, @body, @type, @time)
     private async Task writeToScheduledTableAsync(Envelope envelope, CancellationToken cancellationToken, DbConnection conn,
         DbTransaction? tx = null)
     {
-        var scheduledTime = envelope.ScheduledTime ?? DateTimeOffset.UtcNow;
+        var scheduledTime = envelope.ScheduledTime ?? _queue.Parent.Clock.GetUtcNow();
         var cmd = conn.CreateCommand(_writeDirectlyToTheScheduledTable)
             .With("id", $"{envelope.Id:D}")
             .With("body", EnvelopeSerializer.Serialize(envelope))
@@ -118,7 +118,7 @@ values (@id, @body, @type, @time)
     {
         await using var conn = await _dataSource.OpenConnectionAsync(cancellation).ConfigureAwait(false);
 
-        if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+        if (envelope.IsScheduledForLater(_queue.Parent.Clock.GetUtcNow()))
         {
             await writeToScheduledTableAsync(envelope, cancellation, conn);
         }
@@ -181,7 +181,7 @@ values (@id, @body, @type, @time)
     {
         if (_queue.Mode == EndpointMode.Durable && envelope.WasPersistedInOutbox)
         {
-            if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+            if (envelope.IsScheduledForLater(_queue.Parent.Clock.GetUtcNow()))
             {
                 await MoveFromOutgoingToScheduledAsync(envelope, CancellationToken.None);
             }
@@ -212,7 +212,7 @@ values (@id, @body, @type, @time)
         await using var conn = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var tx = await conn.BeginTransactionAsync(cancellationToken);
 
-        if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+        if (envelope.IsScheduledForLater(_queue.Parent.Clock.GetUtcNow()))
         {
             await writeToScheduledTableAsync(envelope, cancellationToken, conn, tx);
         }

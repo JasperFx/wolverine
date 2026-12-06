@@ -23,10 +23,15 @@ public class HandlerPipeline : IHandlerPipeline
     private readonly WolverineRuntime _runtime;
     private readonly Endpoint _endpoint = null!;
 
+    // GH-6181. The application's clock, read once: a retry Wolverine schedules is timed from it, because the
+    // scheduled message poller compares that time with the same clock
+    private readonly TimeProvider _clock;
+
     internal HandlerPipeline(WolverineRuntime runtime, IExecutorFactory executorFactory)
     {
         _graph = runtime.Handlers;
         _runtime = runtime;
+        _clock = runtime.DurabilitySettings.Clock;
         ExecutorFactory = executorFactory;
         _contextPool = runtime.ExecutionPool;
         _cancellation = runtime.Cancellation;
@@ -40,6 +45,7 @@ public class HandlerPipeline : IHandlerPipeline
     {
         _graph = runtime.Handlers;
         _runtime = runtime;
+        _clock = runtime.DurabilitySettings.Clock;
         _endpoint = endpoint;
         ExecutorFactory = executorFactory;
         _contextPool = runtime.ExecutionPool;
@@ -118,7 +124,7 @@ public class HandlerPipeline : IHandlerPipeline
             try
             {
                 var continuation = await executeAsync(context, envelope, activity).ConfigureAwait(false);
-                await continuation.ExecuteAsync(context, _runtime, DateTimeOffset.UtcNow, activity).ConfigureAwait(false);
+                await continuation.ExecuteAsync(context, _runtime, _clock.GetUtcNow(), activity).ConfigureAwait(false);
             }
             catch (ObjectDisposedException)
             {
