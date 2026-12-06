@@ -88,6 +88,9 @@ public abstract class CourseHost : IAsyncLifetime
 {
     public IHost Host { get; private set; } = null!;
 
+    // GH-6238: a schema per host class, so two test classes' hosts on one database never race on its DDL
+    protected virtual string SchemaName => "bobcat_implied_tags";
+
     protected abstract void ConfigureStore(WolverineOptions opts);
 
     protected virtual Task BeforeStartAsync() => Task.CompletedTask;
@@ -121,14 +124,14 @@ public abstract class CourseHost : IAsyncLifetime
     }
 }
 
-public sealed class MartenCourseHost : CourseHost
+public class MartenCourseHost : CourseHost
 {
     protected override async Task BeforeStartAsync()
     {
         await using var conn = new NpgsqlConnection(Servers.PostgresConnectionString);
         await conn.OpenAsync();
         await using var drop = conn.CreateCommand();
-        drop.CommandText = "DROP SCHEMA IF EXISTS bobcat_implied_tags CASCADE;";
+        drop.CommandText = $"DROP SCHEMA IF EXISTS {SchemaName} CASCADE;";
         await drop.ExecuteNonQueryAsync();
     }
 
@@ -136,7 +139,7 @@ public sealed class MartenCourseHost : CourseHost
         => opts.Services.AddMarten(m =>
             {
                 m.Connection(Servers.PostgresConnectionString);
-                m.DatabaseSchemaName = "bobcat_implied_tags";
+                m.DatabaseSchemaName = SchemaName;
                 m.DisableNpgsqlLogging = true;
                 m.Events.RegisterTagType<CourseId>("course").ForAggregate<CourseSeats>();
                 m.Events.RegisterTagType<LearnerId>("learner").ForAggregate<CourseSeats>();
@@ -150,13 +153,13 @@ public sealed class MartenCourseHost : CourseHost
         => Host.Services.GetRequiredService<global::Marten.IDocumentStore>().Storage.ApplyAllConfiguredChangesToDatabaseAsync();
 }
 
-public sealed class PolecatCourseHost : CourseHost
+public class PolecatCourseHost : CourseHost
 {
     protected override void ConfigureStore(WolverineOptions opts)
         => opts.Services.AddPolecat(m =>
             {
                 m.ConnectionString = Servers.SqlServerConnectionString;
-                m.DatabaseSchemaName = "bobcat_implied_tags";
+                m.DatabaseSchemaName = SchemaName;
 
                 // GH-5676: AfterStartAsync applies the whole schema, so the act never reads SQL Server's catalog
                 m.AutoCreateSchemaObjects = AutoCreate.None;
