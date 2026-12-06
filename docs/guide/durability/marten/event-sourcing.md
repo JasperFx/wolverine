@@ -2156,8 +2156,10 @@ public static class HttpBookRoomEndpoint
 <!-- endSnippet -->
 
 `describe-event-model` reports an event's `[DcbTag]` members as its tags, and its tag catalogue includes the tag types
-discovered from projection identities. A tag rule is a delegate, so the tag it adds can't be read from the code and is
-left out of the model.
+discovered from projection identities. A tag rule's tag is reported when the rule names its tag type with JasperFx's
+typed `TagWith<TEvent, TTag>(...)`, such as `TagWith<SeatReserved, AttendeeId>(e => new AttendeeId(e.Attendee))`.
+An untyped rule, `TagWith<TEvent>(...)` or `TagEventsBy(...)`, is a delegate returning `object`, so the tag it adds
+can't be read from the code and is left out of the model.
 
 ### The Boundary on the Trace <Badge type="tip" text="7.0" />
 
