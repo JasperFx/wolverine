@@ -201,6 +201,9 @@ public static class MartenBookingHandler
 
 Without a transaction, the change is applied right after the handler or endpoint method runs.
 
+A saga can do the same for its own timeouts, by its saga id or by a group, and the change waits for the saga to be
+saved. See [Cancelling and Rescheduling a Saga's Timeouts](/guide/durability/sagas#cancelling-and-rescheduling-a-saga-s-timeouts).
+
 ::: warning
 The change is applied after the commit, not inside the same database transaction. If the process dies in the tiny
 window between the commit and the cancellation, the scheduled messages are still there. If that matters to you, make

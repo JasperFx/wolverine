@@ -199,7 +199,13 @@ public class BatchedSenderTests
             MessageBatchTimeout = 250.Milliseconds()
         };
 
+        var count = 8;
+
+        // GH-6246: completed by the protocol itself once every envelope has reached it. The test used to poll
+        // for a fixed 10 seconds and then compare whatever had arrived, so a starved thread pool in a full
+        // CoreTests run turned "not delivered yet" into a misleading ordering failure
         var batches = new List<OutgoingMessageBatch>();
+        var allDelivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var protocol = Substitute.For<ISenderProtocol>();
         protocol.SendBatchAsync(Arg.Any<ISenderCallback>(), Arg.Any<OutgoingMessageBatch>())
             .Returns(call =>
@@ -207,6 +213,10 @@ public class BatchedSenderTests
                 lock (batches)
                 {
                     batches.Add(call.Arg<OutgoingMessageBatch>());
+                    if (batches.Sum(x => x.Messages.Count) >= count)
+                    {
+                        allDelivered.TrySetResult();
+                    }
                 }
 
                 return Task.CompletedTask;
@@ -216,7 +226,6 @@ public class BatchedSenderTests
         sender.RegisterCallback(Substitute.For<ISenderCallback>());
 
         // Descending delays: under any parallelism the last envelope serializes first
-        var count = 8;
         var expected = new List<string>();
         for (var i = 0; i < count; i++)
         {
@@ -236,16 +245,8 @@ public class BatchedSenderTests
             await sender.SendAsync(envelope);
         }
 
-        var deadline = DateTimeOffset.UtcNow.Add(10.Seconds());
-        while (DateTimeOffset.UtcNow < deadline)
-        {
-            lock (batches)
-            {
-                if (batches.SelectMany(x => x.Messages).Count() >= count) break;
-            }
-
-            await Task.Delay(50.Milliseconds(), TestContext.Current.CancellationToken);
-        }
+        // The timeout only guards against a hang. Nothing is compared until every envelope has been delivered
+        await allDelivered.Task.WaitAsync(1.Minutes(), TestContext.Current.CancellationToken);
 
         List<string> actual;
         lock (batches)

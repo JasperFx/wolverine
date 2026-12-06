@@ -664,7 +664,7 @@ public async Task a_concurrent_implicitly_tagged_append_inside_the_boundary_refu
     ThenRefusedWith<DcbConcurrencyException>();
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Bobcat/Wolverine.Bobcat.Tests/implied_dcb_tags.cs#L201-L236' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bobcat_implied_dcb_tags' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Bobcat/Wolverine.Bobcat.Tests/implied_dcb_tags.cs#L204-L239' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bobcat_implied_dcb_tags' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## What the act eventually caused {#what-the-act-eventually-caused}

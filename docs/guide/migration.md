@@ -1110,6 +1110,10 @@ Several 7.0 defaults add schema objects to an existing message database. With th
 `AutoBuildMessageStorageOnStartup = AutoCreate.CreateOrUpdate`, **the first 7.0 node to start runs that DDL** against
 the main message database and every tenant database. Everything it adds is additive:
 
+* the nullable inbox `group_id` column and `idx_wolverine_incoming_envelopes_group_id`, partial on the `Scheduled`
+  rows on PostgreSQL, SQL Server and SQLite, so scheduled messages can be found, cancelled and rescheduled by
+  `GroupId` ([cancelling and rescheduling](#cancelling-and-rescheduling-scheduled-messages)). Not behind a flag, and
+  building the index scans the whole inbox ([the cost on a large inbox](#the-cost-of-the-migration-on-a-large-inbox))
 * the `wolverine_deduplication_hashed` and `wolverine_deduplicated_responses` tables
   ([deduplication storage](#deduplication-storage-is-on-by-default-enablemessagededuplication-removed-breaking))
 * the inbox/outbox `timestamp` columns, the outbox stale index and `wolverine_nodes.load_factor`
@@ -1138,8 +1142,8 @@ Before the first 7.0 node starts:
   while a large outbox is drained.
 
 `RestoreV6Defaults()` turns off the deduplication tables, the optional schema objects and the dead letter expiration
-column, so it avoids all of this except the SQLite queue indexes, the saga `last_modified`
-indexes, the saga `completed_at` column and the dead letter `saga_id` and `tag` columns.
+column, so it avoids all of this except the inbox `group_id` column and its index, the SQLite queue indexes, the saga
+`last_modified` indexes, the saga `completed_at` column and the dead letter `saga_id` and `tag` columns.
 
 ### Upgrading a 6.x message store
 
