@@ -35,7 +35,7 @@ internal class SoloHeartbeatService : IHostedService
     // GH-6226: nor a command started beside the running application, which is not a node at all
     private bool ShouldRun => _runtime.Options.Durability.Mode == DurabilityMode.Solo
                               && _runtime.Storage is NullMessageStore
-                              && !_runtime.Options.Durability.SoloStartWithoutNodeAgents;
+                              && !_runtime.Options.Durability.StartedBesideTheRunningApplication;
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {

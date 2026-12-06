@@ -69,13 +69,21 @@ public class KafkaReplayCommand : JasperFxAsyncCommand<KafkaReplayInput>
     /// running application's own number, so the application ran its in-flight messages again. The command's host now
     /// starts without Solo's node agents, scheduled message polling and ownership releases, under a node number of
     /// its own.</para>
+    ///
+    /// <para>GH-6242. Under <see cref="DurabilityMode.Balanced" /> the command's host joined the running cluster as a
+    /// full node: the leader moved agents onto it for as long as the replay ran, exclusive listeners among them, and the
+    /// command took the leadership, and started those listeners itself, if the running application went away. The
+    /// host now joins as a node with no workloads (<see cref="NodeWorkloads.None" />). It still registers and
+    /// heartbeats, unlike the Solo case above, because a Balanced process whose node number is in no node table has
+    /// its inbox and outbox rows released by the running cluster's orphan sweep. But the leader never assigns it an
+    /// agent, it never leads, and it does not poll for scheduled messages.</para>
     /// </summary>
     internal static async Task<KafkaReplayResult> ReplayAsync(IHost host, KafkaReplayRequest request,
         string? brokerName, CancellationToken token = default)
     {
         var options = host.GetRuntime().Options;
         options.DisableAllExternalListeners = true;
-        options.Durability.SoloStartWithoutNodeAgents = true;
+        options.Durability.StartedBesideTheRunningApplication = true;
 
         await host.StartAsync(token);
         try

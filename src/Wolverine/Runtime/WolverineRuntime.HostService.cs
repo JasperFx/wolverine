@@ -200,6 +200,8 @@ public partial class WolverineRuntime
             // A lightweight run (codegen, describe, OpenAPI) only reads metadata and joins no cluster.
             if (!Options.LightweightMode)
             {
+                // GH-6242. A command started beside the running Balanced application joins with no workloads
+                Options.Durability.ApplyStartedBesideTheRunningApplication();
                 Options.Durability.ValidateWorkloads(Logger);
             }
 

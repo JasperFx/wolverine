@@ -6,6 +6,13 @@ namespace Wolverine.Runtime.Agents;
 /// </summary>
 public interface IStaticAgentFamily : IAgentFamily;
 
+/// <summary>
+///     GH-6242. A family whose agents start listeners for external transports: exclusive and leader-pinned
+///     listeners, dynamic listeners, sticky database queues. A node with
+///     <see cref="WolverineOptions.DisableAllExternalListeners" /> refuses them
+/// </summary>
+internal interface IExternalListenerAgentFamily : IAgentFamily;
+
 public class InvalidAgentException : Exception
 {
     public InvalidAgentException(string message) : base(message)
