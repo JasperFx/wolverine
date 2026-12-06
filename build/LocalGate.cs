@@ -266,6 +266,14 @@ partial class Build
         },
         new("src/Persistence/MySql/MySqlTests/MySqlTests.csproj", "CIMySql") { Services = ["mysql"] },
         new("src/Persistence/Oracle/OracleTests/OracleTests.csproj", "CIOracle") { Services = ["oracle"] },
+        // GH-6209. Its schemas and MySQL database have names of their own, so it shares MySQL and Oracle without holding
+        // their tracks. It shells `dotnet build` on the 6.x seeder beside it, which no ProjectReference names
+        new("src/Persistence/MessageStoreUpgrade/MessageStoreUpgradeTests/MessageStoreUpgradeTests.csproj", "CIMessageStoreUpgrade")
+        {
+            Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase, Services = ["mysql", "oracle"],
+            SharesServices = ["mysql", "oracle"],
+            Watches = ["src/Persistence/MessageStoreUpgrade/Wolverine6StoreSeeder"]
+        },
         new("src/Persistence/SqliteTests/SqliteTests.csproj", "CISqlite"),
         new("src/Persistence/FisherTests/FisherTests.csproj", "CIFisher"),
         new("src/Persistence/InMemoryTests/InMemoryTests.csproj", "CIFisher"),

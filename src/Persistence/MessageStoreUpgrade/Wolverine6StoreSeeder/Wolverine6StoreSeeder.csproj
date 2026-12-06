@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- GH-6209. Creates and fills a Wolverine message store with the PUBLISHED Wolverine 6.x packages, so the 7.0
+         upgrade tests in ../MessageStoreUpgradeTests start from the schema and rows 6.x users really have. Deliberately
+         NOT part of either .slnx solution: those tests build it with `dotnet build` and run it out of process.
+         To test the upgrade from another 6.x release, set WOLVERINE6_VERSION for the test run (the tests pass it on
+         as -p:Wolverine6Version). -->
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <IsPackable>false</IsPackable>
+        <IsTestProject>false</IsTestProject>
+        <LangVersion>latest</LangVersion>
+        <Wolverine6Version Condition="'$(Wolverine6Version)' == ''">6.67.0</Wolverine6Version>
+        <!-- 6.x's own dependency graph is what it is; an advisory in it is not this project's to fix -->
+        <NuGetAudit>false</NuGetAudit>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="WolverineFx.Postgresql" Version="$(Wolverine6Version)" />
+        <PackageReference Include="WolverineFx.SqlServer" Version="$(Wolverine6Version)" />
+        <PackageReference Include="WolverineFx.MySql" Version="$(Wolverine6Version)" />
+        <PackageReference Include="WolverineFx.Oracle" Version="$(Wolverine6Version)" />
+        <PackageReference Include="WolverineFx.Sqlite" Version="$(Wolverine6Version)" />
+        <PackageReference Include="WolverineFx.Marten" Version="$(Wolverine6Version)" />
+        <!-- 6.x compiles at runtime by default, and refuses to start without it -->
+        <PackageReference Include="WolverineFx.RuntimeCompilation" Version="$(Wolverine6Version)" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- The same message types the 7.0 tests handle, so the rows 6.x writes deserialize there -->
+        <Compile Include="..\MessageStoreUpgradeTests\UpgradeMessages.cs">
+            <Link>UpgradeMessages.cs</Link>
+        </Compile>
+    </ItemGroup>
+
+</Project>

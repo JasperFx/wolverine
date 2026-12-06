@@ -1,0 +1,5 @@
+<Project>
+    <!-- GH-6209. Stops the repository's Directory.Build.props from applying here: this project builds against the
+         PUBLISHED Wolverine 6.x packages, not the 7.0 source, so it takes none of the repository's versioning,
+         analyzers, warnings-as-errors or multi-targeting. -->
+</Project>

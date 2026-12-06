@@ -143,6 +143,9 @@
     <Project Path="src/Persistence/Oracle/OracleTests/OracleTests.csproj" />
     <Project Path="src/Persistence/Oracle/Wolverine.Oracle/Wolverine.Oracle.csproj" />
   </Folder>
+  <Folder Name="/Persistence/MessageStoreUpgrade/">
+    <Project Path="src/Persistence/MessageStoreUpgrade/MessageStoreUpgradeTests/MessageStoreUpgradeTests.csproj" />
+  </Folder>
   <Folder Name="/Persistence/InMemory/">
     <Project Path="src/Persistence/InMemoryTests/InMemoryTests.csproj" />
     <Project Path="src/Persistence/Wolverine.InMemory/Wolverine.InMemory.csproj" />
