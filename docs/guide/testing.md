@@ -1067,7 +1067,9 @@ queue, runs a stored message once its time has passed on the registered `TimePro
 schedules itself (`ScheduleRetry()`, a rate limit's pause) are timed from it too. So under a frozen clock a durable
 scheduled message or scheduled retry waits until the test moves the clock past it, then runs at the next poll, within
 `ScheduledJobPollingTime`. The poller itself still polls in real time, and stale times, expiry and other housekeeping
-stay on the real clock. Recurring schedules still compute their occurrences from the real clock (GH-6185).
+stay on the real clock. Recurring schedules compute their occurrences from the registered `TimeProvider` as well, and
+their agents wait on it, so under a frozen clock the next occurrence fires once the test moves the clock past it
+(GH-6185).
 :::
 
 Here's a saga that polls every five minutes under an overall deadline of an hour:
