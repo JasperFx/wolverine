@@ -274,6 +274,14 @@ public sealed partial class WolverineRuntime : IWolverineRuntime, IWolverineRunt
     internal NativeScheduledMessages NativeScheduled =>
         _nativeScheduled ??= new NativeScheduledMessages(DurabilitySettings, Logger, () => Storage.NativeScheduledMessages);
 
+    /// <inheritdoc />
+    public Task<Wolverine.Persistence.Durability.ScheduledMessageManagement.ScheduledMessageResults> QueryScheduledAsync(
+        Wolverine.Persistence.Durability.ScheduledMessageManagement.ScheduledMessageQuery query,
+        CancellationToken token = default)
+    {
+        return ScheduledMessageCoordinator.QueryAsync(this, null, query, null, token);
+    }
+
     public IMessageInvoker FindInvoker(Type messageType)
     {
         return _invokers[messageType];

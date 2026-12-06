@@ -22,3 +22,12 @@ public class outbox_scheduled_message_cancellation_compliance : OutboxScheduledM
         opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, "outbox_cancel_6200");
     }
 }
+
+// GH-6222
+public class scheduled_message_query_compliance : ScheduledMessageQueryCompliance
+{
+    protected override void configureStorage(WolverineOptions opts)
+    {
+        opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, "query_scheduled_6222");
+    }
+}

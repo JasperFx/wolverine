@@ -370,6 +370,30 @@ public class TestMessageContext : IMessageContext, IBroadcastToAllNodes
         return Task.FromResult(ScheduledMessageChangeResult.None);
     }
 
+    private readonly List<ScheduledMessageQuery> _queriedScheduled = new();
+
+    /// <summary>
+    ///     GH-6222. Every query this context was asked to list scheduled messages by, through
+    ///     <see cref="IMessageBus.QueryScheduledAsync" />
+    /// </summary>
+    public IReadOnlyList<ScheduledMessageQuery> QueriedScheduledMessages => _queriedScheduled;
+
+    /// <summary>
+    ///     GH-6222. What <see cref="QueryScheduledAsync" /> answers with. Nothing is scheduled here, so empty unless the
+    ///     test sets it
+    /// </summary>
+    public ScheduledMessageResults ScheduledMessageQueryResults { get; set; } = new() { PageNumber = 1 };
+
+    /// <summary>
+    ///     GH-6222. Records the query and answers with <see cref="ScheduledMessageQueryResults" />
+    /// </summary>
+    public Task<ScheduledMessageResults> QueryScheduledAsync(ScheduledMessageQuery query,
+        CancellationToken token = default)
+    {
+        _queriedScheduled.Add(query);
+        return Task.FromResult(ScheduledMessageQueryResults);
+    }
+
     /// <summary>
     ///     GH-3475. Records the message as published for that time, like ScheduleAsync(), and hands back a handle
     ///     whose cancel and reschedule are recorded on this context

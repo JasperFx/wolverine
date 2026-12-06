@@ -23,6 +23,13 @@ public partial class MessageBus
     }
 
     /// <inheritdoc />
+    public Task<ScheduledMessageResults> QueryScheduledAsync(ScheduledMessageQuery query,
+        CancellationToken token = default)
+    {
+        return ScheduledMessageCoordinator.QueryAsync(Runtime, Storage, query, TenantId, token);
+    }
+
+    /// <inheritdoc />
     public async ValueTask<IScheduledMessage> ScheduleWithCancellationAsync<T>(T message, DateTimeOffset time,
         DeliveryOptions? options = null)
     {

@@ -371,6 +371,29 @@ public interface IMessageBus : ICommandBus
     }
 
     /// <summary>
+    ///     GH-6222. List the scheduled messages matching the query everywhere <see cref="CancelScheduledAsync" /> and
+    ///     <see cref="RescheduleScheduledAsync" /> reach: every message store (the main store, ancillary stores, and the
+    ///     tenant's database when the query or this bus names a tenant), this process's in-memory schedulers, outbox rows
+    ///     still waiting unsent for a broker that schedules natively, and the messages this process handed to a broker to
+    ///     schedule natively. Each row says where it is held (<see cref="ScheduledMessageSummary.Source" />) and whether
+    ///     it can still be cancelled (<see cref="ScheduledMessageSummary.IsCancellable" />). A message held in two
+    ///     places, such as an outbox row a broker already has, is listed once. Rows are ordered by execution time, then
+    ///     envelope id, and paged across every source. An empty query lists everything.
+    /// </summary>
+    /// <remarks>
+    ///     In-memory and natively scheduled rows are per process and not durable: another node lists its own
+    /// </remarks>
+    /// <param name="query">What to list. Without a <see cref="ScheduledMessageQuery.TenantId" />, this bus's tenant</param>
+    /// <param name="token"></param>
+    /// <exception cref="NotSupportedException">The <see cref="IMessageBus" /> is not one of Wolverine's own implementations</exception>
+    Task<ScheduledMessageResults> QueryScheduledAsync(ScheduledMessageQuery query,
+        CancellationToken token = default)
+    {
+        throw new NotSupportedException(
+            $"{nameof(QueryScheduledAsync)}() requires one of Wolverine's own message bus implementations");
+    }
+
+    /// <summary>
     ///     GH-3475. Schedule a message the way ScheduleAsync() does, and get back a handle that can cancel or
     ///     reschedule it later. The handle only carries the envelope ids, so it can be used long after this bus is gone
     /// </summary>

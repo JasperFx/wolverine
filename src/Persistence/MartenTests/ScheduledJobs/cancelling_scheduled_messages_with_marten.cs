@@ -11,6 +11,7 @@ using Wolverine.ComplianceTests;
 using Wolverine.Marten;
 using Wolverine.Persistence.Durability.ScheduledMessageManagement;
 using Wolverine.Tracking;
+using Wolverine.Util;
 
 // The samples read as application code, which has no test cancellation token
 #pragma warning disable xUnit1051
@@ -186,6 +187,36 @@ public class cancelling_scheduled_messages_with_marten : IAsyncLifetime
         var result = await theHost.MessageBus().CancelScheduledGroupAsync($"booking/{bookingId}");
 
         result.Cancelled.ShouldBe(1);
+    }
+
+    // GH-6222
+    [Fact]
+    public async Task the_bus_lists_messages_scheduled_in_the_main_and_an_ancillary_store()
+    {
+        var bookingId = Guid.NewGuid().ToString();
+        await scheduleRemindersAsync(bookingId);
+        await theHost.InvokeMessageAndWaitAsync(new ScheduleAncillaryReminder(bookingId));
+
+        var listed = await theHost.MessageBus()
+            .QueryScheduledAsync(new ScheduledMessageQuery { GroupId = $"booking/{bookingId}" });
+
+        listed.TotalCount.ShouldBe(3);
+        listed.Messages.ShouldAllBe(x => x.Source == ScheduledMessageSource.Store && x.IsCancellable);
+        listed.Messages.Select(x => x.MessageType).ShouldContain(typeof(AncillaryReminder).ToMessageTypeName());
+    }
+}
+
+// GH-6222. Marten writes the inbox through its own session, so it gets the listing facts too
+public class scheduled_message_query_compliance_with_marten : ScheduledMessageQueryCompliance
+{
+    protected override void configureStorage(WolverineOptions opts)
+    {
+        opts.Services.AddMarten(m =>
+            {
+                m.Connection(Servers.PostgresConnectionString);
+                m.DatabaseSchemaName = "query_scheduled_6222_marten";
+            })
+            .IntegrateWithWolverine(x => x.MessageStorageSchemaName = "query_scheduled_6222_marten");
     }
 }
 
