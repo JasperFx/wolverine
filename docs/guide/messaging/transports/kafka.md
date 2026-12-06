@@ -272,6 +272,14 @@ is the consumer flushed and closed. So a deploy or a restart doesn't hand the ne
 did. Anything still running when the drain times out isn't committed, and gets redelivered like it would after a
 crash.
 
+A rebalance gets the same treatment for the partitions it takes away. When a deploy, a scale out or a restart moves a
+partition to another node, the node giving it up waits for the messages still running on that partition before it
+lets go, then commits their offsets, so the next owner doesn't run them a second time while they're still running here.
+The wait is bounded by `DurabilitySettings.DrainTimeout`, and never more than 30 seconds: Dekaf doesn't heartbeat
+while it waits, and the broker's `group.consumer.session.timeout.ms` (45 seconds by default) would otherwise fence the
+node. A message still running after that is logged as a warning and redelivered to the next owner. Raising
+`MaxPollInterval` doesn't lengthen this wait.
+
 ### Offset Commit Behavior in the Listener
 
 The `KafkaListener` advances the consumer offset (commits the *specific* `TopicPartitionOffset` of the

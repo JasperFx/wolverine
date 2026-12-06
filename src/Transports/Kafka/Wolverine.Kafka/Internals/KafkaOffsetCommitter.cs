@@ -64,8 +64,27 @@ internal sealed class KafkaOffsetCommitter
     private int _sinceLastCommit;
     private long _lastCommitTimestamp;
 
+    /// <summary>
+    /// GH-6228. The longest a revocation waits for the records still running on the partitions it takes away. Dekaf
+    /// sends no heartbeat until the revocation callback returns, so the wait has to stay well inside the broker's
+    /// <c>group.consumer.session.timeout.ms</c> (45 seconds by default), or the member is fenced and loses every
+    /// partition rather than the revoked ones.
+    /// </summary>
+    internal static readonly TimeSpan MaximumRevocationWait = TimeSpan.FromSeconds(30);
+
+    // GH-6228. How long a revocation waits for in-flight records of the revoked partitions. Zero waits for nothing
+    private readonly TimeSpan _revocationWait;
+
+    // GH-6228. Set while a revocation waits for in-flight records; a completion completes it. Null otherwise, so the
+    // completion hot path pays one volatile read
+    private TaskCompletionSource? _revocationSignal;
+
+    // GH-6228. Set once the consumer closes: a revocation then waits for nothing, since the listener's own drain has
+    // already had its chance and a record still running is redelivered by the group
+    private volatile bool _closing;
+
     public KafkaOffsetCommitter(IKafkaConsumer<string, byte[]> consumer, KafkaConsumerOptions config, CommitMode mode,
-        int batchCount, TimeSpan batchInterval, ILogger logger)
+        int batchCount, TimeSpan batchInterval, ILogger logger, TimeSpan revocationWait = default)
     {
         _consumer = consumer;
         _logger = logger;
@@ -74,6 +93,24 @@ internal sealed class KafkaOffsetCommitter
         _batchInterval = batchInterval;
         _strategy = ResolveStrategy(config, mode);
         _lastCommitTimestamp = Stopwatch.GetTimestamp();
+        _revocationWait = revocationWait < MaximumRevocationWait ? revocationWait : MaximumRevocationWait;
+    }
+
+    internal TimeSpan RevocationWait => _revocationWait;
+
+    /// <summary>
+    /// GH-6228. Whether a revocation is waiting for records still running on the partitions it takes away
+    /// </summary>
+    internal bool IsWaitingOnRevocation => Volatile.Read(ref _revocationSignal) != null;
+
+    /// <summary>
+    /// GH-6228. The consumer is about to close. A revocation from here on, the close's own included, waits for no
+    /// in-flight record, and one already waiting stops now
+    /// </summary>
+    public void StopWaitingOnRevocations()
+    {
+        _closing = true;
+        Volatile.Read(ref _revocationSignal)?.TrySetResult();
     }
 
     internal Strategy ResolvedStrategy => _strategy;
@@ -160,6 +197,9 @@ internal sealed class KafkaOffsetCommitter
         if (_strategy != Strategy.Automatic)
         {
             _completed.Enqueue(new TopicPartitionOffset(topic, partition, offset));
+
+            // GH-6228. Wakes a revocation waiting for its partitions' in-flight records
+            Volatile.Read(ref _revocationSignal)?.TrySetResult();
         }
     }
 
@@ -187,8 +227,13 @@ internal sealed class KafkaOffsetCommitter
     }
 
     /// <summary>
-    /// The consumer group is taking these partitions away. Commits what has finished on them while this consumer
-    /// still owns them, so the next owner does not process it again, then stops tracking them.
+    /// The consumer group is taking these partitions away. Waits, bounded, for the records still running on them,
+    /// then commits what has finished on them while this consumer still owns them, so the next owner does not
+    /// process it again, then stops tracking them.
+    ///
+    /// <para>GH-6228. librdkafka served a rebalance from inside the poll, so an inline listener let a partition go only
+    /// once its running handler returned. Dekaf delivers the revocation on its heartbeat path, so without the wait the
+    /// partition moved at once and the next owner ran the same record at the same time.</para>
     /// </summary>
     public async ValueTask PartitionsRevokedAsync(IEnumerable<TopicPartition> partitions)
     {
@@ -196,6 +241,11 @@ internal sealed class KafkaOffsetCommitter
         {
             return;
         }
+
+        var revoking = partitions as IReadOnlyCollection<TopicPartition> ?? partitions.ToArray();
+        partitions = revoking;
+
+        await waitForInFlightRecordsAsync(revoking);
 
         await _commitGate.WaitAsync();
         try
@@ -227,6 +277,87 @@ internal sealed class KafkaOffsetCommitter
         {
             _commitGate.Release();
         }
+    }
+
+    // GH-6228. Waits until no record delivered on these partitions is still running, or the revocation wait runs out.
+    // Woken by every completion, so it never polls
+    private async ValueTask waitForInFlightRecordsAsync(IReadOnlyCollection<TopicPartition> partitions)
+    {
+        if (_revocationWait <= TimeSpan.Zero || _closing) return;
+
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            while (true)
+            {
+                TaskCompletionSource signal;
+                lock (_lock)
+                {
+                    // Published before the queue is applied, so a completion queued after the apply always sees it
+                    signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    Volatile.Write(ref _revocationSignal, signal);
+
+                    applyCompleted();
+                    if (_closing || !hasInFlightRecords(partitions)) return;
+                }
+
+                var remaining = _revocationWait - Stopwatch.GetElapsedTime(started);
+                if (remaining <= TimeSpan.Zero || !await waitAsync(signal.Task, remaining))
+                {
+                    logRecordsStillInFlight(partitions);
+                    return;
+                }
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _revocationSignal, null);
+        }
+    }
+
+    private static async Task<bool> waitAsync(Task signal, TimeSpan timeout)
+    {
+        try
+        {
+            await signal.WaitAsync(timeout);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
+
+    // Called under _lock
+    private bool hasInFlightRecords(IReadOnlyCollection<TopicPartition> partitions)
+    {
+        foreach (var tp in partitions)
+        {
+            if (_watermarks.TryGetValue(tp, out var watermark) && watermark.InFlightCount > 0) return true;
+        }
+
+        return false;
+    }
+
+    private void logRecordsStillInFlight(IReadOnlyCollection<TopicPartition> partitions)
+    {
+        List<string> stillRunning = [];
+        lock (_lock)
+        {
+            foreach (var tp in partitions)
+            {
+                if (_watermarks.TryGetValue(tp, out var watermark) && watermark.InFlightCount > 0)
+                {
+                    stillRunning.Add($"{tp.Topic}-{tp.Partition}@{watermark.LowestInFlight}");
+                }
+            }
+        }
+
+        if (stillRunning.Count == 0) return;
+
+        _logger.LogWarning(
+            "Kafka partitions are being revoked while records delivered on them are still being handled ({Records}). Waited {Wait} for them; the partitions' next owner will receive those records again",
+            string.Join(", ", stillRunning), _revocationWait);
     }
 
     /// <summary>
@@ -387,6 +518,11 @@ internal sealed class KafkaOffsetCommitter
         private bool _seen;
         private bool _tracked; // whether any offset has been delivered through Track
         private long _lastCommittable = -1; // last next-offset reported, to keep the position monotonic
+
+        // GH-6228. Records delivered on this partition and not finished yet
+        public int InFlightCount => _inflight.Count;
+
+        public long LowestInFlight => _inflight.Min;
 
         public void Track(long offset)
         {

@@ -153,8 +153,10 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
         _receiver = receiver;
         _stopping = _stopFetching.Token;
         _pollCancellation = CancellationTokenSource.CreateLinkedTokenSource(_cancellation.Token, _stopFetching.Token);
+        // GH-6228. A revocation waits for the records still running on the partitions it takes away, bounded by the
+        // drain timeout and by KafkaOffsetCommitter.MaximumRevocationWait
         _committer = new KafkaOffsetCommitter(consumer, config, topic.CommitMode, topic.CommitBatchCount,
-            topic.CommitBatchInterval, logger);
+            topic.CommitBatchInterval, logger, drainTimeout);
         if (rebalance != null)
         {
             rebalance.Committer = _committer;
@@ -760,6 +762,10 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
 
     private async Task stopLoopFlushAndCloseAsync()
     {
+        // GH-6228. The receiver has drained by now, so the close's revocation, or one already waiting, waits no longer
+        // for a record still running: the group redelivers it
+        _committer.StopWaitingOnRevocations();
+
         await _stopFetching.CancelAsync();
         await _cancellation.CancelAsync();
         // Drain the loop within a bounded budget so shutdown can never hang (GH-3434). On a clean drain the
