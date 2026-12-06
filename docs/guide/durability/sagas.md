@@ -1511,6 +1511,77 @@ modelBuilder.Entity<Subscription>(map => map.MapReplacingTimeouts());
 Without that, EF Core doesn't keep the latest timeout ids, and a superseded timeout is handled like any other.
 :::
 
+### Cancelling and Rescheduling a Saga's Timeouts <Badge type="tip" text="7.0" />
+
+Completing a saga doesn't cancel the timeouts it scheduled. A `TimeoutMessage` that arrives after the saga is gone is
+just dropped, so for most timeouts that's fine. Cancel them anyway when that isn't good enough, like a plain scheduled
+message that would fail with `UnknownSagaException` after the saga completes, or long timers piling up in the message
+store. A saga handler can return the `CancelScheduled` and `RescheduleScheduled`
+[side effects](/guide/messaging/scheduled-cancellation#from-a-message-handler-or-http-endpoint) for its own scheduled
+messages, either by the saga's id or by a group id you scheduled them with:
+
+<!-- snippet: sample_saga_cancelling_and_rescheduling_its_timeouts -->
+<a id='snippet-sample_saga_cancelling_and_rescheduling_its_timeouts'></a>
+```cs
+public partial class Trial : Saga
+{
+    public string Id { get; set; } = string.Empty;
+
+    public static string GroupFor(string id) => $"trial/{id}";
+
+    public static (Trial, TrialExpired, DeliveryMessage<TrialEndingReminder>) Start(StartTrial command)
+    {
+        var trial = new Trial { Id = command.Id };
+
+        // Both carry the saga's id in their SagaId header. The reminder is in a group too
+        return (trial, new TrialExpired(command.Id),
+            new TrialEndingReminder(command.Id).ScheduleToGroup(GroupFor(command.Id), 12.Days()));
+    }
+
+    // The customer paid, so nothing this trial scheduled should run any more. Cancel by the saga id
+    public CancelScheduled Handle(ConvertTrial command)
+    {
+        MarkCompleted();
+        return CancelScheduled.Matching(new ScheduledMessageQuery { SagaId = Id });
+    }
+
+    // The customer doesn't want reminders, so cancel just the ones in the trial's group
+    public CancelScheduled Handle(MuteTrialReminders command) => CancelScheduled.ForGroup(GroupFor(Id));
+
+    // The trial was extended, so move the expiry (by saga id and message type) and the reminders (by group)
+    public (RescheduleScheduled, RescheduleScheduled) Handle(ExtendTrial command)
+    {
+        var expiry = RescheduleScheduled.Matching(new ScheduledMessageQuery
+        {
+            SagaId = Id,
+            MessageType = typeof(TrialExpired).ToMessageTypeName()
+        }, command.NewEnd);
+
+        var reminders = RescheduleScheduled.ForGroup(GroupFor(Id), command.NewEnd.AddDays(-2));
+
+        return (expiry, reminders);
+    }
+
+    public void Handle(TrialExpired timeout) => MarkCompleted();
+
+    public void Handle(TrialEndingReminder reminder)
+    {
+        // Send the reminder email
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.ComplianceTests/Sagas/SagaTimeoutCancellationCompliance.cs#L30-L79' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_saga_cancelling_and_rescheduling_its_timeouts' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Every message a saga handler schedules carries the saga's id in its `SagaId` header, so
+`new ScheduledMessageQuery { SagaId = Id }` finds all of them. A timeout returned from `Start` only carries it when
+the starting message carries the saga id, as `StartTrial` does above. Otherwise, schedule them in a group. A group is
+also the better choice when something outside the saga, like an HTTP endpoint, needs to cancel the same messages.
+
+The change is applied once the saga's transaction commits. If the saga can't be saved, nothing is cancelled or moved.
+A timeout that's already due can't be cancelled any more, so the timeout handler should still check the saga's state
+before it does anything.
+
 ## Drawing a Saga's Flow {#drawing-a-sagas-flow} <Badge type="tip" text="7.0" />
 
 A saga's steps are spread across its `Start`, `Handle`, `NotFound` and `Compensate` methods, so you follow it by
