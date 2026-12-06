@@ -180,7 +180,12 @@ public class ReadModelAttribute : WolverineParameterAttribute, IDataRequirement,
 
             // A store that cannot fetch by natural key builds no frame, and the load is reported as before
             if (identity != null) frame = provider.BuildFetchLatestByNaturalKeyFrame(aggregateType, identity);
-            if (frame == null) throw new InvalidEntityLoadUsageException(this, parameter);
+            if (frame == null)
+            {
+                throw new InvalidEntityLoadUsageException(this, parameter, idType,
+                    NaturalKeyIdentity.ExplainMissingIdentity(provider, aggregateType, idType, chain, container,
+                        spelling));
+            }
         }
 
         // The store builds this frame: core never writes "session.Events.FetchLatest<T>(...)" itself,

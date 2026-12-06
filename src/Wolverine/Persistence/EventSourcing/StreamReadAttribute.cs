@@ -130,7 +130,7 @@ public abstract class StreamReadAttribute : WolverineParameterAttribute
 
         if (!tryFindIdentityVariable(chain, parameter, idType, out var identity))
         {
-            throw new InvalidEntityLoadUsageException(this, parameter);
+            throw new InvalidEntityLoadUsageException(this, parameter, idType, null);
         }
 
         var frame = BuildFrame(provider, identity!);
