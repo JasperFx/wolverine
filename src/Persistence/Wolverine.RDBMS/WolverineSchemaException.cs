@@ -1,3 +1,5 @@
+using JasperFx;
+
 namespace Wolverine.RDBMS;
 
 /// <summary>
@@ -10,6 +12,7 @@ public class WolverineSchemaException : Exception
     public WolverineSchemaException(string sql, Exception innerException) : base(
         $"Error while applying a Wolverine database migration:\n\n{sql}\n\n{innerException.Message}", innerException)
     {
+        HelpLink = WolverineErrorReference.For("wolverine-schema-exception");
         Sql = sql;
     }
 
@@ -17,4 +20,7 @@ public class WolverineSchemaException : Exception
     /// The DDL that failed
     /// </summary>
     public string Sql { get; }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }

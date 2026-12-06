@@ -227,10 +227,13 @@ public partial class CosmosDbMessageStore : IScheduledMessages
             messages.AddRange(response);
         }
 
-        return messages
+        var counts = messages
             .GroupBy(x => x.MessageType)
             .Select(g => new ScheduledMessageCount(serviceName, g.Key, Uri, g.Count()))
             .ToList();
+
+        // GH-6191: scheduled sends held as wrappers are counted by their real message type
+        return await ScheduledMessageSagaFilter.CountWrappedByMessageTypeAsync(this, counts, token);
     }
 
     private QueryDefinition BuildScheduledQuery(string queryText, ScheduledMessageQuery query)

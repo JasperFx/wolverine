@@ -56,6 +56,9 @@ using Wolverine.Attributes;
 [assembly: InternalsVisibleTo("Wolverine.Http")]
 [assembly: InternalsVisibleTo("Wolverine.Http.Tests")]
 
+// GH-6193: UseFluentValidation() scans the application assembly for validators before the host settles it
+[assembly: InternalsVisibleTo("Wolverine.FluentValidation")]
+
 // GH-3907: the shared aggregate handler workflow's AggregateHandling moved into Wolverine core, and each
 // HTTP store integration reads it off the chain's tags to describe the workflow to OpenAPI.
 // GH-3944: Fisher joined them, so the list is now all three flavours rather than "both".

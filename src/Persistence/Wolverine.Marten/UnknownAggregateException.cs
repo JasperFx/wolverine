@@ -1,3 +1,4 @@
+using JasperFx;
 using JasperFx.Core.Reflection;
 
 namespace Wolverine.Marten;
@@ -17,5 +18,9 @@ public class UnknownAggregateException : Exception
     public UnknownAggregateException(Type aggregateType, object id) : base(
         $"Could not find an aggregate of type {aggregateType.FullNameInCode()} with id {id}. The parameter is required; to handle a missing stream in the handler instead of failing, make the parameter nullable or use [WriteAggregate(Required = false)] (or the equivalent on [ReadAggregate]/[Aggregate]).")
     {
+        HelpLink = WolverineErrorReference.For("unknown-aggregate-exception");
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }

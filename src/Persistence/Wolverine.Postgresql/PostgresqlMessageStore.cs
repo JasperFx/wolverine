@@ -850,7 +850,8 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
             {
                 var builder = new DbCommandBuilder(conn);
                 // GH-6181: due as the application's clock reads it, the clock every scheduled time was computed from
-                WriteLoadScheduledEnvelopeSql(builder, durabilitySettings.Clock.GetUtcNow());
+                var now = durabilitySettings.Clock.GetUtcNow();
+                WriteLoadScheduledEnvelopeSql(builder, now);
                 await using var cmd = builder.Compile();
                 cmd.Connection = conn;
                 cmd.Transaction = tx;
@@ -880,14 +881,21 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
 
                 var (promotableIds, promotableUris) = toIdAndUriArrays(envelopes);
 
-                await using var reassign = conn.CreateCommand(_reassignIncomingSqlPrefix + restartIncomingStaleClock + _reassignIncomingSqlSuffix);
+                // GH-6190: the read above takes no row locks, so a row cancelled (deleted) or rescheduled (moved
+                // later) since then is not promoted here, and only the rows this statement claimed may run
+                await using var reassign = conn.CreateCommand(_reassignIncomingSqlPrefix + restartIncomingStaleClock +
+                                                              _reassignIncomingSqlSuffix +
+                                                              $" and target.{DatabaseConstants.ExecutionTime} <= @now" +
+                                                              $" returning target.{DatabaseConstants.Id}, target.{DatabaseConstants.ReceivedAt}");
                 reassign.Transaction = tx;
-                await reassign
+                reassign
                     .With("owner", durabilitySettings.AssignedNodeNumber)
                     .With("ids", promotableIds)
                     .With("uris", promotableUris)
-                    .ExecuteNonQueryAsync(_cancellation);
+                    .With("now", now);
 
+                var claimed = await DatabasePersistence.ReadClaimedRowsAsync(reassign, _cancellation);
+                envelopes = DatabasePersistence.ClaimedByPromotion(envelopes, claimed);
 
                 await tx.CommitAsync(cancellationToken);
 

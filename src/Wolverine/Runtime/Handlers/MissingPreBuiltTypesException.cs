@@ -1,3 +1,5 @@
+using JasperFx;
+
 namespace Wolverine.Runtime.Handlers;
 
 /// <summary>
@@ -15,6 +17,7 @@ public class MissingPreBuiltTypesException : Exception
     /// </summary>
     public MissingPreBuiltTypesException(string message) : base(endWithHowToFix(message))
     {
+        HelpLink = WolverineErrorReference.For("missing-pre-built-types-exception");
     }
 
     private static string endWithHowToFix(string message)
@@ -35,4 +38,7 @@ public class MissingPreBuiltTypesException : Exception
         "Since Wolverine 7.0 an application in the Production profile loads pre-generated code (TypeLoadMode.Static) by default; " +
         "to compile at runtime as Wolverine 6.x did, call opts.RestoreV6Defaults() in UseWolverine() and reference WolverineFx.RuntimeCompilation, " +
         "or choose the Production profile's mode explicitly with services.CritterStackDefaults(x => x.Production.GeneratedCodeMode = TypeLoadMode.Auto).";
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }

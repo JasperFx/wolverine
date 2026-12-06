@@ -1,3 +1,6 @@
+using JasperFx;
+using Wolverine;
+
 namespace Bobcat.CritterStack;
 
 /// <summary>
@@ -19,6 +22,7 @@ public sealed class ProjectionCatchUpTimeoutException : TimeoutException
         object? identity, Exception inner)
         : this(wait, new ProjectionsBehind(behind, null), timeout, readType, identity, inner)
     {
+        HelpLink = WolverineErrorReference.For("projection-catch-up-timeout-exception");
     }
 
     /// <summary>
@@ -29,6 +33,7 @@ public sealed class ProjectionCatchUpTimeoutException : TimeoutException
         object? identity, Exception inner)
         : base(describe(wait, behind, timeout, readType, identity, inner), inner)
     {
+        HelpLink = WolverineErrorReference.For("projection-catch-up-timeout-exception");
         Wait = wait;
         Behind = behind.Shards;
         BehindFailure = behind.Failure;
@@ -81,4 +86,7 @@ public sealed class ProjectionCatchUpTimeoutException : TimeoutException
                + $"This is the environment (a daemon behind, stopped or not running), not evidence about {about}. "
                + $"The store said: {inner.GetType().Name}: {inner.Message}";
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }

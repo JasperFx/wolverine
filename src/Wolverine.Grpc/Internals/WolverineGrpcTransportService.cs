@@ -55,7 +55,7 @@ internal class WolverineGrpcTransportService : WolverineTransport.WolverineTrans
         }
         catch (Exception e)
         {
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid envelope: " + e.Message));
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid envelope: " + WolverineErrorReference.MessageForClients(e)));
         }
 
         envelope.DoNotCascadeResponse = true;
@@ -95,7 +95,7 @@ internal class WolverineGrpcTransportService : WolverineTransport.WolverineTrans
         }
         catch (Exception e)
         {
-            return failureReply(envelope, e.Message);
+            return failureReply(envelope, WolverineErrorReference.MessageForClients(e));
         }
 
         // Mark the request complete on every success path (mirrors the HTTP executor) so tracked

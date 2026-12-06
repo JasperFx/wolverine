@@ -1,5 +1,6 @@
 using Alba;
 using ApplicationAssemblyWebApp;
+using FluentValidation;
 using IntegrationTests;
 using JasperFx;
 using Marten;
@@ -20,11 +21,13 @@ namespace Wolverine.Http.Tests;
 // host's IHostEnvironment.ApplicationName, which WebApplicationFactory sets to the application's assembly.
 public class application_assembly_under_web_application_factory
 {
-    private static async Task<IAlbaHost> hostTheApplication(Action<IServiceCollection>? configure = null)
+    private static async Task<IAlbaHost> hostTheApplication(Action<IServiceCollection>? configure = null,
+        bool useFluentValidation = false)
     {
         return await AlbaHost.For<ApplicationProgram>(x =>
         {
             x.UseSetting("ConnectionStrings:marten", Servers.PostgresConnectionString);
+            x.UseSetting("UseFluentValidation", useFluentValidation.ToString());
             x.ConfigureServices(services =>
             {
                 services.DisableAllExternalWolverineTransports();
@@ -52,9 +55,9 @@ public class application_assembly_under_web_application_factory
         }
     }
 
-    private static async Task theHostedApplicationIsScanned()
+    private static async Task theHostedApplicationIsScanned(bool useFluentValidation = false)
     {
-        await using var host = await hostTheApplication();
+        await using var host = await hostTheApplication(useFluentValidation: useFluentValidation);
 
         host.Services.GetRequiredService<WolverineOptions>().ApplicationAssembly
             .ShouldBe(typeof(ApplicationProgram).Assembly);
@@ -63,15 +66,31 @@ public class application_assembly_under_web_application_factory
             TestContext.Current.CancellationToken);
 
         pong.Name.ShouldBe("Alba");
+
+        if (useFluentValidation)
+        {
+            // ...and the validators were discovered in the application too
+            host.Services.GetService<IValidator<PingApplication>>().ShouldBeOfType<PingApplicationValidator>();
+        }
     }
 
     [Fact]
     public Task the_first_host_in_the_process_scans_the_hosted_application_not_the_test_project()
-        => asTheFirstHostInTheProcess(theHostedApplicationIsScanned);
+        => asTheFirstHostInTheProcess(() => theHostedApplicationIsScanned());
 
     [Fact]
     public Task a_later_host_scans_the_hosted_application_not_the_assembly_an_earlier_host_pinned()
         => theHostedApplicationIsScanned();
+
+    // GH-6193: UseFluentValidation() wrote the guessed pin into ApplicationAssembly while it discovered validators,
+    // which made it look like an explicit choice, so the host's name for the application was never read
+    [Fact]
+    public Task use_fluent_validation_does_not_pin_the_test_project_on_the_first_host()
+        => asTheFirstHostInTheProcess(() => theHostedApplicationIsScanned(useFluentValidation: true));
+
+    [Fact]
+    public Task use_fluent_validation_does_not_pin_the_assembly_an_earlier_host_pinned()
+        => theHostedApplicationIsScanned(useFluentValidation: true);
 
     [Fact]
     public Task an_explicit_application_assembly_still_wins()

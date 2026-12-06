@@ -585,12 +585,17 @@ When the container has a `TimeProvider` registered, Wolverine 7.0 uses it as the
 - The retries Wolverine schedules itself (`ScheduleRetry()`, `RetryWithCooldown()` ending in a scheduled retry, a rate
   limit's pause, redelivery after a dead letter write failed) are timed from that clock.
 
-Stale times, expiration, leases, heartbeats and the other housekeeping timers stay on the real clock, and so do
-recurring schedules for now (GH-6185). This matters mostly to tests: an application that registers a `FakeTimeProvider`
-frozen at a date in the past no longer sees a durable scheduled message or scheduled retry run at the next poll; it
-runs once the test moves the clock past its time. A test that froze the clock and relied on a durable scheduled retry
-firing in real time has to advance the clock now. A production application that registers a `TimeProvider` which is not
-the system clock gets its scheduled work on that clock too.
+- Recurring schedules (`opts.Schedules`) compute their occurrences from that clock, on both the scheduled-message
+  path and the timer path, and their agents wait on it between occurrences (GH-6185). So a pre-scheduled occurrence
+  comes due on the same clock the poller reads.
+
+Stale times, expiration, leases, heartbeats and the other housekeeping timers stay on the real clock. This matters
+mostly to tests: an application that registers a `FakeTimeProvider` frozen at a date in the past no longer sees a
+durable scheduled message or scheduled retry run at the next poll; it runs once the test moves the clock past its
+time. A test that froze the clock and relied on a durable scheduled retry, or a recurring schedule, firing in real
+time has to advance the clock now: a recurring schedule's next occurrence only comes due, and its agent only wakes,
+when the registered clock moves. A production application that registers a `TimeProvider` which is not the system
+clock gets its scheduled work on that clock too.
 
 ### Cancelling and rescheduling scheduled messages
 

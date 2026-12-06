@@ -35,7 +35,7 @@ public class MessageSucceededContinuation : IContinuation
         }
         catch (Exception ex)
         {
-            await lifecycle.SendFailureAcknowledgementAsync("Sending cascading message failed: " + ex.Message);
+            await lifecycle.SendFailureAcknowledgementAsync("Sending cascading message failed: " + WolverineErrorReference.MessageForClients(ex));
 
             runtime.Logger.LogError(ex, "Failure while post-processing a successful envelope");
 

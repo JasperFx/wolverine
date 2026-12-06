@@ -75,13 +75,25 @@ internal class RecurringMessageAgent : SingularAgent
         _runtime = runtime;
         _logger = logger;
         _publisher = new RecurringOccurrencePublisher(runtime, logger);
+
+        // GH-6185: the application's clock (the TimeProvider registered in the container, else the system
+        // clock), which every durable "is this due" decision reads since GH-6174 / GH-6181. Occurrences are
+        // computed from it, so the poller sees them come due, and the loop's delays wait on it too.
+        TimeProvider = ApplicationClock(runtime);
     }
 
     /// <summary>
-    /// Settable purely as a test seam, matching the house pattern on
-    /// <see cref="EventSubscriptionAgent" /> — production code never assigns it.
+    /// GH-6185. The application's clock, <see cref="DurabilitySettings.Clock" />, or the system clock when the
+    /// runtime has none to give.
     /// </summary>
-    public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
+    internal static TimeProvider ApplicationClock(IWolverineRuntime runtime)
+        => runtime.Options?.Durability?.Clock ?? TimeProvider.System;
+
+    /// <summary>
+    /// The clock occurrences are computed from and the loop's delays wait on: the application's clock
+    /// (<see cref="DurabilitySettings.Clock" />) by default (GH-6185). Settable as a test seam.
+    /// </summary>
+    public TimeProvider TimeProvider { get; set; }
 
     /// <summary>
     /// The longest the loop sleeps between looks at the schedule table, even when every next

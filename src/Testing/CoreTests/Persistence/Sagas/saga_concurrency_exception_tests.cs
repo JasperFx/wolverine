@@ -36,6 +36,8 @@ public class saga_concurrency_exception_tests
         var ex = new SagaConcurrencyException("Saga was modified concurrently", inner);
 
         ex.InnerException.ShouldBeSameAs(inner);
-        ex.Message.ShouldBe("Saga was modified concurrently");
+        // GH-6186: plus the last line linking to its page in the error reference
+        ex.Message.ShouldBe(ExceptionHelpLink.AppendTo("Saga was modified concurrently",
+            WolverineErrorReference.For("saga-concurrency-exception")));
     }
 }

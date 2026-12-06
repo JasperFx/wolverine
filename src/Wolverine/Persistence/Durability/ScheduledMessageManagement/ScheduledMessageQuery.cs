@@ -40,6 +40,13 @@ public class ScheduledMessageQuery
     public Guid QueryId { get; set; } = Guid.NewGuid();
 
     /// <summary>
+    /// GH-6191. Set by <see cref="ScheduledMessageSagaFilter"/> on the queries it sends to a store, so the store
+    /// matches <see cref="MessageType"/> against its stored message type column alone instead of handing the query
+    /// back to the filter.
+    /// </summary>
+    internal bool MatchStoredMessageTypeOnly { get; set; }
+
+    /// <summary>
     /// True when the query names anything at all to narrow the scheduled messages by
     /// </summary>
     public bool HasCriteria => MessageType != null || ExecutionTimeFrom.HasValue || ExecutionTimeTo.HasValue ||

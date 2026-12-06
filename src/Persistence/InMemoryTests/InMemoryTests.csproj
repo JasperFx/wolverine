@@ -5,7 +5,9 @@
         <IsPackable>false</IsPackable>
         <IsTestProject>true</IsTestProject>
         <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
-        <NoWarn>$(NoWarn);NU1202;NETSDK1005</NoWarn>
+        <!-- CS0436: JasperFx 3.21.0 generates JasperFx.Generated.JasperFxDcbTagReaders into this assembly and into
+             Wolverine.InMemory, whose internals this project sees (jasperfx#1348). Drop once JasperFx fixes it. -->
+        <NoWarn>$(NoWarn);NU1202;NETSDK1005;CS0436</NoWarn>
     </PropertyGroup>
 
     <ItemGroup>
