@@ -7,7 +7,7 @@ When using the Wolverine + Marten integration, your stateful saga classes should
 Marten [identity member](https://martendb.io/documents/identity.html). Remember that your handler methods in Wolverine can accept "method injected" dependencies from your underlying
 IoC container.
 
-See the [Saga with Marten sample project](https://github.com/JasperFx/wolverine/tree/main/src/Samples/OrderSagaSample).
+See the [Saga with Marten sample project](https://github.com/JasperFx/CritterStackSamples/tree/main/OrderSagaSample).
 
 ## Strong-Typed Identifiers <Badge type="tip" text="5.14" />
 

@@ -76,7 +76,7 @@ public class localstack_hosting
     {
         var cancellation = TestContext.Current.CancellationToken;
 
-        await using var app = await SampleAppHost.StartAsync<Projects.AspireWithLocalStack_AppHost>("aws", cancellation);
+        await using var app = await SampleAppHost.StartAsync("localstack", "aws", cancellation);
         await app.ShouldRoundTripAPingAsync(cancellation);
     }
 }

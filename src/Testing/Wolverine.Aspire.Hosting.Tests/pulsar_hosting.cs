@@ -61,7 +61,7 @@ public class pulsar_hosting
     {
         var cancellation = TestContext.Current.CancellationToken;
 
-        await using var app = await SampleAppHost.StartAsync<Projects.AspireWithPulsar_AppHost>("pulsar", cancellation);
+        await using var app = await SampleAppHost.StartAsync("pulsar", "pulsar", cancellation);
         await app.ShouldRoundTripAPingAsync(cancellation);
     }
 }

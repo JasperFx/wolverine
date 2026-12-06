@@ -129,8 +129,6 @@ Wolverine has its own Aspire hosting integration for the gcloud Pub/Sub emulator
 <!-- snippet: sample_aspire_pubsub_apphost -->
 <a id='snippet-sample_aspire_pubsub_apphost'></a>
 ```cs
-using Wolverine.Aspire.Hosting;
-
 var builder = DistributedApplication.CreateBuilder(args);
 
 // The gcloud Pub/Sub emulator in a container, started for the "wolverine" project. The name
@@ -144,11 +142,12 @@ builder.AddProject<Projects.AspireWithPubsub_Pinger>("pinger")
     .WithReference(pubsub)
     // The pinger does not start until the emulator answers
     .WaitFor(pubsub)
+    // GET /health, mapped by MapCritterStackDefaultEndpoints() in the pinger
     .WithHttpHealthCheck("/health");
 
 await builder.Build().RunAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/AspireWithPubsub/AppHost/Program.cs#L1-L20' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_aspire_pubsub_apphost' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/AspireWithPubsub/AppHostProgram.cs#L18-L36' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_aspire_pubsub_apphost' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Any project that references the emulator gets its endpoint, `{host}:{port}`, as the connection string with the
@@ -160,11 +159,9 @@ project id to the named connection:
 ```cs
 var builder = WebApplication.CreateBuilder(args);
 
-// The shared Aspire service defaults: OpenTelemetry for Wolverine, exported to the Aspire
-// dashboard, plus the default health checks
-builder.AddServiceDefaults();
-
-builder.UseWolverine(opts =>
+// WolverineFx.ServiceDefaults: OpenTelemetry for the whole Critter Stack, exported to the Aspire
+// dashboard, and the default health checks. Then UseWolverine() with this configuration
+builder.UseWolverineFromAspire(opts =>
 {
     // Reads the "pubsub" connection string, which the AppHost's AddPubsubEmulator("pubsub") +
     // WithReference(pubsub) injected as the emulator's endpoint. The project id is the one the
@@ -176,14 +173,17 @@ builder.UseWolverine(opts =>
     opts.ListenToPubsubTopic("pings");
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/AspireWithPubsub/Pinger/Program.cs#L5-L23' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_aspire_pubsub_service_setup' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/AspireWithPubsub/PingerProgram.cs#L21-L37' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_aspire_pubsub_service_setup' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+`UseWolverineFromAspire()` comes from [WolverineFx.ServiceDefaults](/guide/aspire#wolverinefx-servicedefaults): it's
+`UseWolverine()` plus the Critter Stack's OpenTelemetry and health check defaults for an Aspire service.
 
 `WithReference()` also sets `PUBSUB_EMULATOR_HOST` and `PUBSUB_PROJECT_ID` in the project, the same two variables
 `gcloud beta emulators pubsub env-init` gives you, for any Google client your service builds for itself. The project
 id is `wolverine` unless you pass another one to `AddPubsubEmulator()`, and the emulator runs on a random host port
 unless you pass `port`. It's the same `gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators` image Wolverine's own
-tests use. There's a working sample in `src/Samples/AspireWithPubsub`.
+tests use. There's a working sample in [AspireWithPubsub](https://github.com/JasperFx/CritterStackSamples/tree/main/AspireWithPubsub).
 
 See [Aspire Integration](/guide/aspire) for the full picture.
 

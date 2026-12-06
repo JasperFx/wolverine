@@ -2,7 +2,7 @@ name: command-line
 
 # Smoke tests for the Wolverine command-line surface.
 #
-# describe-handlers-smoke: builds the Quickstart sample (which opts into
+# describe-handlers-smoke: builds the Quickstart application in src/Testing/CommandLineQuickstart (which opts into
 # RunJasperFxCommands) and exercises the `wolverine-diagnostics describe-handlers`
 # command end to end: it must discover a known handler and emit the expected
 # DescribeHandlerMatch report, and it must exit non-zero for an unknown type. No

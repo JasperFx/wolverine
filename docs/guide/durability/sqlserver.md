@@ -19,19 +19,29 @@ builder.Host.UseWolverine(opts =>
 {
     // Setting up Sql Server-backed message storage
     // This requires a reference to Wolverine.SqlServer
-    opts.PersistMessagesWithSqlServer(connectionString!, "wolverine");
+    opts.PersistMessagesWithSqlServer(connectionString, "wolverine");
 
     // Set up Entity Framework Core as the support
     // for Wolverine's transactional middleware
     opts.UseEntityFrameworkCoreTransactions();
+
+    // Let Wolverine build and migrate the tables of the registered
+    // DbContext types along with its own, instead of EF Core migrations
+    opts.UseEntityFrameworkCoreWolverineManagedMigrations();
+
+    // Wrap every handler and endpoint that uses a DbContext
+    // in the EF Core transactional middleware
+    opts.Policies.AutoApplyTransactions();
 
     // Enrolling all local queues into the
     // durable inbox/outbox processing
     opts.Policies.UseDurableLocalQueues();
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/EFCoreSample/ItemService/Program.cs#L50-L66' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_registering_efcore_middleware' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/EFCoreSample/Program.cs#L72-L96' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_registering_efcore_middleware' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+The full sample is [EFCoreSample](https://github.com/JasperFx/CritterStackSamples/tree/main/EFCoreSample) in the CritterStackSamples repository.
 
 ### Optimized Envelope IDs for SQL Server <Badge type="tip" text="6.49" />
 

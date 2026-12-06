@@ -25,5 +25,5 @@ if (app.Environment.IsDevelopment())
 
 app.MapWolverineEndpoints();
 
-await app.RunJasperFxCommands(args);
+return await app.RunJasperFxCommands(args);
 

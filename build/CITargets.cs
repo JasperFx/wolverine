@@ -1312,30 +1312,18 @@ partial class Build
             // GH-5082: the spec writer (write-specs), which moved here from bobcat import-event-model --specs
             var specWriterTests = RootDirectory / "src" / "Bobcat" / "Wolverine.Bobcat.EventModel.Tests" / "Wolverine.Bobcat.EventModel.Tests.csproj";
 
-            // The samples dogfooding the library. Neither ran in any CI lane before, which is how both
-            // sat unable to start a host (no runtime compiler since GH-2876, and the test assembly
-            // adopted as the application assembly) with nobody noticing.
-            var incidents = RootDirectory / "src" / "Samples" / "IncidentService" / "IncidentService.Tests" / "IncidentService.Tests.csproj";
-            var processManager = RootDirectory / "src" / "Samples" / "ProcessManagerViaHandlers" /
-                                 "ProcessManagerViaHandlers.Tests" / "ProcessManagerViaHandlers.Tests.csproj";
-
-            // GH-5553 / GH-5554 / GH-5556: the saga fault and compensation specifications, Acceptance specs until built
-            var sagaFaults = RootDirectory / "src" / "Samples" / "SagaFaults" / "SagaFaults.Specs" / "SagaFaults.Specs.csproj";
-
-            // GH-5415: the event-sourced saga specifications, on Marten, Polecat and Fisher
-            var eventSourcedSagas = RootDirectory / "src" / "Samples" / "EventSourcedSagas" / "EventSourcedSagas.Specs" / "EventSourcedSagas.Specs.csproj";
-
-            // GH-5672 / GH-5673 / GH-5674: the workflow samples of the sagas vs durable workflows evaluation
-            var sagaWorkflows = RootDirectory / "src" / "Samples" / "SagaWorkflows" / "SagaWorkflows.Specs" / "SagaWorkflows.Specs.csproj";
-
-            BuildTestProjects(tests, httpTests, storeOnlyTests, specWriterTests, incidents, processManager, sagaFaults, eventSourcedSagas, sagaWorkflows);
+            // GH-6188: the sample suites that ran here (IncidentService, ProcessManagerViaHandlers, SagaFaults,
+            // EventSourcedSagas, SagaWorkflows) moved to CritterStackSamples. Their framework checks stayed: the
+            // event-sourced saga checks are in Wolverine.Bobcat.Tests (EventSourcedSagas/), the GH-5004 spec-manifest
+            // check in Wolverine.Bobcat.Http.Tests (Incidents/).
+            BuildTestProjects(tests, httpTests, storeOnlyTests, specWriterTests);
 
             // The store-agnostic specs (GH-4892, GH-4920, GH-4921) run on Marten, Polecat AND Fisher, and
             // Polecat needs SQL Server. Without it every Polecat fixture fails to start, which surfaced as a
             // NullReferenceException in DisposeAsync rather than as the connection failure it was.
             StartDockerServices("postgresql", "sqlserver");
 
-            RunTestProjects([tests, httpTests, storeOnlyTests, specWriterTests, incidents, processManager, sagaFaults, eventSourcedSagas, sagaWorkflows]);
+            RunTestProjects([tests, httpTests, storeOnlyTests, specWriterTests]);
         });
 
     Target CIKafka => _ => _
@@ -1883,8 +1871,7 @@ partial class Build
     //
     // Deliberately NOT covered, so the reach of this gate is honest:
     //   - The six projects whose committed output has no reachable `codegen write` CLI at all
-    //     (CoreTests, Wolverine.Http.Tests, RavenDbTests, CosmosDbTests, EfCoreTests and
-    //     OptimizedArtifactWorkflowSample). They are test libraries, or hosts that never hand off to
+    //     (CoreTests, Wolverine.Http.Tests, RavenDbTests, CosmosDbTests and EfCoreTests). They are test libraries, or hosts that never hand off to
     //     RunJasperFxCommands, so there is no command to run and nothing to compare against.
     //   - StartupStyleTarget. Regenerating it today DELETES both of its committed endpoint files and
     //     emits an empty registry, because its Startup-class host hands off to RunJasperFxCommands on

@@ -31,7 +31,8 @@ always deploy together, **proto-first for anything the outside world consumes**.
 Applying `[WolverineGrpcService]` to the **interface** itself alongside `[ServiceContract]` lets
 Wolverine generate the concrete implementation for you. Wolverine discovers the interface at startup,
 emits `{ServiceName}GrpcHandler` that injects `IMessageBus`, and maps it -- no service class to write
-or maintain.
+or maintain. None of the samples uses this form any more: the GreeterCodeFirstGrpc sample registers its
+contract [without the attribute](#registering-a-contract-without-the-attribute) instead.
 
 ```csharp
 [ServiceContract]
@@ -146,7 +147,7 @@ does the same job for a handler type the assembly scan would not find. A few rul
 - `opts.Discovery.IncludeAssembly(...)` is no longer needed for the contracts assembly, since nothing
   in it is discovered by scanning. The handlers still have to be discoverable.
 
-The [GreeterCodeFirstGrpc](https://github.com/JasperFx/wolverine/tree/main/src/Samples/GreeterCodeFirstGrpc)
+The [GreeterCodeFirstGrpc](https://github.com/JasperFx/CritterStackSamples/tree/main/GreeterCodeFirstGrpc)
 sample demonstrates this end-to-end: its `Messages` project references only `protobuf-net.Grpc`.
 See [Samples](./samples#greetercodefirstgrpc) for a walkthrough.
 

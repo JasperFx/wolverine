@@ -1,7 +1,7 @@
 # Wolverine as Mediator
 
 ::: tip
-All of the code on this page is from [the InMemoryMediator sample project](https://github.com/JasperFx/wolverine/tree/main/src/Samples/InMemoryMediator).
+All of the code on this page is from [the InMemoryMediator sample project](https://github.com/JasperFx/CritterStackSamples/tree/main/InMemoryMediator).
 :::
 
 Recently there's been some renewed interest in the old [Gof Mediator pattern](https://en.wikipedia.org/wiki/Mediator_pattern) as a way to isolate
@@ -72,21 +72,31 @@ into Wolverine's [extended command line support](/guide/command-line):
 ```cs
 var builder = WebApplication.CreateBuilder(args);
 
-// Using Weasel to make sure the items table exists
-builder.Services.AddHostedService<DatabaseSchemaCreator>();
+var connectionString = builder.Configuration.GetConnectionString("sqlserver")
+                       ?? throw new InvalidOperationException("No ConnectionStrings:sqlserver configured");
 
-var connectionString = builder.Configuration.GetConnectionString("SqlServer");
+// Create the in_memory_mediator database itself if it isn't there yet
+await using (var connection = new SqlConnection(connectionString))
+{
+    await new SqlServerMigrator().EnsureDatabaseExistsAsync(connection);
+}
 
 builder.Host.UseWolverine(opts =>
 {
-    opts.PersistMessagesWithSqlServer(connectionString!);
+    opts.PersistMessagesWithSqlServer(connectionString);
 
     // If you're also using EF Core, you may want this as well
     opts.UseEntityFrameworkCoreTransactions();
-    
+
+    // Wolverine builds the tables for the DbContexts' models at startup too
+    opts.UseEntityFrameworkCoreWolverineManagedMigrations();
+
+    // Every handler that uses a DbContext (or returns an EF Core storage action)
+    // runs in a transaction with Wolverine's outbox. No [Transactional] needed
+    opts.Policies.AutoApplyTransactions();
+
     opts.Policies.UseDurableLocalQueues();
     opts.Durability.KeepAfterMessageHandling = TimeSpan.FromHours(1);
-    opts.LocalQueue("q1").UseDurableInbox();
 });
 
 // Register the EF Core DbContext
@@ -99,7 +109,7 @@ builder.Services.AddDbContext<ItemsDbContext>(
     // use this DbContext type
     optionsLifetime: ServiceLifetime.Singleton);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/InMemoryMediator/Program.cs#L8-L38' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmediatorprogram' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/InMemoryMediator/Program.cs#L29-L68' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmediatorprogram' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Now, let's add a Wolverine message handler that will:
@@ -113,40 +123,29 @@ Using idiomatic Wolverine, that handler looks like this:
 <!-- snippet: sample_inmemorymediator_items -->
 <a id='snippet-sample_inmemorymediator_items'></a>
 ```cs
-public class ItemHandler
+public static class ItemHandler
 {
-    // This attribute applies Wolverine's EF Core transactional
-    // middleware
-    [Transactional]
-    public static ItemCreated Handle(
-        // This would be the message
-        CreateItemCommand command,
-
-        // Any other arguments are assumed
-        // to be service dependencies
-        ItemsDbContext db)
+    // A pure function: it takes the message and says what should happen.
+    // Wolverine's EF Core middleware (AutoApplyTransactions() in Program.cs)
+    // saves the new Item, and sends the ItemCreated event through the outbox
+    // when the transaction commits
+    public static (ItemCreated, Insert<Item>) Handle(CreateItemCommand command)
     {
         // Create a new Item entity
         var item = new Item
         {
+            Id = Guid.CreateVersion7(),
             Name = command.Name
         };
 
-        // Add the item to the current
-        // DbContext unit of work
-        db.Items.Add(item);
-
-        // This event being returned
-        // by the handler will be automatically sent
-        // out as a "cascading" message
-        return new ItemCreated
-        {
-            Id = item.Id
-        };
+        // The ItemCreated event being returned is automatically
+        // sent out as a "cascading" message, and the Insert<Item>
+        // adds the item to the ItemsDbContext unit of work
+        return (new ItemCreated(item.Id), Storage.Insert(item));
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/InMemoryMediator/ItemHandler.cs#L5-L39' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_items' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/InMemoryMediator/CreateItem.cs#L16-L38' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_items' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 **Note**, as long as this handler class is public and in the main application assembly, Wolverine is going
@@ -160,7 +159,7 @@ Now, moving up to the API layer, we can add a new HTTP endpoint to delegate to W
 ```cs
 app.MapPost("/items/create", (CreateItemCommand cmd, IMessageBus bus) => bus.InvokeAsync(cmd));
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/InMemoryMediator/Program.cs#L51-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_usewolverineasmediatorcontroller' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/InMemoryMediator/Program.cs#L95-L97' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_usewolverineasmediatorcontroller' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 There isn't much to this code -- and that's the entire point! When Wolverine registers itself into
@@ -199,6 +198,7 @@ public class DoItAllMyselfItemController : ControllerBase
         // Create a new Item entity
         var item = new Item
         {
+            Id = Guid.CreateVersion7(),
             Name = command.Name
         };
 
@@ -209,10 +209,7 @@ public class DoItAllMyselfItemController : ControllerBase
         // Publish an event to anyone
         // who cares that a new Item has
         // been created
-        var @event = new ItemCreated
-        {
-            Id = item.Id
-        };
+        var @event = new ItemCreated(item.Id);
 
         // Because the message context is enlisted in an
         // "outbox" transaction, these outgoing messages are
@@ -227,7 +224,7 @@ public class DoItAllMyselfItemController : ControllerBase
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/InMemoryMediator/DoItAllMyselfItemController.cs#L6-L47' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_doitallmyselfitemcontroller' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/InMemoryMediator/DoItAllMyselfItemController.cs#L13-L51' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_doitallmyselfitemcontroller' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 So one, there's just more going on in the `/items/create` HTTP endpoint defined above because you're needing to do a little bit of
@@ -251,7 +248,7 @@ example code simpler):
 ```cs
 app.MapPost("/items/create2", (CreateItemCommand cmd, IMessageBus bus) => bus.InvokeAsync<ItemCreated>(cmd));
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/InMemoryMediator/Program.cs#L56-L59' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_withresponsecontroller' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/InMemoryMediator/Program.cs#L99-L101' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_withresponsecontroller' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Using the `IMessageBus.Invoke<T>(message)` overload, the returned `ItemCreated` response

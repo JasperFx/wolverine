@@ -249,7 +249,7 @@ code-first with a manual shim if you need per-stream authentication or validatio
 Code-first services receive the `IAsyncEnumerable<TRequest>` directly from protobuf-net.Grpc.
 The `WolverineGrpcServiceBase` path lets you write the outer loop by hand -- useful when you need
 control over per-request error handling or logging. The
-[RacerWithGrpc](https://github.com/JasperFx/wolverine/tree/main/src/Samples/RacerWithGrpc) sample
+[RacerWithGrpc](https://github.com/JasperFx/CritterStackSamples/tree/main/RacerWithGrpc) sample
 uses this pattern:
 
 ```csharp

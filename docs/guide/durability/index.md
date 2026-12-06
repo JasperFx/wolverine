@@ -24,12 +24,11 @@ It's a chaotic world out when high volume systems need to interact with other sy
 there's network hiccups, occasional failures -- and you still need your systems to get to a consistent state without messages just
 getting lost en route.
 
-Consider this sample message handler from Wolverine's [AppWithMiddleware sample project](https://github.com/JasperFx/wolverine/tree/main/src/Samples/Middleware):
+Consider this sample message handler from the [Middleware sample](https://github.com/JasperFx/CritterStackSamples/tree/main/Middleware) in the CritterStackSamples repository:
 
 <!-- snippet: sample_debitaccounthandler_that_uses_imessagecontext -->
 <a id='snippet-sample_debitaccounthandler_that_uses_imessagecontext'></a>
 ```cs
-[Transactional]
 public static async Task Handle(
     DebitAccount command,
     Account account,
@@ -62,7 +61,7 @@ public static async Task Handle(
         new DeliveryOptions { DeliverWithin = 5.Seconds() });
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/Middleware/AppWithMiddleware/Account.cs#L121-L155' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_debitaccounthandler_that_uses_imessagecontext' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L131-L163' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_debitaccounthandler_that_uses_imessagecontext' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The handler code above is committing changes to an `Account` in the underlying database and potentially sending out additional messages based on the state of the `Account`. 

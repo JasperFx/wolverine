@@ -465,25 +465,19 @@ If you want to access or use the current `IMessageContext` for the message being
 or maybe to enqueue local commands within the current outbox scope, just take in `IMessageContext` as a method argument
 like in this example:
 
-<!-- snippet: sample_pinghandler -->
-<a id='snippet-sample_pinghandler'></a>
+<!-- snippet: sample_handler_using_imessagecontext -->
+<a id='snippet-sample_handler_using_imessagecontext'></a>
 ```cs
-using Messages;
-using Microsoft.Extensions.Logging;
-using Wolverine;
-
-namespace Ponger;
-
 public class PingHandler
 {
     public ValueTask Handle(Ping ping, ILogger<PingHandler> logger, IMessageContext context)
     {
         logger.LogInformation("Got Ping #{Number}", ping.Number);
-        return context.RespondToSenderAsync(new Pong { Number = ping.Number });
+        return context.RespondToSenderAsync(new Pong(ping.Number));
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/PingPong/Ponger/PingHandler.cs#L1-L17' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pinghandler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/PingHandlerUsingMessageContext.cs#L10-L19' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_handler_using_imessagecontext' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Validation

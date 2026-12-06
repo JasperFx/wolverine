@@ -80,6 +80,7 @@ public async Task Post(
     // Create a new Item entity
     var item = new Item
     {
+        Id = Guid.CreateVersion7(),
         Name = command.Name
     };
 
@@ -89,10 +90,7 @@ public async Task Post(
 
     // Publish a message to take action on the new item
     // in a background thread
-    await outbox.PublishAsync(new ItemCreated
-    {
-        Id = item.Id
-    });
+    await outbox.PublishAsync(new ItemCreated(item.Id));
 
     // Commit all changes and flush persisted messages
     // to the persistent outbox
@@ -100,8 +98,10 @@ public async Task Post(
     await outbox.SaveChangesAndFlushMessagesAsync();
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/EFCoreSample/ItemService/CreateItemController.cs#L12-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_dbcontext_outbox_1' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/EFCoreSample/CreateItemController.cs#L17-L44' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_dbcontext_outbox_1' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+The full sample is [EFCoreSample](https://github.com/JasperFx/CritterStackSamples/tree/main/EFCoreSample) in the CritterStackSamples repository.
 
 ### Multiple Flushes in Batching Loops
 
@@ -124,10 +124,10 @@ public async Task SendInBatches(
     {
         foreach (var command in chunk)
         {
-            var item = new Item { Name = command.Name };
+            var item = new Item { Id = Guid.CreateVersion7(), Name = command.Name };
             outbox.DbContext.Items.Add(item);
 
-            await outbox.PublishAsync(new ItemCreated { Id = item.Id });
+            await outbox.PublishAsync(new ItemCreated(item.Id));
         }
 
         await outbox.SaveChangesAndFlushMessagesAsync(MultiFlushMode.AllowMultiples, cancellation);
@@ -163,6 +163,7 @@ public async Task Post3(
     // Create a new Item entity
     var item = new Item
     {
+        Id = Guid.CreateVersion7(),
         Name = command.Name
     };
 
@@ -176,10 +177,7 @@ public async Task Post3(
 
     // Publish a message to take action on the new item
     // in a background thread
-    await outbox.PublishAsync(new ItemCreated
-    {
-        Id = item.Id
-    });
+    await outbox.PublishAsync(new ItemCreated(item.Id));
 
     // Commit all changes and flush persisted messages
     // to the persistent outbox
@@ -187,5 +185,5 @@ public async Task Post3(
     await outbox.SaveChangesAndFlushMessagesAsync();
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/EFCoreSample/ItemService/CreateItemController.cs#L44-L78' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_dbcontext_outbox_2' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/EFCoreSample/CreateItemController.cs#L46-L78' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_dbcontext_outbox_2' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
