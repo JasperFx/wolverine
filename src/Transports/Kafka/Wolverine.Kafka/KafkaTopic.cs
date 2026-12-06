@@ -21,25 +21,55 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     public KafkaTransport Parent { get; }
 
     // GH-6128. Rebuilds of this topic's listener since a consumer last worked. Kept here, not on the listener,
-    // because every rebuild replaces the listener
-    private int _consumerRebuilds;
+    // because every rebuild replaces the listener. GH-6227: counted per cluster, so under broker-per-tenant a healthy
+    // cluster's consumer no longer resets the back-off of a failing tenant's
+    private readonly Dictionary<KafkaTransport, int> _consumerRebuilds = new();
 
     internal static readonly TimeSpan FirstConsumerRebuildDelay = TimeSpan.FromSeconds(5);
     internal static readonly TimeSpan MaximumConsumerRebuildDelay = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// The first rebuild delay, <see cref="FirstConsumerRebuildDelay"/>. A test seam
+    /// </summary>
+    internal TimeSpan ConsumerRebuildBaseDelay { get; set; } = FirstConsumerRebuildDelay;
 
     /// <summary>
     /// GH-6128. How long to wait before rebuilding this topic's listener after its consumer stopped for good: 5
     /// seconds, doubling with each rebuild that did not help, up to 2 minutes. A credential rotation or an ACL
     /// change is usually over within the first few, and a lasting outage costs one error line every 2 minutes.
     /// </summary>
-    internal TimeSpan NextConsumerRebuildDelay()
+    internal TimeSpan NextConsumerRebuildDelay() => NextConsumerRebuildDelay(Parent);
+
+    /// <summary>
+    /// GH-6227. <see cref="NextConsumerRebuildDelay()"/> for the listener on one cluster: the topic's own, or a
+    /// tenant's under broker-per-tenant
+    /// </summary>
+    internal TimeSpan NextConsumerRebuildDelay(KafkaTransport cluster)
     {
-        var rebuilds = Interlocked.Increment(ref _consumerRebuilds);
-        var seconds = FirstConsumerRebuildDelay.TotalSeconds * Math.Pow(2, Math.Min(rebuilds - 1, 10));
-        return TimeSpan.FromSeconds(Math.Min(seconds, MaximumConsumerRebuildDelay.TotalSeconds));
+        int rebuilds;
+        lock (_consumerRebuilds)
+        {
+            _consumerRebuilds.TryGetValue(cluster, out rebuilds);
+            _consumerRebuilds[cluster] = ++rebuilds;
+        }
+
+        var delay = ConsumerRebuildBaseDelay * Math.Pow(2, Math.Min(rebuilds - 1, 10));
+        return delay < MaximumConsumerRebuildDelay ? delay : MaximumConsumerRebuildDelay;
     }
 
-    internal void ConsumerProvedHealthy() => Interlocked.Exchange(ref _consumerRebuilds, 0);
+    internal void ConsumerProvedHealthy() => ConsumerProvedHealthy(Parent);
+
+    /// <summary>
+    /// GH-6227. The consumer on this cluster delivered a record, or went a while without the error, so its next
+    /// rebuild starts from the shortest delay again. Other clusters' back-off is left alone
+    /// </summary>
+    internal void ConsumerProvedHealthy(KafkaTransport cluster)
+    {
+        lock (_consumerRebuilds)
+        {
+            _consumerRebuilds.Remove(cluster);
+        }
+    }
 
     public KafkaTopic(KafkaTransport parent, string topicName, EndpointRole role) : base(new Uri($"{parent.Protocol}://topic/" + topicName), role)
     {
@@ -272,11 +302,7 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
         KafkaOffsetCommitter.ApplyTo(config, CommitMode);
 
         var topicNames = listenedTopicNames;
-        var rebalance = new KafkaRebalanceRelay();
-        var listener = new KafkaListener(this, config,
-            Parent.CreateConsumer(config, rebalance), topicNames, receiver,
-            runtime.LoggerFactory.CreateLogger<KafkaListener>(),
-            runtime.DurabilitySettings.DrainTimeout, null, rebalance);
+        var listener = buildDefaultClusterListener(runtime, receiver, config, topicNames);
 
         // Broker-per-tenant (GH-3303): the shared listener consumes the default cluster. Each tenant runs its
         // own listener on its own cluster, stamping the tenant id onto inbound envelopes via TenantIdRule.
@@ -290,18 +316,22 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
             var compound = new CompoundListener(Uri);
             compound.Inner.Add(listener);
 
+            // GH-6227. A cluster's listener whose consumer stopped for good is rebuilt inside the compound, so a
+            // failing tenant no longer restarts the default cluster's consumer and every other tenant's with it
+            listener.RebuildsWithin(compound, () =>
+            {
+                var rebuiltConfig = GetListenerConsumerConfig();
+                ApplyHotTailConfig(rebuiltConfig, runtime);
+                KafkaOffsetCommitter.ApplyTo(rebuiltConfig, CommitMode);
+                return buildDefaultClusterListener(runtime, receiver, rebuiltConfig, topicNames);
+            });
+
             foreach (var tenant in Parent.Tenants)
             {
-                var tenantConfig = GetTenantConsumerConfig(tenant);
-                ApplyHotTailConfig(tenantConfig, runtime);
-                KafkaOffsetCommitter.ApplyTo(tenantConfig, CommitMode);
-
                 var tenantReceiver = new ReceiverWithRules(receiver, [new TenantIdRule(tenant.TenantId)]);
-                var tenantRebalance = new KafkaRebalanceRelay();
-                var tenantListener = new KafkaListener(this, tenantConfig,
-                    tenant.Transport.CreateConsumer(tenantConfig, tenantRebalance), topicNames, tenantReceiver,
-                    runtime.LoggerFactory.CreateLogger<KafkaListener>(), runtime.DurabilitySettings.DrainTimeout,
-                    tenant.Transport, tenantRebalance);
+                var tenantListener = buildTenantListener(runtime, tenant, tenantReceiver, topicNames);
+                tenantListener.RebuildsWithin(compound,
+                    () => buildTenantListener(runtime, tenant, tenantReceiver, topicNames));
                 compound.Inner.Add(tenantListener);
             }
 
@@ -309,6 +339,30 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
         }
 
         return ValueTask.FromResult<IListener>(listener);
+    }
+
+    private KafkaListener buildDefaultClusterListener(IWolverineRuntime runtime, IReceiver receiver,
+        KafkaConsumerOptions config, string[] topicNames)
+    {
+        var rebalance = new KafkaRebalanceRelay();
+        return new KafkaListener(this, config,
+            Parent.CreateConsumer(config, rebalance), topicNames, receiver,
+            runtime.LoggerFactory.CreateLogger<KafkaListener>(),
+            runtime.DurabilitySettings.DrainTimeout, null, rebalance);
+    }
+
+    private KafkaListener buildTenantListener(IWolverineRuntime runtime, KafkaTenant tenant, IReceiver tenantReceiver,
+        string[] topicNames)
+    {
+        var tenantConfig = GetTenantConsumerConfig(tenant);
+        ApplyHotTailConfig(tenantConfig, runtime);
+        KafkaOffsetCommitter.ApplyTo(tenantConfig, CommitMode);
+
+        var tenantRebalance = new KafkaRebalanceRelay();
+        return new KafkaListener(this, tenantConfig,
+            tenant.Transport.CreateConsumer(tenantConfig, tenantRebalance), topicNames, tenantReceiver,
+            runtime.LoggerFactory.CreateLogger<KafkaListener>(), runtime.DurabilitySettings.DrainTimeout,
+            tenant.Transport, tenantRebalance);
     }
 
     /// <summary>

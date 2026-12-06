@@ -654,6 +654,19 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
 
     internal ICollection<IKafkaClientHealthSource> Clients => _clients.Keys;
 
+    // GH-6227. Listeners on this cluster whose consumer stopped for good and that wait for their rebuild
+    private readonly ConcurrentDictionary<KafkaListener, byte> _awaitingRebuild = new();
+
+    internal void ListenerAwaitsRebuild(KafkaListener listener) => _awaitingRebuild.TryAdd(listener, 0);
+
+    internal void ListenerRebuilt(KafkaListener listener) => _awaitingRebuild.TryRemove(listener, out _);
+
+    /// <summary>
+    /// GH-6227. How many listeners on this cluster wait for their rebuild. The health check reports Degraded while
+    /// any does: an authorization failure leaves the client's broker connections live, so they alone read healthy
+    /// </summary>
+    internal int ListenersAwaitingRebuild => _awaitingRebuild.Count;
+
     internal void TrackClient(IKafkaClientHealthSource client) => _clients.TryAdd(client, 0);
 
     internal void ForgetClient(IKafkaClientHealthSource client) => _clients.TryRemove(client, out _);

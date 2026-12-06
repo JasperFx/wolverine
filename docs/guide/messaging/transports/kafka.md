@@ -1079,6 +1079,19 @@ retry-tier listeners.
 [Topic replay](#replaying-a-topic) is bound to the default cluster only; it is not currently fanned out per tenant.
 :::
 
+### When a cluster's consumer stops for good <Badge type="tip" text="7.0" />
+
+A Kafka consumer stops fetching for good after an authentication failure or an error of its consumer group, such as
+`GroupAuthorizationFailed`. After three such failures in a row, Wolverine rebuilds the listener with a new consumer:
+5 seconds later, doubling with each rebuild that does not help, up to 2 minutes. Each cluster keeps its own count, so
+one tenant whose credentials were revoked doesn't hurry the rebuilds of another, and only that tenant's listener is
+rebuilt: the default cluster's consumer and the other tenants' keep their partitions and don't rebalance. While a
+listener waits for its rebuild, the transport health check reports Degraded.
+
+Fetch errors that concern a single partition (a missing topic ACL, an out-of-range offset under
+`AutoOffsetReset.None`) don't stop the consumer and don't trigger a rebuild, because a new consumer can't fix them. The
+partition is fetched again after its backoff and the error is logged until you fix the cause.
+
 ## Non-Blocking Retry Topics
 
 For pure-Kafka apps that can't lean on a database, Wolverine offers **Spring/Uber-style non-blocking retry
