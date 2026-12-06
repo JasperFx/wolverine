@@ -203,6 +203,7 @@ public partial class WolverineRuntime
                 // GH-6242. A command started beside the running Balanced application joins with no workloads
                 Options.Durability.ApplyStartedBesideTheRunningApplication();
                 Options.Durability.ValidateWorkloads(Logger);
+                Options.WarnIfDeafToAgentCommands(Logger);
             }
 
             // Run after async extensions (which may mutate the options) and

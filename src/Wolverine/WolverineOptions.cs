@@ -807,6 +807,28 @@ public sealed partial class WolverineOptions
     /// </summary>
     public bool DisableAllExternalListeners { get; set; }
 
+    internal const string DeafToAgentCommandsWarning =
+        "DisableAllExternalListeners is set on a node in DurabilityMode.Balanced, so this node does not listen on its " +
+        "control endpoint and won't hear the leader's agent commands, but it can still be assigned agents and can " +
+        "still become the leader. If this process should take no part in the cluster's work, also call " +
+        "opts.Durability.RunAsHttpOnlyNode(). See " +
+        "https://wolverinefx.net/guide/messaging/listeners.html#disabling-all-external-listeners";
+
+    /// <summary>
+    ///     GH-6250. A Balanced node with <see cref="DisableAllExternalListeners" /> does not listen on its control
+    ///     endpoint, so it never hears the leader's agent commands, but unless it runs no workloads it still advertises
+    ///     agents and may lead. Warned once, at startup. Quiet in Solo, on a node with no workloads, and so for the
+    ///     host of a command started beside the running application (GH-6242).
+    /// </summary>
+    internal void WarnIfDeafToAgentCommands(Microsoft.Extensions.Logging.ILogger logger)
+    {
+        if (!DisableAllExternalListeners) return;
+        if (Durability.Mode != DurabilityMode.Balanced) return;
+        if (Durability.Workloads == NodeWorkloads.None) return;
+
+        Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(logger, DeafToAgentCommandsWarning);
+    }
+
     [IgnoreDescription]
     internal LocalTransport LocalRouting => Transports.GetOrCreate<LocalTransport>();
     
