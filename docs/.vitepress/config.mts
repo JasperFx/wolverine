@@ -165,6 +165,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                                 {text: 'InvalidSagaException', link: '/errors/invalid-saga-exception'},
                                 {text: 'InvalidServiceLocationException', link: '/errors/invalid-service-location-exception'},
                                 {text: 'InvalidWolverineSignalROperationException', link: '/errors/invalid-wolverine-signalr-operation-exception'},
+                                {text: 'LightweightSagaStorageException', link: '/errors/lightweight-saga-storage-exception'},
                                 {text: 'MessageTooLargeException', link: '/errors/message-too-large-exception'},
                                 {text: 'MissingDeduplicationIdException', link: '/errors/missing-deduplication-id-exception'},
                                 {text: 'MissingNamedConnectionStringsException', link: '/errors/missing-named-connection-strings-exception'},

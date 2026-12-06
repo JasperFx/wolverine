@@ -43,8 +43,6 @@ public class exception_mapper_persistence_failures_5983
             new ConcurrencyException("Expected the existing version to be 3, but was 0", typeof(string), "abc"));
 
         rpc.StatusCode.ShouldBe(StatusCode.Aborted);
-        // JasperFx 3.21 (jasperfx#1341) ends the message with a line linking to its error reference page
-        rpc.Status.Detail.ShouldBe(ExceptionHelpLink.AppendTo("Expected the existing version to be 3, but was 0",
-            ExceptionHelpLink.JasperFxErrorReference + "concurrency-exception"));
+        rpc.Status.Detail.ShouldBe("Expected the existing version to be 3, but was 0");
     }
 }

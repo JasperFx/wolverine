@@ -1,3 +1,4 @@
+using Wolverine.Persistence.Sagas;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
@@ -135,8 +136,7 @@ public class OracleSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : Sa
         saga.LastModified = DateTimeOffset.UtcNow;
         var id = IdSource(saga);
         if (id == null || id.Equals(default(TId)))
-            throw new ArgumentOutOfRangeException(nameof(saga),
-                "You must define the saga id when using the lightweight saga storage");
+            throw new LightweightSagaStorageException(nameof(saga));
 
         await EnsureStorageExistsAsync(cancellationToken);
 

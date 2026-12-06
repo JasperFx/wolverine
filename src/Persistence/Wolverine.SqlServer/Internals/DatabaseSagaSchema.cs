@@ -1,3 +1,4 @@
+using Wolverine.Persistence.Sagas;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
@@ -108,7 +109,7 @@ public class DatabaseSagaSchema<TId, TSaga> : IDatabaseSagaSchema<TId, TSaga> wh
         // GH-5345: the storage, not user code, owns LastModified. Set before the body is serialized.
         saga.LastModified = DateTimeOffset.UtcNow;
         var id = IdSource(saga);
-        if (id == null || id.Equals(default(TId))) throw new ArgumentOutOfRangeException(nameof(saga), "You must define the saga id when using the lightweight saga storage");
+        if (id == null || id.Equals(default(TId))) throw new LightweightSagaStorageException(nameof(saga));
         
         await ensureStorageExistsAsync(cancellationToken);
         await transaction.CreateCommand(_insertSql)
