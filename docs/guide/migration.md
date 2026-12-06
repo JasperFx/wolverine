@@ -1165,6 +1165,11 @@ the default. On PostgreSQL the migration doesn't rewrite the inbox. On SQLite it
 because SQLite can't add the `timestamp` column with its `datetime('now')` default any other way: it copies each table
 into the new shape, rows and indexes included (GH-6210).
 
+On SQL Server the migration also replaces the body of the `uspDiscardAndReassignOutgoing` stored procedure, with
+`CREATE OR ALTER PROCEDURE`. Its name and parameters don't change. The new body claims an outbox row for a node only
+while no node owns it, so two nodes recovering the same destination at once can't both send a row. The other stores
+make the same change in code, with no schema change (GH-6215).
+
 The rows 6.x left keep working under 7.0:
 
 * unowned incoming envelopes are recovered and handled
@@ -1285,6 +1290,11 @@ builder.Host.UseWolverine(opts =>
 
 A 6.67.0 node set up this way keeps working against the upgraded store, and what it schedules is there for 7.0 (with no
 group id, as above).
+
+On SQL Server, a 6.x node that migrates the store on startup, 6.67.1 included, writes its own body of the
+`uspDiscardAndReassignOutgoing` stored procedure back, because the add-only rule covers tables, not procedures. Every
+node keeps working, but until the next 7.0 node starts, a 7.0 node's outbox recovery claims rows unconditionally, as 6.x
+does.
 
 ### Transport timestamp headers are written in round-trip ISO 8601
 

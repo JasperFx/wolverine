@@ -71,6 +71,7 @@ internal partial class PostgresqlMessageStore : MessageDatabase<NpgsqlConnection
 
     private readonly string _deleteOutgoingEnvelopesSql;
     private readonly string _discardAndReassignOutgoingSql;
+    private readonly string _discardAndClaimOutgoingSql;
     private readonly string _findAtLargeEnvelopesSql;
     private readonly string _reassignIncomingSqlPrefix;
     private readonly string _reassignIncomingSqlSuffix;
@@ -174,6 +175,10 @@ internal partial class PostgresqlMessageStore : MessageDatabase<NpgsqlConnection
 
         _discardAndReassignOutgoingSql = _deleteOutgoingEnvelopesSql +
                                          $";update {QuotedSchemaName}.{DatabaseConstants.OutgoingTable} set owner_id = @node where id = ANY(@rids)";
+
+        // GH-6215: a node claims only the rows that are still unowned, so two nodes recovering the same destination at
+        // once never both take a row. Releasing rows back to any node stays unconditional
+        _discardAndClaimOutgoingSql = _discardAndReassignOutgoingSql + $" and owner_id = {TransportConstants.AnyNode}";
 
         // GH-4216: _markEnvelopeAsHandledById is no longer rebuilt here. It carries partition-aware logic now,
         // and rebuilding it in this constructor both dropped that logic and did so in the one provider that
@@ -687,7 +692,8 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
 
     public override async Task DiscardAndReassignOutgoingAsync(Envelope[] discards, Envelope[] reassigned, int nodeId)
     {
-        await using var cmd = CreateCommand(_discardAndReassignOutgoingSql)
+        var sql = nodeId == TransportConstants.AnyNode ? _discardAndReassignOutgoingSql : _discardAndClaimOutgoingSql;
+        await using var cmd = CreateCommand(sql)
             .WithEnvelopeIds("ids", discards)
             .With("node", nodeId)
             .WithEnvelopeIds("rids", reassigned);
