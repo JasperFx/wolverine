@@ -61,6 +61,12 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
         return true;
     }
 
+    // GH-6225. A retry tier is bound to its source listener's sticky handler chains (GH-6169) so that it runs them,
+    // but it is not a place to publish to: MoveToKafkaRetryTopicContinuation produces into it with the cluster's
+    // producer. As a send target, local routing sent a sticky handler's message type to every tier as well as to the
+    // source topic, and each tier ran the handler again
+    protected internal override bool supportsSending => RetryTierDelay == null;
+
     [ChildDescription]
     public KafkaTopicSpecification Specification { get; } = new();
 
