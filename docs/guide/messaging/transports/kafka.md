@@ -1288,7 +1288,14 @@ The flag is per-endpoint, so externally-owned and owned topics can coexist in th
 `ExternallyOwned()` and the [Topic Creation Options](#topic-creation-options) above are the two ends of a single spectrum: use `Specification()` / `TopicCreation()` to customize how Wolverine creates topics you *do* own, and `ExternallyOwned()` to bow out entirely for topics you don't. They compose freely -- you can mix all three on listeners in the same host.
 
 ::: tip
-`dotnet run -- resources check` is **not** skipped for externally-owned topics. The check sends a small "ping" probe to verify each topic is reachable, which requires `Produce` access on that topic (or `KafkaUsage.ConsumeOnly` at the transport level, which skips the probe entirely). If your externally-owned topics are consume-only at the topic level but the transport publishes to other topics, prefer running `resources check` against a limited configuration, or skip it for those topics.
+`dotnet run -- resources check` is **not** skipped for externally-owned topics. The check reads each topic's metadata through the admin client, with topic auto-creation off, so it needs `Describe` access on the topic and writes nothing into it.
+:::
+
+::: info
+Wolverine writes nothing into a topic to probe the broker. When a sender has been latched after a Kafka outage,
+the probe that decides whether to resume it reads the topic's metadata, with auto-creation off, and resumes the
+sender only once the cluster answers. Before 7.0 that probe produced a raw `ping` record into the application's
+topic, which a consumer that is not Wolverine (a Kafka Connect sink, a schema registry deserializer) could not read.
 :::
 
 ## Disabling all Sending

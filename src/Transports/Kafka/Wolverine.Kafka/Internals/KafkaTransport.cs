@@ -626,6 +626,32 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// GH-6229. The resume probe of a latched Kafka sender: whether this cluster answers a metadata request for the
+    /// topic, with auto-creation off. The probe used to produce a "ping" record into the topic, which every consumer
+    /// that is not Wolverine's received as a record it cannot read, and the batched sender reported "resumed" whether
+    /// or not the broker took it. A missing topic still counts as reached, as before, so the next send decides; an
+    /// error such as a refused authorization does not.
+    /// </summary>
+    internal async Task<bool> ProbeTopicAsync(string topicName)
+    {
+        try
+        {
+            await using var admin = CreateAdminClient();
+            using var timeout = new CancellationTokenSource(_topicCheckTimeout);
+            var described = await admin.DescribeTopicsAsync([topicName],
+                new DescribeTopicsOptions { AllowAutoTopicCreation = false }, timeout.Token);
+
+            return !described.TryGetValue(topicName, out var description) ||
+                   description.ErrorCode is Dekaf.Protocol.ErrorCode.None
+                       or Dekaf.Protocol.ErrorCode.UnknownTopicOrPartition;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     internal ICollection<IKafkaClientHealthSource> Clients => _clients.Keys;
 
     internal void TrackClient(IKafkaClientHealthSource client) => _clients.TryAdd(client, 0);
