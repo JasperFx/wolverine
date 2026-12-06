@@ -530,13 +530,33 @@ public class DurabilitySettings : IDescribeMyself
 
     /// <summary>
     ///     GH-6226. Set by a command that starts the application's host beside the running application, such as
-    ///     <c>kafka-replay</c>, when the application runs in <see cref="DurabilityMode.Solo" />. Solo assumes its process
-    ///     is the only one: it clears the node table and releases every inbox and outbox row on start, and releases the
-    ///     rows of node 1, the running application's own number, on stop. With this set, a Solo start runs no node
-    ///     agent, scheduled message poller or recurring schedule, registers no node and releases nothing at start. The
-    ///     process keeps its own per-process node number, so its stop releases only the rows it took itself
+    ///     <c>kafka-replay</c>. Solo assumes its process is the only one: it clears the node table and releases every
+    ///     inbox and outbox row on start, and releases the rows of node 1, the running application's own number, on
+    ///     stop. With this set, a Solo start runs no node agent, scheduled message poller or recurring schedule,
+    ///     registers no node and releases nothing at start. The process keeps its own per-process node number, so its
+    ///     stop releases only the rows it took itself.
+    ///
+    ///     <para>GH-6242. A Balanced start joins the running cluster as a node with no workloads
+    ///     (<see cref="NodeWorkloads.None" />), see <see cref="ApplyStartedBesideTheRunningApplication" />.</para>
     /// </summary>
-    internal bool SoloStartWithoutNodeAgents { get; set; }
+    internal bool StartedBesideTheRunningApplication { get; set; }
+
+    /// <summary>
+    ///     GH-6242. A Balanced host started beside the running application (<see cref="StartedBesideTheRunningApplication" />)
+    ///     registers and heartbeats like any node, because the running cluster's orphan sweep releases the inbox and
+    ///     outbox rows of a node number that is in no node table, and the command's own rows would run a second time.
+    ///     But it joins with no workloads, so the leader never assigns it an agent (durability, event subscriptions,
+    ///     exclusive and leader-pinned listeners), it never leads, and it does not poll for scheduled messages. It is
+    ///     a serving node whatever role the application is configured with, because a warm-up node must run
+    ///     projections. Called at startup, after the async extensions, which may set the durability mode.
+    /// </summary>
+    internal void ApplyStartedBesideTheRunningApplication()
+    {
+        if (!StartedBesideTheRunningApplication || Mode != DurabilityMode.Balanced) return;
+
+        Workloads = NodeWorkloads.None;
+        NodeRole = NodeRole.Serving;
+    }
 
     /// <summary>
     /// When true, scheduled-for-later messages destined for non-durable

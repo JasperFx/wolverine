@@ -547,7 +547,12 @@ The command is meant to run while the application itself is up. It starts the ap
 external listener disabled, so it never joins the application's consumer groups or drains its queues, while
 handlers, local queues and senders run as usual. When the application uses `DurabilityMode.Solo`, the command's
 host also starts without Solo's node agents and scheduled message polling, and under a node number of its own, so it
-leaves the running application's inbox and outbox rows alone. The rest of the host starts too, including your own
+leaves the running application's inbox and outbox rows alone. When the application uses `DurabilityMode.Balanced`,
+the command's host joins the running cluster as a node with no [workloads](/guide/durability/node-roles)
+(`NodeWorkloads.None`): it registers and heartbeats like any other node, so the cluster doesn't mistake its inbox and
+outbox rows for those of a dead node, but the leader never assigns it an agent or an exclusive listener, it never takes
+the leadership, even if the running application stops while the replay runs, and it doesn't poll for scheduled
+messages. The rest of the host starts too, including your own
 hosted services and, in a web application, the web server, so run the command where it does not need the running
 application's port.
 

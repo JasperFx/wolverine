@@ -127,6 +127,24 @@ public partial class NodeAgentController
             "A leader running Wolverine 7.0 or later never assigns it here.");
     }
 
+    /// <summary>
+    ///     GH-6242. Refuse to start a listener agent (exclusive, leader-pinned, dynamic, sticky database queue) on a node
+    ///     with <see cref="WolverineOptions.DisableAllExternalListeners" />. The flag used to stop only the listeners
+    ///     started with the host, so a node that set it still consumed whatever listener the leader assigned it, or
+    ///     assigned itself while it led. Refused before anything is marked as starting, and without the start retries.
+    /// </summary>
+    private void assertListensToExternalTransportsFor(Uri agentUri)
+    {
+        if (!_runtime.Options.DisableAllExternalListeners) return;
+        if (!_agentFamilies.TryGetValue(agentUri.Scheme, out var family) ||
+            family is not IExternalListenerAgentFamily) return;
+
+        throw new InvalidAgentException(
+            $"Node {_runtime.Options.Durability.AssignedNodeNumber} disables all external listeners " +
+            $"({nameof(WolverineOptions)}.{nameof(WolverineOptions.DisableAllExternalListeners)}), so it cannot " +
+            $"run listener agent {agentUri}.");
+    }
+
     private bool _warnedNoNodeRunsMessaging;
 
     /// <summary>

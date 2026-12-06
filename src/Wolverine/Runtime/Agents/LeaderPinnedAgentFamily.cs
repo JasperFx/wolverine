@@ -72,7 +72,7 @@ internal class LeaderPinnedListenerAgent : IAgent
     }
 }
 
-public class LeaderPinnedListenerFamily : IStaticAgentFamily
+public class LeaderPinnedListenerFamily : IStaticAgentFamily, IExternalListenerAgentFamily
 {
     private readonly IWolverineRuntime _runtime;
     internal const string SchemeName = "wolverine-leader-listener";

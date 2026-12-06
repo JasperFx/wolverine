@@ -112,7 +112,7 @@ See the [Kafka transport docs](/guide/messaging/transports/kafka) for the full c
 - **Fetch errors for a single partition do not stop the consumer.** `TopicAuthorizationFailed`, `ClusterAuthorizationFailed`, `UnsupportedCompressionType`, `UnsupportedVersion` and an out-of-range position under `AutoOffsetReset.None` (`OffsetOutOfRange`) are thrown for the partition they concern, as from the Java consumer's `poll()`. The consumer and its other partitions go on, and the partition is fetched again after its backoff, so the error is logged again until its cause is fixed (an ACL granted, the group's offset reset). A rebuild cannot fix them, so they do not trigger one (GH-6227).
 - **`resources check` reads topic metadata instead of producing into the topics.** It used to write a `ping` record into every application topic and, under `auto.create.topics.enable`, created a missing topic with the broker's defaults. It now asks the admin client whether each topic exists, with topic auto-creation off, and also checks the topics of a consume-only application (GH-6132).
 - **A latched sender's resume probe writes nothing into the topic.** After an outage, the probe that decides whether to resume a Kafka sender produced the same `ping` record into the application's topic, and the batched sender reported "resumed" whether or not the broker took it. It now reads the topic's metadata, with auto-creation off, and resumes the sender only once the cluster answers (GH-6229).
-- **`kafka-replay` starts the application with its external listeners disabled.** It used to replay on a host that never started, so no handler ran and compressed topics could not be read, while it reported every record as replayed. `ReplayKafkaTopicAsync()` on a host that has not started now throws (GH-6126). For a `DurabilityMode.Solo` application, the command's host starts without Solo's node agents and under a node number of its own, so it no longer releases the running application's inbox and outbox rows (GH-6226).
+- **`kafka-replay` starts the application with its external listeners disabled.** It used to replay on a host that never started, so no handler ran and compressed topics could not be read, while it reported every record as replayed. `ReplayKafkaTopicAsync()` on a host that has not started now throws (GH-6126). For a `DurabilityMode.Solo` application, the command's host starts without Solo's node agents and under a node number of its own, so it no longer releases the running application's inbox and outbox rows (GH-6226). For a `DurabilityMode.Balanced` application, it joins the cluster as a node with no workloads, so the leader no longer moves agents and exclusive listeners onto it while it runs, and it no longer takes the leadership (GH-6242).
 
 ### Async serializers are awaited when sending
 
@@ -1394,6 +1394,12 @@ start them, so nothing runs where it shouldn't, but the leader keeps reassigning
 
 The sweep that deletes [retained completed sagas](/guide/durability/sagas#keeping-completed-sagas), also new in 7.0,
 runs only on a node with the `Durability` workload, like the rest of the storage housekeeping.
+
+`DisableAllExternalListeners` now covers the listeners the cluster starts as agents. It used to stop only the listeners
+a host starts with, so a process that set it still started an exclusive, leader-pinned, dynamic or sticky PostgreSQL
+queue listener whenever it was given one, or gave itself one as the leader. It now refuses them, and the refusal is
+logged as a failed agent start (GH-6242). In Balanced mode, a process that should take no part in the cluster's work
+should also call `Durability.RunAsHttpOnlyNode()`.
 
 ### Changed during 6.x without a flag
 

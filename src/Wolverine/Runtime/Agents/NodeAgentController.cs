@@ -402,6 +402,7 @@ public partial class NodeAgentController
 
         // GH-5601: before anything is marked as starting, so a refused agent leaves nothing behind
         assertRunsWorkloadFor(agentUri);
+        assertListensToExternalTransportsFor(agentUri);
 
         // GH-5747: a stop stamped after this point -- a pause that landed while the start was in flight, when
         // this node had not recorded the agent anywhere a pause could see -- is honored once the start completes

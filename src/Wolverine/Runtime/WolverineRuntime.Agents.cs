@@ -343,7 +343,7 @@ public partial class WolverineRuntime : IAgentRuntime
         // table, release the running application's inbox and outbox rows, poll its scheduled messages or run its
         // agents and recurring schedules. It keeps its own per-process node number, so the release on stop only
         // touches what it took itself
-        if (Options.Durability.Mode == DurabilityMode.Solo && Options.Durability.SoloStartWithoutNodeAgents)
+        if (Options.Durability.Mode == DurabilityMode.Solo && Options.Durability.StartedBesideTheRunningApplication)
         {
             return;
         }
