@@ -5,6 +5,7 @@ using Wolverine.ErrorHandling;
 using Wolverine.Logging;
 using Wolverine.Persistence;
 using Wolverine.Persistence.Durability;
+using Wolverine.Persistence.Durability.ScheduledMessageManagement;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime.Agents;
 using Wolverine.Runtime.Handlers;
@@ -109,6 +110,18 @@ public interface IWolverineRuntime
     /// <param name="envelopes"></param>
     /// <returns></returns>
     ValueTask EnqueueDirectlyAsync(IReadOnlyList<Envelope> envelopes);
+
+    /// <summary>
+    /// GH-6222. List the scheduled messages matching the query everywhere Wolverine holds them, as
+    /// <see cref="IMessageBus.QueryScheduledAsync" /> does, for agents and tools that run outside a message context.
+    /// Only the query's <see cref="ScheduledMessageQuery.TenantId" /> scopes it to a tenant
+    /// </summary>
+    /// <exception cref="NotSupportedException">The runtime is not Wolverine's own</exception>
+    Task<ScheduledMessageResults> QueryScheduledAsync(ScheduledMessageQuery query, CancellationToken token = default)
+    {
+        throw new NotSupportedException(
+            $"{nameof(QueryScheduledAsync)}() requires Wolverine's own runtime");
+    }
 }
 
 public record NodeDestination(Guid NodeId, Uri ControlUri)

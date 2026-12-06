@@ -196,7 +196,7 @@ public static class MartenBookingHandler
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/ScheduledJobs/cancelling_scheduled_messages_with_marten.cs#L163-L180' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_cancel_scheduled_side_effect_with_marten' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/ScheduledJobs/cancelling_scheduled_messages_with_marten.cs#L239-L256' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_cancel_scheduled_side_effect_with_marten' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Without a transaction, the change is applied right after the handler or endpoint method runs.
@@ -383,6 +383,118 @@ message type nor envelope ids) and matches the rest in memory. The outbox is nor
 
 This works with every relational message store: PostgreSQL, SQL Server, MySQL, SQLite and Oracle, and Marten, Polecat,
 Fisher and EF Core on top of them, and with RavenDB and CosmosDB.
+
+## Listing scheduled messages
+
+`IMessageBus.QueryScheduledAsync(ScheduledMessageQuery)` lists the scheduled messages matching a query from every
+place the cancel and reschedule calls above reach: the message stores (main, ancillary, and the tenant's own database
+with a database per tenant), the in-memory schedulers, scheduled messages still waiting in the outbox, and the
+messages this process handed to a broker to schedule natively. The same query is on `IWolverineRuntime` for agents
+and tools that run outside of a message context, like CritterWatch:
+
+<!-- snippet: sample_query_scheduled_messages_across_every_holder -->
+<a id='snippet-sample_query_scheduled_messages_across_every_holder'></a>
+```cs
+[Fact]
+public async Task list_scheduled_messages_wherever_they_are_held()
+{
+    var bus = theHost.MessageBus();
+
+    // Without a message store, a message for a local queue waits in Wolverine's in-memory scheduler
+    await bus.ScheduleAsync(new ListedReminder("1"), 1.Hours(), new DeliveryOptions { GroupId = "booking/1" });
+
+    // A message for a broker that schedules natively is handed to the broker
+    await bus.ScheduleAsync(new ListedPartnerNotice("1"), 2.Hours(), new DeliveryOptions { GroupId = "booking/1" });
+
+    var results = await bus.QueryScheduledAsync(new ScheduledMessageQuery { GroupId = "booking/1" });
+
+    results.TotalCount.ShouldBe(2);
+
+    // Ordered by execution time
+    var inMemory = results.Messages[0];
+    inMemory.MessageType.ShouldBe(ReminderType);
+    inMemory.Source.ShouldBe(ScheduledMessageSource.InMemory);
+    inMemory.IsCancellable.ShouldBeTrue();
+
+    var native = results.Messages[1];
+    native.MessageType.ShouldBe(NoticeType);
+    native.Source.ShouldBe(ScheduledMessageSource.Native);
+    new Uri(native.Destination!).ShouldBe(new Uri("stub://partner6222"));
+
+    // The stub broker cannot cancel what it scheduled, so Wolverine says so
+    native.IsCancellable.ShouldBeFalse();
+
+    // And how many are held where, across every page
+    results.CountsBySource[ScheduledMessageSource.InMemory].ShouldBe(1);
+    results.CountsBySource[ScheduledMessageSource.Native].ShouldBe(1);
+    results.CountsBySource[ScheduledMessageSource.Store].ShouldBe(0);
+    results.CountsBySource[ScheduledMessageSource.Outbox].ShouldBe(0);
+}
+
+[Fact]
+public async Task cancel_a_listed_message_by_its_id()
+{
+    var bus = theHost.MessageBus();
+    await bus.ScheduleAsync(new ListedReminder("1"), 1.Hours(), new DeliveryOptions { GroupId = "booking/1" });
+
+    var listed = await bus.QueryScheduledAsync(new ScheduledMessageQuery { GroupId = "booking/1" });
+    var row = listed.Messages.Single(x => x.IsCancellable);
+
+    var result = await bus.CancelScheduledAsync(row.Id);
+    result.Cancelled.ShouldBe(1);
+
+    (await bus.QueryScheduledAsync(new ScheduledMessageQuery { GroupId = "booking/1" })).TotalCount.ShouldBe(0);
+}
+
+[Fact]
+public async Task list_from_outside_a_message_context()
+{
+    await theHost.MessageBus().ScheduleAsync(new ListedReminder("1"), 1.Hours(),
+        new DeliveryOptions { GroupId = "booking/1" });
+
+    // For agents and tools with no message context, such as a monitoring console
+    IWolverineRuntime runtime = theHost.GetRuntime();
+    var results = await runtime.QueryScheduledAsync(new ScheduledMessageQuery { GroupId = "booking/1" });
+
+    results.Messages.Single().Source.ShouldBe(ScheduledMessageSource.InMemory);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Runtime/Scheduled/querying_scheduled_messages_across_holders.cs#L65-L131' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_query_scheduled_messages_across_every_holder' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Every `ScheduledMessageSummary` in the results tells you two more things:
+
+* `Source` is where Wolverine holds the message: `Store`, `InMemory`, `Outbox` or `Native`
+* `IsCancellable` is whether cancelling or rescheduling can still change it. That's false for a message that's
+  already due, for an outbox row a sending agent is already sending or that another node owns, and for a natively
+  scheduled message unless its transport can cancel there (Azure Service Bus with
+  `EnableNativeScheduledCancellation()`) and Wolverine knows the broker's handle for it
+
+`ScheduledMessageResults.CountsBySource` has how many matching messages are held in each place across every page, so
+you don't need a second query for the counts.
+
+Some things to know:
+
+* In-memory and natively scheduled rows are per process and **not durable**. Each node only lists what it holds in
+  memory or handed to a broker itself, and all of that is gone when the process stops. The broker still has the
+  natively scheduled messages, but Wolverine doesn't. The one exception is Azure Service Bus with
+  `EnableNativeScheduledCancellation()` and a relational message store, which keeps the broker's handles in the main
+  store, so every node lists those.
+* A message held in two places is listed once, the same way the cancel and reschedule calls answer for it once. An
+  outbox row the outbox can still change is listed from the outbox, and an outbox row that's already on its way to a
+  broker that has it is listed as natively scheduled.
+* Only outbox rows with a scheduled time in the future are listed. A due one is just an outgoing message about to be
+  sent.
+* Every filter on `ScheduledMessageQuery` (message type, execution time window, envelope ids, group id, saga id and
+  tenant id) applies to every source, and paging is across every source. Rows are ordered by execution time. Rows due
+  at the same time keep the order of the place that holds them, stores first, so the order is the same from one page
+  to the next.
+* Without a `TenantId` on the query, the bus's own tenant scopes the list, like it does for cancelling. With a
+  database per tenant, a query with a tenant reads the tenant's database, and a query without one reads the main
+  database, just like the message store's own query. `IWolverineRuntime` has no tenant of its own, so only the
+  query's `TenantId` scopes it.
+* An empty query lists everything. To act on a row, pass its `Id` to `CancelScheduledAsync()` or
+  `RescheduleScheduledAsync()`.
 
 ## Through the message store
 

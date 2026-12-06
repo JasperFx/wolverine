@@ -143,6 +143,71 @@ internal static class OutboxScheduledMessages
         return outcome;
     }
 
+    /// <summary>
+    /// GH-6222. An outbox row listed as a scheduled message, and whether cancelling or rescheduling could still change it
+    /// in the outbox
+    /// </summary>
+    internal readonly record struct ListedRow(Envelope Row, bool IsCancellable);
+
+    /// <summary>
+    /// GH-6222. The outbox rows holding a scheduled message that matches the query and is not due yet, once each, read
+    /// the same way <see cref="TryCancelAsync" /> reads them but changing nothing. A row is cancellable here exactly when
+    /// cancelling would change it: it waits in this node's durable sending agent for the sender to come back, or no
+    /// node owns it yet. Otherwise a sending agent is sending it
+    /// </summary>
+    public static async Task<IReadOnlyList<ListedRow>> ListAsync(WolverineRuntime runtime,
+        IReadOnlyList<IMessageStore> stores, ScheduledMessageQuery query, DateTimeOffset now, CancellationToken token)
+    {
+        var listed = new Dictionary<Guid, ListedRow>();
+        var seen = new HashSet<Uri>();
+        HashSet<Guid>? held = null;
+
+        foreach (var store in stores)
+        {
+            var database = await databaseFor(store, query.TenantId).ConfigureAwait(false);
+            if (!seen.Add(database.Uri)) continue;
+
+            var outbox = database as IOutboxScheduledMessages ?? database.Outbox as IOutboxScheduledMessages;
+            if (outbox == null) continue;
+
+            var rows = await outbox.LoadOutgoingForScheduledChangesAsync(query, token).ConfigureAwait(false);
+            foreach (var row in rows)
+            {
+                // Only a scheduled message still waiting for its time. Everything else in the outbox is a send
+                if (!row.ScheduledTime.HasValue || !ScheduledMessageChanges.IsWaiting(row.ScheduledTime, now)) continue;
+                if (!ScheduledMessageFacts.For(row, row.ScheduledTime).Matches(query)) continue;
+                if (listed.ContainsKey(row.Id)) continue;
+
+                held ??= await heldEnvelopeIdsAsync(runtime).ConfigureAwait(false);
+                listed[row.Id] = new ListedRow(row, canChange(runtime.DurabilitySettings, row, held));
+            }
+        }
+
+        return listed.Values.ToList();
+    }
+
+    private static async Task<HashSet<Guid>> heldEnvelopeIdsAsync(WolverineRuntime runtime)
+    {
+        var held = new HashSet<Guid>();
+        foreach (var agent in runtime.Endpoints.ActiveSendingAgents().OfType<DurableSendingAgent>())
+        {
+            held.UnionWith(await agent.HeldEnvelopeIdsAsync().ConfigureAwait(false));
+        }
+
+        return held;
+    }
+
+    // The same decisions changeRowAsync makes, without making the change
+    private static bool canChange(DurabilitySettings settings, Envelope row, HashSet<Guid> held)
+    {
+        if (settings.Mode == DurabilityMode.ServerlessWithOutbox) return false;
+
+        var owner = row.OwnerId;
+        if (owner != TransportConstants.AnyNode && owner != settings.AssignedNodeNumber) return false;
+
+        return held.Contains(row.Id) || owner == TransportConstants.AnyNode;
+    }
+
     private enum RowChange
     {
         Changed,

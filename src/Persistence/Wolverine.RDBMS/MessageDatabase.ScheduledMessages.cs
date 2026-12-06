@@ -27,7 +27,8 @@ public abstract partial class MessageDatabase<T>
 
         writeScheduledMessageWhereClause(query, builder);
 
-        builder.Append($" order by {DatabaseConstants.ExecutionTime}");
+        // GH-6222. The id breaks ties, so messages due at the same time keep their order from one page to the next
+        builder.Append($" order by {DatabaseConstants.ExecutionTime}, {DatabaseConstants.Id}");
 
         if (query.PageNumber <= 0) query.PageNumber = 1;
 
