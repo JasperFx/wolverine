@@ -64,9 +64,11 @@ public record CritterStackActOutcome(
     public IReadOnlyList<object> MessagesSent { get; init; } = Array.Empty<object>();
 
     /// <summary>
-    /// Whether the act's events carry the Dynamic Consistency Boundary tags they were appended with. False
-    /// for a store-only act: its events are read back from the store, and no store reads tags back, so a
-    /// step that judges tags says so rather than reporting every tagged event missing.
+    /// Whether the act's events carry the Dynamic Consistency Boundary tags they were appended with. A store-only
+    /// act reads its events back from the store asking for their tags (<c>EventQuery.IncludeTags</c>, JasperFx 3.20),
+    /// so this is true whenever the store returned them (GH-6238). False only when a read-back event came back
+    /// without tags, from a store built against a JasperFx older than 3.20 that ignores the flag: a step that
+    /// judges tags then says so rather than reporting every tagged event missing.
     /// </summary>
     public bool EventTagsKnown { get; init; } = true;
 
