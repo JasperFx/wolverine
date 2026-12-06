@@ -1,3 +1,4 @@
+using JasperFx;
 using Shouldly;
 using Wolverine.Transports;
 using Xunit;
@@ -64,8 +65,10 @@ public class message_too_large_names_the_remedies_4523
 
         var ex = new MessageTooLargeException(envelope, 1024);
 
-        ex.Message.ShouldBe(
-            $"Message {envelope.Id} of type 'BigPayload' is too large to fit in a batch (max size: 1024 bytes)");
+        // GH-6186: plus the last line linking to the error reference
+        ex.Message.ShouldBe(ExceptionHelpLink.AppendTo(
+            $"Message {envelope.Id} of type 'BigPayload' is too large to fit in a batch (max size: 1024 bytes)",
+            WolverineErrorReference.For("message-too-large-exception")));
         ex.Remedy.ShouldBeNull();
     }
 }

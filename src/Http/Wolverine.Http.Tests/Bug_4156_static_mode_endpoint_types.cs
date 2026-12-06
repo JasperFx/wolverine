@@ -42,7 +42,7 @@ public class Bug_4156_static_mode_endpoint_types
         ex.Message.ShouldContain("validate2/customer");
 
         // GH-5703: and end with what to do about it
-        ex.Message.ShouldEndWith(MissingPreBuiltTypesException.HowToFix);
+        ex.Message.ShouldEndWith(MissingPreBuiltTypesException.HowToFix + global::System.Environment.NewLine + "See " + global::Wolverine.WolverineErrorReference.For("missing-pre-built-types-exception"));
     }
 
     [Fact]

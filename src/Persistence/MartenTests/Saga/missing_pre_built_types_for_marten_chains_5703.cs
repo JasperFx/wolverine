@@ -32,6 +32,6 @@ public class missing_pre_built_types_for_marten_chains_5703
 
         ex.Message.ShouldContain(nameof(BookRoom));
         ex.Message.ShouldContain(nameof(RoomBooking));
-        ex.Message.ShouldEndWith(MissingPreBuiltTypesException.HowToFix);
+        ex.Message.ShouldEndWith(MissingPreBuiltTypesException.HowToFix + global::System.Environment.NewLine + "See " + global::Wolverine.WolverineErrorReference.For("missing-pre-built-types-exception"));
     }
 }
