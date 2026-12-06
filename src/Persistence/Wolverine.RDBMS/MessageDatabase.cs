@@ -210,7 +210,20 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
             // ReSharper disable once VirtualMemberCallInConstructor
             RecurringMessages = BuildRecurringMessageStore();
         }
+
+        // GH-3475. The broker's handles on natively scheduled messages: Main store only, behind its opt-in, and only
+        // on a provider that creates the table (see NativeScheduledSupported)
+        if (settings.TrackNativeScheduledMessages && Role == MessageStoreRole.Main && NativeScheduledSupported)
+        {
+            NativeScheduledMessages = this;
+        }
     }
+
+    /// <summary>
+    /// GH-3475. Does this provider create the <c>wolverine_native_scheduled</c> table? Without it, natively scheduled
+    /// messages can only be cancelled from the process that scheduled them
+    /// </summary>
+    protected virtual bool NativeScheduledSupported => false;
 
     /// <summary>
     /// GH-4757. Which of the two deduplication tables <paramref name="settings" />' mode uses.

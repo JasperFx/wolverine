@@ -680,6 +680,12 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
             yield return new RecurringMessagesTable(SchemaName);
         }
 
+        // GH-3475. Main store only, behind its opt-in. See the PostgreSQL twin.
+        if (NativeScheduledMessages.Enabled)
+        {
+            yield return new NativeScheduledTable(SchemaName);
+        }
+
         if (Role == MessageStoreRole.Main)
         {
             var nodeTable = new Table(new DbObjectName(SchemaName, DatabaseConstants.NodeTableName));
@@ -811,6 +817,9 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
 
         return storage;
     }
+
+    // GH-3475. This provider creates the wolverine_native_scheduled table
+    protected override bool NativeScheduledSupported => true;
 
     protected override void writeMessageIdArrayQueryList(DbCommandBuilder builder, Guid[] messageIds)
     {

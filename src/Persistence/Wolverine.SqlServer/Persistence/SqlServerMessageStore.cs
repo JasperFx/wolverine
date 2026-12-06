@@ -108,6 +108,9 @@ public partial class SqlServerMessageStore : MessageDatabase<SqlConnection>, ICo
         Id = new DatabaseId(descriptor.ServerName, descriptor.DatabaseName);
     }
 
+    // GH-3475. This provider creates the wolverine_native_scheduled table
+    protected override bool NativeScheduledSupported => true;
+
     protected override void writeMessageIdArrayQueryList(DbCommandBuilder builder, Guid[] messageIds)
     {
         if (messageIds.Length == 1)
@@ -926,6 +929,12 @@ group by o.name, ps.index_id, i.name";
         if (Durability.EnableRecurringMessages && Role == MessageStoreRole.Main)
         {
             yield return new RecurringMessagesTable(SchemaName);
+        }
+
+        // GH-3475. Main store only, behind its opt-in. See the PostgreSQL twin.
+        if (NativeScheduledMessages.Enabled)
+        {
+            yield return new NativeScheduledTable(SchemaName);
         }
 
         foreach (var table in _externalTables)

@@ -194,6 +194,15 @@ public interface IMessageStore : IAsyncDisposable
     /// </summary>
     IRecurringMessageStore RecurringMessages => NullRecurringMessageStore.Instance;
 
+    /// <summary>
+    /// GH-3475. The broker's handles on natively scheduled messages, so that any node can cancel or reschedule them.
+    /// Opt-in via <see cref="DurabilitySettings.TrackNativeScheduledMessages" /> (flipped by a transport option such as
+    /// Azure Service Bus's <c>EnableNativeScheduledCancellation()</c>); providers must return
+    /// <see cref="NullNativeScheduledMessageStore.Instance" /> (and skip provisioning the table) when it is off. Kept
+    /// in the main store only. Defaulted rather than abstract for the same reason as <see cref="Deduplication" />
+    /// </summary>
+    INativeScheduledMessageStore NativeScheduledMessages => NullNativeScheduledMessageStore.Instance;
+
     IMessageStoreAdmin Admin { get; }
 
     IDeadLetters DeadLetters { get; }

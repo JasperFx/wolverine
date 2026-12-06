@@ -1,12 +1,13 @@
 using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Logging;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Scheduled;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
 
 namespace Wolverine.AzureServiceBus.Internal;
 
-public class AzureServiceBusSenderProtocol : ISenderProtocolWithNativeScheduling
+public class AzureServiceBusSenderProtocol : ISenderProtocolWithNativeScheduling, ISupportNativeScheduledCancellation
 {
     private readonly AzureServiceBusEndpoint _endpoint;
     private readonly IOutgoingMapper<ServiceBusMessage> _mapper;
@@ -22,6 +23,66 @@ public class AzureServiceBusSenderProtocol : ISenderProtocolWithNativeScheduling
         _mapper = mapper;
         _sender = sender;
         _logger = runtime.LoggerFactory.CreateLogger<AzureServiceBusSenderProtocol>();
+    }
+
+    /// <summary>
+    /// GH-3475. Set when native scheduled cancellation is enabled for this endpoint: where the sequence number of a
+    /// natively scheduled message is kept
+    /// </summary>
+    internal NativeScheduledMessages? NativeScheduled { get; set; }
+
+    /// <inheritdoc />
+    public Task<bool> TryCancelScheduledAsync(NativeScheduledMessage message, CancellationToken token)
+    {
+        return AzureServiceBusScheduledCancellation.TryCancelAsync(_sender, message, _logger, token);
+    }
+
+    /// <inheritdoc />
+    public Task<NativeRescheduleResult> TryRescheduleScheduledAsync(NativeScheduledMessage message, Envelope envelope,
+        DateTimeOffset newExecutionTime, CancellationToken token)
+    {
+        return AzureServiceBusScheduledCancellation.TryRescheduleAsync(_sender, _mapper, message, envelope,
+            newExecutionTime, _logger, token);
+    }
+
+    // GH-3475. A scheduled message goes on its own through ScheduleMessageAsync, which answers with the sequence
+    // number to cancel it by, instead of in a batch. Answers the batch left to send, or null when nothing is left.
+    // When scheduling one fails, the ones already scheduled are reported sent and every other envelope in the batch,
+    // the unscheduled ones included (none of them were sent yet), is reported failed for the outbox to retry
+    private async Task<OutgoingMessageBatch?> scheduleOnTheirOwnAsync(ISenderCallback callback,
+        List<(Envelope Envelope, ServiceBusMessage Message)> messages, OutgoingMessageBatch batch)
+    {
+        var scheduled = messages.Where(x => x.Envelope.ScheduledTime.HasValue).ToList();
+        if (scheduled.Count == 0) return batch;
+
+        var sent = new List<Envelope>();
+        try
+        {
+            foreach (var (envelope, message) in scheduled)
+            {
+                await AzureServiceBusScheduledCancellation.ScheduleAsync(_sender, NativeScheduled!, this, envelope,
+                    message, _runtime.Cancellation);
+                sent.Add(envelope);
+            }
+        }
+        catch (Exception e)
+        {
+            if (sent.Count > 0)
+            {
+                await callback.MarkSuccessfulAsync(new OutgoingMessageBatch(batch.Destination, sent));
+            }
+
+            await callback.MarkProcessingFailureAsync(
+                new OutgoingMessageBatch(batch.Destination, batch.Messages.Where(x => !sent.Contains(x)).ToList()), e);
+            return null;
+        }
+
+        await callback.MarkSuccessfulAsync(new OutgoingMessageBatch(batch.Destination, sent));
+
+        messages.RemoveAll(x => x.Envelope.ScheduledTime.HasValue);
+        return messages.Count == 0
+            ? null
+            : new OutgoingMessageBatch(batch.Destination, messages.Select(x => x.Envelope).ToList());
     }
 
     public async Task SendBatchAsync(ISenderCallback callback, OutgoingMessageBatch batch)
@@ -57,6 +118,13 @@ public class AzureServiceBusSenderProtocol : ISenderProtocolWithNativeScheduling
             if (messages.Count == 0) return;
 
             batch = new OutgoingMessageBatch(batch.Destination, messages.Select(x => x.Envelope).ToList());
+        }
+
+        if (NativeScheduled != null)
+        {
+            var remaining = await scheduleOnTheirOwnAsync(callback, messages, batch);
+            if (remaining == null) return;
+            batch = remaining;
         }
 
         if (_endpoint.IsPartitioned)

@@ -213,6 +213,22 @@ public class TenantedSender : ISender, IAsyncDisposable, IConditionalNativeSched
     internal ISender SenderFor(Envelope envelope) => senderForTenantId(envelope.TenantId!);
 
     /// <summary>
+    ///     GH-3475. The sender a message for this tenant goes through, or null where sending one would fail, so a
+    ///     message scheduled natively in a tenant's own broker is cancelled there
+    /// </summary>
+    internal ISender? TrySenderForTenant(string? tenantId)
+    {
+        try
+        {
+            return senderForTenantId(tenantId!);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     ///     GH-5196. True when <paramref name="envelope" /> carries a tenant id that no registered tenant
     ///     matches and this sender's behavior is <see cref="TenantedIdBehavior.DeadLetterUnknownTenants" />,
     ///     so it must be dead lettered rather than sent. Tenant ids are matched exactly (ordinal, case

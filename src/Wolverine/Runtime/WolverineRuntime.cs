@@ -272,7 +272,7 @@ public sealed partial class WolverineRuntime : IWolverineRuntime, IWolverineRunt
     /// GH-6187. The messages this process handed to a broker to schedule natively and that are not due yet
     /// </summary>
     internal NativeScheduledMessages NativeScheduled =>
-        _nativeScheduled ??= new NativeScheduledMessages(DurabilitySettings, Logger);
+        _nativeScheduled ??= new NativeScheduledMessages(DurabilitySettings, Logger, () => Storage.NativeScheduledMessages);
 
     public IMessageInvoker FindInvoker(Type messageType)
     {

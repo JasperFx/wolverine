@@ -446,6 +446,14 @@ public abstract partial class MessageDatabase<T>
                         .ExecuteNonQueryAsync(_cancellation);
                 }
 
+                // GH-3475. Main-only too, and only there behind its own opt-in
+                if (NativeScheduledMessages.Enabled)
+                {
+                    await tx.CreateCommand(
+                            $"delete from {QuotedTableNameFor(DatabaseConstants.NativeScheduledTableName)}")
+                        .ExecuteNonQueryAsync(_cancellation);
+                }
+
                 await tx.CreateCommand($"delete from {QuotedTableNameFor(DatabaseConstants.AgentRestrictionsTableName)}")
                     .ExecuteNonQueryAsync(_cancellation);
 
