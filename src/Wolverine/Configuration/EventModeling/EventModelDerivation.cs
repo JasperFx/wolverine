@@ -93,9 +93,16 @@ public static class EventTagRegistries
     }
 
     /// <summary>The tag types one store registered, read from its <see cref="EventRegistry" />.</summary>
-    [UnconditionalSuppressMessage("Trimming", "IL2075",
-        Justification = "Reads IEventStore<,>.Registry off a store type that is rooted by its own registration; describe-time diagnostics, never dispatch.")]
     public static IReadOnlyList<ITagTypeRegistration> TagTypesOf(IEventStore store)
+        => RegistryOf(store)?.TagTypes ?? Array.Empty<ITagTypeRegistration>();
+
+    /// <summary>
+    ///     The <see cref="EventRegistry" /> a store builds its events with, or null for a store that does not expose
+    ///     one. GH-6207: also what tells a specification the tags an event would be appended with.
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "Reads IEventStore<,>.Registry off a store type that is rooted by its own registration; describe-time and test-time diagnostics, never dispatch.")]
+    public static EventRegistry? RegistryOf(IEventStore store)
     {
         try
         {
@@ -104,13 +111,12 @@ public static class EventTagRegistries
             var closed = store.GetType().GetInterfaces()
                 .FirstOrDefault(x => x.IsGenericType && x.GetGenericTypeDefinition() == typeof(IEventStore<,>));
 
-            var registry = closed?.GetProperty("Registry", BindingFlags.Public | BindingFlags.Instance)?.GetValue(store);
-            return registry is EventRegistry events ? events.TagTypes : Array.Empty<ITagTypeRegistration>();
+            return closed?.GetProperty("Registry", BindingFlags.Public | BindingFlags.Instance)?.GetValue(store) as EventRegistry;
         }
         catch (Exception)
         {
             // A store that cannot describe itself contributes no tags; a diagnostic never takes the model down
-            return Array.Empty<ITagTypeRegistration>();
+            return null;
         }
     }
 }

@@ -593,6 +593,53 @@ error policy retries it and `ThenRetried()` passes; outside, the act is not dist
 with Wolverine (`IntegrateWithWolverine()`). An act that saves nothing never gives the append a moment to land, and
 fails saying so.
 
+### Implied tags {#implied-tags} <Badge type="tip" text="7.0" />
+
+An event the store tags by itself, through `[DcbTag]` members, tag rules or a discovered tag type, needs no
+`Tagged(...)` when it is arranged: `GivenEvents` and `WhileActing` append through the store, which adds its tags.
+`ThenEvents(...Tagged(...))` and the boundary steps judge what the store wrote. A whole event passed to
+`ThenAConcurrentEventWouldConflict` or `ThenAConcurrentEventWouldNotConflict` without tags is judged with the tags the
+store would append it with; an event the store would not tag at all is still refused.
+
+<!-- snippet: sample_bobcat_implied_dcb_tags -->
+<a id='snippet-sample_bobcat_implied_dcb_tags'></a>
+```cs
+[Fact]
+public async Task the_decision_and_its_event_carry_the_tags_the_store_implies()
+{
+    // No Tagged(...): [DcbTag] tags the CourseOpened, the tag rule the LearnerJoined
+    await GivenEvents(Guid.NewGuid(), new CourseOpened(theCourse, 10));
+    await GivenEvents(Guid.NewGuid(), new LearnerJoined(theLearner.Value, "Ada"));
+
+    await WhenReceived(new TakeSeat(theCourse, theLearner));
+
+    // What the store wrote: the course tag from [DcbTag], the learner tag from the rule
+    ThenEvents(Specify<SeatTaken>().Tagged(theCourse, theLearner));
+    ThenTheConsistencyBoundaryIs(theBoundary);
+
+    // A whole event named without tags carries the ones the store would append it with
+    ThenAConcurrentEventWouldConflict(new SeatTaken(theCourse, anotherLearner.Value));
+    ThenAConcurrentEventWouldConflict(new LearnerJoined(theLearner.Value, "Ada again"));
+    ThenAConcurrentEventWouldNotConflict(new SeatTaken(new CourseId(Guid.NewGuid()), anotherLearner.Value));
+    ThenAConcurrentEventWouldNotConflict(new CourseRenamed(theCourse, "Event Modeling 101"));
+}
+
+[Fact]
+public async Task a_concurrent_implicitly_tagged_append_inside_the_boundary_refuses_the_act()
+{
+    await GivenEvents(Guid.NewGuid(), new CourseOpened(theCourse, 10));
+    await GivenEvents(Guid.NewGuid(), new LearnerJoined(theLearner.Value, "Ada"));
+
+    WhileActing(concurrently: new SeatTaken(theCourse, anotherLearner.Value));
+
+    await WhenReceived(new TakeSeat(theCourse, theLearner));
+
+    ThenRefusedWith<DcbConcurrencyException>();
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Bobcat/Wolverine.Bobcat.Tests/implied_dcb_tags.cs#L201-L236' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bobcat_implied_dcb_tags' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
 ## What the act eventually caused {#what-the-act-eventually-caused}
 
 The tracked session sees what happens inside the act. `ThenEventuallyCaused` reaches past it, to events appended

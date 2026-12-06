@@ -1266,7 +1266,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// </param>
     [EventModelOutcome(OutcomeKind.WouldConflict, nameof(@event))]
     public void ThenAConcurrentEventWouldConflict(object @event)
-        => verifyConcurrent(PartialMatching.ExpectedType(@event), Tagging.ExpectedTagsOf(@event), true);
+        => verifyConcurrent(PartialMatching.ExpectedType(@event), tagsOf(@event), true);
 
     /// <summary>
     /// GH-4940. A concurrent <typeparamref name="TEvent" /> carrying <paramref name="tags" /> would have made
@@ -1283,7 +1283,33 @@ public partial class WolverineScenario : CritterStackScenario
     /// </summary>
     [EventModelOutcome(OutcomeKind.WouldNotConflict, nameof(@event))]
     public void ThenAConcurrentEventWouldNotConflict(object @event)
-        => verifyConcurrent(PartialMatching.ExpectedType(@event), Tagging.ExpectedTagsOf(@event), false);
+        => verifyConcurrent(PartialMatching.ExpectedType(@event), tagsOf(@event), false);
+
+    // GH-6207: the tags a hypothetical concurrent event carries. Named ones win, as they do at the append site; an
+    // event named without any carries the tags the store would add when it is appended -- its [DcbTag] members and
+    // the store's tag rules -- so a spec over implicitly tagged events need not repeat them
+    private IReadOnlyList<object> tagsOf(object @event)
+    {
+        var named = Tagging.ExpectedTagsOf(@event);
+        if (named.Count > 0 || PartialMatching.ExpectedType(@event) != @event.GetType()) return named;
+
+        foreach (var store in Services.GetServices<IEventStore>())
+        {
+            if (Wolverine.Configuration.EventModeling.EventTagRegistries.RegistryOf(store) is not { } registry) continue;
+
+            try
+            {
+                var built = registry.BuildEvent(@event);
+                if (built.Tags is { Count: > 0 } tags) return tags.Select(x => x.Value).ToArray();
+            }
+            catch (InvalidOperationException)
+            {
+                // A tag type that store doesn't register: it could not append the event, so it implies nothing
+            }
+        }
+
+        return named;
+    }
 
     /// <summary>
     /// GH-4940. A concurrent <typeparamref name="TEvent" /> carrying <paramref name="tags" /> would not
@@ -1352,7 +1378,7 @@ public partial class WolverineScenario : CritterStackScenario
         {
             // An untagged event is outside every boundary, so either answer would say nothing about the act
             throw new ArgumentException(
-                $"Name the tags a concurrent {eventType.Name} would carry: Tagged(new {eventType.Name}(...), tag), Specify<{eventType.Name}>().Tagged(tag) or ThenAConcurrentEventWould...<{eventType.Name}>(tag)",
+                $"Name the tags a concurrent {eventType.Name} would carry: Tagged(new {eventType.Name}(...), tag), Specify<{eventType.Name}>().Tagged(tag) or ThenAConcurrentEventWould...<{eventType.Name}>(tag). A whole {eventType.Name} named without tags carries the ones the store would append it with, from [DcbTag] members and tag rules, and this one would get none",
                 nameof(tags));
         }
 
