@@ -70,7 +70,15 @@ public abstract class OutboxScheduledMessageCancellationCompliance : IAsyncLifet
                 opts.Services.AddResourceSetupOnStartup();
             }).StartAsync(Token);
 
-        await theHost.ResetResourceState();
+        await resetStateAsync(theHost);
+    }
+
+    /// <summary>
+    /// Start every scenario from empty storage. The default resets Wolverine's own resources
+    /// </summary>
+    protected virtual Task resetStateAsync(IHost host)
+    {
+        return host.ResetResourceState();
     }
 
     public virtual async ValueTask DisposeAsync()

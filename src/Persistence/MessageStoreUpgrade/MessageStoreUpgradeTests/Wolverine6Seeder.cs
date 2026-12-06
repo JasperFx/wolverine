@@ -27,12 +27,18 @@ public class SeedResult
 
 /// <summary>
 /// GH-6209. Builds the Wolverine6StoreSeeder console (the published Wolverine 6.x packages, see its project file) once
-/// per test process, and runs it out of process against a store
+/// per 6.x version per test process, and runs it out of process against a store
 /// </summary>
 public static class Wolverine6Seeder
 {
+    /// <summary>
+    /// GH-6211. The first 6.x release whose message store migrations are add-only (GH-6137), so a node on it leaves what
+    /// 7.0 added to the store alone
+    /// </summary>
+    public const string AddOnlyRelease = "6.67.1";
+
     private static readonly SemaphoreSlim _buildLock = new(1, 1);
-    private static string? _assembly;
+    private static readonly Dictionary<string, string> _assemblies = new();
 
     /// <summary>
     /// The 6.x release the seeder is built on: WOLVERINE6_VERSION, else the project's default
@@ -53,9 +59,19 @@ public static class Wolverine6Seeder
         return await runAsync(["restart", store, connectionString, schema, "--outbound-port", outboundPort.ToString(), ..extra]);
     }
 
-    private static async Task<SeedResult> runAsync(string[] arguments)
+    /// <summary>
+    /// A node on the 6.x release <paramref name=version /> starting against the store, whatever release seeded it
+    /// </summary>
+    public static async Task<SeedResult> RestartOnAsync(string version, string store, string connectionString,
+        string schema, int outboundPort, params string[] extra)
     {
-        var assembly = await builtAssemblyAsync();
+        return await runAsync(["restart", store, connectionString, schema, "--outbound-port", outboundPort.ToString(), ..extra],
+            version);
+    }
+
+    private static async Task<SeedResult> runAsync(string[] arguments, string? version = null)
+    {
+        var assembly = await builtAssemblyAsync(version ?? RequestedVersion);
         var (exitCode, output) = await runProcessAsync("dotnet", [assembly, ..arguments], TimeSpan.FromMinutes(3));
 
         if (exitCode != 0)
@@ -86,13 +102,20 @@ public static class Wolverine6Seeder
                                             AppContext.BaseDirectory);
     }
 
-    /// <summary>Build the seeder the first time any test needs it in this process</summary>
-    private static async Task<string> builtAssemblyAsync()
+    /// <summary>Build the seeder on a 6.x version the first time any test needs it in this process</summary>
+    private static async Task<string> builtAssemblyAsync(string? version)
     {
         await _buildLock.WaitAsync();
         try
         {
-            return _assembly ??= await buildAsync();
+            var key = version ?? "default";
+            if (!_assemblies.TryGetValue(key, out var assembly))
+            {
+                assembly = await buildAsync(version);
+                _assemblies[key] = assembly;
+            }
+
+            return assembly;
         }
         finally
         {
@@ -100,18 +123,24 @@ public static class Wolverine6Seeder
         }
     }
 
-    private static async Task<string> buildAsync()
+    private static async Task<string> buildAsync(string? version)
     {
         var directory = seederDirectory();
         var project = Path.Combine(directory, "Wolverine6StoreSeeder.csproj");
-        var output = Path.Combine(directory, "bin", "upgrade-tests", RequestedVersion ?? "default");
+        var key = version ?? "default";
+        var output = Path.Combine(directory, "bin", "upgrade-tests", key);
+
+        // Each 6.x version restores and compiles in its own intermediate folder, so building one never leaves the
+        // other's restore behind
+        var intermediate = Path.Combine(directory, "obj", "upgrade-tests", key) + Path.DirectorySeparatorChar;
 
         // Another test process may be building it at the same time (a supervised retry, a second suite)
         Directory.CreateDirectory(Path.Combine(directory, "obj"));
         await using var buildLock = await takeLockAsync(Path.Combine(directory, "obj", "upgrade-tests.lock"));
 
-        string[] arguments = ["build", project, "-c", "Release", "-o", output, "-nodeReuse:false"];
-        if (RequestedVersion != null) arguments = [..arguments, $"-p:Wolverine6Version={RequestedVersion}"];
+        string[] arguments =
+            ["build", project, "-c", "Release", "-o", output, "-nodeReuse:false", $"-p:BaseIntermediateOutputPath={intermediate}"];
+        if (version != null) arguments = [..arguments, $"-p:Wolverine6Version={version}"];
 
         var (exitCode, log) = await runProcessAsync("dotnet", arguments, TimeSpan.FromMinutes(8));
         if (exitCode != 0)

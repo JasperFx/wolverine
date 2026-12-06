@@ -436,9 +436,9 @@ What to watch for on the upgrade:
   `AutoBuildMessageStorageOnStartup = AutoCreate.None`, apply the migration with `dotnet run -- resources setup` (or
   your own migration process) as part of the deployment, and expect a schema check to report these objects as missing
   until you do.
-* Every 6.x release through 6.67.0 drops these columns again when it migrates the store on startup. Keep your 6.x nodes
-  off the migration while they share the store with 7.0; see
-  [6.x and 7.0 nodes on one store](#_6-x-and-7-0-nodes-on-one-store).
+* Every 6.x release through 6.67.0 drops these columns again when it migrates the store on startup. Upgrade every 6.x
+  node that shares the store to 6.67.1 or later before the first 7.0 node starts, or keep the older ones off the
+  migration; see [6.x and 7.0 nodes on one store](#_6-x-and-7-0-nodes-on-one-store).
 * On PostgreSQL the outgoing `timestamp` column defaults to `clock_timestamp()`, which is volatile, so adding it to an
   existing table rewrites that table under an exclusive lock. That's quick for a typical outbox, but if yours has a
   large backlog, migrate while it is drained.
@@ -1126,8 +1126,9 @@ the main message database and every tenant database. Everything it adds is addit
 
 Before the first 7.0 node starts:
 
-* **Keep every 6.x node off the migration.** A 6.x node through 6.67.0 drops everything 7.0 added when it migrates the
-  store on startup. See [6.x and 7.0 nodes on one store](#_6-x-and-7-0-nodes-on-one-store).
+* **Upgrade every 6.x node to 6.67.1 or later.** A 6.x node through 6.67.0 drops everything 7.0 added when it migrates
+  the store on startup. Run any older 6.x node with `AutoCreate.None` instead. See
+  [6.x and 7.0 nodes on one store](#_6-x-and-7-0-nodes-on-one-store).
 * **If you run with `AutoCreate.None`**, apply the migration yourself (`dotnet run -- resources setup`, `db-apply`, or
   your own migration process) against every message database, including each tenant database.
 * **On PostgreSQL**, adding the outgoing `timestamp` column rewrites the outbox table under an exclusive lock. Migrate
@@ -1140,8 +1141,9 @@ indexes, the saga `completed_at` column and the dead letter `saga_id` and `tag` 
 ### Upgrading a 6.x message store
 
 Wolverine's upgrade tests (`src/Persistence/MessageStoreUpgrade`) build a message store with the published 6.67.0
-packages, leave scheduled, incoming, outgoing, dead letter and node rows in it, and then start 7.0 against it. They run
-on PostgreSQL, Marten, SQL Server, MySQL, Oracle and SQLite. This section is what they found.
+packages, leave scheduled, incoming, outgoing, dead letter and node rows in it, and then start 7.0 against it. They also
+start 6.67.0 and 6.67.1 nodes against the upgraded store. They run on PostgreSQL, Marten, SQL Server, MySQL, Oracle and
+SQLite. This section is what they found.
 
 #### What the first 7.0 node adds
 
@@ -1260,28 +1262,29 @@ the inbox and every index on it anyway.
 7.0 only ever adds to the message store (GH-6137), so a 7.0 node never drops anything a 6.x node uses, and a 6.x node
 reads and writes an upgraded store without trouble.
 
-The other direction is the problem. Every 6.x release through 6.67.0 migrates the store on startup with
-`AutoCreate.CreateOrUpdate`, and that migration drops the columns and indexes it doesn't know about. So a 6.x node that
-starts after the first 7.0 node, as old instances do during a rolling deployment, drops everything in the table above,
-including the group id of every message 7.0 scheduled. On MySQL the 6.x migration then fails part way, and the 6.x node
-doesn't start. The next 7.0 node to start adds the objects again, but the group ids are gone (GH-6211).
+The other direction needs a recent 6.x release. Every 6.x release through 6.67.0 migrates the store on startup with
+`AutoCreate.CreateOrUpdate`, and that migration drops the columns and indexes it doesn't know about. So a 6.67.0 or older
+node that starts after the first 7.0 node, as old instances do during a rolling deployment, drops everything in the
+table above, including the group id of every message 7.0 scheduled. On MySQL its migration then fails part way, and the
+6.x node doesn't start. The next 7.0 node to start adds the objects again, but the group ids are gone (GH-6211). The
+same goes for `dotnet run -- resources setup` or `AddResourceSetupOnStartup()` run by such an application.
 
-The same goes for `dotnet run -- resources setup` or `AddResourceSetupOnStartup()` run by a 6.x application.
+6.67.1 fixes that: its message store migrations only ever add (GH-6137), so a 6.67.1 node leaves what 7.0 added alone,
+on every store. Before the first 7.0 node starts, do one of these in every 6.x application that shares the store:
 
-So before the first 7.0 node starts, turn the migration off in every 6.x application that shares the store, and leave it
-off until the last 6.x node is gone:
+* **Upgrade it to 6.67.1 or later.** That's the simple path, and nothing else changes.
+* **Or turn its migration off**, and leave it off until the last of its nodes is gone:
 
 ```cs
 builder.Host.UseWolverine(opts =>
 {
-    // Wolverine 6.x, while it shares the message store with Wolverine 7.0
+    // Wolverine 6.67.0 or older, while it shares the message store with Wolverine 7.0
     opts.AutoBuildMessageStorageOnStartup = AutoCreate.None;
 });
 ```
 
 A 6.67.0 node set up this way keeps working against the upgraded store, and what it schedules is there for 7.0 (with no
-group id, as above). The GH-6137 fix is on the 6.x branch for the next 6.x release; once your 6.x nodes run that
-release, their migration leaves the 7.0 objects alone.
+group id, as above).
 
 ### Transport timestamp headers are written in round-trip ISO 8601
 
