@@ -198,54 +198,75 @@ public abstract class MessageStoreUpgradeCompliance(UpgradeStore store) : Upgrad
         (await findScheduledAsync(host, restarted.ScheduledGrouped[0]))!.GroupId.ShouldBeNull();
     }
 
-    [Fact]
-    public async Task a_6x_node_that_migrates_on_startup_after_the_upgrade()
+    /// <summary>
+    /// 7.0 upgrades the store and schedules a message by group, then a node on the 6.x release <paramref name="version" />
+    /// starts against it with the default AutoBuildMessageStorageOnStartup = CreateOrUpdate, as a rolling deployment
+    /// restarts or scales out its old instances. Returns what that node's startup migration dropped or changed, and
+    /// whether the node started at all
+    /// </summary>
+    private async Task<(IReadOnlyList<string> Lost, SchemaSnapshot AfterSixRestart, bool Started)> restartA6xNodeAfterTheUpgradeAsync(
+        string version)
     {
-        var seed = await seedWith6xAsync();
+        await seedWith6xAsync();
         var first = await start7xAsync();
-        var bus = first.MessageBus();
-        await bus.ScheduleAsync(new UpgradeReminder("seven-1"), 2.Days(), new DeliveryOptions { GroupId = UpgradeNames.SevenGroup });
+        await first.MessageBus().ScheduleAsync(new UpgradeReminder("seven-1"), 2.Days(),
+            new DeliveryOptions { GroupId = UpgradeNames.SevenGroup });
         await stopAsync(first);
 
         var upgraded = await Store.SnapshotAsync();
 
-        // A 6.x node with the default AutoBuildMessageStorageOnStartup = CreateOrUpdate, as a rolling deployment
-        // restarts or scales out its old instances. On MySQL its migration fails part way, after the drops, and the node
-        // does not start at all
+        var started = true;
         try
         {
-            await restart6xNodeAsync();
+            await Wolverine6Seeder.RestartOnAsync(version, Store.Name, Store.ConnectionString, Store.Schema, OutboundPort);
         }
         catch (InvalidOperationException e)
         {
-            Log("The 6.x node failed to start: " +
+            started = false;
+            Log($"The {version} node failed to start: " +
                 e.Message.Split('\n').FirstOrDefault(x => x.Contains("Exception"))?.Trim());
         }
 
         var afterSixRestart = await Store.SnapshotAsync();
         var lost = upgraded.LostOrChangedIn(afterSixRestart);
-        Log($"A {seed.Version} node's startup migration against the 7.0 schema:" +
-            Environment.NewLine + (lost.Any() ? string.Join(Environment.NewLine, lost) : "nothing dropped or changed"));
+        Log($"A {version} node's startup migration against the 7.0 schema:" + Environment.NewLine +
+            (lost.Any() ? string.Join(Environment.NewLine, lost) : "nothing dropped or changed"));
 
-        // The next 7.0 node to start puts back whatever the 6.x node took away
+        return (lost, afterSixRestart, started);
+    }
+
+    private Task<ScheduledMessageResults> sevenGroupAsync(IHost host)
+    {
+        return scheduledMessages(host).QueryAsync(new ScheduledMessageQuery { GroupId = UpgradeNames.SevenGroup }, Token);
+    }
+
+    [Fact]
+    public async Task a_6_67_0_node_that_migrates_on_startup_drops_what_7_0_added()
+    {
+        // GH-6211: through 6.67.0 a 6.x node's CreateOrUpdate drops every column and index 7.0 added, and with them the
+        // group ids 7.0 wrote. On MySQL its migration also fails part way, after the drops, and the node does not start.
+        // The migration guide tells users to move their 6.x nodes to 6.67.1 first, or keep them off the migration
+        var (lost, afterSixRestart, _) = await restartA6xNodeAfterTheUpgradeAsync("6.67.0");
+
+        lost.ShouldContain($"column {UpgradeStore.Inbox}.group_id was dropped");
+        theSevenAdditionsMissingFrom(afterSixRestart).ShouldContain($"{UpgradeStore.Inbox}.group_id");
+
+        // The next 7.0 node to start puts the objects back, but not the group ids
         var second = await start7xAsync();
         theSevenAdditionsAreThere(await Store.SnapshotAsync());
+        (await sevenGroupAsync(second)).TotalCount.ShouldBe(0);
+    }
 
-        // GH-6211: whether the 6.x release the seeder is built on has the GH-6137 add-only message store migrations
-        if (Version.Parse(seed.Version) >= new Version(6, 68))
-        {
-            lost.ShouldBeEmpty();
-            (await scheduledMessages(second).QueryAsync(new ScheduledMessageQuery { GroupId = UpgradeNames.SevenGroup }, Token))
-                .TotalCount.ShouldBe(1);
-        }
-        else
-        {
-            // GH-6211: through 6.67.0 a 6.x node's CreateOrUpdate drops every column and index 7.0 added, and with them
-            // the group ids 7.0 wrote. The migration guide tells users to keep their 6.x nodes off the migration
-            lost.ShouldContain($"column {UpgradeStore.Inbox}.group_id was dropped");
-            theSevenAdditionsMissingFrom(afterSixRestart).ShouldContain($"{UpgradeStore.Inbox}.group_id");
-            (await scheduledMessages(second).QueryAsync(new ScheduledMessageQuery { GroupId = UpgradeNames.SevenGroup }, Token))
-                .TotalCount.ShouldBe(0);
-        }
+    [Fact]
+    public async Task a_6_67_1_node_that_migrates_on_startup_leaves_what_7_0_added()
+    {
+        // GH-6211: 6.67.1 carries the add-only message store migrations of GH-6137
+        var (lost, _, started) = await restartA6xNodeAfterTheUpgradeAsync(Wolverine6Seeder.AddOnlyRelease);
+
+        started.ShouldBeTrue();
+        lost.ShouldBeEmpty();
+
+        var second = await start7xAsync();
+        (await sevenGroupAsync(second)).TotalCount.ShouldBe(1);
     }
 }

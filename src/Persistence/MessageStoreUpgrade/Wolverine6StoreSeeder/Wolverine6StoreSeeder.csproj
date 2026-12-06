@@ -3,8 +3,9 @@
     <!-- GH-6209. Creates and fills a Wolverine message store with the PUBLISHED Wolverine 6.x packages, so the 7.0
          upgrade tests in ../MessageStoreUpgradeTests start from the schema and rows 6.x users really have. Deliberately
          NOT part of either .slnx solution: those tests build it with `dotnet build` and run it out of process.
-         To test the upgrade from another 6.x release, set WOLVERINE6_VERSION for the test run (the tests pass it on
-         as -p:Wolverine6Version). -->
+         The stores are seeded on 6.67.0, still what most 6.x users have. To seed from another 6.x release, set
+         WOLVERINE6_VERSION for the test run (the tests pass it on as -p:Wolverine6Version). The mixed-version tests
+         also build it on 6.67.1, the first release with add-only migrations (GH-6211), in a folder of its own. -->
     <PropertyGroup>
         <OutputType>Exe</OutputType>
         <TargetFramework>net10.0</TargetFramework>
@@ -16,6 +17,9 @@
         <Wolverine6Version Condition="'$(Wolverine6Version)' == ''">6.67.0</Wolverine6Version>
         <!-- 6.x's own dependency graph is what it is; an advisory in it is not this project's to fix -->
         <NuGetAudit>false</NuGetAudit>
+        <!-- The tests build each 6.x version in its own obj/upgrade-tests/{version} folder; never compile what another
+             build left under obj or bin -->
+        <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
     </PropertyGroup>
 
     <ItemGroup>
