@@ -14,3 +14,13 @@ public class scheduled_message_cancellation_compliance : ScheduledMessageCancell
         opts.PersistMessagesWithOracle(Servers.OracleConnectionString, "WOLVERINE");
     }
 }
+
+// GH-6200
+[Collection("oracle")]
+public class outbox_scheduled_message_cancellation_compliance : OutboxScheduledMessageCancellationCompliance
+{
+    protected override void configureStorage(WolverineOptions opts)
+    {
+        opts.PersistMessagesWithOracle(Servers.OracleConnectionString, "WOLVERINE");
+    }
+}

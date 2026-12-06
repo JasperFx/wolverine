@@ -1,6 +1,7 @@
 using Wolverine.Configuration;
 using Microsoft.Extensions.Logging;
 using Wolverine.Logging;
+using Wolverine.Persistence.Durability.ScheduledMessageManagement;
 using Wolverine.Runtime;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
@@ -256,6 +257,15 @@ internal static class DestinationRecovery
         var good = goodList.ToArray();
 
         await store.Outbox.DiscardAndReassignOutgoingAsync(expired, good, nodeNumber).ConfigureAwait(false);
+
+        // GH-6200. Send what this node now owns, as it is now. In a store that cancels and reschedules scheduled
+        // messages in its outbox, an unowned row may have been deleted or rewritten after it was read above and before
+        // the claim, and the copy read above must not go out
+        if (good.Length > 0 && store.Outbox is IOutboxScheduledMessages scheduledOutbox)
+        {
+            var claimed = await scheduledOutbox.LoadClaimedOutgoingAsync(good, nodeNumber).ConfigureAwait(false);
+            good = claimed as Envelope[] ?? claimed.ToArray();
+        }
 
         return (expired, good);
     }

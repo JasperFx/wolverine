@@ -8,6 +8,8 @@ returned from a message handler or an HTTP endpoint, wherever Wolverine is holdi
 * In the message store (the database backed [durable inbox](/guide/durability/)), including ancillary stores and the
   tenant's own database when you use a database per tenant
 * In Wolverine's in-memory scheduler, which is what you get with buffered local queues or with no message store at all
+* In the durable outbox, for a message bound for a broker that schedules natively but that hasn't been sent to the
+  broker yet. See [Messages still in the outbox](#messages-still-in-the-outbox) below.
 * In a message broker that scheduled the message natively. Azure Service Bus can cancel and reschedule those if you
   opt in. For the other brokers Wolverine can't take them back, but it will tell you so instead of pretending. See
   [Natively scheduled messages](#natively-scheduled-messages) below.
@@ -116,8 +118,8 @@ Every one of these calls returns a `ScheduledMessageChangeResult`:
   they may still run. When you cancel by envelope id, an id Wolverine no longer has waiting counts as too late as
   well, and that includes a message that already ran and is gone
 * `NotCancellable` is how many matching messages a message broker scheduled natively, which Wolverine can't cancel
-  or move there. With Azure Service Bus and `EnableNativeScheduledCancellation()`, that's only a message that hasn't
-  reached Azure Service Bus yet, or one whose sequence number Wolverine can't find
+  or move there. With Azure Service Bus and `EnableNativeScheduledCancellation()`, that's only a message whose
+  sequence number Wolverine can't find
 
 Wolverine never half cancels a message. A scheduled message is either still waiting and gets changed, or it's too
 late. "Due" is decided by the application's clock, meaning the `TimeProvider` you registered in your container, or
@@ -327,8 +329,8 @@ Here's how it works, and what it costs:
   in, and Wolverine clears out the rows of messages that are already due as it goes.
 * Without a message store, or with one that doesn't have that table (Oracle, RavenDB, CosmosDB), the sequence numbers
   only live in the memory of the process that scheduled the messages, so only that process can cancel them.
-* A message that hasn't reached Azure Service Bus yet, say one still sitting in the outbox, has no sequence number, so
-  cancelling it reports `NotCancellable`.
+* A message that hasn't reached Azure Service Bus yet because it's still sitting in the outbox is cancelled or
+  rescheduled right there in the outbox instead. See [Messages still in the outbox](#messages-still-in-the-outbox).
 * A message Azure Service Bus already delivered, or one somebody else already cancelled, comes back as `TooLate`.
 * Azure Service Bus can't move a scheduled message, so rescheduling one schedules a copy at the new time first and then
   cancels the original. The copy keeps the same Wolverine envelope id, so the `IScheduledMessage` handle and anything
@@ -342,6 +344,46 @@ The Azure Service Bus emulator (2.0.1 at the time of writing) has a bug: it take
 the queue, but still delivers it when its time comes. Real Azure Service Bus doesn't. Don't be surprised by cancelled
 messages showing up in local testing against the emulator.
 :::
+
+## Messages still in the outbox
+
+A message scheduled for a broker that schedules natively doesn't go straight to the broker. Like any other message
+you send with a message store, it's written to the durable outbox first, and the sending agent for that endpoint
+hands it to the broker from there. Usually that takes milliseconds. When the broker is down though, the sending agent
+breaks its circuit and the message waits in the outbox until the broker comes back, and the same goes for messages
+left in the outbox by a node that stopped. Starting with Wolverine 7.0, cancelling or rescheduling finds those messages
+in the outbox and cancels them (deletes the outbox row) or moves them (rewrites the scheduled time in the outbox row)
+before the broker ever sees them, and they count as `Cancelled` or `Rescheduled`.
+
+A message scheduled from inside a transaction, like a message handler using Marten or EF Core with the
+transactional middleware, is a little different: Wolverine holds it in the durable inbox until it's due, and only then
+sends it on. Those were always cancellable through the inbox.
+
+Wolverine never races the sending agent for an outbox row. It uses the same ownership rule the outbox recovery uses
+to claim rows:
+
+* A row no node owns, say one left behind by a node that stopped, is changed only while it's still unowned. The outbox
+  recovery sends what it actually claimed, read back after its claim, so it never sends a copy of a row that was
+  cancelled or rescheduled in between.
+* A row this node owns is changed only while its message is waiting in this node's sending agent for the broker to
+  come back, under the same lock the sending agent takes before it sends what is waiting.
+* A row this node's sending agent is sending right now, or a row another node owns, counts as `TooLate`. It may well
+  reach the broker. If this process already handed it to Azure Service Bus with `EnableNativeScheduledCancellation()`,
+  Wolverine cancels it in Azure Service Bus instead.
+* With `DurabilityMode.ServerlessWithOutbox`, every outbox row is unowned and sent right away, so every scheduled
+  message in the outbox counts as `TooLate`.
+
+The tenant and ancillary store rules are the same as for the scheduled messages in the inbox. Outbox rows are found in
+the main store, the ancillary stores, and the tenant's own database with a database per tenant.
+
+The outbox table doesn't have columns for the scheduled time, the group id or the saga id, so Wolverine reads the
+outbox rows (all of them for the message type when your query names one, or all of them period when it names neither a
+message type nor envelope ids) and matches the rest in memory. The outbox is normally close to empty, but expect a
+`CancelScheduledGroupAsync()` to cost more while a broker has been down for a while and the outbox has piled up.
+
+This works with every relational message store: PostgreSQL, SQL Server, MySQL, SQLite and Oracle, and Marten, Polecat,
+Fisher and EF Core on top of them, and with RavenDB. The CosmosDB store doesn't look in its outbox yet, so a natively
+scheduled message waiting there is still reported as `NotCancellable`.
 
 ## Through the message store
 
