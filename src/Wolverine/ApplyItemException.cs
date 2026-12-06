@@ -1,3 +1,5 @@
+using JasperFx;
+
 namespace Wolverine;
 
 /// <summary>
@@ -34,6 +36,7 @@ public sealed class ApplyItemException : Exception
         IReadOnlyList<object> ackItems, Exception? inner)
         : base(buildMessage(poisonItems, disposition), inner)
     {
+        HelpLink = WolverineErrorReference.For("apply-item-exception");
         PoisonItems = poisonItems;
         Disposition = disposition;
         AckItems = ackItems;
@@ -113,4 +116,7 @@ public sealed class ApplyItemException : Exception
         var count = poisonItems?.Count ?? 0;
         return $"Isolating {count} poison item(s) from the batch (surviving items: {disposition}).";
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }

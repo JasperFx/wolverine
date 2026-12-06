@@ -1,0 +1,65 @@
+# Error Reference
+
+Wolverine's own exceptions link to a page here. Each one sets `Exception.HelpLink` to its page, and the last line of its message reads `See https://wolverinefx.io/errors/<name>`. Each page explains what went wrong, the usual causes, and how to fix it.
+
+## Configuration and startup
+
+- [InvalidListenerConfigurationException](./invalid-listener-configuration-exception)
+- [InvalidServiceLocationException](./invalid-service-location-exception)
+- [MissingNamedConnectionStringsException](./missing-named-connection-strings-exception)
+- [MissingPreBuiltTypesException](./missing-pre-built-types-exception)
+
+## Handlers and code generation
+
+- [AmbiguousHandlerChainException](./ambiguous-handler-chain-exception)
+- [ApplyItemException](./apply-item-exception)
+- [HandlerInvocationException](./handler-invocation-exception)
+- [InvalidEntityLoadUsageException](./invalid-entity-load-usage-exception)
+- [InvalidHandlerException](./invalid-handler-exception)
+- [RequiredDataMissingException](./required-data-missing-exception)
+- [UnknownAggregateException](./unknown-aggregate-exception)
+
+## Messaging and routing
+
+- [IndeterminateRoutesException](./indeterminate-routes-exception)
+- [MissingDeduplicationIdException](./missing-deduplication-id-exception)
+- [RecurringSchedulePausedException](./recurring-schedule-paused-exception)
+- [WolverineRequestReplyException](./wolverine-request-reply-exception)
+
+## Sagas
+
+- [IndeterminateSagaStateIdException](./indeterminate-saga-state-id-exception)
+- [InvalidSagaException](./invalid-saga-exception)
+- [SagaConcurrencyException](./saga-concurrency-exception)
+- [UnknownSagaException](./unknown-saga-exception)
+
+## Persistence and multi-tenancy
+
+- [CrossTenantWriteException](./cross-tenant-write-exception)
+- [DatabaseBatchCommandException](./database-batch-command-exception)
+- [TenantDatabaseBrakedException](./tenant-database-braked-exception)
+- [TenantedInboxWriteException](./tenanted-inbox-write-exception)
+- [TenantPartitionException](./tenant-partition-exception)
+- [UnpartitionedTenantTableException](./unpartitioned-tenant-table-exception)
+- [WolverineSchemaException](./wolverine-schema-exception)
+
+## Transports
+
+- [InvalidPulsarUriException](./invalid-pulsar-uri-exception)
+- [InvalidWolverineSignalROperationException](./invalid-wolverine-signalr-operation-exception)
+- [MessageTooLargeException](./message-too-large-exception)
+- [SendRejectedException](./send-rejected-exception)
+- [SqsMessageTooLargeException](./sqs-message-too-large-exception)
+- [UnknownBrokerTenantException](./unknown-broker-tenant-exception)
+- [WolverineSnsTransportException](./wolverine-sns-transport-exception)
+- [WolverineSqsTransportException](./wolverine-sqs-transport-exception)
+
+## HTTP
+
+- [WolverineRequiredException](./wolverine-required-exception)
+
+## Specifications with Bobcat
+
+- [ProjectionCatchUpTimeoutException](./projection-catch-up-timeout-exception)
+
+Exceptions from the shared JasperFx libraries have their own pages in the JasperFx documentation, for example [ConcurrencyException](https://shared-libs.jasperfx.net/errors/concurrency-exception).

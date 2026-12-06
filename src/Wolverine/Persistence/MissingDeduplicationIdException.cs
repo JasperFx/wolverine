@@ -1,3 +1,5 @@
+using JasperFx;
+
 namespace Wolverine.Persistence;
 
 /// <summary>
@@ -17,5 +19,9 @@ public class MissingDeduplicationIdException : Exception
     public MissingDeduplicationIdException(string description) : base(
         $"A logical deduplication id is required but was not supplied for {description}. Either have the caller supply one, or set Required = false on the [Deduplicated] attribute to allow unkeyed traffic through unchecked. See GH-4180")
     {
+        HelpLink = WolverineErrorReference.For("missing-deduplication-id-exception");
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }

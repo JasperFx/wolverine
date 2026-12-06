@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+﻿using JasperFx;
+using System.Diagnostics;
 using JasperFx.Core.Reflection;
 
 namespace Wolverine.Persistence.Sagas;
@@ -8,6 +9,7 @@ public class IndeterminateSagaStateIdException : Exception
     public IndeterminateSagaStateIdException(Envelope envelope) : base(
         $"Could not determine a valid saga state id for Envelope {envelope}")
     {
+        HelpLink = WolverineErrorReference.For("indeterminate-saga-state-id-exception");
     }
 
     /// <summary>
@@ -24,6 +26,7 @@ public class IndeterminateSagaStateIdException : Exception
     public IndeterminateSagaStateIdException(Envelope envelope, Type sagaType, string? sagaIdMemberName) : base(
         buildMessage(envelope, sagaType, sagaIdMemberName))
     {
+        HelpLink = WolverineErrorReference.For("indeterminate-saga-state-id-exception");
     }
 
     private static string buildMessage(Envelope envelope, Type sagaType, string? sagaIdMemberName)
@@ -42,6 +45,9 @@ public class IndeterminateSagaStateIdException : Exception
         return lead + looked +
                "Set the id on the command, or ensure the SagaId header is propagated when the message is sent from outside a saga.";
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }
 
 public class UnknownSagaException : Exception
@@ -49,6 +55,9 @@ public class UnknownSagaException : Exception
     public UnknownSagaException(Type sagaStateType, object stateId) : base(
         $"Could not find an expected saga document of type {sagaStateType.FullNameInCode()} for id '{stateId}'. Note: new Sagas will not be available in storage until the first message succeeds.")
     {
-
+        HelpLink = WolverineErrorReference.For("unknown-saga-exception");
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }

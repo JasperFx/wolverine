@@ -84,6 +84,7 @@ public class SagaConcurrencyException : JasperFx.ConcurrencyException
 {
     public SagaConcurrencyException(string message) : base(message)
     {
+        HelpLink = WolverineErrorReference.For("saga-concurrency-exception");
     }
 
     /// <summary>
@@ -92,6 +93,7 @@ public class SagaConcurrencyException : JasperFx.ConcurrencyException
     /// </summary>
     public SagaConcurrencyException(string message, Exception innerException) : base(message, innerException)
     {
+        HelpLink = WolverineErrorReference.For("saga-concurrency-exception");
     }
 }
 

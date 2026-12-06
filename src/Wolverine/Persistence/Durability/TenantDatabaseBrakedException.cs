@@ -1,3 +1,5 @@
+using JasperFx;
+
 namespace Wolverine.Persistence.Durability;
 
 /// <summary>
@@ -16,8 +18,12 @@ public class TenantDatabaseBrakedException : Exception
         : base(
             $"The message store for tenant '{tenantId}' refused a recent write (or could not be resolved) and is in its retry cool-down, so this write was not attempted. See DurabilitySettings.TenantWriteBrakeCycle.")
     {
+        HelpLink = WolverineErrorReference.For("tenant-database-braked-exception");
         TenantId = tenantId;
     }
 
     public string? TenantId { get; }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }

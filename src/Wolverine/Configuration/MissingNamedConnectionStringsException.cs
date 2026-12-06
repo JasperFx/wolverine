@@ -1,3 +1,4 @@
+using JasperFx;
 using System.Text;
 using JasperFx.Core;
 using Microsoft.Extensions.Configuration;
@@ -24,6 +25,7 @@ public class MissingNamedConnectionStringsException : InvalidOperationException
         IReadOnlyList<string> configuredNames)
         : base(buildMessage(missing, configuredNames))
     {
+        HelpLink = WolverineErrorReference.For("missing-named-connection-strings-exception");
         Missing = missing;
         ConfiguredNames = configuredNames;
     }
@@ -83,4 +85,7 @@ public class MissingNamedConnectionStringsException : InvalidOperationException
 
         return writer.ToString();
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }

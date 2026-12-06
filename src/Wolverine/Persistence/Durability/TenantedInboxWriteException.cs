@@ -1,3 +1,5 @@
+using JasperFx;
+
 namespace Wolverine.Persistence.Durability;
 
 /// <summary>
@@ -26,6 +28,7 @@ public class TenantedInboxWriteException : Exception
             $"Failed to store {unpersisted.Count} incoming envelope(s) across {failures.Count} message store(s)",
             failures.Count == 1 ? failures[0] : new AggregateException(failures))
     {
+        HelpLink = WolverineErrorReference.For("tenanted-inbox-write-exception");
         Unpersisted = unpersisted;
         IncludesMainStore = includesMainStore;
         TenantIds = tenantIds ?? unpersisted.Select(x => x.TenantId ?? string.Empty).Distinct().ToArray();
@@ -48,4 +51,7 @@ public class TenantedInboxWriteException : Exception
     /// database and the listener should keep running.
     /// </summary>
     public bool IncludesMainStore { get; }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }
