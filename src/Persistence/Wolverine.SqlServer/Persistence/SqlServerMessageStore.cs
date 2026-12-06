@@ -744,7 +744,8 @@ group by o.name, ps.index_id, i.name";
             if (await tx.TryGetGlobalTxLock(_scheduledLockId, cancellationToken))
             {
                 var builder = new SqlServerDbCommandBuilder(conn);
-                WriteLoadScheduledEnvelopeSql(builder, DateTimeOffset.UtcNow);
+                // GH-6181: due as the application's clock reads it, the clock every scheduled time was computed from
+                WriteLoadScheduledEnvelopeSql(builder, durabilitySettings.Clock.GetUtcNow());
                 await using var cmd = builder.Compile();
                 cmd.Connection = conn;
                 cmd.Transaction = tx;

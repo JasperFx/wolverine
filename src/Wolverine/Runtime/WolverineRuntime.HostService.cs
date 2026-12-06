@@ -927,13 +927,18 @@ public partial class WolverineRuntime
         ScheduledJobs =
             new InMemoryScheduledJobProcessor((ILocalQueue)Endpoints.AgentForLocalQueue(TransportConstants.Replies), Logger)
             {
-                Clock = DurabilitySettings.Clock
+                Clock = DurabilitySettings.Clock,
+                Index = InMemoryScheduled
             };
 
         // Bit of a hack, but it's necessary. Came up in compliance tests
         if (Storage is NullMessageStore p)
         {
             p.ScheduledJobs = ScheduledJobs;
+
+            // GH-6187. Without a message store, scheduled messages live in memory, and that is what the store's
+            // scheduled message management works on
+            p.InMemory = InMemoryScheduled;
         }
     }
 

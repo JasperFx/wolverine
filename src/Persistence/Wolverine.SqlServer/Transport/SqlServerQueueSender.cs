@@ -171,7 +171,7 @@ END CATCH
     {
         if (_queue.Mode == EndpointMode.Durable && envelope.WasPersistedInOutbox)
         {
-            if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+            if (envelope.IsScheduledForLater(_queue.Parent.Clock.GetUtcNow()))
             {
                 await MoveFromOutgoingToScheduledAsync(envelope, CancellationToken.None);
             }
@@ -201,7 +201,7 @@ END CATCH
 
         try
         {
-            var scheduled = envelope.IsScheduledForLater(DateTimeOffset.UtcNow);
+            var scheduled = envelope.IsScheduledForLater(_queue.Parent.Clock.GetUtcNow());
             await using var cmd = conn.CreateCommand(scheduled ? _moveOrWriteToScheduledTableSql : _moveOrWriteToQueueTableSql)
                 .With("id", envelope.Id)
                 .With("body", EnvelopeSerializer.Serialize(envelope))
@@ -310,7 +310,7 @@ END CATCH
 
         try
         {
-            if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+            if (envelope.IsScheduledForLater(_queue.Parent.Clock.GetUtcNow()))
             {
                 await scheduleMessageAsync(envelope, cancellationToken, conn);
             }

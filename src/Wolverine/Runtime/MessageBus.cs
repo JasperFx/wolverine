@@ -416,7 +416,27 @@ public partial class MessageBus : IMessageBus, IMessageContext
 
     private void trackEnvelopeCorrelation(Activity? activity, Envelope[] outgoing)
     {
-        foreach (var outbound in outgoing) TrackEnvelopeCorrelation(outbound, activity);
+        foreach (var outbound in outgoing)
+        {
+            TrackEnvelopeCorrelation(outbound, activity);
+            RememberIfScheduledNatively(outbound);
+        }
+    }
+
+    /// <summary>
+    /// GH-6187. Remember a message routed to a broker to be scheduled there, so that cancelling and rescheduling can
+    /// report it instead of pretending. Anything scheduled in Wolverine is either bound for a local queue or wrapped
+    /// for the durable local queue, so a scheduled envelope bound anywhere else is scheduled natively
+    /// </summary>
+    internal void RememberIfScheduledNatively(Envelope outbound)
+    {
+        if (!outbound.ScheduledTime.HasValue) return;
+        if (outbound.Destination == null || outbound.Destination.Scheme == TransportConstants.Local) return;
+        if (outbound.MessageType == TransportConstants.ScheduledEnvelope) return;
+        if (Runtime is not WolverineRuntime runtime) return;
+        if (!outbound.IsScheduledForLater(runtime.DurabilitySettings.Clock.GetUtcNow())) return;
+
+        runtime.NativeScheduled.Record(outbound);
     }
 
     internal virtual void TrackEnvelopeCorrelation(Envelope outbound, Activity? activity)

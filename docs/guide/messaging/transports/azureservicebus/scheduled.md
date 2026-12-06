@@ -58,3 +58,12 @@ using var host = Host.CreateDefaultBuilder()
 ```
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ExceptionHandling.cs#L85-L107' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_scheduled_retry' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+## Cancelling natively scheduled messages <Badge type="tip" text="7.0" />
+
+A message Azure Service Bus scheduled natively lives in Azure Service Bus until it's due, and today Wolverine can't
+cancel or reschedule it there. `IMessageBus.CancelScheduledAsync()` and friends report it as `NotCancellable` instead
+of pretending (native cancellation is being worked on in [GH-3475](https://github.com/JasperFx/wolverine/issues/3475)).
+If you need these messages to stay cancellable, use `DisableNativeScheduledSend()` on the subscriber so Wolverine
+holds them in its own message store until they're due. See
+[Cancelling and Rescheduling Scheduled Messages](/guide/messaging/scheduled-cancellation).

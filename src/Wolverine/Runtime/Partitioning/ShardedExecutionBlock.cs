@@ -154,7 +154,7 @@ internal class ShardedExecutionBlock : BlockBase<Envelope>
             {
                 var envelopeLifecycle = new MessageContext(runtime);
                 envelopeLifecycle.ReadEnvelope(e, channelSource(e));
-                await continuation.ExecuteAsync(envelopeLifecycle, runtime, DateTimeOffset.UtcNow, Activity.Current);
+                await continuation.ExecuteAsync(envelopeLifecycle, runtime, runtime.DurabilitySettings.Clock.GetUtcNow(), Activity.Current);
             }
             finally
             {

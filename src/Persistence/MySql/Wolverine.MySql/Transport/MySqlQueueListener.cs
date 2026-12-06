@@ -276,15 +276,17 @@ CREATE TEMPORARY TABLE IF NOT EXISTS {_tempMoveTable} (
             await using var truncateCmd = CreateCmd($"DELETE FROM {_tempMoveTable}");
             await truncateCmd.ExecuteNonQueryAsync(cancellationToken);
 
-            // Select scheduled messages that are ready
+            // Select scheduled messages that are ready. GH-6181: ready as the application's clock reads it, the clock
+            // every scheduled time was computed from, rather than the database's UTC_TIMESTAMP(6)
             await using var selectCmd = CreateCmd($@"
 INSERT INTO {_tempMoveTable} (id, body, message_type, keep_until, {DatabaseConstants.ExecutionTime}, {QueueOrdering.QueueOrderColumn})
 SELECT id, body, message_type, keep_until, {DatabaseConstants.ExecutionTime}, {queueOrderOrNull()}
 FROM {_scheduledTableName}
-WHERE {DatabaseConstants.ExecutionTime} <= UTC_TIMESTAMP(6)
+WHERE {DatabaseConstants.ExecutionTime} <= @now
 AND id NOT IN (SELECT id FROM {_queueTableName})
 ORDER BY {_scheduledOrderBy}
 FOR UPDATE SKIP LOCKED");
+            selectCmd.Parameters.AddWithValue("@now", _settings.Clock.GetUtcNow());
             await selectCmd.ExecuteNonQueryAsync(cancellationToken);
 
             // Insert into queue table in execution order. INSERT ... SELECT ... ORDER BY assigns

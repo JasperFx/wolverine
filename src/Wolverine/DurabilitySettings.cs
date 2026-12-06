@@ -357,8 +357,10 @@ public class DurabilitySettings : IDescribeMyself
     /// GH-6174. The application's clock: the <see cref="TimeProvider"/> registered in the container, or
     /// <see cref="TimeProvider.System"/> when there is none. Set when the runtime is built. It decides whether a message
     /// is scheduled for later, so a time the application computed from its own clock (a test's FakeTimeProvider, say) is
-    /// compared with that same clock. Wolverine's own timers, the scheduled message poller included, still run on the
-    /// real clock.
+    /// compared with that same clock. GH-6181: the scheduled message pollers of the message stores and database queues
+    /// decide what is due from this clock as well, and the retries Wolverine schedules itself (ScheduleRetry, a rate
+    /// limit's pause, a dead letter write that failed) are timed from it. Stale-time cutoffs, expiry, leases, heartbeats
+    /// and every other housekeeping timer stay on the real clock.
     /// </summary>
     internal TimeProvider Clock { get; set; } = TimeProvider.System;
 

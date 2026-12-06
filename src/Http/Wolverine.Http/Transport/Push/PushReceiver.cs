@@ -297,7 +297,7 @@ public class PushReceiver : IHandlerPipeline
             }
             else
             {
-                await continuation.ExecuteAsync(context, _runtime, DateTimeOffset.UtcNow, activity).ConfigureAwait(false);
+                await continuation.ExecuteAsync(context, _runtime, _runtime.DurabilitySettings.Clock.GetUtcNow(), activity).ConfigureAwait(false);
 
                 // A failure acknowledgement or Fault<T> published by the error handling, sent before answering
                 await context.SendAllOutgoingMessagesInlineFromPipelineAsync().ConfigureAwait(false);

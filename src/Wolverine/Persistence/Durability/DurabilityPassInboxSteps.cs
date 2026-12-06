@@ -102,13 +102,13 @@ public sealed class ReleaseScheduledMessagesStep : InboxDurabilityPassStep
     protected override Task<IReadOnlyList<Envelope>> loadAsync(DurabilityPassContext context, Guid[] excluded,
         CancellationToken token)
     {
-        return Source.LoadDueScheduledAsync(context.Now, excluded, context.BatchSize, token);
+        return Source.LoadDueScheduledAsync(context.ScheduledNow, excluded, context.BatchSize, token);
     }
 
     protected override Task<int> countAsync(DurabilityPassContext context, Guid[] excluded,
         CancellationToken token)
     {
-        return Source.CountDueScheduledAsync(context.Now, excluded, token);
+        return Source.CountDueScheduledAsync(context.ScheduledNow, excluded, token);
     }
 
     protected override DurabilityPassStepResult buildResult(int settled, int remaining)

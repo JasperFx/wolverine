@@ -1532,4 +1532,39 @@ internal class TenantRoutedScheduledMessages : IScheduledMessages
     {
         return _parent.Main.ScheduledMessages.SummarizeAsync(serviceName, token);
     }
+
+    // GH-6187. Routed like the rest: a query naming a tenant goes to that tenant's database
+    public async Task<ScheduledMessageChangeResult> TryCancelAsync(ScheduledMessageQuery query, DateTimeOffset now,
+        CancellationToken token)
+    {
+        ScheduledMessageSagaFilter.AssertHasCriteria(query);
+        var (store, routed) = await routeTenantOnlyByIdsAsync(query, token);
+        if (routed == null) return ScheduledMessageChangeResult.None;
+
+        return await store.TryCancelAsync(routed, now, token);
+    }
+
+    public async Task<ScheduledMessageChangeResult> TryRescheduleAsync(ScheduledMessageQuery query,
+        DateTimeOffset newExecutionTime, DateTimeOffset now, CancellationToken token)
+    {
+        ScheduledMessageSagaFilter.AssertHasCriteria(query);
+        var (store, routed) = await routeTenantOnlyByIdsAsync(query, token);
+        if (routed == null) return ScheduledMessageChangeResult.None;
+
+        return await store.TryRescheduleAsync(routed, newExecutionTime, now, token);
+    }
+
+    // Naming only the tenant leaves the routed query with no criteria, which means every scheduled message in the
+    // tenant's database: name them by id for the tenant store. Null when the tenant has nothing scheduled
+    private async Task<(IScheduledMessages, ScheduledMessageQuery?)> routeTenantOnlyByIdsAsync(
+        ScheduledMessageQuery query, CancellationToken token)
+    {
+        var (store, routed) = await routeAsync(query);
+        if (routed.HasCriteria) return (store, routed);
+
+        var all = await store.QueryAsync(new ScheduledMessageQuery { PageSize = 0 }, token);
+        if (all.Messages.Count == 0) return (store, null);
+
+        return (store, new ScheduledMessageQuery { MessageIds = all.Messages.Select(x => x.Id).ToArray() });
+    }
 }

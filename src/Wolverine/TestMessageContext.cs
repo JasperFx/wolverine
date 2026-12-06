@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
+using Wolverine.Persistence.Durability.ScheduledMessageManagement;
 using Wolverine.Runtime;
 using Wolverine.Runtime.RemoteInvocation;
 
@@ -333,6 +334,95 @@ public class TestMessageContext : IMessageContext, IBroadcastToAllNodes
     }
 
     public string? TenantId { get; set; }
+
+    private readonly List<ScheduledMessageQuery> _cancelledScheduled = new();
+    private readonly List<(ScheduledMessageQuery Query, DateTimeOffset NewExecutionTime)> _rescheduledScheduled = new();
+
+    /// <summary>
+    ///     GH-6187. Every query this context was asked to cancel scheduled messages by, through
+    ///     <see cref="IMessageBus.CancelScheduledAsync" /> or its extension methods
+    /// </summary>
+    public IReadOnlyList<ScheduledMessageQuery> CancelledScheduledMessages => _cancelledScheduled;
+
+    /// <summary>
+    ///     GH-6187. Every query this context was asked to reschedule scheduled messages by, and the new time
+    /// </summary>
+    public IReadOnlyList<(ScheduledMessageQuery Query, DateTimeOffset NewExecutionTime)> RescheduledScheduledMessages =>
+        _rescheduledScheduled;
+
+    /// <summary>
+    ///     GH-6187. Records the query. Nothing is scheduled here, so the result reports nothing changed
+    /// </summary>
+    public Task<ScheduledMessageChangeResult> CancelScheduledAsync(ScheduledMessageQuery query,
+        CancellationToken token = default)
+    {
+        _cancelledScheduled.Add(query);
+        return Task.FromResult(ScheduledMessageChangeResult.None);
+    }
+
+    /// <summary>
+    ///     GH-6187. Records the query and the new time. Nothing is scheduled here, so the result reports nothing changed
+    /// </summary>
+    public Task<ScheduledMessageChangeResult> RescheduleScheduledAsync(ScheduledMessageQuery query,
+        DateTimeOffset newExecutionTime, CancellationToken token = default)
+    {
+        _rescheduledScheduled.Add((query, newExecutionTime));
+        return Task.FromResult(ScheduledMessageChangeResult.None);
+    }
+
+    /// <summary>
+    ///     GH-3475. Records the message as published for that time, like ScheduleAsync(), and hands back a handle
+    ///     whose cancel and reschedule are recorded on this context
+    /// </summary>
+    public ValueTask<IScheduledMessage> ScheduleWithCancellationAsync<T>(T message, DateTimeOffset time,
+        DeliveryOptions? options = null)
+    {
+        var envelope = new Envelope { Message = message };
+        options?.Override(envelope);
+        envelope.ScheduledTime = time;
+        envelope.Status = EnvelopeStatus.Scheduled;
+        envelope.TenantId ??= TenantId;
+
+        _published.Add(envelope);
+
+        return ValueTask.FromResult<IScheduledMessage>(new TestScheduledMessage(this, envelope));
+    }
+
+    /// <summary>
+    ///     GH-3475. Records the message as published for after the delay, and hands back a handle
+    /// </summary>
+    public ValueTask<IScheduledMessage> ScheduleWithCancellationAsync<T>(T message, TimeSpan delay,
+        DeliveryOptions? options = null)
+    {
+        return ScheduleWithCancellationAsync(message, DateTimeOffset.UtcNow.Add(delay), options);
+    }
+
+    private sealed class TestScheduledMessage : IScheduledMessage
+    {
+        private readonly TestMessageContext _parent;
+
+        public TestScheduledMessage(TestMessageContext parent, Envelope envelope)
+        {
+            _parent = parent;
+            EnvelopeIds = [envelope.Id];
+            ScheduledTime = envelope.ScheduledTime!.Value;
+            TenantId = envelope.TenantId;
+        }
+
+        public IReadOnlyList<Guid> EnvelopeIds { get; }
+        public DateTimeOffset ScheduledTime { get; }
+        public string? TenantId { get; }
+
+        public ScheduledMessageQuery ToQuery() =>
+            new() { MessageIds = EnvelopeIds.ToArray(), TenantId = TenantId, PageSize = 0 };
+
+        public Task<ScheduledMessageChangeResult> CancelAsync(CancellationToken token = default) =>
+            _parent.CancelScheduledAsync(ToQuery(), token);
+
+        public Task<ScheduledMessageChangeResult> RescheduleAsync(DateTimeOffset newExecutionTime,
+            CancellationToken token = default) =>
+            _parent.RescheduleScheduledAsync(ToQuery(), newExecutionTime, token);
+    }
 
     ValueTask IMessageContext.RespondToSenderAsync(object response)
     {

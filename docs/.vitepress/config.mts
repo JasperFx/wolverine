@@ -233,6 +233,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                     items: [
                         {text: 'Introduction to Messaging', link: '/guide/messaging/introduction'},
                         {text: 'Sending Messages', link: '/guide/messaging/message-bus'},
+                        {text: 'Cancelling and Rescheduling Scheduled Messages', link: '/guide/messaging/scheduled-cancellation'},
                         {text: 'Recurring Messages', link: '/guide/messaging/recurring'},
                         {text: 'Message Routing', link: '/guide/messaging/subscriptions'},
                         {text: 'Listening Endpoints', link: '/guide/messaging/listeners'},

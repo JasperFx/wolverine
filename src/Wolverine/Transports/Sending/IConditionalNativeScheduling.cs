@@ -36,6 +36,12 @@ public static class ConditionalNativeSchedulingExtensions
             return false;
         }
 
+        // GH-6187. The endpoint asked to keep its scheduled messages in Wolverine, where they stay cancellable
+        if (agent.Endpoint is { NativeScheduledSendDisabled: true })
+        {
+            return false;
+        }
+
         // Unwrap the agent to the actual transport sender where the conditional
         // capability lives. Local queues and other ISendingAgent implementations
         // that are not sender wrappers answer for themselves

@@ -332,7 +332,10 @@ public partial class Envelope
             Destination = listener.Address;
         }
 
-        if (IsScheduledForLater(now))
+        // GH-6181. Whether it is due reads the application's clock, the one its scheduled time was computed from and
+        // the one the scheduled message poller compares it with. ReceivedAt stays on the real clock
+        if (Status == EnvelopeStatus.Scheduled ||
+            (ScheduledTime.HasValue && ScheduledTime.Value > settings.Clock.GetUtcNow()))
         {
             Status = EnvelopeStatus.Scheduled;
             OwnerId = TransportConstants.AnyNode;

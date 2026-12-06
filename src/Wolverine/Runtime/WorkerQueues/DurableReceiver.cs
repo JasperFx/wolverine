@@ -374,7 +374,8 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
 
         _receivingOne = new RetryBlock<Envelope>((e, _) => receiveOneAsync(e), _logger, _settings.Cancellation);
 
-        _batchRetries = new InMemoryScheduledJobProcessor(this, _logger);
+        // GH-6181: a batch retry's time is computed from the application's clock, so it waits on that clock
+        _batchRetries = new InMemoryScheduledJobProcessor(this, _logger) { Clock = _settings.Clock };
 
         if (endpoint.TryBuildDeadLetterSender(runtime, out var dlq))
         {
@@ -1404,7 +1405,8 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     private async Task handBackAfterFailedDeadLetterAsync(Envelope envelope, Exception failure)
     {
         envelope.OwnerId = TransportConstants.AnyNode;
-        envelope.ScheduledTime = DateTimeOffset.UtcNow.Add(DeadLetterRedeliveryDelay);
+        // GH-6181: on the application's clock, which the scheduled message poller compares it with
+        envelope.ScheduledTime = _settings.Clock.GetUtcNow().Add(DeadLetterRedeliveryDelay);
         envelope.Status = EnvelopeStatus.Scheduled;
         await _rescheduleAfterFailedDeadLetter.PostAsync(envelope).ConfigureAwait(false);
         InboxCustody.TrySettleBatchMember(envelope);
