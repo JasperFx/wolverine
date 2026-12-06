@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Reflection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Shouldly;
@@ -49,6 +51,14 @@ public class plain_invoke_allocations_6178 : IAsyncLifetime
         // which would swamp the bytes this measures
         Assert.SkipWhen(WolverineTracing.ActivitySource.HasListeners(), "an ActivityListener is attached to Wolverine's source");
 
+        // GH-6243. A Debug build of Wolverine compiles every async method's state machine as a class, so each
+        // await-free call still allocates one per async frame: 512 B per call on this path, every byte of it
+        // <InvokeAsync>, <InvokeInlineAsync>, <flushOutgoingMessagesAsync> and <beginFlushAsync> state machines.
+        // That is the compiler's Debug codegen, not Wolverine's, and says nothing about what a user's Release
+        // build pays. `./build.sh CoreTests` builds Debug on a developer machine; CI and LocalGate build Release.
+        Assert.SkipWhen(WolverineIsAnUnoptimizedBuild,
+            "Wolverine is a Debug build: its async state machines are classes, so allocations are not measurable");
+
         var bus = _host.MessageBus();
         var message = new AllocationProbe();
 
@@ -70,6 +80,24 @@ public class plain_invoke_allocations_6178 : IAsyncLifetime
         // 24 B per call is a whole object; anything below 12 B on average is noise from the runtime
         bytesPerCall.ShouldBeLessThan(12);
     }
+
+    /// <summary>
+    /// GH-6243. The skip above must only ever fire for a Debug build: a Release build that read as unoptimized
+    /// would skip the allocation check in CI forever, and a plain InvokeAsync could regress unnoticed. Wolverine and
+    /// this project are always built in the same configuration, so the test's own symbols say which answer is right.
+    /// </summary>
+    [Fact]
+    public void only_a_debug_build_of_wolverine_skips_the_allocation_check()
+    {
+#if DEBUG
+        WolverineIsAnUnoptimizedBuild.ShouldBeTrue();
+#else
+        WolverineIsAnUnoptimizedBuild.ShouldBeFalse();
+#endif
+    }
+
+    internal static bool WolverineIsAnUnoptimizedBuild
+        => typeof(IMessageBus).Assembly.GetCustomAttribute<DebuggableAttribute>()?.IsJITOptimizerDisabled == true;
 }
 
 public record AllocationProbe;
