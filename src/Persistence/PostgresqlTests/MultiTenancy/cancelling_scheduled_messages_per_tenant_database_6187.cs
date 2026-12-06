@@ -101,6 +101,29 @@ public class cancelling_scheduled_messages_per_tenant_database_6187 : MultiTenan
         redsMessages.Messages.Single().ScheduledTime!.Value.ShouldBeLessThan(DateTimeOffset.UtcNow.AddDays(1));
     }
 
+    // GH-6222. Listing routes to the tenant's database like the store query does
+    [Fact]
+    public async Task the_tenants_bus_lists_from_the_tenants_database()
+    {
+        await scheduleAsync("red", "4");
+        await scheduleAsync("blue", "4");
+        await scheduleAsync("blue", "5");
+
+        var blue = theHost.MessageBus();
+        blue.TenantId = "blue";
+
+        var listed = await blue.QueryScheduledAsync(new ScheduledMessageQuery());
+        listed.TotalCount.ShouldBe(2);
+        listed.Messages.ShouldAllBe(x => x.TenantId == "blue" && x.Source == ScheduledMessageSource.Store);
+
+        // Outside a message context, the query names the tenant
+        var red = await theHost.GetRuntime().QueryScheduledAsync(new ScheduledMessageQuery { TenantId = "red" });
+        red.Messages.Single().GroupId.ShouldBe("booking/4");
+
+        // And without one, the main database, as the store query does
+        (await theHost.GetRuntime().QueryScheduledAsync(new ScheduledMessageQuery())).TotalCount.ShouldBe(0);
+    }
+
     [Fact]
     public async Task a_handle_remembers_its_tenant()
     {

@@ -27,4 +27,19 @@ public class ScheduledMessageSummary
     /// identifier like <c>booking/{bookingId}</c>. Null when the message was scheduled without one.
     /// </summary>
     public string? GroupId { get; set; }
+
+    /// <summary>
+    /// GH-6222. Where Wolverine holds the message. <see cref="ScheduledMessageSource.Store" /> for every row a message
+    /// store's own <see cref="IScheduledMessages.QueryAsync" /> answers with
+    /// </summary>
+    public ScheduledMessageSource Source { get; set; } = ScheduledMessageSource.Store;
+
+    /// <summary>
+    /// GH-6222. Can cancelling or rescheduling still change the message? Filled in by
+    /// <see cref="IMessageBus.QueryScheduledAsync" />: false for a message already due, for an outbox row a sending agent
+    /// is already sending, and for a natively scheduled message unless its sender supports native cancellation
+    /// (<see cref="Wolverine.Transports.Sending.ISupportNativeScheduledCancellation" />) and the broker's handle is
+    /// known. A message store's own query leaves it true
+    /// </summary>
+    public bool IsCancellable { get; set; } = true;
 }

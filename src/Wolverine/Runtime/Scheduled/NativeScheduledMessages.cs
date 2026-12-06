@@ -243,8 +243,9 @@ internal class NativeScheduledMessages
     /// the store wins over what this process remembers: another node may have sent the message, or rescheduled it under
     /// a new handle
     /// </summary>
+    /// <param name="forgetDue">GH-6222. False to only read, leaving the store's rows for messages already due alone</param>
     internal async Task<IReadOnlyList<NativeScheduledMessage>> CandidatesAsync(IWolverineRuntime runtime,
-        ScheduledMessageQuery query, DateTimeOffset now, CancellationToken token)
+        ScheduledMessageQuery query, DateTimeOffset now, CancellationToken token, bool forgetDue = true)
     {
         var remembered = Matching(query, now);
 
@@ -279,7 +280,7 @@ internal class NativeScheduledMessages
                 candidates[message.EnvelopeId] = message;
             }
 
-            if (due.Count > 0)
+            if (forgetDue && due.Count > 0)
             {
                 await store.DeleteNativeScheduledAsync(due.ToArray(), token).ConfigureAwait(false);
             }
@@ -494,6 +495,21 @@ internal class NativeScheduledMessages
                 "Unable to remove the handles on {Count} cancelled natively scheduled message(s) from the message store",
                 envelopeIds.Count);
         }
+    }
+
+    /// <summary>
+    /// GH-6222. A natively scheduled message as a listed row: cancellable only when the broker's handle is known and the
+    /// sender that scheduled it, or the destination's sender, supports native cancellation
+    /// </summary>
+    internal static ScheduledMessageSummary ToSummary(IWolverineRuntime runtime, NativeScheduledMessage message)
+    {
+        var summary = factsFor(message).ToSummary(default, 0);
+        summary.Source = ScheduledMessageSource.Native;
+        summary.IsCancellable = message.NativeHandle != null &&
+                                (message.Canceller ?? findCanceller(runtime, message.Destination, message.TenantId)) !=
+                                null;
+
+        return summary;
     }
 
     private static ISupportNativeScheduledCancellation? findCanceller(IWolverineRuntime runtime, Uri destination,

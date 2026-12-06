@@ -197,6 +197,23 @@ internal class DurableSendingAgent : SendingAgent
     ///     GH-6200. Is this envelope waiting here, unsent, for the sender to come back? Such an envelope is held only in
     ///     memory and in its outbox row, so it can still be cancelled or rescheduled
     /// </summary>
+    /// <summary>
+    /// GH-6222. The ids of the envelopes waiting in this agent for its sender to come back, taken under the same lock
+    /// the agent sends them under
+    /// </summary>
+    internal async Task<IReadOnlyList<Guid>> HeldEnvelopeIdsAsync()
+    {
+        await _queueLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return _queued.Select(x => x.Id).ToArray();
+        }
+        finally
+        {
+            _queueLock.Release();
+        }
+    }
+
     internal bool IsHeldForRetry(Guid envelopeId)
     {
         _queueLock.Wait();
