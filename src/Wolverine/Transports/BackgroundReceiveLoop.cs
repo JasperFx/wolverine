@@ -50,6 +50,14 @@ public sealed class BackgroundReceiveLoop : IAsyncDisposable, IReportReceiveLoop
     public Func<CancellationToken, Task>? RedeclareAsync { get; init; }
 
     /// <summary>
+    /// GH-6218. Optional classification of a failure thrown after the loop was cancelled as that cancellation,
+    /// for a driver that reports a call cancelled mid-flight as its own exception rather than an
+    /// <see cref="OperationCanceledException"/> (SqlClient throws a <c>SqlException</c>, "Operation cancelled by
+    /// user."). Only consulted once the loop's token is cancelled, so a real failure is still logged and retried.
+    /// </summary>
+    public Func<Exception, bool>? IsCancellation { get; init; }
+
+    /// <summary>
     /// GH-6180. The clock the failure backoff waits on. A test seam: a test moves a fake clock past the backoff
     /// instead of waiting it out in real time.
     /// </summary>
@@ -172,7 +180,8 @@ public sealed class BackgroundReceiveLoop : IAsyncDisposable, IReportReceiveLoop
                 await WaitForWakeupOrTimeoutAsync(_idleDelay, _cancellation.Token).ConfigureAwait(false);
             }
         }
-        catch (OperationCanceledException) when (_cancellation.IsCancellationRequested)
+        catch (Exception e) when (_cancellation.IsCancellationRequested &&
+                                  (e is OperationCanceledException || (IsCancellation?.Invoke(e) ?? false)))
         {
             return false;
         }

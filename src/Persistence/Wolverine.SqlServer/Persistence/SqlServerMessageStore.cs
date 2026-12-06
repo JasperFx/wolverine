@@ -32,8 +32,13 @@ using Table = Weasel.SqlServer.Tables.Table;
 
 namespace Wolverine.SqlServer.Persistence;
 
-public partial class SqlServerMessageStore : MessageDatabase<SqlConnection>, IConnectionBudgetProbe, ISagaStorageCodeSource
+public partial class SqlServerMessageStore : MessageDatabase<SqlConnection>, IConnectionBudgetProbe, ISagaStorageCodeSource,
+    IRecognizeClientCancellation
 {
+    // GH-6218: SqlClient reports a statement its token cancelled as a SqlException
+    bool IRecognizeClientCancellation.IsClientCancellation(Exception exception)
+        => SqlServerCancellation.IsClientCancellation(exception);
+
     /// <summary>
     /// GH-4902. SQL Server compares a uniqueidentifier from its last six bytes, and the envelope tables are
     /// clustered on the id, so SQL Server-ordered ids keep them from fragmenting. Used automatically when every
