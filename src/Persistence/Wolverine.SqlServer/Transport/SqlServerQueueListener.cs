@@ -180,7 +180,11 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth
 
         buildSql(await _queue.ResolveLayoutAsync(_databaseName ?? string.Empty, _connectionString));
 
-        _loop = new BackgroundReceiveLoop(Address, _logger, pollOnceAsync, _cancellation.Token, _pollingInterval);
+        _loop = new BackgroundReceiveLoop(Address, _logger, pollOnceAsync, _cancellation.Token, _pollingInterval)
+        {
+            // GH-6218: a poll cancelled mid-statement at shutdown is a stop, not a failure to log
+            IsCancellation = SqlServerCancellation.IsClientCancellation
+        };
         _loop.Start();
         _scheduledTask = Task.Run(lookForScheduledMessagesAsync, _cancellation.Token);
     }
@@ -212,8 +216,9 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth
 
                 failedCount = 0;
             }
-            catch (OperationCanceledException) when (_cancellation.IsCancellationRequested)
+            catch (Exception e) when (SqlServerCancellation.IsCancelledBy(e, _cancellation.Token))
             {
+                // GH-6218: a statement cancelled mid-flight surfaces as a SqlException, still an orderly stop
                 break;
             }
             catch (Exception e)

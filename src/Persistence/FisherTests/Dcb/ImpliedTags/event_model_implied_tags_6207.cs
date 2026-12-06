@@ -13,7 +13,9 @@ namespace FisherTests.Dcb.ImpliedTags;
 
 // GH-6207: describe-event-model over a Fisher host whose events are tagged implicitly. The tag catalogue includes
 // the tag type Fisher discovered from a projection identity, and an event's [DcbTag] members are reported as its
-// tags (GH-6189). A tag rule is a delegate, so the tag it adds can't be derived from the code and is left out.
+// tags (GH-6189). The tag rules here are untyped (TagWith<TEvent>), delegates returning object, so the tag they add
+// can't be derived from the code and is left out. Fisher's EventStoreOptions has no typed TagWith<TEvent, TTag>
+// yet (fisher#724); the Marten copy of this test shows a typed rule's tag reported (jasperfx#1356).
 public class event_model_implied_tags_6207 : IAsyncLifetime
 {
     private FisherTestDatabase _database = null!;

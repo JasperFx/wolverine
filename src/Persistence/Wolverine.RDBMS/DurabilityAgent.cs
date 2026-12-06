@@ -73,9 +73,10 @@ internal class DurabilityAgent : IAgent
                 await executor.InvokeAsync(batch, new MessageBus(runtime), token);
                 _health.RecordPollSuccess();
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            catch (Exception e) when (_database.IsCancelledBy(e, token))
             {
-                // The agent is stopping, and this is the command it cancelled
+                // The agent is stopping, and this is the command it cancelled. GH-6218: SqlClient reports a
+                // statement cancelled mid-flight as a SqlException, which is still this orderly stop
             }
             catch (Exception e)
             {

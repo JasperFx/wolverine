@@ -177,10 +177,10 @@ internal class DatabaseOperationBatch : IAgentCommand
         }
     }
 
-    private static bool isCancelledBy(Exception e, CancellationToken token)
+    // GH-6218: includes a driver's own report of a cancelled statement, such as SqlClient's SqlException
+    private bool isCancelledBy(Exception e, CancellationToken token)
     {
-        return token.IsCancellationRequested &&
-               (e is OperationCanceledException || e.InnerException is OperationCanceledException);
+        return _database.IsCancelledBy(e, token);
     }
 
     private AgentCommands postProcessingCommands()
