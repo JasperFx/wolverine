@@ -94,6 +94,9 @@ public class every_sample_says_how_it_runs_its_generated_code_5703
             .Where(startsAWolverineHost)
             .Select(Path.GetDirectoryName)
             .OfType<string>()
+            // GH-6188: only a project's own entry point is a runnable sample. The docs snippets kept in
+            // DocumentationSamples/<App>/Program.cs are classes inside the DocumentationSamples project, not apps
+            .Where(x => Directory.EnumerateFiles(x, "*.*proj", SearchOption.TopDirectoryOnly).Any())
             .ToArray();
 
         samples.Length.ShouldBeGreaterThan(50);
