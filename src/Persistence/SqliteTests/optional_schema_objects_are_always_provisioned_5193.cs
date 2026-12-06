@@ -89,4 +89,49 @@ public class optional_schema_objects_are_always_provisioned_5193 : IAsyncLifetim
         await migrateAsync(alwaysProvisionOptionalSchemaObjects: true);
         (await optionalObjectCountsAsync()).ShouldBe([1L, 1L, 1L, 1L]);
     }
+
+    private async Task executeAsync(string sql)
+    {
+        await using var conn = new SqliteConnection(theDatabase.ConnectionString);
+        await conn.OpenAsync(Ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        await cmd.ExecuteNonQueryAsync(Ct);
+    }
+
+    [Fact]
+    public async Task a_6x_schema_with_rows_gains_the_timestamp_columns_and_keeps_its_rows_6210()
+    {
+        await migrateAsync(alwaysProvisionOptionalSchemaObjects: false);
+
+        // SQLite only refuses ADD COLUMN with a non-constant default, such as (datetime('now')), on a table that has
+        // rows, which is every inbox and outbox worth upgrading. GH-6210: the migration rebuilds those tables instead
+        await executeAsync(
+            $"insert into {DatabaseConstants.IncomingTable} (id, status, owner_id, body, message_type, received_at) " +
+            "values ('a', 'Incoming', 0, x'00', 'Message', 'local://one/')");
+        await executeAsync(
+            $"insert into {DatabaseConstants.OutgoingTable} (id, owner_id, destination, body, message_type) " +
+            "values ('b', 0, 'tcp://localhost:2000/', x'00', 'Message')");
+
+        await migrateAsync(alwaysProvisionOptionalSchemaObjects: true);
+
+        (await optionalObjectCountsAsync()).ShouldBe([1L, 1L, 1L, 1L]);
+        (await countAsync($"select count(*) from {DatabaseConstants.IncomingTable} where id = 'a'")).ShouldBe(1);
+        (await countAsync($"select count(*) from {DatabaseConstants.OutgoingTable} where id = 'b'")).ShouldBe(1);
+
+        // The rebuilt tables keep their indexes, and new rows get the timestamp default
+        (await countAsync(
+                $"select count(*) from sqlite_master where type = 'index' and name = 'idx_{DatabaseConstants.IncomingTable}_group_id'"))
+            .ShouldBe(1);
+        await executeAsync(
+            $"insert into {DatabaseConstants.OutgoingTable} (id, owner_id, destination, body, message_type) " +
+            "values ('c', 0, 'tcp://localhost:2000/', x'00', 'Message')");
+        (await countAsync(
+                $"select count(*) from {DatabaseConstants.OutgoingTable} where id = 'c' and {DatabaseConstants.Timestamp} is not null"))
+            .ShouldBe(1);
+
+        // And a second migration finds nothing left to do
+        await migrateAsync(alwaysProvisionOptionalSchemaObjects: true);
+        (await countAsync($"select count(*) from {DatabaseConstants.IncomingTable}")).ShouldBe(1);
+    }
 }

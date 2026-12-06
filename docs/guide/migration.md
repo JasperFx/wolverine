@@ -436,9 +436,9 @@ What to watch for on the upgrade:
   `AutoBuildMessageStorageOnStartup = AutoCreate.None`, apply the migration with `dotnet run -- resources setup` (or
   your own migration process) as part of the deployment, and expect a schema check to report these objects as missing
   until you do.
-* Wolverine stopped dropping unknown columns from its envelope and queue tables in 6.50. Every application sharing the
-  same message storage schema has to be on 6.50 or later before the first 7.0 node starts, or an older node could drop
-  the new columns again.
+* Every 6.x release through 6.67.0 drops these columns again when it migrates the store on startup. Keep your 6.x nodes
+  off the migration while they share the store with 7.0; see
+  [6.x and 7.0 nodes on one store](#_6-x-and-7-0-nodes-on-one-store).
 * On PostgreSQL the outgoing `timestamp` column defaults to `clock_timestamp()`, which is volatile, so adding it to an
   existing table rewrites that table under an exclusive lock. That's quick for a typical outbox, but if yours has a
   large backlog, migrate while it is drained.
@@ -609,7 +609,9 @@ GH-5602). They're all new API, so nothing needs to change. A few existing behavi
   cancelling race on the scheduled job's own state, and exactly one of them wins.
 - A message scheduled for an endpoint without native scheduling is held in the store inside a wrapper envelope. The
   wrapper's id used to be a new random id. It's now derived from the id of the envelope you scheduled, so cancelling by
-  that id finds it. Wrappers stored by 6.x keep their random ids, so cancel those by query (such as by `GroupId`).
+  that id finds it. Wrappers stored by 6.x keep their random ids, so cancel those by the id
+  `IScheduledMessages.QueryAsync()` reports for them, or by an execution time window. Not by `GroupId`: see
+  [scheduled messages from 6.x](#scheduled-messages-from-6-x-have-no-group-id).
 - `IScheduledMessages` has two new default interface methods, `TryCancelAsync()` and `TryRescheduleAsync()`, that
   report what they changed. A custom message store gets a working default and only needs to override them to do the
   work in one statement.
@@ -1124,8 +1126,8 @@ the main message database and every tenant database. Everything it adds is addit
 
 Before the first 7.0 node starts:
 
-* **Every application sharing the message storage schema must be on 6.50 or later.** Wolverine only stopped dropping
-  unknown columns from its envelope and queue tables in 6.50, so an older node could drop the new columns again.
+* **Keep every 6.x node off the migration.** A 6.x node through 6.67.0 drops everything 7.0 added when it migrates the
+  store on startup. See [6.x and 7.0 nodes on one store](#_6-x-and-7-0-nodes-on-one-store).
 * **If you run with `AutoCreate.None`**, apply the migration yourself (`dotnet run -- resources setup`, `db-apply`, or
   your own migration process) against every message database, including each tenant database.
 * **On PostgreSQL**, adding the outgoing `timestamp` column rewrites the outbox table under an exclusive lock. Migrate
@@ -1134,6 +1136,152 @@ Before the first 7.0 node starts:
 `RestoreV6Defaults()` turns off the deduplication tables, the optional schema objects and the dead letter expiration
 column, so it avoids all of this except the SQLite queue indexes, the saga `last_modified`
 indexes, the saga `completed_at` column and the dead letter `saga_id` and `tag` columns.
+
+### Upgrading a 6.x message store
+
+Wolverine's upgrade tests (`src/Persistence/MessageStoreUpgrade`) build a message store with the published 6.67.0
+packages, leave scheduled, incoming, outgoing, dead letter and node rows in it, and then start 7.0 against it. They run
+on PostgreSQL, Marten, SQL Server, MySQL, Oracle and SQLite. This section is what they found.
+
+#### What the first 7.0 node adds
+
+With the default `AutoBuildMessageStorageOnStartup = AutoCreate.CreateOrUpdate`, the first 7.0 node adds these to a 6.x
+store. It drops nothing and changes no existing column or index.
+
+| Table | Added |
+|---|---|
+| `wolverine_incoming_envelopes` | nullable `group_id`, `idx_wolverine_incoming_envelopes_group_id`, `timestamp` |
+| `wolverine_outgoing_envelopes` | `timestamp`, `idx_wolverine_outgoing_envelopes_stale` |
+| `wolverine_dead_letters` | nullable `saga_id`, `tag` and `expires`, with an index on each |
+| `wolverine_nodes` | nullable `load_factor` |
+| new tables | `wolverine_deduplication_hashed` and `wolverine_deduplicated_responses` (not on Oracle) |
+| new table, only with `EnableNativeScheduledCancellation()` | `wolverine_native_scheduled` (not on Oracle) |
+
+The `group_id` index is partial on the `Scheduled` rows on PostgreSQL, SQL Server and SQLite, and covers the whole
+column on MySQL and Oracle. The inbox keeps its primary key on `id` alone, because 7.0 keeps `MessageIdentity.IdOnly` as
+the default. On PostgreSQL the migration doesn't rewrite the inbox. On SQLite it rebuilds the inbox and the outbox,
+because SQLite can't add the `timestamp` column with its `datetime('now')` default any other way: it copies each table
+into the new shape, rows and indexes included (GH-6210).
+
+The rows 6.x left keep working under 7.0:
+
+* unowned incoming envelopes are recovered and handled
+* unowned outgoing envelopes are sent
+* scheduled messages run when they come due, under 7.0's scheduled message poller
+* dead letters can be read, queried and replayed
+* the 6.x node registrations can still be read
+
+#### Scheduled messages from 6.x have no group id
+
+6.x keeps `DeliveryOptions.GroupId` only inside the stored envelope. The migration adds the `group_id` column as null for
+every row already in the inbox, and the scheduled message queries match on that column. So querying, cancelling and
+rescheduling by `GroupId` only finds the messages 7.0 scheduled, even when a 6.x message was scheduled with the same
+group id. The messages 6.x scheduled can still be found, cancelled and rescheduled by envelope id, by message type and
+by execution time window:
+
+```cs
+// By envelope id
+await bus.CancelScheduledAsync(envelopeId);
+await bus.RescheduleScheduledAsync(envelopeId, DateTimeOffset.UtcNow.AddDays(1));
+
+// By message type
+await bus.CancelScheduledAsync(new ScheduledMessageQuery { MessageType = typeof(PaymentReminder).FullName });
+
+// By when they are due
+await bus.RescheduleScheduledAsync(new ScheduledMessageQuery
+{
+    ExecutionTimeFrom = windowStart,
+    ExecutionTimeTo = windowEnd
+}, DateTimeOffset.UtcNow.AddDays(2));
+```
+
+A 6.x message scheduled for an endpoint without native scheduling is stored as a wrapper envelope with a random id. Use
+the id `IScheduledMessages.QueryAsync()` reports for it, or a time window. Once the 6.x scheduled messages have run or
+been cancelled, everything left in the inbox has its group id.
+
+#### The cost of the migration on a large inbox
+
+Most of the migration is small, metadata-only changes. Building the `group_id` index scans the whole inbox, handled rows
+included, and some of the `timestamp` columns copy their table. Here is what the upgrade tests measured on an inbox of
+one million rows (one in ten Scheduled, the rest Handled), on the Docker images Wolverine's tests use, with another
+connection inserting into the inbox the whole time:
+
+| Store | 7.0 migration | Slowest concurrent insert | Building `group_id` ahead of time | Slowest insert meanwhile |
+|---|---|---|---|---|
+| PostgreSQL | 0.9 s | 0.2 s | 0.1 s (`CREATE INDEX CONCURRENTLY`) | 3 ms |
+| SQL Server | 0.6 s | 0.4 s | 0.5 s (`ONLINE = ON`) | 0.2 s |
+| MySQL | 7.3 s | 4.2 s | 2.4 s (`ALGORITHM = INPLACE, LOCK = NONE`) | 18 ms |
+| Oracle | 0.4 s | 0.1 s | 0.2 s (`ONLINE`) | 22 ms |
+| SQLite | 1.5 s | 1.3 s | not useful, see below | |
+
+Your numbers will scale with the size of your inbox and your hardware, so treat these as orders of magnitude.
+
+* On **MySQL**, the expensive part is not the index but the inbox `timestamp` column. Its default is an expression,
+  `(UTC_TIMESTAMP(6))`, and MySQL adds such a column by copying the table, which holds up writes to the inbox for the
+  copy (4.1 seconds of the 7.3 for a million rows). Trim the handled rows (`KeepAfterMessageHandling`) before the
+  upgrade, or add the columns ahead of time with an online schema change tool.
+* On **PostgreSQL**, `CREATE INDEX` without `CONCURRENTLY` holds up writes to the inbox while the index builds. The
+  outbox `timestamp` column defaults to `clock_timestamp()`, which rewrites the outbox, so migrate while a large outbox
+  is drained.
+* On **SQLite**, the first 7.0 start copies the inbox and the outbox into their new shape, and SQLite has one writer at
+  a time.
+
+Wolverine 7.0 builds the index the ordinary way. If that pause matters to you, build the column and the index before
+the first 7.0 node starts, while the 6.x nodes keep running. The 7.0 migration finds them and leaves them as they are,
+as long as the column type, the index name and the index definition match exactly what's below. Put your schema name
+in place of `wolverine`.
+
+```sql
+-- PostgreSQL. CONCURRENTLY can't run inside a transaction
+alter table wolverine.wolverine_incoming_envelopes add column if not exists group_id varchar;
+create index concurrently if not exists idx_wolverine_incoming_envelopes_group_id
+    on wolverine.wolverine_incoming_envelopes (group_id) where status = 'Scheduled';
+
+-- SQL Server. ONLINE = ON needs Enterprise or Developer edition, or Azure SQL
+alter table [wolverine].[wolverine_incoming_envelopes] add group_id varchar(500) null;
+create index idx_wolverine_incoming_envelopes_group_id on [wolverine].[wolverine_incoming_envelopes] (group_id)
+    where [status]='Scheduled' with (online = on);
+
+-- MySQL (the schema is the database)
+alter table `wolverine`.`wolverine_incoming_envelopes` add column group_id varchar(500) null, algorithm = instant;
+create index idx_wolverine_incoming_envelopes_group_id on `wolverine`.`wolverine_incoming_envelopes` (group_id)
+    algorithm = inplace lock = none;
+
+-- Oracle (the schema is the user). ONLINE needs Enterprise Edition
+alter table WOLVERINE.WOLVERINE_INCOMING_ENVELOPES add (group_id varchar2(500));
+create index WOLVERINE.IDX_WOLVERINE_INCOMING_ENVELOPES_GROUP_ID on WOLVERINE.WOLVERINE_INCOMING_ENVELOPES (group_id) online;
+```
+
+A 6.x node ignores the extra column and index. On SQLite there's nothing to gain, because the first 7.0 start rebuilds
+the inbox and every index on it anyway.
+
+#### 6.x and 7.0 nodes on one store
+
+7.0 only ever adds to the message store (GH-6137), so a 7.0 node never drops anything a 6.x node uses, and a 6.x node
+reads and writes an upgraded store without trouble.
+
+The other direction is the problem. Every 6.x release through 6.67.0 migrates the store on startup with
+`AutoCreate.CreateOrUpdate`, and that migration drops the columns and indexes it doesn't know about. So a 6.x node that
+starts after the first 7.0 node, as old instances do during a rolling deployment, drops everything in the table above,
+including the group id of every message 7.0 scheduled. On MySQL the 6.x migration then fails part way, and the 6.x node
+doesn't start. The next 7.0 node to start adds the objects again, but the group ids are gone (GH-6211).
+
+The same goes for `dotnet run -- resources setup` or `AddResourceSetupOnStartup()` run by a 6.x application.
+
+So before the first 7.0 node starts, turn the migration off in every 6.x application that shares the store, and leave it
+off until the last 6.x node is gone:
+
+```cs
+builder.Host.UseWolverine(opts =>
+{
+    // Wolverine 6.x, while it shares the message store with Wolverine 7.0
+    opts.AutoBuildMessageStorageOnStartup = AutoCreate.None;
+});
+```
+
+A 6.67.0 node set up this way keeps working against the upgraded store, and what it schedules is there for 7.0 (with no
+group id, as above). The GH-6137 fix is on the 6.x branch for the next 6.x release; once your 6.x nodes run that
+release, their migration leaves the 7.0 objects alone.
 
 ### Transport timestamp headers are written in round-trip ISO 8601
 

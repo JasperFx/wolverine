@@ -1196,6 +1196,24 @@ partial class Build
             RunTestProject(oracleTests);
         });
 
+    /// <summary>
+    /// GH-6209. A message store built and filled by the published Wolverine 6.x packages, upgraded by 7.0, on every
+    /// relational store. The tests build the 6.x seeder (src/Persistence/MessageStoreUpgrade/Wolverine6StoreSeeder,
+    /// outside the solutions) themselves, restoring its 6.x packages from nuget.org.
+    /// </summary>
+    Target CIMessageStoreUpgrade => _ => _
+        .ProceedAfterFailure()
+        .Executes(() =>
+        {
+            var upgradeTests = RootDirectory / "src" / "Persistence" / "MessageStoreUpgrade" / "MessageStoreUpgradeTests" /
+                               "MessageStoreUpgradeTests.csproj";
+
+            BuildTestProjects(upgradeTests);
+            StartDockerServices("postgresql", "sqlserver", "mysql", "oracle");
+
+            RunTestProject(upgradeTests);
+        });
+
     AbsolutePath EfCoreTests => RootDirectory / "src" / "Persistence" / "EfCoreTests" / "EfCoreTests.csproj";
 
     AbsolutePath EfCoreMultiTenancyTests => RootDirectory / "src" / "Persistence" / "EfCoreTests.MultiTenancy" /

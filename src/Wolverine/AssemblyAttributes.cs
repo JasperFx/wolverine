@@ -37,6 +37,7 @@ using Wolverine.Attributes;
 [assembly: InternalsVisibleTo("MySqlTests")]
 [assembly: InternalsVisibleTo("OracleTests")]
 [assembly: InternalsVisibleTo("SqliteTests")]
+[assembly: InternalsVisibleTo("MessageStoreUpgradeTests")]
 [assembly: InternalsVisibleTo("ScheduledJobTests")]
 [assembly: InternalsVisibleTo("Wolverine.RDBMS")]
 [assembly: InternalsVisibleTo("Wolverine.SqlServer")]

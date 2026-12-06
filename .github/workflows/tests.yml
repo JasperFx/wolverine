@@ -111,6 +111,8 @@ jobs:
             # balance) out of CIMartenDistribution, which had grown back to 17.5m of the 20 minute cap (#6163).
             CIMartenNaturalKeys
             CIMartenTenancy
+            # GH-6209: a store built by the published Wolverine 6.x packages, upgraded by 7.0, on every relational store
+            CIMessageStoreUpgrade
             CIMQTT
             CIMySql
             CINATS

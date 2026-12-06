@@ -1,0 +1,3 @@
+<Project>
+    <!-- GH-6209. Stops the repository's Directory.Build.targets from applying here, see Directory.Build.props -->
+</Project>

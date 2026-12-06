@@ -165,6 +165,24 @@
       ]
     },
     {
+      "name": "MessageStoreUpgradeTests",
+      "path": "src/Persistence/MessageStoreUpgrade/MessageStoreUpgradeTests/MessageStoreUpgradeTests.csproj",
+      "ciTargets": "CIMessageStoreUpgrade",
+      "workers": 1,
+      "watches": [
+        "src/Persistence/MessageStoreUpgrade/Wolverine6StoreSeeder"
+      ],
+      "postgres": "OwnDatabase",
+      "sqlServer": "OwnDatabase",
+      "services": [
+        "postgresql",
+        "sqlserver",
+        "mysql",
+        "oracle"
+      ],
+      "tracks": []
+    },
+    {
       "name": "SqliteTests",
       "path": "src/Persistence/SqliteTests/SqliteTests.csproj",
       "ciTargets": "CISqlite",
