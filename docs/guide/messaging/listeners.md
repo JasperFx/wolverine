@@ -671,3 +671,8 @@ opts.Durability.RunAsHttpOnlyNode();
 ```
 
 The Kafka `kafka-replay` command does both for you.
+
+A process with external listeners disabled doesn't listen on its control endpoint either, so it never hears the
+leader's agent commands. A Balanced node that sets `DisableAllExternalListeners` without `RunAsHttpOnlyNode()` logs a
+warning at startup saying so, because the leader can still assign it agents and it can still become the leader.
+<Badge type="tip" text="7.0" />
