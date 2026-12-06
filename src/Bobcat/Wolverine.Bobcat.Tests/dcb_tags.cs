@@ -14,7 +14,7 @@ namespace Wolverine.Bobcat.Tests.DcbTags;
 
 // wolverine#4865: a DCB decision appends its events under the tags of the query it decided against, and a
 // spec says which: Specify<T>().Tagged(...) or Tagged(event, ...), an exact, unordered match. The tags come
-// from what the act's session committed (GH-4931) -- no store reads them back.
+// from what the act's session committed (GH-4931); a store-only act reads them back with its events (GH-6238).
 
 public readonly record struct ScreeningId(Guid Value);
 

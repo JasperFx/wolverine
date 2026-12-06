@@ -112,11 +112,47 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
     private int _rebuildRequested;
     private bool _consumerProvedHealthy;
 
+    // GH-6227. When the consume loop's polls started succeeding with no record, so a quiet consumer can still prove
+    // healthy once it has gone a while without the error. Zero while it has not. Only the consume loop touches it
+    private long _quietSince;
+
+    // GH-6227. Set when this listener is one cluster's listener inside a broker-per-tenant compound: a rebuild then
+    // replaces just this listener there, rather than restarting the endpoint's listening agent and with it every
+    // cluster's consumer
+    private CompoundListener? _compound;
+    private Func<KafkaListener>? _rebuild;
+
     /// <summary>
     /// GH-6128. Consecutive "consumer has ended" failures before the listener is rebuilt. More than one, so a single
     /// misclassified error never costs a rebuild.
     /// </summary>
     internal const int EndedConsumerFailuresBeforeRebuild = 3;
+
+    /// <summary>
+    /// GH-6227. How long a consumer that delivers no record has to poll without the error before it counts as
+    /// healthy, and its cluster's next rebuild starts from the shortest delay again: the longest rebuild delay
+    /// </summary>
+    internal static readonly TimeSpan QuietPeriodThatProvesAConsumerHealthy = KafkaTopic.MaximumConsumerRebuildDelay;
+
+    /// <summary>
+    /// GH-6227. Whether this listener has asked to be rebuilt
+    /// </summary>
+    internal bool RebuildRequested => Volatile.Read(ref _rebuildRequested) == 1;
+
+    /// <summary>
+    /// GH-6227. The pending rebuild's delay and replacement, once one is requested. Exposed for tests
+    /// </summary>
+    internal Task? PendingRebuild { get; private set; }
+
+    /// <summary>
+    /// GH-6227. Makes this the listener of one cluster inside a broker-per-tenant <paramref name="compound" />: a
+    /// rebuild replaces it there with the listener <paramref name="rebuild" /> builds
+    /// </summary>
+    internal void RebuildsWithin(CompoundListener compound, Func<KafkaListener> rebuild)
+    {
+        _compound = compound;
+        _rebuild = rebuild;
+    }
 
     public KafkaListener(KafkaTopic topic, KafkaConsumerOptions config,
         IKafkaConsumer<string, byte[]> consumer, string[] topicNames, IReceiver receiver,
@@ -153,8 +189,10 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
         _receiver = receiver;
         _stopping = _stopFetching.Token;
         _pollCancellation = CancellationTokenSource.CreateLinkedTokenSource(_cancellation.Token, _stopFetching.Token);
+        // GH-6228. A revocation waits for the records still running on the partitions it takes away, bounded by the
+        // drain timeout and by KafkaOffsetCommitter.MaximumRevocationWait
         _committer = new KafkaOffsetCommitter(consumer, config, topic.CommitMode, topic.CommitBatchCount,
-            topic.CommitBatchInterval, logger);
+            topic.CommitBatchInterval, logger, drainTimeout);
         if (rebalance != null)
         {
             rebalance.Committer = _committer;
@@ -239,6 +277,7 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
         {
             // GH-6128. Dekaf ends a consumer's fetching for good on these, and every later ConsumeOneAsync throws
             // again, so the receive loop's retry alone never recovers. Rethrown so the loop still logs and backs off
+            _quietSince = 0;
             if (++_endedConsumerFailures >= EndedConsumerFailuresBeforeRebuild)
             {
                 requestRebuild(e);
@@ -250,9 +289,7 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
         _endedConsumerFailures = 0;
         if (!_consumerProvedHealthy)
         {
-            // This consumer works, so the next rebuild of the topic's listener starts from the shortest delay again
-            _consumerProvedHealthy = true;
-            _endpoint.ConsumerProvedHealthy();
+            noteSuccessfulPoll(maybe != null);
         }
 
         if (maybe == null)
@@ -322,10 +359,29 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
     }
 
     /// <summary>
-    /// GH-6128. Whether a consume failure means this consumer has stopped fetching for good: an authentication or
-    /// authorization failure, or any other non-retriable Kafka error (OffsetOutOfRange under AutoOffsetReset.None,
-    /// say). Dekaf wraps fetch errors in a <see cref="Dekaf.Errors.ConsumeException"/>, so the wrapper is looked
-    /// through and the error it carries decides.
+    /// GH-6227. The fetch errors Dekaf (1.32 on) delivers for one partition and then goes on: the consumer and its
+    /// other partitions keep fetching, and the partition is fetched again after its backoff, so the error recurs until
+    /// something outside the consumer changes (an ACL, the committed offset). A new consumer fixes none of them
+    /// </summary>
+    private static readonly HashSet<Dekaf.Protocol.ErrorCode> _partitionFetchErrors =
+    [
+        Dekaf.Protocol.ErrorCode.TopicAuthorizationFailed,
+        Dekaf.Protocol.ErrorCode.ClusterAuthorizationFailed,
+        Dekaf.Protocol.ErrorCode.UnsupportedCompressionType,
+        Dekaf.Protocol.ErrorCode.UnsupportedVersion,
+        Dekaf.Protocol.ErrorCode.OffsetOutOfRange
+    ];
+
+    /// <summary>
+    /// GH-6128. Whether a consume failure means this consumer has stopped fetching for good: an authentication
+    /// failure, or another non-retriable error of the consumer itself, such as one of its group. Dekaf wraps fetch
+    /// errors in a <see cref="Dekaf.Errors.ConsumeException"/>, so the wrapper is looked through and the error it
+    /// carries decides.
+    ///
+    /// <para>GH-6227. The fetch errors that concern one partition (<see cref="_partitionFetchErrors" />, and a
+    /// truncated log under AutoOffsetReset.None) do not end a Dekaf consumer since 1.32, and a new consumer cannot
+    /// fix them, so they no longer count. On a quiet listener three in a row used to rebuild it to no effect, and on
+    /// a busy one the other partitions' records meant they never did.</para>
     /// </summary>
     internal static bool IsConsumerEnded(Exception exception)
     {
@@ -334,10 +390,16 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
             switch (e)
             {
                 case Dekaf.Errors.AuthenticationException:
-                case Dekaf.Errors.AuthorizationException:
                     return true;
+                case Dekaf.Errors.LogTruncationException:
+                    return false;
                 case Dekaf.Errors.ConsumeException:
                     continue;
+                case Dekaf.Errors.KafkaException kafka when kafka.ErrorCode is { } code &&
+                                                            _partitionFetchErrors.Contains(code):
+                    return false;
+                case Dekaf.Errors.AuthorizationException:
+                    return true;
                 case Dekaf.Errors.KafkaException kafka:
                     return !kafka.IsRetriable;
             }
@@ -346,44 +408,122 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
         return false;
     }
 
-    // GH-6128. A new consumer is the only thing that reads the partitions again, so ask the listening agent to
-    // rebuild this listener -- which builds a new one with a new consumer -- once the cause may have cleared. Off the
-    // receive loop: the restart stops this listener and waits for that very loop to finish.
+    // GH-6227. Under broker-per-tenant, the cluster this listener consumes, for the log
+    private string clusterDescription => _tenantTransport == null ? "the default cluster" : "a tenant's cluster";
+
+    // GH-6128. A new consumer is the only thing that reads the partitions again, so rebuild this listener -- which
+    // builds a new one with a new consumer -- once the cause may have cleared. Off the receive loop: the rebuild stops
+    // this listener and waits for that very loop to finish.
+    //
+    // GH-6227. A listener inside a broker-per-tenant compound replaces just itself there; any other asks the listening
+    // agent to restart. The back-off is counted per cluster. The delay ends as soon as this listener stops or the
+    // runtime starts shutting down, and nothing is rebuilt after either. The cluster reports Degraded health until then
     private void requestRebuild(Exception cause)
     {
         if (Interlocked.Exchange(ref _rebuildRequested, 1) == 1) return;
 
-        var agent = _endpoint.Runtime?.Endpoints.FindListeningAgent(Address);
-        if (agent == null)
+        IListeningAgent? agent = null;
+        if (_compound == null)
         {
-            _logger.LogError(cause,
-                "The Kafka consumer for {Uri} has stopped fetching for good and no listening agent was found to rebuild it",
-                Address);
-            return;
+            agent = _endpoint.Runtime?.Endpoints.FindListeningAgent(Address);
+            if (agent == null)
+            {
+                _logger.LogError(cause,
+                    "The Kafka consumer for {Uri} has stopped fetching for good and no listening agent was found to rebuild it",
+                    Address);
+                return;
+            }
         }
 
-        var delay = _endpoint.NextConsumerRebuildDelay();
+        var cluster = ClusterTransport;
+        var delay = _endpoint.NextConsumerRebuildDelay(cluster);
         _logger.LogError(cause,
-            "The Kafka consumer for {Uri} has stopped fetching for good; rebuilding the listener with a new consumer in {Delay}",
-            Address, delay);
+            "The Kafka consumer for {Uri} on {Cluster} has stopped fetching for good; rebuilding the listener with a new consumer in {Delay}",
+            Address, clusterDescription, delay);
 
-        var stopping = _cancellation.Token;
-        _ = Task.Run(async () =>
+        // Created here, on the consume loop, while every token behind it is still live. StopAsync and the teardown
+        // both cancel _pollCancellation
+        var runtimeStopping = (_endpoint.Runtime as WolverineRuntime)?.Stopping ?? CancellationToken.None;
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_pollCancellation.Token, runtimeStopping);
+
+        cluster.ListenerAwaitsRebuild(this);
+        PendingRebuild = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(delay, stopping);
-                await agent.RestartAsync();
+                await Task.Delay(delay, cancellation.Token);
+
+                if (_compound != null)
+                {
+                    await rebuildWithinCompoundAsync(cancellation.Token);
+                }
+                else
+                {
+                    await agent!.RestartAsync();
+                }
             }
             catch (OperationCanceledException)
             {
-                // The listener was stopped or torn down meanwhile, so whoever did that decides what happens next
+                // This listener was stopped, or the runtime is shutting down, so whoever did that decides what
+                // happens next
             }
             catch (Exception e)
             {
-                _logger.LogError(e, "Could not rebuild the Kafka listener for {Uri}", Address);
+                _logger.LogError(e, "Could not rebuild the Kafka listener for {Uri} on {Cluster}", Address,
+                    clusterDescription);
+            }
+            finally
+            {
+                cluster.ListenerRebuilt(this);
+                cancellation.Dispose();
             }
         }, CancellationToken.None);
+    }
+
+    // GH-6227. Swaps this listener for a new one with a new consumer, inside its broker-per-tenant compound, then
+    // stops and disposes this one. The other clusters' listeners are not touched
+    private async Task rebuildWithinCompoundAsync(CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+
+        var replacement = _rebuild!();
+        if (!_compound!.TryReplace(this, replacement))
+        {
+            // The compound is stopping, so the listening agent is taking every cluster's listener down
+            await replacement.StopAsync();
+            await replacement.DisposeAsync();
+            return;
+        }
+
+        _logger.LogInformation("Rebuilt the Kafka listener for {Uri} on {Cluster} with a new consumer", Address,
+            clusterDescription);
+
+        await StopAsync();
+        await DisposeAsync();
+    }
+
+    // GH-6227. A successful poll. A delivered record proves the consumer healthy at once; polls with no record only
+    // once they have gone on without the error for a while, so a quiet poll right after a rebuild proves nothing
+    private void noteSuccessfulPoll(bool delivered)
+    {
+        if (!delivered)
+        {
+            var now = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (_quietSince == 0)
+            {
+                _quietSince = now;
+                return;
+            }
+
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(_quietSince, now) < QuietPeriodThatProvesAConsumerHealthy)
+            {
+                return;
+            }
+        }
+
+        // This consumer works, so the next rebuild of its cluster's listener starts from the shortest delay again
+        _consumerProvedHealthy = true;
+        _endpoint.ConsumerProvedHealthy(ClusterTransport);
     }
 
     // Tracks the record so no commit passes it, then maps it. Null for a poison pill, which is completed instead.
@@ -760,6 +900,10 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
 
     private async Task stopLoopFlushAndCloseAsync()
     {
+        // GH-6228. The receiver has drained by now, so the close's revocation, or one already waiting, waits no longer
+        // for a record still running: the group redelivers it
+        _committer.StopWaitingOnRevocations();
+
         await _stopFetching.CancelAsync();
         await _cancellation.CancelAsync();
         // Drain the loop within a bounded budget so shutdown can never hang (GH-3434). On a clean drain the

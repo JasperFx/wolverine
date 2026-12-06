@@ -32,8 +32,10 @@ internal class SoloHeartbeatService : IHostedService
 
     // Only a Solo host with no durable store needs this — every other shape already gets its
     // node identity and lifecycle through the NodeAgentController path.
+    // GH-6226: nor a command started beside the running application, which is not a node at all
     private bool ShouldRun => _runtime.Options.Durability.Mode == DurabilityMode.Solo
-                              && _runtime.Storage is NullMessageStore;
+                              && _runtime.Storage is NullMessageStore
+                              && !_runtime.Options.Durability.SoloStartWithoutNodeAgents;
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {

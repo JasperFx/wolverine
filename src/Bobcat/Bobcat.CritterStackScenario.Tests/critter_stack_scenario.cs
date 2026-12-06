@@ -811,7 +811,7 @@ public abstract class critter_stack_scenario<THost>(THost store) where THost : S
     }
 
     [Fact]
-    public async Task a_store_only_act_cannot_judge_tags_and_says_why()
+    public async Task a_store_only_act_judges_the_tags_its_events_were_appended_with()
     {
         var scenario = newScenario();
         var screening = new ScreeningId(Guid.NewGuid());
@@ -819,28 +819,124 @@ public abstract class critter_stack_scenario<THost>(THost store) where THost : S
 
         var recording = await Recordings.RecordAsync(async () =>
         {
+            // GH-6238: the act appends straight through the store, so its events are read back, tags and all
             await scenario.WhenActing("a seat is reserved",
                 appending(typeof(SeatAvailability), screening.Value, Specifications.Tagged(new SeatReserved(screening, "4C"), screening)));
 
+            // The boundary's events, selected by their tag rather than by the stream they landed on
+            scenario.ThenEventsOn(EventTagQuery.For(screening), Specifications.Specify<SeatReserved>().With(x => x.Seat, "4C"));
+
+            // ...and the exact tags each event carries, judged like any other member
+            scenario.ThenEvents(Specifications.Specify<SeatReserved>().With(x => x.Seat, "4C").Tagged(screening));
+            scenario.ThenEmitted(Specifications.Tagged(new SeatReserved(screening, "4C"), screening));
+        });
+
+        recording.GatheredFailures().ShouldBeNull();
+        scenario.LastAct.EventTagsKnown.ShouldBeTrue();
+        scenario.LastAct.NewEvents.ShouldHaveSingleItem().Tags.ShouldNotBeNull().Select(x => x.Value).ShouldBe([screening]);
+    }
+
+    [Fact]
+    public async Task a_wrong_tag_on_a_store_only_act_fails_and_is_judged_not_refused()
+    {
+        var scenario = newScenario();
+        var screening = new ScreeningId(Guid.NewGuid());
+        var another = new ScreeningId(Guid.NewGuid());
+        await scenario.GivenEvents<SeatAvailability>(screening, Specifications.Tagged(new ScreeningScheduled(screening, 2), screening));
+
+        await scenario.WhenActing("a seat is reserved",
+            appending(typeof(SeatAvailability), screening.Value, Specifications.Tagged(new SeatReserved(screening, "4C"), screening)));
+
+        var wrongTag = await Recordings.RecordAsync(() =>
+        {
+            scenario.ThenEvents(Specifications.Specify<SeatReserved>().With(x => x.Seat, "4C").Tagged(another));
+            return Task.CompletedTask;
+        });
+
+        // Judged, not refused: the tags were read back, and they are not the ones the step names
+        wrongTag.Steps.ShouldHaveSingleItem().Status.ShouldBe(ResultStatus.failed);
+        var failure = wrongTag.GatheredFailures().ShouldNotBeNull();
+        failure.ShouldNotContain("does not return the tags");
+        // "expected tags: [ScreeningId(0ed8864b…)], was tags: [ScreeningId(46b95858…)]"
+        failure.ShouldContain($"expected tags: [ScreeningId({another.Value.ToString()[..8]}");
+        failure.ShouldContain($"was tags: [ScreeningId({screening.Value.ToString()[..8]}");
+
+        var wrongQuery = await Recordings.RecordAsync(() =>
+        {
+            scenario.ThenEventsOn(EventTagQuery.For(another), Specifications.Specify<SeatReserved>());
+            return Task.CompletedTask;
+        });
+
+        wrongQuery.Steps.ShouldHaveSingleItem().Status.ShouldBe(ResultStatus.failed);
+        wrongQuery.GatheredFailures().ShouldNotBeNull().ShouldNotContain("does not return the tags");
+    }
+
+    [Fact]
+    public async Task a_tagged_append_to_a_stream_the_spec_never_named_is_the_specs_by_its_arranged_tag()
+    {
+        var scenario = newScenario();
+        var screening = new ScreeningId(Guid.NewGuid());
+        var elsewhere = Guid.NewGuid();
+        var unrelated = Guid.NewGuid();
+
+        // Two streams nothing in this specification arranged, laid down before it starts
+        await EventStoreAuthoring.AppendAsync(scenario.EventStore, typeof(SeatAvailability), elsewhere,
+            [new ScreeningScheduled(new ScreeningId(elsewhere), 1)]);
+        await EventStoreAuthoring.AppendAsync(scenario.EventStore, typeof(SeatAvailability), unrelated,
+            [new ScreeningScheduled(new ScreeningId(unrelated), 1)]);
+
+        await scenario.GivenEvents<SeatAvailability>(screening, Specifications.Tagged(new ScreeningScheduled(screening, 2), screening));
+
+        await scenario.WhenActing("a seat is reserved on another stream", async services =>
+        {
+            var eventStore = services.EventStore();
+            await EventStoreAuthoring.AppendAsync(eventStore, typeof(SeatAvailability), elsewhere,
+                [Specifications.Tagged(new SeatReserved(screening, "4C"), screening)]);
+            await EventStoreAuthoring.AppendAsync(eventStore, typeof(SeatAvailability), unrelated,
+                [new SeatReserved(new ScreeningId(unrelated), "1A")]);
+        });
+
+        // GH-6238: the read-back tag is the screening this specification arranged, so that append is its own; the
+        // untagged one on the other stream it never named is not
+        scenario.LastAct.NewEvents.ShouldHaveSingleItem().StreamId.ShouldBe(elsewhere);
+        scenario.LastAct.ForeignEvents.ShouldHaveSingleItem().StreamId.ShouldBe(unrelated);
+        scenario.ThenEventsOn(EventTagQuery.For(screening), new SeatReserved(screening, "4C"));
+    }
+
+    [Fact]
+    public async Task a_store_that_returns_no_tags_refuses_a_tag_step_and_says_why()
+    {
+        Assert.SkipUnless(store.IsAvailable, store.SkipReason);
+        var scenario = new TaglessStoreScenario(store.Host);
+        var screening = new ScreeningId(Guid.NewGuid());
+        await scenario.GivenEvents<SeatAvailability>(screening, Specifications.Tagged(new ScreeningScheduled(screening, 2), screening));
+
+        await scenario.WhenActing("a seat is reserved",
+            appending(typeof(SeatAvailability), screening.Value, Specifications.Tagged(new SeatReserved(screening, "4C"), screening)));
+
+        var recording = await Recordings.RecordAsync(() =>
+        {
             // The stream is named, so no tags are needed
             scenario.ThenEventsOn<SeatAvailability>(screening, new SeatReserved(screening, "4C"));
             scenario.ThenEvents(Specifications.Specify<SeatReserved>().With(x => x.Seat, "4C"));
-        });
-        recording.GatheredFailures().ShouldBeNull();
 
-        // The store appended the events tagged -- the boundary's model sees them -- but reads no tags back
-        (await scenario.TheDcbModel<SeatAvailability>(EventTagQuery.For(screening)))!.Seats.ShouldBe(1);
-        scenario.LastAct.EventTagsKnown.ShouldBeFalse();
-
-        var tags = await Recordings.RecordAsync(() =>
-        {
             scenario.ThenEventsOn(EventTagQuery.For(screening), Specifications.Specify<SeatReserved>());
             scenario.ThenEvents(Specifications.Tagged(new SeatReserved(screening, "4C"), screening));
             return Task.CompletedTask;
         });
 
-        tags.Steps.Select(x => x.Status).ShouldBe([ResultStatus.failed, ResultStatus.failed]);
-        tags.GatheredFailures().ShouldNotBeNull().ShouldContain("does not return the tags");
+        recording.Steps.Select(x => x.Status)
+            .ShouldBe([ResultStatus.success, ResultStatus.success, ResultStatus.failed, ResultStatus.failed]);
+        var failure = recording.GatheredFailures().ShouldNotBeNull();
+        failure.ShouldContain("does not return the tags");
+        failure.ShouldContain("JasperFx older than 3.20");
+    }
+
+    // Stands in for a store built against a JasperFx older than 3.20, which ignores EventQuery.IncludeTags
+    private sealed class TaglessStoreScenario(IHost host) : CritterStackScenario(host)
+    {
+        protected override async Task<CritterStackActOutcome> runActAsync(Func<IServiceProvider, Task> act)
+            => (await base.runActAsync(act)) with { EventTagsKnown = false };
     }
 
     // ---- any object ---------------------------------------------------------------------------

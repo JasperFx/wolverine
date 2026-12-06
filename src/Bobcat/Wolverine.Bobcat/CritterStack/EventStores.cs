@@ -88,7 +88,7 @@ public static class EventStores
 
     /// <summary>
     /// Every event in the store at or after <paramref name="sequenceFloor"/>, across all streams
-    /// (issue #319).
+    /// (issue #319), each with its Dynamic Consistency Boundary tags (GH-6238).
     /// </summary>
     /// <remarks>
     /// The escape for a slice whose act CREATES a stream. Every other assertion reads one stream,
@@ -108,8 +108,12 @@ public static class EventStores
             // scenario's own store, whose contents are what that scenario arranged. A silent
             // truncation here would read as "the slice emitted nothing", which is the failure this
             // whole method exists to stop telling.
+            //
+            // GH-6238: IncludeTags, so each event comes back with every Dynamic Consistency Boundary tag it was
+            // appended with (an empty list for none). A store built against a JasperFx older than 3.20 ignores
+            // the flag and leaves IEvent.Tags null, which is how a caller tells "not read" from "none".
             var page = await reader
-                .QueryEventsAsync(new EventQuery { SequenceFloor = sequenceFloor, PageSize = int.MaxValue }, token)
+                .QueryEventsAsync(new EventQuery { SequenceFloor = sequenceFloor, PageSize = int.MaxValue, IncludeTags = true }, token)
                 .ConfigureAwait(false);
 
             return (IReadOnlyList<IEvent>)page.Events.ToList();

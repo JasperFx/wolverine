@@ -63,11 +63,19 @@ public class KafkaReplayCommand : JasperFxAsyncCommand<KafkaReplayInput>
     /// and the transport never connected. So start it, but with every external listener disabled: the command's
     /// process must not join the application's consumer groups or drain its queues. Handlers, local queues and
     /// outgoing senders run as usual, so what a replayed handler cascades is still sent.
+    ///
+    /// <para>GH-6226. The command runs while the application is up. Under <see cref="DurabilityMode.Solo" /> a start
+    /// cleared the node table and released every inbox and outbox row, and the stop released the rows of node 1, the
+    /// running application's own number, so the application ran its in-flight messages again. The command's host now
+    /// starts without Solo's node agents, scheduled message polling and ownership releases, under a node number of
+    /// its own.</para>
     /// </summary>
     internal static async Task<KafkaReplayResult> ReplayAsync(IHost host, KafkaReplayRequest request,
         string? brokerName, CancellationToken token = default)
     {
-        host.GetRuntime().Options.DisableAllExternalListeners = true;
+        var options = host.GetRuntime().Options;
+        options.DisableAllExternalListeners = true;
+        options.Durability.SoloStartWithoutNodeAgents = true;
 
         await host.StartAsync(token);
         try

@@ -19,7 +19,31 @@ internal class KafkaHealthCheck : WolverineTransportHealthCheck
         foreach (var tenant in _transport.Tenants) yield return tenant.Transport;
     }
 
-    public override Task<TransportHealthResult> CheckHealthAsync(CancellationToken cancellationToken = default)
+    public override async Task<TransportHealthResult> CheckHealthAsync(CancellationToken cancellationToken = default)
+    {
+        var result = await checkClientsAsync(cancellationToken);
+
+        // GH-6227. A listener whose consumer stopped for good waits for its rebuild. An authorization failure leaves
+        // the client's broker connections live, so the connection status alone reads healthy meanwhile
+        var awaitingRebuild = clusters().Sum(x => x.ListenersAwaitingRebuild);
+        if (awaitingRebuild == 0) return result;
+
+        var data = new Dictionary<string, object>(result.Data ?? new Dictionary<string, object>())
+        {
+            ["ListenersAwaitingRebuild"] = awaitingRebuild
+        };
+
+        return result.Status == TransportHealthStatus.Healthy
+            ? result with
+            {
+                Status = TransportHealthStatus.Degraded,
+                Message = $"{awaitingRebuild} Kafka listener(s) wait to be rebuilt after their consumer stopped fetching for good",
+                Data = data
+            }
+            : result with { Data = data };
+    }
+
+    private Task<TransportHealthResult> checkClientsAsync(CancellationToken cancellationToken)
     {
         var connected = 0;
         var disconnected = 0;

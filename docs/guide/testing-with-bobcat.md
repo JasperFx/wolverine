@@ -549,8 +549,35 @@ await ThenDcbModel<SeatAvailability>(EventTagQuery.For(theScreeningId),
 | `TheDcbModel<T>(query)` | `T` projected over the events the query selects; null when nothing matches. Not a step |
 | `ThenDcbModel<T>(query, expected)` | and it matches `expected` |
 
-Tag-judging steps need the tags the act appended, which the tracked session sees. **No store reads an event's tags
-back**, so after a store-only act a tag-judging step fails and says why, rather than reporting every tagged event
+Tag-judging steps need the tags the act appended. An act through the bus has them from the tracked session. A
+store-only act (`WhenActing` on a `CritterStackSpec`, or a commit the tracked session never heard) reads its events
+back from the store with every tag they were appended with <Badge type="tip" text="7.0" />, so the same steps judge
+it on Marten, Polecat and Fisher:
+
+<!-- snippet: sample_bobcat_store_only_act_reads_tags_back -->
+<a id='snippet-sample_bobcat_store_only_act_reads_tags_back'></a>
+```cs
+[Fact]
+public async Task a_store_only_act_is_judged_on_the_tags_the_store_appended()
+{
+    var course = Guid.NewGuid();
+    await GivenEvents(course, new CourseOpened(theCourse, 10));
+
+    await WhenActing("a learner takes a seat", takingASeat(course, theCourse, theLearner));
+
+    // Selected by the tags the store wrote, whichever stream the event landed on
+    ThenEventsOn(EventTagQuery.For(theCourse), Specify<SeatTaken>().With(x => x.Learner, theLearner.Value));
+    ThenEventsOn(EventTagQuery.For(theLearner), Specify<SeatTaken>());
+
+    // Exactly these tags, in any order: a tag left out is as wrong as a wrong one
+    ThenEvents(Specify<SeatTaken>().Tagged(theCourse, theLearner));
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Bobcat/Wolverine.Bobcat.Tests/store_only_act_tags.cs#L23-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bobcat_store_only_act_reads_tags_back' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+A wrong tag fails with what the store appended beside what the step named. A store built against a JasperFx older
+than 3.20 returns no tags, and then a tag-judging step fails and says why, rather than reporting every tagged event
 missing.
 
 ### The boundary the decision loaded {#the-boundary-the-decision-loaded}
@@ -1032,8 +1059,11 @@ Two consequences of reading by sequence, worth designing around:
   foreign events were seen says "cross-talk suspected" in its message; a passing one says nothing. The BankAccountES
   sample runs serially, with `[assembly: Xunit.v3.Parallelization(Mode = Xunit.Sdk.ParallelMode.None)]`. A
   `WolverineScenario` reads its act from Wolverine's tracked session, which knows exactly what the act committed.
-- **No store reads an event's tags back**, so a step that judges Dynamic Consistency Boundary tags after a store-only
-  act fails and says why, rather than reporting every tagged event missing.
+- **The act's events are read back with their Dynamic Consistency Boundary tags** <Badge type="tip" text="7.0" />, so
+  `ThenEventsOn(EventTagQuery, …)` and a `.Tagged(…)` expectation judge a store-only act as they judge one through
+  the bus, and an event carrying a tag value the specification arranged counts as its own on any stream. A store
+  built against a JasperFx older than 3.20 returns no tags, and then a step that judges tags fails and says why,
+  rather than reporting every tagged event missing.
 
 When an act's events can't be attributed that way at all (several writers, or a stream someone else also appends
 to), name the stream and the version instead, with `TheStreamVersion` and `ThenEventsOn<T>(id, afterVersion, …)`, or

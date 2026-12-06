@@ -529,6 +529,16 @@ public class DurabilitySettings : IDescribeMyself
     public bool DurabilityAgentEnabled { get; set; } = true;
 
     /// <summary>
+    ///     GH-6226. Set by a command that starts the application's host beside the running application, such as
+    ///     <c>kafka-replay</c>, when the application runs in <see cref="DurabilityMode.Solo" />. Solo assumes its process
+    ///     is the only one: it clears the node table and releases every inbox and outbox row on start, and releases the
+    ///     rows of node 1, the running application's own number, on stop. With this set, a Solo start runs no node
+    ///     agent, scheduled message poller or recurring schedule, registers no node and releases nothing at start. The
+    ///     process keeps its own per-process node number, so its stop releases only the rows it took itself
+    /// </summary>
+    internal bool SoloStartWithoutNodeAgents { get; set; }
+
+    /// <summary>
     /// When true, scheduled-for-later messages destined for non-durable
     /// <see cref="Transports.Local.BufferedLocalQueue"/> instances route to
     /// <c>IMessageStore.Inbox</c> instead of the in-process
