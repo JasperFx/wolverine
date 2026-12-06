@@ -38,6 +38,8 @@ public class error_reference_links_6186
         { "invalid-saga-exception", new InvalidSagaException("No known Saga persistence provider") },
         { "invalid-saga-exception", new InvalidSagaException("bad saga", new DivideByZeroException()) },
         { "unknown-saga-exception", new UnknownSagaException(typeof(string), "abc") },
+        // GH-6203
+        { "lightweight-saga-storage-exception", new LightweightSagaStorageException("saga") },
         { "recurring-schedule-paused-exception", new RecurringSchedulePausedException("nightly") },
         { "wolverine-request-reply-exception", new WolverineRequestReplyException("it broke") },
         { "indeterminate-routes-exception", new IndeterminateRoutesException(typeof(string)) },
@@ -71,6 +73,47 @@ public class error_reference_links_6186
         var docs = Path.Combine(DocsDirectory, "errors", page + ".md");
 
         File.Exists(docs).ShouldBeTrue($"{ex.GetType().Name} links to {page}, but {docs} does not exist");
+    }
+
+    [Fact]
+    public void the_lightweight_saga_storage_exception_is_still_an_argument_out_of_range_exception()
+    {
+        // GH-6203: code that caught the old ArgumentOutOfRangeException still catches it
+        var ex = new LightweightSagaStorageException("saga");
+
+        ex.ShouldBeAssignableTo<ArgumentOutOfRangeException>();
+        ex.ParamName.ShouldBe("saga");
+        ex.Message.ShouldStartWith(LightweightSagaStorageException.MissingIdMessage);
+    }
+
+    [Fact]
+    public void the_message_for_clients_leaves_out_the_help_link_line()
+    {
+        // GH-6202: what an API response carries
+        var ex = new UnknownSagaException(typeof(string), "abc");
+
+        WolverineErrorReference.MessageForClients(ex).ShouldBe(
+            "Could not find an expected saga document of type string for id 'abc'. Note: new Sagas will not be available in storage until the first message succeeds.");
+        ex.Message.ShouldEndWith("See " + ex.HelpLink);
+    }
+
+    [Fact]
+    public void the_message_for_clients_of_an_aggregate_leaves_out_every_inner_help_link_line()
+    {
+        var ex = new AggregateException(new UnknownSagaException(typeof(string), "a"),
+            new ConcurrencyException("stale"));
+
+        var message = WolverineErrorReference.MessageForClients(ex);
+
+        message.ShouldContain("'a'");
+        message.ShouldContain("stale");
+        message.ShouldNotContain("See https://");
+    }
+
+    [Fact]
+    public void the_message_for_clients_of_an_exception_without_a_link_is_its_message()
+    {
+        WolverineErrorReference.MessageForClients(new InvalidOperationException("boom")).ShouldBe("boom");
     }
 
     [Fact]

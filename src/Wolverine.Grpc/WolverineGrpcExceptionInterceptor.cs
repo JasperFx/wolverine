@@ -116,7 +116,7 @@ public sealed class WolverineGrpcExceptionInterceptor : Interceptor
         var userCode = _options.TryMapException(exception);
         if (userCode.HasValue)
         {
-            var rpc = new RpcException(new global::Grpc.Core.Status(userCode.Value, exception.Message));
+            var rpc = new RpcException(new global::Grpc.Core.Status(userCode.Value, WolverineErrorReference.MessageForClients(exception)));
             _logger.LogWarning(
                 exception,
                 "Mapped {ExceptionType} thrown by {Method} to gRPC status {StatusCode} (user-configured mapping)",

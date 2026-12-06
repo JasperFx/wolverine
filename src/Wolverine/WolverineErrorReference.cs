@@ -21,4 +21,42 @@ public static class WolverineErrorReference
     ///     The address of one page of the error reference.
     /// </summary>
     public static string For(string page) => Root + page;
+
+    /// <summary>
+    ///     GH-6202. The exception's message for an API response (a ProblemDetails <c>Detail</c>, a gRPC status detail):
+    ///     <see cref="Exception.Message" /> without the trailing <c>See &lt;HelpLink&gt;</c> line that
+    ///     <see cref="ExceptionHelpLink.AppendTo" /> adds. The exception itself, and so every log line, keeps the link;
+    ///     a client of the API gets the message alone.
+    /// </summary>
+    public static string MessageForClients(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        var message = WithoutHelpLink(exception.Message, exception.HelpLink);
+
+        // An AggregateException's message embeds each inner exception's message, help link line included
+        if (exception is AggregateException aggregate)
+        {
+            foreach (var inner in aggregate.Flatten().InnerExceptions)
+            {
+                if (string.IsNullOrEmpty(inner.HelpLink)) continue;
+                message = message.Replace(System.Environment.NewLine + ExceptionHelpLink.SeeLine(inner.HelpLink),
+                    string.Empty, StringComparison.Ordinal);
+            }
+        }
+
+        return message;
+    }
+
+    /// <summary>
+    ///     GH-6202. <paramref name="message" /> without a trailing <c>See &lt;helpLink&gt;</c> line.
+    /// </summary>
+    public static string WithoutHelpLink(string message, string? helpLink)
+    {
+        if (string.IsNullOrEmpty(helpLink) || string.IsNullOrEmpty(message)) return message;
+
+        var line = ExceptionHelpLink.SeeLine(helpLink);
+        if (!message.EndsWith(line, StringComparison.Ordinal)) return message;
+
+        return message[..^line.Length].TrimEnd();
+    }
 }

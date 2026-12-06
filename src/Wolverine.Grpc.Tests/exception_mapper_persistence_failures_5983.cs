@@ -3,6 +3,7 @@ using JasperFx;
 using JasperFx.Events;
 using Shouldly;
 using Wolverine.Persistence;
+using Wolverine.Persistence.Sagas;
 using Xunit;
 
 namespace Wolverine.Grpc.Tests;
@@ -44,5 +45,18 @@ public class exception_mapper_persistence_failures_5983
 
         rpc.StatusCode.ShouldBe(StatusCode.Aborted);
         rpc.Status.Detail.ShouldBe("Expected the existing version to be 3, but was 0");
+    }
+
+    // GH-6202: the exception keeps its error reference line, the status detail a client sees doesn't
+    [Fact]
+    public void the_status_detail_leaves_out_the_error_reference_line()
+    {
+        var exception = new UnknownSagaException(typeof(string), "abc");
+        exception.Message.ShouldContain("See https://");
+
+        var rpc = WolverineGrpcExceptionMapper.ToRpcException(exception);
+
+        rpc.Status.Detail.ShouldContain("abc");
+        rpc.Status.Detail.ShouldNotContain("See https://");
     }
 }

@@ -50,7 +50,8 @@ public static class TenancyProblemMapping
             // off is not addressable -- but titling it "Unknown tenant" would tell an operator the
             // opposite of what happened.
             Title = ex is DisabledTenantException ? "Disabled tenant" : "Unknown tenant",
-            Detail = ex.Message
+            // GH-6202: the message without the error reference line its exception ends with
+            Detail = WolverineErrorReference.MessageForClients(ex)
         };
     }
 
