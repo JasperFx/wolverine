@@ -14,7 +14,7 @@ internal static class BrokerAcceptedSend
     /// </summary>
     public static async Task SendToBrokerAsync(this ISender sender, Envelope envelope)
     {
-        sender = brokerSenderFor(sender, envelope);
+        sender = BrokerSenderFor(sender, envelope);
 
         if (sender is BatchedSender batched)
         {
@@ -42,7 +42,7 @@ internal static class BrokerAcceptedSend
         {
             try
             {
-                bySender.Add((brokerSenderFor(sender, envelope), envelope));
+                bySender.Add((BrokerSenderFor(sender, envelope), envelope));
             }
             catch (Exception e)
             {
@@ -79,7 +79,7 @@ internal static class BrokerAcceptedSend
 
     // A TenantedSender forwards SendAsync to the tenant's own sender, which for a BatchedSender only queues the
     // envelope in memory, so the tenant's sender has to be the one that sends
-    private static ISender brokerSenderFor(ISender sender, Envelope envelope)
+    internal static ISender BrokerSenderFor(ISender sender, Envelope envelope)
     {
         return sender is TenantedSender tenanted ? tenanted.SenderFor(envelope) : sender;
     }

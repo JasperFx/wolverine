@@ -32,6 +32,19 @@ internal class RabbitMqEnvelope : Envelope
     internal RabbitMqListener RabbitMqListener { get;  }
     internal ulong DeliveryTag { get; private set;}
 
+    internal IReadOnlyBasicProperties? ReceivedProperties { get; private set; }
+    internal string ReceivedExchange { get; private set; } = string.Empty;
+    internal string ReceivedRoutingKey { get; private set; } = string.Empty;
+    internal byte[]? ReceivedBody { get; private set; }
+
+    internal void KeepOriginalDelivery(IReadOnlyBasicProperties properties, string exchange, string routingKey)
+    {
+        ReceivedProperties = properties;
+        ReceivedBody = Data;
+        ReceivedExchange = exchange;
+        ReceivedRoutingKey = routingKey;
+    }
+
     public bool Acknowledged { get; internal set; }
 
     internal async Task CompleteAsync()
