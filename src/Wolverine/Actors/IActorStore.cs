@@ -93,7 +93,7 @@ public interface IActorStore
     ///     after the actor's first successful commit on a node, outside that commit, because the actor's state may live
     ///     in another database
     /// </summary>
-    Task RegisterAsync(ActorRecord record, CancellationToken token);
+    Task<bool> RegisterAsync(ActorRecord record, CancellationToken token);
 
     /// <summary>
     ///     Insert the row of a declared actor if it is absent. True when this call inserted it, which is the one caller
@@ -120,6 +120,29 @@ public interface IActorStore
 
     /// <summary>Delete every row of one tenant</summary>
     Task<int> DeleteTenantAsync(string tenantId, CancellationToken token);
+
+    /// <summary>
+    ///     GH-6257. The reminders of one slot's actors, for the aliases placed on that slot's topology
+    /// </summary>
+    Task<IReadOnlyList<ActorReminder>> LoadRemindersAsync(IReadOnlyList<string> aliases, int slot, int slotCount,
+        CancellationToken token);
+
+    /// <summary>
+    ///     GH-6257. The reminders of one actor
+    /// </summary>
+    Task<IReadOnlyList<ActorReminder>> RemindersForAsync(string actorUri, CancellationToken token);
+
+    /// <summary>
+    ///     GH-6257. Write reminder changes in a transaction of their own. Used when the actor's own transaction cannot
+    ///     reach the reminder table
+    /// </summary>
+    Task ApplyReminderChangesAsync(IReadOnlyList<ActorReminderChange> changes, CancellationToken token);
+
+    /// <summary>
+    ///     GH-6257. Insert reminders that are not there yet, leaving any existing reminder of the same name alone. Used for
+    ///     the reminders declared on an actor type, when an actor is created
+    /// </summary>
+    Task InsertRemindersIfAbsentAsync(IReadOnlyList<ActorReminder> reminders, CancellationToken token);
 }
 
 /// <summary>
@@ -135,7 +158,7 @@ public sealed class NullActorStore : IActorStore
 
     public bool Enabled => false;
 
-    public Task RegisterAsync(ActorRecord record, CancellationToken token) => Task.CompletedTask;
+    public Task<bool> RegisterAsync(ActorRecord record, CancellationToken token) => Task.FromResult(false);
 
     public Task<bool> DeclareAsync(ActorRecord record, CancellationToken token) => Task.FromResult(false);
 
@@ -155,4 +178,16 @@ public sealed class NullActorStore : IActorStore
         Task.FromResult(new ActorPage([], 0, query.PageNumber, query.PageSize));
 
     public Task<int> DeleteTenantAsync(string tenantId, CancellationToken token) => Task.FromResult(0);
+
+    public Task<IReadOnlyList<ActorReminder>> LoadRemindersAsync(IReadOnlyList<string> aliases, int slot, int slotCount,
+        CancellationToken token) => Task.FromResult<IReadOnlyList<ActorReminder>>([]);
+
+    public Task<IReadOnlyList<ActorReminder>> RemindersForAsync(string actorUri, CancellationToken token) =>
+        Task.FromResult<IReadOnlyList<ActorReminder>>([]);
+
+    public Task ApplyReminderChangesAsync(IReadOnlyList<ActorReminderChange> changes, CancellationToken token) =>
+        Task.CompletedTask;
+
+    public Task InsertRemindersIfAbsentAsync(IReadOnlyList<ActorReminder> reminders, CancellationToken token) =>
+        Task.CompletedTask;
 }

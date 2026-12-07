@@ -33,6 +33,16 @@ internal sealed class ActorSlot
     public Uri AgentUri => Topology.AgentUriFor(Index);
 
     /// <summary>
+    ///     GH-6257. The reminders of this slot's actors, while this node owns the slot
+    /// </summary>
+    public ActorSlotReminders Reminders { get; } = new();
+
+    /// <summary>
+    ///     GH-6257. The mailbox block of the slot's current listener, which reminders are delivered into
+    /// </summary>
+    public ActorMailboxBlock? Mailbox { get; set; }
+
+    /// <summary>
     ///     The activation for an actor, created on first use. Never one that has been dropped
     /// </summary>
     public ActorActivation Activate(string actorUri)
@@ -65,6 +75,7 @@ internal sealed class ActorSlot
     public void DropAll()
     {
         Interlocked.Increment(ref _generation);
+        Reminders.Clear();
         foreach (var pair in _activations.ToArray())
         {
             pair.Value.Drop();

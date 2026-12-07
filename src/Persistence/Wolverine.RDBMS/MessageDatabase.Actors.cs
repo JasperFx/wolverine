@@ -10,7 +10,14 @@ public abstract partial class MessageDatabase<T> : ISagaStateLoader
     /// <summary>
     ///     GH-6256. The actor tables this store creates under <c>opts.UseActors()</c>
     /// </summary>
-    internal static readonly string[] ActorTableNames = [DatabaseConstants.ActorsTableName];
+    internal static readonly string[] ActorTableNames =
+        [DatabaseConstants.ActorRemindersTableName, DatabaseConstants.ActorsTableName];
+
+    /// <summary>
+    ///     GH-6257. The qualified name of the actor reminders table, for a document store's session to write actor
+    ///     reminders into the actor's own transaction
+    /// </summary>
+    public string ActorRemindersFullName => QuotedTableNameFor(DatabaseConstants.ActorRemindersTableName);
 
     /// <summary>
     ///     GH-6256. Load one saga from the lightweight saga tables, with its version, outside of any message. Used to load

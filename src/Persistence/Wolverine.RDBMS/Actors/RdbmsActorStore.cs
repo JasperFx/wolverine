@@ -34,18 +34,20 @@ internal sealed partial class RdbmsActorStore : IActorStore
 
     public bool Enabled => true;
 
-    public async Task RegisterAsync(ActorRecord record, CancellationToken token)
+    public async Task<bool> RegisterAsync(ActorRecord record, CancellationToken token)
     {
-        if (await markActiveAsync(record, token).ConfigureAwait(false)) return;
+        if (await markActiveAsync(record, token).ConfigureAwait(false)) return false;
 
         try
         {
             await insertAsync(record with { Status = ActorStatus.Active }, token).ConfigureAwait(false);
+            return true;
         }
         catch (Exception e) when (_isUniqueConstraintViolation(e))
         {
             // Another node, or a declaration, inserted it in between
             await markActiveAsync(record, token).ConfigureAwait(false);
+            return false;
         }
     }
 

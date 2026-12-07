@@ -557,6 +557,9 @@ public partial class SagaChain : HandlerChain
         // GH-5665
         if (recordHistory(sagaVariable, null, StartingCalls, SagaHistoryStep.Start) is { } record) frames.Add(record);
 
+        // GH-6257: a new actor's declared reminders, and any it scheduled, go in with it
+        if (IsActor) frames.Add(new Wolverine.Actors.FlushActorRemindersFrame(sagaVariable, true));
+
         var ifNotCompleted = buildFrameForConditionalInsert(sagaVariable, frameProvider, container, retainsCompletedSagas);
         frames.Add(ifNotCompleted);
     }
@@ -651,6 +654,9 @@ public partial class SagaChain : HandlerChain
             // GH-5665
             if (recordHistory(saga, sagaId, StartingCalls, SagaHistoryStep.Start) is { } record) yield return record;
 
+            // GH-6257: a new actor's declared reminders, and any it scheduled, go in with it
+            if (IsActor) yield return new Wolverine.Actors.FlushActorRemindersFrame(saga, true);
+
             var ifNotCompleted = buildFrameForConditionalInsert(saga, frameProvider, container, retainsCompletedSagas);
             yield return ifNotCompleted;
         }
@@ -731,6 +737,9 @@ public partial class SagaChain : HandlerChain
 
         var update = frameProvider.DetermineUpdateFrame(saga, container);
         var delete = frameProvider.DetermineDeleteFrame(sagaId, saga, container);
+
+        // GH-6257: the actor's reminder changes ride the transaction that saves the actor
+        if (IsActor) body.Add(new Wolverine.Actors.FlushActorRemindersFrame(saga, false));
 
         body.Add(new SagaStoreOrDeleteFrame(saga, update, delete, retainsCompletedSagas));
 
