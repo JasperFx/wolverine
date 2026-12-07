@@ -109,11 +109,29 @@ internal sealed class ActorSlot
     /// </summary>
     internal async ValueTask ReleasedAsync(IWolverineRuntime runtime)
     {
-        ActorSlotOwnership? ownership;
         lock (_ownership)
         {
             if (!_owned) return;
             _owned = false;
+        }
+
+        // Normally already stopped by ReleasingAsync, before the drain
+        await stopOwnershipAsync();
+
+        DropAll();
+    }
+
+    /// <summary>
+    ///     GH-6257. Called by the slot's listener before it drains the companion queue on a real stop: stop the eager
+    ///     load, the passivation loop and the reminder timer, so nothing new is put into a mailbox that is draining
+    /// </summary>
+    internal ValueTask ReleasingAsync(IWolverineRuntime runtime) => stopOwnershipAsync();
+
+    private async ValueTask stopOwnershipAsync()
+    {
+        ActorSlotOwnership? ownership;
+        lock (_ownership)
+        {
             ownership = _owner;
             _owner = null;
         }
@@ -122,9 +140,17 @@ internal sealed class ActorSlot
         {
             await ownership.StopAsync();
         }
-
-        DropAll();
     }
+
+    /// <summary>
+    ///     GH-6257. The reminders of this slot's actors, while this node owns the slot
+    /// </summary>
+    public ActorSlotReminders Reminders { get; } = new();
+
+    /// <summary>
+    ///     GH-6257. The mailbox block of the slot's current listener, which reminders are delivered into
+    /// </summary>
+    public ActorMailboxBlock? Mailbox { get; set; }
 
     /// <summary>
     ///     The activation for an actor, created on first use. Never one that has been dropped
@@ -159,6 +185,7 @@ internal sealed class ActorSlot
     public void DropAll()
     {
         Interlocked.Increment(ref _generation);
+        Reminders.Clear();
         foreach (var pair in _activations.ToArray())
         {
             pair.Value.Drop();

@@ -12,7 +12,7 @@ using Wolverine.RDBMS.Outbox;
 
 namespace Wolverine.Marten;
 
-internal class MartenEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTransaction
+internal class MartenEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTransaction, Wolverine.Actors.IActorReminderTransaction
 {
     private readonly MessageContext _context;
 
@@ -71,6 +71,17 @@ internal class MartenEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTra
         CancellationToken token)
     {
         Session.QueueOperation(new StoreSagaHistory(Store, sagaType, sagaId, tenantId));
+        return Task.FromResult(true);
+    }
+
+    // GH-6257: an actor's reminder changes are queued in the session that saves the actor, when that session writes to
+    // the main message store, which is where the reminder table is
+    public Task<bool> TryApplyActorReminderChangesAsync(IReadOnlyList<Wolverine.Actors.ActorReminderChange> changes,
+        CancellationToken token)
+    {
+        if (!Store.Actors.Enabled) return Task.FromResult(false);
+
+        Session.QueueOperation(new ApplyActorReminderChanges(Store, changes));
         return Task.FromResult(true);
     }
     

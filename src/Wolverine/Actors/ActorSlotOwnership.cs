@@ -31,13 +31,14 @@ internal sealed class ActorSlotOwnership
             try
             {
                 await loadRegisteredActorsAsync(token);
+                await loadRemindersAsync(token);
             }
             finally
             {
                 loaded.TrySetResult();
             }
 
-            await passivateIdleActorsAsync(token);
+            await Task.WhenAll(passivateIdleActorsAsync(token), fireRemindersAsync(token));
         }, CancellationToken.None);
     }
 
@@ -120,6 +121,79 @@ internal sealed class ActorSlotOwnership
         {
             _runtime.Logger.LogWarning(e, "Could not load actor {Actor}; it loads with its next message instead", row.Uri);
         }
+    }
+
+    // GH-6257. The slot's reminders come into memory with its actors, passivated actors' included
+    private async Task loadRemindersAsync(CancellationToken token)
+    {
+        var store = actors.Store;
+        if (!store.Enabled) return;
+
+        try
+        {
+            var aliases = actors.Types.Where(x => x.Topology == _slot.Topology).Select(x => x.Alias).ToArray();
+            var reminders = await store.LoadRemindersAsync(aliases, _slot.Index, _slot.Topology.Slots.Length, token);
+            _slot.Reminders.Load(reminders);
+
+            _runtime.Logger.LogDebug("Loaded {Count} actor reminder(s) into actor slot {Slot}", reminders.Count,
+                _slot.External.Uri);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // The slot moved on
+        }
+        catch (Exception e)
+        {
+            _runtime.Logger.LogError(e, "Could not load the actor reminders of slot {Slot}", _slot.External.Uri);
+        }
+    }
+
+    private async Task fireRemindersAsync(CancellationToken token)
+    {
+        var polling = actors.Options.ReminderPollingTime;
+        if (polling <= TimeSpan.Zero) return;
+
+        using var timer = new PeriodicTimer(polling);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                FireDueReminders(DateTimeOffset.UtcNow);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The slot moved on
+        }
+    }
+
+    /// <summary>
+    ///     GH-6257. Deliver every reminder that has come due into its actor's mailbox. A reminder missed while nothing
+    ///     ran is simply due, so it fires once, and its next occurrence is the first one after now
+    /// </summary>
+    internal int FireDueReminders(DateTimeOffset now)
+    {
+        var due = _slot.Reminders.TakeDue(now);
+        var fired = 0;
+        foreach (var reminder in due)
+        {
+            var envelope = ActorReminderTicks.Build(_runtime, actors, _slot, reminder);
+            if (envelope != null && _slot.Mailbox?.PostReminder(envelope) == true)
+            {
+                fired++;
+                continue;
+            }
+
+            // Not deliverable now: try again later rather than every tick
+            _slot.Reminders.Finished(reminder, now.Add(actors.Options.ReminderRetryDelay));
+            if (envelope == null)
+            {
+                _runtime.Logger.LogWarning("Could not build the message of reminder {Reminder} of actor {Actor}",
+                    reminder.Name, reminder.ActorUri);
+            }
+        }
+
+        return fired;
     }
 
     private async Task passivateIdleActorsAsync(CancellationToken token)

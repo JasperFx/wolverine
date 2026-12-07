@@ -112,6 +112,17 @@ public sealed class ActorOptions
     ///     GH-6256. How many registered actors a slot loads into memory at a time when it starts. Default 100
     /// </summary>
     public int LoadBatchSize { get; set; } = 100;
+
+    /// <summary>
+    ///     GH-6257. How often a slot looks for reminders that have come due. Default 1 second, which is also the
+    ///     resolution of a reminder
+    /// </summary>
+    public TimeSpan ReminderPollingTime { get; set; } = 1.Seconds();
+
+    /// <summary>
+    ///     GH-6257. How long after a failed reminder message the reminder is delivered again. Default 30 seconds
+    /// </summary>
+    public TimeSpan ReminderRetryDelay { get; set; } = 30.Seconds();
 }
 
 /// <summary>
@@ -178,6 +189,8 @@ internal sealed class ActorTopology
     public ActorSlot[] Slots { get; }
 
     public int MaxConcurrentActorsPerSlot => _options.MaxConcurrentActorsPerSlot;
+
+    public TimeSpan ReminderRetryDelay => _options.ReminderRetryDelay;
 
     public ActorSlot SlotFor(string placementKey)
     {

@@ -78,6 +78,11 @@ public interface IActorRegistry
     ///     left to the tenant's own storage
     /// </summary>
     Task<int> PurgeTenantAsync(string tenantId, CancellationToken token = default);
+
+    /// <summary>
+    ///     GH-6257. The durable reminders of one actor, by name
+    /// </summary>
+    Task<IReadOnlyList<ActorReminder>> RemindersAsync(Uri actor, CancellationToken token = default);
 }
 
 /// <summary>
@@ -212,6 +217,11 @@ internal sealed class ActorRegistry : IActorRegistry
     public Task<int> PurgeTenantAsync(string tenantId, CancellationToken token = default)
     {
         return actors.PurgeTenantAsync(tenantId, token);
+    }
+
+    public Task<IReadOnlyList<ActorReminder>> RemindersAsync(Uri actor, CancellationToken token = default)
+    {
+        return actors.Store.RemindersForAsync(actor.ToString(), token);
     }
 }
 

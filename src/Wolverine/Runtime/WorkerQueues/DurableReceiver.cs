@@ -250,7 +250,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         {
             // GH-6255. An actor slot runs a mailbox per actor, keyed by the actor id on the envelope
             _receiver = new ActorMailboxBlock(endpoint.ActorSlot, endpoint.ActorSlot.Topology.MaxConcurrentActorsPerSlot,
-                boundedCapacity, execute);
+                boundedCapacity, execute, pipeline, endpoint.ActorSlot.Topology.ReminderRetryDelay);
         }
         else if (endpoint.GroupShardingSlotNumber == null)
         {

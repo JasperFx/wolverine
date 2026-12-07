@@ -1178,6 +1178,13 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
                 "Draining the global partition companion queue {Companion} because this node is giving up slot {Slot}",
                 companion.Uri, Uri);
 
+            // GH-6257. A slot of the actor topology stops its own background work first, the reminder timer above
+            // all, so nothing new goes into the mailboxes being drained
+            if (companion.Endpoint.ActorSlot is { } releasing)
+            {
+                await releasing.ReleasingAsync(_runtime);
+            }
+
             // Latch FIRST: DurableReceiver.DrainAsync only waits for in-flight handlers when it was already
             // latched (it reads _latched before setting it), so without this the drain would release the queued
             // remainder but still let the message currently executing overlap the new owner.

@@ -1,5 +1,6 @@
 using JasperFx.Blocks;
 using JasperFx.Core;
+using Wolverine.Runtime;
 
 namespace Wolverine.Actors;
 
@@ -17,6 +18,9 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
 
     private readonly ActorSlot _slot;
     private readonly Func<Envelope, CancellationToken, Task> _execute;
+    private readonly IHandlerPipeline _pipeline;
+    private readonly ActorReminderChannel _reminderChannel;
+    private readonly TimeSpan _reminderRetryDelay;
     private readonly SemaphoreSlim _gate;
     private readonly Block<Envelope> _unaddressed;
     private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -26,10 +30,14 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
     private Action<Envelope, Exception> _onError = (_, _) => { };
 
     public ActorMailboxBlock(ActorSlot slot, int maxConcurrentActors, int boundedCapacity,
-        Func<Envelope, CancellationToken, Task> execute)
+        Func<Envelope, CancellationToken, Task> execute, IHandlerPipeline pipeline, TimeSpan reminderRetryDelay)
     {
         _slot = slot;
         _execute = execute;
+        _pipeline = pipeline;
+        _reminderChannel = new ActorReminderChannel(pipeline);
+        _reminderRetryDelay = reminderRetryDelay;
+        slot.Mailbox = this;
         _gate = new SemaphoreSlim(Math.Max(1, maxConcurrentActors));
 
         // A message with no actor id is not for any actor. It still runs, one at a time, and never waits behind an
@@ -99,7 +107,14 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
                     try
                     {
                         envelope.ActorActivation = activation;
-                        await _execute(envelope, CancellationToken.None).ConfigureAwait(false);
+                        if (envelope.ActorReminderTick is { } reminder)
+                        {
+                            await executeReminderAsync(envelope, reminder).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await _execute(envelope, CancellationToken.None).ConfigureAwait(false);
+                        }
                     }
                     catch (Exception e)
                     {
@@ -128,6 +143,31 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
 
             await Task.Yield();
         }
+    }
+
+    // GH-6257. A reminder's envelope never touched the inbox, so it runs straight through the pipeline with nothing to
+    // acknowledge. A failure leaves the reminder as it was, and it is delivered again after the retry delay
+    private async Task executeReminderAsync(Envelope envelope, ActorReminder reminder)
+    {
+        try
+        {
+            await _pipeline.InvokeAsync(envelope, _reminderChannel).ConfigureAwait(false);
+        }
+        finally
+        {
+            _slot.Reminders.Finished(reminder, DateTimeOffset.UtcNow.Add(_reminderRetryDelay));
+        }
+    }
+
+    /// <summary>
+    ///     GH-6257. Deliver a reminder that came due into its actor's mailbox. False once the block has completed, when
+    ///     the slot is stopping
+    /// </summary>
+    public bool PostReminder(Envelope envelope)
+    {
+        if (_completed || envelope.ActorId.IsEmpty()) return false;
+        Post(envelope);
+        return true;
     }
 
     private void finishOne()
