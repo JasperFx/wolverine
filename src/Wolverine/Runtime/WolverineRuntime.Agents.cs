@@ -44,6 +44,11 @@ public partial class WolverineRuntime : IAgentRuntime
 
     public NodeAgentController? NodeController { get; private set; }
 
+    /// <summary>
+    ///     GH-6255. The application's actor types and slots, or null when actors are not turned on
+    /// </summary>
+    internal Wolverine.Actors.ActorRuntime? Actors { get; private set; }
+
     public Task StartLocallyAsync(Uri agentUri)
     {
         if (Cancellation.IsCancellationRequested || _agentsAreDisabled) return Task.CompletedTask;

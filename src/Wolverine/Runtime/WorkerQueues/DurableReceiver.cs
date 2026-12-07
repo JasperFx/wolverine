@@ -3,6 +3,7 @@ using JasperFx.Blocks;
 using JasperFx.Core;
 using MassTransit;
 using Microsoft.Extensions.Logging;
+using Wolverine.Actors;
 using Wolverine.Configuration;
 using Wolverine.Logging;
 using Wolverine.Persistence.Durability;
@@ -245,7 +246,13 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         // GH-3867: an endpoint that executes assembled message batches is its own cascade target, and a bounded
         // block closes a deadlock cycle through the batching channel, so it gets an unbounded one from the public
         // constructor above. See Endpoint.HostsBatchExecution.
-        if (endpoint.GroupShardingSlotNumber == null)
+        if (endpoint.ActorSlot != null)
+        {
+            // GH-6255. An actor slot runs a mailbox per actor, keyed by the actor id on the envelope
+            _receiver = new ActorMailboxBlock(endpoint.ActorSlot, endpoint.ActorSlot.Topology.MaxConcurrentActorsPerSlot,
+                boundedCapacity, execute);
+        }
+        else if (endpoint.GroupShardingSlotNumber == null)
         {
             _receiver = new Block<Envelope>(endpoint.MaxDegreeOfParallelism, boundedCapacity, execute);
         }

@@ -965,6 +965,13 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
                 // every one of them permanently parked in the inbox instead of executed.
                 var alreadyPersisted = Endpoint is IDatabaseBackedEndpoint && Endpoint.Mode == EndpointMode.Durable;
                 _receiver = new GlobalPartitionedReceiverBridge(localQueue, alreadyPersisted);
+
+                // GH-6255. A slot of the actor topology: this node now owns the slot's actors. A resume of a listener
+                // that never gave the slot up changes nothing
+                if (localQueue is IListenerCircuit { Endpoint.ActorSlot: { } actorSlot })
+                {
+                    await actorSlot.AcquiredAsync(_runtime);
+                }
             }
         }
         // If there are global partitioned topologies and this is NOT a paired endpoint, intercept matching messages
@@ -1186,6 +1193,21 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
             _logger.LogError(e,
                 "Error draining the global partition companion queue {Companion} while giving up slot {Slot}",
                 companion.Uri, Uri);
+        }
+
+        // GH-6255. A slot of the actor topology: forget the slot's actors only after the drain, so no handler of
+        // theirs is still running here. A handler that outlived the drain timeout fails the version check when it
+        // saves, and its message is retried on the slot's next owner
+        if (companion.Endpoint.ActorSlot is { } actorSlot)
+        {
+            try
+            {
+                await actorSlot.ReleasedAsync(_runtime);
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Error releasing the actors of slot {Slot}", Uri);
+            }
         }
     }
 
