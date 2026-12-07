@@ -122,6 +122,13 @@ public interface IActorStore
     Task<int> DeleteTenantAsync(string tenantId, CancellationToken token);
 
     /// <summary>
+    ///     GH-5632. Delete the Completed rows of one slot whose retention has run out. A declared actor's row is never
+    ///     purged, because it is what stops the actor from being declared, and run, again
+    /// </summary>
+    Task<int> PurgeCompletedAsync(IReadOnlyList<string> aliases, int slot, int slotCount, DateTimeOffset now,
+        CancellationToken token);
+
+    /// <summary>
     ///     GH-6257. The reminders of one slot's actors, for the aliases placed on that slot's topology
     /// </summary>
     Task<IReadOnlyList<ActorReminder>> LoadRemindersAsync(IReadOnlyList<string> aliases, int slot, int slotCount,
@@ -178,6 +185,9 @@ public sealed class NullActorStore : IActorStore
         Task.FromResult(new ActorPage([], 0, query.PageNumber, query.PageSize));
 
     public Task<int> DeleteTenantAsync(string tenantId, CancellationToken token) => Task.FromResult(0);
+
+    public Task<int> PurgeCompletedAsync(IReadOnlyList<string> aliases, int slot, int slotCount, DateTimeOffset now,
+        CancellationToken token) => Task.FromResult(0);
 
     public Task<IReadOnlyList<ActorReminder>> LoadRemindersAsync(IReadOnlyList<string> aliases, int slot, int slotCount,
         CancellationToken token) => Task.FromResult<IReadOnlyList<ActorReminder>>([]);
