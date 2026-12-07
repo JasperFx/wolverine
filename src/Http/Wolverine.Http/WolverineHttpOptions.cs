@@ -472,6 +472,16 @@ public class WolverineHttpOptions
     internal Action<MissingResource>? MissingResourceProblemCustomization { get; private set; }
 
     /// <summary>
+    ///     GH-6276. Bind an endpoint parameter whose type has a static <c>BindAsync(HttpContext)</c> or
+    ///     <c>BindAsync(HttpContext, ParameterInfo)</c> method by calling that method, the convention ASP.NET Core
+    ///     Minimal API honours. Off by default, because an existing endpoint may already bind such a type another way
+    ///     (most likely as its JSON body). A parameter with an explicit source -- <c>[FromBody]</c>,
+    ///     <c>[FromServices]</c>, <c>[FromQuery]</c> and the like -- keeps it. A <c>null</c> bound to a parameter that
+    ///     cannot be null is a 400 <c>ProblemDetails</c>.
+    /// </summary>
+    public bool UseBindAsyncForParameters { get; set; }
+
+    /// <summary>
     ///     GH-6275. Shape the <c>ProblemDetails</c> written for a missing resource -- its title, detail, type or
     ///     extensions -- from the resource type and the identity that was not found. Applies wherever Wolverine writes
     ///     a missing resource as a problem: under <see cref="MissingResourceBody.ProblemDetails" />,

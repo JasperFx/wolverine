@@ -109,6 +109,12 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
     internal MissingResourceBody MissingResourceBody { get; set; }
 
     /// <summary>
+    /// GH-6276. Mirrors <see cref="WolverineHttpOptions.UseBindAsyncForParameters"/>, transferred before endpoint
+    /// discovery like <see cref="RejectUnparseableQueryValues"/>
+    /// </summary>
+    internal bool UseBindAsyncForParameters { get; set; }
+
+    /// <summary>
     /// GH-4939. Mirrors <see cref="WolverineHttpOptions.ApplyCorrelationIdHeaderToAllEndpoints"/>; transferred
     /// before endpoint discovery, like <see cref="RejectUnparseableQueryValues"/>.
     /// </summary>

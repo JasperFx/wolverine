@@ -216,6 +216,73 @@ public abstract partial class HttpHandler
         return context.Request.Headers[headerKey].ToArray()!;
     }
 
+    /// <summary>
+    ///     GH-6276. Every value of a header, whether it was sent more than once, as a comma separated list, or both.
+    ///     Values are trimmed and empty ones dropped. Public only because generated code calls it.
+    /// </summary>
+    public static List<string> ReadHeaderValues(HttpContext context, string headerKey)
+    {
+        var values = new List<string>();
+        foreach (var raw in context.Request.Headers[headerKey])
+        {
+            if (raw == null) continue;
+
+            foreach (var value in raw.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                values.Add(value);
+            }
+        }
+
+        return values;
+    }
+
+    private static ImHashMap<string, System.Reflection.ParameterInfo> _endpointParameters =
+        ImHashMap<string, System.Reflection.ParameterInfo>.Empty;
+
+    /// <summary>
+    ///     GH-6276. The <see cref="System.Reflection.ParameterInfo" /> of an endpoint method's parameter, for a
+    ///     <c>BindAsync(HttpContext, ParameterInfo)</c> binder. Cached after the first lookup. Public only because
+    ///     generated code calls it.
+    /// </summary>
+    public static System.Reflection.ParameterInfo EndpointParameter(
+        [System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicMethods | System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicMethods)]
+        Type handlerType, string methodName, int position)
+    {
+        var key = $"{handlerType.FullName}.{methodName}.{position}";
+        if (_endpointParameters.TryFind(key, out var parameter)) return parameter;
+
+        parameter = handlerType
+            .GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance)
+            .Where(x => x.Name == methodName && x.GetParameters().Length > position)
+            .Select(x => x.GetParameters()[position])
+            .First();
+
+        _endpointParameters = _endpointParameters.AddOrUpdate(key, parameter);
+        return parameter;
+    }
+
+    /// <summary>
+    ///     GH-6276. A 400 <c>ProblemDetails</c> for a claim, cookie or <c>BindAsync</c> value that is present but
+    ///     cannot be bound. Public only because generated code calls it.
+    /// </summary>
+    public static Task WriteBindingValueParsingProblem(HttpContext context, string source, string name,
+        string? rawValue, string expectedType)
+    {
+        var details = new ProblemDetails
+        {
+            Status = 400,
+            Title = $"Invalid {source} value",
+            Detail = rawValue == null
+                ? $"The {source} '{name}' could not be bound to the expected type {expectedType}"
+                : $"The {source} '{name}' has the value '{rawValue}' which cannot be parsed to the expected type {expectedType}"
+        };
+
+        details.Extensions[source] = name;
+
+        return Results.Problem(details).ExecuteAsync(context);
+    }
+
     public static IFormFile? ReadSingleFormFileValue(HttpContext context)
     {
         return context.Request.Form.Files.SingleOrDefault();

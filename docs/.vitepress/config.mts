@@ -335,6 +335,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                         {text: 'Antiforgery / CSRF Protection', link: '/guide/http/antiforgery'},
                         {text: 'Working with Querystring', link: '/guide/http/querystring'},
                         {text: 'Headers', link: '/guide/http/headers'},
+                        {text: 'Claims, Cookies and BindAsync', link: '/guide/http/parameter-binding'},
                         {text: 'HTTP Form Data', link: '/guide/http/forms'},
                         {text: 'Raw Request Body', link: '/guide/http/raw-body'},
                         {text: `AsParameters Binding`, link: '/guide/http/as-parameters'},

@@ -312,6 +312,7 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
         options.Endpoints.RejectUnparseableHeaderValues = options.RejectUnparseableHeaderValues;
         options.Endpoints.RejectNullRequestBodies = options.RejectNullRequestBodies;
         options.Endpoints.MissingResourceBody = options.MissingResourceBody;
+        options.Endpoints.UseBindAsyncForParameters = options.UseBindAsyncForParameters;
         options.Endpoints.ApplyCorrelationIdHeaderToAllEndpoints = options.ApplyCorrelationIdHeaderToAllEndpoints;
         options.Endpoints.UserNameClaimType = options.UserNameClaimType;
         options.Endpoints.DiscoverEndpoints(options);

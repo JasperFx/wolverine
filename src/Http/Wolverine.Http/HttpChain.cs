@@ -106,6 +106,11 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
 
     internal bool RequestBodyRejectsNull => RequestBodyIsNonNullable && _parent.RejectNullRequestBodies;
 
+    /// <summary>
+    ///     GH-6276. Mirrors <see cref="WolverineHttpOptions.UseBindAsyncForParameters" />
+    /// </summary>
+    internal bool UsesBindAsyncForParameters => _parent.UseBindAsyncForParameters;
+
     private string? _fileName;
     private string? _typeNameOverride;
     private readonly List<string> _httpMethods = [];
@@ -1525,6 +1530,16 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
             return existing;
         }
 
+        // GH-6276. A repeated or comma separated header bound to an array or list
+        if (ReadHeaderValuesFrame.CanRead(parameter.ParameterType))
+        {
+            var many = new ReadHeaderValuesFrame(parameter.ParameterType, parameter.Name!, metadata.Name ?? parameter.Name!,
+                _parent.RejectUnparseableHeaderValues);
+            many.Variable.BoundParameter = parameter;
+            _headerVariables.Add(many.Variable);
+            return many.Variable;
+        }
+
         var frame = new ReadHttpFrame(BindingSource.Header, parameter.ParameterType, parameter.Name!,
             rejectUnparseableValue: _parent.RejectUnparseableHeaderValues)
         {
@@ -1547,6 +1562,16 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         {
             existing.BoundParameter ??= new PropertyAsParameterInfo(property);
             return existing;
+        }
+
+        // GH-6276. A repeated or comma separated header bound to an array or list
+        if (ReadHeaderValuesFrame.CanRead(property.PropertyType))
+        {
+            var many = new ReadHeaderValuesFrame(property.PropertyType, property.Name, metadata.Name ?? property.Name,
+                _parent.RejectUnparseableHeaderValues);
+            many.Variable.BoundParameter = new PropertyAsParameterInfo(property);
+            _headerVariables.Add(many.Variable);
+            return many.Variable;
         }
 
         var frame = new ReadHttpFrame(BindingSource.Header, property.PropertyType, property.Name,
