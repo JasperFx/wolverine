@@ -1,0 +1,170 @@
+using JasperFx.Blocks;
+using JasperFx.Core;
+
+namespace Wolverine.Actors;
+
+/// <summary>
+///     GH-6255. The execution block of an actor slot's listener. Instead of global partitioning's fixed lanes, where
+///     unrelated groups that hash to the same lane wait on each other, every actor gets its own mailbox keyed by
+///     <see cref="Envelope.ActorId" />. Each mailbox runs strictly in order, different actors run independently, and
+///     a per-slot cap limits how many actors run at the same time.
+/// </summary>
+internal sealed class ActorMailboxBlock : BlockBase<Envelope>
+{
+    // How many messages one actor processes before giving its turn back, so a busy actor cannot hold a place under
+    // the per-slot cap forever while other actors wait
+    internal const int Fairness = 16;
+
+    private readonly ActorSlot _slot;
+    private readonly Func<Envelope, CancellationToken, Task> _execute;
+    private readonly SemaphoreSlim _gate;
+    private readonly Block<Envelope> _unaddressed;
+    private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private int _inFlight;
+    private volatile bool _completed;
+    private Action<Envelope, Exception> _onError = (_, _) => { };
+
+    public ActorMailboxBlock(ActorSlot slot, int maxConcurrentActors, int boundedCapacity,
+        Func<Envelope, CancellationToken, Task> execute)
+    {
+        _slot = slot;
+        _execute = execute;
+        _gate = new SemaphoreSlim(Math.Max(1, maxConcurrentActors));
+
+        // A message with no actor id is not for any actor. It still runs, one at a time, and never waits behind an
+        // actor's mailbox
+        _unaddressed = new Block<Envelope>(1, boundedCapacity, execute);
+    }
+
+    public override Action<Envelope, Exception> OnError
+    {
+        get => _onError;
+        set
+        {
+            _onError = value;
+            _unaddressed.OnError = value;
+        }
+    }
+
+    public override uint Count => (uint)Math.Max(0, Volatile.Read(ref _inFlight)) + _unaddressed.Count;
+
+    public override ValueTask PostAsync(Envelope item)
+    {
+        Post(item);
+        return ValueTask.CompletedTask;
+    }
+
+    public override void Post(Envelope item)
+    {
+        var actorId = item.ActorId;
+        if (actorId.IsEmpty())
+        {
+            _unaddressed.Post(item);
+            return;
+        }
+
+        // A completed block drops what it is given, exactly as a completed Block does. The durable receiver keeps the
+        // inbox row and hands it back when it drains
+        if (_completed) return;
+
+        Interlocked.Increment(ref _inFlight);
+
+        while (true)
+        {
+            var activation = _slot.Activate(actorId!);
+            var start = activation.Enqueue(item, out var dropped);
+            if (dropped) continue;
+
+            if (start)
+            {
+                _ = Task.Run(() => runMailboxAsync(activation));
+            }
+
+            return;
+        }
+    }
+
+    private async Task runMailboxAsync(ActorActivation activation)
+    {
+        while (true)
+        {
+            await _gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                var processed = 0;
+                while (processed < Fairness && activation.TryDequeue(out var envelope))
+                {
+                    processed++;
+                    try
+                    {
+                        envelope.ActorActivation = activation;
+                        await _execute(envelope, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception e)
+                    {
+                        try
+                        {
+                            _onError(envelope, e);
+                        }
+                        catch
+                        {
+                            // An escape here would stop this actor's mailbox for good
+                        }
+                    }
+                    finally
+                    {
+                        finishOne();
+                    }
+                }
+            }
+            finally
+            {
+                _gate.Release();
+            }
+
+            // More arrived while this ran, or the fairness limit was reached: go to the back of the line for the gate
+            if (!activation.FinishRun()) return;
+
+            await Task.Yield();
+        }
+    }
+
+    private void finishOne()
+    {
+        if (Interlocked.Decrement(ref _inFlight) == 0 && _completed)
+        {
+            _completion.TrySetResult();
+        }
+    }
+
+    public override void Complete()
+    {
+        _completed = true;
+        _unaddressed.Complete();
+
+        if (Volatile.Read(ref _inFlight) == 0)
+        {
+            _completion.TrySetResult();
+        }
+    }
+
+    public override async Task WaitForCompletionAsync()
+    {
+        await _completion.Task.ConfigureAwait(false);
+        await _unaddressed.WaitForCompletionAsync().ConfigureAwait(false);
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        _completed = true;
+        try
+        {
+            await _unaddressed.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Nothing may escape a dispose
+        }
+    }
+}

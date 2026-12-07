@@ -343,9 +343,35 @@ public partial class SagaChain : HandlerChain
 
         // .Concat(handlerReturnValueFrames)
 
-        return Middleware.Concat(container.TryCreateConstructorFrames(Handlers)).Concat(list).Concat(Postprocessors)
+        var frames = Middleware.Concat(container.TryCreateConstructorFrames(Handlers)).Concat(list).Concat(Postprocessors)
             .Concat(PostCommitPostprocessors) // GH-3975
             .ToList();
+
+        // GH-6255. Last of all, so it only runs once everything before it, the commit included, has succeeded
+        if (IsActor && _actorVariable != null)
+        {
+            frames.Add(new Wolverine.Actors.RetainActorFrame(_actorVariable));
+        }
+
+        return frames;
+    }
+
+    /// <summary>
+    /// GH-6255. Is this chain's saga an <see cref="Actor" />, kept in memory by the slot that owns it?
+    /// </summary>
+    public bool IsActor => SagaType.CanBeCastTo<Actor>();
+
+    // GH-6255. The actor the generated code resolves or creates, handed back to the slot's memory at the end
+    private Variable? _actorVariable;
+
+    private Frame determineLoadFrame(IServiceContainer container, IPersistenceFrameProvider frameProvider, Variable sagaId)
+    {
+        if (IsActor && frameProvider is IActorPersistenceSupport actors)
+        {
+            return actors.DetermineActorLoadFrame(container, SagaType, sagaId);
+        }
+
+        return frameProvider.DetermineLoadFrame(container, SagaType, sagaId);
     }
 
     private WolverineOptions? _options;
@@ -423,7 +449,7 @@ public partial class SagaChain : HandlerChain
             : new PullSagaIdFromMessageFrame(MessageType, SagaType, SagaIdMember);
 
 
-        var load = frameProvider.DetermineLoadFrame(container, SagaType, findSagaId.Creates.First());
+        var load = determineLoadFrame(container, frameProvider, findSagaId.Creates.First());
 
         if (IdNotProvidedCalls.Length != 0)
         {
@@ -436,6 +462,7 @@ public partial class SagaChain : HandlerChain
         frames.Add(resolve);
         var saga = resolve.Saga;
         var sagaId = resolve.SagaId;
+        _actorVariable = saga;
 
         var startingFrames = DetermineSagaDoesNotExistSteps(sagaId, saga, frameProvider, container).ToArray();
         var existingFrames = DetermineSagaExistsSteps(sagaId, saga, frameProvider, container, messageVariable).ToArray();
@@ -501,6 +528,8 @@ public partial class SagaChain : HandlerChain
             frames.Add(creator);
             sagaVariable = creator.Saga;
         }
+
+        _actorVariable = sagaVariable;
 
         foreach (var startingCall in StartingCalls)
         {

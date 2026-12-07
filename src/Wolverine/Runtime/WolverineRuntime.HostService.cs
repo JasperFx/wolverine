@@ -316,6 +316,10 @@ public partial class WolverineRuntime
             // Build up the message handlers
             Handlers.Compile(Options, _container);
 
+            // GH-6255. The actor types among the handlers, refused here if anything about them cannot run as an actor,
+            // and before any listener or agent can start
+            Actors = Wolverine.Actors.ActorRuntime.Build(this, _container);
+
             // GH-5138. A BatchMessagesOf<T>() batch is a member of T's handler group. When T has handler chains of its
             // own, the batch gets a local queue of its own next to theirs. Done before the messaging transports start so
             // the new queue still receives the durable/local-queue endpoint policies.
@@ -1074,6 +1078,12 @@ public partial class WolverineRuntime
         if (!Options.ExternalTransportsAreStubbed)
         {
             await Endpoints.StartListenersAsync();
+
+            // Actor slot agents that started before the transports (Solo mode) start their listeners now
+            if (Actors != null)
+            {
+                await Actors.EnableSlotListenersAsync(Cancellation);
+            }
         }
         else
         {

@@ -8,8 +8,16 @@ using Wolverine.Runtime;
 
 namespace Wolverine.Persistence.Sagas;
 
-public class LightweightSagaPersistenceFrameProvider : IPersistenceFrameProvider
+public class LightweightSagaPersistenceFrameProvider : IPersistenceFrameProvider, IActorPersistenceSupport
 {
+    // GH-6255. The lightweight saga tables check the saga's version on every update
+    public string? WhyActorIsNotSupported(Type actorType, IServiceContainer container) => null;
+
+    public Frame DetermineActorLoadFrame(IServiceContainer container, Type actorType, Variable actorId)
+    {
+        return new LoadSagaOperation(actorType, actorId) { InMemoryActor = true };
+    }
+
     // GH-3443: this provider claims EVERY saga (CanApply is true for any SagaChain, CanPersist for any
     // Saga type), so it is a catch-all exactly like the Marten / RavenDb / Polecat / CosmosDb / in-memory
     // providers - all of which set this. It was the one that missed the override, which left it sorting

@@ -395,7 +395,8 @@ public class EndpointCollection : IEndpointCollection
         }
 
         return allEndpoints
-            .Where(x => x is { IsListener: true, ListenerScope: ListenerScope.Exclusive } and not LocalQueue)
+            // GH-6255. An actor slot is exclusive too, but its own actors:// agent owns it
+            .Where(x => x is { IsListener: true, ListenerScope: ListenerScope.Exclusive, ActorSlot: null } and not LocalQueue)
             .ToList();
     }
 

@@ -381,6 +381,12 @@ public abstract class Endpoint : ICircuitParameters, IDescribesProperties
     public PartitionSlots? GroupShardingSlotNumber { get; set; }
 
     /// <summary>
+    ///     GH-6255. Set when this endpoint is one slot of the actor topology. The slot's <c>actors://</c> agent starts
+    ///     and stops its listener, and the listener runs a mailbox per actor instead of partitioned lanes
+    /// </summary>
+    internal Actors.ActorSlot? ActorSlot { get; set; }
+
+    /// <summary>
     /// In the case of using "sticky handlers"
     /// </summary>
     [IgnoreDescription]
@@ -1238,6 +1244,9 @@ public abstract class Endpoint : ICircuitParameters, IDescribesProperties
     internal bool ShouldAutoStartAsListener(DurabilitySettings durability)
     {
         if (!IsListener) return false;
+
+        // GH-6255. Only the actors:// agent that owns the slot listens to it, in every mode
+        if (ActorSlot != null) return false;
         switch (durability.Mode)
         {
             case DurabilityMode.Solo:

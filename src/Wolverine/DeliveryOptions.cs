@@ -93,6 +93,16 @@ public class DeliveryOptions
     /// </summary>
     public object? RoutingInformation { get; set; }
 
+    /// <summary>
+    ///     GH-6255. A copy of these options, headers included, that a route can change without touching the caller's
+    /// </summary>
+    internal DeliveryOptions Copy()
+    {
+        var copy = (DeliveryOptions)MemberwiseClone();
+        copy._headers = _headers == null ? null : new Dictionary<string, string?>(_headers);
+        return copy;
+    }
+
     internal void Override(Envelope envelope) => Override(envelope, DateTimeOffset.UtcNow);
 
     /// <summary>
