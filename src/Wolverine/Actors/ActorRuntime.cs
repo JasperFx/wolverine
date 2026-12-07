@@ -2,6 +2,7 @@ using ImTools;
 using JasperFx;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
+using Microsoft.Extensions.Logging;
 using Wolverine.ErrorHandling;
 using Wolverine.Persistence;
 using Wolverine.Persistence.Sagas;
@@ -93,10 +94,13 @@ internal sealed class ActorRuntime
         {
             if (!types.TryGetValue(chain.SagaType, out var type))
             {
-                type = new ActorType(chain.SagaType, topology);
+                type = new ActorType(chain.SagaType, topology)
+                {
+                    IdleTimeout = actorOptions.OptionsFor(chain.SagaType).IdleTimeout
+                };
                 types[chain.SagaType] = type;
 
-                assertStorageCanHoldActors(options, container, chain);
+                type.Persistence = assertStorageCanHoldActors(options, container, chain);
                 assertNoIdNotProvided(chain.SagaType);
             }
 
@@ -146,10 +150,12 @@ internal sealed class ActorRuntime
         }
     }
 
-    private static void assertStorageCanHoldActors(WolverineOptions options, IServiceContainer container, SagaChain chain)
+    private static IActorPersistenceSupport assertStorageCanHoldActors(WolverineOptions options,
+        IServiceContainer container, SagaChain chain)
     {
         var provider = options.CodeGeneration.GetPersistenceProviders(chain, container);
-        var reason = provider is IActorPersistenceSupport support
+        var support = provider as IActorPersistenceSupport;
+        var reason = support != null
             ? support.WhyActorIsNotSupported(chain.SagaType, container)
             : $"its saga storage ({provider.GetType().FullNameInCode()}) has no optimistic concurrency check that Wolverine can rely on to fence a stale copy of an actor";
 
@@ -157,5 +163,145 @@ internal sealed class ActorRuntime
         {
             throw new InvalidActorException($"Actor type {chain.SagaType.FullNameInCode()} cannot be used: {reason}");
         }
+
+        return support!;
+    }
+
+    /// <summary>
+    ///     GH-6256. The actor registry of the main message store
+    /// </summary>
+    public IActorStore Store => Runtime.Storage.Actors;
+
+    /// <summary>
+    ///     The actor type and id an identity names, or false for one that is not an actor of this application
+    /// </summary>
+    public bool TryResolve(string identity, out ActorType type, out string id, out string? tenantId)
+    {
+        type = null!;
+        id = null!;
+        tenantId = null;
+
+        if (!Uri.TryCreate(identity, UriKind.Absolute, out var uri)) return false;
+        if (!ActorIdentity.TryParse(uri, out var alias, out tenantId, out var parsed)) return false;
+
+        var found = TypeForAlias(alias);
+        if (found == null) return false;
+
+        type = found;
+        id = parsed;
+        return true;
+    }
+
+    /// <summary>
+    ///     The slot an actor is placed in
+    /// </summary>
+    public ActorSlot SlotFor(ActorType type, string identity, string? tenantId)
+    {
+        return type.Topology.SlotFor(type.PlacementKeyFor(identity, tenantId));
+    }
+
+    /// <summary>
+    ///     GH-6256. Record an actor in the registry after its first successful commit on this node. Never throws: the
+    ///     message already succeeded, and a failed write is tried again by the actor's next message
+    /// </summary>
+    internal async ValueTask RegisterAsync(ActorActivation activation, ActorType type, string id, string? tenantId,
+        CancellationToken token)
+    {
+        if (activation.IsRegistered) return;
+
+        if (await RegisterAsync(activation.ActorUri, type, id, tenantId, token).ConfigureAwait(false))
+        {
+            activation.IsRegistered = true;
+        }
+    }
+
+    internal async ValueTask<bool> RegisterAsync(string identity, ActorType type, string id, string? tenantId,
+        CancellationToken token)
+    {
+        if (!Store.Enabled) return false;
+
+        try
+        {
+            var record = type.RecordFor(identity, id, tenantId, DateTimeOffset.UtcNow);
+            await Store.RegisterAsync(record, token).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            Runtime.Logger.LogWarning(e, "Could not record actor {Actor} in the actor registry; its next message tries again",
+                identity);
+            return false;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6256. An actor completed: drop it from the registry, or keep a declared actor's row as Completed. Never
+    ///     throws, for the same reason as registering does
+    /// </summary>
+    internal async ValueTask CompleteAsync(string identity, CancellationToken token)
+    {
+        if (!Store.Enabled) return;
+
+        try
+        {
+            await Store.CompleteAsync(identity, DateTimeOffset.UtcNow, null, token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            Runtime.Logger.LogWarning(e, "Could not mark completed actor {Actor} in the actor registry", identity);
+        }
+    }
+
+    /// <summary>
+    ///     GH-6256. Start the declared, well-known actors whose registry row is absent. Several nodes starting at once
+    ///     is safe: only the node that inserts the row sends the start message
+    /// </summary>
+    internal async Task DeclareWellKnownActorsAsync(CancellationToken token)
+    {
+        foreach (var message in Options.Declared)
+        {
+            var types = TypesHandling(message.GetType());
+            if (types.Length != 1)
+            {
+                throw new InvalidActorException(
+                    $"Declared actor message {message.GetType().FullNameInCode()} must start exactly one actor type, but {types.Length} actor types handle it");
+            }
+
+            var type = types[0];
+            var id = type.IdFor(message, null) ?? throw new InvalidActorException(
+                $"Declared actor message {message.GetType().FullNameInCode()} does not carry the id of the actor it starts");
+
+            var identity = type.IdentityFor(id, null);
+            var record = type.RecordFor(identity, id, null, DateTimeOffset.UtcNow) with { Declared = true };
+
+            if (await Store.DeclareAsync(record, token).ConfigureAwait(false))
+            {
+                Runtime.Logger.LogInformation("Starting declared actor {Actor}", identity);
+                await new MessageBus(Runtime).SendAsync(message).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>
+    ///     GH-6256. Forget every actor of a tenant: its registry rows here, and its copies on this node
+    /// </summary>
+    internal async Task<int> PurgeTenantAsync(string tenantId, CancellationToken token)
+    {
+        var tenant = ActorIdentity.NormalizeTenant(tenantId);
+        if (tenant == null) return 0;
+
+        foreach (var slot in AllSlots())
+        {
+            foreach (var activation in slot.Activations.ToArray())
+            {
+                if (TryResolve(activation.ActorUri, out _, out _, out var actorTenant) && actorTenant == tenant)
+                {
+                    activation.Evict();
+                    slot.TryRemoveIdle(activation, true);
+                }
+            }
+        }
+
+        return Store.Enabled ? await Store.DeleteTenantAsync(tenant, token).ConfigureAwait(false) : 0;
     }
 }

@@ -69,6 +69,49 @@ public sealed partial class ActorType
     internal ActorTopology Topology { get; }
 
     /// <summary>
+    ///     GH-6256. The idle timeout after which an actor of this type is passivated, or null to keep it in memory
+    /// </summary>
+    public TimeSpan? IdleTimeout { get; internal set; }
+
+    /// <summary>
+    ///     The saga storage that keeps this actor type
+    /// </summary>
+    internal IActorPersistenceSupport? Persistence { get; set; }
+
+    /// <summary>
+    ///     The actor id in its own type, from the string in the actor's identity, or null when it cannot be parsed
+    /// </summary>
+    internal object? ParseId(string id)
+    {
+        if (IdType == typeof(string)) return id;
+        if (IdType == typeof(Guid)) return Guid.TryParse(id, out var g) ? g : null;
+        if (IdType == typeof(int)) return int.TryParse(id, out var i) ? i : null;
+        if (IdType == typeof(long)) return long.TryParse(id, out var l) ? l : null;
+
+        // A strong-typed identifier is not rebuilt from a string here; such an actor loads on its next message
+        return null;
+    }
+
+    /// <summary>
+    ///     A registry row for one actor of this type
+    /// </summary>
+    internal ActorRecord RecordFor(string identity, string id, string? tenantId, DateTimeOffset now)
+    {
+        var tenant = ActorIdentity.NormalizeTenant(tenantId);
+        return new ActorRecord
+        {
+            Uri = identity,
+            Alias = Alias,
+            Id = id,
+            TenantId = tenant,
+            Status = ActorStatus.Active,
+            PlacementHash = ActorIdentity.PlacementHash(PlacementKeyFor(identity, tenant)),
+            Created = now,
+            LastActivity = now
+        };
+    }
+
+    /// <summary>
     ///     The message types this actor type handles
     /// </summary>
     public IReadOnlyList<Type> MessageTypes => _messageIds.Enumerate().Select(x => x.Key).ToArray();

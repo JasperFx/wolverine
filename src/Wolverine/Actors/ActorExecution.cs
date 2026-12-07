@@ -26,28 +26,52 @@ public static class ActorExecution
     /// <summary>
     ///     Keep the actor in memory after its message succeeded, or forget it if the message completed it
     /// </summary>
-    public static ValueTask RetainAsync(MessageContext context, Saga? actor, CancellationToken cancellation)
+    public static async ValueTask RetainAsync(MessageContext context, Saga? actor, CancellationToken cancellation)
     {
+        if (actor == null) return;
+
         var activation = context.Envelope?.ActorActivation;
-        if (activation == null || actor == null) return ValueTask.CompletedTask;
+        if (context.Runtime is not WolverineRuntime { Actors: { } actors })
+        {
+            activation?.Evict();
+            return;
+        }
+
+        var type = actors.TypeFor(actor.GetType());
+        var id = type?.IdOf(actor);
+        if (type == null || id == null)
+        {
+            activation?.Evict();
+            return;
+        }
+
+        var identity = type.IdentityFor(id, context.TenantId);
+
+        // A starting message that carried no actor id went to an arbitrary slot, and InvokeAsync() runs a message
+        // outside any mailbox. The actor belongs to the slot its real identity hashes to, so only its own activation
+        // may keep a copy; the registry is kept up to date either way
+        var ours = activation != null && identity == activation.ActorUri;
 
         if (actor.IsCompleted())
         {
-            activation.Evict();
-            return ValueTask.CompletedTask;
+            if (ours)
+            {
+                activation!.Evict();
+                activation.IsRegistered = false;
+            }
+
+            await actors.CompleteAsync(identity, cancellation).ConfigureAwait(false);
+            return;
         }
 
-        if (context.Runtime is not WolverineRuntime { Actors: { } actors }) return ValueTask.CompletedTask;
-        var type = actors.TypeFor(actor.GetType());
-        var id = type?.IdOf(actor);
-        if (type == null || id == null) return ValueTask.CompletedTask;
+        if (ours)
+        {
+            activation!.Retain(actor);
+            await actors.RegisterAsync(activation, type, id, context.TenantId, cancellation).ConfigureAwait(false);
+            return;
+        }
 
-        // A starting message that carried no actor id went to an arbitrary slot. The actor it created belongs to the
-        // slot its real identity hashes to, so this slot must never keep a copy of it
-        if (type.IdentityFor(id, context.TenantId) != activation.ActorUri) return ValueTask.CompletedTask;
-
-        activation.Retain(actor);
-        return ValueTask.CompletedTask;
+        await actors.RegisterAsync(identity, type, id, context.TenantId, cancellation).ConfigureAwait(false);
     }
 }
 

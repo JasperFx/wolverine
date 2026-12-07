@@ -65,11 +65,41 @@ internal sealed class ActorSlot
         {
             if (_owned) return ValueTask.CompletedTask;
             _owned = true;
+
+            // Anything still in memory from an earlier ownership of this slot is stale by now
+            DropAll();
+
+            if (runtime is WolverineRuntime { Actors: not null } wolverineRuntime)
+            {
+                _owner = ActorSlotOwnership.Start(this, wolverineRuntime);
+            }
         }
 
-        // Anything still in memory from an earlier ownership of this slot is stale by now
-        DropAll();
         return ValueTask.CompletedTask;
+    }
+
+    private ActorSlotOwnership? _owner;
+
+    /// <summary>
+    ///     GH-6256. Completes once the slot's registered actors have been loaded into memory after this node acquired it
+    /// </summary>
+    internal Task Loaded
+    {
+        get
+        {
+            lock (_ownership) return _owner?.Loaded ?? Task.CompletedTask;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6256. The slot's background work while this node owns it, or null
+    /// </summary>
+    internal ActorSlotOwnership? Ownership
+    {
+        get
+        {
+            lock (_ownership) return _owner;
+        }
     }
 
     /// <summary>
@@ -77,16 +107,23 @@ internal sealed class ActorSlot
     ///     running handlers finished or the drain timed out, and the queued messages went back to the inbox for the
     ///     slot's next owner
     /// </summary>
-    internal ValueTask ReleasedAsync(IWolverineRuntime runtime)
+    internal async ValueTask ReleasedAsync(IWolverineRuntime runtime)
     {
+        ActorSlotOwnership? ownership;
         lock (_ownership)
         {
-            if (!_owned) return ValueTask.CompletedTask;
+            if (!_owned) return;
             _owned = false;
+            ownership = _owner;
+            _owner = null;
+        }
+
+        if (ownership != null)
+        {
+            await ownership.StopAsync();
         }
 
         DropAll();
-        return ValueTask.CompletedTask;
     }
 
     /// <summary>
@@ -170,6 +207,19 @@ internal sealed class ActorActivation
 
     public DateTimeOffset LastActivity { get; private set; }
 
+    /// <summary>
+    ///     GH-6256. Whether this node already recorded the actor in the registry since it activated it
+    /// </summary>
+    public bool IsRegistered { get; set; }
+
+    private long _stamp;
+
+    /// <summary>
+    ///     GH-6256. Moves on every message, so a load from outside the mailbox that started before a message can tell
+    ///     it would put back an older copy
+    /// </summary>
+    public long Stamp => Interlocked.Read(ref _stamp);
+
     public bool IsDropped
     {
         get
@@ -213,6 +263,7 @@ internal sealed class ActorActivation
             if (_dropped) return false;
 
             _mailbox.Enqueue(envelope);
+            Interlocked.Increment(ref _stamp);
             LastActivity = DateTimeOffset.UtcNow;
             if (_running) return false;
 
@@ -276,13 +327,30 @@ internal sealed class ActorActivation
     ///     Load the instance from outside a message, as the eager load at slot start does. Never replaces a copy a
     ///     message already put here
     /// </summary>
-    public bool TryPreload(Saga saga)
+    public bool TryPreload(Saga saga, long stamp)
     {
         lock (_locker)
         {
             if (_dropped || _instance != null || _running || Generation != Slot.Generation) return false;
+
+            // A message arrived after the load began, and may already have changed the actor
+            if (Interlocked.Read(ref _stamp) != stamp) return false;
+
             _instance = saga;
             return true;
+        }
+    }
+
+    /// <summary>
+    ///     The alias of the actor's type, from its identity
+    /// </summary>
+    public string Alias
+    {
+        get
+        {
+            var start = ActorIdentity.Scheme.Length + 3;
+            var end = ActorUri.IndexOf('/', start);
+            return end < 0 ? ActorUri[start..] : ActorUri[start..end];
         }
     }
 

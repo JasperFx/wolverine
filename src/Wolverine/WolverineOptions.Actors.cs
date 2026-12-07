@@ -36,6 +36,11 @@ public sealed partial class WolverineOptions
             // The registry and reminder tables in the main message store
             Durability.EnableActors = true;
 
+            Services.AddSingleton<IActorRegistry, ActorRegistry>();
+
+            // GH-6256. Runs IActorRegistry's stop and passivate controls inside the actor's own mailbox
+            Discovery.IncludeType(typeof(ActorControlHandler));
+
             // Ahead of every other route source: a message for an actor goes to its slot and nowhere else
             InternalRouteSources.Insert(0, new ActorRouteSource());
         }

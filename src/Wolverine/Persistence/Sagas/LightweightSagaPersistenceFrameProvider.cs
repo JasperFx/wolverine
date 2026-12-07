@@ -18,6 +18,19 @@ public class LightweightSagaPersistenceFrameProvider : IPersistenceFrameProvider
         return new LoadSagaOperation(actorType, actorId) { InMemoryActor = true };
     }
 
+    // GH-6256. The lightweight saga tables live in the message store, or in a tenant's database
+    public async Task<Saga?> LoadActorAsync(IWolverineRuntime runtime, Type actorType, object id, string? tenantId,
+        CancellationToken token)
+    {
+        var store = runtime.Storage is Wolverine.Persistence.Durability.MultiTenantedMessageStore tenanted
+            ? await tenanted.GetDatabaseAsync(tenantId).ConfigureAwait(false)
+            : runtime.Storage;
+
+        return store is ISagaStateLoader loader
+            ? await loader.LoadSagaAsync(actorType, id.GetType(), id, token).ConfigureAwait(false)
+            : null;
+    }
+
     // GH-3443: this provider claims EVERY saga (CanApply is true for any SagaChain, CanPersist for any
     // Saga type), so it is a catch-all exactly like the Marten / RavenDb / Polecat / CosmosDb / in-memory
     // providers - all of which set this. It was the one that missed the override, which left it sorting

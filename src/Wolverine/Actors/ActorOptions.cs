@@ -1,3 +1,4 @@
+using JasperFx.Core;
 using Wolverine.Configuration;
 using Wolverine.Runtime.Partitioning;
 
@@ -60,6 +61,70 @@ public sealed class ActorOptions
     {
         if (_topology != null) yield return _topology;
     }
+
+    private readonly Dictionary<Type, ActorTypeOptions> _types = new();
+    private readonly List<object> _declared = new();
+
+    /// <summary>
+    ///     GH-6256. Configure one actor type, such as the idle timeout after which its actors are passivated
+    /// </summary>
+    public ActorOptions ForActor<TActor>(Action<ActorTypeOptions> configure) where TActor : Actor
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        configure(OptionsFor(typeof(TActor)));
+        return this;
+    }
+
+    internal ActorTypeOptions OptionsFor(Type actorType)
+    {
+        if (!_types.TryGetValue(actorType, out var options))
+        {
+            options = new ActorTypeOptions();
+            _types[actorType] = options;
+        }
+
+        return options;
+    }
+
+    /// <summary>
+    ///     GH-6256. Declare a well-known actor by the message that starts it. At startup Wolverine inserts the actor's
+    ///     registry row only if it is absent, and only the node that inserted it sends the message, so several nodes
+    ///     starting together start the actor once. A declared actor keeps its row as Completed when it finishes, so it
+    ///     never runs again.
+    /// </summary>
+    /// <param name="startMessage">A message that starts an actor and carries its id</param>
+    public ActorOptions Declare(object startMessage)
+    {
+        ArgumentNullException.ThrowIfNull(startMessage);
+        _declared.Add(startMessage);
+        return this;
+    }
+
+    internal IReadOnlyList<object> Declared => _declared;
+
+    /// <summary>
+    ///     GH-6256. How often a slot looks for actors that have been idle longer than their type's idle timeout.
+    ///     Default 30 seconds
+    /// </summary>
+    public TimeSpan PassivationPollingTime { get; set; } = 30.Seconds();
+
+    /// <summary>
+    ///     GH-6256. How many registered actors a slot loads into memory at a time when it starts. Default 100
+    /// </summary>
+    public int LoadBatchSize { get; set; } = 100;
+}
+
+/// <summary>
+///     GH-6256. Configuration for one actor type
+/// </summary>
+public sealed class ActorTypeOptions
+{
+    /// <summary>
+    ///     Passivate an actor of this type after it has been idle this long: drop it from memory while it stays
+    ///     registered, its reminders still fire, and a message or a reminder loads it again. Off (null) by default, which
+    ///     keeps every registered actor in memory.
+    /// </summary>
+    public TimeSpan? IdleTimeout { get; set; }
 }
 
 /// <summary>
