@@ -13,7 +13,13 @@ internal class JsonResourceWriterPolicy : IResourceWriterPolicy
 
             if (Usage == JsonUsage.SystemTextJson)
             {
-                chain.Postprocessors.Add(new WriteJsonFrame(resourceVariable, chain.MissingResponseBodyStatusCode));
+                chain.Postprocessors.Add(new WriteJsonFrame(resourceVariable, chain.MissingResponseBodyStatusCode)
+                {
+                    // GH-6275
+                    MissingResourceProblem = chain.MissingResponseBodyWritesProblemDetails
+                        ? chain.MissingResponseBodyMessage
+                        : null
+                });
             }
             else
             {

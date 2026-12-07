@@ -560,8 +560,46 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
 
     public override Frame[] AddStopConditionIfNull(Variable variable)
     {
+        // GH-6275
+        if (WritesProblemDetailsForMissingResources())
+        {
+            Metadata.Produces<ProblemDetails>(404, "application/problem+json");
+            return
+            [
+                new WriteProblemDetailsIfNull(variable, null, $"Required {variable.VariableType.NameInCode()} was not found", 404)
+                {
+                    InPlaceOfEmpty404 = true
+                }
+            ];
+        }
+
         return [new SetStatusCodeAndReturnIfEntityIsNullFrame(variable)];
     }
+
+    /// <summary>
+    ///     GH-6275. Does a 404 for a missing resource on this endpoint carry a <c>ProblemDetails</c> body? Read off
+    ///     <see cref="ProblemDetailsIfMissingAttribute" /> / <see cref="NotFoundIfMissingAttribute" /> on the method,
+    ///     then on the class, then <see cref="WolverineHttpOptions.MissingResourceBody" />. Off unless one of them
+    ///     says so, so nothing changes for an existing endpoint.
+    /// </summary>
+    internal bool WritesProblemDetailsForMissingResources()
+    {
+        if (Method.Method.HasAttribute<ProblemDetailsIfMissingAttribute>()) return true;
+        if (Method.Method.HasAttribute<NotFoundIfMissingAttribute>()) return false;
+        if (Method.HandlerType.HasAttribute<ProblemDetailsIfMissingAttribute>()) return true;
+        if (Method.HandlerType.HasAttribute<NotFoundIfMissingAttribute>()) return false;
+
+        return _parent.MissingResourceBody == MissingResourceBody.ProblemDetails;
+    }
+
+    /// <summary>
+    ///     GH-6275. True when a null response body is answered with a 404 that carries a <c>ProblemDetails</c> body.
+    ///     Resolved with <see cref="MissingResponseBodyStatusCode" />; never true for an endpoint that answers 204.
+    /// </summary>
+    public bool MissingResponseBodyWritesProblemDetails { get; private set; }
+
+    internal string MissingResponseBodyMessage =>
+        $"Required {(HasResourceType() ? ResourceType!.NameInCode() : "resource")} was not found";
 
     /// <inheritdoc />
     /// <remarks>
@@ -687,6 +725,13 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         switch (requirement.OnMissing)
         {
             case OnMissing.Simple404:
+                // GH-6275. The endpoint or the application asked for a problem body with every missing resource
+                if (WritesProblemDetailsForMissingResources())
+                {
+                    Metadata.Produces<ProblemDetails>(404, "application/problem+json");
+                    return [new WriteProblemDetailsIfNull(data, identity, message, 404) { InPlaceOfEmpty404 = true }];
+                }
+
                 Metadata.Produces(404);
                 return [new SetStatusCodeAndReturnIfEntityIsNullFrame(data)];
                 
@@ -768,6 +813,15 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
             options.OnMissingResponseBody == OnMissingResponseBody.NoContent204 && IsReadOnlyEndpoint() ? 204 : 404;
     }
 
+    /// <summary>
+    ///     GH-6275. Called right after <see cref="ResolveMissingResponseBody" />, for every chain, explicit or not
+    /// </summary>
+    internal void ResolveMissingResponseBodyProblem()
+    {
+        MissingResponseBodyWritesProblemDetails =
+            MissingResponseBodyStatusCode == 404 && WritesProblemDetailsForMissingResources();
+    }
+
     private static bool tryReadMissingResponseBodyAttribute(MemberInfo member, out int statusCode)
     {
         if (member.HasAttribute<NoContentIfMissingAttribute>())
@@ -811,6 +865,15 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
 
     private void assertNotBothAttributes(MemberInfo member, string level)
     {
+        // GH-6275
+        if (member.HasAttribute<ProblemDetailsIfMissingAttribute>() && member.HasAttribute<NotFoundIfMissingAttribute>())
+        {
+            throw new InvalidOperationException(
+                $"HTTP endpoint {Method.HandlerType.FullNameInCode()}.{Method.Method.Name} has both " +
+                $"[ProblemDetailsIfMissing] and [NotFoundIfMissing] on the same {level}. These are mutually " +
+                "exclusive -- keep whichever one you meant.");
+        }
+
         if (member.HasAttribute<NoContentIfMissingAttribute>() && member.HasAttribute<NotFoundIfMissingAttribute>())
         {
             throw new InvalidOperationException(

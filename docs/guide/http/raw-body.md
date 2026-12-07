@@ -194,7 +194,7 @@ public async Task signed_webhook_reads_the_raw_bytes_and_the_json_model()
     (await result.ReadAsTextAsync()).ShouldBe("opened #6274");
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/raw_request_body_binding_6274.cs#L138-L156' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_testing_a_signed_webhook' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/raw_request_body_binding_6274.cs#L140-L158' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_testing_a_signed_webhook' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Only a JSON body can be read beside a raw body. A form or file upload beside a raw body fails at startup.

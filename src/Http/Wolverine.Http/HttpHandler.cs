@@ -111,6 +111,56 @@ public abstract partial class HttpHandler
         return Results.Problem(problems).ExecuteAsync(context);
     }
 
+    /// <summary>
+    ///     GH-6275. Write a missing resource as a <see cref="ProblemDetails" /> with <paramref name="statusCode" />,
+    ///     shaped by <see cref="WolverineHttpOptions.CustomizeMissingResourceProblem" /> when the application set it.
+    ///     <c>{Id}</c> in <paramref name="message" /> is replaced by the identity. Public only because generated code
+    ///     calls it.
+    /// </summary>
+    public Task WriteMissingResourceProblem(HttpContext context, int statusCode, string message, object? identity,
+        Type resourceType)
+    {
+        if (identity != null)
+        {
+            message = message.Replace("{Id}", identity.ToString());
+        }
+
+        var problems = new ProblemDetails
+        {
+            Status = statusCode,
+            Detail = message
+        };
+
+        _options.MissingResourceProblemCustomization?.Invoke(new MissingResource(context, resourceType, identity, problems));
+
+        return Results.Problem(problems).ExecuteAsync(context);
+    }
+
+    /// <summary>
+    ///     GH-6275. As <see cref="WriteJsonAsync{T}" />, but a null body is a 404 with a <see cref="ProblemDetails" />
+    ///     body. Public only because generated code calls it.
+    /// </summary>
+    public Task WriteJsonOrMissingProblemAsync<T>(HttpContext context, T? body, string missingMessage)
+    {
+        if (body == null)
+        {
+            return WriteMissingResourceProblem(context, 404, missingMessage, null, typeof(T));
+        }
+
+        return context.Response.WriteAsJsonAsync(body, _jsonOptions, context.RequestAborted);
+    }
+
+    /// <summary>
+    ///     GH-6275. As <see cref="WriteString" />, but a null string is a 404 with a <see cref="ProblemDetails" />
+    ///     body. Public only because generated code calls it.
+    /// </summary>
+    public Task WriteStringOrMissingProblem(HttpContext context, string? text, string missingMessage)
+    {
+        return text == null
+            ? WriteMissingResourceProblem(context, 404, missingMessage, null, typeof(string))
+            : WriteString(context, text);
+    }
+
     public Task WriteTenantIdNotFound(HttpContext context)
     {
         return Results.Problem(new ProblemDetails

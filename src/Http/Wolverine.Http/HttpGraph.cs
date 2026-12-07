@@ -102,6 +102,13 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
     internal bool RejectNullRequestBodies { get; set; }
 
     /// <summary>
+    /// GH-6275. Mirrors <see cref="WolverineHttpOptions.MissingResourceBody"/>, transferred before endpoint
+    /// discovery like <see cref="RejectUnparseableQueryValues"/>, because entity loads decide their stop frames
+    /// while the chain is being built
+    /// </summary>
+    internal MissingResourceBody MissingResourceBody { get; set; }
+
+    /// <summary>
     /// GH-4939. Mirrors <see cref="WolverineHttpOptions.ApplyCorrelationIdHeaderToAllEndpoints"/>; transferred
     /// before endpoint discovery, like <see cref="RejectUnparseableQueryValues"/>.
     /// </summary>
@@ -355,7 +362,11 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
 
         // After the API versioning expansion above so the per-version clones are covered too, and before
         // BuildEndpoint() below, which bakes the resolved status code into the endpoint's OpenAPI metadata.
-        foreach (var chain in _chains) chain.ResolveMissingResponseBody(wolverineHttpOptions);
+        foreach (var chain in _chains)
+        {
+            chain.ResolveMissingResponseBody(wolverineHttpOptions);
+            chain.ResolveMissingResponseBodyProblem();
+        }
 
         // Apply route prefix policy before other policies so that
         // downstream policies see the final route patterns

@@ -334,6 +334,101 @@ in the first place is a separate question, answered by
 `OnMissing` -- not `[NoContentIfMissing]` -- that decides the answer.
 :::
 
+### A ProblemDetails Body for a Missing Resource <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+
+By default every 404 for a missing resource has an empty body. A client that expects `application/problem+json`
+on every error has nothing to read. Wolverine can write a `ProblemDetails` body with that 404 instead, on every
+declarative path where the endpoint itself never sees the miss:
+
+* a `null` response body (JSON or `string`)
+* a `[Required]` parameter that is `null`
+* an `[Entity]` load, or a Marten, Polecat or Fisher aggregate or document attribute (`[ReadAggregate]`,
+  `[Aggregate]`, `[Document]`, `[WriteAggregate]`, ...), that finds nothing with the default `OnMissing.Simple404`
+
+Nothing changes unless you opt in. For one endpoint or endpoint class, use `[ProblemDetailsIfMissing]`.
+`[NotFoundIfMissing]` opts a single method back out to the empty 404:
+
+<!-- snippet: sample_problem_details_if_missing -->
+<a id='snippet-sample_problem_details_if_missing'></a>
+```cs
+// Every missing resource on these endpoints is a 404 with a ProblemDetails body
+// rather than an empty 404
+[ProblemDetailsIfMissing]
+public static class ProblemDetailsIfMissingEndpoints
+{
+    // A null response body
+    [WolverineGet("/missing/problem/widget/{id}")]
+    public static MissingWidget? GetWidget(int id) => null;
+
+    // A [Entity] load that finds nothing, with the default OnMissing.Simple404
+    [WolverineGet("/missing/problem/todo/{id}")]
+    public static Todo2 GetTodo([Entity] Todo2 todo) => todo;
+
+    // A Marten aggregate that does not exist
+    [WolverineGet("/missing/problem/order/{id}")]
+    public static Order GetOrder(Guid id, [ReadAggregate] Order order) => order;
+
+    // One endpoint opting back out to the empty 404
+    [NotFoundIfMissing]
+    [WolverineGet("/missing/problem/empty/{id}")]
+    public static MissingWidget? GetEmpty(int id) => null;
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/MissingResourceEndpoints.cs#L14-L37' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_problem_details_if_missing' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+It works on a `[Required]` parameter as well:
+
+<!-- snippet: sample_problem_details_if_missing_on_a_required_parameter -->
+<a id='snippet-sample_problem_details_if_missing_on_a_required_parameter'></a>
+```cs
+[ProblemDetailsIfMissing]
+[WolverineGet("/missing/problem/required/{id}")]
+public static string Get([Required] MissingWidget widget) => widget.Name;
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/MissingResourceEndpoints.cs#L43-L47' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_problem_details_if_missing_on_a_required_parameter' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+To turn it on for the whole application, set `WolverineHttpOptions.MissingResourceBody`. Optionally, use
+`CustomizeMissingResourceProblem()` to shape the problem from the resource type and the identity that was not found:
+
+<!-- snippet: sample_missing_resource_body_problem_details -->
+<a id='snippet-sample_missing_resource_body_problem_details'></a>
+```cs
+// Every missing resource answered with a 404 carries a ProblemDetails body
+opts.MissingResourceBody = MissingResourceBody.ProblemDetails;
+
+// Optionally, shape that problem
+opts.CustomizeMissingResourceProblem(missing =>
+{
+    missing.Problem.Title = $"No such {missing.ResourceType.Name}";
+    missing.Problem.Type = "https://example.com/problems/not-found";
+    if (missing.Identity != null)
+    {
+        missing.Problem.Extensions["id"] = missing.Identity;
+    }
+});
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/missing_resource_problem_details_6275.cs#L169-L183' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_missing_resource_body_problem_details' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- Jeremy to review -->
+
+A few rules:
+
+* A 204 still wins. An endpoint that answers a null body with `[NoContentIfMissing]` (or
+  `OnMissingResponseBody.NoContent204`) keeps its empty 204, and so does `OnMissing.EmptyContentWith204` on a load.
+* An explicit `OnMissing` other than `Simple404` on a load keeps its own answer: `ProblemDetailsWith400` is still a
+  400, and `ThrowException` still throws.
+* Unlike `OnMissingResponseBody.NoContent204`, the application wide setting reaches every HTTP method, since a
+  problem body still says "not found."
+* The OpenAPI description documents the 404 with the `ProblemDetails` schema and `application/problem+json`.
+* The hook also shapes the problems written by `OnMissing.ProblemDetailsWith404` and `OnMissing.ProblemDetailsWith400`.
+* Content negotiated (`WriteResponse`), union and Newtonsoft written response bodies still write an empty 404 for
+  a null body. A union can return a `ProblemDetails` case itself.
+
 ## Returning Strings
 
 To create an endpoint that writes a string with `content-type` = "text/plain", just return a string as your resource type, so `string`, `Task<string>`, or `ValueTask<string>`
@@ -420,7 +515,7 @@ The status code of a case comes from the ASP.NET Core `[ProducesResponseType]` a
 public static Task<ShipOutcome> ShipByInvoke(string kind, IMessageBus bus)
     => bus.InvokeAsync<ShipOutcome>(new ShipOrder("abc", kind));
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Compat.Tests/UnionEndpoints.cs#L83-L87' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_union_response_endpoint' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Compat.Tests/UnionEndpoints.cs#L91-L95' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_union_response_endpoint' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Wolverine generates a `switch` over the cases, and each case is written the way a resource of that type always is:
@@ -445,7 +540,7 @@ public static CreateOutcome Create(bool ok)
         ? new CreationResponse<CompatDto>("/union/things/1", new CompatDto("made"))
         : new ProblemDetails { Status = 422, Title = "Not today" };
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Compat.Tests/UnionEndpoints.cs#L93-L101' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_union_response_with_http_aware_cases' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Compat.Tests/UnionEndpoints.cs#L101-L109' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_union_response_with_http_aware_cases' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Every case is a response of its own in the OpenAPI metadata, so the endpoint above with `ShipOutcome` is described

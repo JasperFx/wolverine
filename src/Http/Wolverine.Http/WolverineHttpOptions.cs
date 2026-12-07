@@ -459,6 +459,31 @@ public class WolverineHttpOptions
     /// </remarks>
     public OnMissingResponseBody OnMissingResponseBody { get; set; } = OnMissingResponseBody.NotFound404;
 
+    /// <summary>
+    ///     GH-6275. What every 404 for a missing resource writes: an empty body (<see cref="MissingResourceBody.Empty" />,
+    ///     the default and the behaviour of every earlier version), or a <c>ProblemDetails</c> body
+    ///     (<see cref="MissingResourceBody.ProblemDetails" />). It covers a null response body, a <c>[Required]</c>
+    ///     parameter that is null, and an <c>[Entity]</c>, aggregate or document load that finds nothing with the
+    ///     default <c>OnMissing.Simple404</c>. Override per endpoint with <see cref="ProblemDetailsIfMissingAttribute" />
+    ///     or <see cref="NotFoundIfMissingAttribute" />, and per load with an explicit <c>OnMissing</c>.
+    /// </summary>
+    public MissingResourceBody MissingResourceBody { get; set; } = MissingResourceBody.Empty;
+
+    internal Action<MissingResource>? MissingResourceProblemCustomization { get; private set; }
+
+    /// <summary>
+    ///     GH-6275. Shape the <c>ProblemDetails</c> written for a missing resource -- its title, detail, type or
+    ///     extensions -- from the resource type and the identity that was not found. Applies wherever Wolverine writes
+    ///     a missing resource as a problem: under <see cref="MissingResourceBody.ProblemDetails" />,
+    ///     <see cref="ProblemDetailsIfMissingAttribute" />, or <c>OnMissing.ProblemDetailsWith404</c> /
+    ///     <c>OnMissing.ProblemDetailsWith400</c> on a load.
+    /// </summary>
+    public WolverineHttpOptions CustomizeMissingResourceProblem(Action<MissingResource> customize)
+    {
+        MissingResourceProblemCustomization = customize ?? throw new ArgumentNullException(nameof(customize));
+        return this;
+    }
+
     internal TenantIdDetection TenantIdDetection { get; } = new();
 
     internal Lazy<JsonSerializerOptions> JsonSerializerOptions { get; set; } = new(() => new JsonSerializerOptions());

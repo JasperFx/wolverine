@@ -234,7 +234,12 @@ public partial class HttpChain : IEndpointConventionBuilder
             // -- a null string used to throw out of HttpHandler.WriteString rather than answer anything at all.
             // Only document the status when the endpoint explicitly opted into one, so that fixing the null
             // string does not silently rewrite the OpenAPI of every string returning endpoint in the world.
-            if (MissingResponseBodyStatusCode != 404)
+            if (MissingResponseBodyWritesProblemDetails)
+            {
+                // GH-6275. Opted in, so documenting it reshapes nothing that existed before
+                Metadata.Produces<ProblemDetails>(404, "application/problem+json");
+            }
+            else if (MissingResponseBodyStatusCode != 404)
             {
                 Metadata.Produces(MissingResponseBodyStatusCode);
             }
@@ -247,7 +252,15 @@ public partial class HttpChain : IEndpointConventionBuilder
         // 404 unless this endpoint opted into an empty 204 for a null response body. Resolved by
         // ResolveMissingResponseBody() before this runs, and the same value the response writer emits,
         // so the generated OpenAPI cannot drift from what the endpoint actually returns.
-        Metadata.Produces(MissingResponseBodyStatusCode);
+        // GH-6275. A problem body with the 404 when the endpoint or the application opted into one
+        if (MissingResponseBodyWritesProblemDetails)
+        {
+            Metadata.Produces<ProblemDetails>(404, "application/problem+json");
+        }
+        else
+        {
+            Metadata.Produces(MissingResponseBodyStatusCode);
+        }
     }
 
     // GH-6266: one documented response per case of a union resource type
