@@ -311,8 +311,20 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         var responseBody = method.Creates.First();
 
         resourceType = responseBody.VariableType;
+
+        // GH-6272. An IAsyncEnumerable<T> is otherwise refused as a response (it cascades messages instead), so
+        // only [StreamResponse] makes it one
+        StreamedResponse = Resources.StreamedResponse.TryRead(method.Method, resourceType);
+        if (StreamedResponse != null) return true;
+
         return IsValidResponseType(resourceType);
     }
+
+    /// <summary>
+    ///     GH-6272. Set when the endpoint is marked <see cref="StreamResponseAttribute" /> and streams its
+    ///     <c>IAsyncEnumerable&lt;T&gt;</c> response
+    /// </summary>
+    internal Resources.StreamedResponse? StreamedResponse { get; private set; }
 
     public bool NoContent { get; }
 

@@ -206,6 +206,14 @@ public partial class HttpChain : IEndpointConventionBuilder
 
     private void establishResourceTypeMetadata(RouteEndpointBuilder builder)
     {
+        // GH-6272: the item type and the streamed content type
+        if (StreamedResponse is { } streamed)
+        {
+            Metadata.Produces(200, streamed.DescribedResponseType, streamed.ContentType);
+            Metadata.Produces(404);
+            return;
+        }
+
         if (tryApplyAsEndpointMetadataProvider(ResourceType, builder)) return;
 
         if (UnionResponse.TryRead(ResourceType, out var cases))

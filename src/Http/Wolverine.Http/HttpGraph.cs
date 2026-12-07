@@ -27,6 +27,7 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
 
     private readonly List<IResourceWriterPolicy> _builtInWriterPolicies =
     [
+        new StreamedResponseWriterPolicy(),
         new UnionResponseWriterPolicy(),
         new EmptyBody204Policy(),
         new StatusCodePolicy(),
