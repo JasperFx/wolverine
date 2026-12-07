@@ -378,6 +378,7 @@ from nowhere the model can see, is computed on the model rather than kept on a s
 model's `incompleteInformation` array and `describe-event-model` does not print it. See
 [A field from nowhere is a question](https://shared-libs.jasperfx.net/event-modeling/hotspots#a-field-from-nowhere-is-a-question).
 
+<!-- Jeremy to review -->
 Labels are not in that report either. A type or a field with an
 [`[EventModelLabel]`](https://shared-libs.jasperfx.net/event-modeling/declaring#labels-in-the-domain-language) carries
 its label on the JSON descriptor, for a canvas to show. `describe-event-model`, the Mermaid diagram and the EM Spec JSON
@@ -389,6 +390,8 @@ back into type names.
 Beside the roles above, Wolverine fills the Event Model's round-two roles (JasperFx 3.17: jasperfx#1297, #1298
 and #1299) from facts the running application already has. Nothing is read out of a method body: every fact below
 comes from a registration, an attribute, a signature, a return type or an XML documentation comment.
+
+<!-- Jeremy to review: the new `Shapes` label text and the `Labels` row in the table below -->
 
 | Role | Where it comes from |
 | --- | --- |

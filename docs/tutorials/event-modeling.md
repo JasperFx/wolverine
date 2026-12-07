@@ -856,6 +856,7 @@ writes it as EM Spec JSON, the `config.json` eventmodelers.ai opens and `critter
 runs the other way too. See [Exporting the Event Model](/guide/command-line#exporting-the-event-model) for everything
 else the export can do.
 
+<!-- Jeremy to review (no 7.0 badge on this tip yet) -->
 ::: tip
 If the code is written in English and the people who read the canvas speak another language, put
 `[EventModelLabel("Termin bestätigt")]` on `AppointmentConfirmed`, and on any member or record parameter whose field
