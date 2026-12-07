@@ -358,6 +358,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                         {text: 'Idempotency Keys', link: '/guide/http/deduplication'},
                         {text: 'Caching', link: '/guide/http/caching'},
                         {text: 'Conditional Requests', link: '/guide/http/conditional-requests'},
+                        {text: 'PATCH and Partial Updates', link: '/guide/http/patch'},
                         {text: 'Output Caching', link: '/guide/http/output-caching'},
                         {text: 'Rate Limiting', link: '/guide/http/rate-limiting'},
                         {text: 'Streaming and SSE', link: '/guide/http/streaming'},

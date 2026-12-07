@@ -1030,6 +1030,11 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
                 Metadata.Accepts(RequestType, false, declaredAccepts.ContentTypes[0],
                     declaredAccepts.ContentTypes[1..]);
             }
+            else if (MergePatchTypes.IsMergePatch(RequestType))
+            {
+                // GH-6277: a JSON Merge Patch body, under its own media type or plain JSON
+                Metadata.Accepts(RequestType, false, "application/merge-patch+json", "application/json");
+            }
             else if (ContentTypeReaders(RequestType) is { Count: > 0 } readers)
             {
                 // GH-6278: every content type a [Reads] method reads, then JSON

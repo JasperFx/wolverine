@@ -22,6 +22,7 @@ using Wolverine.FluentValidation;
 using Wolverine.Http;
 using Wolverine.Http.ApiVersioning;
 using Wolverine.Http.FluentValidation;
+using Wolverine.Http.JsonPatch;
 using Wolverine.Http.Marten;
 using Wolverine.Http.Tests.DifferentAssembly.Validation;
 using Wolverine.Http.Transport;
@@ -325,6 +326,11 @@ public class Program
             // into the Wolverine.HTTP library
             opts.UseDataAnnotationsValidationProblemDetailMiddleware();
 
+            #endregion
+
+            #region sample_use_json_patch
+            // GH-6277: JsonPatchDocument<T> request bodies, from WolverineFx.Http.JsonPatch
+            opts.UseJsonPatch();
             #endregion
 
             opts.UseApiVersioning(v =>
