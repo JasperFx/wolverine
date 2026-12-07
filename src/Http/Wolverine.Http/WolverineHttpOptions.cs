@@ -490,6 +490,17 @@ public class WolverineHttpOptions
     public bool ConditionalRequestsOnAllEndpoints { get; set; }
 
     /// <summary>
+    ///     GH-6278. RFC 9110 content negotiation for every endpoint, as
+    ///     <see cref="ContentNegotiation.NegotiateMediaTypesAttribute" /> does for one: the <c>Accept</c> header picks
+    ///     among an endpoint's <c>[Writes]</c> writers by quality, wildcards and structured suffixes, with a 406 when
+    ///     nothing matches, and the request <c>Content-Type</c> picks among its <c>[Reads]</c> readers and JSON, with a
+    ///     415 when none reads it. Off by default, because it changes which requests succeed: a <c>[Writes]</c>
+    ///     endpoint otherwise matches <c>Accept</c> by substring and falls back to JSON, and <c>[Reads]</c> methods are
+    ///     otherwise ignored. Endpoints without <c>[Writes]</c> or <c>[Reads]</c> methods are not affected.
+    /// </summary>
+    public bool NegotiateMediaTypes { get; set; }
+
+    /// <summary>
     ///     GH-6275. Shape the <c>ProblemDetails</c> written for a missing resource -- its title, detail, type or
     ///     extensions -- from the resource type and the identity that was not found. Applies wherever Wolverine writes
     ///     a missing resource as a problem: under <see cref="MissingResourceBody.ProblemDetails" />,

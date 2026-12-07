@@ -1,3 +1,4 @@
+using Wolverine.Util;
 using System.Reflection;
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
@@ -29,7 +30,11 @@ internal class ContentNegotiationWriterPolicy : IResourceWriterPolicy
         resourceVariable.OverrideName(resourceVariable.Usage + "_response");
 
         chain.Postprocessors.Add(new ContentNegotiationWriteFrame(resourceVariable, writers, chain.ConnegMode,
-            chain.MissingResponseBodyStatusCode));
+            chain.MissingResponseBodyStatusCode)
+        {
+            // GH-6278
+            Negotiate = chain.NegotiatesMediaTypes
+        });
 
         return true;
     }
@@ -103,8 +108,55 @@ internal class ContentNegotiationWriteFrame : AsyncFrame
         yield return _httpContext;
     }
 
+    /// <summary>
+    ///     GH-6278. Negotiate per RFC 9110 rather than by substring
+    /// </summary>
+    public bool Negotiate { get; init; }
+
+    private void writeNegotiated(GeneratedMethod method, ISourceWriter writer)
+    {
+        // In Loose mode JSON is offered first, so a request that accepts anything gets what it always got
+        var offered = _mode == ConnegMode.Loose
+            ? _writers.Select(x => x.ContentType).Prepend("application/json").ToList()
+            : _writers.Select(x => x.ContentType).ToList();
+
+        writer.WriteComment("GH-6278: RFC 9110 content negotiation on the Accept header, 406 when nothing matches");
+        writer.Write(
+            $"var writerIndex = {typeof(HttpHandler).FullNameInCode()}.{nameof(HttpHandler.NegotiateWriter)}({_httpContext!.Usage}, {string.Join("|", offered).ToStringLiteral()});");
+
+        var index = 0;
+        if (_mode == ConnegMode.Loose)
+        {
+            writer.Write($"BLOCK:if (writerIndex == {index++})");
+            writer.Write(
+                $"await {nameof(HttpHandler.WriteJsonAsync)}({_httpContext.Usage}, {_resourceVariable.Usage}, {_missingStatusCode});");
+            writer.FinishBlock();
+        }
+
+        foreach (var contentWriter in _writers)
+        {
+            writer.Write($"BLOCK:{(index == 0 ? "if" : "else if")} (writerIndex == {index++})");
+            writer.Write($"{_httpContext.Usage}.Response.ContentType = \"{contentWriter.ContentType}\";");
+            var call = BuildMethodCall(contentWriter);
+            writer.Write(contentWriter.IsAsync ? $"await {call};" : $"{call};");
+            writer.FinishBlock();
+        }
+
+        writer.Write("BLOCK:else");
+        writer.Write($"{_httpContext.Usage}.Response.StatusCode = 406;");
+        writer.FinishBlock();
+
+        Next?.GenerateCode(method, writer);
+    }
+
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
+        if (Negotiate)
+        {
+            writeNegotiated(method, writer);
+            return;
+        }
+
         writer.WriteComment("Content negotiation: selecting response writer based on Accept header");
         writer.Write($"var acceptHeader = {_httpContext!.Usage}.Request.Headers.Accept.ToString();");
         writer.BlankLine();

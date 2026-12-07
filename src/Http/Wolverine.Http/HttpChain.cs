@@ -111,6 +111,27 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
     /// </summary>
     internal bool UsesBindAsyncForParameters => _parent.UseBindAsyncForParameters;
 
+    /// <summary>
+    ///     GH-6278. True when this endpoint negotiates media types per RFC 9110:
+    ///     <see cref="NegotiateMediaTypesAttribute" /> on the method or class, or
+    ///     <see cref="WolverineHttpOptions.NegotiateMediaTypes" />
+    /// </summary>
+    public bool NegotiatesMediaTypes => Method.Method.HasAttribute<NegotiateMediaTypesAttribute>() ||
+                                        Method.HandlerType.HasAttribute<NegotiateMediaTypesAttribute>() ||
+                                        _parent.NegotiateMediaTypes;
+
+    private List<ContentTypeReader>? _contentTypeReaders;
+
+    /// <summary>
+    ///     GH-6278. The [Reads] methods that read this endpoint's request body when it negotiates media types. Empty
+    ///     otherwise, so [Reads] keeps being ignored for every other endpoint
+    /// </summary>
+    internal IReadOnlyList<ContentTypeReader> ContentTypeReaders(Type requestType)
+    {
+        if (!NegotiatesMediaTypes) return [];
+        return _contentTypeReaders ??= ContentTypeReader.Discover(Method.HandlerType, requestType);
+    }
+
     private string? _fileName;
     private string? _typeNameOverride;
     private readonly List<string> _httpMethods = [];
@@ -1008,6 +1029,12 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
             {
                 Metadata.Accepts(RequestType, false, declaredAccepts.ContentTypes[0],
                     declaredAccepts.ContentTypes[1..]);
+            }
+            else if (ContentTypeReaders(RequestType) is { Count: > 0 } readers)
+            {
+                // GH-6278: every content type a [Reads] method reads, then JSON
+                Metadata.Accepts(RequestType, false, readers[0].ContentType,
+                    readers.Skip(1).Select(x => x.ContentType).Append("application/json").ToArray());
             }
             else
             {
