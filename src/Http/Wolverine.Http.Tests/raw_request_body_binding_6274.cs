@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using Alba;
+using Microsoft.AspNetCore.Builder;
 using System.Text;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Attributes;
@@ -236,42 +238,108 @@ public class raw_request_body_binding_6274 : IntegrationContext
     }
 }
 
-// The failure modes refuse the endpoint when its chain is built, before any request could reach it. As with
-// the GH-3648 guards, these intentionally invalid endpoints carry [WolverineIgnore] so the shared application
-// host never discovers them, and ChainFor builds them directly.
+// The failure modes refuse the endpoint while the host maps it, before any request could reach it. These
+// intentionally invalid endpoints carry [WolverineIgnore] so no other host discovers them; each test starts an
+// Alba host that names its one endpoint type explicitly, which maps it in spite of [WolverineIgnore].
 public class raw_request_body_guards_6274
 {
-    [Fact]
-    public void a_stream_beside_a_json_body_is_refused()
+    private static async Task<IAlbaHost> startHostAsync(Type endpointType)
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
-            HttpChain.ChainFor(typeof(RawStreamAndJsonEndpoint), nameof(RawStreamAndJsonEndpoint.Post)));
+        var builder = WebApplication.CreateBuilder([]);
+
+        builder.Host.UseWolverine(opts =>
+        {
+            opts.Durability.Mode = DurabilityMode.MediatorOnly;
+            opts.ApplicationAssembly = typeof(raw_request_body_guards_6274).Assembly;
+            opts.Discovery.DisableConventionalDiscovery();
+        });
+
+        builder.Services.AddWolverineHttp();
+
+        return await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
+            opts.CustomizeHttpEndpointDiscovery(q =>
+            {
+                q.Excludes.WithCondition("Not the endpoint under test", t => t != endpointType);
+                q.Includes.WithCondition("The [WolverineIgnore] endpoint under test", t => t == endpointType);
+            })));
+    }
+
+    private static async Task<InvalidOperationException> startupFailureFor(Type endpointType)
+    {
+        var ex = await Should.ThrowAsync<Exception>(async () =>
+        {
+            await using var host = await startHostAsync(endpointType);
+        });
+
+        return findGuardFailure(ex) ?? throw new ShouldAssertException(
+            $"Expected an InvalidOperationException from the raw body guard, but got {ex}");
+    }
+
+    private static InvalidOperationException? findGuardFailure(Exception? ex)
+    {
+        while (ex != null)
+        {
+            if (ex is InvalidOperationException invalid) return invalid;
+            if (ex is AggregateException aggregate)
+            {
+                foreach (var inner in aggregate.InnerExceptions)
+                {
+                    if (findGuardFailure(inner) is { } found) return found;
+                }
+            }
+
+            ex = ex.InnerException;
+        }
+
+        return null;
+    }
+
+    [Fact]
+    public async Task an_explicitly_named_valid_endpoint_maps_and_answers()
+    {
+        // The control: a failure in the tests below comes from the guard, not from discovery
+        await using var host = await startHostAsync(typeof(RawGuardControlEndpoint));
+        await host.Scenario(x =>
+        {
+            x.Post.Text("hello").ToUrl("/raw-guard/control");
+            x.ContentShouldBe("hello");
+        });
+    }
+
+    [Fact]
+    public async Task a_stream_beside_a_json_body_is_refused()
+    {
+        var ex = await startupFailureFor(typeof(RawStreamAndJsonEndpoint));
         ex.Message.ShouldContain("can only be read once");
     }
 
     [Fact]
-    public void a_raw_body_on_a_get_is_refused()
+    public async Task a_raw_body_on_a_get_is_refused()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
-            HttpChain.ChainFor(typeof(RawBodyOnGetEndpoint), nameof(RawBodyOnGetEndpoint.Get)));
+        var ex = await startupFailureFor(typeof(RawBodyOnGetEndpoint));
         ex.Message.ShouldContain("carries no body");
     }
 
     [Fact]
-    public void an_unsupported_raw_body_type_is_refused()
+    public async Task an_unsupported_raw_body_type_is_refused()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
-            HttpChain.ChainFor(typeof(RawBodyOfWrongTypeEndpoint), nameof(RawBodyOfWrongTypeEndpoint.Post)));
+        var ex = await startupFailureFor(typeof(RawBodyOfWrongTypeEndpoint));
         ex.Message.ShouldContain("cannot hold a raw request body");
     }
 
     [Fact]
-    public void a_raw_body_beside_a_form_is_refused()
+    public async Task a_raw_body_beside_a_form_is_refused()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
-            HttpChain.ChainFor(typeof(RawBodyAndFormEndpoint), nameof(RawBodyAndFormEndpoint.Post)));
+        var ex = await startupFailureFor(typeof(RawBodyAndFormEndpoint));
         ex.Message.ShouldContain("a form binding");
     }
+}
+
+[WolverineIgnore]
+public static class RawGuardControlEndpoint
+{
+    [WolverinePost("/raw-guard/control")]
+    public static string Post([RawBody] string body) => body;
 }
 
 public record RawGuardPayload(string Name);
