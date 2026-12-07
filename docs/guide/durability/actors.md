@@ -266,10 +266,15 @@ Derive from `EventSourcedActor` instead to keep the actor's state as its own eve
 It's an [event-sourced saga](/guide/durability/event-sourced-sagas) with all the same conventions, plus everything an
 actor gets: its own mailbox on its own node, the registry and reminders. The stream version is the fence.
 
-::: info
-An event-sourced actor is read from its stream for every message for now. With the inline snapshot Wolverine registers
-for event-sourced sagas, that's a single read.
-:::
+<!-- Jeremy to review -->
+An event-sourced actor stays in memory between messages too. Wolverine plugs the actor's slot into the event store's
+own write cache for `FetchForWriting`, the one Marten, Polecat and Fisher share. When a message for the actor runs,
+the store is handed the copy the slot keeps in memory, so it reads only the stream's version and not the snapshot.
+After a successful commit the store hands the copy back, brought forward past the events the message appended.
+
+The first message after the actor's slot starts on a node loads it from the store, and so does the next message after
+any failure, because a copy is only handed back after a commit. The version check on every append is still there,
+so an event appended to the actor's stream from outside the actor is never missed: the next message sees it.
 
 ## Long-Running Work
 

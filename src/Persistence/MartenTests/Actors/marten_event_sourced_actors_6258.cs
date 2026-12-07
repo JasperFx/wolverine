@@ -11,6 +11,7 @@ using Wolverine.Actors;
 using Wolverine.Attributes;
 using Wolverine.Marten;
 using Wolverine.Postgresql;
+using Wolverine.Runtime;
 using Wolverine.Tracking;
 
 namespace MartenTests.Actors;
@@ -24,6 +25,7 @@ public class marten_event_sourced_actors_6258 : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         AccountActor.Statements.Clear();
+        AccountActor.DepositsSeen.Clear();
 
         _host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
@@ -98,6 +100,32 @@ public class marten_event_sourced_actors_6258 : IAsyncLifetime
     }
 
     [Fact]
+    public async Task the_actor_stays_in_memory_and_the_store_fast_forwards_it_after_each_commit()
+    {
+        var id = Guid.NewGuid();
+        await sendAsync(new OpenAccount(id));
+
+        for (var i = 1; i <= 6; i++)
+        {
+            await sendAsync(new Deposit(id, i));
+        }
+
+        // Every deposit ran against the state every deposit before it left
+        var seen = AccountActor.DepositsSeen[id].ToArray();
+        seen.Select(x => x.BalanceBefore).ShouldBe([0m, 1m, 3m, 6m, 10m, 15m]);
+
+        // The first deposit loaded the actor from the store. Every one after it was handed the copy its slot keeps in
+        // memory, which the store's inline projection fast-forwarded after the commit
+        seen.Skip(1).Select(x => x.Instance).Distinct().Count().ShouldBe(1);
+
+        var identity = $"actor://account/{id}";
+        var actors = _host.GetRuntime().Actors!;
+        actors.TryResolve(identity, out var type, out _, out var tenant).ShouldBeTrue();
+        actors.SlotFor(type, identity, tenant).TryFind(identity, out var activation).ShouldBeTrue();
+        activation.IsLoaded.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task an_append_from_outside_the_actor_is_seen_by_its_next_message()
     {
         var id = Guid.NewGuid();
@@ -162,6 +190,10 @@ public class AccountActor : EventSourcedActor
 {
     public static readonly ConcurrentDictionary<Guid, int> Statements = new();
 
+    // GH-6258 / C4: the instance each deposit ran against, and the balance it saw
+    public static readonly ConcurrentDictionary<Guid, ConcurrentQueue<(int Instance, decimal BalanceBefore)>> DepositsSeen =
+        new();
+
     public Guid Id { get; set; }
     public decimal Balance { get; set; }
     public List<decimal> Deposits { get; set; } = new();
@@ -169,7 +201,12 @@ public class AccountActor : EventSourcedActor
 
     public static AccountOpened Start(OpenAccount command) => new(command.Id);
 
-    public Deposited Handle(Deposit command) => new(command.Amount);
+    public Deposited Handle(Deposit command)
+    {
+        DepositsSeen.GetOrAdd(Id, _ => new ConcurrentQueue<(int, decimal)>())
+            .Enqueue((System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this), Balance));
+        return new Deposited(command.Amount);
+    }
 
     public StatementSent Handle(MonthlyStatement statement)
     {

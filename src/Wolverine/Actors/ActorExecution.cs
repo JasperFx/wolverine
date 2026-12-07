@@ -52,6 +52,33 @@ public static class ActorExecution
     }
 
     /// <summary>
+    ///     GH-6258 / C4. Called just before an event-sourced actor's stream is fetched for writing: when the message came
+    ///     through the actor's own mailbox, the event store's write cache serves this actor from the copy its slot keeps
+    ///     in memory (<see cref="ActorAggregateWriteCache" />), and gets the fast-forwarded copy back after the commit
+    /// </summary>
+    public static void EnterEventSourced(MessageContext context, Type actorType, object? actorId)
+    {
+        var activation = context.Envelope?.ActorActivation;
+        if (activation == null || actorId == null || context.Runtime is not WolverineRuntime { Actors: { } actors })
+        {
+            ActorAggregateWriteCache.Leave();
+            return;
+        }
+
+        var type = actors.TypeFor(actorType);
+        var id = ActorIdentity.IdToString(actorId);
+
+        // A starting message that carried no actor id ran in an arbitrary slot, which must not keep the actor
+        if (type == null || type.IdentityFor(id, context.TenantId) != activation.ActorUri)
+        {
+            ActorAggregateWriteCache.Leave();
+            return;
+        }
+
+        ActorAggregateWriteCache.Enter(activation, actorType, id);
+    }
+
+    /// <summary>
     ///     GH-6258. As <see cref="RetainAsync" /> for an event-sourced actor, which is never kept in memory: keep its
     ///     registry row and reminders up to date once its message succeeded
     /// </summary>
@@ -104,8 +131,8 @@ public static class ActorExecution
             return;
         }
 
-        // GH-6258. An event-sourced actor is fetched from its stream for every message (its inline snapshot makes that
-        // one read), so nothing is kept in memory for it
+        // GH-6258 / C4. An event-sourced actor is kept in memory by the event store's write cache instead, which hands it
+        // back fast-forwarded after the commit (ActorAggregateWriteCache)
         if (ours && actor != null && actor is not EventSourcedSaga)
         {
             activation!.Retain(actor);
@@ -365,6 +392,38 @@ internal class EventSourcedActorFrame : AsyncFrame
                 $"await {execution}.{nameof(ActorExecution.RetainEventSourcedAsync)}<{actor}>({_context!.Usage}, {_stream.Usage}, {_actor.Usage}, {_actorId.Usage}, {_cancellation!.Usage}).ConfigureAwait(false);");
         }
 
+        Next?.GenerateCode(method, writer);
+    }
+}
+
+/// <summary>
+///     GH-6258 / C4. Runs just before an event-sourced actor's stream is fetched for writing, so the event store's write
+///     cache can serve the actor from its slot's memory
+/// </summary>
+internal class EnterEventSourcedActorFrame : SyncFrame
+{
+    private readonly Type _actorType;
+    private readonly Variable _actorId;
+    private Variable? _context;
+
+    public EnterEventSourcedActorFrame(Type actorType, Variable actorId)
+    {
+        _actorType = actorType;
+        _actorId = actorId;
+        uses.Add(actorId);
+    }
+
+    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
+    {
+        _context = chain.FindVariable(typeof(MessageContext));
+        yield return _context;
+    }
+
+    public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Let the event store's write cache serve this actor from the copy its slot keeps in memory");
+        writer.Write(
+            $"{typeof(ActorExecution).FullNameInCode()}.{nameof(ActorExecution.EnterEventSourced)}({_context!.Usage}, typeof({_actorType.FullNameInCode()}), {_actorId.Usage});");
         Next?.GenerateCode(method, writer);
     }
 }

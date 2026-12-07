@@ -109,6 +109,10 @@ internal sealed class ActorSlotOwnership
         activation.IsRegistered = true;
         var stamp = activation.Stamp;
 
+        // GH-6258 / C4. An event-sourced actor is held in memory with the stream version it reflects, which only the
+        // event store's write cache knows, so it is loaded by its first message rather than eagerly
+        if (type.Type.IsAssignableTo(typeof(EventSourcedActor))) return;
+
         var id = type.ParseId(row.Id);
         if (id == null) return;
 

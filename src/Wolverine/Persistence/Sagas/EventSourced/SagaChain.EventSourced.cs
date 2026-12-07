@@ -70,6 +70,9 @@ public partial class SagaChain
 
         var list = new List<Frame> { findSagaId, load, guard };
 
+        // GH-6258 / C4: an event-sourced actor's fetch is served from its slot's memory through the store's write cache
+        if (IsActor) list.Insert(1, new Wolverine.Actors.EnterEventSourcedActorFrame(SagaType, sagaId));
+
         var frames = Middleware.Concat(container.TryCreateConstructorFrames(Handlers)).Concat(list).Concat(Postprocessors)
             .Concat(PostCommitPostprocessors)
             .ToList();

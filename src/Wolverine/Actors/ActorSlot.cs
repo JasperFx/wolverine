@@ -385,6 +385,49 @@ internal sealed class ActorActivation
         }
     }
 
+    // GH-6258. The stream version an event-sourced actor held in _instance reflects, or 0
+    private long _version;
+
+    /// <summary>
+    ///     GH-6258. Take the event-sourced actor held in memory, with the stream version it reflects, for the event
+    ///     store's FetchForWriting in the actor's own message. Taking leaves nothing behind: the store writes the
+    ///     instance back only after a successful commit
+    /// </summary>
+    public bool TryTakeEventSourced([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Saga? saga, out long version)
+    {
+        lock (_locker)
+        {
+            saga = _instance;
+            version = _version;
+            _instance = null;
+            _version = 0;
+
+            if (saga != null && version > 0) return true;
+
+            saga = null;
+            version = 0;
+            return false;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6258. Keep the event-sourced actor the event store wrote back after a successful commit, unless this
+    ///     activation already holds a newer one
+    /// </summary>
+    public bool RetainEventSourced(Saga saga, long version)
+    {
+        lock (_locker)
+        {
+            if (_dropped || Generation != Slot.Generation || version <= 0) return false;
+            if (_instance != null && _version > version) return false;
+
+            _instance = saga;
+            _version = version;
+            LastActivity = DateTimeOffset.UtcNow;
+            return true;
+        }
+    }
+
     /// <summary>
     ///     Keep the instance after a message succeeded
     /// </summary>
@@ -438,6 +481,7 @@ internal sealed class ActorActivation
         lock (_locker)
         {
             _instance = null;
+            _version = 0;
         }
     }
 
