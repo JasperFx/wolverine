@@ -15,6 +15,7 @@ namespace PostgresqlTests.Actors;
 
 // GH-5632. "Keep until" retention for the registry rows of completed actors: kept for as long as the actor type says,
 // then purged by the actor's own slot, while a declared actor's Completed row is never purged
+[Collection("actors")]
 public class completed_actor_retention_5632 : IAsyncLifetime
 {
     private const string Schema = "actors_5632";

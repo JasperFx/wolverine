@@ -19,6 +19,7 @@ namespace PostgresqlTests.Actors;
 
 // GH-6259. Long-running work as actors: stepped work that survives its slot moving, a long-running step cancelled from
 // outside the mailbox while it reports progress, and an actor type with slots of its own
+[Collection("actors")]
 public class long_running_actors_6259 : IAsyncLifetime
 {
     private const string Schema = "actors_6259";
@@ -95,7 +96,7 @@ public class long_running_actors_6259 : IAsyncLifetime
     public async Task a_stepped_import_pauses_and_resumes_between_steps_and_applies_every_chunk_once()
     {
         var id = Guid.NewGuid();
-        await _host.MessageBus().SendAsync(new StartImport(id, 20));
+        await _host.MessageBus().SendAsync(new StartImport(id, 20, ChunkWorkMilliseconds: 50));
 
         await Poll.UntilAsync(() => ImportActor.Applied.Count(x => x.Id == id) >= 3, 30.Seconds());
 
@@ -119,7 +120,7 @@ public class long_running_actors_6259 : IAsyncLifetime
     public async Task a_stepped_import_survives_its_slot_moving_and_applies_every_chunk_once()
     {
         var id = Guid.NewGuid();
-        await _host.MessageBus().SendAsync(new StartImport(id, 30));
+        await _host.MessageBus().SendAsync(new StartImport(id, 30, ChunkWorkMilliseconds: 50));
 
         await Poll.UntilAsync(() => ImportActor.Applied.Count(x => x.Id == id) >= 5, 30.Seconds());
 
@@ -241,10 +242,15 @@ public class ImportActor : Actor
     public bool Paused { get; set; }
     public bool HasParkedStep { get; set; }
 
+    // How long each chunk's work takes. A local self-sent step takes about a millisecond, so without some work a short
+    // import can finish before a test gets a pause into its mailbox
+    public int ChunkWorkMilliseconds { get; set; }
+
     // One chunk per message: the cursor is saved in the same transaction as the chunk's work, and the next step is a
     // message the actor sends itself through the outbox
     public static (ImportActor, ImportChunk) Start(StartImport command) =>
-        (new ImportActor { Id = command.Id, Total = command.Chunks }, new ImportChunk(command.Id));
+        (new ImportActor { Id = command.Id, Total = command.Chunks, ChunkWorkMilliseconds = command.ChunkWorkMilliseconds },
+            new ImportChunk(command.Id));
 
     public void Handle(PauseImport command) => Paused = true;
 
@@ -257,8 +263,10 @@ public class ImportActor : Actor
         return new ImportChunk(Id);
     }
 
-    public ImportChunk? Handle(ImportChunk chunk)
+    public async Task<ImportChunk?> Handle(ImportChunk chunk)
     {
+        if (ChunkWorkMilliseconds > 0 && !Paused) await Task.Delay(ChunkWorkMilliseconds);
+
         if (Paused)
         {
             HasParkedStep = true;
@@ -278,7 +286,7 @@ public class ImportActor : Actor
     }
 }
 
-public record StartImport(Guid Id, int Chunks);
+public record StartImport(Guid Id, int Chunks, int ChunkWorkMilliseconds = 0);
 
 public record ImportChunk(Guid Id);
 

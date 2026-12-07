@@ -269,6 +269,7 @@ public class CounterActor : Actor
     public static readonly ConcurrentDictionary<Guid, List<int>> Seen = new();
     public static readonly ConcurrentDictionary<Guid, List<int>> InstancesHandling = new();
     public static readonly ConcurrentDictionary<Guid, bool> Exploded = new();
+    public static readonly ConcurrentDictionary<Guid, int> SlowRuns = new();
 
     private static TaskCompletionSource _gate = completed();
     public static TaskCompletionSource Holding = new();
@@ -286,6 +287,7 @@ public class CounterActor : Actor
         Seen.Clear();
         InstancesHandling.Clear();
         Exploded.Clear();
+        SlowRuns.Clear();
         _gate = completed();
     }
 
@@ -323,6 +325,7 @@ public class CounterActor : Actor
     {
         Holding.TrySetResult();
         await _gate.Task;
+        SlowRuns.AddOrUpdate(Id, 1, (_, n) => n + 1);
         Count++;
         record();
     }
