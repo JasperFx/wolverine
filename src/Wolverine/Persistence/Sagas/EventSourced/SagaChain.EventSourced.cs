@@ -70,9 +70,14 @@ public partial class SagaChain
 
         var list = new List<Frame> { findSagaId, load, guard };
 
-        return Middleware.Concat(container.TryCreateConstructorFrames(Handlers)).Concat(list).Concat(Postprocessors)
+        var frames = Middleware.Concat(container.TryCreateConstructorFrames(Handlers)).Concat(list).Concat(Postprocessors)
             .Concat(PostCommitPostprocessors)
             .ToList();
+
+        // GH-6258: an event-sourced actor's registry row and reminders are kept up to date once its message succeeded
+        if (IsActor) frames.Add(Wolverine.Actors.EventSourcedActorFrame.Retain(SagaType, stream, saga, sagaId));
+
+        return frames;
     }
 
     private IEnumerable<Frame> eventSourcedNullPath(IServiceContainer container, IPersistenceFrameProvider frameProvider,
@@ -104,6 +109,10 @@ public partial class SagaChain
             if (usesReplacingTimeouts) yield return new RecordSagaTimeoutsFrame(stream, true);
 
             yield return new AfterEventSourcedSagaHandlingFrame(stream, saga, archiveWhenCompleted);
+
+            // GH-6258: a new event-sourced actor's declared reminders, and any it scheduled, are written with its events
+            if (IsActor) yield return Wolverine.Actors.EventSourcedActorFrame.Flush(SagaType, stream, saga, sagaId, true);
+
             yield return new TranslateStreamCollisionFrame(frameProvider.CommitUnitOfWorkFrame(saga, container), SagaType,
                 sagaId);
         }
@@ -197,6 +206,10 @@ public partial class SagaChain
         if (usesReplacingTimeouts) body.Add(new RecordSagaTimeoutsFrame(stream, true));
 
         body.Add(new AfterEventSourcedSagaHandlingFrame(stream, saga, archiveWhenCompleted));
+
+        // GH-6258: the actor's reminder changes are written with its events
+        if (IsActor) body.Add(Wolverine.Actors.EventSourcedActorFrame.Flush(SagaType, stream, saga, sagaId, false));
+
         body.Add(frameProvider.CommitUnitOfWorkFrame(saga, container));
 
         // GH-5674: a timeout a later one replaced is discarded before the saga's methods run

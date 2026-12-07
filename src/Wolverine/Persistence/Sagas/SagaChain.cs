@@ -359,7 +359,7 @@ public partial class SagaChain : HandlerChain
     /// <summary>
     /// GH-6255. Is this chain's saga an <see cref="Actor" />, kept in memory by the slot that owns it?
     /// </summary>
-    public bool IsActor => SagaType.CanBeCastTo<Actor>();
+    public bool IsActor => Wolverine.Actors.ActorTypes.IsActorType(SagaType);
 
     // GH-6255. The actor the generated code resolves or creates, handed back to the slot's memory at the end
     private Variable? _actorVariable;

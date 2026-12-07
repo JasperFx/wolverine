@@ -1,4 +1,5 @@
 using JasperFx.Core;
+using JasperFx.Core.Reflection;
 using Wolverine.Actors;
 
 namespace Wolverine;
@@ -15,66 +16,66 @@ namespace Wolverine;
 ///     Actors are opt-in: an application with actor types must call <c>opts.UseActors(...)</c>. Name the actor with
 ///     <see cref="Actors.ActorAttribute" /> so renaming the class does not orphan the actors already stored.
 /// </remarks>
-public abstract class Actor : Saga
+public abstract class Actor : Saga, IActorReminderSource
 {
     // Deliberately a private field: never serialized with the actor's state
-    private List<ActorReminderRequest>? _reminderRequests;
+    private readonly ActorReminderRequests _reminders = new();
 
     /// <summary>
     ///     GH-6257. Remind this actor once, at <paramref name="dueAt" />, by delivering <paramref name="message" /> to
     ///     its own mailbox. Replaces any reminder already scheduled under <paramref name="name" />. Durable: written with
     ///     this actor's state when the current message succeeds
     /// </summary>
-    public void ScheduleReminder(string name, object message, DateTimeOffset dueAt)
-    {
-        request(new ActorReminderRequest(name, message ?? throw new ArgumentNullException(nameof(message)), dueAt, null,
-            null));
-    }
+    public void ScheduleReminder(string name, object message, DateTimeOffset dueAt) =>
+        _reminders.Schedule(name, message, dueAt);
 
     /// <summary>
     ///     GH-6257. Remind this actor every <paramref name="interval" />, first at <paramref name="firstDue" /> or one
     ///     interval from now. Replaces any reminder already scheduled under <paramref name="name" />
     /// </summary>
-    public void ScheduleReminder(string name, object message, TimeSpan interval, DateTimeOffset? firstDue = null)
-    {
-        if (interval <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(interval), "Must be positive");
-        request(new ActorReminderRequest(name, message ?? throw new ArgumentNullException(nameof(message)), firstDue,
-            interval, null));
-    }
+    public void ScheduleReminder(string name, object message, TimeSpan interval, DateTimeOffset? firstDue = null) =>
+        _reminders.Schedule(name, message, interval, firstDue);
 
     /// <summary>
     ///     GH-6257. Remind this actor on a cron schedule. Replaces any reminder already scheduled under
     ///     <paramref name="name" />
     /// </summary>
-    public void ScheduleReminder(string name, object message, string cronExpression)
-    {
-        // Parsed now so a bad expression fails the handler, not the slot's reminder loop
-        CronSchedule.Parse(cronExpression);
-        request(new ActorReminderRequest(name, message ?? throw new ArgumentNullException(nameof(message)), null,
-            null, cronExpression));
-    }
+    public void ScheduleReminder(string name, object message, string cronExpression) =>
+        _reminders.Schedule(name, message, cronExpression);
 
     /// <summary>
     ///     GH-6257. Cancel this actor's reminder of that name, if there is one
     /// </summary>
-    public void CancelReminder(string name)
-    {
-        request(new ActorReminderRequest(name, null, null, null, null));
-    }
+    public void CancelReminder(string name) => _reminders.Cancel(name);
 
-    private void request(ActorReminderRequest request)
-    {
-        if (request.Name.IsEmpty()) throw new ArgumentOutOfRangeException(nameof(request), "A reminder needs a name");
+    List<ActorReminderRequest>? IActorReminderSource.TakeReminderRequests() => _reminders.Take();
+}
 
-        _reminderRequests ??= new List<ActorReminderRequest>();
-        _reminderRequests.RemoveAll(x => x.Name == request.Name);
-        _reminderRequests.Add(request);
-    }
+/// <summary>
+///     GH-6258. An actor whose state is its own event stream: an <see cref="EventSourcedSaga" /> kept by Marten, Polecat
+///     or Fisher, with the same conventions (handlers return events, <c>Apply</c> methods build the state, the inline
+///     snapshot is written with the events) and everything an <see cref="Actor" /> gets: one slot, its own mailbox, the
+///     registry and reminders. The stream version is the fence: an append from a stale state fails.
+/// </summary>
+public abstract class EventSourcedActor : EventSourcedSaga, IActorReminderSource
+{
+    // Deliberately a private field: never serialized with the snapshot
+    private readonly ActorReminderRequests _reminders = new();
 
-    internal List<ActorReminderRequest>? TakeReminderRequests()
-    {
-        var requests = _reminderRequests;
-        _reminderRequests = null;
-        return requests;
-    }
+    /// <inheritdoc cref="Actor.ScheduleReminder(string, object, DateTimeOffset)" />
+    public void ScheduleReminder(string name, object message, DateTimeOffset dueAt) =>
+        _reminders.Schedule(name, message, dueAt);
+
+    /// <inheritdoc cref="Actor.ScheduleReminder(string, object, TimeSpan, DateTimeOffset?)" />
+    public void ScheduleReminder(string name, object message, TimeSpan interval, DateTimeOffset? firstDue = null) =>
+        _reminders.Schedule(name, message, interval, firstDue);
+
+    /// <inheritdoc cref="Actor.ScheduleReminder(string, object, string)" />
+    public void ScheduleReminder(string name, object message, string cronExpression) =>
+        _reminders.Schedule(name, message, cronExpression);
+
+    /// <inheritdoc cref="Actor.CancelReminder(string)" />
+    public void CancelReminder(string name) => _reminders.Cancel(name);
+
+    List<ActorReminderRequest>? IActorReminderSource.TakeReminderRequests() => _reminders.Take();
 }
