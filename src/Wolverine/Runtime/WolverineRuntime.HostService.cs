@@ -500,6 +500,13 @@ public partial class WolverineRuntime
             _hasStarted = true;
             _fullyStarted.TrySetResult();
 
+            // GH-6256. Declared, well-known actors whose registry row is absent are started once, whichever node gets there
+            // first. Not in a lightweight run, which only reads metadata
+            if (Actors != null && !Options.LightweightMode && mode is DurabilityMode.Solo or DurabilityMode.Balanced)
+            {
+                await Actors.DeclareWellKnownActorsAsync(Cancellation);
+            }
+
             // GH-5723: created after everything the startup built, so the container disposes it before any of them
             _container.Services.GetService(typeof(StopWolverineBeforeItsServicesAreDisposed));
 

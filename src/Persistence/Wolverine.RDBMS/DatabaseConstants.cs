@@ -225,6 +225,31 @@ public class DatabaseConstants
     /// </summary>
     public const string RecurringMessagesTableName = "wolverine_recurring_messages";
 
+    /// <summary>
+    /// GH-6256. The actor registry. Main store only, and only under <c>opts.UseActors()</c>
+    /// </summary>
+    public const string ActorsTableName = "wolverine_actors";
+
+    /// <summary>
+    /// GH-6257. Durable actor reminders. Main store only, and only under <c>opts.UseActors()</c>
+    /// </summary>
+    public const string ActorRemindersTableName = "wolverine_actor_reminders";
+
+    public const string ActorUri = "uri";
+    public const string ActorAlias = "alias";
+    public const string ActorId = "actor_id";
+    public const string ActorStatus = "status";
+    public const string PlacementHash = "placement_hash";
+    public const string Declared = "declared";
+    public const string Created = "created";
+    public const string LastActivity = "last_activity";
+    public const string ReminderName = "name";
+    public const string ReminderMessageType = "message_type";
+    public const string ReminderBody = "body";
+    public const string ReminderNextDue = "next_due";
+    public const string ReminderInterval = "interval_ms";
+    public const string ReminderCron = "cron";
+
     public const string ScheduleName = "schedule_name";
     public const string CronExpression = "cron_expression";
     public const string EnvelopeIds = "envelope_ids";

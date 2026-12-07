@@ -331,4 +331,14 @@ internal static class Poll
             await Task.Delay(50);
         }
     }
+
+    public static async Task UntilAsync(Func<Task<bool>> condition, TimeSpan? timeout = null)
+    {
+        var deadline = DateTimeOffset.UtcNow.Add(timeout ?? 30.Seconds());
+        while (!await condition())
+        {
+            if (DateTimeOffset.UtcNow > deadline) throw new TimeoutException("The condition was never met");
+            await Task.Delay(100);
+        }
+    }
 }

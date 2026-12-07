@@ -454,6 +454,17 @@ public abstract partial class MessageDatabase<T>
                         .ExecuteNonQueryAsync(_cancellation);
                 }
 
+                // GH-6256. The actor registry, behind opts.UseActors(). A surviving row would have a later test load, or
+                // refuse to declare, an actor of an earlier one
+                if (Actors.Enabled)
+                {
+                    foreach (var table in ActorTableNames)
+                    {
+                        await tx.CreateCommand($"delete from {QuotedTableNameFor(table)}")
+                            .ExecuteNonQueryAsync(_cancellation);
+                    }
+                }
+
                 await tx.CreateCommand($"delete from {QuotedTableNameFor(DatabaseConstants.AgentRestrictionsTableName)}")
                     .ExecuteNonQueryAsync(_cancellation);
 

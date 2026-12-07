@@ -78,6 +78,19 @@ public partial class WolverineRuntime
         tenantId = Options.Durability.TenantIdStyle.MaybeCorrectTenantId(tenantId);
         var result = new TenantDeregistration(tenantId, Options.Durability.AssignedNodeNumber, IsLeader());
 
+        // GH-6256. A removed tenant's actors go too, whatever the tenancy style: the registry is in the main database
+        if (Actors != null)
+        {
+            try
+            {
+                await Actors.PurgeTenantAsync(tenantId, Cancellation);
+            }
+            catch (Exception e)
+            {
+                Logger.LogError(e, "Could not remove the actors of deregistered tenant {TenantId}", tenantId);
+            }
+        }
+
         // Conjoined tenancy and single databases have no per-tenant store to take out
         if (!Stores.MultiTenanted.Any()) return result;
 
