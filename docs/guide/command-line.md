@@ -378,11 +378,20 @@ from nowhere the model can see, is computed on the model rather than kept on a s
 model's `incompleteInformation` array and `describe-event-model` does not print it. See
 [A field from nowhere is a question](https://shared-libs.jasperfx.net/event-modeling/hotspots#a-field-from-nowhere-is-a-question).
 
+<!-- Jeremy to review -->
+Labels are not in that report either. A type or a field with an
+[`[EventModelLabel]`](https://shared-libs.jasperfx.net/event-modeling/declaring#labels-in-the-domain-language) carries
+its label on the JSON descriptor, for a canvas to show. `describe-event-model`, the Mermaid diagram and the EM Spec JSON
+keep the code's names: the report is for the developers, and `critterstack import-event-model` turns a board's titles
+back into type names.
+
 ### What the derived model says about a slice <Badge type="tip" text="7.0" />
 
 Beside the roles above, Wolverine fills the Event Model's round-two roles (JasperFx 3.17: jasperfx#1297, #1298
 and #1299) from facts the running application already has. Nothing is read out of a method body: every fact below
 comes from a registration, an attribute, a signature, a return type or an XML documentation comment.
+
+<!-- Jeremy to review: the new `Shapes` label text and the `Labels` row in the table below -->
 
 | Role | Where it comes from |
 | --- | --- |
@@ -394,8 +403,9 @@ comes from a registration, an attribute, a signature, a return type or an XML do
 | `Actor` | the roles an HTTP endpoint requires through `[Authorize(Roles = "...")]`, on the method or its class; an `[AllowAnonymous]` endpoint requires none. The derived actor is named by its roles, and takes the name a declaration gave the same slice before the two merge, so agreeing roles raise no finding and differing roles do |
 | `ExternalEvents` | a message that arrives on a listener outside this process (not the local transport) and that no slice in the model emits or publishes comes from the system the listener names with `.ExternalSystem("...")`, else from the listener itself |
 | `Description` | the `<summary>` of the handler (else its method) from the XML documentation file beside the assembly; each command, event, aggregate and read model's own `<summary>` becomes its element description. Turn `GenerateDocumentationFile` on for the application project, or there is nothing to read |
-| `Shapes` (fields) | reflected at describe time from every type the slices name: public properties and fields, base type first, `Nullable<T>` and a nullable annotation as optional (`[Required]` or `required` takes that back), arrays and `IEnumerable<T>` as many, `[Identity]`, `[Key]`, a member named `Id` or `{Type}Id` as the identity, a member of a registered tag type as that tag, `[JasperFx.Generated]` and `[JasperFx.Pii]` as the flags. Under Native AOT nothing is reflected; the shapes `JasperFx.SourceGenerator` wrote into the event-model manifest are attached instead |
+| `Shapes` (fields) | reflected at describe time from every type the slices name: public properties and fields, base type first, `Nullable<T>` and a nullable annotation as optional (`[Required]` or `required` takes that back), arrays and `IEnumerable<T>` as many, `[Identity]`, `[Key]`, a member named `Id` or `{Type}Id` as the identity, a member of a registered tag type as that tag, `[JasperFx.Generated]` and `[JasperFx.Pii]` as the flags, and `[JasperFx.EventModelLabel]` (or any attribute of that name) on the member, else on the positional parameter, as the field's label. Under Native AOT nothing is reflected; the shapes `JasperFx.SourceGenerator` wrote into the event-model manifest are attached instead |
 | Shapes of stream events and projection documents | <!-- Jeremy to review --> the events each aggregate applies get shapes too, though the handler appends them through the stream and its signature never names them. Once the sources are merged, every event and read model the model names with no shape gets one: the documents the store's projections build and the events they consume. They are reflected by the rules above where reflection is on. Otherwise they come from the shapes `JasperFx.SourceGenerator` writes for each projection document and the events it applies (jasperfx#1371). A shape another source supplied is kept as it is |
+| Labels | `[EventModelLabel("…")]` on a command, event, aggregate or read model gives its cards, and the header of a slice named after it, the text the canvas shows in the domain's language. It is read with the type itself (JasperFx's `TypeDescriptor`), so every slice that names the type carries it. Display only: slice names, element ids and links keep the code's names. See [Labels in the Domain Language](https://shared-libs.jasperfx.net/event-modeling/declaring#labels-in-the-domain-language) |
 
 A declared field the code lacks is a disagreement once the type exists; a field the code has and the declaration
 does not is not (jasperfx#1299's rule). A `ScheduledMessage<T>` or `TimeoutMessage` a handler returns is also reported as

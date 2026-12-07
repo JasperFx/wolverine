@@ -33,6 +33,12 @@ namespace Wolverine.Configuration.EventModeling;
 ///         <b>What only an attribute can say.</b> <c>[Generated]</c> (or <c>[DatabaseGenerated]</c>) and
 ///         <c>[Pii]</c>. Nothing reads a method body to decide that a value is generated.
 ///     </para>
+///     <para>
+///         <b>Labels.</b> A field's <see cref="FieldDescriptor.Label" /> is the <c>[EventModelLabel]</c> on the member,
+///         else on the record's positional parameter of the same name (<see cref="EventModelLabels" />, which matches
+///         the attribute by name, so a domain project may declare its own). The text a canvas shows for the field, in
+///         the domain's language; the field's name stays the code's.
+///     </para>
 /// </remarks>
 public static class EventModelShapes
 {
@@ -99,13 +105,13 @@ public static class EventModelShapes
                     case PropertyInfo { CanRead: true } property when property.GetIndexParameters().Length == 0 &&
                                                                      property.GetMethod?.IsStatic == false &&
                                                                      seen.Add(property.Name):
-                        fields.Add(field(type, property.Name, property.PropertyType, nullability.Create(property),
-                            property.GetCustomAttributes(true), parameters, derivation, () => XmlDocComments.SummaryOf(property)));
+                        fields.Add(field(type, property, property.PropertyType, nullability.Create(property),
+                            parameters, derivation, () => XmlDocComments.SummaryOf(property)));
                         break;
 
                     case FieldInfo { IsStatic: false, IsLiteral: false } fieldInfo when seen.Add(fieldInfo.Name):
-                        fields.Add(field(type, fieldInfo.Name, fieldInfo.FieldType, nullability.Create(fieldInfo),
-                            fieldInfo.GetCustomAttributes(true), parameters, derivation, () => XmlDocComments.SummaryOf(fieldInfo)));
+                        fields.Add(field(type, fieldInfo, fieldInfo.FieldType, nullability.Create(fieldInfo),
+                            parameters, derivation, () => XmlDocComments.SummaryOf(fieldInfo)));
                         break;
                 }
             }
@@ -127,11 +133,11 @@ public static class EventModelShapes
 
     [UnconditionalSuppressMessage("Trimming", "IL2070",
         Justification = "Member types come from handler discovery, which already roots them; describe-time diagnostics on a JIT runtime, never dispatch.")]
-    private static FieldDescriptor field(Type owner, string name, Type memberType, NullabilityInfo nullability,
-        object[] memberAttributes, IReadOnlyList<ParameterInfo> parameters, EventModelDerivation derivation,
-        Func<string?> describe)
+    private static FieldDescriptor field(Type owner, MemberInfo member, Type memberType, NullabilityInfo nullability,
+        IReadOnlyList<ParameterInfo> parameters, EventModelDerivation derivation, Func<string?> describe)
     {
-        var attributes = memberAttributes.ToList();
+        var name = member.Name;
+        var attributes = member.GetCustomAttributes(true).ToList();
         var parameter = parameters.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.Ordinal));
         if (parameter is not null) attributes.AddRange(parameter.GetCustomAttributes(true));
 
@@ -177,7 +183,9 @@ public static class EventModelShapes
             Generated = generated,
             Pii = pii,
             Tag = tag,
-            Description = derivation.ReadDocComments ? describe() : null
+            Description = derivation.ReadDocComments ? describe() : null,
+            // The member's own label, else its positional parameter's: the generator's precedence
+            Label = EventModelLabels.Of(member) ?? (parameter is null ? null : EventModelLabels.Of(parameter))
         };
     }
 
