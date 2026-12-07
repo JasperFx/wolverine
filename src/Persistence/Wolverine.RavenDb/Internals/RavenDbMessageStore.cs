@@ -1,6 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
 using JasperFx.Core.Reflection;
 using JasperFx.Descriptors;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Raven.Client.Documents;
 using Raven.Client.Exceptions;
 using Wolverine.Persistence;
@@ -16,9 +18,15 @@ public partial class RavenDbMessageStore : IMessageStoreWithAgentSupport
 {
     private readonly IDocumentStore _store;
     private readonly WolverineOptions _options;
+    private readonly ILogger<RavenDbMessageStore> _logger;
     private readonly Func<Envelope, string> _identity = e => $"{e.Id}/{e.Destination!.ToString().Replace(":/", "")}";
 
     public RavenDbMessageStore(IDocumentStore store, WolverineOptions options)
+        : this(store, options, NullLogger<RavenDbMessageStore>.Instance)
+    {
+    }
+
+    public RavenDbMessageStore(IDocumentStore store, WolverineOptions options, ILogger<RavenDbMessageStore> logger)
     {
         _identity = options.Durability.MessageIdentity == MessageIdentity.IdOnly
             ? e => e.Id.ToString()
@@ -26,6 +34,7 @@ public partial class RavenDbMessageStore : IMessageStoreWithAgentSupport
             // destination (GH-3166); its incoming identity then has no destination part to delete by
             : e => $"{e.Id}/{e.Destination?.ToString().Replace(":/", "").TrimEnd('/')}";
 
+        _logger = logger;
         _store = store;
         _options = options;
 

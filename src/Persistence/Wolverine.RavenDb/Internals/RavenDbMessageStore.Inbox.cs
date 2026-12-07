@@ -1,10 +1,13 @@
 using JasperFx.Core;
+using Microsoft.Extensions.Logging;
 using Raven.Client;
+using Raven.Client.Documents.Commands.Batches;
 using Raven.Client.Documents.Operations;
 using Raven.Client.Documents.Queries;
 using Raven.Client.Documents.Session;
 using Raven.Client.Exceptions;
 using Raven.Client.Exceptions.Documents.Session;
+using Sparrow.Json;
 using Wolverine.Persistence.Durability;
 using Wolverine.Runtime.Serialization;
 using Wolverine.Transports;
@@ -20,18 +23,19 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
         // message a second time. The check lives in the patch script rather than the query on purpose: a
         // query on id() alone needs no index, while "and m.Status != $handled" made this an index query that
         // CI's RavenDB refused with "Cannot perform bulk operation. Index is stale."
-        var query = $@"
+        var query = """
             from IncomingMessages as m
             where id() = $id
-            update {{
-                if (this.Status !== $handled) {{
+            update {
+                if (this.Status !== $handled) {
                     this.ExecutionTime = $time;
                     this.Status = $status;
                     this.Attempts = $attempts;
                     this.OwnerId = 0;
                     this.Body = $body;
-                }}
-            }}";
+                }
+            }
+            """;
 
         var operation = new PatchByQueryOperation(new IndexQuery
         {
@@ -50,7 +54,7 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
                 {"body", EnvelopeSerializer.Serialize(envelope)}
             }
         });
-        
+
         var op = await _store.Operations.SendAsync(operation);
         await op.WaitForCompletionAsync();
     }
@@ -128,7 +132,7 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
     {
         using var session = _store.OpenAsyncSession();
         session.Advanced.UseOptimisticConcurrency = true;
-        
+
         try
         {
             await StoreIncomingAsync(session, envelope);
@@ -247,86 +251,84 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
         await ScheduleExecutionAsync(envelope);
     }
 
-    public async Task MarkIncomingEnvelopeAsHandledAsync(Envelope envelope)
-    {
-        var expirationTime = DateTimeOffset.UtcNow.Add(_options.Durability.KeepAfterMessageHandling);
-        
-        // GH-4785: the owner goes with the status. A Handled document is kept only for idempotency and
-        // nothing recovers it, so it has no owner -- the same as a document inserted already Handled
-        // (Envelope.ForPersistedHandled). Safe because the agent's listener discovery now filters on
-        // Incoming as well; see RavenDbDurabilityAgent.findListenersWithRecoverableIncomingAsync.
-        var query = $@"
-            from IncomingMessages as m
-            where id() = $id
-            update {{
-                this[""@metadata""][""@expires""] = $expire;
-                this.KeepUntil = $expire;
-                this.Status = $status;
-                this.OwnerId = $owner;
-            }}";
+    internal TimeProvider AcknowledgementRetryClock { get; init; } = TimeProvider.System;
 
+    private static readonly TimeSpan[] _acknowledgementDelays =
+    [
+        TimeSpan.Zero, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5)
+    ];
 
-        var operation = new PatchByQueryOperation(new IndexQuery
-        {
-            Query = query,
-            WaitForNonStaleResults = true,
-            QueryParameters = new Parameters()
-            {
-                {"id", _identity(envelope)},
-                {"expire", expirationTime},
-                {"status", EnvelopeStatus.Handled},
-                {"owner", TransportConstants.AnyNode}
-            }
-        });
-        
-        var op = await _store.Operations.SendAsync(operation);
-        await op.WaitForCompletionAsync();
-    }
+    public Task MarkIncomingEnvelopeAsHandledAsync(Envelope envelope) => MarkIncomingEnvelopeAsHandledAsync([envelope]);
 
     public async Task MarkIncomingEnvelopeAsHandledAsync(IReadOnlyList<Envelope> envelopes)
     {
-        var expirationTime = DateTimeOffset.UtcNow.Add(_options.Durability.KeepAfterMessageHandling);
-        
-        // GH-4785: see the single-envelope overload above -- the batched patch has to release the owner too.
-        var query = $@"
-            from IncomingMessages as m
-            where id() in ($ids)
-            update {{
-                this[""@metadata""][""@expires""] = $expire;
-                this.KeepUntil = $expire;
-                this.Status = $status;
-                this.OwnerId = $owner;
-            }}";
+        if (envelopes.Count == 0) return;
 
-
-        var identities = envelopes.Select(x => _identity(x)).ToArray();
-        var operation = new PatchByQueryOperation(new IndexQuery
+        var pending = envelopes.Select(_identity).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var token = _options.Durability.Cancellation;
+        foreach (var delay in _acknowledgementDelays)
         {
-            Query = query,
-            WaitForNonStaleResults = true,
-            QueryParameters = new Parameters()
+            if (delay != TimeSpan.Zero) { await Task.Delay(delay, AcknowledgementRetryClock, token); }
+
+            await acknowledgePendingAsync(pending, token);
+            if (pending.Count == 0) return;
+        }
+
+        // A repeat after retention cleanup also finds no document. Throwing here would put
+        // that completion back into the receiver's retry loop indefinitely.
+        _logger.LogWarning("RavenDB could not confirm inbox acknowledgement after {Attempts} attempts for {InboxIds}",
+            _acknowledgementDelays.Length, string.Join(", ", pending));
+    }
+
+    // Track acknowledgements per message so we can retry any message that replication
+    // has yet to deliver to this RavenDB node.
+    private async Task acknowledgePendingAsync(HashSet<string> pending, CancellationToken token)
+    {
+        var patch = new PatchRequest
+        {
+            Script = """
+                if (this["@metadata"]["@collection"] !== args.collection || this.Status === args.handled) return;
+                this.Status = args.handled;
+                this.OwnerId = args.owner;
+                this.KeepUntil = args.expires;
+                this["@metadata"]["@expires"] = args.expires;
+                """,
+            Values =
             {
-                {"ids", identities},
-                {"expire", expirationTime},
-                {"status", EnvelopeStatus.Handled},
-                {"owner", TransportConstants.AnyNode}
+                ["collection"] = _store.Conventions.GetCollectionName(typeof(IncomingMessage)),
+                ["handled"] = _store.Conventions.SaveEnumsAsIntegers ? (int)EnvelopeStatus.Handled : nameof(EnvelopeStatus.Handled),
+                ["owner"] = TransportConstants.AnyNode,
+                ["expires"] = DateTimeOffset.UtcNow.Add(KeepAfterMessageHandling)
             }
-        });
-        
-        var op = await _store.Operations.SendAsync(operation);
-        await op.WaitForCompletionAsync();
+        };
+
+        var commands = pending.Select(id => new PatchCommandData(id, null, patch)).ToArray();
+        var executor = _store.GetRequestExecutor();
+        using var context = executor.ContextPool.AllocateOperationContext(out var json);
+        using var batch = new SingleNodeBatchCommand(_store.Conventions, commands);
+        await executor.ExecuteAsync(batch, json, token: token);
+
+        foreach (var result in batch.Result.Results.OfType<BlittableJsonReaderObject>())
+        {
+            if (result.TryGet("Id", out string id) && result.TryGet("PatchStatus", out PatchStatus status)
+                && status is PatchStatus.Patched or PatchStatus.NotModified)
+            {
+                pending.Remove(id);
+            }
+        }
     }
 
     public async Task ReleaseIncomingAsync(int ownerId, Uri receivedAt)
     {
         using var session = _store.OpenAsyncSession();
-        var command = $@"
-from IncomingMessages as m
-where m.OwnerId = $owner and m.ReceivedAt = $uri
-update
-{{
-    m.OwnerId = 0
-}}";
+        var command = """
+            from IncomingMessages as m
+            where m.OwnerId = $owner and m.ReceivedAt = $uri
+            update
+            {
+                m.OwnerId = 0
+            }
+            """;
 
         var query = new IndexQuery
         {

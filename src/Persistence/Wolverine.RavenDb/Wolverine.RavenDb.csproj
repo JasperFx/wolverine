@@ -25,6 +25,7 @@
     </ItemGroup>
 
     <ItemGroup>
+      <InternalsVisibleTo Include="RavenDbTests" />
       <PackageReference Include="RavenDB.Client" />
     </ItemGroup>
 
