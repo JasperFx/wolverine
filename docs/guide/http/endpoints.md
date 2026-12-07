@@ -384,6 +384,85 @@ public IResult Redirect(GoToColor request)
 <!-- endSnippet -->
 
 
+## Returning a Union <Badge type="tip" text="7.0" />
+
+::: info
+This needs .NET 11 and C# 15. On .NET 10 there are no union types to return.
+:::
+
+An endpoint with more than one kind of outcome can return a C# union, and Wolverine writes each case as its own
+HTTP response. The case types can be plain types that know nothing about HTTP except for a status code:
+
+<!-- snippet: sample_union_response_cases -->
+<a id='snippet-sample_union_response_cases'></a>
+```cs
+// 200, as nothing says otherwise
+public record Shipped(string OrderId);
+
+[ProducesResponseType(404)]
+public record OrderMissing(string Message);
+
+[ProducesResponseType(409)]
+public record AlreadyShipped(string OrderId);
+
+public union ShipOutcome(Shipped, OrderMissing, AlreadyShipped);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Compat.Tests/UnionEndpoints.cs#L11-L22' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_union_response_cases' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The status code of a case comes from the ASP.NET Core `[ProducesResponseType]` attribute on the case type, and is
+`200` when there is none. An endpoint returns the union, or the union that a message handler returned to it:
+
+<!-- snippet: sample_union_response_endpoint -->
+<a id='snippet-sample_union_response_endpoint'></a>
+```cs
+[WolverineGet("/union/ship-invoke/{kind}")]
+public static Task<ShipOutcome> ShipByInvoke(string kind, IMessageBus bus)
+    => bus.InvokeAsync<ShipOutcome>(new ShipOrder("abc", kind));
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Compat.Tests/UnionEndpoints.cs#L83-L87' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_union_response_endpoint' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Wolverine generates a `switch` over the cases, and each case is written the way a resource of that type always is:
+
+| Case type | Response |
+|-----------|----------|
+| An `IResult` | Executes itself |
+| An `IHttpAware`, such as `CreationResponse` | Applied to the response, then written as JSON |
+| A `ProblemDetails` | `application/problem+json`, with the status of the `ProblemDetails` |
+| `int` | An empty response with that status code |
+| `string` | `text/plain` |
+| Anything else | JSON |
+
+<!-- snippet: sample_union_response_with_http_aware_cases -->
+<a id='snippet-sample_union_response_with_http_aware_cases'></a>
+```cs
+// public union CreateOutcome(CreationResponse<CompatDto>, ProblemDetails);
+
+[WolverinePost("/union/create/{ok}")]
+public static CreateOutcome Create(bool ok)
+    => ok
+        ? new CreationResponse<CompatDto>("/union/things/1", new CompatDto("made"))
+        : new ProblemDetails { Status = 422, Title = "Not today" };
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Compat.Tests/UnionEndpoints.cs#L93-L101' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_union_response_with_http_aware_cases' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Every case is a response of its own in the OpenAPI metadata, so the endpoint above with `ShipOutcome` is described
+as `200`, `404` and `409` with the type of each.
+
+A few rules:
+
+* Wolverine only does this when at least one case type says something about HTTP: it is an `IResult`, an
+  `IEndpointMetadataProvider` (which `IHttpAware` is), a `ProblemDetails`, or it is marked with
+  `[ProducesResponseType]`. A union of plain types is written as JSON, like any other resource.
+* A union that is itself an `IResult` or an `IEndpointMetadataProvider` is treated as that, and not taken apart.
+* `default(TUnion)` holds no case at all, and is answered like a null resource: an empty `404`.
+* Two plain case types with the same status code are refused when the application starts, and so is a case type
+  that is a union itself.
+* The cases are written with System.Text.Json. A union response is refused with Newtonsoft.Json, with
+  [`[DeduplicatedWithResponse]`](/guide/http/deduplication) and with F# code generation.
+
 ## Using IoC Services
 
 Wolverine HTTP endpoint methods happily support "method injection" of service
