@@ -482,6 +482,14 @@ public class WolverineHttpOptions
     public bool UseBindAsyncForParameters { get; set; }
 
     /// <summary>
+    ///     GH-6273. Turn on conditional requests (<c>ETag</c>, <c>If-None-Match</c>, <c>If-Match</c>) for every endpoint
+    ///     whose resource, entity or aggregate has a version member, as if each carried
+    ///     <see cref="ConditionalRequestAttribute" />. Off by default; endpoints without a version member are left alone.
+    ///     <see cref="ConditionalRequestAttribute" /> turns it on for one endpoint or class.
+    /// </summary>
+    public bool ConditionalRequestsOnAllEndpoints { get; set; }
+
+    /// <summary>
     ///     GH-6275. Shape the <c>ProblemDetails</c> written for a missing resource -- its title, detail, type or
     ///     extensions -- from the resource type and the identity that was not found. Applies wherever Wolverine writes
     ///     a missing resource as a problem: under <see cref="MissingResourceBody.ProblemDetails" />,

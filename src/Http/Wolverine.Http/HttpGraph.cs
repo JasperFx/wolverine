@@ -372,6 +372,9 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
         {
             chain.ResolveMissingResponseBody(wolverineHttpOptions);
             chain.ResolveMissingResponseBodyProblem();
+
+            // GH-6273
+            chain.ResolveConditionalRequests(wolverineHttpOptions);
         }
 
         // Apply route prefix policy before other policies so that

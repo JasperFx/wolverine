@@ -441,6 +441,21 @@ public partial class HttpChain
 
     private void fillKnownHeaderParameters(ApiDescription apiDescription)
     {
+        // GH-6273: the conditional request header this endpoint reads
+        if (ConditionalRequests is { } conditional &&
+            (conditional.IsRead || conditional.EntityType != null))
+        {
+            var name = conditional.IsRead ? "If-None-Match" : "If-Match";
+            apiDescription.ParameterDescriptions.Add(new ApiParameterDescription
+            {
+                Name = name,
+                ModelMetadata = new EndpointModelMetadata(typeof(string)),
+                Source = BindingSource.Header,
+                Type = typeof(string),
+                IsRequired = !conditional.IsRead && conditional.RequireIfMatch
+            });
+        }
+
         foreach (var headerGroup in _headerVariables.GroupBy(x => x.Name))
         {
             var variable = headerGroup.First();

@@ -357,6 +357,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                         {text: 'Problem Details', link: '/guide/http/problemdetails'},
                         {text: 'Idempotency Keys', link: '/guide/http/deduplication'},
                         {text: 'Caching', link: '/guide/http/caching'},
+                        {text: 'Conditional Requests', link: '/guide/http/conditional-requests'},
                         {text: 'Output Caching', link: '/guide/http/output-caching'},
                         {text: 'Rate Limiting', link: '/guide/http/rate-limiting'},
                         {text: 'Streaming and SSE', link: '/guide/http/streaming'},

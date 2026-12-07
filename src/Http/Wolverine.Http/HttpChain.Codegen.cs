@@ -209,6 +209,9 @@ public partial class HttpChain
         // GH-5401: before the writers, so the wait lands between the commit and the response
         applyReadYourWrites();
 
+        // GH-6273: the If-Match check ahead of the endpoint, the ETag ahead of the writers
+        applyConditionalRequests();
+
         // Add frames for any writers
         if (ResourceType != typeof(void))
         {
