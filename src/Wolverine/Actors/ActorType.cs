@@ -17,6 +17,7 @@ public sealed partial class ActorType
     // The actor id getter of each message type, built once at startup, so routing a message to its actor does not
     // reflect over the message on every send
     private ImHashMap<Type, Func<object, object?>?> _messageIds = ImHashMap<Type, Func<object, object?>?>.Empty;
+    private ImHashMap<Type, MemberInfo?> _messageIdMembers = ImHashMap<Type, MemberInfo?>.Empty;
 
     internal ActorType(Type type, ActorTopology topology)
     {
@@ -93,6 +94,77 @@ public sealed partial class ActorType
     }
 
     /// <summary>
+    ///     GH-6257. The recurring reminders declared on the actor type with <see cref="ActorReminderAttribute" />
+    /// </summary>
+    internal ActorReminderAttribute[] DeclaredReminderAttributes => Type.GetCustomAttributes<ActorReminderAttribute>().ToArray();
+
+    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Reminder message types are rooted by the actor type's attributes")]
+    internal void AssertDeclaredRemindersAreValid()
+    {
+        foreach (var attribute in DeclaredReminderAttributes)
+        {
+            if (!Handles(attribute.MessageType))
+            {
+                throw new InvalidActorException(
+                    $"Actor type {Type.FullNameInCode()} declares reminder '{attribute.Name}' with message {attribute.MessageType.FullNameInCode()}, which it does not handle");
+            }
+
+            if (attribute.IntervalSeconds <= 0 && attribute.Cron.IsEmpty())
+            {
+                throw new InvalidActorException(
+                    $"Actor type {Type.FullNameInCode()} declares reminder '{attribute.Name}' without an IntervalSeconds or a Cron schedule");
+            }
+
+            if (attribute.Cron.IsNotEmpty()) CronSchedule.Parse(attribute.Cron!);
+
+            if (attribute.MessageType.GetConstructor(Type.EmptyTypes) == null)
+            {
+                throw new InvalidActorException(
+                    $"Actor type {Type.FullNameInCode()} declares reminder '{attribute.Name}' with message {attribute.MessageType.FullNameInCode()}, which needs a public parameterless constructor");
+            }
+        }
+    }
+
+    /// <summary>
+    ///     GH-6257. The declared reminders of one new actor of this type
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "Reminder message types are rooted by the actor type's attributes")]
+    internal IReadOnlyList<ActorReminder> DeclaredReminders(string identity, string id, string? tenantId,
+        DateTimeOffset now)
+    {
+        var attributes = DeclaredReminderAttributes;
+        if (attributes.Length == 0) return [];
+
+        var list = new List<ActorReminder>();
+        foreach (var attribute in attributes)
+        {
+            var message = Activator.CreateInstance(attribute.MessageType)!;
+
+            // A reminder message that names its actor is pointed at this one
+            if (_messageIdMembers.TryFind(attribute.MessageType, out var member) && member != null && ParseId(id) is { } typedId)
+            {
+                switch (member)
+                {
+                    case PropertyInfo { CanWrite: true } p when p.PropertyType == IdType:
+                        p.SetValue(message, typedId);
+                        break;
+                    case FieldInfo f when f.FieldType == IdType:
+                        f.SetValue(message, typedId);
+                        break;
+                }
+            }
+
+            var request = new ActorReminderRequest(attribute.Name, message, null,
+                attribute.IntervalSeconds > 0 ? TimeSpan.FromSeconds(attribute.IntervalSeconds) : null,
+                attribute.IntervalSeconds > 0 ? null : attribute.Cron);
+
+            list.Add(request.ToReminder(this, identity, tenantId, now));
+        }
+
+        return list;
+    }
+
+    /// <summary>
     ///     A registry row for one actor of this type
     /// </summary>
     internal ActorRecord RecordFor(string identity, string id, string? tenantId, DateTimeOffset now)
@@ -119,6 +191,7 @@ public sealed partial class ActorType
     internal void RegisterMessage(Type messageType, MemberInfo? idMember)
     {
         _messageIds = _messageIds.AddOrUpdate(messageType, idMember == null ? null : buildGetter(messageType, idMember));
+        _messageIdMembers = _messageIdMembers.AddOrUpdate(messageType, idMember);
     }
 
     internal bool Handles(Type messageType) => _messageIds.TryFind(messageType, out _);

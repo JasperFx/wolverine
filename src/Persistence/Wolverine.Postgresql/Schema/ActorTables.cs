@@ -12,6 +12,7 @@ internal static class ActorTables
     public static IEnumerable<Table> For(string schemaName)
     {
         yield return new ActorsTable(schemaName);
+        yield return new ActorRemindersTable(schemaName);
     }
 }
 
@@ -43,5 +44,26 @@ internal class ActorsTable : Table
         {
             Columns = [DatabaseConstants.TenantId]
         });
+    }
+}
+
+/// <summary>
+/// GH-6257. The <c>wolverine_actor_reminders</c> table: one row per (actor, reminder name), with the same placement
+/// hash as the registry so a slot loads its actors' reminders with one query
+/// </summary>
+internal class ActorRemindersTable : Table
+{
+    public ActorRemindersTable(string schemaName) : base(new DbObjectName(schemaName, DatabaseConstants.ActorRemindersTableName))
+    {
+        AddColumn(DatabaseConstants.ActorUri, "varchar(500)").NotNull().AsPrimaryKey();
+        AddColumn(DatabaseConstants.ReminderName, "varchar(250)").NotNull().AsPrimaryKey();
+        AddColumn(DatabaseConstants.ActorAlias, "varchar(250)").NotNull();
+        AddColumn(DatabaseConstants.TenantId, "varchar(250)").AllowNulls();
+        AddColumn<long>(DatabaseConstants.PlacementHash).NotNull();
+        AddColumn(DatabaseConstants.ReminderMessageType, "varchar(500)").NotNull();
+        AddColumn(DatabaseConstants.ReminderBody, "text").NotNull();
+        AddColumn<DateTimeOffset>(DatabaseConstants.ReminderNextDue).NotNull();
+        AddColumn<long>(DatabaseConstants.ReminderInterval).AllowNulls();
+        AddColumn(DatabaseConstants.ReminderCron, "varchar(250)").AllowNulls();
     }
 }

@@ -178,6 +178,11 @@ internal sealed class ActorRuntime
             chain.OnException<ConcurrencyException>().RetryOnce();
         }
 
+        foreach (var type in types.Values)
+        {
+            type.AssertDeclaredRemindersAreValid();
+        }
+
         var duplicates = types.Values.GroupBy(x => x.Alias).Where(x => x.Count() > 1).ToArray();
         if (duplicates.Length != 0)
         {

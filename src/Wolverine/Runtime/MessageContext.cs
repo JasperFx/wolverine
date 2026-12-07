@@ -1634,7 +1634,14 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         _rescheduled = false;
         _eagerIdempotencyStamped = false;
         Tracker = null;
+        PendingActorReminders = null;
     }
+
+    /// <summary>
+    ///     GH-6257. The actor reminder changes of the message being handled, written with the actor's state and applied
+    ///     to its slot's memory once the message succeeded
+    /// </summary>
+    internal Wolverine.Actors.PendingActorReminders? PendingActorReminders { get; set; }
 
     public void SetSagaId(object sagaId) => _sagaId = sagaId;
 
