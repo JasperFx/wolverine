@@ -24,7 +24,7 @@ using IRevisioned = JasperFx.IRevisioned;
 
 namespace Wolverine.Marten.Persistence.Sagas;
 
-internal partial class MartenPersistenceFrameProvider : IPersistenceFrameProvider, Wolverine.Persistence.DocumentStores.IDocumentStoreFrameProvider,
+internal partial class MartenPersistenceFrameProvider : IPersistenceFrameProvider, IActorPersistenceSupport, Wolverine.Persistence.DocumentStores.IDocumentStoreFrameProvider,
     ITransactionalReplayableDeduplicationProvider, IDatabaseCommitHookProvider
 {
     // Marten can persist any document, so CanPersist claims every type. Yield to selective
@@ -382,6 +382,19 @@ internal partial class MartenPersistenceFrameProvider : IPersistenceFrameProvide
     public Frame DetermineLoadFrame(IServiceContainer container, Type sagaType, Variable sagaId)
     {
         return new LoadDocumentFrame(sagaType, sagaId);
+    }
+
+    // GH-6255. A Marten saga document only gets a version check when it implements IRevisioned, and an actor needs one
+    public string? WhyActorIsNotSupported(Type actorType, IServiceContainer container)
+    {
+        return actorType.CanBeCastTo<IRevisioned>()
+            ? null
+            : $"Marten stores it as a document, and only checks the version of a document that implements {typeof(IRevisioned).FullNameInCode()}. Add IRevisioned to the actor type so a stale copy of it cannot overwrite a newer one";
+    }
+
+    public Frame DetermineActorLoadFrame(IServiceContainer container, Type actorType, Variable actorId)
+    {
+        return new LoadDocumentFrame(actorType, actorId) { InMemoryActor = true };
     }
 
     public Frame DetermineInsertFrame(Variable saga, IServiceContainer container)

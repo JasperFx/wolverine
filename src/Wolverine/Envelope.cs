@@ -464,6 +464,27 @@ public partial class Envelope : IHasTenantId
     /// </summary>
     public string? ParentId { get; set; }
 
+    /// <summary>
+    ///     GH-6255. The identity of the actor this message is for, <c>actor://{name}/{id}</c>, or null for a message
+    ///     that is not for an actor. Wolverine sets it when it routes a message to an actor, along with the
+    ///     <see cref="GroupId" /> that places the message in the actor's slot. Carried as a header.
+    /// </summary>
+    public string? ActorId
+    {
+        get => _headers != null && _headers.TryGetValue(EnvelopeConstants.ActorIdKey, out var value) ? value : null;
+        set
+        {
+            if (value == null)
+            {
+                _headers?.Remove(EnvelopeConstants.ActorIdKey);
+            }
+            else
+            {
+                Headers[EnvelopeConstants.ActorIdKey] = value;
+            }
+        }
+    }
+
     public bool StartsNewLinkedTrace
     {
         get => _headers != null && _headers.ContainsKey(EnvelopeConstants.StartsNewLinkedTraceKey);

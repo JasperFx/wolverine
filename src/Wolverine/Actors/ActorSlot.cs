@@ -1,0 +1,265 @@
+using System.Collections.Concurrent;
+using Wolverine.Configuration;
+
+namespace Wolverine.Actors;
+
+/// <summary>
+///     GH-6255. One slot of an actor topology: the actors this node keeps in memory for the slot while it owns the
+///     slot, each with its own mailbox. Built once per slot endpoint when actors are configured, and used by the
+///     slot's <c>actors://</c> agent and by the slot endpoint's listener.
+/// </summary>
+internal sealed class ActorSlot
+{
+    private readonly ConcurrentDictionary<string, ActorActivation> _activations = new(StringComparer.Ordinal);
+    private int _generation;
+
+    public ActorSlot(ActorTopology topology, Endpoint endpoint, int index)
+    {
+        Topology = topology;
+        Endpoint = endpoint;
+        Index = index;
+    }
+
+    public ActorTopology Topology { get; }
+    public Endpoint Endpoint { get; }
+    public int Index { get; }
+
+    /// <summary>
+    ///     Bumped every time the slot stops on this node, so an activation from an earlier ownership never feeds an
+    ///     instance back into a later one
+    /// </summary>
+    public int Generation => Volatile.Read(ref _generation);
+
+    public Uri AgentUri => Topology.AgentUriFor(Index);
+
+    /// <summary>
+    ///     The activation for an actor, created on first use. Never one that has been dropped
+    /// </summary>
+    public ActorActivation Activate(string actorUri)
+    {
+        while (true)
+        {
+            var activation = _activations.GetOrAdd(actorUri, static (uri, slot) => new ActorActivation(slot, uri), this);
+            if (!activation.IsDropped) return activation;
+
+            // Lost a race with its removal; the removal takes it out of the dictionary right after marking it
+            _activations.TryRemove(new KeyValuePair<string, ActorActivation>(actorUri, activation));
+        }
+    }
+
+    public bool TryFind(string actorUri, out ActorActivation activation)
+    {
+        return _activations.TryGetValue(actorUri, out activation!);
+    }
+
+    public IReadOnlyCollection<ActorActivation> Activations => (IReadOnlyCollection<ActorActivation>)_activations.Values;
+
+    /// <summary>
+    ///     The number of actors whose state is held in memory right now
+    /// </summary>
+    public int LoadedCount => _activations.Values.Count(x => x.IsLoaded);
+
+    /// <summary>
+    ///     Forget every actor of this slot. Called when the slot stops here, after its listener has drained
+    /// </summary>
+    public void DropAll()
+    {
+        Interlocked.Increment(ref _generation);
+        foreach (var pair in _activations.ToArray())
+        {
+            pair.Value.Drop();
+            _activations.TryRemove(pair);
+        }
+    }
+
+    /// <summary>
+    ///     Forget one actor if it is idle: nothing queued, not running and, unless <paramref name="evenIfLoaded" />,
+    ///     nothing in memory
+    /// </summary>
+    public bool TryRemoveIdle(ActorActivation activation, bool evenIfLoaded)
+    {
+        if (!activation.TryDropIfIdle(evenIfLoaded)) return false;
+
+        _activations.TryRemove(new KeyValuePair<string, ActorActivation>(activation.ActorUri, activation));
+        return true;
+    }
+}
+
+/// <summary>
+///     GH-6255. One actor on the node that owns its slot: its mailbox, and the instance kept in memory between
+///     messages. The instance is taken out by the generated handler code at the start of each message and only handed
+///     back after the message succeeded, so a failure anywhere evicts it and the retry, or the next message, loads it
+///     from storage again.
+/// </summary>
+internal sealed class ActorActivation
+{
+    private readonly object _locker = new();
+    private readonly Queue<Envelope> _mailbox = new();
+    private Saga? _instance;
+    private bool _running;
+    private bool _dropped;
+
+    public ActorActivation(ActorSlot slot, string actorUri)
+    {
+        Slot = slot;
+        ActorUri = actorUri;
+        Generation = slot.Generation;
+        LastActivity = DateTimeOffset.UtcNow;
+    }
+
+    public ActorSlot Slot { get; }
+    public string ActorUri { get; }
+    public int Generation { get; }
+
+    public DateTimeOffset LastActivity { get; private set; }
+
+    public bool IsDropped
+    {
+        get
+        {
+            lock (_locker) return _dropped;
+        }
+    }
+
+    public bool IsLoaded
+    {
+        get
+        {
+            lock (_locker) return _instance != null;
+        }
+    }
+
+    public bool IsRunning
+    {
+        get
+        {
+            lock (_locker) return _running;
+        }
+    }
+
+    public int QueueCount
+    {
+        get
+        {
+            lock (_locker) return _mailbox.Count;
+        }
+    }
+
+    /// <summary>
+    ///     Queue a message for this actor. True when the caller should start running the mailbox
+    /// </summary>
+    public bool Enqueue(Envelope envelope, out bool dropped)
+    {
+        lock (_locker)
+        {
+            dropped = _dropped;
+            if (_dropped) return false;
+
+            _mailbox.Enqueue(envelope);
+            LastActivity = DateTimeOffset.UtcNow;
+            if (_running) return false;
+
+            _running = true;
+            return true;
+        }
+    }
+
+    public bool TryDequeue(out Envelope envelope)
+    {
+        lock (_locker)
+        {
+            return _mailbox.TryDequeue(out envelope!);
+        }
+    }
+
+    /// <summary>
+    ///     Called by the mailbox runner when it stops. True when more arrived in the meantime and the runner must go
+    ///     again
+    /// </summary>
+    public bool FinishRun()
+    {
+        lock (_locker)
+        {
+            if (_mailbox.Count > 0) return true;
+            _running = false;
+            LastActivity = DateTimeOffset.UtcNow;
+            return false;
+        }
+    }
+
+    /// <summary>
+    ///     Hand the in-memory instance to the handler for one message, leaving nothing behind, so the copy can only
+    ///     come back through <see cref="Retain" /> after the message succeeded
+    /// </summary>
+    public Saga? Take()
+    {
+        lock (_locker)
+        {
+            var instance = _instance;
+            _instance = null;
+            return instance;
+        }
+    }
+
+    /// <summary>
+    ///     Keep the instance after a message succeeded
+    /// </summary>
+    public void Retain(Saga saga)
+    {
+        lock (_locker)
+        {
+            // An activation from an earlier ownership of the slot, or one dropped since, must never be fed again
+            if (_dropped || Generation != Slot.Generation) return;
+            _instance = saga;
+            LastActivity = DateTimeOffset.UtcNow;
+        }
+    }
+
+    /// <summary>
+    ///     Load the instance from outside a message, as the eager load at slot start does. Never replaces a copy a
+    ///     message already put here
+    /// </summary>
+    public bool TryPreload(Saga saga)
+    {
+        lock (_locker)
+        {
+            if (_dropped || _instance != null || _running || Generation != Slot.Generation) return false;
+            _instance = saga;
+            return true;
+        }
+    }
+
+    /// <summary>
+    ///     Forget the instance kept in memory
+    /// </summary>
+    public void Evict()
+    {
+        lock (_locker)
+        {
+            _instance = null;
+        }
+    }
+
+    public void Drop()
+    {
+        lock (_locker)
+        {
+            _dropped = true;
+            _instance = null;
+        }
+    }
+
+    public bool TryDropIfIdle(bool evenIfLoaded)
+    {
+        lock (_locker)
+        {
+            if (_dropped) return true;
+            if (_running || _mailbox.Count > 0) return false;
+            if (_instance != null && !evenIfLoaded) return false;
+
+            _dropped = true;
+            _instance = null;
+            return true;
+        }
+    }
+}

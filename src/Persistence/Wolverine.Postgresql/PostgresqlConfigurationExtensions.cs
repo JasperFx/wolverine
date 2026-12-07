@@ -360,4 +360,19 @@ public static class PostgresqlConfigurationExtensions
 
         return topology;
     }
+
+    /// <summary>
+    /// GH-6255. Place actors on PostgreSQL queues named baseName1, baseName2, and so on, one queue per actor slot.
+    /// Each slot is owned by one node at a time through its actors:// agent; no message broker is needed.
+    /// </summary>
+    /// <param name="actors"></param>
+    /// <param name="baseName">The prefix of the slot queues</param>
+    /// <param name="numberOfSlots">How many slots the actors are spread over</param>
+    /// <returns></returns>
+    public static Wolverine.Actors.ActorOptions UseShardedPostgresqlQueues(this Wolverine.Actors.ActorOptions actors,
+        string baseName, int numberOfSlots)
+    {
+        return actors.UseShardedTopology(opts =>
+            new PartitionedMessageTopologyWithDatabaseQueues(opts, PartitionSlots.Five, baseName, numberOfSlots));
+    }
 }

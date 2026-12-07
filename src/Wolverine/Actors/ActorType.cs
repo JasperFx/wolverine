@@ -1,0 +1,156 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
+using System.Text.RegularExpressions;
+using ImTools;
+using JasperFx.Core;
+using JasperFx.Core.Reflection;
+using Wolverine.Persistence.Sagas;
+
+namespace Wolverine.Actors;
+
+/// <summary>
+///     GH-6255. What Wolverine knows about one <see cref="Actor" /> type: its stable alias, where its actors are placed,
+///     and how to read the actor id off each message type it handles.
+/// </summary>
+public sealed partial class ActorType
+{
+    private ImHashMap<Type, MemberInfo?> _messageIds = ImHashMap<Type, MemberInfo?>.Empty;
+
+    internal ActorType(Type type, ActorTopology topology)
+    {
+        Type = type;
+        Topology = topology;
+
+        var attribute = type.GetCustomAttribute<ActorAttribute>();
+        Alias = (attribute?.Alias ?? type.Name).ToLowerInvariant();
+        TenantPlacement = attribute?.TenantPlacement ?? false;
+
+        if (!validAlias().IsMatch(Alias))
+        {
+            throw new InvalidActorException(
+                $"Actor type {type.FullNameInCode()} has the alias '{Alias}', but an actor alias may only use letters, digits, '-' and '.', and must start with a letter. Name it with [{nameof(ActorAttribute).Replace("Attribute", "")}(\"...\")]");
+        }
+
+        IdMember = SagaChain.DetermineSagaIdMember(type, type)
+                   ?? throw new InvalidActorException(
+                       $"Wolverine is unable to determine the identity member of actor type {type.FullNameInCode()}");
+        IdType = IdMember.GetRawMemberType()!;
+
+        // actor://{alias}/{tenant}/{id} must fit where its group id goes
+        if ($"{ActorIdentity.Scheme}://{Alias}//".Length + 64 > ActorIdentity.MaximumLength)
+        {
+            throw new InvalidActorException(
+                $"Actor type {type.FullNameInCode()} has an alias of {Alias.Length} characters, which leaves too little room for a tenant id and an actor id within the {ActorIdentity.MaximumLength} character limit of an actor identity");
+        }
+    }
+
+    [GeneratedRegex("^[a-z][a-z0-9\\-\\.]*$")]
+    private static partial Regex validAlias();
+
+    /// <summary>The actor class</summary>
+    public Type Type { get; }
+
+    /// <summary>The stable name of the actor type, the <c>{name}</c> in <c>actor://{name}/{id}</c></summary>
+    public string Alias { get; }
+
+    /// <summary>
+    ///     Whether every actor of this type in one tenant is placed in the same slot
+    /// </summary>
+    public bool TenantPlacement { get; }
+
+    /// <summary>The actor's identity member</summary>
+    public MemberInfo IdMember { get; }
+
+    /// <summary>The type of the actor's identity</summary>
+    public Type IdType { get; }
+
+    internal ActorTopology Topology { get; }
+
+    /// <summary>
+    ///     The message types this actor type handles
+    /// </summary>
+    public IReadOnlyList<Type> MessageTypes => _messageIds.Enumerate().Select(x => x.Key).ToArray();
+
+    internal void RegisterMessage(Type messageType, MemberInfo? idMember)
+    {
+        _messageIds = _messageIds.AddOrUpdate(messageType, idMember);
+    }
+
+    internal bool Handles(Type messageType) => _messageIds.TryFind(messageType, out _);
+
+    /// <summary>
+    ///     The actor id a message is for: the message's saga identity member, or else the saga id it is sent with
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Message types are rooted by handler discovery")]
+    internal string? IdFor(object message, string? sagaId)
+    {
+        if (_messageIds.TryFind(message.GetType(), out var member) && member != null)
+        {
+            var raw = member switch
+            {
+                PropertyInfo p => p.GetValue(message),
+                FieldInfo f => f.GetValue(message),
+                _ => null
+            };
+
+            if (raw != null)
+            {
+                var id = ActorIdentity.IdToString(raw);
+                if (id.IsNotEmpty() && !isDefault(raw)) return id;
+            }
+        }
+
+        return sagaId.IsEmpty() ? null : sagaId;
+    }
+
+    private static bool isDefault(object raw)
+    {
+        return raw switch
+        {
+            Guid g => g == Guid.Empty,
+            int i => i == 0,
+            long l => l == 0,
+            string s => s.IsEmpty(),
+            _ => false
+        };
+    }
+
+    /// <summary>
+    ///     The id of an actor instance, as the string in its identity
+    /// </summary>
+    internal string? IdOf(Saga actor)
+    {
+        var raw = IdMember switch
+        {
+            PropertyInfo p => p.GetValue(actor),
+            FieldInfo f => f.GetValue(actor),
+            _ => null
+        };
+
+        return raw == null || isDefault(raw) ? null : ActorIdentity.IdToString(raw);
+    }
+
+    /// <summary>
+    ///     The identity of one actor of this type
+    /// </summary>
+    public string IdentityFor(string id, string? tenantId) => ActorIdentity.StringFor(Alias, id, tenantId);
+
+    /// <summary>
+    ///     What places an actor in a slot: its full identity, or its tenant under tenant placement
+    /// </summary>
+    public string PlacementKeyFor(string identity, string? tenantId)
+    {
+        var tenant = ActorIdentity.NormalizeTenant(tenantId);
+        return TenantPlacement && tenant != null ? tenant : identity;
+    }
+}
+
+/// <summary>
+///     GH-6255. An actor type or an actor message that Wolverine cannot run as an actor
+/// </summary>
+public class InvalidActorException : Exception
+{
+    public InvalidActorException(string message) : base(message)
+    {
+    }
+}
