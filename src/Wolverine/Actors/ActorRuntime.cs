@@ -100,7 +100,11 @@ internal sealed class ActorRuntime
 
                 type = new ActorType(chain.SagaType, topology)
                 {
-                    IdleTimeout = actorOptions.OptionsFor(chain.SagaType).IdleTimeout
+                    IdleTimeout = typeOptions.IdleTimeout,
+
+                    // GH-5632. Explicit, or as long as the actor type keeps its completed saga state
+                    KeepCompletedFor = typeOptions.KeepCompletedFor ?? SagaRetention.ExplicitFor(chain.SagaType) ??
+                        options.Durability.CompletedSagaRetention
                 };
                 types[chain.SagaType] = type;
 
@@ -245,7 +249,13 @@ internal sealed class ActorRuntime
 
         try
         {
-            await Store.CompleteAsync(identity, DateTimeOffset.UtcNow, null, token).ConfigureAwait(false);
+            // GH-5632. A completed row is kept for as long as its actor type says, then purged by its slot
+            var now = DateTimeOffset.UtcNow;
+            DateTimeOffset? keepUntil = TryResolve(identity, out var type, out _, out _) && type.KeepCompletedFor is { } keep
+                ? now.Add(keep)
+                : null;
+
+            await Store.CompleteAsync(identity, now, keepUntil, token).ConfigureAwait(false);
         }
         catch (Exception e) when (!token.IsCancellationRequested)
         {
