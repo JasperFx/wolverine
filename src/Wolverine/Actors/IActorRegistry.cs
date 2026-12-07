@@ -83,6 +83,18 @@ public interface IActorRegistry
     ///     GH-6257. The durable reminders of one actor, by name
     /// </summary>
     Task<IReadOnlyList<ActorReminder>> RemindersAsync(Uri actor, CancellationToken token = default);
+
+    /// <summary>
+    ///     GH-6259. Cancel the actor's running long-running step (<see cref="ActorStep.Cancellation" />), outside its
+    ///     mailbox, because a message would queue behind the step it is trying to stop. Asks every node when the actor's
+    ///     slot is not owned by this one
+    /// </summary>
+    Task<ActorControlResult> CancelStepAsync(Uri actor, CancellationToken token = default);
+
+    /// <summary>
+    ///     GH-6259. The latest progress of the actor's long-running step, when this node owns its slot and it ran one
+    /// </summary>
+    ActorProgress? ProgressOf(Uri actor);
 }
 
 /// <summary>
@@ -94,6 +106,11 @@ public record StopActor(string ActorUri);
 ///     GH-6256. Put in an actor's mailbox by <see cref="IActorRegistry.PassivateAsync" />
 /// </summary>
 public record PassivateActor(string ActorUri);
+
+/// <summary>
+///     GH-6259. Sent to every node by <see cref="IActorRegistry.CancelStepAsync" /> when the actor's slot is elsewhere
+/// </summary>
+public record CancelActorStep(string ActorUri);
 
 internal sealed class ActorRegistry : IActorRegistry
 {
@@ -220,6 +237,43 @@ internal sealed class ActorRegistry : IActorRegistry
     {
         return actors.Store.RemindersForAsync(actor.ToString(), token);
     }
+
+    public async Task<ActorControlResult> CancelStepAsync(Uri actor, CancellationToken token = default)
+    {
+        var identity = actor.ToString();
+        if (!actors.TryResolve(identity, out var type, out _, out var tenant))
+        {
+            return new ActorControlResult(actor, ActorControlOutcome.UnknownActorType,
+                $"{identity} does not name an actor type of this application");
+        }
+
+        var slot = actors.SlotFor(type, identity, tenant);
+        if (slot.TryFind(identity, out var activation) && activation.CancelStep())
+        {
+            return new ActorControlResult(actor, ActorControlOutcome.Accepted,
+                $"Cancelled the running step of actor {identity}");
+        }
+
+        // Not running here. The node that owns the slot cancels it, if a step is running there
+        if (_runtime is WolverineRuntime { NodeController: not null } wolverine &&
+            wolverine.Options.Durability.Mode == DurabilityMode.Balanced)
+        {
+            await ((IBroadcastToAllNodes)new MessageBus(_runtime)).BroadcastToAllNodesAsync(new CancelActorStep(identity), null);
+            return new ActorControlResult(actor, ActorControlOutcome.Accepted,
+                $"Asked every node to cancel the running step of actor {identity}");
+        }
+
+        return new ActorControlResult(actor, ActorControlOutcome.Refused,
+            $"Actor {identity} is not running a step on this node");
+    }
+
+    public ActorProgress? ProgressOf(Uri actor)
+    {
+        var identity = actor.ToString();
+        if (!actors.TryResolve(identity, out var type, out _, out var tenant)) return null;
+
+        return actors.SlotFor(type, identity, tenant).TryFind(identity, out var activation) ? activation.Progress : null;
+    }
 }
 
 /// <summary>
@@ -241,6 +295,17 @@ public static class ActorControlHandler
         await actors.CompleteAsync(command.ActorUri, cancellation);
 
         context.Runtime.Logger.LogInformation("Stopped actor {Actor}: {Outcome}", command.ActorUri, result.Outcome);
+    }
+
+    public static void Handle(CancelActorStep command, MessageContext context)
+    {
+        if (context.Runtime is not WolverineRuntime { Actors: { } actors }) return;
+        if (!actors.TryResolve(command.ActorUri, out var type, out _, out var tenant)) return;
+
+        if (actors.SlotFor(type, command.ActorUri, tenant).TryFind(command.ActorUri, out var activation))
+        {
+            activation.CancelStep();
+        }
     }
 
     public static async Task Handle(PassivateActor command, MessageContext context, CancellationToken cancellation)

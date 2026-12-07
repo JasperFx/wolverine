@@ -33,6 +33,21 @@ public static class RabbitMqActorExtensions
         return actors.UseShardedTopology(opts => buildTopology(opts, baseName, numberOfSlots, configure));
     }
 
+    /// <summary>
+    ///     Give one actor type slots of its own on Rabbit MQ queues named baseName1, baseName2, and so on, for example
+    ///     a few slots running one heavy actor each
+    /// </summary>
+    /// <param name="actorType"></param>
+    /// <param name="baseName">The prefix of the slot queues</param>
+    /// <param name="numberOfSlots">How many slots this actor type is spread over</param>
+    /// <param name="configure">Optionally configure each slot queue, say its queue type</param>
+    /// <returns></returns>
+    public static ActorTypeOptions UseShardedRabbitQueues(this ActorTypeOptions actorType, string baseName,
+        int numberOfSlots, Action<IRabbitMqQueue>? configure = null)
+    {
+        return actorType.UseShardedTopology(opts => buildTopology(opts, baseName, numberOfSlots, configure));
+    }
+
     private static PartitionedMessageTopology buildTopology(WolverineOptions opts, string baseName, int numberOfSlots,
         Action<IRabbitMqQueue>? configure)
     {

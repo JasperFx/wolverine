@@ -144,14 +144,18 @@ internal sealed class ActorRuntime
                 $"Actors need agents to own their slots, and Durability.Mode {options.Durability.Mode} runs none. Run this host in Solo or Balanced mode, or remove opts.{nameof(WolverineOptions.UseActors)}()");
         }
 
-        var topology = actorOptions.Topology ?? throw new InvalidActorException(
-            $"opts.{nameof(WolverineOptions.UseActors)}() needs a slot topology, such as actors.UseShardedRabbitQueues(\"actors\", 8)");
+        var defaultTopology = actorOptions.Topology;
 
         var types = new Dictionary<Type, ActorType>();
         foreach (var chain in actorChains)
         {
             if (!types.TryGetValue(chain.SagaType, out var type))
             {
+                // GH-6259. An actor type may have slots of its own
+                var typeOptions = actorOptions.OptionsFor(chain.SagaType);
+                var topology = typeOptions.Topology ?? defaultTopology ?? throw new InvalidActorException(
+                    $"Actor type {chain.SagaType.FullNameInCode()} has no slot topology: give opts.{nameof(WolverineOptions.UseActors)}() one, such as actors.UseShardedRabbitQueues(\"actors\", 8), or the actor type its own with actors.ForActor<T>(x => x.UseShardedRabbitQueues(...))");
+
                 type = new ActorType(chain.SagaType, topology)
                 {
                     IdleTimeout = actorOptions.OptionsFor(chain.SagaType).IdleTimeout
