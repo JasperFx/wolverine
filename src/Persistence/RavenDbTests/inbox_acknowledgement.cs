@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Operations.Indexes;
@@ -75,7 +76,11 @@ public class inbox_acknowledgement(DatabaseFixture fixture)
     {
         using var store = fixture.StartRavenStore();
         var logger = Substitute.For<ILogger<RavenDbMessageStore>>();
-        await using var provider = new RavenDbMessageStore(store, new WolverineOptions(), logger);
+        var clock = new ImmediateRetryClock();
+        await using var provider = new RavenDbMessageStore(store, new WolverineOptions(), logger)
+        {
+            AcknowledgementRetryClock = clock
+        };
         var envelope = message(Guid.NewGuid(), "purged");
         var token = TestContext.Current.CancellationToken;
         await provider.Inbox.StoreIncomingAsync(envelope);
@@ -86,6 +91,7 @@ public class inbox_acknowledgement(DatabaseFixture fixture)
         await provider.Inbox.MarkIncomingEnvelopeAsHandledAsync(envelope)
             .WaitAsync(TimeSpan.FromSeconds(20), token);
 
+        Assert.True(clock.GetUtcNow() > clock.Start);
         var warning = Assert.Single(logger.ReceivedCalls(), call => call.GetMethodInfo().Name == nameof(ILogger.Log));
         Assert.Equal(LogLevel.Warning, warning.GetArguments()[0]);
         var detail = warning.GetArguments()[2]!.ToString();
@@ -152,6 +158,16 @@ public class inbox_acknowledgement(DatabaseFixture fixture)
         Assert.NotNull(row.KeepUntil);
         Assert.Equal(row.KeepUntil, DateTimeOffset.Parse(session.Advanced.GetMetadataFor(row).GetString("@expires")));
         return (row.KeepUntil.Value, session.Advanced.GetChangeVectorFor(row));
+    }
+
+    private sealed class ImmediateRetryClock : FakeTimeProvider
+    {
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = base.CreateTimer(callback, state, dueTime, period);
+            Advance(dueTime);
+            return timer;
+        }
     }
 
     private class OtherDocument;

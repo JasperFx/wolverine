@@ -247,6 +247,8 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
         await ScheduleExecutionAsync(envelope);
     }
 
+    internal TimeProvider AcknowledgementRetryClock { get; init; } = TimeProvider.System;
+
     private static readonly TimeSpan[] _acknowledgementDelays =
     [
         TimeSpan.Zero, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5)
@@ -262,7 +264,7 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
         var token = _options.Durability.Cancellation;
         foreach (var delay in _acknowledgementDelays)
         {
-            if (delay != TimeSpan.Zero) { await Task.Delay(delay, token); }
+            if (delay != TimeSpan.Zero) { await Task.Delay(delay, AcknowledgementRetryClock, token); }
 
             await acknowledgePendingAsync(pending, token);
             if (pending.Count == 0) return;
