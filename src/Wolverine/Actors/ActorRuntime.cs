@@ -86,14 +86,18 @@ internal sealed class ActorRuntime
                 $"Actors are placed on global partitioned slots owned by exclusive listener agents, and Durability.Mode {options.Durability.Mode} runs none. Run this host in Solo or Balanced mode, or remove opts.{nameof(WolverineOptions.UseActors)}()");
         }
 
-        var topology = actorOptions.Topology ?? throw new InvalidActorException(
-            $"opts.{nameof(WolverineOptions.UseActors)}() needs a global partitioned topology for its slots, such as actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues(\"actors\", 8))");
+        var defaultTopology = actorOptions.Topology;
 
         var types = new Dictionary<Type, ActorType>();
         foreach (var chain in actorChains)
         {
             if (!types.TryGetValue(chain.SagaType, out var type))
             {
+                // GH-6259. An actor type may have slots of its own
+                var typeOptions = actorOptions.OptionsFor(chain.SagaType);
+                var topology = typeOptions.Topology ?? defaultTopology ?? throw new InvalidActorException(
+                    $"Actor type {chain.SagaType.FullNameInCode()} has no global partitioned topology: give opts.{nameof(WolverineOptions.UseActors)}() one, such as actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues(\"actors\", 8)), or the actor type its own with actors.ForActor<T>(x => x.GlobalPartitioned(...))");
+
                 type = new ActorType(chain.SagaType, topology)
                 {
                     IdleTimeout = actorOptions.OptionsFor(chain.SagaType).IdleTimeout
@@ -114,8 +118,8 @@ internal sealed class ActorRuntime
 
             type.RegisterMessage(chain.MessageType, chain.SagaIdMember);
 
-            // The actor topology routes exactly the message types its actors handle
-            topology.Global.Message(chain.MessageType);
+            // The actor's topology routes exactly the message types its actors handle
+            type.Topology.Global.Message(chain.MessageType);
 
             // GH-6255 / C2. A stale copy fails the version check. The copy is evicted with the failure, so one immediate
             // retry loads the actor from storage and normally succeeds; anything after that is the application's own
@@ -136,9 +140,9 @@ internal sealed class ActorRuntime
                 $"Actor types {group.Select(x => x.Type.FullNameInCode()).Join(", ")} share the alias '{group.Key}'. Give each one its own name with [Actor(\"...\")]");
         }
 
-        if (types.Count != 0)
+        foreach (var used in types.Values.Select(x => x.Topology).Distinct())
         {
-            topology.Global.AssertValidity();
+            used.Global.AssertValidity();
         }
 
         return new ActorRuntime(runtime, actorOptions, types.Values.ToArray());

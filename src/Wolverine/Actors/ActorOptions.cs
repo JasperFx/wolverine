@@ -42,16 +42,7 @@ public sealed class ActorOptions
             throw new InvalidOperationException("The actor topology has already been configured");
         }
 
-        var global = new GlobalPartitionedMessageTopology(_parent);
-        configure(global);
-
-        _topology = new ActorTopology(this, global);
-
-        // Registered as an ordinary global partitioned topology, so its slots get exclusive listeners, the companion
-        // local queues, the local shortcut and the handoff drain. Its message types are added once the actor types are
-        // known, at startup
-        _parent.MessagePartitioning.GlobalPartitionedTopologies.Add(global);
-
+        _topology = ActorTopology.Build(this, configure, () => MaxConcurrentActorsPerSlot);
         return this;
     }
 
@@ -60,6 +51,12 @@ public sealed class ActorOptions
     internal IEnumerable<ActorTopology> AllTopologies()
     {
         if (_topology != null) yield return _topology;
+
+        // GH-6259. Actor types with slots of their own
+        foreach (var type in _types.Values)
+        {
+            if (type.Topology != null) yield return type.Topology;
+        }
     }
 
     private readonly Dictionary<Type, ActorTypeOptions> _types = new();
@@ -68,8 +65,13 @@ public sealed class ActorOptions
     /// <summary>
     ///     GH-6256. Configure one actor type, such as the idle timeout after which its actors are passivated
     /// </summary>
-    public ActorOptions ForActor<TActor>(Action<ActorTypeOptions> configure) where TActor : Actor
+    public ActorOptions ForActor<TActor>(Action<ActorTypeOptions> configure) where TActor : Saga
     {
+        if (!ActorTypes.IsActorType(typeof(TActor)))
+        {
+            throw new ArgumentOutOfRangeException(nameof(TActor), $"{typeof(TActor).Name} is not an Actor or an EventSourcedActor");
+        }
+
         ArgumentNullException.ThrowIfNull(configure);
         configure(OptionsFor(typeof(TActor)));
         return this;
@@ -79,7 +81,7 @@ public sealed class ActorOptions
     {
         if (!_types.TryGetValue(actorType, out var options))
         {
-            options = new ActorTypeOptions();
+            options = new ActorTypeOptions(this);
             _types[actorType] = options;
         }
 
@@ -130,6 +132,40 @@ public sealed class ActorOptions
 /// </summary>
 public sealed class ActorTypeOptions
 {
+    private readonly ActorOptions _parent;
+
+    internal ActorTypeOptions(ActorOptions parent)
+    {
+        _parent = parent;
+    }
+
+    /// <summary>
+    ///     GH-6259. Give this actor type a global partitioned topology of its own instead of the default one: heavy work,
+    ///     such as imports, can then use a few slots running one actor each, spread over the cluster like any other
+    ///     global partitioned slots. Configure it with any transport's sharded endpoints, for example
+    ///     <c>t.UseShardedPostgresqlQueues("imports", 4)</c>
+    /// </summary>
+    public ActorTypeOptions GlobalPartitioned(Action<GlobalPartitionedMessageTopology> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        if (Topology != null)
+        {
+            throw new InvalidOperationException("This actor type's topology has already been configured");
+        }
+
+        Topology = ActorTopology.Build(_parent, configure,
+            () => MaxConcurrentActorsPerSlot ?? _parent.MaxConcurrentActorsPerSlot);
+        return this;
+    }
+
+    internal ActorTopology? Topology { get; private set; }
+
+    /// <summary>
+    ///     GH-6259. How many actors of this type one of its own slots runs at the same time. Only used with
+    ///     <see cref="GlobalPartitioned" />; falls back to <see cref="ActorOptions.MaxConcurrentActorsPerSlot" />
+    /// </summary>
+    public int? MaxConcurrentActorsPerSlot { get; set; }
+
     /// <summary>
     ///     Passivate an actor of this type after it has been idle this long: drop it from memory while it stays
     ///     registered, its reminders still fire, and a message or a reminder loads it again. Off (null) by default, which
@@ -145,9 +181,28 @@ internal sealed class ActorTopology
 {
     private readonly ActorOptions _options;
 
-    public ActorTopology(ActorOptions options, GlobalPartitionedMessageTopology global)
+    private readonly Func<int> _maxConcurrentActorsPerSlot;
+
+    /// <summary>
+    ///     Build a global partitioned topology for actors and register it with the other global partitioned topologies,
+    ///     so its slots get exclusive listeners, the companion local queues, the local shortcut and the handoff drain.
+    ///     Its message types are added at startup, once the actor types are known
+    /// </summary>
+    internal static ActorTopology Build(ActorOptions options, Action<GlobalPartitionedMessageTopology> configure,
+        Func<int> maxConcurrentActorsPerSlot)
+    {
+        var global = new GlobalPartitionedMessageTopology(options.Parent);
+        configure(global);
+
+        var topology = new ActorTopology(options, global, maxConcurrentActorsPerSlot);
+        options.Parent.MessagePartitioning.GlobalPartitionedTopologies.Add(global);
+        return topology;
+    }
+
+    private ActorTopology(ActorOptions options, GlobalPartitionedMessageTopology global, Func<int> maxConcurrentActorsPerSlot)
     {
         _options = options;
+        _maxConcurrentActorsPerSlot = maxConcurrentActorsPerSlot;
         Global = global;
 
         if (global.UsesNativeAcks)
@@ -188,7 +243,7 @@ internal sealed class ActorTopology
 
     public ActorSlot[] Slots { get; }
 
-    public int MaxConcurrentActorsPerSlot => _options.MaxConcurrentActorsPerSlot;
+    public int MaxConcurrentActorsPerSlot => _maxConcurrentActorsPerSlot();
 
     public TimeSpan ReminderRetryDelay => _options.ReminderRetryDelay;
 

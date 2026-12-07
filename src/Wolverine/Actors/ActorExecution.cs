@@ -86,6 +86,9 @@ public static class ActorExecution
         // may keep a copy; the registry is kept up to date either way
         var ours = activation != null && identity == activation.ActorUri;
 
+        // GH-6259. A long-running step this message ran ends as Completed
+        if (activation != null) activation.MessageSucceeded = true;
+
         if (completed)
         {
             if (ours)

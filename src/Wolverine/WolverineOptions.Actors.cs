@@ -38,6 +38,9 @@ public sealed partial class WolverineOptions
 
             Services.AddSingleton<IActorRegistry, ActorRegistry>();
 
+            // GH-6259. An actor handler can take an ActorStep for a long-running step
+            CodeGeneration.Sources.Add(new ActorStepVariableSource());
+
             // GH-6256. Runs IActorRegistry's stop and passivate controls inside the actor's own mailbox
             Discovery.IncludeType(typeof(ActorControlHandler));
 
