@@ -13,6 +13,8 @@
         <!-- Microsoft.AspNetCore.OpenApi's XML comment source generator intercepts the AddOpenApi() calls here -->
         <InterceptorsNamespaces>$(InterceptorsNamespaces);Microsoft.AspNetCore.OpenApi.Generated</InterceptorsNamespaces>
         <OpenApiGenerateDocumentsOnBuild>false</OpenApiGenerateDocumentsOnBuild>
+        <!-- SPIKE: C# 15 union declarations in UnionEndpoints.cs -->
+        <LangVersion Condition="'$(TargetFramework)' == 'net11.0'">latest</LangVersion>
     </PropertyGroup>
 
     <ItemGroup>

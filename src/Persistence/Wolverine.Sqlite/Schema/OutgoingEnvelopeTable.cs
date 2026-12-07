@@ -1,4 +1,3 @@
-using System.Data.Common;
 using Weasel.Core;
 using Weasel.Sqlite;
 using Weasel.Sqlite.Tables;
@@ -36,14 +35,5 @@ internal class OutgoingEnvelopeTable : Table
                 });
             }
         }
-    }
-
-    /// <summary>
-    /// GH-6210. A 6.x outbox gains the timestamp column by a rebuild, see <see cref="RebuildingTableDelta" />
-    /// </summary>
-    public override async Task<ISchemaObjectDelta> CreateDeltaAsync(DbDataReader reader, CancellationToken ct = default)
-    {
-        var delta = (TableDelta)await base.CreateDeltaAsync(reader, ct);
-        return new RebuildingTableDelta(this, delta.Actual);
     }
 }

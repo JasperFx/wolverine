@@ -27,6 +27,7 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
 
     private readonly List<IResourceWriterPolicy> _builtInWriterPolicies =
     [
+        new UnionResponseWriterPolicy(),
         new EmptyBody204Policy(),
         new StatusCodePolicy(),
         new ResultWriterPolicy(),
@@ -557,6 +558,7 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
 
         var writerPolicy = _builtInWriterPolicies.OfType<JsonResourceWriterPolicy>().Single();
         writerPolicy.Usage = JsonUsage.NewtonsoftJson;
+        _builtInWriterPolicies.OfType<UnionResponseWriterPolicy>().Single().UsesNewtonsoft = true;
         writerPolicy.NewtonsoftCodeGen = codeGen;
 
         var bodyStrategy = _strategies.OfType<JsonBodyParameterStrategy>().Single();

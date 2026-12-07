@@ -208,6 +208,12 @@ public partial class HttpChain : IEndpointConventionBuilder
     {
         if (tryApplyAsEndpointMetadataProvider(ResourceType, builder)) return;
 
+        if (UnionResponse.TryRead(ResourceType, out var cases))
+        {
+            foreach (var @case in cases) establishUnionCaseMetadata(@case, builder);
+            return;
+        }
+
         if (ResourceType == null || ResourceType == typeof(void) || ResourceType.FullName == "Microsoft.FSharp.Core.Unit")
         {
             Metadata.Produces(204);
@@ -242,6 +248,40 @@ public partial class HttpChain : IEndpointConventionBuilder
         // ResolveMissingResponseBody() before this runs, and the same value the response writer emits,
         // so the generated OpenAPI cannot drift from what the endpoint actually returns.
         Metadata.Produces(MissingResponseBodyStatusCode);
+    }
+
+    // GH-6266: one documented response per case of a union resource type
+    private void establishUnionCaseMetadata(UnionCase @case, RouteEndpointBuilder builder)
+    {
+        // CreationResponse and AcceptResponse describe themselves from the METHOD's return type, which here
+        // is the union and not the case
+        if (@case.CaseType.CanBeCastTo<CreationResponse>() || @case.CaseType.CanBeCastTo<AcceptResponse>())
+        {
+            builder.Metadata.Add(new WolverineProducesResponseTypeMetadata
+            {
+                Type = @case.CaseType, StatusCode = @case.CaseType.CanBeCastTo<CreationResponse>() ? 201 : 202
+            });
+            return;
+        }
+
+        if (tryApplyAsEndpointMetadataProvider(@case.CaseType, builder)) return;
+
+        switch (@case.Kind)
+        {
+            case UnionCaseKind.Result:
+            case UnionCaseKind.StatusCode:
+                // A bare IResult or a status code says nothing about itself ahead of time
+                return;
+            case UnionCaseKind.Problem:
+                Metadata.Produces(@case.StatusCode, @case.CaseType, "application/problem+json");
+                return;
+            case UnionCaseKind.Text:
+                Metadata.Produces(@case.StatusCode, typeof(string), "text/plain");
+                return;
+            default:
+                Metadata.Produces(@case.StatusCode, @case.CaseType, "application/json");
+                return;
+        }
     }
 
     internal interface IApplier
