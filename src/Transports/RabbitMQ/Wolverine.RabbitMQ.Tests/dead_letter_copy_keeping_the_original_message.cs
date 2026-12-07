@@ -6,6 +6,8 @@ using Microsoft.Extensions.Hosting;
 using RabbitMQ.Client;
 using Shouldly;
 using Wolverine.ErrorHandling;
+using Wolverine.Persistence;
+using Wolverine.Persistence.ClaimCheck.Internal;
 using Wolverine.RabbitMQ.Internal;
 using Wolverine.Runtime.Handlers;
 using Wolverine.Util;
@@ -44,9 +46,10 @@ public class dead_letter_copy_keeping_the_original_message : IAsyncDisposable
         _host = await Host.CreateDefaultBuilder().UseWolverine(configure).StartAsync(Token);
     }
 
-    private async Task<BasicGetResult> deadLetterCopyOf(BasicProperties received, string? queueName = null)
+    private async Task<BasicGetResult> deadLetterCopyOf(BasicProperties received, string? queueName = null,
+        byte[]? body = null)
     {
-        await publishAsync(queueName ?? queue, received);
+        await publishAsync(queueName ?? queue, received, body);
         return await nextMessageAsync((queueName ?? queue) + "-dlq");
     }
 
@@ -56,11 +59,11 @@ public class dead_letter_copy_keeping_the_original_message : IAsyncDisposable
         return await FailingMessageHandler.Redelivered.WaitAsync(30.Seconds(), Token);
     }
 
-    private static async Task publishAsync(string queueName, BasicProperties properties)
+    private static async Task publishAsync(string queueName, BasicProperties properties, byte[]? body = null)
     {
         await using var connection = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync(Token);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Token);
-        await channel.BasicPublishAsync("", queueName, true, properties, MessageFromAnotherSystem.Body, Token);
+        await channel.BasicPublishAsync("", queueName, true, properties, body ?? MessageFromAnotherSystem.Body, Token);
     }
 
     private static async Task<BasicGetResult> nextMessageAsync(string queueName)
@@ -115,6 +118,54 @@ public class dead_letter_copy_keeping_the_original_message : IAsyncDisposable
         copy.BasicProperties.Headers!["retry-count"].ShouldBe(7);
         copy.BasicProperties.HeaderText("original-exchange").ShouldBe("");
         copy.BasicProperties.HeaderText("original-routing-key").ShouldBe(queue);
+    }
+
+    [Theory]
+    [InlineData("{\"Number\":42")]
+    [InlineData("null")]
+    public async Task dead_letter_queue_gets_the_received_message_when_its_body_cannot_be_read(string body)
+    {
+        await startHost(opts =>
+        {
+            opts.UseRabbitMq().AutoProvision();
+            opts.ListenToRabbitQueue(queue).DefaultIncomingMessage<FailingMessage>()
+                .DeadLetterQueueing(new DeadLetterQueue(deadLetterQueue, DeadLetterQueueMode.InteropFriendly)
+                {
+                    KeepOriginalMessage = true
+                });
+        });
+        var received = MessageFromAnotherSystem.Properties();
+
+        var copy = await deadLetterCopyOf(received, body: Encoding.UTF8.GetBytes(body));
+
+        copy.Body.ToArray().ShouldBe(Encoding.UTF8.GetBytes(body));
+        copy.BasicProperties.MessageId.ShouldBe(received.MessageId);
+        copy.BasicProperties.HeaderText("original-routing-key").ShouldBe(queue);
+    }
+
+    [Fact]
+    public async Task dead_letter_queue_gets_the_received_body_when_the_handler_got_the_body_from_a_claim_check_store()
+    {
+        var claimCheckStore = new InMemoryClaimCheckStore();
+        await startHost(opts =>
+        {
+            opts.UseRabbitMq().AutoProvision();
+            opts.UseClaimCheck(claimCheck => claimCheck.Store = claimCheckStore);
+            opts.ListenToRabbitQueue(queue).DefaultIncomingMessage<FailingMessage>()
+                .DeadLetterQueueing(new DeadLetterQueue(deadLetterQueue, DeadLetterQueueMode.InteropFriendly)
+                {
+                    KeepOriginalMessage = true
+                });
+        });
+        var token = await claimCheckStore.StoreAsync(MessageFromAnotherSystem.Body, "application/json", Token);
+        var received = MessageFromAnotherSystem.Properties();
+        received.Headers![ClaimCheckHeaders.BodyHeaderName] = token.Serialize();
+
+        var copy = await deadLetterCopyOf(received, body: []);
+
+        FailingMessageHandler.Calls.ShouldBe(1);
+        copy.Body.ToArray().ShouldBeEmpty();
+        copy.BasicProperties.HeaderText(ClaimCheckHeaders.BodyHeaderName).ShouldBe(token.Serialize());
     }
 
     [Fact]
@@ -420,6 +471,31 @@ public class dead_letter_copy_keeping_the_original_message : IAsyncDisposable
 
         public void MapIncomingToEnvelope(Envelope envelope, IReadOnlyBasicProperties incoming)
         {
+        }
+    }
+
+    private class InMemoryClaimCheckStore : IClaimCheckStore
+    {
+        private readonly ConcurrentDictionary<string, byte[]> _payloads = new();
+
+        public Task<ClaimCheckToken> StoreAsync(ReadOnlyMemory<byte> payload, string contentType,
+            CancellationToken cancellationToken = default)
+        {
+            var token = new ClaimCheckToken(Guid.NewGuid().ToString(), contentType, payload.Length);
+            _payloads[token.Id] = payload.ToArray();
+            return Task.FromResult(token);
+        }
+
+        public Task<ReadOnlyMemory<byte>> LoadAsync(ClaimCheckToken token,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult<ReadOnlyMemory<byte>>(_payloads[token.Id]);
+        }
+
+        public Task DeleteAsync(ClaimCheckToken token, CancellationToken cancellationToken = default)
+        {
+            _payloads.TryRemove(token.Id, out _);
+            return Task.CompletedTask;
         }
     }
 }

@@ -78,14 +78,16 @@ public class building_the_dead_letter_copy_that_keeps_the_original_message
     }
 
     [Fact]
-    public void copy_has_no_expiration()
+    public void copy_has_no_expiration_and_no_user_id()
     {
         var received = MessageFromAnotherSystem.Properties();
         received.Expiration = "60000";
+        received.UserId = "another-system-user";
 
         var copy = buildCopyOf(received);
 
         copy.Expiration.ShouldBe(null);
+        copy.UserId.ShouldBe(null);
     }
 
     [Theory]
