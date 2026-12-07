@@ -344,6 +344,8 @@ NATS dead-letter subject -- it stamps one standard set of diagnostic headers on 
 | `original-destination` | The Wolverine endpoint Uri the message was originally received from |
 | `original-partition` | The broker partition the message was received from (partitioned brokers such as Kafka only) |
 | `original-offset` | The broker offset of the original message (offset-tracking brokers such as Kafka only) |
+| `original-exchange` | The exchange the original message was received from (RabbitMQ only, written when `KeepOriginalMessage` is on) |
+| `original-routing-key` | The routing key the original message was received with (RabbitMQ only, written when `KeepOriginalMessage` is on) |
 
 The delivery attempt count travels on the standard `attempts` envelope header that Wolverine already maps on
 every transport, so tooling can read attempts, exception type, and origin without deserializing the message

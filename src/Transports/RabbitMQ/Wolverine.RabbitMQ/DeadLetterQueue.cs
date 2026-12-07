@@ -1,3 +1,4 @@
+using RabbitMQ.Client;
 using Wolverine.RabbitMQ.Internal;
 
 namespace Wolverine.RabbitMQ;
@@ -63,6 +64,10 @@ public class DeadLetterQueue
 
     public Action<RabbitMqExchange>? ConfigureExchange { get; set; }
 
+    public bool KeepOriginalMessage { get; set; }
+
+    public Action<Envelope, IBasicProperties>? ConfigureMessageCopy { get; set; }
+
     public DeadLetterQueue Clone()
     {
         return new DeadLetterQueue(QueueName, Mode)
@@ -70,7 +75,9 @@ public class DeadLetterQueue
             ExchangeName = ExchangeName,
             BindingName = BindingName,
             ConfigureQueue = ConfigureQueue,
-            ConfigureExchange = ConfigureExchange
+            ConfigureExchange = ConfigureExchange,
+            KeepOriginalMessage = KeepOriginalMessage,
+            ConfigureMessageCopy = ConfigureMessageCopy
         };
     }
 

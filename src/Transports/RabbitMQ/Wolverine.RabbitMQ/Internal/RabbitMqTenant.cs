@@ -55,6 +55,7 @@ internal class RabbitMqTenant
         }
 
         CloneDeadLetterQueue(parent);
+        Transport.UseEnhancedDeadLettering |= parent.UseEnhancedDeadLettering;
 
         // Channel creation options -- most importantly publisher confirmations and
         // confirmation tracking -- are declared on the parent transport, and there is
@@ -75,6 +76,8 @@ internal class RabbitMqTenant
         Transport.DeadLetterQueue.BindingName = parent.DeadLetterQueue.BindingName;
         Transport.DeadLetterQueue.ConfigureQueue = parent.DeadLetterQueue.ConfigureQueue;
         Transport.DeadLetterQueue.ConfigureExchange = parent.DeadLetterQueue.ConfigureExchange;
+        Transport.DeadLetterQueue.KeepOriginalMessage = parent.DeadLetterQueue.KeepOriginalMessage;
+        Transport.DeadLetterQueue.ConfigureMessageCopy = parent.DeadLetterQueue.ConfigureMessageCopy;
     }
 
     public Task ConnectAsync(RabbitMqTransport parent, IWolverineRuntime runtime)
