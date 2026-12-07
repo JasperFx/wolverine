@@ -73,7 +73,17 @@ internal class RabbitMqSender : RabbitMqChannelAgent, ISender
     public bool SupportsNativeScheduledSend => false;
     public Uri Destination { get; }
 
-    public async ValueTask SendAsync(Envelope envelope)
+    public ValueTask SendAsync(Envelope envelope)
+    {
+        return publishAsync(envelope, null, null);
+    }
+
+    internal ValueTask SendCopyAsync(Envelope envelope, BasicProperties messageCopy, byte[]? body)
+    {
+        return publishAsync(envelope, messageCopy, body);
+    }
+
+    private async ValueTask publishAsync(Envelope envelope, BasicProperties? messageCopy, byte[]? body)
     {
         await EnsureInitiated();
         if (Channel == null)
@@ -88,6 +98,18 @@ internal class RabbitMqSender : RabbitMqChannelAgent, ISender
 
         await _endpoint.InitializeAsync(Logger);
 
+        var props = messageCopy ?? mapToOutgoing(envelope);
+
+        var routingKey = await ToRoutingKeyAsync(envelope);
+        // GH-5016: a queue that does not exist makes a mandatory publish fail rather than be confirmed and dropped,
+        // so its outbox row stays. An exchange with no bindings still drops a message, as it does in any other mode
+        // GH-5781: so does a requeue copy, whose original is acked only once the copy is on the broker
+        var mandatory = (_transport.RequirePublisherConfirms || _confirmEveryPublish) && _endpoint is RabbitMqQueue;
+        await Channel.BasicPublishAsync(_exchangeName, routingKey, mandatory, props, body ?? envelope.Data);
+    }
+
+    private BasicProperties mapToOutgoing(Envelope envelope)
+    {
         var props = new BasicProperties
         {
             Persistent = _isDurable,
@@ -96,12 +118,7 @@ internal class RabbitMqSender : RabbitMqChannelAgent, ISender
 
         _mapper.MapEnvelopeToOutgoing(envelope, props);
 
-        var routingKey = await ToRoutingKeyAsync(envelope);
-        // GH-5016: a queue that does not exist makes a mandatory publish fail rather than be confirmed and dropped,
-        // so its outbox row stays. An exchange with no bindings still drops a message, as it does in any other mode
-        // GH-5781: so does a requeue copy, whose original is acked only once the copy is on the broker
-        var mandatory = (_transport.RequirePublisherConfirms || _confirmEveryPublish) && _endpoint is RabbitMqQueue;
-        await Channel.BasicPublishAsync(_exchangeName, routingKey, mandatory, props, envelope.Data);
+        return props;
     }
 
     public override string ToString()

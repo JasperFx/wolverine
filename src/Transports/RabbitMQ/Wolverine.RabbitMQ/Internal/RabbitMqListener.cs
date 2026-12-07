@@ -25,15 +25,19 @@ internal class RabbitMqInteropFriendlyCallback : IChannelCallback, ISupportDeadL
 
     private readonly IChannelCallback _inner;
     private readonly RabbitMqQueue _deadLetterQueue;
+    private readonly bool _keepOriginalMessage;
+    private readonly Action<Envelope, IBasicProperties>? _configureMessageCopy;
     private readonly IWolverineRuntime _runtime;
     private readonly ILogger _logger;
 
     public RabbitMqInteropFriendlyCallback(RabbitMqTransport transport, RabbitMqQueue deadLetterQueue,
-        IWolverineRuntime runtime)
+        DeadLetterQueue settings, IWolverineRuntime runtime)
     {
         _inner = transport.Callback!;
         _logger = runtime.Logger;
         _deadLetterQueue = deadLetterQueue;
+        _keepOriginalMessage = settings.KeepOriginalMessage;
+        _configureMessageCopy = settings.ConfigureMessageCopy;
         _runtime = runtime;
     }
 
@@ -116,12 +120,31 @@ internal class RabbitMqInteropFriendlyCallback : IChannelCallback, ISupportDeadL
     // return (no queue to route it to) throws, as does a channel or connection that drops before the confirm.
     private async Task publishDeadLetterCopyAsync(Envelope envelope)
     {
+        BasicProperties? messageCopy = null;
+        byte[]? receivedBody = null;
+        if (_keepOriginalMessage)
+        {
+            var received = (RabbitMqEnvelope)envelope;
+            messageCopy = BuildMessageCopy(received.ReceivedProperties!, received.ReceivedExchange,
+                received.ReceivedRoutingKey, envelope, _configureMessageCopy);
+            receivedBody = received.ReceivedBody;
+        }
+
         for (var attempt = 0;; attempt++)
         {
             try
             {
                 // Resolved per attempt, so a sender disposed underneath us is rebuilt (GH-3955)
-                await _deadLetterQueue.ResolveConfirmedSender(_runtime).SendAsync(envelope);
+                var sender = _deadLetterQueue.ResolveConfirmedSender(_runtime);
+                if (messageCopy == null)
+                {
+                    await sender.SendAsync(envelope);
+                }
+                else
+                {
+                    await sendMessageCopyAsync(sender, envelope, messageCopy, receivedBody);
+                }
+
                 return;
             }
             catch (Exception e) when (attempt < DeadLetterSendPauses.Length && !_runtime.Cancellation.IsCancellationRequested)
@@ -133,6 +156,37 @@ internal class RabbitMqInteropFriendlyCallback : IChannelCallback, ISupportDeadL
                 await Task.Delay(DeadLetterSendPauses[attempt], _runtime.Cancellation);
             }
         }
+    }
+
+    internal static BasicProperties BuildMessageCopy(IReadOnlyBasicProperties received, string exchange,
+        string routingKey, Envelope envelope, Action<Envelope, IBasicProperties>? configureMessageCopy)
+    {
+        var messageCopy = new BasicProperties(received) { Expiration = null, UserId = null };
+        var headers = messageCopy.Headers ??= new Dictionary<string, object?>();
+
+        foreach (var key in DeadLetterQueueConstants.DiagnosticHeaders)
+        {
+            if (envelope.Headers.TryGetValue(key, out var value))
+            {
+                headers[key] = value;
+            }
+        }
+
+        headers[EnvelopeConstants.AttemptsKey] = envelope.Attempts.ToString();
+        headers[DeadLetterQueueConstants.OriginalExchangeHeader] = exchange;
+        headers[DeadLetterQueueConstants.OriginalRoutingKeyHeader] = routingKey;
+
+        configureMessageCopy?.Invoke(envelope, messageCopy);
+
+        return messageCopy;
+    }
+
+    private static ValueTask sendMessageCopyAsync(ISender sender, Envelope envelope, BasicProperties messageCopy,
+        byte[]? receivedBody)
+    {
+        return BrokerAcceptedSend.BrokerSenderFor(sender, envelope) is RabbitMqSender rabbitMqSender
+            ? rabbitMqSender.SendCopyAsync(envelope, messageCopy, receivedBody)
+            : sender.SendAsync(envelope);
     }
 
     // The copy is not on the broker, so the original is the only copy left. Give it back to the broker to deliver
@@ -220,8 +274,10 @@ internal class RabbitMqListener : RabbitMqChannelAgent, IListener, ISupportDeadL
 
         _callback = useEnhancedOrInterop
             ? new RabbitMqInteropFriendlyCallback(_transport, _transport.Queues[Queue.DeadLetterQueue!.QueueName],
-                _runtime)
+                Queue.DeadLetterQueue, _runtime)
             : _transport.Callback!;
+
+        KeepOriginalMessage = Queue.DeadLetterQueue?.KeepOriginalMessage == true;
 
         _deadLetterQueueCallback = _callback.As<ISupportDeadLetterQueue>();
         // Need to disable this if using WolverineStorage
@@ -230,6 +286,8 @@ internal class RabbitMqListener : RabbitMqChannelAgent, IListener, ISupportDeadL
     }
 
     public RabbitMqQueue Queue { get; }
+
+    internal bool KeepOriginalMessage { get; }
 
     public bool RequiresAckAfterPersistedRetry => true;
 

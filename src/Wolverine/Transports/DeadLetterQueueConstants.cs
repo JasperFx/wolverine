@@ -190,6 +190,10 @@ public static class DeadLetterQueueConstants
     /// </summary>
     public const string OriginalOffsetHeader = "original-offset";
 
+    public const string OriginalExchangeHeader = "original-exchange";
+
+    public const string OriginalRoutingKeyHeader = "original-routing-key";
+
     /// <summary>
     /// Header key for the failure group of a dead lettered message. See <see cref="IDeadLetterFingerprinter"/>.
     /// </summary>
