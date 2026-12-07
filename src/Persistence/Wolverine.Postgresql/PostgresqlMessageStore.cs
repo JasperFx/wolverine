@@ -1222,6 +1222,12 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
             yield return new NativeScheduledTable(SchemaName);
         }
 
+        // GH-6256. The actor registry -- Main store only, and only under opts.UseActors()
+        if (Durability.EnableActors && Role == MessageStoreRole.Main)
+        {
+            foreach (var table in ActorTables.For(SchemaName)) yield return table;
+        }
+
         foreach (var table in _externalTables)
         {
             yield return table;
@@ -1343,6 +1349,9 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
 
     // GH-3475. This provider creates the wolverine_native_scheduled table
     protected override bool NativeScheduledSupported => true;
+
+    // GH-6256. This provider creates the actor registry tables
+    protected override bool ActorsSupported => true;
 
     protected override void writeMessageIdArrayQueryList(DbCommandBuilder builder, Guid[] messageIds)
     {

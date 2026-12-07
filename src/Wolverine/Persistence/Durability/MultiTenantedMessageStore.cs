@@ -971,6 +971,9 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
     // above: the master is authoritative, per-tenant rows would be duplicates.
     public IRecurringMessageStore RecurringMessages => Main.RecurringMessages;
 
+    // GH-6256. The actor registry lives in the main database, with a tenant_id column, even with a database per tenant
+    public Wolverine.Actors.IActorStore Actors => Main.Actors;
+
     // GH-3475. A broker's handle on a natively scheduled message is bookkeeping about the broker, not tenant data, so
     // it lives in the main store with the tenant id as a column
     public INativeScheduledMessageStore NativeScheduledMessages => Main.NativeScheduledMessages;

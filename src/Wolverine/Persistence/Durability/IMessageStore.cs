@@ -195,6 +195,13 @@ public interface IMessageStore : IAsyncDisposable
     IRecurringMessageStore RecurringMessages => NullRecurringMessageStore.Instance;
 
     /// <summary>
+    /// GH-6256. The <c>wolverine_actors</c> registry (and, GH-6257, the actor reminders), kept in the main message
+    /// store only when actors are turned on with <c>opts.UseActors()</c>. Defaulted for the same reason as
+    /// <see cref="RecurringMessages" />: a store without an answer keeps no registry.
+    /// </summary>
+    Wolverine.Actors.IActorStore Actors => Wolverine.Actors.NullActorStore.Instance;
+
+    /// <summary>
     /// GH-3475. The broker's handles on natively scheduled messages, so that any node can cancel or reschedule them.
     /// Opt-in via <see cref="DurabilitySettings.TrackNativeScheduledMessages" /> (flipped by a transport option such as
     /// Azure Service Bus's <c>EnableNativeScheduledCancellation()</c>); providers must return

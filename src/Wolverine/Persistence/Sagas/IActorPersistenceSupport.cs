@@ -27,4 +27,21 @@ public interface IActorPersistenceSupport
     ///     it.
     /// </summary>
     Frame DetermineActorLoadFrame(IServiceContainer container, Type actorType, Variable actorId);
+
+    /// <summary>
+    ///     GH-6256. Load one actor outside of any message, with the version its storage holds, so a slot can load its
+    ///     registered actors into memory when it starts. Null when the actor does not exist, or when this provider
+    ///     cannot load it this way: the actor is then loaded by its next message instead.
+    /// </summary>
+    Task<Saga?> LoadActorAsync(Wolverine.Runtime.IWolverineRuntime runtime, Type actorType, object id, string? tenantId,
+        CancellationToken token) => Task.FromResult<Saga?>(null);
+}
+
+/// <summary>
+///     GH-6256. Implemented by a message store that keeps the lightweight saga tables, so an actor stored there can be
+///     loaded outside of a message
+/// </summary>
+public interface ISagaStateLoader
+{
+    Task<Saga?> LoadSagaAsync(Type sagaType, Type idType, object id, CancellationToken token);
 }

@@ -79,6 +79,16 @@ internal sealed class ActorSlotAgent : IAgent
 
     internal ActorSlot Slot => _slot;
 
+    private CancellationTokenSource? _cancellation;
+    private Task? _background;
+
+    /// <summary>
+    ///     GH-6256. Completes once the slot's registered actors have been loaded into memory after it started
+    /// </summary>
+    internal Task Loaded { get; private set; } = Task.CompletedTask;
+
+    private ActorRuntime actors => ((WolverineRuntime)_runtime).Actors!;
+
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         // Anything still in memory from an earlier ownership of this slot is stale by now
@@ -87,12 +97,49 @@ internal sealed class ActorSlotAgent : IAgent
         await _runtime.Endpoints.StartListenerAsync(_slot.Endpoint, cancellationToken);
         Status = AgentStatus.Running;
 
+        _cancellation = CancellationTokenSource.CreateLinkedTokenSource(_runtime.Cancellation);
+        var token = _cancellation.Token;
+
+        // GH-6256 / E2. Eager load in the background; a message for an actor not loaded yet loads it on the spot
+        var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Loaded = loaded.Task;
+        _background = Task.Run(async () =>
+        {
+            try
+            {
+                await loadRegisteredActorsAsync(token);
+            }
+            finally
+            {
+                loaded.TrySetResult();
+            }
+
+            await passivateIdleActorsAsync(token);
+        }, CancellationToken.None);
+
         _runtime.Logger.LogInformation("Started actor slot {Slot} on node {Node}", Uri,
             _runtime.Options.Durability.AssignedNodeNumber);
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        if (_cancellation != null)
+        {
+            await _cancellation.CancelAsync();
+        }
+
+        if (_background != null)
+        {
+            try
+            {
+                await _background.WaitAsync(5.Seconds(), cancellationToken);
+            }
+            catch (Exception)
+            {
+                // It is cancelled, and anything it would still put in memory is refused once the slot drops its actors
+            }
+        }
+
         // 1. stop taking messages, 2. wait for the running handlers up to the drain timeout. A handler that outlives the
         // timeout fails the version check when it writes, and its message is retried on the slot's next owner
         await _runtime.Endpoints.StopListenerAsync(_slot.Endpoint, cancellationToken);
@@ -103,6 +150,115 @@ internal sealed class ActorSlotAgent : IAgent
 
         _runtime.Logger.LogInformation("Stopped actor slot {Slot} on node {Node}", Uri,
             _runtime.Options.Durability.AssignedNodeNumber);
+    }
+
+    private async Task loadRegisteredActorsAsync(CancellationToken token)
+    {
+        var store = actors.Store;
+        if (!store.Enabled) return;
+
+        try
+        {
+            var aliases = actors.Types.Where(x => x.Topology == _slot.Topology).Select(x => x.Alias).ToArray();
+            var rows = await store.LoadSlotAsync(aliases, _slot.Index, _slot.Topology.Slots.Length, ActorStatus.Active,
+                token);
+
+            var batchSize = Math.Max(1, actors.Options.LoadBatchSize);
+            foreach (var batch in rows.Chunk(batchSize))
+            {
+                token.ThrowIfCancellationRequested();
+                await Task.WhenAll(batch.Select(row => loadOneAsync(row, token)));
+            }
+
+            _runtime.Logger.LogDebug("Loaded {Count} registered actor(s) into actor slot {Slot}", rows.Count, Uri);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // The slot stopped
+        }
+        catch (Exception e)
+        {
+            _runtime.Logger.LogError(e,
+                "Could not load the registered actors of slot {Slot}; each one loads with its next message instead", Uri);
+        }
+    }
+
+    private async Task loadOneAsync(ActorRecord row, CancellationToken token)
+    {
+        var type = actors.TypeForAlias(row.Alias);
+        if (type?.Persistence == null) return;
+
+        var activation = _slot.Activate(row.Uri);
+        activation.IsRegistered = true;
+        var stamp = activation.Stamp;
+
+        var id = type.ParseId(row.Id);
+        if (id == null) return;
+
+        try
+        {
+            var instance = await type.Persistence.LoadActorAsync(_runtime, type.Type, id, row.TenantId, token);
+            if (instance != null) activation.TryPreload(instance, stamp);
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            _runtime.Logger.LogWarning(e, "Could not load actor {Actor}; it loads with its next message instead", row.Uri);
+        }
+    }
+
+    private async Task passivateIdleActorsAsync(CancellationToken token)
+    {
+        var polling = actors.Options.PassivationPollingTime;
+        if (polling <= TimeSpan.Zero) return;
+
+        using var timer = new PeriodicTimer(polling);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                await PassivateIdleActorsAsync(DateTimeOffset.UtcNow, token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The slot stopped
+        }
+    }
+
+    /// <summary>
+    ///     GH-6256 / E3. Drop from memory every actor idle longer than its type's idle timeout, and forget the empty
+    ///     activations an earlier failure or completion left behind
+    /// </summary>
+    internal async Task PassivateIdleActorsAsync(DateTimeOffset now, CancellationToken token)
+    {
+        foreach (var activation in _slot.Activations.ToArray())
+        {
+            if (!activation.IsLoaded)
+            {
+                _slot.TryRemoveIdle(activation, false);
+                continue;
+            }
+
+            var timeout = actors.TypeForAlias(activation.Alias)?.IdleTimeout;
+            if (timeout == null || now - activation.LastActivity < timeout.Value) continue;
+
+            if (!_slot.TryRemoveIdle(activation, true)) continue;
+
+            try
+            {
+                if (actors.Store.Enabled)
+                {
+                    await actors.Store.SetStatusAsync(activation.ActorUri, ActorStatus.Passivated, now, token);
+                }
+
+                _runtime.Logger.LogDebug("Passivated idle actor {Actor}", activation.ActorUri);
+            }
+            catch (Exception e) when (!token.IsCancellationRequested)
+            {
+                _runtime.Logger.LogWarning(e, "Could not mark passivated actor {Actor} in the actor registry",
+                    activation.ActorUri);
+            }
+        }
     }
 
     public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context,
