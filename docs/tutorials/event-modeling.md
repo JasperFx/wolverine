@@ -856,6 +856,17 @@ writes it as EM Spec JSON, the `config.json` eventmodelers.ai opens and `critter
 runs the other way too. See [Exporting the Event Model](/guide/command-line#exporting-the-event-model) for everything
 else the export can do.
 
+<!-- Jeremy to review (no 7.0 badge on this tip yet) -->
+::: tip
+If the code is written in English and the people who read the canvas speak another language, put
+`[EventModelLabel("Termin bestätigt")]` on `AppointmentConfirmed`, and on any member or record parameter whose field
+they should read in their own words. The canvas shows the label on the cards, in the header of a slice named after the
+type and in the type's fields. Slice names, links and specification bindings keep the code's names, and so do the
+report, the Mermaid diagram and the EM Spec export. See
+[Labels in the Domain Language](https://shared-libs.jasperfx.net/event-modeling/declaring#labels-in-the-domain-language)
+in the JasperFx documentation.
+:::
+
 ## Planning the Work with critterstack
 
 <!-- JEREMY: critterstack ships with the .NET 11 train; recheck commands, port and links before 7.0 GA -->

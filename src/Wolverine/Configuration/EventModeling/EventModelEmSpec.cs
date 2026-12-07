@@ -60,7 +60,8 @@ public sealed record EmSpecSchemaExtension(string Property, string On);
 ///     <para>
 ///     What the format has no place for is not carried: the model's name, provenance (which source claimed a
 ///     role), hotspots and disagreements, published messages, external system URIs, the boundary query and the
-///     tag catalogue, a mapping's source type, field descriptions. The published schema is behind the platform's
+///     tag catalogue, a mapping's source type, field descriptions, Event Model labels (an element is titled by its type's
+///     code name, because a board's title is read back as a type name). The published schema is behind the platform's
 ///     own exports and allows nothing it does not list; the properties written past it are
 ///     <see cref="SchemaExtensions" />, and nothing else.
 ///     </para>
@@ -415,10 +416,11 @@ public static class EventModelEmSpec
 
         private JsonObject keep(SliceTable table, EventModelElement element, string type, string? originId, Action<JsonObject>? more = null)
         {
+            var title = titleOf(element);
             var json = new JsonObject
             {
                 ["id"] = element.Id,
-                ["title"] = element.Label,
+                ["title"] = title,
                 ["type"] = type,
                 ["slice"] = table.Slice.Name
             };
@@ -429,7 +431,7 @@ public static class EventModelEmSpec
             json["fields"] = fieldsOf(element.Type);
             more?.Invoke(json);
 
-            var exported = new Exported(element.Id, originId ?? element.Id, element.Label, type, json);
+            var exported = new Exported(element.Id, originId ?? element.Id, title, type, json);
             json["dependencies"] = exported.Dependencies;
 
             // The platform points every element at itself unless it is a copy of one elsewhere
@@ -440,6 +442,16 @@ public static class EventModelEmSpec
 
             return json;
         }
+
+        /// <summary>
+        ///     An element's title on the board: the code's name of its type when the card shows the type's Event Model
+        ///     label, else the card's own text. A board reads a title back as a type name (Bobcat's import does), so a
+        ///     label written here would come back as a type named in the domain's language.
+        /// </summary>
+        private static string titleOf(EventModelElement element)
+            => element.Type is { Label: { } label } type && !string.IsNullOrWhiteSpace(label) && element.Label == label
+                ? type.Name
+                : element.Label;
 
         /// <summary>The aggregates a slice works against, the one it starts first, then its decider model.</summary>
         private static List<string> aggregatesOf(EventModelSliceDescriptor slice)

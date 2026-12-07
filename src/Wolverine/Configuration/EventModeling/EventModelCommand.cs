@@ -89,7 +89,15 @@ public static class WolverineEventModelExport
         var aligned = EventModelSliceAlignment.AlignActorNames(EventModelSliceAlignment.AlignSliceNames(discovered));
         var name = serviceName ?? services.GetService<WolverineOptions>()?.ServiceName ?? "Wolverine";
 
-        return EventModelSetDescriptor.For(name, aligned);
+        var set = EventModelSetDescriptor.For(name, aligned);
+
+        // jasperfx#1371: the events in the streams and the projection documents get their fields, whichever source
+        // named them
+        var derivation = EventModelDerivation.For(services);
+        return set with
+        {
+            Models = set.Models.Select(x => EventModelShapes.WithStreamAndProjectionShapes(x, derivation)).ToList()
+        };
     }
 
     /// <summary>
