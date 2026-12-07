@@ -223,9 +223,10 @@ public class multi_tenancy_through_virtual_hosts : IClassFixture<MultiTenantedRa
         _host = await Host.CreateDefaultBuilder().UseWolverine(configure).StartAsync(Token);
     }
 
-    private static async Task publishAsync(string queueName, BasicProperties properties)
+    private static async Task publishAsync(string virtualHost, string queueName, BasicProperties properties)
     {
-        await using var connection = await new ConnectionFactory { HostName = "localhost" }.CreateConnectionAsync(Token);
+        await using var connection = await new ConnectionFactory { HostName = "localhost", VirtualHost = virtualHost }
+            .CreateConnectionAsync(Token);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Token);
         await channel.BasicPublishAsync("", queueName, true, properties, MessageFromAnotherSystem.Body, Token);
     }
@@ -402,7 +403,7 @@ public class multi_tenancy_through_virtual_hosts : IClassFixture<MultiTenantedRa
         var received = MessageFromAnotherSystem.Properties();
         received.Headers!["tenant-id"] = "one";
 
-        await publishAsync(queue, received);
+        await publishAsync("/", queue, received);
         var copy = await nextMessageAsync("vh1", deadLetterQueue);
 
         copy.BasicProperties.MessageId.ShouldBe(received.MessageId);
@@ -425,7 +426,28 @@ public class multi_tenancy_through_virtual_hosts : IClassFixture<MultiTenantedRa
         var received = MessageFromAnotherSystem.Properties();
         received.Headers!["tenant-id"] = "one";
 
-        await publishAsync(queue, received);
+        await publishAsync("/", queue, received);
+        var copy = await nextMessageAsync("vh1", deadLetterQueue);
+
+        copy.BasicProperties.MessageId.ShouldBe(received.MessageId);
+        copy.BasicProperties.HeaderText("original-routing-key").ShouldBe(queue);
+    }
+
+    [Fact]
+    public async Task enhanced_dead_lettering_keeps_the_original_message_for_a_message_published_on_the_tenants_virtual_host()
+    {
+        await startHost(opts =>
+        {
+            opts.UseRabbitMq().AutoProvision().EnableEnhancedDeadLettering().AddTenant("one", "vh1").AddTenant("two", "vh2");
+            opts.ListenToRabbitQueue(queue).DefaultIncomingMessage<FailingMessage>()
+                .DeadLetterQueueing(new DeadLetterQueue(deadLetterQueue)
+                {
+                    KeepOriginalMessage = true
+                });
+        });
+        var received = MessageFromAnotherSystem.Properties();
+
+        await publishAsync("vh1", queue, received);
         var copy = await nextMessageAsync("vh1", deadLetterQueue);
 
         copy.BasicProperties.MessageId.ShouldBe(received.MessageId);
@@ -448,7 +470,7 @@ public class multi_tenancy_through_virtual_hosts : IClassFixture<MultiTenantedRa
         var received = MessageFromAnotherSystem.Properties();
         received.Headers!["tenant-id"] = "three";
 
-        await publishAsync(queue, received);
+        await publishAsync("/", queue, received);
         await FailingMessageHandler.Failed.WaitAsync(30.Seconds(), Token);
         await _host!.StopAsync(Token);
 

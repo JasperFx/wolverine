@@ -121,11 +121,13 @@ internal class RabbitMqInteropFriendlyCallback : IChannelCallback, ISupportDeadL
     private async Task publishDeadLetterCopyAsync(Envelope envelope)
     {
         BasicProperties? messageCopy = null;
+        byte[]? receivedBody = null;
         if (_keepOriginalMessage)
         {
             var received = (RabbitMqEnvelope)envelope;
             messageCopy = BuildMessageCopy(received.ReceivedProperties!, received.ReceivedExchange,
                 received.ReceivedRoutingKey, envelope, _configureMessageCopy);
+            receivedBody = received.ReceivedBody;
         }
 
         for (var attempt = 0;; attempt++)
@@ -140,7 +142,7 @@ internal class RabbitMqInteropFriendlyCallback : IChannelCallback, ISupportDeadL
                 }
                 else
                 {
-                    await sendMessageCopyAsync(sender, envelope, messageCopy);
+                    await sendMessageCopyAsync(sender, envelope, messageCopy, receivedBody);
                 }
 
                 return;
@@ -159,7 +161,7 @@ internal class RabbitMqInteropFriendlyCallback : IChannelCallback, ISupportDeadL
     internal static BasicProperties BuildMessageCopy(IReadOnlyBasicProperties received, string exchange,
         string routingKey, Envelope envelope, Action<Envelope, IBasicProperties>? configureMessageCopy)
     {
-        var messageCopy = new BasicProperties(received) { Expiration = null };
+        var messageCopy = new BasicProperties(received) { Expiration = null, UserId = null };
         var headers = messageCopy.Headers ??= new Dictionary<string, object?>();
 
         foreach (var key in DeadLetterQueueConstants.DiagnosticHeaders)
@@ -179,10 +181,11 @@ internal class RabbitMqInteropFriendlyCallback : IChannelCallback, ISupportDeadL
         return messageCopy;
     }
 
-    private static ValueTask sendMessageCopyAsync(ISender sender, Envelope envelope, BasicProperties messageCopy)
+    private static ValueTask sendMessageCopyAsync(ISender sender, Envelope envelope, BasicProperties messageCopy,
+        byte[]? receivedBody)
     {
         return BrokerAcceptedSend.BrokerSenderFor(sender, envelope) is RabbitMqSender rabbitMqSender
-            ? rabbitMqSender.SendCopyAsync(envelope, messageCopy)
+            ? rabbitMqSender.SendCopyAsync(envelope, messageCopy, receivedBody)
             : sender.SendAsync(envelope);
     }
 

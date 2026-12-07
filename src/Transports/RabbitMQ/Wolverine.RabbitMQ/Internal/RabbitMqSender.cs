@@ -75,15 +75,15 @@ internal class RabbitMqSender : RabbitMqChannelAgent, ISender
 
     public ValueTask SendAsync(Envelope envelope)
     {
-        return publishAsync(envelope, null);
+        return publishAsync(envelope, null, null);
     }
 
-    internal ValueTask SendCopyAsync(Envelope envelope, BasicProperties messageCopy)
+    internal ValueTask SendCopyAsync(Envelope envelope, BasicProperties messageCopy, byte[]? body)
     {
-        return publishAsync(envelope, messageCopy);
+        return publishAsync(envelope, messageCopy, body);
     }
 
-    private async ValueTask publishAsync(Envelope envelope, BasicProperties? messageCopy)
+    private async ValueTask publishAsync(Envelope envelope, BasicProperties? messageCopy, byte[]? body)
     {
         await EnsureInitiated();
         if (Channel == null)
@@ -105,7 +105,7 @@ internal class RabbitMqSender : RabbitMqChannelAgent, ISender
         // so its outbox row stays. An exchange with no bindings still drops a message, as it does in any other mode
         // GH-5781: so does a requeue copy, whose original is acked only once the copy is on the broker
         var mandatory = (_transport.RequirePublisherConfirms || _confirmEveryPublish) && _endpoint is RabbitMqQueue;
-        await Channel.BasicPublishAsync(_exchangeName, routingKey, mandatory, props, envelope.Data);
+        await Channel.BasicPublishAsync(_exchangeName, routingKey, mandatory, props, body ?? envelope.Data);
     }
 
     private BasicProperties mapToOutgoing(Envelope envelope)

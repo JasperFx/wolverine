@@ -55,6 +55,7 @@ internal class RabbitMqTenant
         }
 
         CloneDeadLetterQueue(parent);
+        Transport.UseEnhancedDeadLettering |= parent.UseEnhancedDeadLettering;
 
         // Channel creation options -- most importantly publisher confirmations and
         // confirmation tracking -- are declared on the parent transport, and there is

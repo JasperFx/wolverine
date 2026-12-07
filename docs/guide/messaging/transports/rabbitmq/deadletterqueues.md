@@ -153,10 +153,17 @@ If a tool that reads the dead letter queue needs the message as the sending syst
 | `original-exchange` | Added: the exchange the message was published to. Empty for the default exchange. |
 | `original-routing-key` | Added: the routing key the message was published with. |
 | `expiration` | Removed, so the message doesn't expire in the dead letter queue. |
+| `user_id` | Removed. RabbitMQ refuses a message whose `user_id` isn't the user Wolverine connects with, so a message the sending system published with its own `user_id` couldn't reach the dead letter queue. |
 
 The message reaches the dead letter queue through a different route than the one it was first published to, so `original-exchange` and `original-routing-key` keep the first route.
 
+`KeepOriginalMessage` works only where the Rabbit MQ listener publishes the dead letter copy itself: in `InteropFriendly` mode on an inline or buffered listener, and with enhanced dead lettering on an inline listener. A buffered listener with enhanced dead lettering sends failed messages through Wolverine's buffered receiver, which builds them from the envelope and ignores `KeepOriginalMessage`.
+
 Use `ConfigureMessageCopy` to change the message before Wolverine publishes it. Wolverine calls it with the envelope and the AMQP properties after making the changes listed in the table, and publishes the properties as `ConfigureMessageCopy` leaves them. Wolverine calls `ConfigureMessageCopy` only when `KeepOriginalMessage` is set.
+
+`KeepOriginalMessage` replaces the dead letter queue endpoint's envelope mapper. If you use such a mapper to change dead-lettered messages, make the same changes in `ConfigureMessageCopy`.
+
+[Dead letter queue recovery](#recovering-native-dead-letters-to-durable-storage) fills in the id and message type of each message it stores from `message_id` and `type`. With `KeepOriginalMessage`, these are the sending system's values: a message whose `message_id` isn't a GUID gets a new id, and its message type is the sending system's `type`.
 
 The following sample makes the message persistent and copies some diagnostic headers to `x-` names that another tool expects. The message keeps the delivery mode that the sending system chose, and RabbitMQ can lose a message that isn't persistent when it restarts:
 
@@ -179,10 +186,10 @@ opts.ListenToRabbitQueue(queueName)
         }
     });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/dead_letter_copy_keeping_the_original_message.cs#L217-L233' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_rabbit_mq_keep_original_message_on_the_dead_letter_copy' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/dead_letter_copy_keeping_the_original_message.cs#L268-L284' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_rabbit_mq_keep_original_message_on_the_dead_letter_copy' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-`ConfigureMessageCopy` must not throw an exception. If it throws, Wolverine doesn't publish to the dead letter queue and gives the received message back to RabbitMQ, which delivers it again. Each delivery fails the same way, so the message stays in its queue until the code is fixed. The sample reads only headers that Wolverine sets before it calls `ConfigureMessageCopy`. To read a header that the sending system doesn't always set, use `TryGetValue`: for example, `copy.Headers["tenant-id"]` throws a `KeyNotFoundException` when the message has no `tenant-id` header.
+`ConfigureMessageCopy` must not throw an exception. If it throws, Wolverine doesn't publish to the dead letter queue. An inline listener gives the received message back to RabbitMQ, which delivers it again. Each delivery fails the same way, so the message stays in its queue until the code is fixed. A buffered listener acknowledged the message when it arrived, so RabbitMQ no longer has it: Wolverine logs an error, and the message is lost. The sample reads only headers that Wolverine sets before it calls `ConfigureMessageCopy`. To read a header that the sending system doesn't always set, use `TryGetValue`: for example, `copy.Headers["tenant-id"]` throws a `KeyNotFoundException` when the message has no `tenant-id` header.
 
 ::: warning
 `KeepOriginalMessage` keeps the message that RabbitMQ delivered last:
