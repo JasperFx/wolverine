@@ -387,6 +387,9 @@ internal partial class MartenPersistenceFrameProvider : IPersistenceFrameProvide
     // GH-6255. A Marten saga document only gets a version check when it implements IRevisioned, and an actor needs one
     public string? WhyActorIsNotSupported(Type actorType, IServiceContainer container)
     {
+        // GH-6258: an event-sourced actor's stream version is always checked when its events are appended
+        if (actorType.CanBeCastTo<EventSourcedSaga>()) return null;
+
         return actorType.CanBeCastTo<IRevisioned>()
             ? null
             : $"Marten stores it as a document, and only checks the version of a document that implements {typeof(IRevisioned).FullNameInCode()}. Add IRevisioned to the actor type so a stale copy of it cannot overwrite a newer one";

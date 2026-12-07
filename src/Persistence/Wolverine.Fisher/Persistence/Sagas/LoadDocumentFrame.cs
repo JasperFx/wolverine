@@ -41,6 +41,13 @@ internal class LoadDocumentFrame : AsyncFrame
 
     public Variable Saga { get; }
 
+    /// <summary>
+    ///     GH-6258. Resolve an actor: the copy its slot keeps in memory, or else the stored document
+    /// </summary>
+    public bool InMemoryActor { get; set; }
+
+    private Variable? _context;
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         yield return _sagaId;
@@ -50,6 +57,12 @@ internal class LoadDocumentFrame : AsyncFrame
 
         _cancellation = chain.FindVariable(typeof(CancellationToken));
         yield return _cancellation;
+
+        if (InMemoryActor)
+        {
+            _context = chain.FindVariable(typeof(Wolverine.Runtime.MessageContext));
+            yield return _context;
+        }
     }
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
@@ -62,8 +75,13 @@ internal class LoadDocumentFrame : AsyncFrame
             ? $"{_sagaId.Usage}.{_valuePropertyName}"
             : _sagaId.Usage;
 
+        // GH-6258: an actor's copy kept in memory by its slot comes first
+        var inMemory = InMemoryActor
+            ? $"{typeof(Wolverine.Actors.ActorExecution).FullNameInCode()}.{nameof(Wolverine.Actors.ActorExecution.TakeInMemory)}<{Saga.VariableType.FullNameInCode()}>({_context!.Usage}) ?? "
+            : "";
+
         writer.Write(
-            $"var {Saga.Usage} = await {_session!.Usage}.LoadAsync<{Saga.VariableType.FullNameInCode()}>({idExpression}, {_cancellation!.Usage}).ConfigureAwait(false);");
+            $"var {Saga.Usage} = {inMemory}await {_session!.Usage}.LoadAsync<{Saga.VariableType.FullNameInCode()}>({idExpression}, {_cancellation!.Usage}).ConfigureAwait(false);");
 
         // GH-5658: a revisioned saga is updated at the revision after the one it was loaded with, the way
         // Wolverine's Marten saga storage does it. Fisher turns on numeric revisions for an IRevisioned

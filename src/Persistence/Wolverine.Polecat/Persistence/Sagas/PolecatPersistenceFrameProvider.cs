@@ -18,7 +18,7 @@ using Wolverine.Runtime;
 
 namespace Wolverine.Polecat.Persistence.Sagas;
 
-internal partial class PolecatPersistenceFrameProvider : IPersistenceFrameProvider, Wolverine.Persistence.DocumentStores.IDocumentStoreFrameProvider
+internal partial class PolecatPersistenceFrameProvider : IPersistenceFrameProvider, IActorPersistenceSupport, Wolverine.Persistence.DocumentStores.IDocumentStoreFrameProvider
 {
     // Polecat can persist any document, so CanPersist claims every type. Yield to selective
     // providers (EF Core) for the entity types they actually map, regardless of the order the
@@ -282,6 +282,22 @@ internal partial class PolecatPersistenceFrameProvider : IPersistenceFrameProvid
     public Frame DetermineLoadFrame(IServiceContainer container, Type sagaType, Variable sagaId)
     {
         return new LoadDocumentFrame(sagaType, sagaId);
+    }
+
+    // GH-6258. An event-sourced actor's stream version is always checked; a document actor needs IRevisioned, which
+    // turns on Polecat's numeric revision check for the document
+    public string? WhyActorIsNotSupported(Type actorType, IServiceContainer container)
+    {
+        if (actorType.CanBeCastTo<EventSourcedSaga>()) return null;
+
+        return actorType.CanBeCastTo<JasperFx.IRevisioned>()
+            ? null
+            : $"Polecat stores it as a document, and only checks the version of a document that implements {typeof(JasperFx.IRevisioned).FullNameInCode()}. Add IRevisioned to the actor type so a stale copy of it cannot overwrite a newer one";
+    }
+
+    public Frame DetermineActorLoadFrame(IServiceContainer container, Type actorType, Variable actorId)
+    {
+        return new LoadDocumentFrame(actorType, actorId) { InMemoryActor = true };
     }
 
     public Frame DetermineInsertFrame(Variable saga, IServiceContainer container)
