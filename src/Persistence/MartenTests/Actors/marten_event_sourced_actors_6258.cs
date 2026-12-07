@@ -13,6 +13,7 @@ using Wolverine.Marten;
 using Wolverine.Postgresql;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
+using Xunit;
 
 namespace MartenTests.Actors;
 
@@ -42,7 +43,7 @@ public class marten_event_sourced_actors_6258 : IAsyncLifetime
 
                 opts.UseActors(actors =>
                 {
-                    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("accounts", 2));
+                    actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, "marten_actors_6258", "accounts", 2));
                     actors.ReminderPollingTime = 100.Milliseconds();
                 });
 

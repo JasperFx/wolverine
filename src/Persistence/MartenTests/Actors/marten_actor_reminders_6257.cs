@@ -13,6 +13,7 @@ using Wolverine.Attributes;
 using Wolverine.Marten;
 using Wolverine.Postgresql;
 using Wolverine.Tracking;
+using Xunit;
 
 namespace MartenTests.Actors;
 
@@ -40,7 +41,7 @@ public class marten_actor_reminders_6257 : IAsyncLifetime
 
                 opts.UseActors(actors =>
                 {
-                    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("beacons", 1));
+                    actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, "marten_actors_6257", "beacons", 1));
                     actors.ReminderPollingTime = 100.Milliseconds();
                 });
 

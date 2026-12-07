@@ -49,12 +49,12 @@ public class long_running_actors_6259 : IAsyncLifetime
 
                 opts.UseActors(actors =>
                 {
-                    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("work", 2));
+                    actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, Schema, "work", 2));
 
                     // Heavy imports: three slots of their own, one import running in each
                     actors.ForActor<ImportActor>(x =>
                     {
-                        x.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("imports", 3));
+                        x.GlobalPartitioned(t => ActorSlots.Use(opts, t, Schema, "imports", 3));
                         x.MaxConcurrentActorsPerSlot = 1;
                     });
                 });
@@ -77,11 +77,11 @@ public class long_running_actors_6259 : IAsyncLifetime
     public void an_actor_type_can_have_slots_of_its_own()
     {
         var import = theRuntime.Actors!.TypeForAlias("import")!;
-        import.Topology.Name.ShouldBe("imports");
+        import.Topology.Name.ShouldBe(ActorSlots.NameOf(Schema, "imports"));
         import.Topology.Slots.Length.ShouldBe(3);
         import.Topology.MaxConcurrentActorsPerSlot.ShouldBe(1);
 
-        theRuntime.Actors.TypeForAlias("backfill")!.Topology.Name.ShouldBe("work");
+        theRuntime.Actors.TypeForAlias("backfill")!.Topology.Name.ShouldBe(ActorSlots.NameOf(Schema, "work"));
 
         // Solo: this node listens to every slot of both topologies, so it owns them all
         theRuntime.Actors.AllSlots().Count().ShouldBe(5);

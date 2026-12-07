@@ -13,6 +13,7 @@ using Wolverine.Postgresql;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
+using Xunit;
 
 namespace PostgresqlTests.Actors;
 
@@ -51,7 +52,7 @@ public class actor_registry_and_lifecycle_6256 : IAsyncLifetime
 
                 opts.UseActors(actors =>
                 {
-                    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("lifecycle", 2));
+                    actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, schema, "lifecycle", 2));
                     actors.PassivationPollingTime = 250.Milliseconds();
                     actors.ForActor<LifecycleActor>(x => x.IdleTimeout = 1.Seconds());
                     if (declare) actors.Declare(new StartLifecycle("well-known"));

@@ -14,6 +14,7 @@ using Wolverine.Postgresql;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
+using Xunit;
 
 namespace PostgresqlTests.Actors;
 
@@ -46,7 +47,7 @@ public class actor_slots_and_mailboxes_6255 : IAsyncLifetime
                 opts.UseActors(actors =>
                 {
                     // One slot, so every actor in these tests shares it
-                    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("counters", 1));
+                    actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, Schema, "counters", 1));
                     actors.MaxConcurrentActorsPerSlot = 10;
                 });
             }).StartAsync();

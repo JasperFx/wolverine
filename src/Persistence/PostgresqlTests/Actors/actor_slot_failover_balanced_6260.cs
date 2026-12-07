@@ -15,6 +15,7 @@ using Wolverine.Postgresql;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
+using Xunit;
 
 namespace PostgresqlTests.Actors;
 
@@ -70,7 +71,7 @@ public class actor_slot_failover_balanced_6260 : IAsyncLifetime
                     .EnableMessageTransport(x => x.TransportSchemaName($"{Schema}_queues").AutoProvision());
                 opts.AddSagaType<RelayActor>();
 
-                opts.UseActors(actors => actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("relays", 2)));
+                opts.UseActors(actors => actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, Schema, "relays", 2)));
 
                 opts.Services.AddResourceSetupOnStartup();
             }).StartAsync(TestContext.Current.CancellationToken);

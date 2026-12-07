@@ -39,7 +39,7 @@ public class completed_actor_retention_5632 : IAsyncLifetime
 
                 opts.UseActors(actors =>
                 {
-                    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("retained", 1));
+                    actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, Schema, "retained", 1));
                     actors.PassivationPollingTime = 200.Milliseconds();
                     actors.ForActor<LifecycleActor>(x => x.KeepCompletedFor = 1.Seconds());
                 });

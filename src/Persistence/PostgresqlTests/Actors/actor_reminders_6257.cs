@@ -13,6 +13,7 @@ using Wolverine.Postgresql;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
+using Xunit;
 
 namespace PostgresqlTests.Actors;
 
@@ -41,7 +42,7 @@ public class actor_reminders_6257 : IAsyncLifetime
 
                 opts.UseActors(actors =>
                 {
-                    actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("alarms", 2));
+                    actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, Schema, "alarms", 2));
                     actors.ReminderPollingTime = 100.Milliseconds();
                     actors.ReminderRetryDelay = 200.Milliseconds();
                 });

@@ -34,6 +34,17 @@
         </Compile>
     </ItemGroup>
 
+    <!-- GH-6255. The actor tests run here too, with their slots on Rabbit MQ queues: Actors/ActorSlots.cs replaces the
+         ActorSlots of each linked folder. Actor state, the registry and reminders stay in PostgreSQL -->
+    <ItemGroup>
+        <Compile Include="..\..\..\Persistence\PostgresqlTests\Actors\*.cs"
+                 Exclude="..\..\..\Persistence\PostgresqlTests\Actors\ActorSlots.cs"
+                 LinkBase="Actors\Postgresql" />
+        <Compile Include="..\..\..\Persistence\MartenTests\Actors\*.cs"
+                 Exclude="..\..\..\Persistence\MartenTests\Actors\ActorSlots.cs"
+                 LinkBase="Actors\Marten" />
+    </ItemGroup>
+
     <ItemGroup>
         <Content Include="$(SolutionDir)xunit.runner.json" CopyToOutputDirectory="PreserveNewest"/>
     </ItemGroup>

@@ -14,6 +14,7 @@ using Wolverine.Attributes;
 using Wolverine.Marten;
 using Wolverine.Postgresql;
 using Wolverine.Tracking;
+using Xunit;
 
 namespace MartenTests.Actors;
 
@@ -40,7 +41,7 @@ public class marten_document_actors_6255 : IAsyncLifetime
                     m.DatabaseSchemaName = "marten_actors_6255";
                 }).IntegrateWithWolverine(x => x.TransportSchemaName = "marten_actors_6255_queues");
 
-                opts.UseActors(actors => actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("tallies", 2)));
+                opts.UseActors(actors => actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, "marten_actors_6255", "tallies", 2)));
 
                 opts.Services.AddResourceSetupOnStartup();
             }).StartAsync();
@@ -116,7 +117,7 @@ public class marten_actor_without_a_revision_is_refused_6255
                         m.DatabaseSchemaName = "marten_actors_6255";
                     }).IntegrateWithWolverine(x => x.TransportSchemaName = "marten_actors_6255_queues");
 
-                    opts.UseActors(actors => actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("unrevisioned", 1)));
+                    opts.UseActors(actors => actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, "marten_actors_6255", "unrevisioned", 1)));
                 }).StartAsync();
         });
 
@@ -164,7 +165,7 @@ public class marten_actor_without_a_revision_is_refused_6255
                         m.DatabaseSchemaName = "marten_actors_6255";
                     }).IntegrateWithWolverine(x => x.TransportSchemaName = "marten_actors_6255_queues");
 
-                    opts.UseActors(actors => actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("mediator", 1)));
+                    opts.UseActors(actors => actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, "marten_actors_6255", "mediator", 1)));
                 }).StartAsync();
         });
 

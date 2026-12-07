@@ -9,6 +9,7 @@ using Wolverine.Postgresql;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
+using Xunit;
 
 namespace PostgresqlTests.Actors;
 
@@ -41,7 +42,7 @@ public class actor_slot_handover_chaos_6260 : IAsyncLifetime
                     .EnableMessageTransport(x => x.TransportSchemaName($"{Schema}_queues").AutoProvision().AutoPurgeOnStartup());
                 opts.AddSagaType<CounterActor>();
 
-                opts.UseActors(actors => actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("handover", 1)));
+                opts.UseActors(actors => actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, Schema, "handover", 1)));
             }).StartAsync();
 
         await _host.ResetResourceState();
