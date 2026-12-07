@@ -1,0 +1,377 @@
+# Actors <Badge type="tip" text="7.0" />
+
+An actor is a [saga](/guide/durability/sagas) that Wolverine keeps in memory on exactly one node of your cluster. You
+write it exactly like any other saga, with the same `Start`, `Handle`, `NotFound` and `MarkCompleted()` conventions,
+but every message for one actor goes to the one node that owns that actor, waits in that actor's own mailbox, and runs
+against the copy Wolverine kept in memory from the last message instead of a copy loaded from the database.
+
+That's the "in-memory half" of what actor frameworks like [Microsoft Orleans](https://learn.microsoft.com/en-us/dotnet/orleans/overview)
+and [Akka.NET](https://getakka.net/) give you, built on top of pieces Wolverine already had: global partitioning,
+agents, the durable inbox and outbox, and saga persistence. If you're coming from one of those frameworks, see
+[Wolverine for Orleans and Akka.NET Users](/introduction/from-orleans-and-akka) too.
+
+What you get:
+
+* Exactly one copy of each actor in memory across the whole cluster, never more
+* Each actor processes its own messages strictly one at a time, in order
+* A slow actor never holds up any other actor
+* The actor's state is still saved on every message, so nothing is lost when a node dies
+* Durable reminders, including recurring reminders declared on the actor type
+* A registry of every actor, with a runtime API to start, find, query, stop and passivate them
+* Long-running work like file imports and backfills, with progress reporting and cancellation from outside
+
+## Turning Actors On
+
+Actors are opt-in. You turn them on with `UseActors()`, which also says where the actors live: a set of "slots", each
+of which is a queue owned by exactly one node at a time through a Wolverine agent. Database backed queues work great
+for this, so you don't need a message broker:
+
+<!-- snippet: sample_using_actors -->
+<a id='snippet-sample_using_actors'></a>
+```cs
+using var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        opts.PersistMessagesWithPostgresql(connectionString, "myapp")
+            .EnableMessageTransport(x => x.AutoProvision());
+
+        opts.UseActors(actors =>
+        {
+            // Eight slots on PostgreSQL queues named "actors1" to "actors8",
+            // each owned by exactly one node at a time
+            actors.UseShardedPostgresqlQueues("actors", 8);
+
+            // How many different actors one slot may run at the same time
+            actors.MaxConcurrentActorsPerSlot = 50;
+
+            // Drop idle devices from memory after ten minutes
+            actors.ForActor<DeviceActor>(x => x.IdleTimeout = 10.Minutes());
+
+            // Heavy imports get slots of their own, one import running in each,
+            // and keep their completed runs for a month
+            actors.ForActor<ImportActor>(x =>
+            {
+                x.UseShardedPostgresqlQueues("imports", 4);
+                x.MaxConcurrentActorsPerSlot = 1;
+                x.KeepCompletedFor = 30.Days();
+            });
+        });
+    }).StartAsync();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L21-L52' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_actors' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`UseShardedSqlServerQueues()` does the same with SQL Server, and `UseShardedTopology()` takes any of Wolverine's
+sharded broker topologies.
+
+A few things to know:
+
+* Without `UseActors()`, an actor type found by handler discovery fails your application at startup with a message
+  telling you to call `UseActors()`. Wolverine won't quietly turn actors on for you
+* Actors need agents to own their slots, so they're refused in the `MediatorOnly`, `Serverless` and
+  `ServerlessWithOutbox` durability modes
+* `UseActors()` adds two tables to your main message store, `wolverine_actors` and `wolverine_actor_reminders`, on
+  PostgreSQL and SQL Server. Applications that don't use actors get no schema change at all
+
+## Writing an Actor
+
+Derive from `Actor` and name it with `[Actor]`. That name is part of every actor's identity, so give it a stable alias
+rather than relying on the class name, or renaming the class later orphans the actors you've already stored:
+
+<!-- snippet: sample_device_actor -->
+<a id='snippet-sample_device_actor'></a>
+```cs
+[Actor("device")]
+[ActorReminder("health-check", typeof(CheckDeviceHealth), IntervalSeconds = 60)]
+public class DeviceActor : Actor
+{
+    public Guid Id { get; set; }
+    public double LastReading { get; set; }
+    public DateTimeOffset LastSeen { get; set; }
+    public bool Offline { get; set; }
+
+    public static DeviceActor Start(RegisterDevice command) => new() { Id = command.DeviceId };
+
+    public void Handle(DeviceReading reading)
+    {
+        LastReading = reading.Value;
+        LastSeen = DateTimeOffset.UtcNow;
+        Offline = false;
+
+        // One reminder per device under one name: scheduling it again replaces it
+        ScheduleReminder("went-quiet", new DeviceWentQuiet(), DateTimeOffset.UtcNow.AddMinutes(15));
+    }
+
+    public void Handle(DeviceWentQuiet quiet) => Offline = true;
+
+    public void Handle(CheckDeviceHealth check)
+    {
+        // Runs every minute on the node that owns this device
+    }
+
+    public void Handle(DecommissionDevice command) => MarkCompleted();
+}
+
+public record RegisterDevice(Guid DeviceId);
+
+public record DeviceReading(Guid DeviceId, double Value);
+
+public record DecommissionDevice(Guid DeviceId);
+
+// A reminder's message is always for the actor whose reminder it is, so it needs no id of its own
+public class DeviceWentQuiet;
+
+public class CheckDeviceHealth;
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L100-L144' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_device_actor' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Everything else is the [saga](/guide/durability/sagas) you already know: the actor's identity comes from the message
+with the same conventions, `NotFound` methods handle messages for an actor that doesn't exist, and `MarkCompleted()`
+ends the actor. Sending a message to an actor is just sending a message:
+
+```cs
+await bus.SendAsync(new DeviceReading(deviceId, 21.5));
+```
+
+Wolverine works out which actor the message is for, stamps the actor's identity on the envelope and sends it to the
+slot that owns that actor.
+
+## Identity and Placement
+
+Every actor has a Uri identity, `actor://{name}/{id}`, or `actor://{name}/{tenant}/{id}` for an actor that belongs to a
+tenant. The same id in two different tenants is two different actors.
+
+The actor's slot is a hash of that whole identity, so a tenant's actors spread out over the whole cluster. If you'd
+rather keep all of a tenant's actors on the same node (each one still in its own mailbox), opt in with
+`[Actor("device", TenantPlacement = true)]`.
+
+::: warning
+An actor's slot has to depend only on its identity, or two nodes could load the same actor. Wolverine sets the
+`GroupId` of every message to an actor itself, and refuses a message to an actor that was sent with a different
+`GroupId` of its own.
+:::
+
+## How the State Is Kept
+
+The first message for an actor loads it from storage like any saga. After that, the node that owns the actor keeps it
+in memory, and the next message runs against that copy. The state is still saved on every message, so the database
+always has the latest state.
+
+The saga storage's optimistic concurrency check is what keeps two copies of one actor from ever overwriting each
+other. That's why Wolverine refuses an actor type at startup if its storage doesn't have one:
+
+* The lightweight saga tables for PostgreSQL and SQL Server always check the saga's version
+* A Marten, Polecat or Fisher document actor must implement `JasperFx.IRevisioned`
+* An [event-sourced actor](#event-sourced-actors) always checks its stream version
+
+If a message for an actor fails for any reason, Wolverine throws away the copy in memory, and the retry (or the next
+message) loads the actor from the database again. If something outside the actor's mailbox changed the actor, the
+version check fails, the stale copy is thrown away, and Wolverine retries the message once against a fresh load.
+
+::: tip
+`InvokeAsync()` on a message for an actor still works, but it runs right there and then, outside the actor's
+mailbox. Send messages to actors instead.
+:::
+
+When a slot moves to another node, the old owner stops taking messages, waits for the running messages to finish (up
+to `DurabilitySettings.DrainTimeout`), forgets every actor in that slot, and only then lets the slot go.
+
+## The Registry
+
+Wolverine records every actor in the `wolverine_actors` table right after its first successful message. When a slot
+starts on a node, that node loads the slot's registered actors into memory in the background, and an actor that
+hasn't been loaded yet is loaded by its next message.
+
+`IActorRegistry` is the runtime API for actors:
+
+<!-- snippet: sample_actor_registry_usage -->
+<a id='snippet-sample_actor_registry_usage'></a>
+```cs
+var registry = host.Services.GetRequiredService<IActorRegistry>();
+
+// Start an actor through its own slot, and get its identity back
+var device = await registry.StartAsync(new RegisterDevice(deviceId));
+
+// Look one up, or page through them
+var snapshot = await registry.FindAsync(device);
+var page = await registry.QueryAsync(new ActorQuery { Alias = "device", Status = ActorStatus.Active });
+
+// Stop it after the messages already in its mailbox, or just drop it from memory
+var stopped = await registry.StopAsync(device);
+var passivated = await registry.PassivateAsync(device);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L57-L72' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_registry_usage' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The controls answer with an `ActorControlResult` that says what actually happened: `Accepted`, `NotFound`,
+`AlreadyCompleted`, `UnknownActorType` or `Refused`. `StopAsync()` puts a stop message in the actor's own mailbox, so
+the actor never stops halfway through its own work.
+
+By default every registered actor stays in memory. An idle timeout (`ForActor<T>(x => x.IdleTimeout = ...)`, above)
+passivates actors of that type after they've sat idle that long. A passivated actor stays registered, its reminders keep
+firing, and its next message loads it again.
+
+You can also declare well-known actors by the message that starts them. Each one is started once, however many nodes
+start at the same time, and once it completes it never runs again:
+
+```cs
+actors.Declare(new StartBackfill("orders"));
+```
+
+## Reminders
+
+A reminder wakes an actor up later by putting a message in its own mailbox. Reminders are durable, they always fire on
+the node that owns the actor, and moving a reminder forward is written in the same transaction as the actor's state, so
+a reminder can't fire without its effect being saved.
+
+The `DeviceActor` above shows both kinds. `[ActorReminder]` declares a recurring reminder on the actor type, and every
+actor of that type gets it when it's created. Inside a handler, `ScheduleReminder()` schedules a one-time reminder, a
+reminder that repeats at an interval, or one on a cron schedule, and `CancelReminder()` cancels one by name. Scheduling
+a reminder under a name that's already used replaces it, which is exactly what "push this device's 'went quiet' check
+back another 15 minutes" needs. `IActorRegistry.RemindersAsync(actor)` lists an actor's reminders.
+
+If your whole cluster was down when a reminder came due, it fires once when its actor's slot starts again, not once for
+every occurrence it missed. A reminder whose message fails is tried again after `ReminderRetryDelay`, and completing an
+actor deletes its reminders. Plain scheduled messages and saga `TimeoutMessage`s work for actors exactly as they do for
+any saga.
+
+## Event-Sourced Actors
+
+Derive from `EventSourcedActor` instead to keep the actor's state as its own event stream in Marten, Polecat or Fisher.
+It's an [event-sourced saga](/guide/durability/event-sourced-sagas) with all the same conventions, plus everything an
+actor gets: its own mailbox on its own node, the registry and reminders. The stream version is the fence.
+
+::: info
+An event-sourced actor is read from its stream for every message for now. With the inline snapshot Wolverine registers
+for event-sourced sagas, that's a single read.
+:::
+
+## Long-Running Work
+
+Actors are how you host work that's too long for one message, like a big file import or a projection backfill. There
+are two ways to do that.
+
+**Stepped work.** The actor handles one chunk per message and sends itself the next step. The cursor is saved in the
+same transaction as that chunk's work, and because pause, resume and status messages wait in the same mailbox, the
+actor stays responsive between steps:
+
+<!-- snippet: sample_stepped_import_actor -->
+<a id='snippet-sample_stepped_import_actor'></a>
+```cs
+[Actor("import")]
+public class ImportActor : Actor
+{
+    public Guid Id { get; set; }
+    public int Cursor { get; set; }
+    public int Total { get; set; }
+    public bool Paused { get; set; }
+    public bool HasParkedStep { get; set; }
+
+    // One chunk per message: the cursor is saved in the same transaction as the chunk's work,
+    // and the next step is a message the actor sends itself through the outbox
+    public static (ImportActor, ImportChunk) Start(StartImport command) =>
+        (new ImportActor { Id = command.Id, Total = command.Chunks }, new ImportChunk(command.Id));
+
+    // Pause and resume wait in the same mailbox, between two steps
+    public void Handle(PauseImport command) => Paused = true;
+
+    public ImportChunk? Handle(ResumeImport command)
+    {
+        Paused = false;
+        if (!HasParkedStep) return null;
+
+        HasParkedStep = false;
+        return new ImportChunk(Id);
+    }
+
+    public ImportChunk? Handle(ImportChunk chunk)
+    {
+        if (Paused)
+        {
+            HasParkedStep = true;
+            return null;
+        }
+
+        // Import one chunk of the file here...
+        Cursor++;
+
+        if (Cursor < Total) return new ImportChunk(Id);
+
+        MarkCompleted();
+        return null;
+    }
+}
+
+public record StartImport(Guid Id, int Chunks);
+
+public record ImportChunk(Guid Id);
+
+public record PauseImport(Guid Id);
+
+public record ResumeImport(Guid Id);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L147-L201' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stepped_import_actor' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+**A long-running step.** Sometimes one handler call has to run for a long time with checkpoints of its own, like the
+event store's stored-event rewrite or a projection backfill, which run to completion. Take an `ActorStep` as a
+parameter to report progress while it runs and to be cancelled from outside the mailbox:
+
+<!-- snippet: sample_long_running_step -->
+<a id='snippet-sample_long_running_step'></a>
+```cs
+[Actor("backfill")]
+public class BackfillActor : Actor
+{
+    public string Id { get; set; } = null!;
+
+    public static BackfillActor Start(StartBackfill command) => new() { Id = command.Id };
+
+    // A long-running step: one handler call with checkpoints of its own. IActorRegistry.CancelStepAsync()
+    // cancels step.Cancellation from outside the mailbox, and step.Report() publishes progress while it runs
+    public async Task Handle(RunBackfill command, ActorStep step)
+    {
+        for (var page = 0; page < command.Pages; page++)
+        {
+            if (step.IsCancellationRequested) return;
+
+            // Do one page of the work, passing step.Cancellation along, then say how far along it is
+            await Task.Delay(50, step.Cancellation);
+            step.Report(page + 1, command.Pages, $"page {page}");
+        }
+
+        MarkCompleted();
+    }
+}
+
+public record StartBackfill(string Id);
+
+public record RunBackfill(string Id, int Pages);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L204-L234' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_long_running_step' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`IActorRegistry.CancelStepAsync(actor)` cancels the running step right away, because a "please stop" message would just
+wait in the mailbox behind the step it's trying to stop. `IActorRegistry.ProgressOf(actor)` gives you the latest
+`ActorProgress`, and any `IActorProgressObserver` you register in the container is told when a step starts, makes
+progress, completes, fails or is cancelled.
+
+Make each run of a job its own actor (say, `actor://import/{runId}`), so a dry run and the real run never collide. For
+heavy work, give the actor type slots of its own with only one actor running in each, as `ImportActor` gets in the
+configuration at the top of this page. Pinning one actor to one node isn't supported, so an import should read its
+file from shared storage, not from one node's local disk.
+
+## Keeping Completed Actors
+
+A completed actor's registry row is deleted, except for a declared actor, which keeps a `Completed` row so it never runs
+again. `KeepCompletedFor` keeps the rows of completed actors of a type for a while, say as a history of runs, and each
+slot purges its own expired rows. An actor type that keeps its completed saga state with `[RetainWhenCompleted]` keeps
+its registry rows for as long.
+
+## What Actors Don't Do (Yet)
+
+* Request/reply between actors with `InvokeAsync()` can deadlock when the two actors share a slot or the calls form a
+  cycle. Send messages between actors instead
+* There are no read-only handlers that run beside an actor's mailbox
+* A message type handled by an actor can't also be handled by anything else
