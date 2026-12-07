@@ -75,6 +75,11 @@ public sealed partial class ActorType
     public TimeSpan? IdleTimeout { get; internal set; }
 
     /// <summary>
+    ///     GH-5632. How long the registry row of a completed actor of this type is kept, or null to delete it right away
+    /// </summary>
+    public TimeSpan? KeepCompletedFor { get; internal set; }
+
+    /// <summary>
     ///     The saga storage that keeps this actor type
     /// </summary>
     internal IActorPersistenceSupport? Persistence { get; set; }

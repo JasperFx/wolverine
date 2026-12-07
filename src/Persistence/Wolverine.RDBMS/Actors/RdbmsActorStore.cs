@@ -232,6 +232,30 @@ internal sealed partial class RdbmsActorStore : IActorStore
         return deleted;
     }
 
+    public async Task<int> PurgeCompletedAsync(IReadOnlyList<string> aliases, int slot, int slotCount,
+        DateTimeOffset now, CancellationToken token)
+    {
+        if (aliases.Count == 0) return 0;
+
+        var aliasParameters = aliases.Select((_, i) => $"@a{i}").Join(", ");
+        await using var cmd = _dataSource.CreateCommand(
+                $"delete from {_table} where {DatabaseConstants.ActorStatus} = @status and {DatabaseConstants.Declared} = @declared " +
+                $"and {DatabaseConstants.KeepUntil} is not null and {DatabaseConstants.KeepUntil} <= @now " +
+                $"and {DatabaseConstants.PlacementHash} % @count = @slot and {DatabaseConstants.ActorAlias} in ({aliasParameters})")
+            .With("status", ActorStatus.Completed.ToString())
+            .With("declared", false)
+            .With("now", now)
+            .With("count", (long)slotCount)
+            .With("slot", (long)slot);
+
+        for (var i = 0; i < aliases.Count; i++)
+        {
+            cmd.With($"a{i}", aliases[i]);
+        }
+
+        return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+    }
+
     private static async Task<IReadOnlyList<ActorRecord>> readAllAsync(DbCommand cmd, CancellationToken token)
     {
         var list = new List<ActorRecord>();

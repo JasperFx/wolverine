@@ -207,11 +207,42 @@ internal sealed class ActorSlotOwnership
             while (await timer.WaitForNextTickAsync(token))
             {
                 await PassivateIdleActorsAsync(DateTimeOffset.UtcNow, token);
+                await PurgeCompletedAsync(DateTimeOffset.UtcNow, token);
             }
         }
         catch (OperationCanceledException)
         {
             // The slot moved on
+        }
+    }
+
+    /// <summary>
+    ///     GH-5632. Each slot purges its own Completed registry rows once their retention ran out, so the work is spread
+    ///     over the cluster with the slots and never done twice
+    /// </summary>
+    internal async Task<int> PurgeCompletedAsync(DateTimeOffset now, CancellationToken token)
+    {
+        if (!actors.Store.Enabled) return 0;
+
+        try
+        {
+            var aliases = actors.Types.Where(x => x.Topology == _slot.Topology && x.KeepCompletedFor.HasValue)
+                .Select(x => x.Alias).ToArray();
+            if (aliases.Length == 0) return 0;
+
+            var purged = await actors.Store.PurgeCompletedAsync(aliases, _slot.Index, _slot.Topology.Slots.Length, now,
+                token);
+            if (purged > 0)
+            {
+                _runtime.Logger.LogDebug("Purged {Count} completed actor(s) from slot {Slot}", purged, _slot.External.Uri);
+            }
+
+            return purged;
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            _runtime.Logger.LogWarning(e, "Could not purge the completed actors of slot {Slot}", _slot.External.Uri);
+            return 0;
         }
     }
 

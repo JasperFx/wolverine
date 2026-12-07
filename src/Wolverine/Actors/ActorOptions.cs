@@ -161,6 +161,15 @@ public sealed class ActorTypeOptions
     internal ActorTopology? Topology { get; private set; }
 
     /// <summary>
+    ///     GH-5632. Keep the registry rows of completed actors of this type for this long, say for a history of runs, and
+    ///     purge them afterwards. By default a completed actor's row is deleted right away, unless the actor type keeps
+    ///     its completed saga state (<c>[RetainWhenCompleted]</c> or <c>RetainCompletedSagas()</c>), in which case the
+    ///     row is kept as long as the state. A declared actor's Completed row is never purged, whatever this says, so it
+    ///     never runs again
+    /// </summary>
+    public TimeSpan? KeepCompletedFor { get; set; }
+
+    /// <summary>
     ///     GH-6259. How many actors of this type one of its own slots runs at the same time. Only used with
     ///     <see cref="GlobalPartitioned" />; falls back to <see cref="ActorOptions.MaxConcurrentActorsPerSlot" />
     /// </summary>
