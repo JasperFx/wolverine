@@ -85,8 +85,10 @@ public class EventSubscriptionAgentFamily : IStaticAgentFamily, IEventSubscripti
             return known.FirstOrDefault(u => MatchesShard(u, baseName.RelativeUrl));
         }
 
-        // Single-database per-tenant partitioning: the tenant rides in the shard RelativeUrl.
-        var perTenant = ShardName.Compose(baseName.Name, baseName.ShardKey, tenantId);
+        // Single-database per-tenant partitioning: the tenant rides in the shard RelativeUrl, after the version of a
+        // versioned projection (name/all/v2/tenant). ForTenant keeps the version; composing from the name and shard
+        // key alone dropped it, so a tenant's shard of any versioned projection resolved to nothing.
+        var perTenant = baseName.ForTenant(tenantId);
         var partitioned = known.FirstOrDefault(u => MatchesShard(u, perTenant.RelativeUrl));
         if (partitioned != null)
         {
