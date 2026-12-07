@@ -2,13 +2,15 @@ using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
+using JasperFx.Events;
 using Microsoft.Extensions.Logging;
 using Wolverine.Runtime;
 
 namespace Wolverine.Actors;
 
 /// <summary>
-///     GH-6255. Called by the generated handler code of <see cref="Actor" /> types. Not meant for application code.
+///     GH-6255. Called by the generated handler code of <see cref="Actor" /> and <see cref="EventSourcedActor" />
+///     types. Not meant for application code.
 /// </summary>
 public static class ActorExecution
 {
@@ -27,15 +29,15 @@ public static class ActorExecution
     /// <summary>
     ///     Keep the actor in memory after its message succeeded, or forget it if the message completed it
     /// </summary>
-    public static async ValueTask RetainAsync(MessageContext context, Saga? actor, CancellationToken cancellation)
+    public static ValueTask RetainAsync(MessageContext context, Saga? actor, CancellationToken cancellation)
     {
-        if (actor == null) return;
+        if (actor == null) return ValueTask.CompletedTask;
 
         var activation = context.Envelope?.ActorActivation;
         if (context.Runtime is not WolverineRuntime { Actors: { } actors })
         {
             activation?.Evict();
-            return;
+            return ValueTask.CompletedTask;
         }
 
         var type = actors.TypeFor(actor.GetType());
@@ -43,9 +45,39 @@ public static class ActorExecution
         if (type == null || id == null)
         {
             activation?.Evict();
-            return;
+            return ValueTask.CompletedTask;
         }
 
+        return afterSuccessAsync(context, actors, type, id, actor, actor.IsCompleted(), cancellation);
+    }
+
+    /// <summary>
+    ///     GH-6258. As <see cref="RetainAsync" /> for an event-sourced actor, which is never kept in memory: keep its
+    ///     registry row and reminders up to date once its message succeeded
+    /// </summary>
+    public static ValueTask RetainEventSourcedAsync<TActor>(MessageContext context, IEventStream<TActor> stream,
+        TActor? actor, object actorId, CancellationToken cancellation) where TActor : EventSourcedSaga
+    {
+        // Nothing was there and nothing was started: a NotFound or a discarded message
+        if (actor == null && stream.Events.Count == 0) return ValueTask.CompletedTask;
+
+        if (context.Runtime is not WolverineRuntime { Actors: { } actors }) return ValueTask.CompletedTask;
+        var type = actors.TypeFor(typeof(TActor));
+        if (type == null) return ValueTask.CompletedTask;
+
+        return afterSuccessAsync(context, actors, type, ActorIdentity.IdToString(actorId), actor,
+            isCompleted(stream, actor), cancellation);
+    }
+
+    private static bool isCompleted<TActor>(IEventStream<TActor> stream, TActor? actor) where TActor : EventSourcedSaga
+    {
+        return (actor?.IsCompleted() ?? false) || stream.Events.Any(x => x.Data is SagaCompleted or Archived);
+    }
+
+    private static async ValueTask afterSuccessAsync(MessageContext context, ActorRuntime actors, ActorType type,
+        string id, Saga? actor, bool completed, CancellationToken cancellation)
+    {
+        var activation = context.Envelope?.ActorActivation;
         var identity = type.IdentityFor(id, context.TenantId);
         var slot = actors.SlotFor(type, identity, context.TenantId);
 
@@ -54,7 +86,7 @@ public static class ActorExecution
         // may keep a copy; the registry is kept up to date either way
         var ours = activation != null && identity == activation.ActorUri;
 
-        if (actor.IsCompleted())
+        if (completed)
         {
             if (ours)
             {
@@ -69,7 +101,9 @@ public static class ActorExecution
             return;
         }
 
-        if (ours)
+        // GH-6258. An event-sourced actor is fetched from its stream for every message (its inline snapshot makes that
+        // one read), so nothing is kept in memory for it
+        if (ours && actor != null && actor is not EventSourcedSaga)
         {
             activation!.Retain(actor);
         }
@@ -118,19 +152,42 @@ public static class ActorExecution
     ///     the next occurrence of the reminder this message delivers. Where the transaction cannot reach the reminder
     ///     table they are written right after the commit instead
     /// </summary>
-    public static async ValueTask FlushRemindersAsync(MessageContext context, Saga? saga, bool isNew,
+    public static ValueTask FlushRemindersAsync(MessageContext context, Saga? saga, bool isNew,
         CancellationToken cancellation)
     {
-        if (saga is not Actor actor) return;
+        if (saga is not IActorReminderSource source) return ValueTask.CompletedTask;
 
-        var requests = actor.TakeReminderRequests();
-        if (actor.IsCompleted()) return;
+        var requests = source.TakeReminderRequests();
+        if (saga.IsCompleted()) return ValueTask.CompletedTask;
 
-        if (context.Runtime is not WolverineRuntime { Actors: { } actors }) return;
-        var type = actors.TypeFor(actor.GetType());
-        var id = type?.IdOf(actor);
-        if (type == null || id == null) return;
+        if (context.Runtime is not WolverineRuntime { Actors: { } actors }) return ValueTask.CompletedTask;
+        var type = actors.TypeFor(saga.GetType());
+        var id = type?.IdOf(saga);
+        if (type == null || id == null) return ValueTask.CompletedTask;
 
+        return flushAsync(context, type, id, requests, isNew, cancellation);
+    }
+
+    /// <summary>
+    ///     GH-6258. As <see cref="FlushRemindersAsync" /> for an event-sourced actor, whose new instance does not exist
+    ///     yet when a static <c>Start</c> created it: the identity comes from the saga id instead
+    /// </summary>
+    public static ValueTask FlushEventSourcedRemindersAsync<TActor>(MessageContext context, IEventStream<TActor> stream,
+        TActor? actor, object actorId, bool isNew, CancellationToken cancellation) where TActor : EventSourcedSaga
+    {
+        var requests = (actor as IActorReminderSource)?.TakeReminderRequests();
+        if (isCompleted(stream, actor)) return ValueTask.CompletedTask;
+
+        if (context.Runtime is not WolverineRuntime { Actors: { } actors }) return ValueTask.CompletedTask;
+        var type = actors.TypeFor(typeof(TActor));
+        if (type == null) return ValueTask.CompletedTask;
+
+        return flushAsync(context, type, ActorIdentity.IdToString(actorId), requests, isNew, cancellation);
+    }
+
+    private static async ValueTask flushAsync(MessageContext context, ActorType type, string id,
+        List<ActorReminderRequest>? requests, bool isNew, CancellationToken cancellation)
+    {
         var identity = type.IdentityFor(id, context.TenantId);
         var now = DateTimeOffset.UtcNow;
 
@@ -175,6 +232,39 @@ public static class ActorExecution
 }
 
 /// <summary>
+///     GH-6255. The last frame of an actor's generated handler: hand the actor back to its slot's memory
+/// </summary>
+internal class RetainActorFrame : AsyncFrame
+{
+    private readonly Variable _actor;
+    private Variable? _context;
+    private Variable? _cancellation;
+
+    public RetainActorFrame(Variable actor)
+    {
+        _actor = actor;
+        uses.Add(actor);
+    }
+
+    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
+    {
+        _context = chain.FindVariable(typeof(MessageContext));
+        yield return _context;
+
+        _cancellation = chain.FindVariable(typeof(CancellationToken));
+        yield return _cancellation;
+    }
+
+    public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Keep the actor in memory for its next message, now that this one succeeded");
+        writer.Write(
+            $"await {typeof(ActorExecution).FullNameInCode()}.{nameof(ActorExecution.RetainAsync)}({_context!.Usage}, {_actor.Usage}, {_cancellation!.Usage}).ConfigureAwait(false);");
+        Next?.GenerateCode(method, writer);
+    }
+}
+
+/// <summary>
 ///     GH-6257. Writes an actor's reminder changes just before the actor is saved, in the same transaction
 /// </summary>
 internal class FlushActorRemindersFrame : AsyncFrame
@@ -210,19 +300,40 @@ internal class FlushActorRemindersFrame : AsyncFrame
 }
 
 /// <summary>
-///     GH-6255. The last frame of an actor's generated handler: hand the actor back to its slot's memory
+///     GH-6258. The event-sourced actor's twins of <see cref="FlushActorRemindersFrame" /> (before the commit) and
+///     <see cref="RetainActorFrame" /> (last of all), which work from the stream and the saga id, because a new
+///     event-sourced actor started by a static <c>Start</c> has no instance yet
 /// </summary>
-internal class RetainActorFrame : AsyncFrame
+internal class EventSourcedActorFrame : AsyncFrame
 {
+    private readonly Type _actorType;
+    private readonly Variable _stream;
     private readonly Variable _actor;
+    private readonly Variable _actorId;
+    private readonly bool _isNew;
+    private readonly bool _flush;
     private Variable? _context;
     private Variable? _cancellation;
 
-    public RetainActorFrame(Variable actor)
+    private EventSourcedActorFrame(Type actorType, Variable stream, Variable actor, Variable actorId, bool isNew,
+        bool flush)
     {
+        _actorType = actorType;
+        _stream = stream;
         _actor = actor;
+        _actorId = actorId;
+        _isNew = isNew;
+        _flush = flush;
+        uses.Add(stream);
         uses.Add(actor);
+        uses.Add(actorId);
     }
+
+    public static EventSourcedActorFrame Flush(Type actorType, Variable stream, Variable actor, Variable actorId,
+        bool isNew) => new(actorType, stream, actor, actorId, isNew, true);
+
+    public static EventSourcedActorFrame Retain(Type actorType, Variable stream, Variable actor, Variable actorId) =>
+        new(actorType, stream, actor, actorId, false, false);
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
@@ -235,9 +346,22 @@ internal class RetainActorFrame : AsyncFrame
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
-        writer.WriteComment("Keep the actor in memory for its next message, now that this one succeeded");
-        writer.Write(
-            $"await {typeof(ActorExecution).FullNameInCode()}.{nameof(ActorExecution.RetainAsync)}({_context!.Usage}, {_actor.Usage}, {_cancellation!.Usage}).ConfigureAwait(false);");
+        var execution = typeof(ActorExecution).FullNameInCode();
+        var actor = _actorType.FullNameInCode();
+
+        if (_flush)
+        {
+            writer.WriteComment("Write the actor's reminder changes in the same transaction as its events");
+            writer.Write(
+                $"await {execution}.{nameof(ActorExecution.FlushEventSourcedRemindersAsync)}<{actor}>({_context!.Usage}, {_stream.Usage}, {_actor.Usage}, {_actorId.Usage}, {(_isNew ? "true" : "false")}, {_cancellation!.Usage}).ConfigureAwait(false);");
+        }
+        else
+        {
+            writer.WriteComment("Keep the actor's registry row and reminders up to date, now that this message succeeded");
+            writer.Write(
+                $"await {execution}.{nameof(ActorExecution.RetainEventSourcedAsync)}<{actor}>({_context!.Usage}, {_stream.Usage}, {_actor.Usage}, {_actorId.Usage}, {_cancellation!.Usage}).ConfigureAwait(false);");
+        }
+
         Next?.GenerateCode(method, writer);
     }
 }

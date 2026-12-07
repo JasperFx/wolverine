@@ -123,7 +123,7 @@ internal sealed class ActorRuntime
     {
         var options = runtime.Options;
         var actorChains = options.HandlerGraph.Chains.OfType<SagaChain>()
-            .Where(x => x.SagaType.CanBeCastTo<Actor>())
+            .Where(x => ActorTypes.IsActorType(x.SagaType))
             .ToArray();
 
         if (options.Actors == null)
