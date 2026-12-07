@@ -110,7 +110,25 @@ public partial class HttpChain
 
         if (rules.EntityType != null)
         {
-            Middleware.Add(new CheckIfMatchFrame(rules.EntityType, rules.EntityMember!, rules.RequireIfMatch));
+            // Right after the load, so the precondition is checked before any Validate or Before method sees -- and
+            // perhaps changes, as a PATCH does -- the loaded entity
+            var check = new CheckIfMatchFrame(rules.EntityType, rules.EntityMember!, rules.RequireIfMatch);
+            var load = Middleware.FindLastIndex(x => x.Creates.Any(v => v.VariableType == rules.EntityType));
+            var firstUse = Middleware.FindIndex(x =>
+                x is MethodCall call && call.Arguments.Any(a => a?.VariableType == rules.EntityType));
+
+            if (load >= 0 && (firstUse < 0 || load < firstUse))
+            {
+                Middleware.Insert(load + 1, check);
+            }
+            else if (firstUse >= 0)
+            {
+                Middleware.Insert(firstUse, check);
+            }
+            else
+            {
+                Middleware.Add(check);
+            }
         }
 
         if (rules.ResourceMember != null && HasResourceType())
