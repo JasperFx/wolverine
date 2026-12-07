@@ -164,7 +164,8 @@ public static class EventModelRoles
     /// <summary>
     ///     GH-6005. Every type a chain's slice names -- its command, the aggregates and models it loads, what it
     ///     emits, publishes, reads and produces, and its response -- so the fields of each can be reflected into
-    ///     <see cref="EventModelDescriptor.Shapes" /> (jasperfx#1299).
+    ///     <see cref="EventModelDescriptor.Shapes" /> (jasperfx#1299). Since jasperfx#1371 also the events each of its
+    ///     aggregates applies: the events in the stream.
     /// </summary>
     public static IReadOnlyList<Type> ReferencedTypes(IChain chain, EventModelSliceSeed seed)
     {
@@ -179,6 +180,13 @@ public static class EventModelRoles
         add(seed.CommandType);
         foreach (var type in roles.AllTypes()) add(type);
         if (seed.ResponseType is { } response && response != typeof(void)) add(readModelOf(response));
+
+        // jasperfx#1371: the events the aggregates' streams hold, which the chain appends through the stream or the
+        // aggregate applies, though no signature names them
+        foreach (var aggregate in roles.AggregateKinds.Keys.ToList())
+        {
+            foreach (var applied in AppliedEventTypesOf(aggregate)) add(applied);
+        }
 
         return types;
     }
@@ -526,9 +534,20 @@ public static class EventModelRoles
     [UnconditionalSuppressMessage("Trimming", "IL2072",
         Justification = "Aggregate types come from handler discovery, which already roots them; Closes() only reads interfaces. Diagnostic surface only.")]
     public static IReadOnlyList<TypeDescriptor> AppliedEventsOf(Type aggregateType)
+        => AppliedEventTypesOf(aggregateType).Select(TypeDescriptor.For).ToList();
+
+    /// <summary>
+    ///     jasperfx#1371. The event types an aggregate applies, as types: the events its stream holds, so their
+    ///     fields can be reflected beside the aggregate's. The rules are <see cref="AppliedEventsOf" />'s.
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Aggregate types come from handler discovery, which already roots them. Diagnostic surface only.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2072",
+        Justification = "Aggregate types come from handler discovery, which already roots them; Closes() only reads interfaces. Diagnostic surface only.")]
+    public static IReadOnlyList<Type> AppliedEventTypesOf(Type aggregateType)
     {
         var names = new[] { "Apply", "Create", "ShouldDelete" };
-        var list = new List<TypeDescriptor>();
+        var list = new List<Type>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var method in aggregateType.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
@@ -545,8 +564,7 @@ public static class EventModelRoles
 
             if (eventType == typeof(IEvent) || eventType == typeof(object)) continue;
 
-            var descriptor = TypeDescriptor.For(eventType);
-            if (seen.Add(descriptor.FullName)) list.Add(descriptor);
+            if (seen.Add(eventType.FullName ?? eventType.Name)) list.Add(eventType);
         }
 
         return list;

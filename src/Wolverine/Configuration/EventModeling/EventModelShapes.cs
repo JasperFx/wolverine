@@ -181,6 +181,29 @@ public static class EventModelShapes
         };
     }
 
+    /// <summary>
+    ///     jasperfx#1371. <paramref name="model" /> with a shape for every event and read model it names that has none
+    ///     yet: the events in the streams and the documents the projections build, which another source, such as the
+    ///     store's, may have named without describing. Reflected with <see cref="Reflect" /> where
+    ///     <paramref name="derivation" /> allows, so they carry the store's tags and the documentation comments, else
+    ///     taken from the source generator's manifests (<see cref="TypeShapes.GeneratedShapes" />), which is how a Native
+    ///     AOT host gets them. A type that already has a shape keeps it.
+    /// </summary>
+    public static EventModelDescriptor WithStreamAndProjectionShapes(EventModelDescriptor model, EventModelDerivation derivation)
+    {
+        var generated = TypeShapes.GeneratedShapes();
+
+        return TypeShapes.WithMissingShapes(model, descriptor =>
+        {
+            if (derivation.ReflectShapes && TypeShapes.Resolve(descriptor) is { } type && IsShapeable(type))
+            {
+                return Reflect(type, derivation);
+            }
+
+            return generated.TryGetValue(descriptor, out var shape) ? shape : null;
+        });
+    }
+
     /// <summary>The <c>T</c> of an <c>IEnumerable&lt;T&gt;</c> the type is or implements, else null -- the generator's rule.</summary>
     [UnconditionalSuppressMessage("Trimming", "IL2070",
         Justification = "Member types come from handler discovery, which already roots them; only the interface list is read.")]
