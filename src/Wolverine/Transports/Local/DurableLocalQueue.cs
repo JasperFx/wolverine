@@ -555,7 +555,7 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
     {
         if (envelope.Status != EnvelopeStatus.Outgoing) return;
 
-        envelope.PrepareForIncomingPersistence(DateTimeOffset.UtcNow, _settings);
+        envelope.PrepareForIncomingPersistence(_settings.Clock.GetUtcNow(), _settings);
     }
 
     /// <summary>
@@ -603,7 +603,7 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
 
         _messageLogger.Sent(envelope);
 
-        envelope.PrepareForIncomingPersistence(DateTimeOffset.UtcNow, _settings);
+        envelope.PrepareForIncomingPersistence(_settings.Clock.GetUtcNow(), _settings);
 
         if (Latched)
         {
@@ -620,7 +620,7 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
     {
         writeMessageData(envelope);
         _messageLogger.Sent(envelope);
-        envelope.PrepareForIncomingPersistence(DateTimeOffset.UtcNow, _settings);
+        envelope.PrepareForIncomingPersistence(_settings.Clock.GetUtcNow(), _settings);
 
         var receiver = _receiver ?? throw new InvalidOperationException(
             $"The durable local queue {Uri} is paused, so it cannot play {envelope.MessageType}");

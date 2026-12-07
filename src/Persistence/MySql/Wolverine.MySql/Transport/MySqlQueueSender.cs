@@ -163,7 +163,7 @@ ON DUPLICATE KEY UPDATE {DatabaseConstants.Body} = @body, {DatabaseConstants.Mes
     {
         if (_queue.Mode == EndpointMode.Durable && envelope.WasPersistedInOutbox)
         {
-            if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+            if (envelope.IsScheduledForLater(_queue.Parent.Clock.GetUtcNow()))
             {
                 await MoveFromOutgoingToScheduledAsync(envelope, CancellationToken.None);
             }
@@ -194,7 +194,7 @@ ON DUPLICATE KEY UPDATE {DatabaseConstants.Body} = @body, {DatabaseConstants.Mes
         {
             await using var tx = await conn.BeginTransactionAsync(cancellationToken);
 
-            var scheduled = envelope.IsScheduledForLater(DateTimeOffset.UtcNow);
+            var scheduled = envelope.IsScheduledForLater(_queue.Parent.Clock.GetUtcNow());
             var cmd = conn.CreateCommand(scheduled ? _moveOrWriteToScheduledTableSql : _moveOrWriteToQueueTableSql)
                 .With("id", envelope.Id)
                 .With("body", EnvelopeSerializer.Serialize(envelope))
@@ -292,7 +292,7 @@ ON DUPLICATE KEY UPDATE {DatabaseConstants.Body} = @body, {DatabaseConstants.Mes
         await using var conn = await _dataSource.OpenConnectionAsync(cancellationToken);
         try
         {
-            if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+            if (envelope.IsScheduledForLater(_queue.Parent.Clock.GetUtcNow()))
             {
                 await scheduleMessageAsync(envelope, cancellationToken, conn);
             }

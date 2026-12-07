@@ -37,6 +37,7 @@ using Wolverine.Attributes;
 [assembly: InternalsVisibleTo("MySqlTests")]
 [assembly: InternalsVisibleTo("OracleTests")]
 [assembly: InternalsVisibleTo("SqliteTests")]
+[assembly: InternalsVisibleTo("MessageStoreUpgradeTests")]
 [assembly: InternalsVisibleTo("ScheduledJobTests")]
 [assembly: InternalsVisibleTo("Wolverine.RDBMS")]
 [assembly: InternalsVisibleTo("Wolverine.SqlServer")]
@@ -55,6 +56,9 @@ using Wolverine.Attributes;
 [assembly: InternalsVisibleTo("DynamicProxyGenAssembly2")]
 [assembly: InternalsVisibleTo("Wolverine.Http")]
 [assembly: InternalsVisibleTo("Wolverine.Http.Tests")]
+
+// GH-6193: UseFluentValidation() scans the application assembly for validators before the host settles it
+[assembly: InternalsVisibleTo("Wolverine.FluentValidation")]
 
 // GH-3907: the shared aggregate handler workflow's AggregateHandling moved into Wolverine core, and each
 // HTTP store integration reads it off the chain's tags to describe the workflow to OpenAPI.

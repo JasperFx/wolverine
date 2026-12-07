@@ -41,7 +41,11 @@ public partial class CosmosDbMessageStore : IMessageInbox
 
     public async Task MoveToDeadLetterStorageAsync(Envelope envelope, Exception? exception)
     {
-        var dlq = new DeadLetterMessage(envelope, exception, _options.Durability.DeadLetterFingerprinter);
+        var dlq = new DeadLetterMessage(envelope, exception, _options.Durability.DeadLetterFingerprinter)
+        {
+            // GH-6153. Includes the destination under MessageIdentity.IdAndDestination
+            Id = DeadLetterIdFor(envelope)
+        };
 
         if (envelope.DeliverBy.HasValue)
         {

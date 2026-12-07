@@ -50,11 +50,13 @@ public class UnknownBrokerTenantException : UnknownTenantIdException
         $"Unknown tenant id '{tenantId}' for message type '{messageType}' at endpoint {endpoint}. No tenant with this id is registered with the transport, and a broker is a trust boundary, so the message was not sent to the default broker or any other tenant's. Register the tenant, or choose TenantedIdBehavior.FallbackToDefault for the transport to send it to the default broker as Wolverine 6.x did",
         tenantId, messageType, endpoint)
     {
+        HelpLink = WolverineErrorReference.For("unknown-broker-tenant-exception");
     }
 
     private UnknownBrokerTenantException(string message, string tenantId, string? messageType, Uri endpoint) : base(
         message, tenantId)
     {
+        HelpLink = WolverineErrorReference.For("unknown-broker-tenant-exception");
         MessageType = messageType;
         Endpoint = endpoint;
     }
@@ -209,6 +211,22 @@ public class TenantedSender : ISender, IAsyncDisposable, IConditionalNativeSched
     ///     The sender that really sends <paramref name="envelope" />, the one for its tenant
     /// </summary>
     internal ISender SenderFor(Envelope envelope) => senderForTenantId(envelope.TenantId!);
+
+    /// <summary>
+    ///     GH-3475. The sender a message for this tenant goes through, or null where sending one would fail, so a
+    ///     message scheduled natively in a tenant's own broker is cancelled there
+    /// </summary>
+    internal ISender? TrySenderForTenant(string? tenantId)
+    {
+        try
+        {
+            return senderForTenantId(tenantId!);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     ///     GH-5196. True when <paramref name="envelope" /> carries a tenant id that no registered tenant

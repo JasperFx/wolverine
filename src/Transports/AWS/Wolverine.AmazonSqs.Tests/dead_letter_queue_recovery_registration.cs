@@ -28,9 +28,11 @@ public class dead_letter_queue_recovery_registration
             .OfType<AmazonSqsDeadLetterQueueRecoverySettings>()
             .Single();
 
+        // GH-6066. The listener is registered once, with a factory, behind a marker service
         var hostedServiceCount = options.Services
-            .Count(x => x.ServiceType == typeof(IHostedService)
-                        && x.ImplementationType == typeof(SqsDeadLetterQueueListener));
+            .Count(x => x.ServiceType == typeof(SqsDeadLetterQueueRecoveryRegistration));
+        options.Services.Count(x => x.ServiceType == typeof(IHostedService) && x.ImplementationFactory != null)
+            .ShouldBe(hostedServiceCount);
 
         return (settings, hostedServiceCount);
     }

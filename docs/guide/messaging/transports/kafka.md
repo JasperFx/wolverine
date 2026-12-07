@@ -21,7 +21,7 @@ The Dekaf client speaks only the [KIP-848](https://cwiki.apache.org/confluence/d
 ## Aspire Integration
 
 ::: tip
-See the full [Aspire + Wolverine Kafka sample](https://github.com/JasperFx/wolverine/tree/main/src/Samples/AspireWithKafka) for a working end-to-end example, and
+See the full [Aspire + Wolverine Kafka sample](https://github.com/JasperFx/CritterStackSamples/tree/main/AspireWithKafka) for a working end-to-end example, and
 [Aspire Integration](/guide/aspire) for how the named connection strings work across every Wolverine transport and
 message store.
 :::
@@ -272,6 +272,14 @@ is the consumer flushed and closed. So a deploy or a restart doesn't hand the ne
 did. Anything still running when the drain times out isn't committed, and gets redelivered like it would after a
 crash.
 
+A rebalance gets the same treatment for the partitions it takes away. When a deploy, a scale out or a restart moves a
+partition to another node, the node giving it up waits for the messages still running on that partition before it
+lets go, then commits their offsets, so the next owner doesn't run them a second time while they're still running here.
+The wait is bounded by `DurabilitySettings.DrainTimeout`, and never more than 30 seconds: Dekaf doesn't heartbeat
+while it waits, and the broker's `group.consumer.session.timeout.ms` (45 seconds by default) would otherwise fence the
+node. A message still running after that is logged as a warning and redelivered to the next owner. Raising
+`MaxPollInterval` doesn't lengthen this wait.
+
 ### Offset Commit Behavior in the Listener
 
 The `KafkaListener` advances the consumer offset (commits the *specific* `TopicPartitionOffset` of the
@@ -416,18 +424,26 @@ opts.UseKafka(connectionString)
 
 Also available per-listener on `ListenToKafkaTopic(...).UseStaticMembership(...)`.
 
-::: warning group.instance.id must be unique per node and stable across restarts
-Static membership only works when each node uses a **distinct** `group.instance.id` that **stays the same**
-across restarts of that node. Two nodes sharing one id makes Kafka treat them as a single member and fence
-one out -- silently losing messages. The default resolution (`POD_NAME` → `HOSTNAME` → machine name) matches
-the k8s `StatefulSet` idiom; supply your own when those aren't suitable:
+::: warning group.instance.id must be unique per consumer in a group and stable across restarts
+Static membership only works when every consumer in a consumer group uses a **distinct** `group.instance.id`
+that **stays the same** across restarts. When two consumers in a group claim the same id, the broker refuses
+all but the first with `UNRELEASED_INSTANCE_ID`: the others never join the group and never receive a message.
+
+Each listener runs a consumer of its own, so the node-wide `UseStaticMembership(...)` id is not used verbatim
+<Badge type="tip" text="7.0" />: every listener without consumer options of its own uses
+`{node id}-{endpoint name}`, for example `orders-api-0-orders` for the `orders` topic on pod `orders-api-0`.
+That is distinct for each listener on a node and stable across restarts, so the node-wide id only has to be
+unique per node. A listener's own `ListenToKafkaTopic(...).UseStaticMembership(...)` id is used as given. The
+default resolution (`POD_NAME` → `HOSTNAME` → machine name) matches the k8s `StatefulSet` idiom; supply your
+own when those aren't suitable:
 
 ```csharp
 .UseStaticMembership(() => Environment.GetEnvironmentVariable("MY_INSTANCE"))
 ```
 
-Wolverine logs the resolved `group.instance.id` at startup so you can verify per-node uniqueness, and warns
-if no stable value could be resolved. Avoid a single hard-coded literal applied to every node.
+Wolverine logs the resolved `group.instance.id` at startup so you can verify it, warns if no stable value
+could be resolved, and warns when two or more listeners would join one group with the same id (the same explicit
+id given to two listeners). Avoid a single hard-coded literal applied to every node.
 :::
 
 ### By-Key Concurrency Within a Partition 
@@ -526,6 +542,19 @@ There is also a CLI verb wrapping the same API:
 dotnet run -- kafka-replay orders --from-timestamp 2026-06-18T12:00:00Z
 dotnet run -- kafka-replay orders --from-offset 1500 --to-offset 2000 --partitions 0,1
 ```
+
+The command is meant to run while the application itself is up. It starts the application's host with every
+external listener disabled, so it never joins the application's consumer groups or drains its queues, while
+handlers, local queues and senders run as usual. When the application uses `DurabilityMode.Solo`, the command's
+host also starts without Solo's node agents and scheduled message polling, and under a node number of its own, so it
+leaves the running application's inbox and outbox rows alone. When the application uses `DurabilityMode.Balanced`,
+the command's host joins the running cluster as a node with no [workloads](/guide/durability/node-roles)
+(`NodeWorkloads.None`): it registers and heartbeats like any other node, so the cluster doesn't mistake its inbox and
+outbox rows for those of a dead node, but the leader never assigns it an agent or an exclusive listener, it never takes
+the leadership, even if the running application stops while the replay runs, and it doesn't poll for scheduled
+messages. The rest of the host starts too, including your own
+hosted services and, in a web application, the web server, so run the command where it does not need the running
+application's port.
 
 ::: warning Replayed messages are re-handled
 Each replayed record flows through your handlers again, exactly like live consumption. Handlers should be
@@ -648,15 +677,17 @@ older than 2.8 also required the `IdempotentWrite` ACL on the cluster.
 
 ### `read_committed` isolation
 
-When you consume a topic that is written by Kafka transactions, set the consumer to skip records from
-aborted transactions:
+Consumers read with `read_committed` by default, so records from aborted Kafka transactions are skipped,
+and records of an open transaction are only read once it commits. `UseReadCommitted()` says so explicitly:
 
 ```csharp
 opts.UseKafka(connectionString).UseReadCommitted();             // node-wide
 opts.ListenToKafkaTopic("orders").UseReadCommitted();           // per listener
 ```
 
-The default is `read_uncommitted`.
+To read every record, transactional or not, set `IsolationLevel.ReadUncommitted` in `ConfigureConsumers(...)`,
+or in a listener's `ConfigureConsumer(...)`. A listener with consumer options of its own, such as
+`BeginAtEarliest()` or `ConfigureConsumer(...)`, inherits the node's isolation level unless it sets one.
 
 ### Handler idempotency
 
@@ -1045,12 +1076,26 @@ tenants by subject prefix on a *shared* connection.)
 
 When `AutoProvision()` is enabled, Wolverine provisions the shared topic topology -- including the dead letter
 queue topic -- on **every** tenant cluster, not just the default one, since each is an independent broker. A tenant
-listener's dead-lettered messages are likewise produced to the DLQ topic on that tenant's own cluster.
+listener's dead-lettered messages are likewise produced to the DLQ topic on that tenant's own cluster, and so are
+the messages it moves to a [non-blocking retry topic](#non-blocking-retry-topics): every tenant cluster runs its own
+retry-tier listeners.
 
 ::: warning Out of scope
-Per-tenant [non-blocking retry topics](#non-blocking-retry-topics) and [topic replay](#replaying-a-topic) are bound
-to the default cluster only; they are not currently fanned out per tenant.
+[Topic replay](#replaying-a-topic) is bound to the default cluster only; it is not currently fanned out per tenant.
 :::
+
+### When a cluster's consumer stops for good <Badge type="tip" text="7.0" />
+
+A Kafka consumer stops fetching for good after an authentication failure or an error of its consumer group, such as
+`GroupAuthorizationFailed`. After three such failures in a row, Wolverine rebuilds the listener with a new consumer:
+5 seconds later, doubling with each rebuild that does not help, up to 2 minutes. Each cluster keeps its own count, so
+one tenant whose credentials were revoked doesn't hurry the rebuilds of another, and only that tenant's listener is
+rebuilt: the default cluster's consumer and the other tenants' keep their partitions and don't rebalance. While a
+listener waits for its rebuild, the transport health check reports Degraded.
+
+Fetch errors that concern a single partition (a missing topic ACL, an out-of-range offset under
+`AutoOffsetReset.None`) don't stop the consumer and don't trigger a rebuild, because a new consumer can't fix them. The
+partition is fetched again after its backoff and the error is logged until you fix the cause.
 
 ## Non-Blocking Retry Topics
 
@@ -1070,9 +1115,9 @@ opts.OnException<TransientException>()
 Each delay defines a tier. Wolverine auto-derives one retry topic per delay, named off the source topic
 (`orders.retry.1s`, `orders.retry.30s`, `orders.retry.5m`), auto-provisions them (when `AutoProvision()` is
 on), and runs a delayed consumer for each. Retry/exception metadata (source topic, tier, attempt count,
-first-failure time, exception) travels in headers. Every Kafka listener topic gets tiers except the dead letter
-topic and Wolverine's own tier topics, so a topic of your own that happens to contain `.retry.` in its name, like
-`billing.retry.requests`, gets tiers like any other.
+first-failure time, exception) travels in headers. Every Kafka listener topic gets tiers, including each topic of a
+`ListenToKafkaTopics(...)` group, except the dead letter topic and Wolverine's own tier topics, so a topic of your
+own that happens to contain `.retry.` in its name, like `billing.retry.requests`, gets tiers like any other.
 
 ::: tip Prefer the durable inbox when you have a database
 This is the **DB-free** retry path. If your app uses a database, Wolverine's `ScheduleRetry(...)` (→ the
@@ -1277,7 +1322,14 @@ The flag is per-endpoint, so externally-owned and owned topics can coexist in th
 `ExternallyOwned()` and the [Topic Creation Options](#topic-creation-options) above are the two ends of a single spectrum: use `Specification()` / `TopicCreation()` to customize how Wolverine creates topics you *do* own, and `ExternallyOwned()` to bow out entirely for topics you don't. They compose freely -- you can mix all three on listeners in the same host.
 
 ::: tip
-`dotnet run -- resources check` is **not** skipped for externally-owned topics. The check sends a small "ping" probe to verify each topic is reachable, which requires `Produce` access on that topic (or `KafkaUsage.ConsumeOnly` at the transport level, which skips the probe entirely). If your externally-owned topics are consume-only at the topic level but the transport publishes to other topics, prefer running `resources check` against a limited configuration, or skip it for those topics.
+`dotnet run -- resources check` is **not** skipped for externally-owned topics. The check reads each topic's metadata through the admin client, with topic auto-creation off, so it needs `Describe` access on the topic and writes nothing into it.
+:::
+
+::: info
+Wolverine writes nothing into a topic to probe the broker. When a sender has been latched after a Kafka outage,
+the probe that decides whether to resume it reads the topic's metadata, with auto-creation off, and resumes the
+sender only once the cluster answers. Before 7.0 that probe produced a raw `ping` record into the application's
+topic, which a consumer that is not Wolverine (a Kafka Connect sink, a schema registry deserializer) could not read.
 :::
 
 ## Disabling all Sending

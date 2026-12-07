@@ -511,7 +511,7 @@ directly to the message itself for easy usage as a cascaded message. Here's an e
 // a one minute delay
 public record OrderTimeout(string Id) : TimeoutMessage(1.Minutes());
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/OrderSagaSample/OrderSaga.cs#L11-L16' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_ordertimeout' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/OrderSagaSample/OrderSaga.cs#L18-L23' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_ordertimeout' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Which is used within this sample saga implementation:
@@ -529,11 +529,19 @@ public static (Order, OrderTimeout) Start(StartOrder order, ILogger<Order> logge
     return (new Order{Id = order.OrderId}, new OrderTimeout(order.OrderId));
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/OrderSagaSample/OrderSaga.cs#L22-L33' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_starting_a_saga_inside_a_handler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/OrderSagaSample/OrderSaga.cs#L29-L40' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_starting_a_saga_inside_a_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+The full sample is [OrderSagaSample](https://github.com/JasperFx/CritterStackSamples/tree/main/OrderSagaSample) in the CritterStackSamples repository.
 
 
 ### Finding, Rescheduling and Cancelling Scheduled Messages by GroupId <Badge type="tip" text="7.0" />
+
+::: tip
+Wolverine 7.0 also lets you cancel and reschedule scheduled messages straight from `IMessageBus`, or as side effects
+from handlers and HTTP endpoints, and that covers the in-memory scheduler and ancillary stores too, and tells you
+what it actually changed. See [Cancelling and Rescheduling Scheduled Messages](/guide/messaging/scheduled-cancellation).
+:::
 
 A business entity often owns several scheduled messages: a booking might have a payment reminder and a check-in
 notice waiting. When the booking changes or is cancelled, you need to find that pending work without tracking each

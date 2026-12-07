@@ -1,9 +1,12 @@
 using Confluent.Kafka;
+using DotNet.Testcontainers.Containers;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
 using Wolverine.ComplianceTests;
+using Wolverine.ErrorHandling;
+using Wolverine.Kafka.Internals;
 using Testcontainers.Kafka;
 using Wolverine.Tracking;
 using Wolverine.Transports.Sending;
@@ -46,15 +49,17 @@ public class KafkaPerTenantConnectionTests : IAsyncLifetime
 
         try
         {
-            // Must be a Kafka 4.0+ image: the Dekaf client only speaks the KIP-848 consumer protocol
-            _clusterB = new KafkaBuilder().WithImage("confluentinc/cp-kafka:8.0.0").Build();
+            // Must be a Kafka 4.0+ image: the Dekaf client only speaks the KIP-848 consumer protocol. Kafka 4.0 has
+            // no ZooKeeper, so the container has to start in KRaft mode
+            _clusterB = new KafkaBuilder().WithImage("confluentinc/cp-kafka:8.0.0").WithKRaft().Build();
             await _clusterB.StartAsync();
             _clusterBServers = StripScheme(_clusterB.GetBootstrapAddress());
 
             _output.WriteLine($"Cluster A (shared): {_clusterAServers}");
             _output.WriteLine($"Cluster B (tenant): {_clusterBServers}");
         }
-        catch (Exception e)
+        // A container that starts and then exits is misconfigured, and fails the tests rather than skipping them
+        catch (Exception e) when (e is not ContainerNotRunningException)
         {
             // Docker not available for the second cluster — skip rather than fail CI.
             _output.WriteLine("Skipping: could not start tenant Kafka cluster: " + e.Message);
@@ -147,6 +152,55 @@ public class KafkaPerTenantConnectionTests : IAsyncLifetime
         received.Message.ShouldBeOfType<TenantColor>().Color.ShouldBe("for-tenant-b");
     }
 
+    // GH-6129: a tenant listener's failure was moved to the retry topic on the default cluster, so the tenant's record
+    // left its own cluster
+    [Fact]
+    public async Task tenant_message_moved_to_a_retry_topic_stays_on_the_tenant_cluster()
+    {
+        if (_skip) return;
+
+        TenantRetryState.Reset();
+        var topic = $"pertenant.{Guid.NewGuid():N}";
+        var retryTopic = KafkaRetryNaming.RetryTopicName(topic, 1.Seconds());
+
+        using var host = await Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                opts.ServiceName = "PerTenantRetry";
+                opts.UseKafka(_clusterAServers)
+                    .AutoProvision()
+                    .BeginAtEarliest()
+                    .TenantIdBehavior(TenantedIdBehavior.FallbackToDefault)
+                    .AddTenant("tenantB", _clusterBServers);
+
+                opts.Policies.DisableConventionalLocalRouting();
+                opts.PublishMessage<TenantRetryMessage>().ToKafkaTopic(topic);
+                opts.ListenToKafkaTopic(topic);
+
+                // Fails on the source topic, succeeds on the retry tier
+                opts.OnException<TenantRetryFailure>().MoveToKafkaRetryTopic(1.Seconds());
+
+                opts.Discovery.DisableConventionalDiscovery().IncludeType<TenantRetryHandler>();
+                opts.Services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(new OutputLoggerProvider(_output));
+            })
+            .StartAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        await host.MessageBus().SendAsync(new TenantRetryMessage("for-tenant-b"), new DeliveryOptions { TenantId = "tenantB" });
+
+        var cutoff = DateTimeOffset.UtcNow.AddSeconds(60);
+        while (TenantRetryState.TenantIds.Count < 2 && DateTimeOffset.UtcNow < cutoff)
+        {
+            await Task.Delay(150, TestContext.Current.CancellationToken);
+        }
+
+        // Handled on the source topic, then once more off the retry tier, as the tenant's message both times
+        TenantRetryState.TenantIds.ShouldBe(["tenantB", "tenantB"]);
+
+        // The retry record is on the tenant's cluster, and not on the shared one
+        (await ConsumeOne(_clusterBServers, retryTopic, 20.Seconds())).ShouldNotBeNull();
+        (await ConsumeOne(_clusterAServers, retryTopic, 3.Seconds())).ShouldBeNull();
+    }
+
     private Task<IHost> BuildSenderAsync(string topic)
     {
         return Host.CreateDefaultBuilder()
@@ -220,5 +274,54 @@ public static class TenantColorHandler
     public static void Handle(TenantColor message)
     {
         // no-op; presence lets Wolverine discover a handler so the receive test can track processing
+    }
+}
+
+public record TenantRetryMessage(string Color);
+
+public class TenantRetryFailure : Exception
+{
+    public TenantRetryFailure() : base("transient")
+    {
+    }
+}
+
+public static class TenantRetryState
+{
+    private static readonly object _lock = new();
+    private static List<string?> _tenantIds = [];
+
+    public static IReadOnlyList<string?> TenantIds
+    {
+        get
+        {
+            lock (_lock) return _tenantIds.ToArray();
+        }
+    }
+
+    public static void Reset()
+    {
+        lock (_lock) _tenantIds = [];
+    }
+
+    // Returns the attempt number
+    public static int Record(string? tenantId)
+    {
+        lock (_lock)
+        {
+            _tenantIds.Add(tenantId);
+            return _tenantIds.Count;
+        }
+    }
+}
+
+public class TenantRetryHandler
+{
+    public static void Handle(TenantRetryMessage message, Envelope envelope)
+    {
+        if (TenantRetryState.Record(envelope.TenantId) == 1)
+        {
+            throw new TenantRetryFailure();
+        }
     }
 }

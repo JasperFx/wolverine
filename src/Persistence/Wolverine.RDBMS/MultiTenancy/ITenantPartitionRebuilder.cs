@@ -1,3 +1,4 @@
+using JasperFx;
 using Microsoft.Extensions.Logging;
 using Weasel.Core;
 using Weasel.Core.Migrations;
@@ -66,6 +67,7 @@ public class UnpartitionedTenantTableException : Exception
     public UnpartitionedTenantTableException(Type dbContextType, IReadOnlyList<UnpartitionedTable> tables)
         : base(buildMessage(dbContextType, tables))
     {
+        HelpLink = WolverineErrorReference.For("unpartitioned-tenant-table-exception");
         DbContextType = dbContextType;
         Tables = tables;
     }
@@ -91,4 +93,7 @@ public class UnpartitionedTenantTableException : Exception
             "(copy the rows aside, drop, recreate partitioned, reload, drop the copy), or WriteRebuildScriptAsync() to get that DDL to review " +
             "and apply yourself. See 'Enabling partitioning on an existing table' in the EF Core multi-tenancy documentation.";
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }

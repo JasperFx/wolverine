@@ -658,6 +658,8 @@ public class EndpointCollection : IEndpointCollection
 
     public async Task StartListenerAsync(Endpoint endpoint, CancellationToken cancellationToken)
     {
+        assertExternalListenersAreEnabled(endpoint);
+
         if (_listeners.TryFind(endpoint.Uri, out var agent))
         {
             if (agent.Status == ListeningStatus.Accepting) return;
@@ -673,6 +675,8 @@ public class EndpointCollection : IEndpointCollection
 
     public async Task StartListenerAsync(Endpoint endpoint, IListener listener, CancellationToken cancellationToken)
     {
+        assertExternalListenersAreEnabled(endpoint);
+
         if (_listeners.TryFind(endpoint.Uri, out var agent))
         {
             if (agent.Status == ListeningStatus.Accepting) return;
@@ -684,6 +688,24 @@ public class EndpointCollection : IEndpointCollection
         agent = new ListeningAgent(endpoint, _runtime);
         await agent.StartAsync().ConfigureAwait(false);
         await registerListenerAsync(agent);
+    }
+
+    /// <summary>
+    ///     GH-6242. <see cref="WolverineOptions.DisableAllExternalListeners" /> used to be read only by
+    ///     <see cref="StartListenersAsync" />, at startup. Every listener the cluster starts later as an agent (an
+    ///     exclusive or leader-pinned listener, a dynamic listener, a sticky database queue) comes through here
+    ///     instead, so a process with the flag set, such as the <c>kafka-replay</c> command beside a running Balanced
+    ///     application, started them anyway and handled the application's live messages. Refused rather than skipped:
+    ///     an agent that "started" without its listener would tell the leader the listener runs here while nothing
+    ///     consumes it anywhere.
+    /// </summary>
+    private void assertExternalListenersAreEnabled(Endpoint endpoint)
+    {
+        if (!_options.DisableAllExternalListeners || endpoint is LocalQueue) return;
+
+        throw new InvalidOperationException(
+            $"Cannot start a listener for {endpoint.Uri}: this process disables all external listeners " +
+            $"({nameof(WolverineOptions)}.{nameof(WolverineOptions.DisableAllExternalListeners)}).");
     }
 
     // The check-then-start above cannot be held under _listenerLock without serializing every agent

@@ -26,7 +26,7 @@ namespace Wolverine.Runtime.Agents;
 /// good enough for the IoT-device add/remove cadence in the original use case
 /// without needing a separate change-stream / pub-sub channel.
 /// </summary>
-internal sealed class DynamicListenerAgentFamily : IAgentFamily
+internal sealed class DynamicListenerAgentFamily : IExternalListenerAgentFamily
 {
     private readonly IWolverineRuntime _runtime;
 

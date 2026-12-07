@@ -1,3 +1,5 @@
+using JasperFx;
+
 namespace Wolverine.RDBMS.MultiTenancy;
 
 /// <summary>
@@ -78,6 +80,7 @@ public class TenantPartitionException : Exception
         : base(
             $"Tenant partition DDL failed for table(s) {string.Join(", ", failures.Select(x => $"{x.TableName} ({x.Status})"))}")
     {
+        HelpLink = WolverineErrorReference.For("tenant-partition-exception");
         Failures = failures;
     }
 
@@ -85,4 +88,7 @@ public class TenantPartitionException : Exception
     ///     The tables that did not reconcile
     /// </summary>
     public IReadOnlyList<TenantPartitionTableStatus> Failures { get; }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }

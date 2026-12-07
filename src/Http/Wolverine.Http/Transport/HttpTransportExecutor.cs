@@ -55,7 +55,7 @@ internal class HttpTransportExecutor
         catch (InvalidEnvelopeException e)
         {
             _logger.LogWarning(e, "Rejected malformed envelope batch in Http Transport ExecuteBatchAsync()");
-            return Results.Problem($"Invalid envelope: {e.Message}", statusCode: 400);
+            return Results.Problem($"Invalid envelope: {WolverineErrorReference.MessageForClients(e)}", statusCode: 400);
         }
         catch (Exception e)
         {
@@ -147,7 +147,7 @@ internal class HttpTransportExecutor
             catch (InvalidEnvelopeException e)
             {
                 _logger.LogWarning(e, "Rejected malformed envelope in Http Transport InvokeAsync()");
-                return Results.Problem($"Invalid envelope: {e.Message}", statusCode: 400);
+                return Results.Problem($"Invalid envelope: {WolverineErrorReference.MessageForClients(e)}", statusCode: 400);
             }
             catch (Exception e)
             {
@@ -245,7 +245,7 @@ internal class HttpTransportExecutor
             // GH-2966: surface the handler failure as an envelope-shaped FailureAcknowledgement on a
             // 500 so the inline-request/reply sender re-throws WolverineRequestReplyException — the
             // same caller-visible semantics as the brokered request/reply path.
-            var failure = new FailureAcknowledgement { RequestId = envelope.Id, Message = e.Message };
+            var failure = new FailureAcknowledgement { RequestId = envelope.Id, Message = WolverineErrorReference.MessageForClients(e) };
             var failureEnvelope = envelope.CreateForResponse(failure);
             failureEnvelope.Serializer ??= IntrinsicSerializer.Instance;
             // IntrinsicSerializer only implements Write(Envelope) (it reads envelope.Message);

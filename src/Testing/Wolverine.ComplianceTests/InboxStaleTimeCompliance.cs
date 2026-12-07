@@ -62,11 +62,9 @@ public abstract class InboxStaleTimeCompliance : IAsyncLifetime
     private async Task runTheStaleSweepAsync()
     {
         var database = (IMessageDatabase)theStore;
-        var operation = new BumpStaleIncomingEnvelopesOperation(
-            database.DbObjectNameFor(DatabaseConstants.IncomingTable),
-            theHost.GetRuntime().Options.Durability, DateTimeOffset.UtcNow);
-
-        await theHost.InvokeAsync(new DatabaseOperationBatch(database, [operation]));
+        // GH-6142: the sweep as the durability agent runs it on this provider
+        await theHost.InvokeAsync(StaleInboxSweep.Build(database, theHost.GetRuntime().Options.Durability,
+            DateTimeOffset.UtcNow));
     }
 
     private async Task<Envelope> theInboxRowFor(Envelope envelope)

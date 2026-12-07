@@ -826,10 +826,12 @@ public class CritterStackScenario
     /// database is not seen at all.
     /// </para>
     /// <para>
-    /// <b>Tags.</b> No store reads an event's tags back, so the outcome says
+    /// <b>Tags.</b> The act's events are read back with their tags (<c>EventQuery.IncludeTags</c>, GH-6238), so a
+    /// step that judges tags judges them, and an event carrying a tag value this specification arranged events with
+    /// counts as the specification's even on a stream it never named. A store built against a JasperFx older than
+    /// 3.20 ignores the flag and returns no tags: the outcome then says
     /// <see cref="CritterStackActOutcome.EventTagsKnown" /> is false, a step that judges tags refuses with that
-    /// reason, and a tagged (DCB) append is attributed by its stream like any other. Where a store does return
-    /// tags, an event carrying a tag value this specification arranged events with counts as well.
+    /// reason, and a tagged (DCB) append is attributed by its stream like any other.
     /// </para>
     /// </remarks>
     protected virtual async Task<CritterStackActOutcome> runActAsync(Func<IServiceProvider, Task> act)
@@ -870,12 +872,16 @@ public class CritterStackScenario
         var foreign = new List<IEvent>();
         var started = new List<StreamAction>();
 
+        // GH-6238: the read asks for every event's tags, and a store that honours it never leaves them null
+        var tagsKnown = true;
+
         // Only where there is a choice of store to report: a single-store outcome is exactly what it was
         var byEvent = marks.Count > 1 ? new Dictionary<IEvent, IEventStore>(ReferenceEqualityComparer.Instance) : null;
 
         foreach (var mark in marks)
         {
             var appended = (await EventStores.QueryEventsSinceAsync(mark.Store, mark.Sequence + 1)).OrderBy(x => x.Sequence).ToList();
+            if (appended.Any(x => x.Tags is null)) tagsKnown = false;
             var startedHere = await startedStreamsOf(mark.Store, appended);
             var (ownHere, foreignHere) = attributeToSpecification(appended, startedHere);
 
@@ -894,8 +900,8 @@ public class CritterStackScenario
             AllNewEvents = own,
             ForeignEvents = foreign,
             StartedStreams = started,
-            // Read back from the store, which returns no tags
-            EventTagsKnown = false,
+            // Null tags on a read-back event: a store built against a JasperFx older than 3.20, which ignores IncludeTags
+            EventTagsKnown = tagsKnown,
             StoreByEvent = byEvent ?? CritterStackActOutcome.NoStores
         };
     }
@@ -1282,8 +1288,9 @@ public class CritterStackScenario
         if (LastAct.EventTagsKnown) return true;
         if (!queryByTags && !expected.Any(x => Tagging.ExpectedTagsOf(x).Count > 0)) return true;
 
-        return fail("The act's events were read back from the event store, which does not return the tags they were " +
-                    "appended with, so a step about tags cannot judge them. Name the stream instead — " +
+        return fail("The act's events were read back from an event store that does not return the tags they were " +
+                    "appended with (a store built against a JasperFx older than 3.20 ignores EventQuery.IncludeTags), " +
+                    "so a step about tags cannot judge them. Upgrade the store, or name the stream instead — " +
                     "ThenEventsOn<TAggregate>(id, ...) — or read the boundary's model with TheDcbModel<T>(query).");
     }
 

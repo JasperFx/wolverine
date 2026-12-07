@@ -300,7 +300,10 @@ public class WriteSpecsCommand : JasperFxAsyncCommand<WriteSpecsInput>
             ? StrongTypedIds.For(result.Model, CSharpModelWriter.StubNames(result.Model))
             : StrongTypedIds.None;
 
-        var specs = EmlangSpecWriter.Write(board, result.Model, ns, specsNamespace, input.StoreFlag, identities, acts);
+        // GH-6075/GH-6077: what the application's reviewed definitions declare -- an .Identity() member, a slice placed
+        // .Against<T>() -- reaches the specifications, which are otherwise written from the board alone
+        var specs = EmlangSpecWriter.Write(board, result.Model, ns, specsNamespace, input.StoreFlag, identities, acts,
+            new CodeDeclarations(run.Compiled));
         var generated = CSharpModelWriter.Write(result.Model, ns, specs.Additions, perChapter: !input.SingleDefinitionFlag, identities);
 
         if (identities.Callouts.Count > 0)
@@ -317,7 +320,17 @@ public class WriteSpecsCommand : JasperFxAsyncCommand<WriteSpecsInput>
         var files = new ImportFileWriter(input.ForceFlag);
         run.Files = files.Files;
 
-        var stubs = files.WriteStubs(outDirectory, generated.StubFiles);
+        var specsDirectory = Path.GetFullPath(input.SpecsOutFlag
+                                              ?? Path.Combine(Path.GetDirectoryName(outDirectory) ?? outDirectory, specsNamespace));
+
+        // GH-6086: an existing stub gains only the members a specification names, written now or already there; a
+        // member the review deleted stays deleted, and is reported instead
+        var stubFiles = input.ForceFlag
+            ? generated.StubFiles
+            : SpecNamedMembers.Filter(generated.StubFiles, outDirectory, files.IndexOf(outDirectory),
+                SpecNamedMembers.NamedBySpecifications(specs.Files, specsDirectory), files.Callouts);
+
+        var stubs = files.WriteStubs(outDirectory, stubFiles);
         run.Out.WriteLine(
             $"Stubs under {Path.Combine(outDirectory, ModelLayout.FeaturesFolder)}: wrote {stubs.Written}"
             + (stubs.Merged > 0 ? $", merged the members the specifications need into {stubs.Merged}" : "")
@@ -335,8 +348,6 @@ public class WriteSpecsCommand : JasperFxAsyncCommand<WriteSpecsInput>
                 + ". Register them with AddEventModel<T>() (or let Wolverine discover them).");
         }
 
-        var specsDirectory = Path.GetFullPath(input.SpecsOutFlag
-                                              ?? Path.Combine(Path.GetDirectoryName(outDirectory) ?? outDirectory, specsNamespace));
         writeSpecs(result.Model, specs, specsDirectory, files, input.ForceFlag, run);
 
         foreach (var line in files.Lines)

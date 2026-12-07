@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.Azure.Cosmos;
 using Wolverine.Persistence.Durability;
+using Wolverine.Transports;
 
 namespace Wolverine.CosmosDb.Internals;
 
@@ -8,12 +9,16 @@ public partial class CosmosDbMessageStore : IMessageOutbox
 {
     public async Task<IReadOnlyList<Envelope>> LoadOutgoingAsync(Uri destination)
     {
+        // GH-6204. Only the rows no node owns, a page at a time, as the relational stores do. A row a live node owns is
+        // that node's to send: its durable sending agent may be holding it while the broker is down, or sending it
+        // right now, and recovering it here as well sent the message twice
         var partitionKey = destination.ToString();
         var queryText =
-            "SELECT * FROM c WHERE c.docType = @docType AND c.destination = @destination";
+            $"SELECT TOP {_options.Durability.RecoveryBatchSize} * FROM c WHERE c.docType = @docType AND c.destination = @destination AND c.ownerId = @anyNode";
         var query = new QueryDefinition(queryText)
             .WithParameter("@docType", DocumentTypes.Outgoing)
-            .WithParameter("@destination", destination.ToString());
+            .WithParameter("@destination", destination.ToString())
+            .WithParameter("@anyNode", TransportConstants.AnyNode);
 
         var results = new List<Envelope>();
         using var iterator = _container.GetItemQueryIterator<OutgoingMessage>(query,
@@ -219,12 +224,30 @@ public partial class CosmosDbMessageStore : IMessageOutbox
                 var response =
                     await _container.ReadItemAsync<OutgoingMessage>(id, new PartitionKey(partitionKey));
                 var message = response.Resource;
+
+                // Releasing rows back to any node (a sending agent letting go of what it holds, or a recovery that
+                // stopped part way) is unconditional, as it always was
+                if (nodeId == TransportConstants.AnyNode)
+                {
+                    message.OwnerId = nodeId;
+                    await _container.ReplaceItemAsync(message, id, new PartitionKey(partitionKey));
+                    continue;
+                }
+
+                // GH-6204. The outbox recovery claiming a row it read as unowned takes it only while it is still
+                // unowned, and writes the claim against the ETag it read the owner with. Two nodes recovering the same
+                // destination at once both read the same unowned rows, and an unconditional replace let the second take
+                // the row from the first after the first had read its claim back and started sending, so both sent.
+                // The recovery reads back what this node actually owns, and sends only that
+                if (message.OwnerId != TransportConstants.AnyNode) continue;
+
                 message.OwnerId = nodeId;
-                await _container.ReplaceItemAsync(message, id, new PartitionKey(partitionKey));
+                await _container.ReplaceItemAsync(message, id, new PartitionKey(partitionKey),
+                    new ItemRequestOptions { IfMatchEtag = message.ETag });
             }
-            catch (CosmosException e) when (e.StatusCode == HttpStatusCode.NotFound)
+            catch (CosmosException e) when (e.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.PreconditionFailed)
             {
-                // Already gone
+                // Already gone, or claimed, cancelled or rescheduled since it was read
             }
         }
     }

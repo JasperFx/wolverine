@@ -27,12 +27,31 @@ public static class EventModelTags
             .ToList();
 
     /// <summary>
-    ///     The tags <paramref name="eventType" /> carries: one per registered tag type the event has exactly one
-    ///     public readable property of -- the rule <see cref="EventTagInference" /> applies when the store writes
-    ///     the event, so the model says what the store will do.
+    ///     The tags <paramref name="eventType" /> carries, so the model says what the store will do: one per
+    ///     <c>[DcbTag]</c> member's tag type (jasperfx#1342, GH-6189), which the store tags the event with wherever
+    ///     it is built, then one per registered tag type the event has exactly one public readable property of --
+    ///     the rule <see cref="EventTagInference" /> applies. A <c>[DcbTag]</c> member is authoritative for its tag
+    ///     type, so another plain property of the same type doesn't take the tag away. A typed tag rule
+    ///     (<c>TagWith&lt;TEvent, TTag&gt;</c>, jasperfx#1356) declares its tag type, so the tags the store's rules add
+    ///     to the event, rules on its base types and interfaces included, are reported beside the <c>[DcbTag]</c> ones.
+    ///     An untyped rule (<c>TagWith&lt;TEvent&gt;</c> / <c>TagEventsBy</c>) is a delegate returning
+    ///     <c>object</c> and can't be read, so its tags are left out.
     /// </summary>
     public static IReadOnlyList<string> TagsOf(Type eventType, EventModelDerivation derivation)
-        => TagMembersOf(eventType, derivation).Select(x => x.Tag).Distinct(StringComparer.Ordinal).ToList();
+        => DcbTagMembers.TagTypesOf(eventType)
+            .Concat(derivation.TagTypesFromRules(eventType))
+            .Select(EventTagDescriptor.NameFor)
+            .Concat(TagMembersOf(eventType, derivation).Select(x => x.Tag))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>
+    ///     GH-6189. The tags <paramref name="eventType" />'s <c>[DcbTag]</c> members declare, which the store writes
+    ///     whether or not a tag registry is reachable from the model.
+    /// </summary>
+    public static IReadOnlyList<string> DeclaredTagsOf(Type eventType)
+        => DcbTagMembers.TagTypesOf(eventType).Select(EventTagDescriptor.NameFor).Distinct(StringComparer.Ordinal)
+            .ToList();
 
     /// <summary>
     ///     The members of <paramref name="type" /> whose value is a consistency tag, with the tag's name: every

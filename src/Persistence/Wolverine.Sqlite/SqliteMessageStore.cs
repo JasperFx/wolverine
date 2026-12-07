@@ -375,6 +375,23 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
                 await using var cmd = conn.CreateCommand();
                 cmd.CommandText = "BEGIN EXCLUSIVE TRANSACTION";
                 await cmd.ExecuteNonQueryAsync(token);
+
+                // GH-6167. Weasel applies a change SQLite cannot ALTER (a primary key, for one) by SQLite's own table
+                // rebuild procedure, which sets PRAGMAs and opens its own transaction on this connection, and that
+                // fails inside the lock's: "cannot start a transaction within a transaction". So no such migration
+                // could ever run. When one is due, the lock is let go and the rebuild runs in its own transaction,
+                // which SQLite serialises with every other writer. The base migration reads the schema again before
+                // it applies anything, so a rebuild another process has already finished is not repeated. Two
+                // processes upgrading one file at the same moment can still both decide to rebuild; that window is
+                // the price of a rebuild at all, and MigrateAsync retries once, reading the schema again
+                if (await migrationRebuildsATableAsync(conn, token))
+                {
+                    await using var release = conn.CreateCommand();
+                    release.CommandText = "COMMIT";
+                    await release.ExecuteNonQueryAsync(token);
+                    return false;
+                }
+
                 return true;
             }
             catch (SqliteException ex) when (ex.SqliteErrorCode == 5 /* SQLITE_BUSY */
@@ -385,6 +402,15 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
         }
 
         return false;
+    }
+
+    // GH-6167. Whether the pending migration changes a table in a way only a rebuild can apply
+    private async Task<bool> migrationRebuildsATableAsync(SqliteConnection conn, CancellationToken token)
+    {
+        var migration = await SchemaMigration.DetermineAsync(conn, token, Objects);
+        return migration.Deltas.OfType<Weasel.Sqlite.Tables.TableDelta>()
+            .Any(x => x.CanRebuildInPlace &&
+                      (x.RequiresTableRecreation || x.Difference == SchemaPatchDifference.Invalid));
     }
 
     protected override async Task releaseMigrationLockAsync(int lockId, SqliteConnection conn, CancellationToken token)
@@ -457,9 +483,13 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
         var discardIds = string.Join(",", discards.Select(e => $"'{e.Id:D}'"));
         var reassignIds = string.Join(",", reassigned.Select(e => $"'{e.Id:D}'"));
 
+        // GH-6215: a node claims only the rows that are still unowned, so two nodes recovering the same destination at
+        // once never both take a row. Releasing rows back to any node stays unconditional
+        var claimOnlyUnowned = nodeId == TransportConstants.AnyNode ? "" : $" and owner_id = {TransportConstants.AnyNode}";
+
         await using var cmd = CreateCommand(
             $"delete from {this.TableNameFor(DatabaseConstants.OutgoingTable)} WHERE lower(id) IN ({discardIds});" +
-            $"update {this.TableNameFor(DatabaseConstants.OutgoingTable)} set owner_id = @node where lower(id) IN ({reassignIds})");
+            $"update {this.TableNameFor(DatabaseConstants.OutgoingTable)} set owner_id = @node where lower(id) IN ({reassignIds}){claimOnlyUnowned}");
         cmd.Parameters.Add(new SqliteParameter("@node", nodeId));
 
         await cmd.ExecuteNonQueryAsync(_cancellation);
@@ -545,8 +575,10 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
             clauses.Add($"({idMatch} and {DatabaseConstants.ReceivedAt} = @uri{i})");
         }
 
+        // GH-6190: only rows still Scheduled and still due, and say which ones were claimed
         return $"update {tableName} set owner_id = @owner, status = '{EnvelopeStatus.Incoming}'{restartIncomingStaleClock} " +
-               $"where status = '{EnvelopeStatus.Scheduled}' and ({string.Join(" or ", clauses)})";
+               $"where status = '{EnvelopeStatus.Scheduled}' and datetime(execution_time) <= datetime(@now) and ({string.Join(" or ", clauses)}) " +
+               $"returning {DatabaseConstants.Id}, {DatabaseConstants.ReceivedAt}";
     }
 
     public override Task PollForScheduledMessagesAsync(IWolverineRuntime runtime, ILogger logger,
@@ -571,7 +603,9 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
             var tx = await conn.BeginTransactionAsync(cancellationToken);
 
             var builder = new DbCommandBuilder(conn);
-            WriteLoadScheduledEnvelopeSql(builder, DateTimeOffset.UtcNow);
+            // GH-6181: due as the application's clock reads it, the clock every scheduled time was computed from
+            var now = durabilitySettings.Clock.GetUtcNow();
+            WriteLoadScheduledEnvelopeSql(builder, now);
             await using var cmd = builder.Compile();
             cmd.Connection = conn;
             cmd.Transaction = tx;
@@ -585,12 +619,19 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
                 return ScheduledBatch.None;
             }
 
+            var fetched = envelopes.Count;
+
+            // GH-6190: the read above takes no row locks, so a row cancelled (deleted) or rescheduled (moved
+            // later) since then is not promoted here, and only the rows this promotion claimed may run
             await using var reassign = conn.CreateCommand("");
             reassign.CommandText = writePromotionSql(reassign, this.TableNameFor(DatabaseConstants.IncomingTable),
                 envelopes);
             reassign.Transaction = tx;
-            await reassign.With("owner", durabilitySettings.AssignedNodeNumber)
-                .ExecuteNonQueryAsync(_cancellation);
+            reassign.With("owner", durabilitySettings.AssignedNodeNumber)
+                .With("now", now.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss"));
+
+            var claimed = await DatabasePersistence.ReadClaimedRowsAsync(reassign, _cancellation);
+            envelopes = DatabasePersistence.ClaimedByPromotion(envelopes, claimed);
 
             await tx.CommitAsync(cancellationToken);
 
@@ -601,7 +642,7 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
 
             await runtime.EnqueueDirectlyAsync(envelopes);
 
-            return new ScheduledBatch(envelopes.Count, envelopes);
+            return new ScheduledBatch(fetched, envelopes);
         }
         finally
         {
@@ -731,6 +772,12 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
         if (Durability.EnableRecurringMessages && Role == MessageStoreRole.Main)
         {
             yield return new RecurringMessagesTable(SchemaName);
+        }
+
+        // GH-3475. Main store only, behind its opt-in. See the PostgreSQL twin.
+        if (NativeScheduledMessages.Enabled)
+        {
+            yield return new NativeScheduledTable(SchemaName);
         }
 
         foreach (var table in _externalTables)
@@ -880,6 +927,9 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
 
         return storage;
     }
+
+    // GH-3475. This provider creates the wolverine_native_scheduled table
+    protected override bool NativeScheduledSupported => true;
 
     protected override void writeMessageIdArrayQueryList(DbCommandBuilder builder, Guid[] messageIds)
     {

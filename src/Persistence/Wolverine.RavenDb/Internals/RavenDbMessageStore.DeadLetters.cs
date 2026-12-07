@@ -20,10 +20,50 @@ public partial class RavenDbMessageStore : IDeadLetters
         return $"dlq/{id}";
     }
 
+    /// <summary>
+    /// GH-6153. The document id of the dead letter for this envelope. Under <see cref="MessageIdentity.IdOnly" />, and
+    /// for an envelope with no destination, it is <c>dlq/{id}</c> as it always was. Under
+    /// <see cref="MessageIdentity.IdAndDestination" /> the destination is part of the message's identity, so it is
+    /// part of the dead letter's id too (<c>dlq/{incoming identity}</c>): keyed by the envelope id alone, the dead
+    /// letter of one destination overwrote the other's
+    /// </summary>
+    internal string DeadLetterIdFor(Envelope envelope)
+    {
+        return _options.Durability.MessageIdentity == MessageIdentity.IdAndDestination && envelope.Destination != null
+            ? $"dlq/{_identity(envelope)}"
+            : dlqId(envelope.Id);
+    }
+
+    /// <summary>
+    /// GH-6153. Every dead letter stored for these envelope ids. Under <see cref="MessageIdentity.IdAndDestination" />
+    /// that is one per destination, at <c>dlq/{id}/{destination}</c>, plus any dead letter written by an earlier
+    /// version under the old <c>dlq/{id}</c>, so dead letters already in the database are still found without a
+    /// migration. Under <see cref="MessageIdentity.IdOnly" /> it is the same single load by id as before
+    /// </summary>
+    private async Task<List<DeadLetterMessage>> loadDeadLettersAsync(IAsyncDocumentSession session,
+        IEnumerable<Guid> envelopeIds, CancellationToken token)
+    {
+        var ids = envelopeIds.Distinct().ToArray();
+        var legacy = await session.LoadAsync<DeadLetterMessage>(ids.Select(dlqId), token);
+        var messages = legacy.Values.Where(x => x != null).Select(x => x!).ToList();
+
+        if (_options.Durability.MessageIdentity != MessageIdentity.IdAndDestination) return messages;
+
+        foreach (var id in ids)
+        {
+            // A prefix match on the document id is answered from the documents themselves, not from an index, so it
+            // is never stale
+            messages.AddRange(await session.Advanced.LoadStartingWithAsync<DeadLetterMessage>($"{dlqId(id)}/",
+                pageSize: 1024, token: token));
+        }
+
+        return messages;
+    }
+
     public async Task<DeadLetterEnvelope?> DeadLetterEnvelopeByIdAsync(Guid id, string? tenantId = null)
     {
         using var session = _store.OpenAsyncSession();
-        var message = await session.LoadAsync<DeadLetterMessage>(dlqId(id));
+        var message = (await loadDeadLettersAsync(session, [id], CancellationToken.None)).FirstOrDefault();
         if (message is null) return null;
 
         return message.ToEnvelope();
@@ -128,14 +168,18 @@ public partial class RavenDbMessageStore : IDeadLetters
     private async Task<List<DeadLetterEnvelope>> loadByIdsAsync(DeadLetterEnvelopeQuery query,
         DeadLetterArchiveFilter archived, CancellationToken token)
     {
+        return (await loadDocumentsByIdsAsync(query, archived, token)).Select(x => x.Envelope).ToList();
+    }
+
+    private async Task<List<(DeadLetterMessage Document, DeadLetterEnvelope Envelope)>> loadDocumentsByIdsAsync(
+        DeadLetterEnvelopeQuery query, DeadLetterArchiveFilter archived, CancellationToken token)
+    {
         using var session = _store.OpenAsyncSession();
-        var ids = query.MessageIds.Select(dlqId).ToArray();
-        var messages = await session.LoadAsync<DeadLetterMessage>(ids, token);
+        var messages = await loadDeadLettersAsync(session, query.MessageIds, token);
         var archiveQuery = new DeadLetterEnvelopeQuery { Archived = archived };
-        return messages.Values
-            .Where(m => m != null)
-            .Select(m => m!.ToEnvelope())
-            .Where(e => query.MatchesHeaders(e.Envelope) && archiveQuery.MatchesArchived(e.ArchivedAt))
+        return messages
+            .Select(m => (Document: m, Envelope: m.ToEnvelope()))
+            .Where(x => query.MatchesHeaders(x.Envelope.Envelope) && archiveQuery.MatchesArchived(x.Envelope.ArchivedAt))
             .ToList();
     }
 
@@ -144,12 +188,20 @@ public partial class RavenDbMessageStore : IDeadLetters
     private static async Task<List<DeadLetterEnvelope>> findHeaderMatchesAsync(
         IRavenQueryable<DeadLetterMessage> queryable, DeadLetterEnvelopeQuery query, CancellationToken token)
     {
+        return (await findHeaderMatchingDocumentsAsync(queryable, query, token)).Select(x => x.Envelope).ToList();
+    }
+
+    private static async Task<List<(DeadLetterMessage Document, DeadLetterEnvelope Envelope)>>
+        findHeaderMatchingDocumentsAsync(IRavenQueryable<DeadLetterMessage> queryable, DeadLetterEnvelopeQuery query,
+            CancellationToken token)
+    {
         var messages = await queryable.OrderBy(x => x.SentAt).ThenBy(x => x.EnvelopeId).ToListAsync(token);
         return messages
-            .Select(m => m.ToEnvelope())
-            .Where(e => query.MatchesHeaders(e.Envelope) && query.MatchesExceptionMessage(e.ExceptionMessage) &&
-                        query.MatchesFailureGroup(e.FailureGroup, e.ExceptionType) && query.MatchesSagaId(e.SagaId) &&
-                        query.MatchesTag(e.Tag))
+            .Select(m => (Document: m, Envelope: m.ToEnvelope()))
+            .Where(x => query.MatchesHeaders(x.Envelope.Envelope) &&
+                        query.MatchesExceptionMessage(x.Envelope.ExceptionMessage) &&
+                        query.MatchesFailureGroup(x.Envelope.FailureGroup, x.Envelope.ExceptionType) &&
+                        query.MatchesSagaId(x.Envelope.SagaId) && query.MatchesTag(x.Envelope.Tag))
             .ToList();
     }
 
@@ -279,17 +331,20 @@ public partial class RavenDbMessageStore : IDeadLetters
                DeadLetterFingerprint.TryParseUnfingerprintedGroup(query.FailureGroup, out _);
     }
 
-    private async Task<Guid[]> findMatchingIdsAsync(DeadLetterEnvelopeQuery query, DeadLetterArchiveFilter archived,
-        CancellationToken token)
+    // GH-6153. The DOCUMENT ids of the matches, not their envelope ids: under IdAndDestination one envelope id can have
+    // a dead letter per destination, and a header filter may match only some of them
+    private async Task<string[]> findMatchingDocumentIdsAsync(DeadLetterEnvelopeQuery query,
+        DeadLetterArchiveFilter archived, CancellationToken token)
     {
         if (query.MessageIds != null && query.MessageIds.Any())
         {
-            return (await loadByIdsAsync(query, archived, token)).Select(x => x.Id).ToArray();
+            return (await loadDocumentsByIdsAsync(query, archived, token)).Select(x => x.Document.Id).ToArray();
         }
 
         using var session = _store.OpenAsyncSession();
-        var matches = await findHeaderMatchesAsync(buildDeadLetterQuery(session, query, archived), query, token);
-        return matches.Select(x => x.Id).ToArray();
+        var matches =
+            await findHeaderMatchingDocumentsAsync(buildDeadLetterQuery(session, query, archived), query, token);
+        return matches.Select(x => x.Document.Id).ToArray();
     }
 
     // GH-5209: RavenDb reports counts and supports archiving, but keeps no replay history
@@ -313,7 +368,7 @@ public partial class RavenDbMessageStore : IDeadLetters
     public Task<DeadLetterOperationResult> DiscardMatchingAsync(DeadLetterEnvelopeQuery query, CancellationToken token)
     {
         return executeMatchingAsync(query, query.EffectiveArchiveFilter(),
-            (session, id) => session.Delete(dlqId(id)),
+            (session, id) => session.Delete(id),
             null, token);
     }
 
@@ -321,7 +376,7 @@ public partial class RavenDbMessageStore : IDeadLetters
     public Task<DeadLetterOperationResult> ReplayMatchingAsync(DeadLetterEnvelopeQuery query, CancellationToken token)
     {
         return executeMatchingAsync(query, DeadLetterArchiveFilter.Exclude,
-            (session, id) => session.Advanced.Patch<DeadLetterMessage, bool>(dlqId(id), x => x.Replayable, true),
+            (session, id) => session.Advanced.Patch<DeadLetterMessage, bool>(id, x => x.Replayable, true),
             ("m.Replayable = true", new Parameters()), token);
     }
 
@@ -331,8 +386,8 @@ public partial class RavenDbMessageStore : IDeadLetters
         return executeMatchingAsync(query, DeadLetterArchiveFilter.Exclude,
             (session, id) =>
             {
-                session.Advanced.Patch<DeadLetterMessage, DateTimeOffset?>(dlqId(id), x => x.ArchivedAt, now);
-                session.Advanced.Patch<DeadLetterMessage, bool>(dlqId(id), x => x.Replayable, false);
+                session.Advanced.Patch<DeadLetterMessage, DateTimeOffset?>(id, x => x.ArchivedAt, now);
+                session.Advanced.Patch<DeadLetterMessage, bool>(id, x => x.Replayable, false);
             },
             ("m.ArchivedAt = $archivedAt; m.Replayable = false", new Parameters { ["archivedAt"] = now }), token);
     }
@@ -341,7 +396,7 @@ public partial class RavenDbMessageStore : IDeadLetters
     {
         return executeMatchingAsync(query, DeadLetterArchiveFilter.Only,
             (session, id) =>
-                session.Advanced.Patch<DeadLetterMessage, DateTimeOffset?>(dlqId(id), x => x.ArchivedAt, null),
+                session.Advanced.Patch<DeadLetterMessage, DateTimeOffset?>(id, x => x.ArchivedAt, null),
             ("m.ArchivedAt = null", new Parameters()), token);
     }
 
@@ -349,12 +404,12 @@ public partial class RavenDbMessageStore : IDeadLetters
     // than silently widening "discard / replay what matches" into a broader set. Everything else runs as one
     // set-based operation whose result reports how many documents it touched. A null patch means delete.
     private async Task<DeadLetterOperationResult> executeMatchingAsync(DeadLetterEnvelopeQuery query,
-        DeadLetterArchiveFilter archived, Action<IAsyncDocumentSession, Guid> actById,
+        DeadLetterArchiveFilter archived, Action<IAsyncDocumentSession, string> actById,
         (string Script, Parameters Parameters)? patch, CancellationToken token)
     {
         if (needsClientSideSelection(query) || (query.MessageIds != null && query.MessageIds.Any()))
         {
-            var ids = await findMatchingIdsAsync(query, archived, token);
+            var ids = await findMatchingDocumentIdsAsync(query, archived, token);
 
             // Nothing matched. Do NOT fall through to the unfiltered operation below
             if (ids.Length == 0) return new DeadLetterOperationResult(0);
@@ -519,14 +574,21 @@ update
     public async Task EditAndReplayAsync(Guid envelopeId, byte[] newBody, CancellationToken token)
     {
         using var session = _store.OpenAsyncSession();
-        var message = await session.LoadAsync<DeadLetterMessage>(dlqId(envelopeId), token);
-        if (message is null) return;
 
-        // Deserialize the stored envelope, replace its Data with the new message body, re-serialize
-        var envelope = EnvelopeSerializer.Deserialize(message.Body);
-        envelope.Data = newBody;
-        message.Body = EnvelopeSerializer.Serialize(envelope);
-        message.Replayable = true;
+        // GH-6153. Under IdAndDestination, the dead letter of every destination this envelope id was dead lettered at,
+        // as the relational stores update every row with the id
+        var messages = await loadDeadLettersAsync(session, [envelopeId], token);
+        if (messages.Count == 0) return;
+
+        foreach (var message in messages)
+        {
+            // Deserialize the stored envelope, replace its Data with the new message body, re-serialize
+            var envelope = EnvelopeSerializer.Deserialize(message.Body);
+            envelope.Data = newBody;
+            message.Body = EnvelopeSerializer.Serialize(envelope);
+            message.Replayable = true;
+        }
+
         await session.SaveChangesAsync(token);
     }
 }

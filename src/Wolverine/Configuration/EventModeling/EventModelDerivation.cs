@@ -38,6 +38,13 @@ public sealed class EventModelDerivation
     public IReadOnlyList<ITagTypeRegistration> TagTypes { get; init; } = Array.Empty<ITagTypeRegistration>();
 
     /// <summary>
+    ///     jasperfx#1356. The <see cref="EventRegistry" /> of every event store in the container, so the model can
+    ///     report the tags a typed tag rule (<c>TagWith&lt;TEvent, TTag&gt;</c>) adds to an event. Empty when no store
+    ///     is reachable.
+    /// </summary>
+    public IReadOnlyList<EventRegistry> Registries { get; init; } = Array.Empty<EventRegistry>();
+
+    /// <summary>
     ///     Reflect the fields of every command, event, read model and aggregate the slices name into
     ///     <c>EventModelDescriptor.Shapes</c> (jasperfx#1299). Off under Native AOT, where the source generator's
     ///     manifest carries them instead.
@@ -55,7 +62,15 @@ public sealed class EventModelDerivation
     ///     container, read from the store's configuration without touching a database.
     /// </summary>
     public static EventModelDerivation For(IServiceProvider services)
-        => new() { TagTypes = EventTagRegistries.TagTypesIn(services) };
+        => new() { TagTypes = EventTagRegistries.TagTypesIn(services), Registries = EventTagRegistries.RegistriesIn(services) };
+
+    /// <summary>
+    ///     jasperfx#1356. The tag types the stores' typed tag rules add to <paramref name="eventType" />, rules on its
+    ///     base types and interfaces included, each once. An untyped rule (<c>TagWith&lt;TEvent&gt;</c>,
+    ///     <c>TagEventsBy</c>) declares no tag type, so it is not here.
+    /// </summary>
+    public IReadOnlyList<Type> TagTypesFromRules(Type eventType)
+        => Registries.SelectMany(x => x.TagTypesFromRules(eventType)).Distinct().ToList();
 
     /// <summary>Is <paramref name="type" /> one of the store's registered tag types?</summary>
     public bool IsTagType(Type type) => TagTypes.Any(x => x.TagType == type);
@@ -92,10 +107,28 @@ public static class EventTagRegistries
         return registrations;
     }
 
+    /// <summary>
+    ///     jasperfx#1356. The <see cref="EventRegistry" /> of every <see cref="IEventStore" /> in the container that
+    ///     exposes one, each once.
+    /// </summary>
+    public static IReadOnlyList<EventRegistry> RegistriesIn(IServiceProvider services)
+        => services.GetServices<IEventStore>()
+            .Select(RegistryOf)
+            .OfType<EventRegistry>()
+            .Distinct()
+            .ToList();
+
     /// <summary>The tag types one store registered, read from its <see cref="EventRegistry" />.</summary>
-    [UnconditionalSuppressMessage("Trimming", "IL2075",
-        Justification = "Reads IEventStore<,>.Registry off a store type that is rooted by its own registration; describe-time diagnostics, never dispatch.")]
     public static IReadOnlyList<ITagTypeRegistration> TagTypesOf(IEventStore store)
+        => RegistryOf(store)?.TagTypes ?? Array.Empty<ITagTypeRegistration>();
+
+    /// <summary>
+    ///     The <see cref="EventRegistry" /> a store builds its events with, or null for a store that does not expose
+    ///     one. GH-6207: also what tells a specification the tags an event would be appended with.
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "Reads IEventStore<,>.Registry off a store type that is rooted by its own registration; describe-time and test-time diagnostics, never dispatch.")]
+    public static EventRegistry? RegistryOf(IEventStore store)
     {
         try
         {
@@ -104,13 +137,12 @@ public static class EventTagRegistries
             var closed = store.GetType().GetInterfaces()
                 .FirstOrDefault(x => x.IsGenericType && x.GetGenericTypeDefinition() == typeof(IEventStore<,>));
 
-            var registry = closed?.GetProperty("Registry", BindingFlags.Public | BindingFlags.Instance)?.GetValue(store);
-            return registry is EventRegistry events ? events.TagTypes : Array.Empty<ITagTypeRegistration>();
+            return closed?.GetProperty("Registry", BindingFlags.Public | BindingFlags.Instance)?.GetValue(store) as EventRegistry;
         }
         catch (Exception)
         {
             // A store that cannot describe itself contributes no tags; a diagnostic never takes the model down
-            return Array.Empty<ITagTypeRegistration>();
+            return null;
         }
     }
 }

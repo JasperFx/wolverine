@@ -61,6 +61,23 @@ public class GatedEndpoint : Endpoint
     /// </summary>
     public ConcurrentQueue<Guid> Sent { get; } = new();
 
+    /// <summary>
+    /// GH-6200. The envelopes this destination accepted, as they were sent
+    /// </summary>
+    public ConcurrentQueue<Envelope> SentEnvelopes { get; } = new();
+
+    /// <summary>
+    /// GH-6200. Stand in for a broker that schedules messages natively, so a scheduled message is sent to this
+    /// destination through the outbox instead of being held in the inbox until it is due. False to begin with
+    /// </summary>
+    public bool SupportsNativeScheduling { get; set; }
+
+    /// <summary>
+    /// GH-6200. While true, every send fails and every ping answers false, the way a broker that is down would, so the
+    /// sending agent breaks its circuit and holds what it was sending. False to begin with
+    /// </summary>
+    public bool Unavailable { get; set; }
+
     protected override bool supportsMode(EndpointMode mode) => true;
 
     public override ValueTask<IListener> BuildListenerAsync(IWolverineRuntime runtime, IReceiver receiver)
@@ -80,14 +97,20 @@ internal class GatedSender : ISender
         _endpoint = endpoint;
     }
 
-    public bool SupportsNativeScheduledSend => false;
+    public bool SupportsNativeScheduledSend => _endpoint.SupportsNativeScheduling;
     public Uri Destination => _endpoint.Uri;
-    public Task<bool> PingAsync() => Task.FromResult(true);
+    public Task<bool> PingAsync() => Task.FromResult(!_endpoint.Unavailable);
 
     public async ValueTask SendAsync(Envelope envelope)
     {
+        if (_endpoint.Unavailable)
+        {
+            throw new InvalidOperationException($"{_endpoint.Uri} is not taking messages");
+        }
+
         await _endpoint.SendGate.PassAsync();
         _endpoint.Sent.Enqueue(envelope.Id);
+        _endpoint.SentEnvelopes.Enqueue(envelope);
     }
 }
 

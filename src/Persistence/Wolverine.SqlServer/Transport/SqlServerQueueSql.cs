@@ -1,4 +1,6 @@
+using System.Data;
 using JasperFx.Core;
+using Microsoft.Data.SqlClient;
 using Wolverine.RDBMS;
 
 namespace Wolverine.SqlServer.Transport;
@@ -136,7 +138,7 @@ DECLARE @moved TABLE (id uniqueidentifier, body varbinary(max), message_type var
 WITH due AS (
     SELECT TOP({batchSize}) id, body, message_type, keep_until, {columns(ordering)}
     FROM {scheduledTable} WITH (UPDLOCK, READPAST, ROWLOCK)
-    WHERE {DatabaseConstants.ExecutionTime} <= SYSDATETIMEOFFSET() AND id NOT IN (select id from {queueTable})
+    WHERE {DatabaseConstants.ExecutionTime} <= @now AND id NOT IN (select id from {queueTable})
     ORDER BY {columns(ordering, scheduledTable.ToString())})
 DELETE FROM due
 OUTPUT deleted.id, deleted.body, deleted.message_type, deleted.keep_until, {columns(ordering, "deleted")} INTO @moved;
@@ -161,5 +163,37 @@ select count(*) from @moved
     private static string sqlType(string column)
     {
         return column is Seq or QueueTable.QueueOrderColumn ? "bigint" : "datetimeoffset";
+    }
+
+    /// <summary>
+    ///     GH-6149. Runs <see cref="MoveScheduledToReadyQueue(SqlServerQueue, SqlServerQueueLayout, int)"/> in one
+    ///     transaction. Its DELETE and INSERT are separate statements, and autocommitted they committed one at a time:
+    ///     an INSERT that failed after the DELETE committed left the due rows only in the table variable, and they were
+    ///     lost. GH-6181: <paramref name="now" /> is the application's clock, the one every scheduled time was computed
+    ///     from, rather than the database's SYSDATETIMEOFFSET()
+    /// </summary>
+    internal static async Task<int> MoveScheduledToReadyQueueAsync(string connectionString, string sql,
+        DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync(cancellationToken);
+
+        try
+        {
+            await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(cancellationToken);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = sql;
+            cmd.Transaction = tx;
+            cmd.Parameters.Add(new SqlParameter("@now", SqlDbType.DateTimeOffset) { Value = now });
+
+            var count = (int)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+            await tx.CommitAsync(cancellationToken);
+
+            return count;
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
     }
 }

@@ -16,8 +16,9 @@ using Wolverine.RDBMS;
 namespace PostgresqlTests;
 
 /// <summary>
-/// GH-5519. <see cref="DurabilitySettings.EnableInboxPartitioning" /> is on by default in 7.0, so every PostgreSQL
-/// application's existing, unpartitioned inbox is rebuilt as a partitioned one on its first 7.0 start. Weasel does that
+/// GH-5519. Turning <see cref="DurabilitySettings.EnableInboxPartitioning" /> on rebuilds an existing, unpartitioned
+/// PostgreSQL inbox as a partitioned one on the next start. It was on by default in the 7.0 previews and is an opt-in
+/// again since GH-6176, so the 7.0 defaults leave an existing inbox alone. Weasel does the rebuild
 /// by copying the table aside, dropping it, creating it again and copying the rows back, in one transaction that holds
 /// an exclusive lock on the inbox throughout. These pin that the rows survive it, and that a row another node commits
 /// while it runs is not lost.
@@ -39,7 +40,7 @@ public class inbox_partitioning_migration_5519 : IAsyncLifetime
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     [Fact]
-    public async Task an_existing_6x_inbox_is_partitioned_on_the_first_7_0_start_and_keeps_its_rows()
+    public async Task an_existing_inbox_is_partitioned_when_partitioning_is_turned_on_and_keeps_its_rows()
     {
         const string schema = "inbox_part_upgrade";
         await dropSchemaAsync(schema);
@@ -58,8 +59,8 @@ public class inbox_partitioning_migration_5519 : IAsyncLifetime
         foreach (var id in scheduled) await insertRowAsync(schema, id, "Scheduled");
         foreach (var id in handled) await insertRowAsync(schema, id, "Handled");
 
-        // The 7.0 defaults, nothing set explicitly
-        using (var v7 = await hostAsync(schema, _ => { }))
+        // The opt-in
+        using (var partitioned = await hostAsync(schema, opts => opts.Durability.EnableInboxPartitioning = true))
         {
         }
 
@@ -67,6 +68,29 @@ public class inbox_partitioning_migration_5519 : IAsyncLifetime
         (await countAsync(schema, "Incoming")).ShouldBe(incoming.Length);
         (await countAsync(schema, "Scheduled")).ShouldBe(scheduled.Length);
         (await countAsync(schema, "Handled")).ShouldBe(handled.Length);
+        (await tableExistsAsync(schema, DatabaseConstants.IncomingTable + "_temp")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task the_7_0_defaults_leave_an_existing_6x_inbox_unpartitioned()
+    {
+        // GH-6176: no rebuild on the first 7.0 start
+        const string schema = "inbox_part_default_off";
+        await dropSchemaAsync(schema);
+
+        using (var v6 = await hostAsync(schema, opts => opts.RestoreV6Defaults()))
+        {
+        }
+
+        var id = Guid.NewGuid();
+        await insertRowAsync(schema, id, "Incoming");
+
+        using (var v7 = await hostAsync(schema, _ => { }))
+        {
+        }
+
+        (await isPartitionedAsync(schema)).ShouldBeFalse();
+        (await rowExistsAsync(schema, id)).ShouldBeTrue();
         (await tableExistsAsync(schema, DatabaseConstants.IncomingTable + "_temp")).ShouldBeFalse();
     }
 
@@ -94,7 +118,7 @@ public class inbox_partitioning_migration_5519 : IAsyncLifetime
         await dropSchemaAsync(schema);
         await applyAsync(new IncomingEnvelopeTable(new DurabilitySettings { EnableInboxPartitioning = false }, schema));
 
-        var script = await migrationScriptAsync(new IncomingEnvelopeTable(new DurabilitySettings(), schema));
+        var script = await migrationScriptAsync(new IncomingEnvelopeTable(new DurabilitySettings { EnableInboxPartitioning = true }, schema));
         _output.WriteLine(script);
 
         var table = $"{schema}.{DatabaseConstants.IncomingTable}";
@@ -127,9 +151,9 @@ public class inbox_partitioning_migration_5519 : IAsyncLifetime
     {
         const string schema = "inbox_part_no_rebuild";
         await dropSchemaAsync(schema);
-        await applyAsync(new IncomingEnvelopeTable(new DurabilitySettings(), schema));
+        await applyAsync(new IncomingEnvelopeTable(new DurabilitySettings { EnableInboxPartitioning = true }, schema));
 
-        var script = await migrationScriptAsync(new IncomingEnvelopeTable(new DurabilitySettings(), schema));
+        var script = await migrationScriptAsync(new IncomingEnvelopeTable(new DurabilitySettings { EnableInboxPartitioning = true }, schema));
 
         script.ShouldNotContain("_temp");
     }
@@ -151,9 +175,10 @@ public class inbox_partitioning_migration_5519 : IAsyncLifetime
         var during = Guid.NewGuid();
         await insertRowAsync(otherNode, schema, during, "Incoming");
 
-        // The 7.0 node migrates meanwhile. Were the copy aside not behind an exclusive lock, it would read a snapshot
-        // without the other node's row, then wait for that transaction only to drop the table holding it
-        var migration = applyAsync(new IncomingEnvelopeTable(new DurabilitySettings(), schema));
+        // A node that opted into partitioning migrates meanwhile. Were the copy aside not behind an exclusive lock, it
+        // would read a snapshot without the other node's row, then wait for that transaction only to drop the table
+        // holding it
+        var migration = applyAsync(new IncomingEnvelopeTable(new DurabilitySettings { EnableInboxPartitioning = true }, schema));
 
         await waitUntilAsync(() => someoneIsWaitingForTheInboxAsync(schema), "the migration to wait for the inbox lock");
 
@@ -168,12 +193,12 @@ public class inbox_partitioning_migration_5519 : IAsyncLifetime
     [Fact]
     public async Task a_partitioned_inbox_goes_back_to_unpartitioned_after_restoring_the_v6_defaults()
     {
-        // Opting out after a 7.0 start partitioned the inbox. Weasel's own script changed the primary key of the
+        // Opting out after a start partitioned the inbox. Weasel's own script changed the primary key of the
         // partitioned table first, which PostgreSQL refuses (0A000), and the host did not start
         const string schema = "inbox_part_back";
         await dropSchemaAsync(schema);
 
-        using (var v7 = await hostAsync(schema, _ => { }))
+        using (var partitioned = await hostAsync(schema, opts => opts.Durability.EnableInboxPartitioning = true))
         {
         }
 
@@ -219,7 +244,7 @@ public class inbox_partitioning_migration_5519 : IAsyncLifetime
         // PostgresqlMigrator.RunsInOneTransaction and writes no transaction of its own inside the migrator's
         const string schema = "inbox_part_one_tx";
         await dropSchemaAsync(schema);
-        await applyAsync(new IncomingEnvelopeTable(new DurabilitySettings(), schema));
+        await applyAsync(new IncomingEnvelopeTable(new DurabilitySettings { EnableInboxPartitioning = true }, schema));
         (await isPartitionedAsync(schema)).ShouldBeTrue();
 
         var id = Guid.NewGuid();
@@ -276,7 +301,7 @@ public class inbox_partitioning_migration_5519 : IAsyncLifetime
         // partition. Pinned here because the migration guide says so
         const string schema = "inbox_part_pair";
         await dropSchemaAsync(schema);
-        await applyAsync(new IncomingEnvelopeTable(new DurabilitySettings(), schema));
+        await applyAsync(new IncomingEnvelopeTable(new DurabilitySettings { EnableInboxPartitioning = true }, schema));
 
         var id = Guid.NewGuid();
         await insertRowAsync(schema, id, "Incoming");
@@ -307,7 +332,7 @@ public class inbox_partitioning_migration_5519 : IAsyncLifetime
         }
 
         var stopwatch = Stopwatch.StartNew();
-        await applyAsync(new IncomingEnvelopeTable(new DurabilitySettings(), schema));
+        await applyAsync(new IncomingEnvelopeTable(new DurabilitySettings { EnableInboxPartitioning = true }, schema));
         stopwatch.Stop();
 
         _output.WriteLine($"Rebuilt an inbox of {rows} rows of 500 bytes into partitions in {stopwatch.ElapsedMilliseconds} ms");

@@ -59,7 +59,7 @@
     {
       "name": "MartenTests",
       "path": "src/Persistence/MartenTests/MartenTests.csproj",
-      "ciTargets": "CIMarten, CIMartenDistribution, CIMartenTenancy",
+      "ciTargets": "CIMarten, CIMartenDistribution, CIMartenNaturalKeys, CIMartenTenancy",
       "workers": 4,
       "postgres": "LaneServers",
       "services": [],
@@ -163,6 +163,24 @@
       "tracks": [
         "oracle"
       ]
+    },
+    {
+      "name": "MessageStoreUpgradeTests",
+      "path": "src/Persistence/MessageStoreUpgrade/MessageStoreUpgradeTests/MessageStoreUpgradeTests.csproj",
+      "ciTargets": "CIMessageStoreUpgrade",
+      "workers": 1,
+      "watches": [
+        "src/Persistence/MessageStoreUpgrade/Wolverine6StoreSeeder"
+      ],
+      "postgres": "OwnDatabase",
+      "sqlServer": "OwnDatabase",
+      "services": [
+        "postgresql",
+        "sqlserver",
+        "mysql",
+        "oracle"
+      ],
+      "tracks": []
     },
     {
       "name": "SqliteTests",
@@ -318,7 +336,7 @@
     {
       "name": "Wolverine.RabbitMQ.Tests",
       "path": "src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Wolverine.RabbitMQ.Tests.csproj",
-      "ciTargets": "CIRabbitMQ",
+      "ciTargets": "CIRabbitMQ, CIRabbitMQCluster",
       "workers": 1,
       "postgres": "OwnDatabase",
       "sqlServer": "OwnDatabase",
@@ -579,67 +597,6 @@
       "tracks": []
     },
     {
-      "name": "IncidentService.Tests",
-      "path": "src/Samples/IncidentService/IncidentService.Tests/IncidentService.Tests.csproj",
-      "ciTargets": "CIBobcat",
-      "workers": 1,
-      "postgres": "OwnDatabase",
-      "sqlServer": "OwnDatabase",
-      "services": [
-        "postgresql",
-        "sqlserver"
-      ],
-      "tracks": []
-    },
-    {
-      "name": "ProcessManagerViaHandlers.Tests",
-      "path": "src/Samples/ProcessManagerViaHandlers/ProcessManagerViaHandlers.Tests/ProcessManagerViaHandlers.Tests.csproj",
-      "ciTargets": "CIBobcat",
-      "workers": 1,
-      "postgres": "OwnDatabase",
-      "sqlServer": "OwnDatabase",
-      "services": [
-        "postgresql",
-        "sqlserver"
-      ],
-      "tracks": []
-    },
-    {
-      "name": "SagaFaults.Specs",
-      "path": "src/Samples/SagaFaults/SagaFaults.Specs/SagaFaults.Specs.csproj",
-      "ciTargets": "CIBobcat",
-      "workers": 1,
-      "postgres": "OwnDatabase",
-      "services": [
-        "postgresql"
-      ],
-      "tracks": []
-    },
-    {
-      "name": "EventSourcedSagas.Specs",
-      "path": "src/Samples/EventSourcedSagas/EventSourcedSagas.Specs/EventSourcedSagas.Specs.csproj",
-      "ciTargets": "CIBobcat",
-      "workers": 1,
-      "postgres": "OwnDatabase",
-      "sqlServer": "OwnDatabase",
-      "services": [
-        "postgresql",
-        "sqlserver"
-      ],
-      "tracks": []
-    },
-    {
-      "name": "SagaWorkflows.Specs",
-      "path": "src/Samples/SagaWorkflows/SagaWorkflows.Specs/SagaWorkflows.Specs.csproj",
-      "ciTargets": "CIBobcat",
-      "workers": 1,
-      "postgres": "OwnDatabase",
-      "services": [
-        "postgresql"
-      ],
-      "tracks": []
-    },
-    {
       "name": "Wolverine.AI.Tests",
       "path": "src/Extensions/Wolverine.AI.Tests/Wolverine.AI.Tests.csproj",
       "ciTargets": "CIExtensions",
@@ -770,7 +727,7 @@
       "target": "CICommandLineSmoke",
       "workflow": "command-line.yml",
       "inputs": [
-        "src/Samples/Quickstart/"
+        "src/Testing/CommandLineQuickstart/"
       ]
     },
     {

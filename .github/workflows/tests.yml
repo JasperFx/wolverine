@@ -28,6 +28,14 @@ on:
 env:
   config: Release
   disable_test_parallelization: true
+  # THE CI DIAGNOSTICS SWITCH. Off unless the repository variable CI_DIAGNOSTICS is exactly 'true'
+  # (Settings > Secrets and variables > Actions > Variables; or `gh variable set CI_DIAGNOSTICS --body true`).
+  # Turned off 2026-12-03 to cut queue time and noise while the Actions queue runs hours long. It gates, in
+  # this file: the flakiness roll-up job, the per-job retry-ledger uploads that only feed it, and the kernel
+  # OOM report; and, through this env var, the build's own diagnostics (worker RSS sampling and dotnet-dump
+  # async-stack capture, see ciDiagnosticsOff in build/SupervisedTests.cs). The same variable gates the same
+  # steps in dotnet.yml. Delete the variable (or set it to anything else) to turn them off again.
+  CI_DIAGNOSTICS: ${{ vars.CI_DIAGNOSTICS }}
 
 jobs:
   # Which of the matrix targets below this run needs. A pull request runs the targets whose test projects its
@@ -93,13 +101,18 @@ jobs:
             CIFisher
             CIGrpc
             CIKafka
-            # MartenTests is one Postgres project sharded three ways by namespace, each shard strictly
+            # MartenTests is one Postgres project sharded four ways (by namespace, then class), each shard strictly
             # sequential against a single database, balanced on MEASURED per-namespace durations. CIMarten
             # is the "everything else" shard, so a newly added namespace still runs somewhere. Replaces the
             # worker-lane split that got the runner OOM-killed. See #3771, #3762, #3350.
             CIMarten
             CIMartenDistribution
+            # CIMartenNaturalKeys takes the natural key matrices of AggregateHandlerWorkflow (plus two classes for
+            # balance) out of CIMartenDistribution, which had grown back to 17.5m of the 20 minute cap (#6163).
+            CIMartenNaturalKeys
             CIMartenTenancy
+            # GH-6209: a store built by the published Wolverine 6.x packages, upgraded by 7.0, on every relational store
+            CIMessageStoreUpgrade
             CIMQTT
             CIMySql
             CINATS
@@ -120,7 +133,10 @@ jobs:
             CIPolecatSagas
             CIPubsub
             CIPulsar
+            # Wolverine.RabbitMQ.Tests is sharded two ways by class: CIRabbitMQCluster takes leader election and
+            # the multi-node classes, CIRabbitMQ everything else. As one job it ran 18:22 of the 20 minute cap (2026-12-03).
             CIRabbitMQ
+            CIRabbitMQCluster
             CIRavenDb
             CIRedis
             CISqlite
@@ -185,9 +201,13 @@ jobs:
             10.0.x
             11.0.x
       # Best-effort: feeds Supervisor.KnownTestDurations so lanes balance by measured duration
-      # instead of test count (build/TestDurations.cs). Lands OUTSIDE artifacts/ because the
-      # build's Clean wipes artifacts/ on every invocation. Nothing downstream fails when this
-      # finds nothing — the run balances by count exactly as before.
+      # instead of test count (build/TestDurations.cs), and so Bobcat can read a degraded run off
+      # tests running 10x their known duration (the GH-5545 heal on CISqlServer, CIPolecat* and
+      # CIAzureServiceBus*). Lands OUTSIDE artifacts/ because the build's Clean wipes artifacts/ on
+      # every invocation. Nothing downstream fails when this finds nothing — the run balances by
+      # count exactly as before. NOT behind CI_DIAGNOSTICS: with the roll-up off no new baseline is
+      # published, and this takes the newest one main published before it was turned off (artifacts
+      # are kept 90 days) — see build/fetch-duration-baseline.sh.
       - name: Fetch duration baseline
         continue-on-error: true
         env:
@@ -210,8 +230,10 @@ jobs:
       # GH-4098: `always()`, not `failure()`. A job cancelled at the 20-minute cap is neither success
       # nor failure, so `failure()` skipped this step on exactly the wedges it was written for --
       # #4083's CIMarten cancellations among them.
+      #
+      # Behind the CI diagnostics switch: runs only when the repository variable CI_DIAGNOSTICS is 'true'.
       - name: Kernel OOM report
-        if: always()
+        if: always() && vars.CI_DIAGNOSTICS == 'true'
         run: |
           echo "::group::dmesg (OOM / kill events)"
           sudo dmesg | grep -iE "out of memory|oom-kill|killed process" || echo "no OOM events in dmesg"
@@ -221,8 +243,12 @@ jobs:
       # The per-job half of GH-3787. `if: always()` because a job that FAILED is exactly the one
       # whose retry count is worth having -- and a job killed by the 20-minute cap uploads nothing
       # at all, which the roll-up below reports as unmeasured rather than as clean.
+      #
+      # Behind the CI diagnostics switch: the roll-up is the only reader of these artifacts, so the upload
+      # runs only when the repository variable CI_DIAGNOSTICS is 'true'. The retry counts themselves still
+      # reach every job's summary and annotations (build/RetryLedger.cs), switch or no switch.
       - name: Upload retry ledger
-        if: always()
+        if: always() && vars.CI_DIAGNOSTICS == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: test-ledger-${{ matrix.target }}
@@ -230,9 +256,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-      - name: Stop containers
-        if: always()
-        run: docker compose down
+      # No `docker compose down` here any more: it was the last step of a job on a GitHub-hosted runner,
+      # whose VM is thrown away with every container on it, and it averaged 5.7s (max 21s) a job — about
+      # four runner-minutes a full run, for nothing.
 
   # The run-level half of GH-3787. Aggregates every job's ledger into one table on the run summary
   # and diffs it against the last `main` run that published one.
@@ -241,11 +267,17 @@ jobs:
   # 25 retries for four consecutive GREEN main runs, and the step from 1 to 22 between two adjacent
   # runs was the thing worth seeing. Nowhere had that number ever been written down to compare
   # against. Informational only -- it never fails the run.
+  #
+  # Behind the CI diagnostics switch: runs only when the repository variable CI_DIAGNOSTICS is 'true'. Off,
+  # the job is skipped the moment the test jobs finish and never waits for a runner, which is what used to
+  # leave it queued for hours on pull requests. Turning it back on also brings back the per-job ledger
+  # uploads it reads (above) and the `test-ledger-run` baseline it publishes from main (below), which is
+  # where the test jobs' duration baseline comes from (build/fetch-duration-baseline.sh).
   flakiness:
     name: Flakiness roll-up
     needs: test
     # Not when the plan selected nothing (or failed): there are no ledgers to roll up.
-    if: always() && needs.test.result != 'skipped'
+    if: always() && vars.CI_DIAGNOSTICS == 'true' && needs.test.result != 'skipped'
     runs-on: ubuntu-latest
     permissions:
       actions: read

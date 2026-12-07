@@ -1,7 +1,9 @@
 using Dekaf;
+using Dekaf.Admin;
 using Dekaf.Consumer;
 using Dekaf.Protocol;
 using Microsoft.Extensions.Logging;
+using Wolverine.Configuration;
 using Wolverine.Runtime;
 using Wolverine.Transports;
 using Wolverine.Util;
@@ -37,7 +39,14 @@ internal sealed class KafkaReplay
         if (request.ToOffset.HasValue && request.ToTimestamp.HasValue)
             throw new ArgumentException("Specify only one of ToOffset or ToTimestamp", nameof(request));
 
-        var topic = _transport.Topics[request.Topic];
+        // Looked up rather than indexed: the indexer adds an endpoint for any name it is given, and a replay
+        // of a topic the application does not configure, or of a misspelt name, must not leave one behind.
+        // Compiled before its mapper is built, so a transient topic gets the serializers and other settings
+        // the endpoint policies give a topic; a configured one is already compiled.
+        var topic = _transport.Topics.TryFind(request.Topic, out var configured)
+            ? configured
+            : new KafkaTopic(_transport, request.Topic, EndpointRole.Application);
+        topic.Compile(_runtime);
         var mapper = topic.EnsureEnvelopeMapper(_runtime);
         var messageTypeName = topic.MessageType?.ToMessageTypeName();
         var pipeline = _runtime.Pipeline;
@@ -81,8 +90,22 @@ internal sealed class KafkaReplay
 
         // Disposing the consumer closes it. With no group there is nothing to commit, so the live group's offsets
         // are untouched.
-        while (remaining.Count > 0 && !token.IsCancellationRequested)
+        while (!token.IsCancellationRequested)
         {
+            // GH-6131. A partition is done once the consumer's position reaches its end, not when a record at
+            // end - 1 arrives: the position also moves past the commit and abort markers of transactions and
+            // past aborted records, which are never handed out, so a range that ends with one of them ends too.
+            foreach (var finished in remaining.Where(x => consumer.Positions.GetPosition(x) >= ends[x]).ToList())
+            {
+                remaining.Remove(finished);
+                consumer.Partitions.Pause([finished]);
+            }
+
+            if (remaining.Count == 0)
+            {
+                break;
+            }
+
             ConsumeResult<string, byte[]>? maybe;
             try
             {
@@ -107,9 +130,7 @@ internal sealed class KafkaReplay
 
             if (result.Offset >= ends[tp])
             {
-                // Reached this partition's end boundary; stop pulling from it.
-                remaining.Remove(tp);
-                consumer.Partitions.Pause([tp]);
+                // Past this partition's end boundary, so not replayed. The position check above ends it.
                 continue;
             }
 
@@ -132,12 +153,6 @@ internal sealed class KafkaReplay
 
             await pipeline.InvokeAsync(envelope, callback);
             replayed++;
-
-            if (result.Offset + 1 >= ends[tp])
-            {
-                remaining.Remove(tp);
-                consumer.Partitions.Pause([tp]);
-            }
         }
 
         _logger.LogInformation("Finished Kafka replay of topic {Topic}: {Count} record(s) replayed",
@@ -206,7 +221,10 @@ internal sealed class KafkaReplay
         await using var admin = _transport.CreateAdminClient();
         using var timeout = new CancellationTokenSource(_metadataTimeout);
 
-        var described = await admin.DescribeTopicsAsync([request.Topic], timeout.Token);
+        // The metadata request would otherwise ask the broker to create a missing topic, and with
+        // auto.create.topics.enable (Kafka's default) it does.
+        var described = await admin.DescribeTopicsAsync([request.Topic],
+            new DescribeTopicsOptions { AllowAutoTopicCreation = false }, timeout.Token);
         var found = described.TryGetValue(request.Topic, out var topicDescription);
         if (!found || topicDescription!.ErrorCode != ErrorCode.None)
         {

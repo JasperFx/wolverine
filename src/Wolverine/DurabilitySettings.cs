@@ -354,6 +354,17 @@ public class DurabilitySettings : IDescribeMyself
     internal bool V6DefaultsRestored { get; set; }
 
     /// <summary>
+    /// GH-6174. The application's clock: the <see cref="TimeProvider"/> registered in the container, or
+    /// <see cref="TimeProvider.System"/> when there is none. Set when the runtime is built. It decides whether a message
+    /// is scheduled for later, so a time the application computed from its own clock (a test's FakeTimeProvider, say) is
+    /// compared with that same clock. GH-6181: the scheduled message pollers of the message stores and database queues
+    /// decide what is due from this clock as well, and the retries Wolverine schedules itself (ScheduleRetry, a rate
+    /// limit's pause, a dead letter write that failed) are timed from it. Stale-time cutoffs, expiry, leases, heartbeats
+    /// and every other housekeeping timer stay on the real clock.
+    /// </summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
+
+    /// <summary>
     /// Whether the relational stores create the incoming envelope table's <c>timestamp</c> column
     /// </summary>
     internal bool ProvisionsIncomingTimestamp => AlwaysProvisionOptionalSchemaObjects || InboxStaleTime.HasValue;
@@ -502,32 +513,50 @@ public class DurabilitySettings : IDescribeMyself
     /// inbox rejected as a duplicate and the listener could not settle; it does not bound duplicate execution, and
     /// that pair does not reach it.
     ///
-    /// GH-5519: on by default since 7.0, for the PostgreSQL message store only. An existing unpartitioned inbox is
-    /// rebuilt as a partitioned one on the first 7.0 start, under an exclusive lock on the inbox table for as long as
-    /// the copy takes; see the migration guide. The other relational stores keep their unpartitioned inbox and only
-    /// use the partition-aware statements when this is set to true explicitly, as in 6.x. Set this to false, or call
-    /// <see cref="WolverineOptions.RestoreV6Defaults"/>, to keep PostgreSQL's 6.x unpartitioned inbox. A value set
-    /// explicitly always wins.
+    /// GH-6176: off by default, as in 6.x. It is an opt-in for an inbox that keeps a large handled history
+    /// (<see cref="KeepAfterMessageHandling"/>), not a general optimization: marking a message handled moves its row
+    /// from the incoming partition to the handled one, which made a durable local queue on PostgreSQL fall behind its
+    /// publishers under load (GH-6093). Turning it on for an existing unpartitioned inbox rebuilds the table as a
+    /// partitioned one on the next start, under an exclusive lock on the inbox table for as long as the copy takes;
+    /// see the migration guide.
     /// </summary>
-    public bool EnableInboxPartitioning
-    {
-        get => _enableInboxPartitioning ?? !V6DefaultsRestored;
-        set => _enableInboxPartitioning = value;
-    }
-
-    private bool? _enableInboxPartitioning;
-
-    /// <summary>
-    /// GH-5519. Whether a store other than PostgreSQL, which never took the 7.0 default, uses the partition-aware inbox
-    /// statements: only when <see cref="EnableInboxPartitioning"/> was set to true explicitly
-    /// </summary>
-    internal bool EnableInboxPartitioningExplicitly => _enableInboxPartitioning == true;
+    public bool EnableInboxPartitioning { get; set; }
 
     /// <summary>
     ///     Should the message durability agent be enabled during execution.
     ///     The default is true.
     /// </summary>
     public bool DurabilityAgentEnabled { get; set; } = true;
+
+    /// <summary>
+    ///     GH-6226. Set by a command that starts the application's host beside the running application, such as
+    ///     <c>kafka-replay</c>. Solo assumes its process is the only one: it clears the node table and releases every
+    ///     inbox and outbox row on start, and releases the rows of node 1, the running application's own number, on
+    ///     stop. With this set, a Solo start runs no node agent, scheduled message poller or recurring schedule,
+    ///     registers no node and releases nothing at start. The process keeps its own per-process node number, so its
+    ///     stop releases only the rows it took itself.
+    ///
+    ///     <para>GH-6242. A Balanced start joins the running cluster as a node with no workloads
+    ///     (<see cref="NodeWorkloads.None" />), see <see cref="ApplyStartedBesideTheRunningApplication" />.</para>
+    /// </summary>
+    internal bool StartedBesideTheRunningApplication { get; set; }
+
+    /// <summary>
+    ///     GH-6242. A Balanced host started beside the running application (<see cref="StartedBesideTheRunningApplication" />)
+    ///     registers and heartbeats like any node, because the running cluster's orphan sweep releases the inbox and
+    ///     outbox rows of a node number that is in no node table, and the command's own rows would run a second time.
+    ///     But it joins with no workloads, so the leader never assigns it an agent (durability, event subscriptions,
+    ///     exclusive and leader-pinned listeners), it never leads, and it does not poll for scheduled messages. It is
+    ///     a serving node whatever role the application is configured with, because a warm-up node must run
+    ///     projections. Called at startup, after the async extensions, which may set the durability mode.
+    /// </summary>
+    internal void ApplyStartedBesideTheRunningApplication()
+    {
+        if (!StartedBesideTheRunningApplication || Mode != DurabilityMode.Balanced) return;
+
+        Workloads = NodeWorkloads.None;
+        NodeRole = NodeRole.Serving;
+    }
 
     /// <summary>
     /// When true, scheduled-for-later messages destined for non-durable
@@ -761,6 +790,19 @@ public class DurabilitySettings : IDescribeMyself
     ///     </para>
     /// </summary>
     internal bool EnableRecurringMessages { get; set; }
+
+    /// <summary>
+    ///     GH-3475. Does any transport keep the broker's handle on messages it scheduled natively, so that they can be
+    ///     cancelled or rescheduled from any node? Flipped by a transport option, such as Azure Service Bus's
+    ///     <c>EnableNativeScheduledCancellation()</c>, never by hand.
+    ///
+    ///     <para>
+    ///     When <see langword="true" />, the main relational store provisions the <c>wolverine_native_scheduled</c>
+    ///     table and builds a real <see cref="Persistence.Durability.INativeScheduledMessageStore" />. When
+    ///     <see langword="false" />, providers return the null store and provision nothing.
+    ///     </para>
+    /// </summary>
+    internal bool TrackNativeScheduledMessages { get; set; }
 
     /// <summary>
     ///     Governs the page size for how many persisted incoming or outgoing messages
@@ -1586,6 +1628,7 @@ public class DurabilitySettings : IDescribeMyself
 
         desc.AddValue(nameof(EnableDeduplicatedResponses), EnableDeduplicatedResponses);
         desc.AddValue(nameof(EnableRecurringMessages), EnableRecurringMessages);
+        if (TrackNativeScheduledMessages) desc.AddValue(nameof(TrackNativeScheduledMessages), TrackNativeScheduledMessages);
 
         if (OutboxStaleTime.HasValue) desc.AddValue(nameof(OutboxStaleTime), OutboxStaleTime.Value);
         desc.AddValue(nameof(AlwaysProvisionOptionalSchemaObjects), AlwaysProvisionOptionalSchemaObjects);

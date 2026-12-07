@@ -41,6 +41,21 @@ public class CsrfEndpoints
     public string PostFormDisabled([FromForm] string name) => "form-disabled:" + name;
 }
 
+// ─── GH-6113: a nullable resource (null answers an empty 404) ───
+
+public class NullableResourceEndpoints
+{
+    // A ProblemDetails from Validate() advertises a 400 ProblemDetails response beside the 200 and 404
+    public static ProblemDetails Validate(string name) =>
+        name == "invalid"
+            ? new ProblemDetails { Status = 400, Detail = "invalid name" }
+            : WolverineContinue.NoProblems;
+
+    [WolverineGet("/compat/nullable/{name}")]
+    public static Task<CompatDto?> Get(string name) =>
+        Task.FromResult(name == "missing" ? null : new CompatDto(name));
+}
+
 // ─── Validation ───
 
 public class ValidatedRequest

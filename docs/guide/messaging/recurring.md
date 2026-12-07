@@ -389,6 +389,18 @@ All of these are deliberate, and worth knowing before relying on the feature:
   routing table that was still warming up -- still gets the occurrence on time rather than
   silently skipping it.
 
+## Which clock a schedule reads <Badge type="tip" text="7.0" />
+
+Occurrences are computed from the application's clock: the `TimeProvider` registered in your container, or the system
+clock when there is none (GH-6185). That is the same clock the scheduled message pollers decide what is due from
+(GH-6181), so a pre-scheduled occurrence always comes due on the clock it was computed from. Without a registered
+`TimeProvider` nothing changes.
+
+The recurring agents also wait on that clock between occurrences, on both the scheduled-message path and the timer
+path. That is what a test that freezes time with a `FakeTimeProvider` wants: the next occurrence fires when the test
+moves the clock past it, and not before. It also means a test that registers a `FakeTimeProvider` and expects a
+recurring schedule to keep firing in real time has to advance the clock.
+
 ## Running without a message store
 
 A host with no message store still runs recurring messages -- the agent starts directly (there is

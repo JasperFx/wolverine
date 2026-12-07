@@ -56,11 +56,11 @@ public class WolverineOptionsTests
     }
 
     [Fact]
-    public void inbox_partitioning_is_on_by_default()
+    public void inbox_partitioning_is_off_by_default()
     {
-        // GH-5519: honoured by PostgreSQL only
-        new WolverineOptions().Durability.EnableInboxPartitioning.ShouldBeTrue();
-    }       
+        // GH-6176: an opt-in, as in 6.x
+        new WolverineOptions().Durability.EnableInboxPartitioning.ShouldBeFalse();
+    }
     
     [Fact]
     public void default_id_behavior_is_id_only()

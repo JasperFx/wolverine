@@ -52,7 +52,9 @@ internal partial class OracleMessageStore
                 var builder = ToOracleCommandBuilder();
                 builder.Append(
                     $"SELECT {DatabaseConstants.IncomingFields} FROM {SchemaName}.{DatabaseConstants.IncomingTable} WHERE status = '{EnvelopeStatus.Scheduled}' AND execution_time <= ");
-                builder.AppendParameter(DateTimeOffset.UtcNow);
+                // GH-6181: due as the application's clock reads it, the clock every scheduled time was computed from
+                var now = durabilitySettings.Clock.GetUtcNow();
+                builder.AppendParameter(now);
                 builder.Append($" ORDER BY execution_time FETCH FIRST {_durability.RecoveryBatchSize} ROWS ONLY");
                 await using var cmd = builder.Compile();
                 cmd.Connection = conn;
@@ -67,22 +69,44 @@ internal partial class OracleMessageStore
                     return ScheduledBatch.None;
                 }
 
+                var fetched = envelopes.Count;
+
+                // GH-6190: the read above takes no row locks, so a row cancelled (deleted) or rescheduled (moved
+                // later) since then is not promoted here, and only the rows this promotion claimed may run
                 await using var reassignCmd = conn.CreateCommand("");
                 reassignCmd.Transaction = tx;
                 reassignCmd.CommandText = writePromotionSql(reassignCmd, envelopes);
                 reassignCmd.With("owner", durabilitySettings.AssignedNodeNumber);
+                reassignCmd.With("now", now);
                 await reassignCmd.ExecuteNonQueryAsync(_cancellation);
+
+                // Read back, in the same transaction, the selected identities that are now Incoming and ours
+                await using var claimedCmd = conn.CreateCommand("");
+                claimedCmd.Transaction = tx;
+                claimedCmd.CommandText = writeClaimedSql(claimedCmd, envelopes);
+                claimedCmd.With("owner", durabilitySettings.AssignedNodeNumber);
+                var claimed = new List<(Guid Id, string ReceivedAt)>();
+                await using (var reader = await claimedCmd.ExecuteReaderAsync(_cancellation))
+                {
+                    while (await reader.ReadAsync(_cancellation))
+                    {
+                        claimed.Add((await OracleEnvelopeReader.ReadGuidAsync(reader, 0, _cancellation),
+                            await reader.GetFieldValueAsync<string>(1, _cancellation)));
+                    }
+                }
+
+                var promoted = DatabasePersistence.ClaimedByPromotion(envelopes, claimed);
 
                 await tx.CommitAsync(cancellationToken);
 
                 // Mirror onto the in-memory envelopes what the UPDATE above just did to their rows:
                 // owning store (GH-2576) and promoted status (GH-4673).
-                DatabasePersistence.MarkPromotedFromScheduled(envelopes, this,
+                DatabasePersistence.MarkPromotedFromScheduled(promoted, this,
                     durabilitySettings.AssignedNodeNumber);
 
-                await runtime.EnqueueDirectlyAsync(envelopes);
+                await runtime.EnqueueDirectlyAsync(promoted);
 
-                return new ScheduledBatch(envelopes.Count, envelopes);
+                return new ScheduledBatch(fetched, promoted);
             }
 
             // Another node holds the scheduled job lock
@@ -116,6 +140,22 @@ internal partial class OracleMessageStore
     /// </summary>
     private string writePromotionSql(DbCommand command, IReadOnlyList<Envelope> envelopes)
     {
+        return $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} SET owner_id = :owner, status = '{EnvelopeStatus.Incoming}'{restartIncomingStaleClock} " +
+               $"WHERE status = '{EnvelopeStatus.Scheduled}' AND {DatabaseConstants.ExecutionTime} <= :now AND ({writeIdentityClauses(command, envelopes)})";
+    }
+
+    /// <summary>
+    ///     GH-6190. The rows the promotion claimed: the selected identities that are now Incoming and owned by this
+    ///     node, read back in the promotion's transaction.
+    /// </summary>
+    private string writeClaimedSql(DbCommand command, IReadOnlyList<Envelope> envelopes)
+    {
+        return $"SELECT {DatabaseConstants.Id}, {DatabaseConstants.ReceivedAt} FROM {SchemaName}.{DatabaseConstants.IncomingTable} " +
+               $"WHERE status = '{EnvelopeStatus.Incoming}' AND owner_id = :owner AND ({writeIdentityClauses(command, envelopes)})";
+    }
+
+    private string writeIdentityClauses(DbCommand command, IReadOnlyList<Envelope> envelopes)
+    {
         var matchesById = _durability.MessageIdentity == MessageIdentity.IdOnly;
         var clauses = new List<string>(envelopes.Count);
 
@@ -141,7 +181,6 @@ internal partial class OracleMessageStore
             clauses.Add($"(id = :id_{i} AND {DatabaseConstants.ReceivedAt} = :uri_{i})");
         }
 
-        return $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} SET owner_id = :owner, status = '{EnvelopeStatus.Incoming}'{restartIncomingStaleClock} " +
-               $"WHERE status = '{EnvelopeStatus.Scheduled}' AND ({string.Join(" OR ", clauses)})";
+        return string.Join(" OR ", clauses);
     }
 }

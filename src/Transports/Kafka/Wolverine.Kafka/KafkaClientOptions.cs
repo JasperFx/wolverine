@@ -57,6 +57,16 @@ public abstract class KafkaClientOptions
         SaslUsername ??= parent.SaslUsername;
         SaslPassword ??= parent.SaslPassword;
     }
+
+    // The cluster, TLS and credentials of another client, e.g. those of a broker-per-tenant cluster
+    internal void ConnectLike(KafkaClientOptions other)
+    {
+        BootstrapServers = other.BootstrapServers;
+        UseTls = other.UseTls;
+        SaslMechanism = other.SaslMechanism;
+        SaslUsername = other.SaslUsername;
+        SaslPassword = other.SaslPassword;
+    }
 }
 
 public class KafkaConsumerOptions : KafkaClientOptions
@@ -95,13 +105,38 @@ public class KafkaConsumerOptions : KafkaClientOptions
 
     public TimeSpan? AutoCommitInterval { get; set; }
 
+    /// <summary>
+    /// Whether records of aborted and still open Kafka transactions are read. The transport's consumers default
+    /// to <see cref="Dekaf.Protocol.Messages.IsolationLevel.ReadCommitted" />, as librdkafka's did in 6.x (GH-6098),
+    /// and a topic's own options inherit the transport's value when they leave this unset
+    /// </summary>
     public IsolationLevel? IsolationLevel { get; set; }
 
     public int? MaxPollRecords { get; set; }
     public int? FetchMaxBytes { get; set; }
     public int? MaxPartitionFetchBytes { get; set; }
+
+    /// <summary>
+    /// How long the client tolerates failing heartbeats before it rejoins its group. Under the KIP-848 consumer
+    /// protocol it is not sent to the broker, whose <c>group.consumer.session.timeout.ms</c> decides when a member is
+    /// evicted
+    /// </summary>
     public TimeSpan? SessionTimeout { get; set; }
+
+    /// <summary>
+    /// The heartbeat interval used only until the broker sends its <c>group.consumer.heartbeat.interval.ms</c>, which
+    /// sets the cadence under the KIP-848 consumer protocol
+    /// </summary>
     public TimeSpan? HeartbeatInterval { get; set; }
+
+    /// <summary>
+    /// The longest time between polls, Kafka's <c>max.poll.interval.ms</c>; Dekaf's default is 5 minutes. A member
+    /// that does not poll within it leaves its group, and its partitions go to another member. Inline listeners and
+    /// the retry-tier listeners run the handler on the consume loop, so raise it when a handler can run longer. The
+    /// client enforces it, and does not send it to the broker. A topic with consumer options of its own inherits the
+    /// transport's value when it leaves this unset
+    /// </summary>
+    public TimeSpan? MaxPollInterval { get; set; }
 
     public KafkaConsumerOptions Clone()
     {
@@ -124,6 +159,7 @@ public class KafkaConsumerOptions : KafkaClientOptions
         MaxPartitionFetchBytes ??= parent.MaxPartitionFetchBytes;
         SessionTimeout ??= parent.SessionTimeout;
         HeartbeatInterval ??= parent.HeartbeatInterval;
+        MaxPollInterval ??= parent.MaxPollInterval;
     }
 }
 

@@ -8,6 +8,7 @@ namespace Wolverine.Kafka.Internals;
 public class InlineKafkaSender : ISender
 {
     private readonly KafkaTopic _topic;
+    private readonly KafkaTransport _producerTransport;
     private readonly LazyKafkaProducer _producer;
     private readonly bool _fixedDestination;
 
@@ -22,6 +23,7 @@ public class InlineKafkaSender : ISender
     {
         _topic = topic;
         _fixedDestination = fixedDestination;
+        _producerTransport = producerTransport;
         Destination = topic.Uri;
         _producer = producerTransport.ProducerFor(topic);
     }
@@ -30,18 +32,9 @@ public class InlineKafkaSender : ISender
 
     public bool SupportsNativeScheduledSend => false;
     public Uri Destination { get; }
-    public async Task<bool> PingAsync()
-    {
-        try
-        {
-            await SendAsync(Envelope.ForPing(Destination));
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
+
+    // GH-6229. Probes the cluster for the topic instead of producing a "ping" record into it
+    public Task<bool> PingAsync() => _producerTransport.ProbeTopicAsync(_topic.TopicName);
 
     public async ValueTask SendAsync(Envelope envelope)
     {

@@ -210,7 +210,20 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
             // ReSharper disable once VirtualMemberCallInConstructor
             RecurringMessages = BuildRecurringMessageStore();
         }
+
+        // GH-3475. The broker's handles on natively scheduled messages: Main store only, behind its opt-in, and only
+        // on a provider that creates the table (see NativeScheduledSupported)
+        if (settings.TrackNativeScheduledMessages && Role == MessageStoreRole.Main && NativeScheduledSupported)
+        {
+            NativeScheduledMessages = this;
+        }
     }
+
+    /// <summary>
+    /// GH-3475. Does this provider create the <c>wolverine_native_scheduled</c> table? Without it, natively scheduled
+    /// messages can only be cancelled from the process that scheduled them
+    /// </summary>
+    protected virtual bool NativeScheduledSupported => false;
 
     /// <summary>
     /// GH-4757. Which of the two deduplication tables <paramref name="settings" />' mode uses.
@@ -611,12 +624,21 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
     {
         if (HasDisposed) return;
 
-        var impacted = await _dataSource
-            .CreateCommand(
-                $"update {QuotedTableNameFor(DatabaseConstants.IncomingTable)} set owner_id = 0 where owner_id = @owner and owner_id <> 0 and {DatabaseConstants.ReceivedAt} = @uri")
-            .With("owner", ownerId)
-            .With("uri", receivedAt.ToString(), AddressParameterType)
-            .ExecuteNonQueryAsync(_cancellation);
+        var predicate = $"owner_id = @owner and owner_id <> 0 and {DatabaseConstants.ReceivedAt} = @uri";
+
+        // GH-6142: the update below locks the owner index entries first, and deadlocks with a mark-as-handled
+        // for the same rows on the providers that lock index entries
+        var impacted = releasesOwnershipByKey
+            ? await ((IReleaseOwnershipByKey)this).ReleaseOwnershipByKeyAsync(
+                new OwnershipRelease(QuotedTableNameFor(DatabaseConstants.IncomingTable), true, predicate)
+                    .With("owner", ownerId)
+                    .With("uri", receivedAt.ToString(), AddressParameterType), _cancellation)
+            : await _dataSource
+                .CreateCommand(
+                    $"update {QuotedTableNameFor(DatabaseConstants.IncomingTable)} set owner_id = 0 where {predicate}")
+                .With("owner", ownerId)
+                .With("uri", receivedAt.ToString(), AddressParameterType)
+                .ExecuteNonQueryAsync(_cancellation);
 
         if (impacted == 0) return;
 

@@ -27,7 +27,7 @@ namespace Wolverine.Configuration.EventModeling;
 ///     the act, the outcomes the grammar has an entity type for, the rest as comments under the block; a
 ///     specification with no body gets the slice's own shape. Hotspots, provenance, chapters, published messages and external
 ///     system URIs have no place in the grammar and are not carried; a chapter or a domain is only a comment
-///     at the top of its slice.
+///     at the top of its slice, and so are its Example Mapping rules, questions and inferred hints (GH-6052).
 ///     </para>
 ///     <para>
 ///     Identifiers are <c>[_a-zA-Z][\w]*</c> in the grammar, so every name is reduced to that deterministically:
@@ -76,6 +76,40 @@ public static class EventModelMermaid
         if (builder.Length == 0) return "_";
         if (char.IsDigit(builder[0])) builder.Insert(0, '_');
         return builder.ToString();
+    }
+
+    /// <summary>
+    ///     GH-6052: what a slice says about itself that neither export format has a place for, one line each: every
+    ///     rule of its Example Map (a declared rule no specification claims is marked <c>no example</c>, a rule a
+    ///     specification claims that the slice does not declare is marked <c>undeclared</c>), a split-candidate
+    ///     warning, every open question, and every hint marked <c>.Inferred()</c>, said to be a guess so a board
+    ///     round trip does not turn it into a decision.
+    /// </summary>
+    internal static IEnumerable<string> ExampleMapComments(EventModelSliceDescriptor slice)
+    {
+        var map = slice.ExampleMap;
+        foreach (var rule in map.Rules)
+        {
+            var marks = new List<string>();
+            if (!rule.Declared) marks.Add("undeclared");
+            if (!rule.HasExamples) marks.Add("no example");
+            yield return marks.Count == 0 ? $"rule: {rule.Text}" : $"rule: {rule.Text} ({string.Join(", ", marks)})";
+        }
+
+        if (map.IsSplitCandidate)
+        {
+            yield return $"split candidate: {map.Rules.Count} rules";
+        }
+
+        foreach (var question in map.Questions)
+        {
+            yield return $"question: {question}";
+        }
+
+        foreach (var hint in slice.InferredHints)
+        {
+            yield return $"inferred: {hint} (a guess, not a decision)";
+        }
     }
 
     /// <summary>A lane-qualified identifier: <c>Lane.Name</c>, or just <c>Name</c> with no lane.</summary>
@@ -169,6 +203,10 @@ public static class EventModelMermaid
             var where = new[] { slice.Domain, slice.Chapter }.Where(x => x.IsNotEmpty()).ToArray();
             if (where.Length > 0) heading += $" in {string.Join(" / ", where)}";
             _text.AppendLine(heading);
+
+            // GH-6052: the grammar has no element for a rule, a question or a guess, so they are comments under the
+            // slice's heading, like its domain and chapter
+            foreach (var line in ExampleMapComments(slice)) _text.AppendLine($"    %% {line}");
 
             switch (slice.Pattern)
             {
@@ -389,7 +427,9 @@ public static class EventModelMermaid
                 }
                 else
                 {
-                    writeGwt(specification.Identity, frame, given, when, then, []);
+                    // GH-6052: a specification with no body still says the rule it claims
+                    var notes = specification.ClaimedRule is { } claimed ? new[] { $"rule: {claimed}" } : [];
+                    writeGwt(specification.Identity, frame, given, when, then, notes);
                 }
             }
         }

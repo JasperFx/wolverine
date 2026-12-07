@@ -71,6 +71,10 @@ public sealed partial class WolverineRuntime : IWolverineRuntime, IWolverineRunt
         Options = options;
         Handlers = options.HandlerGraph;
 
+        // GH-6174: scheduling decisions read the application's clock, so a registered TimeProvider (a test's
+        // FakeTimeProvider, Bobcat's shared clock) is the "now" a scheduled time is compared with
+        options.Durability.Clock = container.Services.GetService<TimeProvider>() ?? TimeProvider.System;
+
         Envelope.IdGenerator = IdGeneratorFor(options.EnvelopeIdGeneration);
 
         _accumulator = new Lazy<MetricsAccumulator>(() => new MetricsAccumulator(this));
@@ -257,6 +261,27 @@ public sealed partial class WolverineRuntime : IWolverineRuntime, IWolverineRunt
 
     internal IScheduledJobProcessor ScheduledJobs { get; private set; } = null!;
 
+    /// <summary>
+    /// GH-6187. Every message waiting in this application's in-memory schedulers, for cancelling and rescheduling
+    /// </summary>
+    internal InMemoryScheduledMessages InMemoryScheduled { get; } = new(new Uri("wolverine://scheduled/in-memory"));
+
+    private NativeScheduledMessages? _nativeScheduled;
+
+    /// <summary>
+    /// GH-6187. The messages this process handed to a broker to schedule natively and that are not due yet
+    /// </summary>
+    internal NativeScheduledMessages NativeScheduled =>
+        _nativeScheduled ??= new NativeScheduledMessages(DurabilitySettings, Logger, () => Storage.NativeScheduledMessages);
+
+    /// <inheritdoc />
+    public Task<Wolverine.Persistence.Durability.ScheduledMessageManagement.ScheduledMessageResults> QueryScheduledAsync(
+        Wolverine.Persistence.Durability.ScheduledMessageManagement.ScheduledMessageQuery query,
+        CancellationToken token = default)
+    {
+        return ScheduledMessageCoordinator.QueryAsync(this, null, query, null, token);
+    }
+
     public IMessageInvoker FindInvoker(Type messageType)
     {
         return _invokers[messageType];
@@ -345,6 +370,8 @@ public sealed partial class WolverineRuntime : IWolverineRuntime, IWolverineRunt
 
         Logger.LogDebug("Scheduling envelope {EnvelopeId} ({MessageType}) for in-memory execution at {ExecutionTime}", envelope.Id, envelope.MessageType, executionTime);
         MessageTracking.Sent(envelope);
+
+        // GH-6174 / GH-6181: the time is on the application's clock, and so is the in-memory scheduler
         ScheduledJobs.Enqueue(executionTime, envelope);
     }
 

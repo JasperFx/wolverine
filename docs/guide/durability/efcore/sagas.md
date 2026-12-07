@@ -53,7 +53,7 @@ public class Order : Saga
     )
     {
         OrderStatus = OrderStatus.CreditReserved;
-        logger.LogInformation("Credit reserver for Order {OrderId}", Id);
+        logger.LogInformation("Credit reserved for Order {OrderId}", Id);
         return [new ApproveOrder(creditReserved.OrderId, creditReserved.CustomerId)];
     }
 
@@ -64,6 +64,7 @@ public class Order : Saga
     {
         OrderStatus = OrderStatus.Approved;
         logger.LogInformation("Order {OrderId} approved", Id);
+        MarkCompleted();
     }
 
     public object[] Handle(
@@ -86,7 +87,7 @@ public class Order : Saga
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/EFCoreSample/ItemService/Orders/Order.cs#L6-L78' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_order_saga_for_efcore' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/EFCoreSample/Order.cs#L29-L102' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_order_saga_for_efcore' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 And a matching `OrdersDbContext` that can persist that type like so:
@@ -100,11 +101,11 @@ public class OrdersDbContext : DbContext
     {
     }
 
-    public OrdersDbContext(DbContextOptions options) : base(options)
+    public OrdersDbContext(DbContextOptions<OrdersDbContext> options) : base(options)
     {
     }
-    
-    public DbSet<Order> Orders { get; set; }
+
+    public DbSet<Order> Orders { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -119,11 +120,13 @@ public class OrdersDbContext : DbContext
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/EFCoreSample/ItemService/Orders/Order.cs#L80-L106' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_ordersdbcontext' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/EFCoreSample/Order.cs#L104-L130' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_ordersdbcontext' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 There's no other registration to do other than adding the `OrdersDbContext` to your IoC container and enabling
 the Wolverine EF Core middleware as shown in the [getting started with EF Core](/guide/durability/efcore/#getting-started) section. 
+
+The full sample is [EFCoreSample](https://github.com/JasperFx/CritterStackSamples/tree/main/EFCoreSample) in the CritterStackSamples repository.
 
 ## The LastModified Column <Badge type="tip" text="7.0" />
 

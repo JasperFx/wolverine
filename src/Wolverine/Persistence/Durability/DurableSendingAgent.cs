@@ -9,6 +9,21 @@ using Wolverine.Transports.Sending;
 
 namespace Wolverine.Persistence.Durability;
 
+/// <summary>
+///     GH-6200. What <see cref="DurableSendingAgent.TryChangeHeldAsync" /> did
+/// </summary>
+internal enum HeldEnvelopeChange
+{
+    /// <summary>The envelope is not waiting in this agent, so it may be on its way to the broker</summary>
+    NotHeld,
+
+    /// <summary>The envelope is waiting here, but its outbox row could not be changed, so nothing was</summary>
+    NotChanged,
+
+    /// <summary>The envelope and its outbox row were changed</summary>
+    Changed
+}
+
 internal class DurableSendingAgent : SendingAgent
 {
     private readonly RetryBlock<Envelope[]> _deleteOutgoingMany;
@@ -178,6 +193,78 @@ internal class DurableSendingAgent : SendingAgent
         }
     }
 
+    /// <summary>
+    ///     GH-6200. Is this envelope waiting here, unsent, for the sender to come back? Such an envelope is held only in
+    ///     memory and in its outbox row, so it can still be cancelled or rescheduled
+    /// </summary>
+    /// <summary>
+    /// GH-6222. The ids of the envelopes waiting in this agent for its sender to come back, taken under the same lock
+    /// the agent sends them under
+    /// </summary>
+    internal async Task<IReadOnlyList<Guid>> HeldEnvelopeIdsAsync()
+    {
+        await _queueLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return _queued.Select(x => x.Id).ToArray();
+        }
+        finally
+        {
+            _queueLock.Release();
+        }
+    }
+
+    internal bool IsHeldForRetry(Guid envelopeId)
+    {
+        _queueLock.Wait();
+        try
+        {
+            return findHeld(envelopeId) != null;
+        }
+        finally
+        {
+            _queueLock.Release();
+        }
+    }
+
+    /// <summary>
+    ///     GH-6200. Change an envelope that is waiting here, unsent, for the sender to come back. Under the same lock the
+    ///     sender takes before it sends what is waiting, so the envelope cannot be sent while <paramref name="change"/>
+    ///     runs. <paramref name="change"/> changes the outbox row, and answers false when it could not, in which case the
+    ///     envelope is left exactly as it was. When it succeeds, a withdrawn envelope is forgotten here and will never be
+    ///     sent, and any other is sent with whatever <paramref name="change"/> did to it
+    /// </summary>
+    internal async Task<HeldEnvelopeChange> TryChangeHeldAsync(Guid envelopeId, Func<Envelope, Task<bool>> change,
+        bool withdraw)
+    {
+        await _queueLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var held = findHeld(envelopeId);
+            if (held == null) return HeldEnvelopeChange.NotHeld;
+
+            if (!await change(held).ConfigureAwait(false)) return HeldEnvelopeChange.NotChanged;
+
+            if (withdraw) _queued.Remove(held);
+
+            return HeldEnvelopeChange.Changed;
+        }
+        finally
+        {
+            _queueLock.Release();
+        }
+    }
+
+    private Envelope? findHeld(Guid envelopeId)
+    {
+        foreach (var envelope in _queued)
+        {
+            if (envelope.Id == envelopeId) return envelope;
+        }
+
+        return null;
+    }
+
     protected override async Task afterRestartingAsync(ISender sender)
     {
         Envelope[] toRetry;
@@ -271,7 +358,7 @@ internal class DurableSendingAgent : SendingAgent
         // transactional middleware. Nothing can be trusted to run after a serverless request completes, so
         // send it right now instead of handing it to the background sending block
         if (_settings.Mode == DurabilityMode.ServerlessWithOutbox && !Latched &&
-            !envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+            !envelope.IsScheduledForLater(_settings.Clock.GetUtcNow()))
         {
             await sendInlineAsync(envelope);
         }

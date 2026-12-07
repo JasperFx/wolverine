@@ -87,20 +87,21 @@ internal class MySqlNodePersistence : DatabaseConstants, INodeAgentPersistence, 
         return Convert.ToInt32(result);
     }
 
-    public Task DeleteAsync(Guid nodeId, int assignedNodeNumber)
+    public async Task DeleteAsync(Guid nodeId, int assignedNodeNumber)
     {
         if (_database.HasDisposed)
         {
-            return Task.CompletedTask;
+            return;
         }
 
-        // GH-4739: `owner_id <> 0` for parity with the other providers. MySQL's owner index is unfiltered,
-        // so this is a no-op for the plan here, but the statements stay identical across providers.
-        return _dataSource.CreateCommand(
-                $"DELETE FROM {_nodeTable} WHERE id = @id; UPDATE {_settings.SchemaName}.{IncomingTable} SET {OwnerId} = 0 WHERE {OwnerId} = @number AND {OwnerId} <> 0; UPDATE {_settings.SchemaName}.{OutgoingTable} SET {OwnerId} = 0 WHERE {OwnerId} = @number AND {OwnerId} <> 0")
+        await _dataSource.CreateCommand($"DELETE FROM {_nodeTable} WHERE id = @id")
             .With("id", nodeId)
-            .With("number", assignedNodeNumber)
             .ExecuteNonQueryAsync();
+
+        // GH-6142: the node's envelopes go back to any node by key. A single update reached them through the owner
+        // index, locking the index entry before the row, and deadlocked with mark-as-handled, which locks the row
+        // first. The GH-4739 `owner_id <> 0` clause is in that release's predicate
+        await _database.Admin.ReleaseAllOwnershipAsync(assignedNodeNumber);
     }
 
     public async Task<IReadOnlyList<WolverineNode>> LoadAllNodesAsync(CancellationToken cancellationToken)

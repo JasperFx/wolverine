@@ -1483,7 +1483,7 @@ aggregate's `TKey` key, checks it for null, and fetches by its value with `Fetch
 // NkSku is a struct, and the command may carry it as NkSku?
 public record RestockNkProduct(NkSku? Sku, int Quantity);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/natural_key_nullable_mapped_and_batched.cs#L443-L446' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_marten_nullable_natural_key_command' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/natural_key_nullable_mapped_and_batched.cs#L464-L467' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_marten_nullable_natural_key_command' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 A null key is treated the way Marten treats an empty `Guid` or a null `string` stream id:
@@ -1517,7 +1517,7 @@ public class NkProductStock
     public void Apply(NkProductRestocked e) => Stock += e.Quantity;
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/natural_key_nullable_mapped_and_batched.cs#L399-L414' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_marten_mapped_natural_key' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/natural_key_nullable_mapped_and_batched.cs#L420-L435' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_marten_mapped_natural_key' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 A command carrying the owner's key type then loads the read model through the owner's lookup, at its current
@@ -1532,7 +1532,7 @@ public static NkProductRestocked Handle(RestockNkProductStock command, [WriteAgg
     return new NkProductRestocked(command.Quantity);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/natural_key_nullable_mapped_and_batched.cs#L469-L475' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_marten_mapped_natural_key_handler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/natural_key_nullable_mapped_and_batched.cs#L492-L498' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_marten_mapped_natural_key_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 A command carrying the aggregate's own key and a mapped key loads by the aggregate's own key. Both lookups lead to the
@@ -1575,7 +1575,7 @@ public static class NkProductViewHandler
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/natural_key_nullable_mapped_and_batched.cs#L503-L532' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_marten_read_aggregate_by_natural_key' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/natural_key_nullable_mapped_and_batched.cs#L526-L555' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_marten_read_aggregate_by_natural_key' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 A required read whose key matches no stream stops the handler, as it does for a stream id. If you called it with
@@ -1616,7 +1616,7 @@ the handler runs:
 // The version is checked on load, as it is for a command carrying the stream id
 public record RestockNkProductAtVersion(NkSku Sku, long Version, int Quantity);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/natural_key_nullable_mapped_and_batched.cs#L452-L455' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_marten_natural_key_command_with_version' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/natural_key_nullable_mapped_and_batched.cs#L473-L476' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_marten_natural_key_command_with_version' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ### Changing a Natural Key
@@ -1989,3 +1989,194 @@ public static StudentSubscribedToCourse Handle(
     // ...
 }
 ```
+
+### Implied Tags <Badge type="tip" text="7.0" />
+
+The examples above tag every event explicitly with `WithTag()` where it is appended. With Marten 10, an event can
+carry its tags itself, and then nothing at the append site, your own code or Wolverine's, has to name them:
+
+- **`[DcbTag]` members.** A property or field marked `[DcbTag]` adds its value as a tag of its declared type.
+- **Tag rules.** `opts.Events.TagWith<TEvent>(...)` (or one store-wide `TagEventsBy(...)`) derives a tag from the
+  event's data, for an event that carries its identifiers as plain `Guid`s or strings.
+- **Discovered tag types.** The strong-typed identity of an aggregate projection is registered as a tag type without
+  `RegisterTagType`. Tag type discovery is on by default in Marten, Polecat and Fisher.
+
+The tags are applied wherever Marten builds the event: a plain `Append()` or `StartStream()`, a `[DcbModel]` or
+`[BoundaryModel]` handler's appends, and an HTTP endpoint's. A `WithTag()` call still wins for its tag type.
+
+<!-- snippet: sample_marten_implied_dcb_tags_events -->
+<a id='snippet-sample_marten_implied_dcb_tags_events'></a>
+```cs
+public record WorkshopId(Guid Value);
+
+public record AttendeeId(Guid Value);
+
+// Tagged through [DcbTag] members only
+public record WorkshopScheduled([property: DcbTag] WorkshopId Workshop, int Capacity);
+
+public record WorkshopExtended([property: DcbTag] WorkshopId Workshop, int ExtraSeats);
+
+// Tagged through a tag rule only: the attendee is a plain Guid, which no [DcbTag] member could tag
+public record AttendeeRegistered(Guid Attendee, string Name);
+
+public record AttendeeCheckedIn(Guid Attendee);
+
+// Both: [DcbTag] tags the workshop, a tag rule tags the attendee
+public record SeatReserved([property: DcbTag] WorkshopId Workshop, Guid Attendee);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Dcb/ImpliedTags/WorkshopDomain.cs#L12-L31' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_marten_implied_dcb_tags_events' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+A `[DcbTag]` member or a tag rule never registers its tag type, so register the tag types they produce:
+
+<!-- snippet: sample_marten_implied_dcb_tags_configuration -->
+<a id='snippet-sample_marten_implied_dcb_tags_configuration'></a>
+```cs
+opts.Services.AddMarten(m =>
+    {
+        m.Connection(Servers.PostgresConnectionString);
+        m.DatabaseSchemaName = "implied_dcb_tags";
+        m.DisableNpgsqlLogging = true;
+
+        // A [DcbTag] member or a tag rule never registers its tag type
+        m.Events.RegisterTagType<WorkshopId>("workshop").ForAggregate<SeatAllocation>();
+        m.Events.RegisterTagType<AttendeeId>("attendee").ForAggregate<SeatAllocation>();
+
+        // Tag rules for the events that carry the attendee as a plain Guid
+        m.Events.TagWith<AttendeeRegistered>(e => new AttendeeId(e.Attendee));
+        m.Events.TagWith<AttendeeCheckedIn>(e => new AttendeeId(e.Attendee));
+        m.Events.TagWith<SeatReserved>(e => new AttendeeId(e.Attendee));
+
+        // No RegisterTagType<RoomId>(): tag type discovery (on by default) registers the
+        // projection's identity as a tag type
+        m.Projections.Add<RoomScheduleProjection>(ProjectionLifecycle.Live);
+    })
+    .UseLightweightSessions()
+    // Forward committed events, with their implied tags, to Wolverine handlers
+    .IntegrateWithWolverine(i => i.UseFastEventForwarding = true);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Dcb/ImpliedTags/implied_dcb_tags_6207.cs#L45-L70' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_marten_implied_dcb_tags_configuration' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The handler is the same as one over explicitly tagged events. The `SeatReserved` it returns is appended to the
+boundary and gets the workshop tag from its `[DcbTag]` member and the attendee tag from the tag rule:
+
+<!-- snippet: sample_marten_implied_dcb_tags_handler -->
+<a id='snippet-sample_marten_implied_dcb_tags_handler'></a>
+```cs
+// A decision over both: the workshop's events are tagged by [DcbTag], the attendee's by a tag rule, and the
+// SeatReserved it appends gets both tags the same way, with no WithTag anywhere
+public record ReserveSeat(WorkshopId Workshop, AttendeeId Attendee);
+
+public static class ReserveSeatHandler
+{
+    public static EventTagQuery Load(ReserveSeat command)
+        => EventTagQuery.For(command.Workshop).AndEventsOfType<WorkshopScheduled, WorkshopExtended, SeatReserved>()
+            .Or(command.Attendee).AndEventsOfType<AttendeeRegistered>();
+
+    public static SeatReserved Handle(ReserveSeat command, [DcbModel] SeatAllocation? allocation)
+    {
+        if (allocation is not { Scheduled: true }) throw new InvalidOperationException("The workshop was never scheduled");
+        if (!allocation.Registered) throw new InvalidOperationException("The attendee never registered");
+        if (allocation.Reserved >= allocation.Capacity) throw new InvalidOperationException("The workshop is full");
+
+        return new SeatReserved(command.Workshop, command.Attendee.Value);
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Dcb/ImpliedTags/WorkshopDomain.cs#L85-L107' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_marten_implied_dcb_tags_handler' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Because those implied tags put the new event inside every other decision's boundary over the same workshop or
+attendee, a concurrent decision that read the boundary before this one committed fails on save with a
+`DcbConcurrencyException`. A retry policy reads the boundary again and decides again:
+
+<!-- snippet: sample_marten_implied_dcb_tags_retry_policy -->
+<a id='snippet-sample_marten_implied_dcb_tags_retry_policy'></a>
+```cs
+// Another decision committed inside the boundary between this one's read and its write: read the
+// boundary again and decide again
+opts.OnException<DcbConcurrencyException>().RetryTimes(3);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Dcb/ImpliedTags/implied_dcb_tags_6207.cs#L37-L43' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_marten_implied_dcb_tags_retry_policy' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+In an HTTP endpoint, Wolverine.Http maps the `DcbConcurrencyException` to a `409 Conflict` ProblemDetails response.
+This endpoint decides over a tag type Marten discovered from a projection's identity, with no `RegisterTagType` and
+no `WithTag` anywhere:
+
+<!-- snippet: sample_marten_implied_dcb_tags_http_endpoint -->
+<a id='snippet-sample_marten_implied_dcb_tags_http_endpoint'></a>
+```cs
+public readonly record struct HttpRoomId(Guid Value);
+
+public record HttpRoomOpened([property: DcbTag] HttpRoomId Room, int Sessions);
+
+public record HttpRoomBooked([property: DcbTag] HttpRoomId Room, string Title);
+
+public class HttpRoomSchedule
+{
+    public HttpRoomId Id { get; set; }
+    public int Sessions { get; set; }
+
+    public void Apply(HttpRoomOpened e) => Sessions = e.Sessions;
+}
+
+// Its identity makes HttpRoomId a tag type, with no RegisterTagType
+public partial class HttpRoomScheduleProjection : SingleStreamProjection<HttpRoomSchedule, HttpRoomId>;
+
+[BoundaryAggregate]
+public partial class HttpRoomAvailability
+{
+    public int Sessions { get; private set; }
+    public int Booked { get; private set; }
+
+    public void Apply(HttpRoomOpened e) => Sessions = e.Sessions;
+    public void Apply(HttpRoomBooked e) => Booked++;
+}
+
+public record HttpBookRoom(HttpRoomId Room, string Title);
+
+public static class HttpBookRoomEndpoint
+{
+    public static EventTagQuery Load(HttpBookRoom command)
+        => EventTagQuery.For(command.Room).AndEventsOfType<HttpRoomOpened, HttpRoomBooked>();
+
+    // The HttpRoomBooked it returns is tagged by its [DcbTag] member. A DcbConcurrencyException on the save
+    // is a 409 ProblemDetails
+    [WolverinePost("/marten/rooms/book")]
+    [EmptyResponse]
+    public static HttpRoomBooked Post(HttpBookRoom command, [DcbModel] HttpRoomAvailability? room)
+        => room is not null && room.Booked < room.Sessions
+            ? new HttpRoomBooked(command.Room, command.Title)
+            : throw new InvalidOperationException("The room has no free session");
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Bobcat/Wolverine.Bobcat.Http.Tests/ImpliedTags/implied_dcb_tags_over_http_6207.cs#L131-L177' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_marten_implied_dcb_tags_http_endpoint' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`describe-event-model` reports an event's `[DcbTag]` members as its tags, and its tag catalogue includes the tag types
+discovered from projection identities. A tag rule's tag is reported when the rule names its tag type with JasperFx's
+typed `TagWith<TEvent, TTag>(...)`, such as `TagWith<SeatReserved, AttendeeId>(e => new AttendeeId(e.Attendee))`.
+An untyped rule, `TagWith<TEvent>(...)` or `TagEventsBy(...)`, is a delegate returning `object`, so the tag it adds
+can't be read from the code and is left out of the model.
+
+### The Boundary on the Trace <Badge type="tip" text="7.0" />
+
+When Wolverine's generated code loads a boundary for a handler or HTTP endpoint, it adds a
+`wolverine.dcb.boundary.loaded` event to the current activity, so a trace shows which events the decision was
+folded over:
+
+| Tag                                         | Value                                                                  |
+|---------------------------------------------|------------------------------------------------------------------------|
+| `wolverine.dcb.query.tags`                  | The tags queried, as `TagType=value` pairs                             |
+| `wolverine.dcb.query.event_types`           | The event types the query narrows to, when it narrows by type          |
+| `wolverine.dcb.aggregate_type`              | The model type the events were folded into                             |
+| `wolverine.dcb.boundary.event_count`        | How many events were folded                                            |
+| `wolverine.dcb.boundary.sequences`          | The folded sequences, the first 100 of them                            |
+| `wolverine.dcb.boundary.sequences_truncated`| True when there were more than 100                                     |
+| `wolverine.dcb.boundary.last_seen_sequence` | The highest sequence the store had seen when the boundary was loaded   |
+
+When the save is refused with a `DcbConcurrencyException`, the handler's activity also gets a
+`wolverine.dcb.boundary.conflict` event with the refused query's tags and its `last_seen_sequence`. Both are plain
+OpenTelemetry activity events: they cost nothing unless something is listening to Wolverine's activities.

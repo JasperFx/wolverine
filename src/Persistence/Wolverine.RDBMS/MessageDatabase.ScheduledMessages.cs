@@ -1,3 +1,4 @@
+using DbConnection = System.Data.Common.DbConnection;
 using JasperFx.Core;
 using Weasel.Core;
 using Wolverine.Persistence.Durability.ScheduledMessageManagement;
@@ -26,7 +27,8 @@ public abstract partial class MessageDatabase<T>
 
         writeScheduledMessageWhereClause(query, builder);
 
-        builder.Append($" order by {DatabaseConstants.ExecutionTime}");
+        // GH-6222. The id breaks ties, so messages due at the same time keep their order from one page to the next
+        builder.Append($" order by {DatabaseConstants.ExecutionTime}, {DatabaseConstants.Id}");
 
         if (query.PageNumber <= 0) query.PageNumber = 1;
 
@@ -91,6 +93,19 @@ public abstract partial class MessageDatabase<T>
 
     public async Task CancelAsync(ScheduledMessageQuery query, CancellationToken token)
     {
+        if (ScheduledMessageSagaFilter.MatchesWrappedMessageTypeOnly(query))
+        {
+        // GH-6191: by the stored message type in one statement, then the scheduled sends of that type held as
+        // wrappers, by id
+            await CancelAsync(ScheduledMessageSagaFilter.ByStoredMessageType(query), token);
+            if (await ScheduledMessageSagaFilter.ResolveWrappedAsync(this, query, token) is { } wrapped)
+            {
+                await CancelAsync(wrapped, token);
+            }
+
+            return;
+        }
+
         if (ScheduledMessageSagaFilter.AppliesTo(query))
         {
             var bySagaIds = await ScheduledMessageSagaFilter.ResolveCancellationAsync(this, query, token);
@@ -149,6 +164,19 @@ public abstract partial class MessageDatabase<T>
     {
         ScheduledMessageSagaFilter.AssertHasCriteria(query);
 
+        if (ScheduledMessageSagaFilter.MatchesWrappedMessageTypeOnly(query))
+        {
+        // GH-6191: by the stored message type in one statement, then the scheduled sends of that type held as
+        // wrappers, by id
+            await RescheduleAsync(ScheduledMessageSagaFilter.ByStoredMessageType(query), newExecutionTime, token);
+            if (await ScheduledMessageSagaFilter.ResolveWrappedAsync(this, query, token) is { } wrapped)
+            {
+                await RescheduleAsync(wrapped, newExecutionTime, token);
+            }
+
+            return;
+        }
+
         if (ScheduledMessageSagaFilter.AppliesTo(query))
         {
             var byIds = await ScheduledMessageSagaFilter.ResolveCancellationAsync(this, query, token);
@@ -181,6 +209,149 @@ public abstract partial class MessageDatabase<T>
         }
     }
 
+    /// <summary>
+    /// GH-6187. One delete of the matching rows still waiting for their time, and a count of the matching rows that
+    /// are already due. A due row stays: the scheduler may have read it already and will run it either way
+    /// </summary>
+    public async Task<ScheduledMessageChangeResult> TryCancelAsync(ScheduledMessageQuery query, DateTimeOffset now,
+        CancellationToken token)
+    {
+        ScheduledMessageSagaFilter.AssertHasCriteria(query);
+
+        if (ScheduledMessageSagaFilter.MatchesWrappedMessageTypeOnly(query))
+        {
+        // GH-6191: by the stored message type in one statement, then the scheduled sends of that type held as
+        // wrappers, by id
+            var result = await TryCancelAsync(ScheduledMessageSagaFilter.ByStoredMessageType(query), now, token);
+            if (await ScheduledMessageSagaFilter.ResolveWrappedAsync(this, query, token) is { } wrapped)
+            {
+                result += await TryCancelAsync(wrapped, now, token);
+            }
+
+            return result;
+        }
+
+        if (ScheduledMessageSagaFilter.AppliesTo(query))
+        {
+            var byIds = await ScheduledMessageSagaFilter.ResolveCancellationAsync(this, query, token);
+            if (byIds == null) return ScheduledMessageChangeResult.None;
+            query = byIds;
+        }
+
+        var builder = ToCommandBuilder();
+        builder.Append(
+            $"delete from {QuotedTableNameFor(DatabaseConstants.IncomingTable)} where {DatabaseConstants.Status} = '{EnvelopeStatus.Scheduled}'");
+        writeStillWaiting(builder, now);
+        writeScheduledMessageWhereClause(query, builder);
+
+        await using var conn = await DataSource.OpenConnectionAsync(token);
+        try
+        {
+            var tooLate = await countDueAsync(conn, query, now, token);
+
+            await using var cmd = builder.Compile();
+            cmd.Connection = conn;
+            var cancelled = await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+
+            return new ScheduledMessageChangeResult { Cancelled = cancelled, TooLate = tooLate };
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+    }
+
+    /// <summary>
+    /// GH-6187. One update of the matching rows still waiting for their time, and a count of the matching rows that
+    /// are already due
+    /// </summary>
+    public async Task<ScheduledMessageChangeResult> TryRescheduleAsync(ScheduledMessageQuery query,
+        DateTimeOffset newExecutionTime, DateTimeOffset now, CancellationToken token)
+    {
+        ScheduledMessageSagaFilter.AssertHasCriteria(query);
+
+        if (ScheduledMessageSagaFilter.MatchesWrappedMessageTypeOnly(query))
+        {
+        // GH-6191: by the stored message type in one statement, then the scheduled sends of that type held as
+        // wrappers, by id
+            var result = await TryRescheduleAsync(ScheduledMessageSagaFilter.ByStoredMessageType(query),
+                newExecutionTime, now, token);
+            if (await ScheduledMessageSagaFilter.ResolveWrappedAsync(this, query, token) is { } wrapped)
+            {
+                result += await TryRescheduleAsync(wrapped, newExecutionTime, now, token);
+            }
+
+            return result;
+        }
+
+        if (ScheduledMessageSagaFilter.AppliesTo(query))
+        {
+            var byIds = await ScheduledMessageSagaFilter.ResolveCancellationAsync(this, query, token);
+            if (byIds == null) return ScheduledMessageChangeResult.None;
+            query = byIds;
+        }
+
+        var builder = ToCommandBuilder();
+        builder.Append(
+            $"update {QuotedTableNameFor(DatabaseConstants.IncomingTable)} set {DatabaseConstants.ExecutionTime} = ");
+        builder.AppendParameter(newExecutionTime.ToUniversalTime());
+        builder.Append($" where {DatabaseConstants.Status} = '{EnvelopeStatus.Scheduled}'");
+        writeStillWaiting(builder, now);
+        writeScheduledMessageWhereClause(query, builder);
+
+        await using var conn = await DataSource.OpenConnectionAsync(token);
+        try
+        {
+            var tooLate = await countDueAsync(conn, query, now, token);
+
+            await using var cmd = builder.Compile();
+            cmd.Connection = conn;
+            var rescheduled = await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+
+            return new ScheduledMessageChangeResult { Rescheduled = rescheduled, TooLate = tooLate };
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+    }
+
+    private async Task<int> countDueAsync(DbConnection conn, ScheduledMessageQuery query, DateTimeOffset now,
+        CancellationToken token)
+    {
+        var builder = ToCommandBuilder();
+        builder.Append(
+            $"select count(*) from {QuotedTableNameFor(DatabaseConstants.IncomingTable)} where {DatabaseConstants.Status} = '{EnvelopeStatus.Scheduled}'");
+        writeAlreadyDue(builder, now);
+        writeScheduledMessageWhereClause(query, builder);
+
+        await using var cmd = builder.Compile();
+        cmd.Connection = conn;
+        var count = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+
+        return count is null or DBNull ? 0 : Convert.ToInt32(count);
+    }
+
+    /// <summary>
+    /// GH-6187. Only rows whose execution time is still ahead of <paramref name="now"/>, or that have none
+    /// </summary>
+    protected virtual void writeStillWaiting(DbCommandBuilder builder, DateTimeOffset now)
+    {
+        builder.Append(
+            $" and ({DatabaseConstants.ExecutionTime} is null or {DatabaseConstants.ExecutionTime} > ");
+        builder.AppendParameter(now.ToUniversalTime());
+        builder.Append(")");
+    }
+
+    /// <summary>
+    /// GH-6187. Only rows whose execution time has come by <paramref name="now"/>
+    /// </summary>
+    protected virtual void writeAlreadyDue(DbCommandBuilder builder, DateTimeOffset now)
+    {
+        builder.Append($" and {DatabaseConstants.ExecutionTime} <= ");
+        builder.AppendParameter(now.ToUniversalTime());
+    }
+
     public async Task<IReadOnlyList<ScheduledMessageCount>> SummarizeAsync(string serviceName, CancellationToken token)
     {
         var builder = ToCommandBuilder();
@@ -209,7 +380,8 @@ public abstract partial class MessageDatabase<T>
             await conn.CloseAsync();
         }
 
-        return results;
+        // GH-6191: scheduled sends held as wrappers are counted by their real message type
+        return await ScheduledMessageSagaFilter.CountWrappedByMessageTypeAsync(this, results, token);
     }
 
     protected virtual string toTopClause(ScheduledMessageQuery query)

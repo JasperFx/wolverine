@@ -51,6 +51,14 @@ public partial class AzureServiceBusTransport : BrokerTransport<AzureServiceBusE
     /// </summary>
     public bool DeleteAllExistingObjectsOnStartup { get; set; }
 
+    /// <summary>
+    /// GH-3475. Schedule natively scheduled messages through ServiceBusSender.ScheduleMessageAsync and keep the
+    /// sequence number Azure Service Bus answers with, so IMessageBus.CancelScheduledAsync() can cancel them in Azure
+    /// Service Bus. Off by default: every scheduled message then costs its own round trip instead of joining a batch.
+    /// Turned on with <see cref="AzureServiceBusConfiguration.EnableNativeScheduledCancellation"/>
+    /// </summary>
+    public bool NativeScheduledCancellationEnabled { get; internal set; }
+
     public async Task DeleteAllObjectsAsync()
     {
         var topics = _managementClient.Value.GetTopicsAsync();
@@ -159,8 +167,9 @@ public partial class AzureServiceBusTransport : BrokerTransport<AzureServiceBusE
     }
 
     /// <summary>
-    /// The dead letter recovery settings when <c>EnableDeadLetterQueueRecovery()</c> is on, otherwise
-    /// null. Queues and subscriptions read it to report
+    /// This broker's dead letter recovery settings when <c>EnableDeadLetterQueueRecovery()</c> is on for
+    /// this broker, otherwise null. Every broker, the default one and each named broker, has its own
+    /// (GH-6063), and its dead letters are drained over its own client. Queues and subscriptions read it to report
     /// <see cref="Wolverine.Configuration.DeadLetterStorageMode.NativeWithRecovery"/> when the recovery
     /// listener drains their dead letters.
     /// </summary>

@@ -238,7 +238,7 @@ partial class Build
         {
             Postgres = ServerUse.LaneServers, Services = ["rabbitmq"], SharesServices = ["rabbitmq"], Workers = 3
         },
-        new("src/Persistence/MartenTests/MartenTests.csproj", "CIMarten, CIMartenDistribution, CIMartenTenancy")
+        new("src/Persistence/MartenTests/MartenTests.csproj", "CIMarten, CIMartenDistribution, CIMartenNaturalKeys, CIMartenTenancy")
         {
             Postgres = ServerUse.LaneServers, Workers = 4
         },
@@ -266,6 +266,14 @@ partial class Build
         },
         new("src/Persistence/MySql/MySqlTests/MySqlTests.csproj", "CIMySql") { Services = ["mysql"] },
         new("src/Persistence/Oracle/OracleTests/OracleTests.csproj", "CIOracle") { Services = ["oracle"] },
+        // GH-6209. Its schemas and MySQL database have names of their own, so it shares MySQL and Oracle without holding
+        // their tracks. It shells `dotnet build` on the 6.x seeder beside it, which no ProjectReference names
+        new("src/Persistence/MessageStoreUpgrade/MessageStoreUpgradeTests/MessageStoreUpgradeTests.csproj", "CIMessageStoreUpgrade")
+        {
+            Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase, Services = ["mysql", "oracle"],
+            SharesServices = ["mysql", "oracle"],
+            Watches = ["src/Persistence/MessageStoreUpgrade/Wolverine6StoreSeeder"]
+        },
         new("src/Persistence/SqliteTests/SqliteTests.csproj", "CISqlite"),
         new("src/Persistence/FisherTests/FisherTests.csproj", "CIFisher"),
         new("src/Persistence/InMemoryTests/InMemoryTests.csproj", "CIFisher"),
@@ -303,7 +311,7 @@ partial class Build
         },
 
         // ─── Transports ───
-        new("src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Wolverine.RabbitMQ.Tests.csproj", "CIRabbitMQ")
+        new("src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Wolverine.RabbitMQ.Tests.csproj", "CIRabbitMQ, CIRabbitMQCluster")
         {
             Services = ["rabbitmq"], Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase
         },
@@ -416,27 +424,6 @@ partial class Build
         {
             Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase
         },
-        new("src/Samples/IncidentService/IncidentService.Tests/IncidentService.Tests.csproj", "CIBobcat")
-        {
-            Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase
-        },
-        new("src/Samples/ProcessManagerViaHandlers/ProcessManagerViaHandlers.Tests/ProcessManagerViaHandlers.Tests.csproj", "CIBobcat")
-        {
-            Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase
-        },
-        new("src/Samples/SagaFaults/SagaFaults.Specs/SagaFaults.Specs.csproj", "CIBobcat")
-        {
-            Postgres = ServerUse.OwnDatabase
-        },
-        new("src/Samples/EventSourcedSagas/EventSourcedSagas.Specs/EventSourcedSagas.Specs.csproj", "CIBobcat")
-        {
-            // Marten on PostgreSQL, Polecat on SQL Server, Fisher on a SQLite file of its own
-            Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase
-        },
-        new("src/Samples/SagaWorkflows/SagaWorkflows.Specs/SagaWorkflows.Specs.csproj", "CIBobcat")
-        {
-            Postgres = ServerUse.OwnDatabase
-        },
 
         // ─── CIExtensions ───
         new("src/Extensions/Wolverine.AI.Tests/Wolverine.AI.Tests.csproj", "CIExtensions"),
@@ -505,7 +492,7 @@ partial class Build
     /// </summary>
     static readonly (string Target, string Workflow, string[] Inputs)[] GateExtras =
     [
-        ("CICommandLineSmoke", "command-line.yml", ["src/Samples/Quickstart/"]),
+        ("CICommandLineSmoke", "command-line.yml", ["src/Testing/CommandLineQuickstart/"]),
         ("CIAotSmoke", "tests.yml", ["src/Testing/Wolverine.AotSmoke", "src/Testing/Wolverine.AI.AotSmoke/"]),
         ("BobcatSamples", "bobcat-samples.yml", ["src/Samples/Bobcat/"]),
         ("CICodegenTest", "command-line.yml", ["src/Testing/ConsoleApp/"]),

@@ -414,8 +414,6 @@ public class SqlServerQueue : Endpoint, IBrokerQueue, IDatabaseBackedEndpoint, I
 
     private string? _writeDirectlyToQueueTableSql;
     private string? _writeDirectlyToTheScheduledTable;
-    private string? _moveFromOutgoingToQueueSql;
-    private string? _moveFromOutgoingToScheduledSql;
     private string? _moveScheduledToReadyQueueSql;
     private string? _deleteExpiredSql;
     private string? _tryPopMessagesDirectlySql;
@@ -436,24 +434,6 @@ WHEN MATCHED THEN UPDATE set target.body = @body, target.{DatabaseConstants.Exec
 WHEN NOT MATCHED THEN INSERT  ({DatabaseConstants.Id}, {DatabaseConstants.Body}, {DatabaseConstants.MessageType}, {DatabaseConstants.KeepUntil}, {DatabaseConstants.ExecutionTime}) values (source.{DatabaseConstants.Id}, source.{DatabaseConstants.Body}, source.{DatabaseConstants.MessageType}, source.{DatabaseConstants.KeepUntil}, source.{DatabaseConstants.ExecutionTime});
 ";
 
-        _moveFromOutgoingToQueueSql = $@"
-INSERT into {QueueTable.Identifier} ({DatabaseConstants.Id}, {DatabaseConstants.Body}, {DatabaseConstants.MessageType}, {DatabaseConstants.KeepUntil})
-SELECT {DatabaseConstants.Id}, {DatabaseConstants.Body}, {DatabaseConstants.MessageType}, {DatabaseConstants.DeliverBy}
-FROM
-    {Parent.MessageStorageSchemaName}.{DatabaseConstants.OutgoingTable}
-WHERE {DatabaseConstants.Id} = @id;
-DELETE FROM {Parent.MessageStorageSchemaName}.{DatabaseConstants.OutgoingTable} WHERE {DatabaseConstants.Id} = @id;
-";
-
-        _moveFromOutgoingToScheduledSql = $@"
-INSERT into {ScheduledTable.Identifier} ({DatabaseConstants.Id}, {DatabaseConstants.Body}, {DatabaseConstants.MessageType}, {DatabaseConstants.ExecutionTime}, {DatabaseConstants.KeepUntil})
-SELECT {DatabaseConstants.Id}, {DatabaseConstants.Body}, {DatabaseConstants.MessageType}, @time, {DatabaseConstants.DeliverBy}
-FROM
-    {Parent.MessageStorageSchemaName}.{DatabaseConstants.OutgoingTable}
-WHERE {DatabaseConstants.Id} = @id;
-DELETE FROM {Parent.MessageStorageSchemaName}.{DatabaseConstants.OutgoingTable} WHERE {DatabaseConstants.Id} = @id;
-";
-
         // The dequeue and promotion SQL is shared with SqlServerQueueListener (GH-4862)
         _moveScheduledToReadyQueueSql =
             SqlServerQueueSql.MoveScheduledToReadyQueue(this, ScheduledPromotionBatchSize);
@@ -470,7 +450,7 @@ DELETE FROM {Parent.MessageStorageSchemaName}.{DatabaseConstants.OutgoingTable} 
         buildTestSqlIfMissing();
         await using var conn = new SqlConnection(Parent.Settings.ConnectionString);
 
-        if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+        if (envelope.IsScheduledForLater(Parent.Clock.GetUtcNow()))
         {
             await scheduleMessageAsync(envelope, cancellationToken, conn);
         }
@@ -516,79 +496,23 @@ DELETE FROM {Parent.MessageStorageSchemaName}.{DatabaseConstants.OutgoingTable} 
         await scheduleMessageAsync(envelope, cancellationToken, conn);
     }
 
-    public async Task MoveFromOutgoingToQueueAsync(Envelope envelope, CancellationToken cancellationToken)
+    // GH-6149. The moves out of the outbox are the sender's, which runs the INSERT and the DELETE in one transaction
+    // (GH-5438). These copies ran them autocommitted, one statement at a time
+    public Task MoveFromOutgoingToQueueAsync(Envelope envelope, CancellationToken cancellationToken)
     {
-        buildTestSqlIfMissing();
-        await using var conn = new SqlConnection(Parent.Settings.ConnectionString);
-
-        await conn.OpenAsync(cancellationToken);
-
-        try
-        {
-            var count = await conn.CreateCommand(_moveFromOutgoingToQueueSql!)
-                .With("id", envelope.Id)
-                .ExecuteNonQueryAsync(cancellationToken);
-
-            if (count == 0) throw new InvalidOperationException("No matching outgoing envelope");
-        }
-        catch (SqlException e)
-        {
-            // Making this idempotent, but optimistically
-            if (e.Number is 2627 or 2601) return;
-            throw;
-        }
-
-        await conn.CloseAsync();
+        return new SqlServerQueueSender(this).MoveFromOutgoingToQueueAsync(envelope, cancellationToken);
     }
 
-    public async Task MoveFromOutgoingToScheduledAsync(Envelope envelope, CancellationToken cancellationToken)
+    public Task MoveFromOutgoingToScheduledAsync(Envelope envelope, CancellationToken cancellationToken)
     {
-        buildTestSqlIfMissing();
-        if (!envelope.ScheduledTime.HasValue)
-            throw new InvalidOperationException("This envelope has no scheduled time");
-
-        await using var conn = new SqlConnection(Parent.Settings.ConnectionString);
-
-        await conn.OpenAsync(cancellationToken);
-        try
-        {
-            var count = await conn.CreateCommand(_moveFromOutgoingToScheduledSql!)
-                .With("id", envelope.Id)
-                .With("time", envelope.ScheduledTime!.Value)
-                .ExecuteNonQueryAsync(cancellationToken);
-
-            if (count == 0) throw new InvalidOperationException($"No matching outgoing envelope for {envelope}");
-        }
-        catch (SqlException e)
-        {
-            if (e.Number is 2627 or 2601)
-            {
-                await conn.CreateCommand(
-                        $"delete from {Parent.MessageStorageSchemaName}.{DatabaseConstants.OutgoingTable} where id = @id")
-                    .With("id", envelope.Id)
-                    .ExecuteNonQueryAsync(cancellationToken);
-
-                return;
-            }
-
-            throw;
-        }
-
-        await conn.CloseAsync();
+        return new SqlServerQueueSender(this).MoveFromOutgoingToScheduledAsync(envelope, cancellationToken);
     }
 
-    public async Task<int> MoveScheduledToReadyQueueAsync(CancellationToken cancellationToken)
+    public Task<int> MoveScheduledToReadyQueueAsync(CancellationToken cancellationToken)
     {
         buildTestSqlIfMissing();
-        await using var conn = new SqlConnection(Parent.Settings.ConnectionString);
-
-        await conn.OpenAsync(cancellationToken);
-        var count = (int)await conn.CreateCommand(_moveScheduledToReadyQueueSql!)
-            .ExecuteScalarAsync(cancellationToken);
-
-        await conn.CloseAsync();
-
-        return count;
+        return SqlServerQueueSql.MoveScheduledToReadyQueueAsync(Parent.Settings.ConnectionString!,
+            _moveScheduledToReadyQueueSql!, Parent.Clock.GetUtcNow(), cancellationToken);
     }
 
     public async Task DeleteExpiredAsync(CancellationToken cancellationToken)

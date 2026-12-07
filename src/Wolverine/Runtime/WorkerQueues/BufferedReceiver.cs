@@ -71,7 +71,13 @@ internal class BufferedReceiver : ILocalQueue, IChannelCallback, ISupportNativeS
         _idempotency = endpoint.IdempotencyGuard;
         Pipeline = pipeline;
 
-        _scheduler = new InMemoryScheduledJobProcessor(this, _logger);
+        _scheduler = new InMemoryScheduledJobProcessor(this, _logger)
+        {
+            Clock = runtime.DurabilitySettings is { } durability ? durability.Clock : TimeProvider.System,
+
+            // GH-6187. Findable by cancelling and rescheduling
+            Index = (runtime as WolverineRuntime)?.InMemoryScheduled
+        };
 
         // Guard against a listener-less envelope (e.g. the empty all-zero system/agent-handshake
         // envelope produced during startup) reaching either retry block — env.Listener is null in
@@ -784,7 +790,9 @@ internal class BufferedReceiver : ILocalQueue, IChannelCallback, ISupportNativeS
     {
         _logger.LogDebug("Moving envelope {EnvelopeId} ({MessageType}) to scheduled status in buffered receiver until {ScheduledTime}", envelope.Id, envelope.MessageType, time);
         envelope.ScheduledTime = time;
-        ScheduleExecution(envelope);
+
+        // A retry: GH-6181, Wolverine computed the time from the application's clock, which the scheduler reads
+        _scheduler.Enqueue(time, envelope);
 
         return Task.CompletedTask;
     }
@@ -798,6 +806,8 @@ internal class BufferedReceiver : ILocalQueue, IChannelCallback, ISupportNativeS
         }
 
         _logger.LogDebug("Scheduling envelope {EnvelopeId} ({MessageType}) execution via in-memory scheduler at {ExecutionTime}", envelope.Id, envelope.MessageType, envelope.ScheduledTime.Value);
+
+        // GH-6174 / GH-6181: the time is on the application's clock, and so is the scheduler
         _scheduler.Enqueue(envelope.ScheduledTime.Value, envelope);
     }
 }

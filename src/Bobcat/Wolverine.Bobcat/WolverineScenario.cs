@@ -633,8 +633,9 @@ public partial class WolverineScenario : CritterStackScenario
     /// specification never arranged or started are <see cref="CritterStackActOutcome.ForeignEvents" />.
     /// </para>
     /// <para>
-    /// Events read back carry no tags and are not told apart from a cascade's, so an outcome that includes any says
-    /// <see cref="CritterStackActOutcome.EventTagsKnown" /> is false.
+    /// Events read back are not told apart from a cascade's. They carry their tags, read back with them (GH-6238), so
+    /// an outcome that includes any says <see cref="CritterStackActOutcome.EventTagsKnown" /> is false only when the
+    /// store returned none -- one built against a JasperFx older than 3.20, which ignores <c>EventQuery.IncludeTags</c>.
     /// </para>
     /// </remarks>
     protected override async Task<CritterStackActOutcome> runActAsync(Func<IServiceProvider, Task> act)
@@ -712,8 +713,8 @@ public partial class WolverineScenario : CritterStackScenario
             AllNewEvents = outcome.AllNewEvents.Concat(readBack.AllNewEvents).ToList(),
             ForeignEvents = readBack.ForeignEvents,
             StartedStreams = outcome.StartedStreams.Concat(readBack.StartedStreams).ToList(),
-            // Read back from the store, which returns no tags
-            EventTagsKnown = outcome.EventTagsKnown && readBack.NewEvents.Count == 0,
+            // GH-6238: read back with their tags, unless the store is one that cannot return them
+            EventTagsKnown = outcome.EventTagsKnown && readBack.EventTagsKnown,
             StoreByEvent = byEvent
         };
 
@@ -1134,7 +1135,11 @@ public partial class WolverineScenario : CritterStackScenario
     {
         var store = eventStore.OpenReadOnlyEventStore(tenantId);
         var events = new List<IEvent>();
-        var query = new EventQuery { CorrelationId = correlationId, TenantId = filterByTenant ? tenantId : null, PageSize = 500 };
+        // GH-6238: with their tags, so a Tagged(...) expectation is judged on an event the act's sessions never committed
+        var query = new EventQuery
+        {
+            CorrelationId = correlationId, TenantId = filterByTenant ? tenantId : null, PageSize = 500, IncludeTags = true
+        };
         while (true)
         {
             var page = await store.QueryEventsAsync(query);
@@ -1174,7 +1179,8 @@ public partial class WolverineScenario : CritterStackScenario
         return (events, where);
     }
 
-    // No store reads tags back, so an event the act's own sessions committed keeps the tags it was appended with
+    // An event the act's own sessions committed keeps the tags it was appended with; any other carries the tags the
+    // correlation read returned with it (GH-6238), none from a store built against a JasperFx older than 3.20
     private Func<object, IReadOnlyList<object>?> tagsOfCaused(IReadOnlyList<IEvent> caused)
     {
         var appended = LastAct.AllNewEvents.Where(x => x.Tags is { Count: > 0 }).GroupBy(x => x.Id)
@@ -1266,7 +1272,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// </param>
     [EventModelOutcome(OutcomeKind.WouldConflict, nameof(@event))]
     public void ThenAConcurrentEventWouldConflict(object @event)
-        => verifyConcurrent(PartialMatching.ExpectedType(@event), Tagging.ExpectedTagsOf(@event), true);
+        => verifyConcurrent(PartialMatching.ExpectedType(@event), tagsOf(@event), true);
 
     /// <summary>
     /// GH-4940. A concurrent <typeparamref name="TEvent" /> carrying <paramref name="tags" /> would have made
@@ -1283,7 +1289,33 @@ public partial class WolverineScenario : CritterStackScenario
     /// </summary>
     [EventModelOutcome(OutcomeKind.WouldNotConflict, nameof(@event))]
     public void ThenAConcurrentEventWouldNotConflict(object @event)
-        => verifyConcurrent(PartialMatching.ExpectedType(@event), Tagging.ExpectedTagsOf(@event), false);
+        => verifyConcurrent(PartialMatching.ExpectedType(@event), tagsOf(@event), false);
+
+    // GH-6207: the tags a hypothetical concurrent event carries. Named ones win, as they do at the append site; an
+    // event named without any carries the tags the store would add when it is appended -- its [DcbTag] members and
+    // the store's tag rules -- so a spec over implicitly tagged events need not repeat them
+    private IReadOnlyList<object> tagsOf(object @event)
+    {
+        var named = Tagging.ExpectedTagsOf(@event);
+        if (named.Count > 0 || PartialMatching.ExpectedType(@event) != @event.GetType()) return named;
+
+        foreach (var store in Services.GetServices<IEventStore>())
+        {
+            if (Wolverine.Configuration.EventModeling.EventTagRegistries.RegistryOf(store) is not { } registry) continue;
+
+            try
+            {
+                var built = registry.BuildEvent(@event);
+                if (built.Tags is { Count: > 0 } tags) return tags.Select(x => x.Value).ToArray();
+            }
+            catch (InvalidOperationException)
+            {
+                // A tag type that store doesn't register: it could not append the event, so it implies nothing
+            }
+        }
+
+        return named;
+    }
 
     /// <summary>
     /// GH-4940. A concurrent <typeparamref name="TEvent" /> carrying <paramref name="tags" /> would not
@@ -1352,7 +1384,7 @@ public partial class WolverineScenario : CritterStackScenario
         {
             // An untagged event is outside every boundary, so either answer would say nothing about the act
             throw new ArgumentException(
-                $"Name the tags a concurrent {eventType.Name} would carry: Tagged(new {eventType.Name}(...), tag), Specify<{eventType.Name}>().Tagged(tag) or ThenAConcurrentEventWould...<{eventType.Name}>(tag)",
+                $"Name the tags a concurrent {eventType.Name} would carry: Tagged(new {eventType.Name}(...), tag), Specify<{eventType.Name}>().Tagged(tag) or ThenAConcurrentEventWould...<{eventType.Name}>(tag). A whole {eventType.Name} named without tags carries the ones the store would append it with, from [DcbTag] members and tag rules, and this one would get none",
                 nameof(tags));
         }
 

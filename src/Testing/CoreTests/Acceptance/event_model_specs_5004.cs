@@ -9,7 +9,7 @@ using Xunit;
 
 // A hand-written stand-in for the manifest Bobcat.Generators writes into a spec project (bobcat#449), so
 // CoreTests is itself a "spec assembly" its own path can be handed to --specs. The real, generated manifest
-// is exercised end to end in IncidentService.Tests.
+// is exercised end to end in Wolverine.Bobcat.Http.Tests (Incidents/event_model_specs.cs).
 [assembly: SpecificationManifest(typeof(SpecManifest5004))]
 
 namespace CoreTests.Acceptance.EventModel5004;

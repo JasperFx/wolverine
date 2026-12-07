@@ -44,6 +44,9 @@ list.
 | `Saga.LastModified` | not there | new `DateTimeOffset` property on the base `Saga`, set to UTC now by every saga store on insert and update *(schema change for EF Core sagas)* | EF Core: add a migration for the new column or `Ignore()` it. Nothing else; see [saga LastModified](#saga-lastmodified-is-set-by-every-saga-store) |
 | A saga type that declares its own `Version` | compiled with warning CS0108 and hid `Saga.Version`, the revision the saga stores check for concurrent updates, so the check could quietly stop working | **startup fails** with `InvalidSagaException` naming the saga type *(BREAKING)* | `Saga.Version` is the saga's revision. Remove your own `Version`, or rename it if it meant something else. A saga that implements `JasperFx.IRevisioned` needs nothing of its own |
 | `ITrackedSession.PlayScheduledMessagesAsync(timeout)` | a local scheduled message ran inline through `InvokeAsync()`, so a failure skipped dead-lettering and compensation and was thrown at the test | the message goes through its local queue as if its time had come: the endpoint's retries, dead-lettering and a saga's `Compensate` methods apply, and the session waits for them. It runs in the caller's async flow, so the queue's ordering and parallelism settings don't apply to it *(BREAKING for tests that expected the exception)* | Pass `playInline: true` to keep the 6.x behaviour. The new `PlayScheduledMessagesAsync(advanceBy:)` and Bobcat's `WhenTimePasses` and `WhenScheduledMessagesAreExecuted` work the same way. See [letting time pass](/guide/testing#letting-time-pass) |
+| A `TimeProvider` registered in the container | not read: scheduling, the durable scheduled message pollers and Wolverine's scheduled retries all used the real clock | the application's clock for whether a message is due, for every message store's and database queue's poller, and for the retries Wolverine schedules itself; housekeeping timers stay on the real clock | None in production. A test with a frozen `FakeTimeProvider` advances it to make durable scheduled work come due. See [scheduling reads the registered `TimeProvider`](#scheduling-reads-the-registered-timeprovider) |
+| `IMessageStore.ScheduledMessages` without a message store | `CancelAsync()` and `RescheduleAsync()` silently did nothing while the in-memory scheduler still ran the message | they cancel and reschedule the messages waiting in the in-memory scheduler | None. See [cancelling and rescheduling scheduled messages](#cancelling-and-rescheduling-scheduled-messages) |
+| A scheduled send held in Wolverine's store for an endpoint without native scheduling | stored as a wrapper envelope with a new random id | the wrapper's id is derived from the scheduled envelope's id, so cancelling by that id finds it | None |
 | A message sent with a `ScheduledTime` already in the past (such as `DateTimeOffset.MinValue`) or a zero `ScheduleDelay` | marked `Scheduled`: a durable local queue left it for the next scheduled-job poll, and a tracked session recorded it as scheduled and could play it a second time | sent right away like any other message | None |
 | Roslyn analyzers | none | **`WolverineFx.Analyzers`**, a dependency of `WolverineFx`: rules `WOLV0001`-`WOLV0004`, all warnings, on by default | Fix what they report, or lower a rule's severity in `.editorconfig` (`dotnet_diagnostic.WOLV0004.severity = none`). Builds that treat warnings as errors fail on them; see [Wolverine's analyzers](#wolverine-s-analyzers-are-on-by-default) |
 | Code generation in the `Production` profile (Wolverine hosts) | `TypeLoadMode.Dynamic`: compiled at runtime | `TypeLoadMode.Static` with `AssertAllPreGeneratedTypesExist`: pre-generated code is required *(BREAKING for applications that deploy without `codegen write`)* | Run `dotnet run -- codegen write` in the build, or call `RestoreV6Defaults()`. See [deploying 7.0 to production](#deploying-7-0-to-production) |
@@ -79,7 +82,8 @@ See [Analyzers](/guide/analyzers/) for the rules.
   - `SecurityProtocol = SecurityProtocol.Ssl` becomes `UseTls = true`; `SaslSsl` is `UseTls = true` plus a `SaslMechanism`, and `SaslPlaintext` is a `SaslMechanism` alone.
   - `SaslMechanism` is Dekaf's `Dekaf.Security.Sasl.SaslMechanism`. `Plain`, `ScramSha256` and `ScramSha512` are configured from these options; `Gssapi`, `OAuthBearer` and `AwsMskIam` stop the host from starting, and are configured on the builders with `WithGssapi(...)`, `WithOAuthBearer(...)` or `WithAwsMskIam(...)`.
   - `EnableAutoCommit = true` / `false` becomes `OffsetCommitMode = OffsetCommitMode.Auto` / `OffsetCommitMode.Manual`.
-  - Millisecond integers become `TimeSpan`s named after Dekaf's builder methods: `AutoCommitIntervalMs` is `AutoCommitInterval`, `SessionTimeoutMs` is `SessionTimeout`, `HeartbeatIntervalMs` is `HeartbeatInterval`, and `LingerMs` is `Linger`.
+  - Millisecond integers become `TimeSpan`s named after Dekaf's builder methods: `AutoCommitIntervalMs` is `AutoCommitInterval`, `MaxPollIntervalMs` is `MaxPollInterval`, and `LingerMs` is `Linger`. A consumer that does not poll within `MaxPollInterval` (5 minutes unless set) leaves its group, and inline and retry-tier listeners run the handler on the consume loop, so raise it for a handler that can run longer.
+  - `SessionTimeoutMs` and `HeartbeatIntervalMs` become `SessionTimeout` and `HeartbeatInterval`, but under KIP-848 the broker decides both, so raising them no longer does what it did in 6.x. `SessionTimeout` is only how long the client tolerates failing heartbeats, and is not sent to the broker: the broker's `group.consumer.session.timeout.ms` evicts members. `HeartbeatInterval` is used only until the broker sends its `group.consumer.heartbeat.interval.ms`.
   - `AutoOffsetReset`, `IsolationLevel` and `Acks` are Dekaf's enums. `AutoOffsetReset.ByDuration` takes its window from `AutoOffsetResetDuration`.
 
   `TopicSpecification` becomes Wolverine's `KafkaTopicSpecification` (with `ToNewTopic()` for hand-off to Dekaf's admin API), and `TopicCreation(...)` callbacks receive `Dekaf.Admin.IAdminClient`.
@@ -94,13 +98,21 @@ See the [Kafka transport docs](/guide/messaging/transports/kafka) for the full c
 
 - **Producers are idempotent by default, and acks are checked at startup.** Dekaf producers are idempotent unless `EnableIdempotence = false`, and an idempotent producer always waits for every in-sync replica. A producer configured with `Acks.None` or `Acks.Leader` and idempotence left on now stops the host from starting with an explanation that names `DisableIdempotentProducer()`, rather than failing every send (`Acks.None`) or being silently raised to `Acks.All` (`Acks.Leader`). See [the transport defaults below](#sqs-inline-heartbeat-kafka-idempotent-producers-and-rabbitmq-prefetch-drain-are-on-in-7-0).
 - **Keyed records go to different partitions.** librdkafka's default partitioner in 6.x was `consistent_random` (CRC32 of the key). Dekaf's default hashes the key with murmur2, as the Java client does, so most keys move to another partition after the upgrade (GH-6000). During a rolling deployment, 6.x and 7.0 nodes publish the same key to two partitions at once, so per-key ordering is lost for every key that moved until the old partition's backlog drains, and afterwards the keys stay on their new partitions, which matters to anything that keeps state, compaction or resequencing per partition. To keep every key on its 6.x partition, set `Partitioner = PartitionerType.ConsistentRandom` in `ConfigureProducers(...)` (or a topic's `ConfigureProducer(...)`). `RestoreV6Defaults()` does that on every producer that doesn't choose a partitioner itself.
+- **Consumers read committed records, and a listener's own consumer options inherit the node's isolation level.** Dekaf consumers read uncommitted records by default, where 6.x's librdkafka read committed ones, so Wolverine sets `IsolationLevel.ReadCommitted` on the transport's consumers (GH-6098): listeners never see records of aborted transactions, nor of open ones before they commit, as in 6.x. Set `IsolationLevel.ReadUncommitted` in `ConfigureConsumers(...)` to read them. A listener with consumer options of its own (`BeginAtEarliest()`, `BeginAtLatest()`, `ConfigureConsumer(...)` and the like) now inherits the node-wide isolation level, which 6.x dropped for such a listener.
 - **The Kafka client logs through `ILogger`.** librdkafka wrote its diagnostics to stderr unless you routed them with `SetLogHandler` / `SetErrorHandler`, which are gone with Confluent.Kafka. Wolverine now hands the host's `ILoggerFactory` to every Dekaf producer, consumer and admin client (GH-6001), so lost connections, unreachable brokers, authentication failures, rebalances and producer retries are logged under categories starting with `Dekaf` (for example `Dekaf.Networking.ConnectionPool` and `Dekaf.Producer.KafkaProducer`). Filter that prefix to tune them. A `ConfigureXBuilders(b => b.WithLoggerFactory(...))` call still replaces it.
 - **`ConfigureProducerBuilders()`, `ConfigureConsumerBuilders()` and `ConfigureAdminClientBuilders()` add up.** Each call now runs after the earlier ones instead of replacing them (GH-5999), so separate pieces of configuration, such as connection settings in one place and a partitioner in another, all apply. A broker-per-tenant cluster's own builder callbacks run after the ones it inherits from the default cluster.
 - **Offsets are committed by the listener's consume loop.** Handlers queue each finished offset, and the loop commits or stores them before it next polls, at least once a second. `CommitMode.PerMessage` therefore commits shortly after a message finishes rather than before its completion returns, and a pass commits every partition that advanced in one call. `BatchInterval` now commits as soon as its interval passes, instead of waiting for the next message to finish. When partitions are revoked, the offsets finished on them are committed before they are handed to another consumer.
+- **A rebalance waits for the messages still running on the partitions it moves.** librdkafka served a rebalance from inside the poll, so an inline listener gave a partition up only once its running handler returned. Dekaf revokes on its heartbeat path, which in the 7.0 release candidates let the partition go at once, and the next owner ran the same record at the same time. The revoking node now waits for the revoked partitions' running messages, inline or buffered, up to `DrainTimeout` and never more than 30 seconds, then commits them. One still running after that is logged as a warning and redelivered to the next owner (GH-6228).
 - **`OffsetCommitMode.Auto` stores offsets after processing.** The offset of a record becomes committable once the listener asks for the next record, instead of when the record is delivered. Inline listeners, and durable listeners receiving one record at a time, now redeliver their in-flight record after a crash instead of losing it. Buffered listeners and durable micro-batches ask for the next record before processing finishes, so they behave as before.
 - **A retry-tier record that is not due yet only holds back its own partition.** The listener pauses that partition and rewinds it to the record until the record's delay has passed, rather than waiting inside the consume loop, so the other partitions the consumer owns keep flowing.
 - **Producers are shared per cluster.** Every topic without its own producer options, the dead letter topic and the retry-tier topics share one producer per cluster, and each broker-per-tenant cluster gets its own. Topics that share a producer share its send buffer, so a topic that fills it can slow sends to the others; give a topic its own options with `ConfigureProducer(...)` to keep it separate. Producers are flushed and disposed with the transport, not with each sender.
 - **Health checks read the live Kafka clients.** The transport health check reports from the connection status of the running consumers and producers: Unhealthy when none has a live broker connection, Degraded when some have none or a producer's send buffer is full. It only falls back to an admin-client probe before any client has connected. Endpoint health reports consumer lag as the broker queue depth.
+- **Each listener derives its own `group.instance.id` from a node-wide `UseStaticMembership(...)`.** In 6.x every listener without consumer options of its own joined the transport's group with the node-wide id itself, so with two or more such listeners the broker refused all but one with `UNRELEASED_INSTANCE_ID` and the others never consumed. Each now uses `{node id}-{endpoint name}` (GH-6109). A node with a single such listener changes its id once at the upgrade, so the old static member keeps its partitions until the broker's session timeout evicts it. A listener's own `UseStaticMembership(...)` is used as given.
+- **A listener whose consumer stopped for good is rebuilt.** librdkafka kept retrying after an authentication failure or an error of the consumer group, such as `GroupAuthorizationFailed`; a Dekaf consumer stops fetching for good. After three such failures in a row, Wolverine rebuilds the listener with a new consumer: 5 seconds later, doubling with each rebuild that does not help, up to 2 minutes (GH-6128). The back-off is counted per cluster, and only a consumer that delivers a record, or polls without the error for 2 minutes, starts it over. Under broker-per-tenant, only the failing cluster's listener is rebuilt; the default cluster's and the other tenants' consumers keep running. The transport health check reports Degraded while a listener waits for its rebuild (GH-6227).
+- **Fetch errors for a single partition do not stop the consumer.** `TopicAuthorizationFailed`, `ClusterAuthorizationFailed`, `UnsupportedCompressionType`, `UnsupportedVersion` and an out-of-range position under `AutoOffsetReset.None` (`OffsetOutOfRange`) are thrown for the partition they concern, as from the Java consumer's `poll()`. The consumer and its other partitions go on, and the partition is fetched again after its backoff, so the error is logged again until its cause is fixed (an ACL granted, the group's offset reset). A rebuild cannot fix them, so they do not trigger one (GH-6227).
+- **`resources check` reads topic metadata instead of producing into the topics.** It used to write a `ping` record into every application topic and, under `auto.create.topics.enable`, created a missing topic with the broker's defaults. It now asks the admin client whether each topic exists, with topic auto-creation off, and also checks the topics of a consume-only application (GH-6132).
+- **A latched sender's resume probe writes nothing into the topic.** After an outage, the probe that decides whether to resume a Kafka sender produced the same `ping` record into the application's topic, and the batched sender reported "resumed" whether or not the broker took it. It now reads the topic's metadata, with auto-creation off, and resumes the sender only once the cluster answers (GH-6229).
+- **`kafka-replay` starts the application with its external listeners disabled.** It used to replay on a host that never started, so no handler ran and compressed topics could not be read, while it reported every record as replayed. `ReplayKafkaTopicAsync()` on a host that has not started now throws (GH-6126). For a `DurabilityMode.Solo` application, the command's host starts without Solo's node agents and under a node number of its own, so it no longer releases the running application's inbox and outbox rows (GH-6226). For a `DurabilityMode.Balanced` application, it joins the cluster as a node with no workloads, so the leader no longer moves agents and exclusive listeners onto it while it runs, and it no longer takes the leadership (GH-6242).
 
 ### Async serializers are awaited when sending
 
@@ -179,8 +191,7 @@ value, so `RestoreV6Defaults()` leaves it alone. If you still call `RestoreV5Def
 | `EnableDeterministicQueueOrdering` (PostgreSQL, SQL Server, MySQL, Oracle and SQLite transports) | off: new queue tables are dequeued in timestamp order alone | on for **new** queue tables: a `queue_order` identity column and indexes (an index over the rowid on SQLite) break timestamp ties. Existing tables keep their layout; see [queue tables](#new-queue-tables-get-deterministic-ordering-and-sql-server-s-throughput-layout) | `.DisableDeterministicQueueOrdering()` on the persistence registration | `queue_tables_new_only` |
 | `SqlServerTransport.OptimizeQueueThroughput` | off: new SQL Server queue tables get the classic layout | on for **new** queue tables: the throughput layout, a clustered `seq` identity. Existing tables keep their layout | `.UseClassicQueueLayout()` on the persistence registration (explicit, so it also rebuilds existing throughput tables) | `queue_tables_new_only` |
 | `JasperFxOptions.Production.GeneratedCodeMode` / `AssertAllPreGeneratedTypesExist` (Wolverine hosts) | `Dynamic` / `false`: a Production application compiles its handlers and HTTP endpoints at runtime, which needs `WolverineFx.RuntimeCompilation` | `Static` / `true`: a Production application loads pre-generated code, and fails at startup naming any type that is missing. Only when `UseWolverine()` is present, and not in a process with a test framework loaded; JasperFx's own default, and so a Marten, Polecat or Fisher application without Wolverine, is unchanged. See [deploying 7.0 to production](#deploying-7-0-to-production) | `services.CritterStackDefaults(x => x.Production.GeneratedCodeMode = TypeLoadMode.Dynamic)` | `restore_v6_defaults_tests` |
-| `DurabilitySettings.AlwaysMakeScheduledMessagesDurable` | `false`: a message scheduled to a buffered (non-durable) local queue waits in the in-process scheduler and is lost on restart | `true`: with a message store it is stored in the inbox as Scheduled and run by the scheduled message poller. Without a message store nothing changes and nothing is logged. See [durability defaults](#scheduled-messages-inbox-partitioning-dead-letter-expiration-and-stale-times-in-7-0) | `opts.Durability.AlwaysMakeScheduledMessagesDurable = false` | `restore_v6_defaults_tests` |
-| `DurabilitySettings.EnableInboxPartitioning` | `false` | `true`, honoured by the PostgreSQL message store only: the inbox table is `PARTITION BY LIST (status)`. **An existing inbox is rebuilt on the first 7.0 start, under an exclusive lock**, and one message can now exist as both Incoming and Scheduled; see [the PostgreSQL inbox](#the-postgresql-inbox-is-partitioned) | `opts.Durability.EnableInboxPartitioning = false` | `restore_v6_defaults_tests` |
+| `DurabilitySettings.AlwaysMakeScheduledMessagesDurable` | `false`: a message scheduled to a buffered (non-durable) local queue waits in the in-process scheduler and is lost on restart | `true`: with a message store it is stored in the inbox as Scheduled and run by the scheduled message poller. Without a message store nothing changes and nothing is logged. See [durability defaults](#scheduled-messages-dead-letter-expiration-and-stale-times-in-7-0) | `opts.Durability.AlwaysMakeScheduledMessagesDurable = false` | `restore_v6_defaults_tests` |
 | `DurabilitySettings.DeadLetterQueueExpirationEnabled` | `false`: database dead letters are kept until replayed or deleted | `true`: a dead letter expires `DeadLetterQueueExpiration` (10 days) after it is stored. The relational stores add the dead letter `expires` column and its index, an additive migration | `opts.Durability.DeadLetterQueueExpirationEnabled = false` | `restore_v6_defaults_tests` |
 | `DurabilitySettings.InboxStaleTime` / `OutboxStaleTime` | `null` (except under `ServerlessWithOutbox`: 5 minutes / 60 seconds) | 1 hour each outside `ServerlessWithOutbox`, which keeps its own values | `opts.Durability.InboxStaleTime = null;` and `opts.Durability.OutboxStaleTime = null;` | `restore_v6_defaults_tests` |
 | `DurabilitySettings.ScheduledJobMaxBatchesPerPoll` | not there: a scheduled job poll promotes one batch of `RecoveryBatchSize` due messages and waits for the next `ScheduledJobPollingTime` tick, about 20 a second per message store at the defaults | `100`: a poll keeps taking batches while each comes back full, until it runs out of due messages, batches or `ScheduledJobPollingTime`, or a local queue it fed is full. See [draining a burst of due messages](/guide/durability/leadership-and-troubleshooting#draining-a-burst-of-due-messages) | `opts.Durability.ScheduledJobMaxBatchesPerPoll = 1;` | `restore_v6_defaults_tests` |
@@ -428,9 +439,9 @@ What to watch for on the upgrade:
   `AutoBuildMessageStorageOnStartup = AutoCreate.None`, apply the migration with `dotnet run -- resources setup` (or
   your own migration process) as part of the deployment, and expect a schema check to report these objects as missing
   until you do.
-* Wolverine stopped dropping unknown columns from its envelope and queue tables in 6.50. Every application sharing the
-  same message storage schema has to be on 6.50 or later before the first 7.0 node starts, or an older node could drop
-  the new columns again.
+* Every 6.x release through 6.67.0 drops these columns again when it migrates the store on startup. Upgrade every 6.x
+  node that shares the store to 6.67.1 or later before the first 7.0 node starts, or keep the older ones off the
+  migration; see [6.x and 7.0 nodes on one store](#_6-x-and-7-0-nodes-on-one-store).
 * On PostgreSQL the outgoing `timestamp` column defaults to `clock_timestamp()`, which is volatile, so adding it to an
   existing table rewrites that table under an exclusive lock. That's quick for a typical outbox, but if yours has a
   large backlog, migrate while it is drained.
@@ -511,10 +522,12 @@ unsettled and settles it with the original's outcome, and only acknowledges a re
 already processed (see [In flight versus already processed](/guide/messaging/listeners#in-flight-versus-already-processed)).
 Whether 7.x turns the guard on by default again is a separate decision.
 
-### Scheduled messages, inbox partitioning, dead letter expiration and stale times in 7.0
+### Scheduled messages, dead letter expiration and stale times in 7.0
 
-Four durability settings that were opt-in through 6.x are on in 7.0 (GH-5519, from GH-5344). `RestoreV6Defaults()` puts
-back all four, and an explicit setting wins over both, whichever order the two are in.
+Three durability settings that were opt-in through 6.x are on in 7.0 (GH-5519, from GH-5344). `RestoreV6Defaults()` puts
+back all three, and an explicit setting wins over both, whichever order the two are in. A fourth, PostgreSQL inbox
+partitioning, was on in the 7.0 previews and is an opt-in again in 7.0, as in 6.x; see
+[PostgreSQL inbox partitioning](#postgresql-inbox-partitioning-stays-opt-in).
 
 **Scheduled local messages are durable when there is a message store.** `AlwaysMakeScheduledMessagesDurable` is on, so
 a message scheduled to a buffered local queue is stored in the inbox as Scheduled, survives a restart and is run by the
@@ -541,42 +554,77 @@ time, any node may take it over. 1 hour is deliberately long:
 Under `ServerlessWithOutbox` the two keep that mode's defaults of 5 minutes and 60 seconds. The `timestamp` columns
 they read are already always created in 7.0 ([optional schema objects](#optional-message-storage-schema-objects-are-always-created-in-7-0)).
 
-#### The PostgreSQL inbox is partitioned
+#### PostgreSQL inbox partitioning stays opt-in
 
-`EnableInboxPartitioning` is on, and the PostgreSQL message store (including Marten's) honours it: the inbox table is
-`PARTITION BY LIST (status)`, with `incoming`, `scheduled` and `handled` partitions and the status in the primary key.
-The other relational stores keep their unpartitioned inbox and only use the partition-aware statements when you set
-`EnableInboxPartitioning = true` explicitly, as in 6.x.
+`EnableInboxPartitioning` is off by default in 7.0, as it was in 6.x, so upgrading leaves your PostgreSQL inbox as it is.
+The 7.0 previews (through 7.0.0-rc.5) turned it on for the PostgreSQL message store (GH-5519), and GH-6176 turned it off
+again before 7.0: in the pre-release performance round (GH-6093), a durable local queue on PostgreSQL with the
+partitioned inbox fell behind its publishers under load, and the median time from publishing a message to its handler
+went from about 1 ms to about 1.4 seconds. Marking a message handled in a partitioned inbox moves its row from the
+`incoming` partition to the `handled` one, which costs more than the in-place update of an unpartitioned inbox.
 
-**An existing inbox is rebuilt on the first 7.0 start.** PostgreSQL cannot partition a table in place, so with
-`AutoCreate.CreateOrUpdate` the first 7.0 node to start copies the table aside, drops it, creates it again partitioned
-and copies the rows back, in one transaction. Main database and every tenant database alike. The transaction takes an
-`ACCESS EXCLUSIVE` lock on the inbox first, so the copy sees every committed row and **every
-read and write of the inbox waits until the rebuild commits**. That takes as long as the copies take, so it grows with
-the number of rows, including the Handled rows kept for `KeepAfterMessageHandling`. As a guide, an inbox of 100,000
-rows with 500-byte bodies was rebuilt in well under a second on a laptop's PostgreSQL in Docker. Wolverine serializes its
-migrations with an advisory lock, so a second node starting at the same time waits and then finds nothing left to do. To keep the wait short, start the first 7.0 node while
-the inbox is small, and before a scheduled backlog builds up.
+Partitioning is still there for an inbox that keeps a large handled history (a long `KeepAfterMessageHandling`), where
+keeping those rows out of the `incoming` partition is worth that cost. See
+[optimizing the message store](/guide/durability/postgresql#optimizing-the-message-store) for what turning it on
+involves.
 
-Plan the rollout around it:
+**If you ran a 7.0 preview on PostgreSQL**, its inbox was partitioned. Without `EnableInboxPartitioning = true`, the
+first 7.0 start rebuilds it unpartitioned again: it copies the table aside, drops it, creates it again and copies the
+rows back, in one transaction that takes an `ACCESS EXCLUSIVE` lock on the inbox first, so **every read and write of the
+inbox waits until the rebuild commits**. Where one message is stored more than once, it keeps the row that supersedes
+the others: the Handled row, then the Incoming one, then the Scheduled one. To keep the partitioned inbox instead, set
+`opts.Durability.EnableInboxPartitioning = true`.
 
-* **6.x nodes don't know the inbox is partitioned** and don't use the partition-aware statements, and a 6.x node that
-  starts afterwards rebuilds the inbox unpartitioned again. Stop the 6.x nodes before the first 7.0 node starts, or set `opts.Durability.EnableInboxPartitioning = false` until every node runs 7.0,
-  then remove it and let the next start rebuild the inbox.
-* **With `AutoCreate.None`** nothing is migrated, but 7.0 still writes to the inbox as if it were partitioned. Apply
-  the migration first (`dotnet run -- resources setup`, `db-apply` or your own process), or keep partitioning off.
-* **One message can now exist as both Incoming and Scheduled.** PostgreSQL only enforces a primary key within a
-  partition, so a broker redelivery can be stored as Incoming while the earlier attempt is parked as a scheduled retry.
-  The scheduled message poller discards the scheduled copy in favour of the incoming one, which runs with the attempt
-  count it was stored with, so the retry budget restarts and the message can be tried more times than the error
-  policy nominally allows. A scheduled retry for a message that has meanwhile been handled is dropped. A redelivery
-  arriving while a handled copy is retained is still refused as a duplicate. The XML documentation on
-  `EnableInboxPartitioning` has the details.
+### Scheduling reads the registered `TimeProvider`
 
-To keep the 6.x unpartitioned inbox, set `opts.Durability.EnableInboxPartitioning = false` or call
-`RestoreV6Defaults()`. Doing that after a 7.0 start has partitioned the inbox rebuilds it unpartitioned again, under the
-same exclusive lock. Where one message is stored more than once, it keeps the row that supersedes the others: the
-Handled row, then the Incoming one, then the Scheduled one.
+When the container has a `TimeProvider` registered, Wolverine 7.0 uses it as the application's clock for scheduling
+(GH-6174, GH-6181). With none registered, which is the usual production setup, nothing changes.
+
+- Whether a message is scheduled for later, and when a delay (`ScheduleAsync(message, delay)`, `DelayedFor()`) comes due,
+  is decided on that clock.
+- The scheduled message poller of every message store (PostgreSQL, SQL Server, MySQL, Oracle, SQLite, RavenDB,
+  Cosmos DB, and Marten, Polecat, Fisher and EF Core through them) and of the database queues compares stored times
+  with that clock, passing it to the database as a parameter rather than using the database's own `now()`.
+- The retries Wolverine schedules itself (`ScheduleRetry()`, `RetryWithCooldown()` ending in a scheduled retry, a rate
+  limit's pause, redelivery after a dead letter write failed) are timed from that clock.
+
+- Recurring schedules (`opts.Schedules`) compute their occurrences from that clock, on both the scheduled-message
+  path and the timer path, and their agents wait on it between occurrences (GH-6185). So a pre-scheduled occurrence
+  comes due on the same clock the poller reads.
+
+Stale times, expiration, leases, heartbeats and the other housekeeping timers stay on the real clock. This matters
+mostly to tests: an application that registers a `FakeTimeProvider` frozen at a date in the past no longer sees a
+durable scheduled message or scheduled retry run at the next poll; it runs once the test moves the clock past its
+time. A test that froze the clock and relied on a durable scheduled retry, or a recurring schedule, firing in real
+time has to advance the clock now: a recurring schedule's next occurrence only comes due, and its agent only wakes,
+when the registered clock moves. A production application that registers a `TimeProvider` which is not the system
+clock gets its scheduled work on that clock too.
+
+### Cancelling and rescheduling scheduled messages
+
+7.0 adds `IMessageBus.CancelScheduledAsync()`, `RescheduleScheduledAsync()` and `ScheduleWithCancellationAsync()`,
+the `CancelScheduled` and `RescheduleScheduled` side effects, and `DisableNativeScheduledSend()` on subscribers (GH-6187,
+GH-5602). They're all new API, so nothing needs to change. A few existing behaviours did change along the way:
+
+- Without a message store, `IMessageStore.ScheduledMessages` now works on Wolverine's in-memory scheduler. Before 7.0
+  its `CancelAsync()` and `RescheduleAsync()` did nothing, and the message still ran.
+- A message in the in-memory scheduler can no longer run after a cancel that reported it cancelled. Firing and
+  cancelling race on the scheduled job's own state, and exactly one of them wins.
+- A message scheduled for an endpoint without native scheduling is held in the store inside a wrapper envelope. The
+  wrapper's id used to be a new random id. It's now derived from the id of the envelope you scheduled, so cancelling by
+  that id finds it. Wrappers stored by 6.x keep their random ids, so cancel those by the id
+  `IScheduledMessages.QueryAsync()` reports for them, or by an execution time window. Not by `GroupId`: see
+  [scheduled messages from 6.x](#scheduled-messages-from-6-x-have-no-group-id).
+- `IScheduledMessages` has two new default interface methods, `TryCancelAsync()` and `TryRescheduleAsync()`, that
+  report what they changed. A custom message store gets a working default and only needs to override them to do the
+  work in one statement.
+- Azure Service Bus can cancel and reschedule the messages it scheduled natively with the new, opt-in
+  `EnableNativeScheduledCancellation()` (GH-3475). Turning it on adds a `wolverine_native_scheduled` table to the main
+  relational message store on the next migration, and sends each scheduled message to Azure Service Bus on its own
+  instead of in a batch. Nothing changes if you don't turn it on. `IMessageStore` has a new default interface member,
+  `NativeScheduledMessages`, that a custom message store doesn't need to implement.
+
+See [Cancelling and Rescheduling Scheduled Messages](/guide/messaging/scheduled-cancellation).
 
 ### Dead and obsolete flags removed (BREAKING)
 
@@ -1062,6 +1110,10 @@ Several 7.0 defaults add schema objects to an existing message database. With th
 `AutoBuildMessageStorageOnStartup = AutoCreate.CreateOrUpdate`, **the first 7.0 node to start runs that DDL** against
 the main message database and every tenant database. Everything it adds is additive:
 
+* the nullable inbox `group_id` column and `idx_wolverine_incoming_envelopes_group_id`, partial on the `Scheduled`
+  rows on PostgreSQL, SQL Server and SQLite, so scheduled messages can be found, cancelled and rescheduled by
+  `GroupId` ([cancelling and rescheduling](#cancelling-and-rescheduling-scheduled-messages)). Not behind a flag, and
+  building the index scans the whole inbox ([the cost on a large inbox](#the-cost-of-the-migration-on-a-large-inbox))
 * the `wolverine_deduplication_hashed` and `wolverine_deduplicated_responses` tables
   ([deduplication storage](#deduplication-storage-is-on-by-default-enablemessagededuplication-removed-breaking))
 * the inbox/outbox `timestamp` columns, the outbox stale index and `wolverine_nodes.load_factor`
@@ -1069,7 +1121,7 @@ the main message database and every tenant database. Everything it adds is addit
 * the ordering indexes on existing SQLite queue tables
   ([queue tables](#new-queue-tables-get-deterministic-ordering-and-sql-server-s-throughput-layout))
 * the dead letter `expires` column and its index
-  ([dead letter expiration](#scheduled-messages-inbox-partitioning-dead-letter-expiration-and-stale-times-in-7-0))
+  ([dead letter expiration](#scheduled-messages-dead-letter-expiration-and-stale-times-in-7-0))
 * an index on `last_modified` for every lightweight saga table (PostgreSQL, SQL Server, MySQL, SQLite, Oracle)
 * a nullable `completed_at` column on every lightweight saga table
   ([retaining completed sagas](#saga-completedat-and-retaining-completed-sagas))
@@ -1079,21 +1131,177 @@ the main message database and every tenant database. Everything it adds is addit
 * the nullable dead letter `tag` column and its index
   ([dead letter tags](/guide/durability/dead-letter-storage#dead-letter-tags)). Not behind a flag either
 
-On PostgreSQL it also **rebuilds the inbox table as a partitioned table**, which is not additive: see
-[the PostgreSQL inbox](#the-postgresql-inbox-is-partitioned) for the lock it takes and how to roll it out.
-
 Before the first 7.0 node starts:
 
-* **Every application sharing the message storage schema must be on 6.50 or later.** Wolverine only stopped dropping
-  unknown columns from its envelope and queue tables in 6.50, so an older node could drop the new columns again.
+* **Upgrade every 6.x node to 6.67.1 or later.** A 6.x node through 6.67.0 drops everything 7.0 added when it migrates
+  the store on startup. Run any older 6.x node with `AutoCreate.None` instead. See
+  [6.x and 7.0 nodes on one store](#_6-x-and-7-0-nodes-on-one-store).
 * **If you run with `AutoCreate.None`**, apply the migration yourself (`dotnet run -- resources setup`, `db-apply`, or
   your own migration process) against every message database, including each tenant database.
 * **On PostgreSQL**, adding the outgoing `timestamp` column rewrites the outbox table under an exclusive lock. Migrate
   while a large outbox is drained.
 
-`RestoreV6Defaults()` turns off the deduplication tables, the optional schema objects, the dead letter expiration
-column and inbox partitioning, so it avoids all of this except the SQLite queue indexes, the saga `last_modified`
-indexes, the saga `completed_at` column and the dead letter `saga_id` and `tag` columns.
+`RestoreV6Defaults()` turns off the deduplication tables, the optional schema objects and the dead letter expiration
+column, so it avoids all of this except the inbox `group_id` column and its index, the SQLite queue indexes, the saga
+`last_modified` indexes, the saga `completed_at` column and the dead letter `saga_id` and `tag` columns.
+
+### Upgrading a 6.x message store
+
+Wolverine's upgrade tests (`src/Persistence/MessageStoreUpgrade`) build a message store with the published 6.67.0
+packages, leave scheduled, incoming, outgoing, dead letter and node rows in it, and then start 7.0 against it. They also
+start 6.67.0 and 6.67.1 nodes against the upgraded store. They run on PostgreSQL, Marten, SQL Server, MySQL, Oracle and
+SQLite. This section is what they found.
+
+#### What the first 7.0 node adds
+
+With the default `AutoBuildMessageStorageOnStartup = AutoCreate.CreateOrUpdate`, the first 7.0 node adds these to a 6.x
+store. It drops nothing and changes no existing column or index.
+
+| Table | Added |
+|---|---|
+| `wolverine_incoming_envelopes` | nullable `group_id`, `idx_wolverine_incoming_envelopes_group_id`, `timestamp` |
+| `wolverine_outgoing_envelopes` | `timestamp`, `idx_wolverine_outgoing_envelopes_stale` |
+| `wolverine_dead_letters` | nullable `saga_id`, `tag` and `expires`, with an index on each |
+| `wolverine_nodes` | nullable `load_factor` |
+| new tables | `wolverine_deduplication_hashed` and `wolverine_deduplicated_responses` (not on Oracle) |
+| new table, only with `EnableNativeScheduledCancellation()` | `wolverine_native_scheduled` (not on Oracle) |
+
+The `group_id` index is partial on the `Scheduled` rows on PostgreSQL, SQL Server and SQLite, and covers the whole
+column on MySQL and Oracle. The inbox keeps its primary key on `id` alone, because 7.0 keeps `MessageIdentity.IdOnly` as
+the default. On PostgreSQL the migration doesn't rewrite the inbox. On SQLite it rebuilds the inbox and the outbox,
+because SQLite can't add the `timestamp` column with its `datetime('now')` default any other way: it copies each table
+into the new shape, rows and indexes included (GH-6210).
+
+On SQL Server the migration also replaces the body of the `uspDiscardAndReassignOutgoing` stored procedure, with
+`CREATE OR ALTER PROCEDURE`. Its name and parameters don't change. The new body claims an outbox row for a node only
+while no node owns it, so two nodes recovering the same destination at once can't both send a row. The other stores
+make the same change in code, with no schema change (GH-6215).
+
+The rows 6.x left keep working under 7.0:
+
+* unowned incoming envelopes are recovered and handled
+* unowned outgoing envelopes are sent
+* scheduled messages run when they come due, under 7.0's scheduled message poller
+* dead letters can be read, queried and replayed
+* the 6.x node registrations can still be read
+
+#### Scheduled messages from 6.x have no group id
+
+6.x keeps `DeliveryOptions.GroupId` only inside the stored envelope. The migration adds the `group_id` column as null for
+every row already in the inbox, and the scheduled message queries match on that column. So querying, cancelling and
+rescheduling by `GroupId` only finds the messages 7.0 scheduled, even when a 6.x message was scheduled with the same
+group id. The messages 6.x scheduled can still be found, cancelled and rescheduled by envelope id, by message type and
+by execution time window:
+
+```cs
+// By envelope id
+await bus.CancelScheduledAsync(envelopeId);
+await bus.RescheduleScheduledAsync(envelopeId, DateTimeOffset.UtcNow.AddDays(1));
+
+// By message type
+await bus.CancelScheduledAsync(new ScheduledMessageQuery { MessageType = typeof(PaymentReminder).FullName });
+
+// By when they are due
+await bus.RescheduleScheduledAsync(new ScheduledMessageQuery
+{
+    ExecutionTimeFrom = windowStart,
+    ExecutionTimeTo = windowEnd
+}, DateTimeOffset.UtcNow.AddDays(2));
+```
+
+A 6.x message scheduled for an endpoint without native scheduling is stored as a wrapper envelope with a random id. Use
+the id `IScheduledMessages.QueryAsync()` reports for it, or a time window. Once the 6.x scheduled messages have run or
+been cancelled, everything left in the inbox has its group id.
+
+#### The cost of the migration on a large inbox
+
+Most of the migration is small, metadata-only changes. Building the `group_id` index scans the whole inbox, handled rows
+included, and some of the `timestamp` columns copy their table. Here is what the upgrade tests measured on an inbox of
+one million rows (one in ten Scheduled, the rest Handled), on the Docker images Wolverine's tests use, with another
+connection inserting into the inbox the whole time:
+
+| Store | 7.0 migration | Slowest concurrent insert | Building `group_id` ahead of time | Slowest insert meanwhile |
+|---|---|---|---|---|
+| PostgreSQL | 0.9 s | 0.2 s | 0.1 s (`CREATE INDEX CONCURRENTLY`) | 3 ms |
+| SQL Server | 0.6 s | 0.4 s | 0.5 s (`ONLINE = ON`) | 0.2 s |
+| MySQL | 7.3 s | 4.2 s | 2.4 s (`ALGORITHM = INPLACE, LOCK = NONE`) | 18 ms |
+| Oracle | 0.4 s | 0.1 s | 0.2 s (`ONLINE`) | 22 ms |
+| SQLite | 1.5 s | 1.3 s | not useful, see below | |
+
+Your numbers will scale with the size of your inbox and your hardware, so treat these as orders of magnitude.
+
+* On **MySQL**, the expensive part is not the index but the inbox `timestamp` column. Its default is an expression,
+  `(UTC_TIMESTAMP(6))`, and MySQL adds such a column by copying the table, which holds up writes to the inbox for the
+  copy (4.1 seconds of the 7.3 for a million rows). Trim the handled rows (`KeepAfterMessageHandling`) before the
+  upgrade, or add the columns ahead of time with an online schema change tool.
+* On **PostgreSQL**, `CREATE INDEX` without `CONCURRENTLY` holds up writes to the inbox while the index builds. The
+  outbox `timestamp` column defaults to `clock_timestamp()`, which rewrites the outbox, so migrate while a large outbox
+  is drained.
+* On **SQLite**, the first 7.0 start copies the inbox and the outbox into their new shape, and SQLite has one writer at
+  a time.
+
+Wolverine 7.0 builds the index the ordinary way. If that pause matters to you, build the column and the index before
+the first 7.0 node starts, while the 6.x nodes keep running. The 7.0 migration finds them and leaves them as they are,
+as long as the column type, the index name and the index definition match exactly what's below. Put your schema name
+in place of `wolverine`.
+
+```sql
+-- PostgreSQL. CONCURRENTLY can't run inside a transaction
+alter table wolverine.wolverine_incoming_envelopes add column if not exists group_id varchar;
+create index concurrently if not exists idx_wolverine_incoming_envelopes_group_id
+    on wolverine.wolverine_incoming_envelopes (group_id) where status = 'Scheduled';
+
+-- SQL Server. ONLINE = ON needs Enterprise or Developer edition, or Azure SQL
+alter table [wolverine].[wolverine_incoming_envelopes] add group_id varchar(500) null;
+create index idx_wolverine_incoming_envelopes_group_id on [wolverine].[wolverine_incoming_envelopes] (group_id)
+    where [status]='Scheduled' with (online = on);
+
+-- MySQL (the schema is the database)
+alter table `wolverine`.`wolverine_incoming_envelopes` add column group_id varchar(500) null, algorithm = instant;
+create index idx_wolverine_incoming_envelopes_group_id on `wolverine`.`wolverine_incoming_envelopes` (group_id)
+    algorithm = inplace lock = none;
+
+-- Oracle (the schema is the user). ONLINE needs Enterprise Edition
+alter table WOLVERINE.WOLVERINE_INCOMING_ENVELOPES add (group_id varchar2(500));
+create index WOLVERINE.IDX_WOLVERINE_INCOMING_ENVELOPES_GROUP_ID on WOLVERINE.WOLVERINE_INCOMING_ENVELOPES (group_id) online;
+```
+
+A 6.x node ignores the extra column and index. On SQLite there's nothing to gain, because the first 7.0 start rebuilds
+the inbox and every index on it anyway.
+
+#### 6.x and 7.0 nodes on one store
+
+7.0 only ever adds to the message store (GH-6137), so a 7.0 node never drops anything a 6.x node uses, and a 6.x node
+reads and writes an upgraded store without trouble.
+
+The other direction needs a recent 6.x release. Every 6.x release through 6.67.0 migrates the store on startup with
+`AutoCreate.CreateOrUpdate`, and that migration drops the columns and indexes it doesn't know about. So a 6.67.0 or older
+node that starts after the first 7.0 node, as old instances do during a rolling deployment, drops everything in the
+table above, including the group id of every message 7.0 scheduled. On MySQL its migration then fails part way, and the
+6.x node doesn't start. The next 7.0 node to start adds the objects again, but the group ids are gone (GH-6211). The
+same goes for `dotnet run -- resources setup` or `AddResourceSetupOnStartup()` run by such an application.
+
+6.67.1 fixes that: its message store migrations only ever add (GH-6137), so a 6.67.1 node leaves what 7.0 added alone,
+on every store. Before the first 7.0 node starts, do one of these in every 6.x application that shares the store:
+
+* **Upgrade it to 6.67.1 or later.** That's the simple path, and nothing else changes.
+* **Or turn its migration off**, and leave it off until the last of its nodes is gone:
+
+```cs
+builder.Host.UseWolverine(opts =>
+{
+    // Wolverine 6.67.0 or older, while it shares the message store with Wolverine 7.0
+    opts.AutoBuildMessageStorageOnStartup = AutoCreate.None;
+});
+```
+
+A 6.67.0 node set up this way keeps working against the upgraded store, and what it schedules is there for 7.0 (with no
+group id, as above).
+
+On SQL Server, a 6.x node that migrates the store on startup, 6.67.1 included, writes its own body of the
+`uspDiscardAndReassignOutgoing` stored procedure back, because the add-only rule covers tables, not procedures. Every
+node keeps working, but until the next 7.0 node starts, a 7.0 node's outbox recovery claims rows unconditionally, as 6.x
+does.
 
 ### Transport timestamp headers are written in round-trip ISO 8601
 
@@ -1186,6 +1394,12 @@ start them, so nothing runs where it shouldn't, but the leader keeps reassigning
 
 The sweep that deletes [retained completed sagas](/guide/durability/sagas#keeping-completed-sagas), also new in 7.0,
 runs only on a node with the `Durability` workload, like the rest of the storage housekeeping.
+
+`DisableAllExternalListeners` now covers the listeners the cluster starts as agents. It used to stop only the listeners
+a host starts with, so a process that set it still started an exclusive, leader-pinned, dynamic or sticky PostgreSQL
+queue listener whenever it was given one, or gave itself one as the leader. It now refuses them, and the refusal is
+logged as a failed agent start (GH-6242). In Balanced mode, a process that should take no part in the cluster's work
+should also call `Durability.RunAsHttpOnlyNode()`.
 
 ### Changed during 6.x without a flag
 

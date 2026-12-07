@@ -19,7 +19,21 @@ internal class DeadLettersTable : Table
         AddColumn(DatabaseConstants.ExecutionTime, "TEXT");
         AddColumn(DatabaseConstants.Body, "BLOB").NotNull();
         AddColumn(DatabaseConstants.MessageType, "TEXT").NotNull();
-        AddColumn(DatabaseConstants.ReceivedAt, "TEXT");
+
+        // GH-6166: under MessageIdentity.IdAndDestination the destination is part of the dead letter's key, as it is
+        // for the inbox here and for the dead letters of every other relational store. Keyed by the id alone, the
+        // second destination's dead letter of one envelope id was refused as a duplicate, read as "already dead
+        // lettered", and lost along with its inbox row. A dead letter without a destination is written with
+        // DatabaseConstants.UnknownReceivedAt, so the column is never null
+        if (durability.MessageIdentity == MessageIdentity.IdOnly)
+        {
+            AddColumn(DatabaseConstants.ReceivedAt, "TEXT");
+        }
+        else
+        {
+            AddColumn(DatabaseConstants.ReceivedAt, "TEXT").AsPrimaryKey().NotNull();
+        }
+
         AddColumn("source", "TEXT");
         AddColumn("explanation", "TEXT");
         AddColumn("exception_text", "TEXT");

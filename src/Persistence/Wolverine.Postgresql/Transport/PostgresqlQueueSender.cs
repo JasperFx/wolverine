@@ -197,7 +197,7 @@ DO UPDATE SET {DatabaseConstants.Body} = :body, {DatabaseConstants.MessageType} 
     {
         if (_queue.Mode == EndpointMode.Durable && envelope.WasPersistedInOutbox)
         {
-            if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+            if (envelope.IsScheduledForLater(_queue.Parent.Clock.GetUtcNow()))
             {
                 await MoveFromOutgoingToScheduledAsync(envelope, CancellationToken.None);
             }
@@ -225,7 +225,7 @@ DO UPDATE SET {DatabaseConstants.Body} = :body, {DatabaseConstants.MessageType} 
         await using var conn = await _dataSource.OpenConnectionAsync(cancellationToken);
         try
         {
-            if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+            if (envelope.IsScheduledForLater(_queue.Parent.Clock.GetUtcNow()))
             {
                 await conn.CreateCommand(_moveOrWriteToScheduledTableSql)
                     .With("id", envelope.Id)
@@ -320,7 +320,7 @@ DO UPDATE SET {DatabaseConstants.Body} = :body, {DatabaseConstants.MessageType} 
         await using var conn = await _dataSource.OpenConnectionAsync(cancellationToken);
         try
         {
-            if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+            if (envelope.IsScheduledForLater(_queue.Parent.Clock.GetUtcNow()))
             {
                 await scheduleMessageAsync(envelope, cancellationToken, conn);
             }

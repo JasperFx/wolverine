@@ -36,6 +36,9 @@ public class unknown_tenant_problem_details_4516
         problem.Title.ShouldBe("Unknown tenant");
         problem.Detail.ShouldNotBeNull();
         problem.Detail.ShouldContain("ghost");
+
+        // GH-6202: the exception's error reference line stays out of the response
+        problem.Detail.ShouldNotContain("See https://");
     }
 
     [Fact]

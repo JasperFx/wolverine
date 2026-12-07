@@ -61,10 +61,70 @@ public partial class WolverineRuntime
 
         if (!isMetadataOnly) return;
 
+        applyLightweightMode();
+    }
+
+    // GH-6117. The durability mode the application itself asked for, before a lightweight (metadata-only) start
+    // replaced it with MediatorOnly. Decides whether describing the routing should show local queues
+    private DurabilityMode? _applicationDurabilityMode;
+
+    private void applyLightweightMode()
+    {
+        _applicationDurabilityMode ??= Options.Durability.Mode;
+
         Options.ExternalTransportsAreStubbed = true;
         Options.Durability.DurabilityAgentEnabled = false;
         Options.Durability.Mode = DurabilityMode.MediatorOnly;
         Options.LightweightMode = true;
+    }
+
+    /// <summary>
+    /// GH-6117. A lightweight start (describe, describe-routing, codegen) runs no transports, so the local queues
+    /// were never assigned to the message types they handle and every locally handled message described as "no
+    /// routes". When the application itself runs local queues (Balanced or Solo), assign them here, exactly as a
+    /// real start does, without starting a listener or a sending agent
+    /// </summary>
+    private void discoverLocalQueuesForLightweightDescription()
+    {
+        if (!Options.LightweightMode) return;
+
+        if (_applicationDurabilityMode == DurabilityMode.ServerlessWithOutbox)
+        {
+            describeDurabilityPassInbox();
+            return;
+        }
+
+        if (_applicationDurabilityMode is not (DurabilityMode.Balanced or DurabilityMode.Solo)) return;
+
+        discoverListenersFromConventions();
+
+        // Endpoint policies such as UseDurableLocalQueues() apply when an endpoint compiles, which a real start
+        // does as the transports initialize. Without this the queues just assigned describe with their defaults
+        foreach (var queue in Options.LocalRouting.AllQueues())
+        {
+            queue.Compile(this);
+        }
+    }
+
+    /// <summary>
+    /// GH-6122. Under <see cref="DurabilityMode.ServerlessWithOutbox" /> there are no local queues at run time, and a
+    /// locally handled message routes to the durability pass inbox. A lightweight start never reached that branch, so
+    /// every such message described as "no routes". Do what the real start does to routing -- read the local queue
+    /// configuration, remove the local transport, turn the local routing convention off, and put a pass inbox in
+    /// place -- but with an inbox that only describes: it reads no message store, is never stored as a sending agent,
+    /// and refuses to send
+    /// </summary>
+    private void describeDurabilityPassInbox()
+    {
+        var localTransport = Options.Transports.ForScheme(TransportConstants.Local) as LocalTransport;
+        var routesHandledMessageTypes = !Options.LocalRoutingConventionDisabled;
+
+        Options.Transports.RemoveLocal();
+        Options.Policies.DisableConventionalLocalRouting();
+
+        PassInbox = new DurabilityPassInbox(this, localTransport, routesHandledMessageTypes, describeOnly: true);
+
+        clearAllRouting();
     }
 
     // GH-4902. When nothing was set explicitly and every message store prefers the same envelope id layout --
@@ -140,7 +200,10 @@ public partial class WolverineRuntime
             // A lightweight run (codegen, describe, OpenAPI) only reads metadata and joins no cluster.
             if (!Options.LightweightMode)
             {
+                // GH-6242. A command started beside the running Balanced application joins with no workloads
+                Options.Durability.ApplyStartedBesideTheRunningApplication();
                 Options.Durability.ValidateWorkloads(Logger);
+                Options.WarnIfDeafToAgentCommands(Logger);
             }
 
             // Run after async extensions (which may mutate the options) and
@@ -375,6 +438,7 @@ public partial class WolverineRuntime
                     break;
 
                 case DurabilityMode.MediatorOnly:
+                    discoverLocalQueuesForLightweightDescription();
                     break;
             }
 
@@ -611,10 +675,30 @@ public partial class WolverineRuntime
     {
         if (_hasAppliedAsyncExtensions) return;
 
-        var asyncExtensions = _container.GetAllInstances<IAsyncWolverineExtension>();
-        foreach (var extension in asyncExtensions)
+        // GH-6117. An async extension may choose the durability mode. In a lightweight start, let it see and change the
+        // application's own mode rather than the MediatorOnly the lightweight start forced, keep what it chose for
+        // describing the routing, and force MediatorOnly again: a lightweight start never runs agents or transports
+        var lightweightStart = Options.LightweightMode && _applicationDurabilityMode.HasValue;
+        if (lightweightStart)
         {
-            await extension.Configure(Options);
+            Options.Durability.Mode = _applicationDurabilityMode!.Value;
+        }
+
+        try
+        {
+            var asyncExtensions = _container.GetAllInstances<IAsyncWolverineExtension>();
+            foreach (var extension in asyncExtensions)
+            {
+                await extension.Configure(Options);
+            }
+        }
+        finally
+        {
+            if (lightweightStart)
+            {
+                _applicationDurabilityMode = Options.Durability.Mode;
+                Options.Durability.Mode = DurabilityMode.MediatorOnly;
+            }
         }
 
         _hasAppliedAsyncExtensions = true;
@@ -844,12 +928,20 @@ public partial class WolverineRuntime
     private void startInMemoryScheduledJobs()
     {
         ScheduledJobs =
-            new InMemoryScheduledJobProcessor((ILocalQueue)Endpoints.AgentForLocalQueue(TransportConstants.Replies), Logger);
+            new InMemoryScheduledJobProcessor((ILocalQueue)Endpoints.AgentForLocalQueue(TransportConstants.Replies), Logger)
+            {
+                Clock = DurabilitySettings.Clock,
+                Index = InMemoryScheduled
+            };
 
         // Bit of a hack, but it's necessary. Came up in compliance tests
         if (Storage is NullMessageStore p)
         {
             p.ScheduledJobs = ScheduledJobs;
+
+            // GH-6187. Without a message store, scheduled messages live in memory, and that is what the store's
+            // scheduled message management works on
+            p.InMemory = InMemoryScheduled;
         }
     }
 
@@ -1434,10 +1526,7 @@ public partial class WolverineRuntime
             return Task.CompletedTask;
         }
 
-        Options.ExternalTransportsAreStubbed = true;
-        Options.Durability.DurabilityAgentEnabled = false;
-        Options.Durability.Mode = DurabilityMode.MediatorOnly;
-        Options.LightweightMode = true;
+        applyLightweightMode();
 
         // So that you get valid information in the describe command and other diagnostics
         foreach (var endpoint in Options.Transports.AllEndpoints())

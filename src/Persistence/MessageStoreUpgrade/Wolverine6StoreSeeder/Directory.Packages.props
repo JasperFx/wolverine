@@ -1,0 +1,8 @@
+<Project>
+    <!-- GH-6209. Stops the repository's central package management from applying here: the versions in the project
+         file are Wolverine 6.x's own dependency graph, which the 7.0 pins in the root Directory.Packages.props must not
+         touch -->
+    <PropertyGroup>
+        <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    </PropertyGroup>
+</Project>

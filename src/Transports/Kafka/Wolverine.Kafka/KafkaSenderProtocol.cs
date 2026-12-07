@@ -10,9 +10,10 @@ namespace Wolverine.Kafka;
 /// <summary>
 /// Sends batches over the shared producer of the topic's cluster, which its <see cref="KafkaProducerPool" /> disposes
 /// </summary>
-public class KafkaSenderProtocol : ISenderProtocol
+public class KafkaSenderProtocol : ISenderProtocolWithPing
 {
     private readonly KafkaTopic _topic;
+    private readonly KafkaTransport _producerTransport;
     private readonly LazyKafkaProducer _producer;
 
     /// <summary>
@@ -30,8 +31,15 @@ public class KafkaSenderProtocol : ISenderProtocol
     internal KafkaSenderProtocol(KafkaTopic topic, KafkaTransport producerTransport)
     {
         _topic = topic;
+        _producerTransport = producerTransport;
         _producer = producerTransport.ProducerFor(topic);
     }
+
+    /// <summary>
+    /// GH-6229. The sending circuit's resume probe. Reads the topic's metadata from the cluster rather than producing a
+    /// "ping" record into the topic, and answers true only when the cluster was reached
+    /// </summary>
+    public Task<bool> PingAsync() => _producerTransport.ProbeTopicAsync(_topic.TopicName);
 
     public async Task SendBatchAsync(ISenderCallback callback, OutgoingMessageBatch batch)
     {

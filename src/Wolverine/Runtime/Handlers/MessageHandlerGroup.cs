@@ -1,3 +1,4 @@
+using JasperFx;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Wolverine.Transports.Local;
@@ -117,14 +118,19 @@ public class AmbiguousHandlerChainException : Exception
         $"({MessageHandlerGroup.Describe(chains)}), " +
         "so there is no single chain for it. Use HandlerGraph.ChainsFor(messageType) for all of them, or HandlerGraph.ChainFor(messageType, handlerType) for one.")
     {
+        HelpLink = WolverineErrorReference.For("ambiguous-handler-chain-exception");
         MessageType = messageType;
     }
 
     // GH-5138. The same ambiguity, met by a request for one response from a message type with several chains
     internal AmbiguousHandlerChainException(Type messageType, string message) : base(message)
     {
+        HelpLink = WolverineErrorReference.For("ambiguous-handler-chain-exception");
         MessageType = messageType;
     }
 
     public Type MessageType { get; }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }

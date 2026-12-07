@@ -54,8 +54,8 @@ internal partial class PostgresqlMessageStore : MessageDatabase<NpgsqlConnection
 
     /// <summary>
     /// Row-count threshold below which <see cref="FetchCountsAsync"/> abandons the cheap
-    /// <c>pg_class.reltuples</c> estimate for the outgoing and dead letter tables and issues a
-    /// literal <c>select count(*)</c> instead. See GH-3885.
+    /// <c>pg_class.reltuples</c> estimate for the outgoing and dead letter tables, and for each partition of a
+    /// partitioned inbox, and issues a literal <c>select count(*)</c> instead. See GH-3885 and GH-6175.
     /// <para>
     /// The trade-off: PostgreSQL's autoanalyze only fires after roughly
     /// <c>50 + 0.1 * reltuples</c> tuples have changed, so a *small* table effectively never
@@ -71,6 +71,7 @@ internal partial class PostgresqlMessageStore : MessageDatabase<NpgsqlConnection
 
     private readonly string _deleteOutgoingEnvelopesSql;
     private readonly string _discardAndReassignOutgoingSql;
+    private readonly string _discardAndClaimOutgoingSql;
     private readonly string _findAtLargeEnvelopesSql;
     private readonly string _reassignIncomingSqlPrefix;
     private readonly string _reassignIncomingSqlSuffix;
@@ -174,6 +175,10 @@ internal partial class PostgresqlMessageStore : MessageDatabase<NpgsqlConnection
 
         _discardAndReassignOutgoingSql = _deleteOutgoingEnvelopesSql +
                                          $";update {QuotedSchemaName}.{DatabaseConstants.OutgoingTable} set owner_id = @node where id = ANY(@rids)";
+
+        // GH-6215: a node claims only the rows that are still unowned, so two nodes recovering the same destination at
+        // once never both take a row. Releasing rows back to any node stays unconditional
+        _discardAndClaimOutgoingSql = _discardAndReassignOutgoingSql + $" and owner_id = {TransportConstants.AnyNode}";
 
         // GH-4216: _markEnvelopeAsHandledById is no longer rebuilt here. It carries partition-aware logic now,
         // and rebuilding it in this constructor both dropped that logic and did so in the one provider that
@@ -537,9 +542,13 @@ where c.relname = '{tableName}';";
         // Without it the stuck-scheduled-poller health signal read PersistedCounts.Scheduled, which
         // counts envelopes that are simply not due yet, and reported a stuck poller for any deliberate
         // delay longer than (check interval x threshold).
+        //
+        // GH-6181: "due" is the application's clock, as it is for the poller, so a message scheduled under a test
+        // clock is not counted as due (and the poller as stuck) while that clock says it is not
         await using var reader = await CreateCommand(
-                $"select status, count(*), count(*) filter (where {DatabaseConstants.ExecutionTime} <= now()) " +
+                $"select status, count(*), count(*) filter (where {DatabaseConstants.ExecutionTime} <= :now) " +
                 $"from {QuotedSchemaName}.{DatabaseConstants.IncomingTable} group by status")
+            .With("now", Durability.Clock.GetUtcNow())
             .ExecuteReaderAsync();
 
         // Zero rather than null: this store DOES report the due count, so "no scheduled envelopes at
@@ -578,6 +587,11 @@ where c.relname = '{tableName}';";
         // scales the estimate by the current relation size.
         // If any partition has data (pg_relation_size > 0) but stale stats
         // (reltuples <= 0), we fall back to exact GROUP BY count.
+        //
+        // GH-6175: and, as estimateTableCount does for the outgoing and dead letter tables (GH-3885), a partition whose
+        // estimate is below ExactCountThreshold is counted exactly. Autoanalyze needs ~(50 + 0.1 * reltuples) changed
+        // tuples to fire, so once it ran while messages were in flight, a small, quiet partition kept reporting them
+        // long after they were handled and deleted.
         var sql = $@"
 select p.partition_name, c.reltuples,
        pg_catalog.pg_relation_size(c.oid) as relation_size,
@@ -596,6 +610,7 @@ join (values
 join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{SchemaName}';";
 
         var needsFallback = false;
+        List<string>? smallPartitions = null;
 
         await using (var reader = await CreateCommand(sql).ExecuteReaderAsync())
         {
@@ -614,18 +629,13 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
                     break;
                 }
 
-                switch (partitionName)
+                if (estimate < ExactCountThreshold)
                 {
-                    case "Incoming":
-                        counts.Incoming = (int)estimate;
-                        break;
-                    case "Scheduled":
-                        counts.Scheduled = (int)estimate;
-                        break;
-                    case "Handled":
-                        counts.Handled = (int)estimate;
-                        break;
+                    (smallPartitions ??= []).Add(partitionName);
+                    continue;
                 }
+
+                setPartitionCount(counts, partitionName, (int)estimate);
             }
 
             await reader.CloseAsync();
@@ -634,6 +644,32 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
         if (needsFallback)
         {
             await fetchCountsWithGroupBy(counts);
+            return;
+        }
+
+        if (smallPartitions == null) return;
+
+        // count(*) is cheap at that size, and only the small partitions pay for it
+        foreach (var partitionName in smallPartitions)
+        {
+            var exact = await exactTableCount($"{DatabaseConstants.IncomingTable}_{partitionName.ToLowerInvariant()}");
+            setPartitionCount(counts, partitionName, exact);
+        }
+    }
+
+    private static void setPartitionCount(PersistedCounts counts, string partitionName, int count)
+    {
+        switch (partitionName)
+        {
+            case "Incoming":
+                counts.Incoming = count;
+                break;
+            case "Scheduled":
+                counts.Scheduled = count;
+                break;
+            case "Handled":
+                counts.Handled = count;
+                break;
         }
     }
 
@@ -656,7 +692,8 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
 
     public override async Task DiscardAndReassignOutgoingAsync(Envelope[] discards, Envelope[] reassigned, int nodeId)
     {
-        await using var cmd = CreateCommand(_discardAndReassignOutgoingSql)
+        var sql = nodeId == TransportConstants.AnyNode ? _discardAndReassignOutgoingSql : _discardAndClaimOutgoingSql;
+        await using var cmd = CreateCommand(sql)
             .WithEnvelopeIds("ids", discards)
             .With("node", nodeId)
             .WithEnvelopeIds("rids", reassigned);
@@ -818,7 +855,9 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
             if (await tx.TryGetGlobalTxLock(Settings.ScheduledJobLockId, cancellationToken) == AttainLockResult.Success)
             {
                 var builder = new DbCommandBuilder(conn);
-                WriteLoadScheduledEnvelopeSql(builder, DateTimeOffset.UtcNow);
+                // GH-6181: due as the application's clock reads it, the clock every scheduled time was computed from
+                var now = durabilitySettings.Clock.GetUtcNow();
+                WriteLoadScheduledEnvelopeSql(builder, now);
                 await using var cmd = builder.Compile();
                 cmd.Connection = conn;
                 cmd.Transaction = tx;
@@ -848,14 +887,21 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
 
                 var (promotableIds, promotableUris) = toIdAndUriArrays(envelopes);
 
-                await using var reassign = conn.CreateCommand(_reassignIncomingSqlPrefix + restartIncomingStaleClock + _reassignIncomingSqlSuffix);
+                // GH-6190: the read above takes no row locks, so a row cancelled (deleted) or rescheduled (moved
+                // later) since then is not promoted here, and only the rows this statement claimed may run
+                await using var reassign = conn.CreateCommand(_reassignIncomingSqlPrefix + restartIncomingStaleClock +
+                                                              _reassignIncomingSqlSuffix +
+                                                              $" and target.{DatabaseConstants.ExecutionTime} <= @now" +
+                                                              $" returning target.{DatabaseConstants.Id}, target.{DatabaseConstants.ReceivedAt}");
                 reassign.Transaction = tx;
-                await reassign
+                reassign
                     .With("owner", durabilitySettings.AssignedNodeNumber)
                     .With("ids", promotableIds)
                     .With("uris", promotableUris)
-                    .ExecuteNonQueryAsync(_cancellation);
+                    .With("now", now);
 
+                var claimed = await DatabasePersistence.ReadClaimedRowsAsync(reassign, _cancellation);
+                envelopes = DatabasePersistence.ClaimedByPromotion(envelopes, claimed);
 
                 await tx.CommitAsync(cancellationToken);
 
@@ -1170,6 +1216,12 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
             yield return new RecurringMessagesTable(SchemaName);
         }
 
+        // GH-3475. The broker's handles on natively scheduled messages — Main store only, behind its opt-in
+        if (NativeScheduledMessages.Enabled)
+        {
+            yield return new NativeScheduledTable(SchemaName);
+        }
+
         foreach (var table in _externalTables)
         {
             yield return table;
@@ -1288,6 +1340,9 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
         
         return storage;
     }
+
+    // GH-3475. This provider creates the wolverine_native_scheduled table
+    protected override bool NativeScheduledSupported => true;
 
     protected override void writeMessageIdArrayQueryList(DbCommandBuilder builder, Guid[] messageIds)
     {

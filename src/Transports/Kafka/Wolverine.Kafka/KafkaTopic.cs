@@ -1,3 +1,4 @@
+using JasperFx.Core;
 using Dekaf.Admin;
 using Dekaf.Errors;
 using Dekaf.Protocol;
@@ -19,6 +20,57 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     [IgnoreDescription]
     public KafkaTransport Parent { get; }
 
+    // GH-6128. Rebuilds of this topic's listener since a consumer last worked. Kept here, not on the listener,
+    // because every rebuild replaces the listener. GH-6227: counted per cluster, so under broker-per-tenant a healthy
+    // cluster's consumer no longer resets the back-off of a failing tenant's
+    private readonly Dictionary<KafkaTransport, int> _consumerRebuilds = new();
+
+    internal static readonly TimeSpan FirstConsumerRebuildDelay = TimeSpan.FromSeconds(5);
+    internal static readonly TimeSpan MaximumConsumerRebuildDelay = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// The first rebuild delay, <see cref="FirstConsumerRebuildDelay"/>. A test seam
+    /// </summary>
+    internal TimeSpan ConsumerRebuildBaseDelay { get; set; } = FirstConsumerRebuildDelay;
+
+    /// <summary>
+    /// GH-6128. How long to wait before rebuilding this topic's listener after its consumer stopped for good: 5
+    /// seconds, doubling with each rebuild that did not help, up to 2 minutes. A credential rotation or an ACL
+    /// change is usually over within the first few, and a lasting outage costs one error line every 2 minutes.
+    /// </summary>
+    internal TimeSpan NextConsumerRebuildDelay() => NextConsumerRebuildDelay(Parent);
+
+    /// <summary>
+    /// GH-6227. <see cref="NextConsumerRebuildDelay()"/> for the listener on one cluster: the topic's own, or a
+    /// tenant's under broker-per-tenant
+    /// </summary>
+    internal TimeSpan NextConsumerRebuildDelay(KafkaTransport cluster)
+    {
+        int rebuilds;
+        lock (_consumerRebuilds)
+        {
+            _consumerRebuilds.TryGetValue(cluster, out rebuilds);
+            _consumerRebuilds[cluster] = ++rebuilds;
+        }
+
+        var delay = ConsumerRebuildBaseDelay * Math.Pow(2, Math.Min(rebuilds - 1, 10));
+        return delay < MaximumConsumerRebuildDelay ? delay : MaximumConsumerRebuildDelay;
+    }
+
+    internal void ConsumerProvedHealthy() => ConsumerProvedHealthy(Parent);
+
+    /// <summary>
+    /// GH-6227. The consumer on this cluster delivered a record, or went a while without the error, so its next
+    /// rebuild starts from the shortest delay again. Other clusters' back-off is left alone
+    /// </summary>
+    internal void ConsumerProvedHealthy(KafkaTransport cluster)
+    {
+        lock (_consumerRebuilds)
+        {
+            _consumerRebuilds.Remove(cluster);
+        }
+    }
+
     public KafkaTopic(KafkaTransport parent, string topicName, EndpointRole role) : base(new Uri($"{parent.Protocol}://topic/" + topicName), role)
     {
         Parent = parent;
@@ -38,6 +90,12 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     {
         return true;
     }
+
+    // GH-6225. A retry tier is bound to its source listener's sticky handler chains (GH-6169) so that it runs them,
+    // but it is not a place to publish to: MoveToKafkaRetryTopicContinuation produces into it with the cluster's
+    // producer. As a send target, local routing sent a sticky handler's message type to every tier as well as to the
+    // source topic, and each tier ran the handler again
+    protected internal override bool supportsSending => RetryTierDelay == null;
 
     [ChildDescription]
     public KafkaTopicSpecification Specification { get; } = new();
@@ -146,19 +204,64 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     }
 
     /// <summary>
-    /// Gets the effective consumer options for this topic, inheriting the parent's connection settings and
-    /// GroupId where the topic does not set them
+    /// Gets the effective consumer options for this topic, inheriting the parent's connection settings, GroupId,
+    /// IsolationLevel and MaxPollInterval where the topic does not set them
     /// </summary>
     internal KafkaConsumerOptions GetEffectiveConsumerConfig()
     {
         if (ConsumerConfig != null)
         {
+            // Not GroupInstanceId: every consumer in a group needs an instance id of its own, so a second consumer
+            // with the node's id would be refused by the broker
             ConsumerConfig.InheritClientDefaultsFrom(Parent.ConsumerConfig);
             ConsumerConfig.GroupId ??= Parent.ConsumerConfig.GroupId;
+            ConsumerConfig.IsolationLevel ??= Parent.ConsumerConfig.IsolationLevel;
+
+            // GH-6101: a retry tier, or a topic set up with BeginAtEarliest(), runs handlers as long as the node's
+            // other listeners do
+            ConsumerConfig.MaxPollInterval ??= Parent.ConsumerConfig.MaxPollInterval;
         }
 
         return ConsumerConfig ?? Parent.ConsumerConfig;
     }
+
+    /// <summary>
+    /// GH-6109. The consumer options this topic's listener builds its consumer from on the default cluster. As
+    /// <see cref="GetEffectiveConsumerConfig" />, except that a listener without consumer options of its own, which
+    /// shares the transport's group, gets a <c>group.instance.id</c> of its own derived from the node-wide one (see
+    /// <see cref="ListenerGroupInstanceId" />). Every consumer in a group needs its own id: with the node-wide id on
+    /// every listener the broker refused all but one of them with UNRELEASED_INSTANCE_ID.
+    /// </summary>
+    internal KafkaConsumerOptions GetListenerConsumerConfig()
+    {
+        var config = GetEffectiveConsumerConfig();
+        if (ConsumerConfig != null || config.GroupInstanceId.IsEmpty()) return config;
+
+        // A copy, so the transport's own options keep the node-wide id for the next listener to derive from
+        config = config.Clone();
+        config.GroupInstanceId = ListenerGroupInstanceId(config.GroupInstanceId!);
+        return config;
+    }
+
+    /// <summary>
+    /// GH-6109. The <c>group.instance.id</c> a listener without consumer options of its own uses under a node-wide
+    /// <c>UseStaticMembership(...)</c>: the node's id and the endpoint name, as <c>{node}-{endpoint}</c>. Stable
+    /// across restarts of the node, because both parts are, and distinct for each listener on it, because endpoint
+    /// names are. Kafka accepts only letters, digits, '.', '_' and '-', up to 249 characters, so anything else
+    /// becomes '_' and a longer id keeps its first characters and ends in a hash of the whole.
+    /// </summary>
+    internal string ListenerGroupInstanceId(string nodeInstanceId)
+    {
+        var id = System.Text.RegularExpressions.Regex.Replace($"{nodeInstanceId}-{EndpointName}",
+            @"[^a-zA-Z0-9._\-]", "_");
+        if (id.Length <= MaximumGroupInstanceIdLength) return id;
+
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(id)))
+            [..16].ToLowerInvariant();
+        return id[..(MaximumGroupInstanceIdLength - hash.Length - 1)] + "-" + hash;
+    }
+
+    internal const int MaximumGroupInstanceIdLength = 249;
 
     /// <summary>
     /// Gets the effective producer options for this topic, inheriting the parent's connection settings where
@@ -189,7 +292,7 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     {
         EnvelopeMapper ??= BuildMapper(runtime);
 
-        var config = GetEffectiveConsumerConfig();
+        var config = GetListenerConsumerConfig();
 
         ApplyHotTailConfig(config, runtime);
 
@@ -199,11 +302,7 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
         KafkaOffsetCommitter.ApplyTo(config, CommitMode);
 
         var topicNames = listenedTopicNames;
-        var rebalance = new KafkaRebalanceRelay();
-        var listener = new KafkaListener(this, config,
-            Parent.CreateConsumer(config, rebalance), topicNames, receiver,
-            runtime.LoggerFactory.CreateLogger<KafkaListener>(),
-            runtime.DurabilitySettings.DrainTimeout, null, rebalance);
+        var listener = buildDefaultClusterListener(runtime, receiver, config, topicNames);
 
         // Broker-per-tenant (GH-3303): the shared listener consumes the default cluster. Each tenant runs its
         // own listener on its own cluster, stamping the tenant id onto inbound envelopes via TenantIdRule.
@@ -217,15 +316,22 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
             var compound = new CompoundListener(Uri);
             compound.Inner.Add(listener);
 
+            // GH-6227. A cluster's listener whose consumer stopped for good is rebuilt inside the compound, so a
+            // failing tenant no longer restarts the default cluster's consumer and every other tenant's with it
+            listener.RebuildsWithin(compound, () =>
+            {
+                var rebuiltConfig = GetListenerConsumerConfig();
+                ApplyHotTailConfig(rebuiltConfig, runtime);
+                KafkaOffsetCommitter.ApplyTo(rebuiltConfig, CommitMode);
+                return buildDefaultClusterListener(runtime, receiver, rebuiltConfig, topicNames);
+            });
+
             foreach (var tenant in Parent.Tenants)
             {
-                var tenantConfig = cloneConsumerConfigForTenant(config, tenant);
                 var tenantReceiver = new ReceiverWithRules(receiver, [new TenantIdRule(tenant.TenantId)]);
-                var tenantRebalance = new KafkaRebalanceRelay();
-                var tenantListener = new KafkaListener(this, tenantConfig,
-                    tenant.Transport.CreateConsumer(tenantConfig, tenantRebalance), topicNames, tenantReceiver,
-                    runtime.LoggerFactory.CreateLogger<KafkaListener>(), runtime.DurabilitySettings.DrainTimeout,
-                    tenant.Transport, tenantRebalance);
+                var tenantListener = buildTenantListener(runtime, tenant, tenantReceiver, topicNames);
+                tenantListener.RebuildsWithin(compound,
+                    () => buildTenantListener(runtime, tenant, tenantReceiver, topicNames));
                 compound.Inner.Add(tenantListener);
             }
 
@@ -235,17 +341,57 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
         return ValueTask.FromResult<IListener>(listener);
     }
 
-    /// <summary>
-    /// Clone an already-resolved effective consumer config (commit strategy + hot-tail already applied) and
-    /// re-point it at the tenant's cluster. The GroupId is deliberately preserved unchanged — each tenant is a
-    /// separate cluster, so offsets are isolated and there is no reason to suffix the group id (GH-3303).
-    /// </summary>
-    internal static KafkaConsumerOptions cloneConsumerConfigForTenant(KafkaConsumerOptions source, KafkaTenant tenant)
+    private KafkaListener buildDefaultClusterListener(IWolverineRuntime runtime, IReceiver receiver,
+        KafkaConsumerOptions config, string[] topicNames)
     {
-        var clone = source.Clone();
-        clone.BootstrapServers = tenant.Transport.ConsumerConfig.BootstrapServers;
+        var rebalance = new KafkaRebalanceRelay();
+        return new KafkaListener(this, config,
+            Parent.CreateConsumer(config, rebalance), topicNames, receiver,
+            runtime.LoggerFactory.CreateLogger<KafkaListener>(),
+            runtime.DurabilitySettings.DrainTimeout, null, rebalance);
+    }
 
-        return clone;
+    private KafkaListener buildTenantListener(IWolverineRuntime runtime, KafkaTenant tenant, IReceiver tenantReceiver,
+        string[] topicNames)
+    {
+        var tenantConfig = GetTenantConsumerConfig(tenant);
+        ApplyHotTailConfig(tenantConfig, runtime);
+        KafkaOffsetCommitter.ApplyTo(tenantConfig, CommitMode);
+
+        var tenantRebalance = new KafkaRebalanceRelay();
+        return new KafkaListener(this, tenantConfig,
+            tenant.Transport.CreateConsumer(tenantConfig, tenantRebalance), topicNames, tenantReceiver,
+            runtime.LoggerFactory.CreateLogger<KafkaListener>(), runtime.DurabilitySettings.DrainTimeout,
+            tenant.Transport, tenantRebalance);
+    }
+
+    /// <summary>
+    /// The consumer options for this topic's listener on a tenant's own cluster (GH-3303): the tenant's bootstrap
+    /// servers, TLS and credentials, and this topic's other consumer overrides on top of the tenant's consumer
+    /// options, just as the tenant's producers use the tenant's options (GH-6100). The GroupId is not suffixed —
+    /// each tenant is a separate cluster, so offsets are isolated.
+    /// </summary>
+    internal KafkaConsumerOptions GetTenantConsumerConfig(KafkaTenant tenant)
+    {
+        var config = ConsumerConfig?.Clone() ?? new KafkaConsumerOptions();
+
+        // GetEffectiveConsumerConfig() fills the topic's unset group and client ids in from the default cluster. Those
+        // are the default cluster's identities rather than the topic's own, so the tenant's take their place
+        if (config.GroupId == Parent.ConsumerConfig.GroupId) config.GroupId = null;
+        if (config.ClientId == Parent.ConsumerConfig.ClientId) config.ClientId = null;
+
+        config.ConnectLike(tenant.Transport.ConsumerConfig);
+        config.InheritDefaultsFrom(tenant.Transport.ConsumerConfig);
+
+        // GH-6109: as on the default cluster, a topic with consumer options of its own, a retry tier included, keeps
+        // only its own group.instance.id. The node's is the one plain listener's, and every consumer in a group needs
+        // one of its own
+        if (ConsumerConfig != null) config.GroupInstanceId = ConsumerConfig.GroupInstanceId;
+
+        // GH-6109: and a plain listener derives an id of its own from the node's, exactly as on the default cluster
+        else if (config.GroupInstanceId.IsNotEmpty()) config.GroupInstanceId = ListenerGroupInstanceId(config.GroupInstanceId!);
+
+        return config;
     }
 
     /// <summary>
@@ -311,21 +457,12 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
 
     public async ValueTask<bool> CheckAsync()
     {
-        // Can't do anything about this
-        if (Parent.Usage == KafkaUsage.ConsumeOnly) return true;
-
         if (TopicName == WolverineTopicsName) return true; // don't care, this is just a marker
-        try
-        {
-            await using var client = await Parent.CreateProducerAsync(GetEffectiveProducerConfig());
-            await client.ProduceAsync(TopicName, "ping", "ping"u8.ToArray(), CancellationToken.None);
 
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
+        // GH-6132. Reads the topic's metadata rather than producing a "ping" record into it, so a check writes
+        // nothing and never creates a missing topic. That also makes it meaningful for a consume-only application,
+        // which it used to skip because it could not produce
+        return await Parent.TopicsExistAsync([TopicName]);
     }
 
     public async ValueTask TeardownAsync(ILogger logger)

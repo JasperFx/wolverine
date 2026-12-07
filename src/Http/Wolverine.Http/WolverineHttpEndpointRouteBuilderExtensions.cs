@@ -36,7 +36,11 @@ public class WolverineRequiredException : Exception
         "Wolverine is either not added to this application through IHostBuilder.UseWolverine() or is invalid",
         innerException)
     {
+        HelpLink = WolverineErrorReference.For("wolverine-required-exception");
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }
 
 public static class WolverineHttpEndpointRouteBuilderExtensions
@@ -195,6 +199,15 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
         services.AddSingleton<MatcherPolicy, ContentTypeEndpointSelectorPolicy>();
 
         services.AddSingleton<ICapabilityDescriptor, HttpCapabilityDescriptor>();
+
+#if NET11_0_OR_GREATER
+        // GH-6113. ASP.NET Core 11's OpenAPI generator describes every response of an endpoint with a nullable
+        // return as oneOf [null, T], but Wolverine answers a null resource with an empty 404/204 and never writes
+        // that null. ConfigureAll reaches every named document from AddOpenApi(name), and costs nothing in an
+        // application that never calls AddOpenApi().
+        services.ConfigureAll<Microsoft.AspNetCore.OpenApi.OpenApiOptions>(options =>
+            options.AddOperationTransformer(new Wolverine.Http.Metadata.NullResourceResponseTransformer()));
+#endif
 
         // Issue #84 — surface the Wolverine HTTP graph as an
         // IHttpGraphUsageSource so ServiceCapabilities.HttpGraphs picks

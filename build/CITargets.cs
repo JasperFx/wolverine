@@ -1045,6 +1045,30 @@ partial class Build
     //
     // Note the root namespace `MartenTests` cannot be an *include* list entry — every shard's display names
     // start with it — which is precisely why the catch-all has to be the negation.
+    //
+    // GH-6163: CIMartenDistribution grew back to 17:31 and 17:29 of the 20 minute cap on main (runs 47126586149
+    // and 47173742063, 2026-12-03: ~2.5m of build and docker, ~15m of tests for 523 tests), most of the
+    // growth from the natural key matrices added to AggregateHandlerWorkflow since the split above. It is split again
+    // by CLASS, the way CIRabbitMQ was (#6141). Per-class times from run 47173742063's log:
+    //
+    //   natural_key_load_matrix                                  197.4s
+    //   natural_key_load_matrix_with_conjoined_tenancy           110.8s
+    //   natural_key_explicit_key_type                             24.6s
+    //   natural_key_decider_workflow                              18.9s
+    //   natural_key_aggregate_handler_workflow                    11.4s
+    //   natural_key_nullable_mapped_and_batched                    8.6s
+    //   tenant_partitioned_natural_key_aggregate                   6.7s
+    //   natural_key_read_aggregate                                 6.3s
+    //   MultiStream.multi_stream_batched_fetches_with_natural_keys 5.0s
+    //   natural_key_ambiguous_command                              3.2s
+    //   MultiStream.multi_stream_batched_fetches                  35.9s   (not natural keys: here for balance)
+    //   tenant_partitioned_aggregate_matrix                       16.2s   (not natural keys: here for balance)
+    //                                                            ~445s    -> CIMartenNaturalKeys
+    //   the rest of CIMartenDistribution's namespaces            ~448s    -> CIMartenDistribution
+    //
+    // CIMartenDistribution is its namespaces minus that class list, so a newly added class in one of them
+    // still runs there. The prefix matcher appends '.', so each entry takes that class only (the
+    // natural_key_load_matrix entry does not also take natural_key_load_matrix_with_conjoined_tenancy).
 
     AbsolutePath MartenTests => RootDirectory / "src" / "Persistence" / "MartenTests" / "MartenTests.csproj";
 
@@ -1058,6 +1082,23 @@ partial class Build
         "MartenTests.AncillaryStores",
         "MartenTests.Requirements",
         "MartenTests.Sample"
+    ];
+
+    // GH-6163: carved out of MartenDistributionNamespaces by class, see the measured numbers above.
+    static readonly string[] MartenNaturalKeysShard =
+    [
+        "MartenTests.AggregateHandlerWorkflow.natural_key_load_matrix",
+        "MartenTests.AggregateHandlerWorkflow.natural_key_load_matrix_with_conjoined_tenancy",
+        "MartenTests.AggregateHandlerWorkflow.natural_key_explicit_key_type",
+        "MartenTests.AggregateHandlerWorkflow.natural_key_decider_workflow",
+        "MartenTests.AggregateHandlerWorkflow.natural_key_aggregate_handler_workflow",
+        "MartenTests.AggregateHandlerWorkflow.natural_key_nullable_mapped_and_batched",
+        "MartenTests.AggregateHandlerWorkflow.tenant_partitioned_natural_key_aggregate",
+        "MartenTests.AggregateHandlerWorkflow.natural_key_read_aggregate",
+        "MartenTests.AggregateHandlerWorkflow.MultiStream.multi_stream_batched_fetches_with_natural_keys",
+        "MartenTests.AggregateHandlerWorkflow.natural_key_ambiguous_command",
+        "MartenTests.AggregateHandlerWorkflow.MultiStream.multi_stream_batched_fetches",
+        "MartenTests.AggregateHandlerWorkflow.tenant_partitioned_aggregate_matrix"
     ];
 
     // "MartenTests.Persistence" also claims MartenTests.Persistence.Sagas, which is where most of that
@@ -1092,11 +1133,25 @@ partial class Build
 
     /// <summary>
     /// Marten shard 1: multi-node agent distribution — the single most expensive namespace in the suite —
-    /// plus the aggregate handler workflow tests and ancillary stores.
+    /// plus the aggregate handler workflow tests and ancillary stores, less the classes
+    /// <see cref="CIMartenNaturalKeys"/> takes.
     /// </summary>
     Target CIMartenDistribution => _ => _
         .ProceedAfterFailure()
-        .Executes(() => runMartenShard(includeNamespaces(MartenDistributionNamespaces)));
+        .Executes(() =>
+        {
+            var namespaces = includeNamespaces(MartenDistributionNamespaces);
+            var notNaturalKeys = excludeNamespaces(MartenNaturalKeysShard);
+            runMartenShard(t => namespaces(t) && notNaturalKeys(t));
+        });
+
+    /// <summary>
+    /// Marten shard 4: the natural key matrices of AggregateHandlerWorkflow, plus two more of its classes for
+    /// balance (GH-6163). See <see cref="MartenNaturalKeysShard"/>.
+    /// </summary>
+    Target CIMartenNaturalKeys => _ => _
+        .ProceedAfterFailure()
+        .Executes(() => runMartenShard(includeNamespaces(MartenNaturalKeysShard)));
 
     /// <summary>
     /// Marten shard 2: multi-tenancy (the second most expensive namespace, since it provisions tenant
@@ -1139,6 +1194,24 @@ partial class Build
             StartDockerServices("oracle");
 
             RunTestProject(oracleTests);
+        });
+
+    /// <summary>
+    /// GH-6209. A message store built and filled by the published Wolverine 6.x packages, upgraded by 7.0, on every
+    /// relational store. The tests build the 6.x seeder (src/Persistence/MessageStoreUpgrade/Wolverine6StoreSeeder,
+    /// outside the solutions) themselves, restoring its 6.x packages from nuget.org.
+    /// </summary>
+    Target CIMessageStoreUpgrade => _ => _
+        .ProceedAfterFailure()
+        .Executes(() =>
+        {
+            var upgradeTests = RootDirectory / "src" / "Persistence" / "MessageStoreUpgrade" / "MessageStoreUpgradeTests" /
+                               "MessageStoreUpgradeTests.csproj";
+
+            BuildTestProjects(upgradeTests);
+            StartDockerServices("postgresql", "sqlserver", "mysql", "oracle");
+
+            RunTestProject(upgradeTests);
         });
 
     AbsolutePath EfCoreTests => RootDirectory / "src" / "Persistence" / "EfCoreTests" / "EfCoreTests.csproj";
@@ -1257,30 +1330,18 @@ partial class Build
             // GH-5082: the spec writer (write-specs), which moved here from bobcat import-event-model --specs
             var specWriterTests = RootDirectory / "src" / "Bobcat" / "Wolverine.Bobcat.EventModel.Tests" / "Wolverine.Bobcat.EventModel.Tests.csproj";
 
-            // The samples dogfooding the library. Neither ran in any CI lane before, which is how both
-            // sat unable to start a host (no runtime compiler since GH-2876, and the test assembly
-            // adopted as the application assembly) with nobody noticing.
-            var incidents = RootDirectory / "src" / "Samples" / "IncidentService" / "IncidentService.Tests" / "IncidentService.Tests.csproj";
-            var processManager = RootDirectory / "src" / "Samples" / "ProcessManagerViaHandlers" /
-                                 "ProcessManagerViaHandlers.Tests" / "ProcessManagerViaHandlers.Tests.csproj";
-
-            // GH-5553 / GH-5554 / GH-5556: the saga fault and compensation specifications, Acceptance specs until built
-            var sagaFaults = RootDirectory / "src" / "Samples" / "SagaFaults" / "SagaFaults.Specs" / "SagaFaults.Specs.csproj";
-
-            // GH-5415: the event-sourced saga specifications, on Marten, Polecat and Fisher
-            var eventSourcedSagas = RootDirectory / "src" / "Samples" / "EventSourcedSagas" / "EventSourcedSagas.Specs" / "EventSourcedSagas.Specs.csproj";
-
-            // GH-5672 / GH-5673 / GH-5674: the workflow samples of the sagas vs durable workflows evaluation
-            var sagaWorkflows = RootDirectory / "src" / "Samples" / "SagaWorkflows" / "SagaWorkflows.Specs" / "SagaWorkflows.Specs.csproj";
-
-            BuildTestProjects(tests, httpTests, storeOnlyTests, specWriterTests, incidents, processManager, sagaFaults, eventSourcedSagas, sagaWorkflows);
+            // GH-6188: the sample suites that ran here (IncidentService, ProcessManagerViaHandlers, SagaFaults,
+            // EventSourcedSagas, SagaWorkflows) moved to CritterStackSamples. Their framework checks stayed: the
+            // event-sourced saga checks are in Wolverine.Bobcat.Tests (EventSourcedSagas/), the GH-5004 spec-manifest
+            // check in Wolverine.Bobcat.Http.Tests (Incidents/).
+            BuildTestProjects(tests, httpTests, storeOnlyTests, specWriterTests);
 
             // The store-agnostic specs (GH-4892, GH-4920, GH-4921) run on Marten, Polecat AND Fisher, and
             // Polecat needs SQL Server. Without it every Polecat fixture fails to start, which surfaced as a
             // NullReferenceException in DisposeAsync rather than as the connection failure it was.
             StartDockerServices("postgresql", "sqlserver");
 
-            RunTestProjects([tests, httpTests, storeOnlyTests, specWriterTests, incidents, processManager, sagaFaults, eventSourcedSagas, sagaWorkflows]);
+            RunTestProjects([tests, httpTests, storeOnlyTests, specWriterTests]);
         });
 
     Target CIKafka => _ => _
@@ -1416,17 +1477,56 @@ partial class Build
             }
         });
 
+    // ─── RabbitMQ CI Targets ───────────────────────────────────────────
+    //
+    // Wolverine.RabbitMQ.Tests is sharded two ways by CLASS. As one job it ran 18:22 of the 20 minute cap on
+    // main (run 47126586149, 2026-12-03: ~3.7m of build and docker, ~15.75m of tests for 655 tests) and was
+    // cancelled at the cap on #6141. Per-class times from that run's log:
+    //
+    //   leader_election                               168.8s
+    //   native_ack_global_partitioning_failover       129.5s
+    //   Bugs.Bug_1716_weird_serialization_issue       120.5s   (not clustering: here for balance)
+    //   leader_pinned_listener                         26.6s
+    //   multi_node_exclusive_listener_failover         22.2s
+    //   multi_node_exclusive_listener_recovery         12.0s
+    //                                                 ~480s    -> CIRabbitMQCluster
+    //   everything else                               ~465s    -> CIRabbitMQ
+    //
+    // CIRabbitMQ is the negation of the cluster list, so a newly added class always runs somewhere. The prefix
+    // matcher appends '.', so each entry takes that class only.
+    static readonly string[] RabbitMqClusterShard =
+    [
+        "Wolverine.RabbitMQ.Tests.leader_election",
+        "Wolverine.RabbitMQ.Tests.native_ack_global_partitioning_failover",
+        "Wolverine.RabbitMQ.Tests.Bugs.Bug_1716_weird_serialization_issue",
+        "Wolverine.RabbitMQ.Tests.leader_pinned_listener",
+        "Wolverine.RabbitMQ.Tests.multi_node_exclusive_listener_failover",
+        "Wolverine.RabbitMQ.Tests.multi_node_exclusive_listener_recovery"
+    ];
+
+    void runRabbitMqShard(Func<WorkerTest, bool> testFilter)
+    {
+        var rabbitTests = RootDirectory / "src" / "Transports" / "RabbitMQ" / "Wolverine.RabbitMQ.Tests" / "Wolverine.RabbitMQ.Tests.csproj";
+
+        BuildTestProjects(rabbitTests);
+        StartDockerServices("rabbitmq", "postgresql", "sqlserver");
+
+        RunTestProject(rabbitTests, testFilter: testFilter);
+    }
+
+    /// <summary>
+    /// RabbitMQ shard 1: everything except <see cref="RabbitMqClusterShard"/>.
+    /// </summary>
     Target CIRabbitMQ => _ => _
         .ProceedAfterFailure()
-        .Executes(() =>
-        {
-            var rabbitTests = RootDirectory / "src" / "Transports" / "RabbitMQ" / "Wolverine.RabbitMQ.Tests" / "Wolverine.RabbitMQ.Tests.csproj";
+        .Executes(() => runRabbitMqShard(excludeNamespaces(RabbitMqClusterShard)));
 
-            BuildTestProjects(rabbitTests);
-            StartDockerServices("rabbitmq", "postgresql", "sqlserver");
-
-            RunTestProject(rabbitTests);
-        });
+    /// <summary>
+    /// RabbitMQ shard 2: leader election, multi-node failover and partitioning, plus Bug_1716 for balance.
+    /// </summary>
+    Target CIRabbitMQCluster => _ => _
+        .ProceedAfterFailure()
+        .Executes(() => runRabbitMqShard(includeNamespaces(RabbitMqClusterShard)));
 
     Target CICircuitBreaking => _ => _
         .ProceedAfterFailure()
@@ -1789,8 +1889,7 @@ partial class Build
     //
     // Deliberately NOT covered, so the reach of this gate is honest:
     //   - The six projects whose committed output has no reachable `codegen write` CLI at all
-    //     (CoreTests, Wolverine.Http.Tests, RavenDbTests, CosmosDbTests, EfCoreTests and
-    //     OptimizedArtifactWorkflowSample). They are test libraries, or hosts that never hand off to
+    //     (CoreTests, Wolverine.Http.Tests, RavenDbTests, CosmosDbTests and EfCoreTests). They are test libraries, or hosts that never hand off to
     //     RunJasperFxCommands, so there is no command to run and nothing to compare against.
     //   - StartupStyleTarget. Regenerating it today DELETES both of its committed endpoint files and
     //     emits an empty registry, because its Startup-class host hands off to RunJasperFxCommands on
@@ -2009,12 +2108,19 @@ partial class Build
     /// ASB shard 2: the whole ConventionalRouting namespace, plus native scheduling and the GH-5196 strict
     /// tenancy tests to balance it. strict_tenancy_5196 landed in the "everything else" shard, which already ran
     /// 18-19.5 minutes on main, and pushed it past the 20 minute job cap; this shard and the leader shard ran ~9.
+    /// GH-3475's native scheduled cancellation classes join it for the same reason: the "everything else" shard has no
+    /// room, and their tenant class uses the second emulator pair like strict_tenancy_5196.
     /// </summary>
     static readonly string[] AsbRoutingShard =
     [
         "Wolverine.AzureServiceBus.Tests.ConventionalRouting",        // 221.6s / 22 tests — a real namespace
         "Wolverine.AzureServiceBus.Tests.using_native_scheduling",    //  55.9s /  5 tests
-        "Wolverine.AzureServiceBus.Tests.strict_tenancy_5196"         // GH-5196, uses the second emulator pair
+        "Wolverine.AzureServiceBus.Tests.strict_tenancy_5196",        // GH-5196, uses the second emulator pair
+        // GH-3475
+        "Wolverine.AzureServiceBus.Tests.native_scheduled_cancellation_3475",
+        "Wolverine.AzureServiceBus.Tests.native_scheduled_cancellation_across_nodes_3475",
+        "Wolverine.AzureServiceBus.Tests.native_scheduled_cancellation_tenants_3475", // uses the second emulator pair
+        "Wolverine.AzureServiceBus.Tests.native_scheduled_cancellation_emulator_limitation_3475" // explicit only
     ];
 
     void runAzureServiceBusShard(Func<WorkerTest, bool> testFilter)

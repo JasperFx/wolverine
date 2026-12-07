@@ -137,69 +137,107 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
         await executeCommandBatch(builder, _cancellation);
     }
 
-    public async Task MoveToDeadLetterStorageAsync(Envelope envelope, Exception? exception)
+    public Task MoveToDeadLetterStorageAsync(Envelope envelope, Exception? exception)
     {
-        var builder = await buildDeadLetterMoveAsync(envelope, exception);
-        if (builder == null) return;
-
-        try
-        {
-            await executeCommandBatch(builder, _cancellation);
-        }
-        catch (Exception e)
-        {
-            if (IsDuplicateEnvelopeException(e)) return;
-            throw;
-        }
+        return moveToDeadLetterStorageAsync(envelope, exception, null);
     }
 
     /// <summary>
     /// GH-5554. The dead-letter move, and in the same transaction the dead letter's faults to durable destinations:
     /// the outgoing ones to the outbox, the ones for durable local queues to the inbox
     /// </summary>
-    async Task IDeadLetterFaultStorage.MoveToDeadLetterStorageAsync(Envelope envelope, Exception? exception,
+    Task IDeadLetterFaultStorage.MoveToDeadLetterStorageAsync(Envelope envelope, Exception? exception,
         DeadLetterFaults faults)
+    {
+        return moveToDeadLetterStorageAsync(envelope, exception, faults);
+    }
+
+    /// <summary>
+    /// GH-6149. The delete of the inbox row and the insert of the dead letter commit together or not at all. This used
+    /// to run as one untransacted batch, and on SQL Server, MySQL and SQLite each statement of that batch committed on
+    /// its own: an insert that kept failing (a permission, a trigger, a full log) or a crash between the two statements
+    /// deleted the inbox row and wrote no dead letter. The broker delivery was already acknowledged, so the message was
+    /// lost. Now a failed move leaves the inbox row in place, and the receiver's hand-back reschedules a row that exists
+    /// </summary>
+    private async Task moveToDeadLetterStorageAsync(Envelope envelope, Exception? exception, DeadLetterFaults? faults)
     {
         var builder = await buildDeadLetterMoveAsync(envelope, exception);
         if (builder == null)
         {
-            faults.AssertCanCommit();
+            faults?.AssertCanCommit();
             return;
         }
 
+        if (await commitDeadLetterMoveAsync(builder, faults).ConfigureAwait(false)) return;
+
+        // The dead letter is already stored, so an earlier move of this message got as far as the insert. That is how
+        // this has always been treated: the message is dead lettered. The rolled back transaction took the delete with
+        // it, so retire the inbox row on its own, as the untransacted batch did, rather than leave it Incoming and owned
+        // by this node. The faults, if any, are sent best-effort after the move
+        var delete = ToCommandBuilder();
+        appendInboxRowDelete(delete, envelope);
+        await executeCommandBatch(delete, _cancellation).ConfigureAwait(false);
+    }
+
+    // True when the move committed, false when the dead letter already existed and nothing was written
+    private async Task<bool> commitDeadLetterMoveAsync(DbCommandBuilder builder, DeadLetterFaults? faults)
+    {
         await using var conn = await DataSource.OpenConnectionAsync(_cancellation);
         try
         {
             await using var tx = await conn.BeginTransactionAsync(_cancellation);
             try
             {
-                await using (var cmd = builder.Compile())
+                try
                 {
+                    await using var cmd = builder.Compile();
                     cmd.Connection = conn;
                     cmd.Transaction = tx;
                     await cmd.ExecuteNonQueryAsync(_cancellation).ConfigureAwait(false);
                 }
+                catch (Exception e) when (IsDuplicateEnvelopeException(e) && faults is not { FailBeforeCommit: true })
+                {
+                    await rollbackQuietlyAsync(tx).ConfigureAwait(false);
+                    return false;
+                }
 
-                if (faults.Outgoing.Count > 0) await StoreOutgoingAsync(tx, faults.Outgoing.ToArray());
-                if (faults.Incoming.Count > 0) await StoreIncomingAsync(tx, faults.Incoming.ToArray());
+                if (faults != null)
+                {
+                    if (faults.Outgoing.Count > 0) await StoreOutgoingAsync(tx, faults.Outgoing.ToArray());
+                    if (faults.Incoming.Count > 0) await StoreIncomingAsync(tx, faults.Incoming.ToArray());
 
-                faults.AssertCanCommit();
+                    faults.AssertCanCommit();
+                }
 
                 await tx.CommitAsync(_cancellation).ConfigureAwait(false);
-                faults.Written = true;
-            }
-            catch (Exception e)
-            {
-                await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                if (faults != null) faults.Written = true;
 
-                // Already dead lettered: nothing more to write. The faults are sent best-effort after the move
-                if (IsDuplicateEnvelopeException(e) && !faults.FailBeforeCommit) return;
+                return true;
+            }
+            catch (Exception)
+            {
+                await rollbackQuietlyAsync(tx).ConfigureAwait(false);
                 throw;
             }
         }
         finally
         {
             await conn.CloseAsync();
+        }
+    }
+
+    // An error can end the transaction on the server before the rollback gets there: SQL Server rolls back on its own
+    // when a trigger's THROW or XACT_ABORT aborts the batch, and SqlClient then refuses the rollback. Never let that
+    // hide the error that failed the move
+    private static async Task rollbackQuietlyAsync(DbTransaction tx)
+    {
+        try
+        {
+            await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Closing the connection releases whatever is left of the transaction
         }
     }
 
@@ -231,6 +269,16 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
         }
 
         var builder = ToCommandBuilder();
+        appendInboxRowDelete(builder, envelope);
+
+        DatabasePersistence.ConfigureDeadLetterCommands(Durability, envelope, exception, builder, this);
+
+        return builder;
+    }
+
+    // The delete that retires the inbox row a dead letter replaces
+    private void appendInboxRowDelete(DbCommandBuilder builder, Envelope envelope)
+    {
         builder.Append($"delete from {QuotedTableNameFor(DatabaseConstants.IncomingTable)} WHERE id = ");
         builder.AppendParameter(envelope.Id);
         if (envelope.Destination == null)
@@ -246,10 +294,6 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
         }
 
         builder.Append(';');
-
-        DatabasePersistence.ConfigureDeadLetterCommands(Durability, envelope, exception, builder, this);
-
-        return builder;
     }
 
     /// <summary>
@@ -379,11 +423,22 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
         var keepUntil = DateTimeOffset.UtcNow.Add(Durability.KeepAfterMessageHandling);
         _markEnvelopeAsHandledById ??= MarkAsHandledSql("@id", "@uri");
 
-        return CreateCommand(_markEnvelopeAsHandledById)
+        return retryDeadlockedMarkAsync(1, () => CreateCommand(_markEnvelopeAsHandledById)
             .With("id", envelope.Id)
             .With("keepUntil", keepUntil)
             .With("uri", envelope.Destination!.ToString(), AddressParameterType)
-            .ExecuteNonQueryAsync(_cancellation);
+            .ExecuteNonQueryAsync(_cancellation));
+    }
+
+    /// <summary>
+    /// GH-6142. True when <paramref name="exception"/> says this statement was rolled back as a deadlock victim, so
+    /// running it again is expected to succeed. Recognized by MySQL and SQL Server
+    /// </summary>
+    protected virtual bool isDeadlock(Exception exception) => false;
+
+    private Task retryDeadlockedMarkAsync(int count, Func<Task> mark)
+    {
+        return MarkAsHandledDeadlockRetry.ExecuteAsync(count, Name, mark, isDeadlock, Logger, _cancellation);
     }
 
     /// <summary>
@@ -474,6 +529,15 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
         if (HasDisposed) return;
         var keepUntil = DateTimeOffset.UtcNow.Add(Durability.KeepAfterMessageHandling);
 
+        // GH-6142. Each statement in the batch commits on its own, so after a deadlock the ones that ran are
+        // Handled already and the rerun leaves them alone. Built again for each attempt
+        await retryDeadlockedMarkAsync(envelopes.Count,
+            () => executeCommandBatch(buildMarkIncomingAsHandledBatch(envelopes, keepUntil), _cancellation));
+    }
+
+    private DbCommandBuilder buildMarkIncomingAsHandledBatch(IReadOnlyList<Envelope> envelopes,
+        DateTimeOffset keepUntil)
+    {
         var builder = ToCommandBuilder();
         builder.AddNamedParameter("keepUntil", keepUntil);
 
@@ -523,7 +587,7 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
             builder.Append(";");
         }
 
-        await executeCommandBatch(builder, _cancellation);
+        return builder;
     }
 
     private async Task executeCommandBatch(DbCommandBuilder builder, CancellationToken token)
@@ -617,12 +681,11 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
     protected virtual bool incomingInsertRefusesHandled => false;
 
     /// <summary>
-    /// GH-5519. Whether this store's inbox statements take the partition-aware shape. PostgreSQL, the one store
-    /// whose inbox table is partitioned, follows <see cref="DurabilitySettings.EnableInboxPartitioning" /> and so its
-    /// 7.0 default. Every other store only does when that setting was turned on explicitly, as in 6.x, so the
-    /// PostgreSQL default never changes their statements. Read lazily, never in a constructor (GH-4216).
+    /// GH-5519. Whether this store's inbox statements take the partition-aware shape, which follows
+    /// <see cref="DurabilitySettings.EnableInboxPartitioning" /> (off by default, GH-6176). Read lazily, never in a
+    /// constructor (GH-4216).
     /// </summary>
-    protected virtual bool inboxPartitioned => Durability.EnableInboxPartitioningExplicitly;
+    protected virtual bool inboxPartitioned => Durability.EnableInboxPartitioning;
 
     /// <summary>
     /// GH-4320. The batched inbox INSERT, as one command. Virtual because the default shape -- one

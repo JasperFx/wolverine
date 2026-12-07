@@ -149,6 +149,95 @@ method on the aggregate type itself throws `Wolverine.Fisher.UnknownAggregateExc
 [What Happens When the Stream Is Missing](/guide/durability/marten/event-sourcing.html#what-happens-when-the-stream-is-missing)
 for the details and the ways to handle a missing stream yourself.
 
+### Implied DCB Tags <Badge type="tip" text="7.0" />
+
+A `[DcbModel]` handler works against Fisher as it does against Marten and Polecat, and so do implied tags. With Fisher 2,
+an event can carry its own Dynamic Consistency Boundary tags, so no `WithTag()` is needed where it is appended:
+`[DcbTag]` members, tag rules (`opts.Events.TagWith<TEvent>(...)` or `TagEventsBy(...)`), and tag types discovered
+from the strong-typed identity of an aggregate projection (on by default). See
+[Implied Tags](/guide/durability/marten/event-sourcing#implied-tags) on the Marten page for the full walk-through.
+
+<!-- snippet: sample_fisher_implied_dcb_tags_events -->
+<a id='snippet-sample_fisher_implied_dcb_tags_events'></a>
+```cs
+public record WorkshopId(Guid Value);
+
+public record AttendeeId(Guid Value);
+
+// Tagged through [DcbTag] members only
+public record WorkshopScheduled([property: DcbTag] WorkshopId Workshop, int Capacity);
+
+public record WorkshopExtended([property: DcbTag] WorkshopId Workshop, int ExtraSeats);
+
+// Tagged through a tag rule only: the attendee is a plain Guid, which no [DcbTag] member could tag
+public record AttendeeRegistered(Guid Attendee, string Name);
+
+public record AttendeeCheckedIn(Guid Attendee);
+
+// Both: [DcbTag] tags the workshop, a tag rule tags the attendee
+public record SeatReserved([property: DcbTag] WorkshopId Workshop, Guid Attendee);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/FisherTests/Dcb/ImpliedTags/WorkshopDomain.cs#L12-L31' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fisher_implied_dcb_tags_events' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_fisher_implied_dcb_tags_configuration -->
+<a id='snippet-sample_fisher_implied_dcb_tags_configuration'></a>
+```cs
+opts.Services.AddFisher(m =>
+    {
+        m.Connection(theDatabase.ConnectionString);
+        m.AutoCreateSchemaObjects = AutoCreate.All;
+
+        // A [DcbTag] member or a tag rule never registers its tag type
+        m.Events.RegisterTagType<WorkshopId>("workshop").ForAggregate<SeatAllocation>();
+        m.Events.RegisterTagType<AttendeeId>("attendee").ForAggregate<SeatAllocation>();
+
+        // Tag rules for the events that carry the attendee as a plain Guid
+        m.Events.TagWith<AttendeeRegistered>(e => new AttendeeId(e.Attendee));
+        m.Events.TagWith<AttendeeCheckedIn>(e => new AttendeeId(e.Attendee));
+        m.Events.TagWith<SeatReserved>(e => new AttendeeId(e.Attendee));
+
+        // No RegisterTagType<RoomId>(): tag type discovery (on by default) registers the
+        // projection's identity as a tag type
+        m.Projections.Add<RoomScheduleProjection>(ProjectionLifecycle.Live);
+    })
+    .ApplyAllDatabaseChangesOnStartup()
+    // Forward committed events, with their implied tags, to Wolverine handlers
+    .IntegrateWithWolverine(i => i.UseFastEventForwarding = true);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/FisherTests/Dcb/ImpliedTags/implied_dcb_tags_6207.cs#L48-L72' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fisher_implied_dcb_tags_configuration' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_fisher_implied_dcb_tags_handler -->
+<a id='snippet-sample_fisher_implied_dcb_tags_handler'></a>
+```cs
+// A decision over both: the workshop's events are tagged by [DcbTag], the attendee's by a tag rule, and the
+// SeatReserved it appends gets both tags the same way, with no WithTag anywhere
+public record ReserveSeat(WorkshopId Workshop, AttendeeId Attendee);
+
+public static class ReserveSeatHandler
+{
+    public static EventTagQuery Load(ReserveSeat command)
+        => EventTagQuery.For(command.Workshop).AndEventsOfType<WorkshopScheduled, WorkshopExtended, SeatReserved>()
+            .Or(command.Attendee).AndEventsOfType<AttendeeRegistered>();
+
+    public static SeatReserved Handle(ReserveSeat command, [DcbModel] SeatAllocation? allocation)
+    {
+        if (allocation is not { Scheduled: true }) throw new InvalidOperationException("The workshop was never scheduled");
+        if (!allocation.Registered) throw new InvalidOperationException("The attendee never registered");
+        if (allocation.Reserved >= allocation.Capacity) throw new InvalidOperationException("The workshop is full");
+
+        return new SeatReserved(command.Workshop, command.Attendee.Value);
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/FisherTests/Dcb/ImpliedTags/WorkshopDomain.cs#L85-L107' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fisher_implied_dcb_tags_handler' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+A concurrent decision over the same boundary fails with a `DcbConcurrencyException`, which a retry policy
+(`opts.OnException<DcbConcurrencyException>().RetryTimes(3)`) decides again, and which Wolverine.Http maps to a
+`409 Conflict`.
+
 ## Natural Keys <Badge type="tip" text="7.0" />
 
 Fisher supports natural keys on aggregates, and so does Wolverine's aggregate handler workflow on Fisher. You define
@@ -173,7 +262,7 @@ public static class FiNkSeatHandlers
     public static void Handle(ViewFiNkSeat query, [ReadAggregate<FiNkSeatCode>] FiNkSeat seat) => LastSeat = seat;
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/FisherTests/natural_keys_in_7_0.cs#L347-L361' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_fisher_natural_key_type_argument' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/FisherTests/natural_keys_in_7_0.cs#L356-L370' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_fisher_natural_key_type_argument' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Reads by key, nullable keys, the version check, exclusive loads and the decider workflow (`[AggregateHandler]`) by
@@ -199,7 +288,7 @@ public class FiNkSeatView
     public void Apply(FiNkSeatHeld e) => Holds++;
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/FisherTests/natural_keys_in_7_0.cs#L314-L329' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_fisher_mapped_natural_key' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/FisherTests/natural_keys_in_7_0.cs#L323-L338' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_fisher_mapped_natural_key' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ::: tip

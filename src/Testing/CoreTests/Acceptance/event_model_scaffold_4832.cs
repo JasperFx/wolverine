@@ -705,19 +705,54 @@ public class event_model_scaffold_4832
     }
 
     [Fact]
-    public void a_human_triggered_command_is_scaffolded_as_a_message_handler_and_the_report_says_so()
+    public void a_human_triggered_command_is_scaffolded_as_the_endpoint_write_specs_posts_to_and_the_report_says_so()
     {
-        // GH-4884: every command an imported board produces is screen-triggered
+        // GH-6085: every command an imported board produces is screen-triggered, and write-specs --acts board (its
+        // default) POSTs its examples at SliceScaffolder.RouteFor(command). A message handler left them a 404.
         var result = plan(declared(m => m.Slice("ConfirmAppointment").TriggeredBy(TriggerKind.Human)
             .Command<ConfirmAppointmentRequest>().Against<Appointment>().Emits<AppointmentConfirmed>()));
+
+        var code = result.Files.Single(x => x.RelativePath == Path.Combine("Features", "ConfirmAppointment.cs")).Code;
+        code.ShouldContain("public static class ConfirmAppointmentEndpoint");
+        // The slice's name, as for an Http trigger: on an imported board the slice is named for its command
+        code.ShouldContain($"[WolverinePost(\"{SliceScaffolder.RouteFor("ConfirmAppointment")}\")]");
+        code.ShouldNotContain("ConfirmAppointmentHandler");
+
+        var notice = result.Notices.Single(x => x.Subject == "ConfirmAppointment");
+        notice.Kind.ShouldBe(ScaffoldNoticeKind.Wrote);
+        notice.Message.ShouldContain("TriggerKind.Human");
+        notice.Message.ShouldContain("HTTP endpoint");
+        notice.Message.ShouldContain("TriggerKind.MessageHandler");
+    }
+
+    [Fact]
+    public void a_human_triggered_command_is_a_message_handler_when_the_application_maps_no_wolverine_http()
+    {
+        var result = plan(declared(m => m.Slice("ConfirmAppointment").TriggeredBy(TriggerKind.Human)
+                .Command<ConfirmAppointmentRequest>().Against<Appointment>().Emits<AppointmentConfirmed>()),
+            configure: o => o.WolverineHttp = false);
 
         result.Files.Single(x => x.RelativePath == Path.Combine("Features", "ConfirmAppointment.cs")).Code
             .ShouldContain("public static class ConfirmAppointmentHandler");
 
         var notice = result.Notices.Single(x => x.Subject == "ConfirmAppointment");
         notice.Kind.ShouldBe(ScaffoldNoticeKind.Wrote);
-        notice.Message.ShouldContain("TriggerKind.Human");
         notice.Message.ShouldContain("message handler");
+        notice.Message.ShouldContain("--acts message");
+    }
+
+    [Fact]
+    public void a_human_triggered_query_is_scaffolded_as_the_get_endpoint_write_specs_reads()
+    {
+        // GH-6085: write-specs reads a query with WhenReading at SliceScaffolder.RouteFor(query)
+        var result = plan(declared(m => m.Query<AppointmentBoard>("Board").TriggeredBy(TriggerKind.Human)));
+
+        result.Files.Single().Code.ShouldContain("public static class BoardEndpoint");
+        result.Notices.Single(x => x.Subject == "Board").Message.ShouldContain("GET endpoint");
+
+        var withoutHttp = plan(declared(m => m.Query<AppointmentBoard>("Board").TriggeredBy(TriggerKind.Human)),
+            configure: o => o.WolverineHttp = false);
+        withoutHttp.Files.Single().Code.ShouldContain("public static class BoardHandler");
     }
 
     [Fact]
@@ -1030,7 +1065,7 @@ public class event_model_scaffold_4832
             m.Query<Appointment>().TriggeredBy(TriggerKind.MessageHandler);
             m.Query<AppointmentBoard>("Board").TriggeredBy(TriggerKind.Human);
             m.Query("Visit").TriggeredBy(TriggerKind.MessageHandler).Reads("VisitRecord").Reads<Appointment>();
-        }));
+        }), configure: o => o.WolverineHttp = false); // the handlers: this project does not reference Wolverine.Http
 
         result.Files.Count.ShouldBe(3);
         ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
@@ -1308,7 +1343,7 @@ public class event_model_scaffold_4832
                 .Command<AcceptHomeCheckAssignment>().Against<HomeCheck>().Against<VolunteerApplication>()
                 .Emits<HomeCheckAssignmentAcceptedEvent>();
             m.View("AppointmentsQueue").From<AppointmentConfirmed>();
-        }));
+        }), configure: o => o.WolverineHttp = false); // the handlers: this project does not reference Wolverine.Http
 
         // LogCall names no aggregate: written, as a TODO, with a warning (GH-4895)
         result.Notices.Where(x => x.Kind != ScaffoldNoticeKind.Wrote && x.Kind != ScaffoldNoticeKind.Edit)

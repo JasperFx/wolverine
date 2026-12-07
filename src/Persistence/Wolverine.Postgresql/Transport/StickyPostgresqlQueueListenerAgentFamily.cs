@@ -7,7 +7,7 @@ using MultiTenantedMessageStore = Wolverine.Persistence.Durability.MultiTenanted
 
 namespace Wolverine.Postgresql.Transport;
 
-public class StickyPostgresqlQueueListenerAgentFamily : IAgentFamily
+public class StickyPostgresqlQueueListenerAgentFamily : IExternalListenerAgentFamily
 {
     private readonly IWolverineRuntime _runtime;
     public static string StickyListenerSchema = "pg-queue-listener";

@@ -795,8 +795,63 @@ public const string EncryptionKeyLastKnownServed = "wolverine.encryption.key.las
 /// Tag on <see cref="EncryptionKeyLastKnownServed"/> with the key-id whose last known bytes were served
 /// </summary>
 public const string EncryptionKeyId = "wolverine.encryption.key_id";
+
+/// <summary>
+/// GH-6054. ActivityEvent on the handler's activity when Wolverine's generated code loaded a Dynamic Consistency
+/// Boundary, recording which events the decision was folded over
+/// </summary>
+public const string DcbBoundaryLoaded = "wolverine.dcb.boundary.loaded";
+
+/// <summary>
+/// GH-6054. ActivityEvent on the handler's activity when a Dynamic Consistency Boundary's save was refused with a
+/// <c>DcbConcurrencyException</c>: another event inside the boundary was appended after it was loaded
+/// </summary>
+public const string DcbBoundaryConflict = "wolverine.dcb.boundary.conflict";
+
+/// <summary>
+/// GH-6054. The tags a DCB boundary was queried by, as <c>TagType=value</c> pairs joined by commas
+/// </summary>
+public const string DcbQueryTags = "wolverine.dcb.query.tags";
+
+/// <summary>
+/// GH-6054. The event type names a DCB boundary's query narrows to, joined by commas, when it narrows by type
+/// </summary>
+public const string DcbQueryEventTypes = "wolverine.dcb.query.event_types";
+
+/// <summary>
+/// GH-6054. How many events a DCB boundary folded
+/// </summary>
+public const string DcbBoundaryEventCount = "wolverine.dcb.boundary.event_count";
+
+/// <summary>
+/// GH-6054. The sequences of the events a DCB boundary folded, joined by commas, the first
+/// <see cref="DcbBoundarySequenceCap" /> of them
+/// </summary>
+public const string DcbBoundarySequences = "wolverine.dcb.boundary.sequences";
+
+/// <summary>
+/// GH-6054. True when <see cref="DcbBoundarySequences" /> holds only the first <see cref="DcbBoundarySequenceCap" />
+/// of the folded sequences
+/// </summary>
+public const string DcbBoundarySequencesTruncated = "wolverine.dcb.boundary.sequences_truncated";
+
+/// <summary>
+/// GH-6054. The highest sequence the store had seen when the DCB boundary was loaded (on a conflict: the one the
+/// refused save was checked against)
+/// </summary>
+public const string DcbBoundaryLastSeenSequence = "wolverine.dcb.boundary.last_seen_sequence";
+
+/// <summary>
+/// GH-6054. The model type a DCB boundary was folded into
+/// </summary>
+public const string DcbAggregateType = "wolverine.dcb.aggregate_type";
+
+/// <summary>
+/// GH-6054. How many folded sequences <see cref="DcbBoundarySequences" /> carries at most
+/// </summary>
+public const int DcbBoundarySequenceCap = 100;
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Wolverine/Runtime/WolverineTracing.cs#L28-L331' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_open_telemetry_tracing_spans_and_activities' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Wolverine/Runtime/WolverineTracing.cs#L31-L389' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_open_telemetry_tracing_spans_and_activities' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Opt-in Handler Execution Diagnostics <Badge type="tip" text="5.38" />
@@ -1181,6 +1236,27 @@ Before 6.14.1 the `source` (service-name) tag was only present on `wolverine.mes
 that scrapes many services can slice each series per service -- `{source="my-service"}` /
 `sum by (source, ...)` works uniformly across all Wolverine metrics.
 :::
+
+### Tagging ASP.NET Core's HTTP Metrics with the Service Name <Badge type="tip" text="7.0" />
+
+ASP.NET Core's own `http.server.request.duration` histogram (meter `Microsoft.AspNetCore.Hosting`) is tagged with
+`http.route`, `http.request.method` and `http.response.status_code`, but nothing that says which service served
+the request. With Wolverine.Http you can opt in to adding the same `source` tag Wolverine's own instruments carry:
+
+<!-- snippet: sample_tag_http_metrics_with_service_name -->
+<a id='snippet-sample_tag_http_metrics_with_service_name'></a>
+```cs
+// Tag ASP.NET Core's http.server.request.duration with source = the Wolverine service name
+builder.Services.TagHttpMetricsWithServiceName();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/tagging_http_metrics_with_the_service_name_6056.cs#L31-L36' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_tag_http_metrics_with_service_name' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+That covers every endpoint in the application, Wolverine.Http endpoints, Minimal API, MVC controllers and gRPC
+alike, so the HTTP series can be queried the same way as Wolverine's, e.g.
+`http_server_request_duration_seconds_count{source="TripService"}`. You still export the hosting meter yourself
+with `AddMeter("Microsoft.AspNetCore.Hosting")` or `AddAspNetCoreInstrumentation()`. This is opt-in because a new
+tag splits every existing series.
 
 ### Histogram Buckets <Badge type="tip" text="6.14.1" />
 

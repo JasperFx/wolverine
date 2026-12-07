@@ -1,4 +1,5 @@
 using JasperFx.Core;
+using Oracle.ManagedDataAccess.Client;
 using Wolverine.Oracle.Util;
 using Wolverine.Persistence.Durability.ScheduledMessageManagement;
 using Wolverine.RDBMS;
@@ -89,6 +90,19 @@ internal partial class OracleMessageStore
 
     async Task IScheduledMessages.CancelAsync(ScheduledMessageQuery query, CancellationToken token)
     {
+        if (ScheduledMessageSagaFilter.MatchesWrappedMessageTypeOnly(query))
+        {
+        // GH-6191: by the stored message type in one statement, then the scheduled sends of that type held as
+        // wrappers, by id
+            await ((IScheduledMessages)this).CancelAsync(ScheduledMessageSagaFilter.ByStoredMessageType(query), token);
+            if (await ScheduledMessageSagaFilter.ResolveWrappedAsync(this, query, token) is { } wrapped)
+            {
+                await ((IScheduledMessages)this).CancelAsync(wrapped, token);
+            }
+
+            return;
+        }
+
         if (ScheduledMessageSagaFilter.AppliesTo(query))
         {
             var bySagaIds = await ScheduledMessageSagaFilter.ResolveCancellationAsync(this, query, token);
@@ -147,6 +161,19 @@ internal partial class OracleMessageStore
     {
         ScheduledMessageSagaFilter.AssertHasCriteria(query);
 
+        if (ScheduledMessageSagaFilter.MatchesWrappedMessageTypeOnly(query))
+        {
+        // GH-6191: by the stored message type in one statement, then the scheduled sends of that type held as
+        // wrappers, by id
+            await ((IScheduledMessages)this).RescheduleAsync(ScheduledMessageSagaFilter.ByStoredMessageType(query), newExecutionTime, token);
+            if (await ScheduledMessageSagaFilter.ResolveWrappedAsync(this, query, token) is { } wrapped)
+            {
+                await ((IScheduledMessages)this).RescheduleAsync(wrapped, newExecutionTime, token);
+            }
+
+            return;
+        }
+
         if (ScheduledMessageSagaFilter.AppliesTo(query))
         {
             var byIds = await ScheduledMessageSagaFilter.ResolveCancellationAsync(this, query, token);
@@ -178,6 +205,131 @@ internal partial class OracleMessageStore
         }
     }
 
+    // GH-6187. One delete of the matching rows still waiting for their time, and a count of the due ones left alone
+    async Task<ScheduledMessageChangeResult> IScheduledMessages.TryCancelAsync(ScheduledMessageQuery query,
+        DateTimeOffset now, CancellationToken token)
+    {
+        ScheduledMessageSagaFilter.AssertHasCriteria(query);
+
+        if (ScheduledMessageSagaFilter.MatchesWrappedMessageTypeOnly(query))
+        {
+        // GH-6191: by the stored message type in one statement, then the scheduled sends of that type held as
+        // wrappers, by id
+            var result = await ((IScheduledMessages)this).TryCancelAsync(ScheduledMessageSagaFilter.ByStoredMessageType(query), now, token);
+            if (await ScheduledMessageSagaFilter.ResolveWrappedAsync(this, query, token) is { } wrapped)
+            {
+                result += await ((IScheduledMessages)this).TryCancelAsync(wrapped, now, token);
+            }
+
+            return result;
+        }
+
+        if (ScheduledMessageSagaFilter.AppliesTo(query))
+        {
+            var byIds = await ScheduledMessageSagaFilter.ResolveCancellationAsync(this, query, token);
+            if (byIds == null) return ScheduledMessageChangeResult.None;
+            query = byIds;
+        }
+
+        var builder = ToOracleCommandBuilder();
+        builder.Append(
+            $"DELETE FROM {SchemaName}.{DatabaseConstants.IncomingTable} WHERE {DatabaseConstants.Status} = '{EnvelopeStatus.Scheduled}'");
+        writeStillWaiting(builder, now);
+        writeScheduledMessageWhereClause(query, builder);
+
+        await using var conn = await _dataSource.OpenConnectionAsync(token);
+        try
+        {
+            var tooLate = await countDueAsync(conn, query, now, token);
+
+            await using var cmd = builder.Compile();
+            cmd.Connection = conn;
+            var cancelled = await cmd.ExecuteNonQueryAsync(token);
+
+            return new ScheduledMessageChangeResult { Cancelled = cancelled, TooLate = tooLate };
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+    }
+
+    async Task<ScheduledMessageChangeResult> IScheduledMessages.TryRescheduleAsync(ScheduledMessageQuery query,
+        DateTimeOffset newExecutionTime, DateTimeOffset now, CancellationToken token)
+    {
+        ScheduledMessageSagaFilter.AssertHasCriteria(query);
+
+        if (ScheduledMessageSagaFilter.MatchesWrappedMessageTypeOnly(query))
+        {
+        // GH-6191: by the stored message type in one statement, then the scheduled sends of that type held as
+        // wrappers, by id
+            var result = await ((IScheduledMessages)this).TryRescheduleAsync(ScheduledMessageSagaFilter.ByStoredMessageType(query),
+                newExecutionTime, now, token);
+            if (await ScheduledMessageSagaFilter.ResolveWrappedAsync(this, query, token) is { } wrapped)
+            {
+                result += await ((IScheduledMessages)this).TryRescheduleAsync(wrapped, newExecutionTime, now, token);
+            }
+
+            return result;
+        }
+
+        if (ScheduledMessageSagaFilter.AppliesTo(query))
+        {
+            var byIds = await ScheduledMessageSagaFilter.ResolveCancellationAsync(this, query, token);
+            if (byIds == null) return ScheduledMessageChangeResult.None;
+            query = byIds;
+        }
+
+        var builder = ToOracleCommandBuilder();
+        builder.Append(
+            $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} SET {DatabaseConstants.ExecutionTime} = ");
+        builder.AppendParameter(newExecutionTime.ToUniversalTime());
+        builder.Append($" WHERE {DatabaseConstants.Status} = '{EnvelopeStatus.Scheduled}'");
+        writeStillWaiting(builder, now);
+        writeScheduledMessageWhereClause(query, builder);
+
+        await using var conn = await _dataSource.OpenConnectionAsync(token);
+        try
+        {
+            var tooLate = await countDueAsync(conn, query, now, token);
+
+            await using var cmd = builder.Compile();
+            cmd.Connection = conn;
+            var rescheduled = await cmd.ExecuteNonQueryAsync(token);
+
+            return new ScheduledMessageChangeResult { Rescheduled = rescheduled, TooLate = tooLate };
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+    }
+
+    private async Task<int> countDueAsync(OracleConnection conn, ScheduledMessageQuery query,
+        DateTimeOffset now, CancellationToken token)
+    {
+        var builder = ToOracleCommandBuilder();
+        builder.Append(
+            $"SELECT COUNT(*) FROM {SchemaName}.{DatabaseConstants.IncomingTable} WHERE {DatabaseConstants.Status} = '{EnvelopeStatus.Scheduled}'");
+        builder.Append($" AND {DatabaseConstants.ExecutionTime} <= ");
+        builder.AppendParameter(now.ToUniversalTime());
+        writeScheduledMessageWhereClause(query, builder);
+
+        await using var cmd = builder.Compile();
+        cmd.Connection = conn;
+        var count = await cmd.ExecuteScalarAsync(token);
+
+        return count is null or DBNull ? 0 : Convert.ToInt32(count);
+    }
+
+    private static void writeStillWaiting(Weasel.Oracle.CommandBuilder builder, DateTimeOffset now)
+    {
+        builder.Append(
+            $" AND ({DatabaseConstants.ExecutionTime} IS NULL OR {DatabaseConstants.ExecutionTime} > ");
+        builder.AppendParameter(now.ToUniversalTime());
+        builder.Append(")");
+    }
+
     async Task<IReadOnlyList<ScheduledMessageCount>> IScheduledMessages.SummarizeAsync(string serviceName, CancellationToken token)
     {
         var builder = ToOracleCommandBuilder();
@@ -206,7 +358,8 @@ internal partial class OracleMessageStore
             await conn.CloseAsync();
         }
 
-        return results;
+        // GH-6191: scheduled sends held as wrappers are counted by their real message type
+        return await ScheduledMessageSagaFilter.CountWrappedByMessageTypeAsync(this, results, token);
     }
 
     private void writeScheduledMessageWhereClause(ScheduledMessageQuery query, Weasel.Oracle.CommandBuilder builder)

@@ -1,25 +1,25 @@
 using System.Collections.Concurrent;
 using Dekaf;
 using Dekaf.Admin;
+using Dekaf.Compression;
+using Dekaf.Compression.Lz4;
+using Dekaf.Compression.Snappy;
+using Dekaf.Compression.Zstd;
 using Dekaf.Consumer;
 using Dekaf.Producer;
+using Dekaf.Protocol.Records;
 using JasperFx.Core;
 using JasperFx.Descriptors;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Wolverine.Configuration;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Handlers;
 using Wolverine.Runtime.Routing;
 using Wolverine.Transports;
 using DekafClient = Dekaf.Kafka;
+using IsolationLevel = Dekaf.Protocol.Messages.IsolationLevel;
 
 namespace Wolverine.Kafka.Internals;
-
-internal class KafkaNamedConnectionSource
-{
-    public string BootstrapServers { get; }
-    public KafkaNamedConnectionSource(string bootstrapServers) => BootstrapServers = bootstrapServers;
-}
 
 public enum KafkaUsage
 {
@@ -53,8 +53,11 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
     [IgnoreDescription]
     public Action<ProducerBuilder<string, byte[]>> ConfigureProducerBuilders { get; internal set; } = _ => {};
 
+    // GH-6098. Dekaf reads uncommitted records unless told otherwise, where 6.x's librdkafka read committed ones,
+    // so consumers would see records of aborted and still open transactions. A topic's own consumer options
+    // inherit this unless they set an isolation level themselves.
     [IgnoreDescription]
-    public KafkaConsumerOptions ConsumerConfig { get; internal set; } = new();
+    public KafkaConsumerOptions ConsumerConfig { get; internal set; } = new() { IsolationLevel = IsolationLevel.ReadCommitted };
     [IgnoreDescription]
     public Action<ConsumerBuilder<string, byte[]>> ConfigureConsumerBuilders { get; internal set; } = _ => {};
 
@@ -145,19 +148,39 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
         topics.RoutingType = RoutingMode.ByTopic;
         topics.OutgoingRules.Add(
             new TopicRoutingRule()); // t
+
+        // GH-6169. Here and not only where the tiers are registered, in ConnectAsync: a configuration that can never
+        // work would otherwise be retried until WolverineOptions.BrokerInitializationTimeout ran out
+        var delays = retryTierDelays(runtime);
+        if (delays.Count > 0)
+        {
+            foreach (var source in RetryTierSourceTopics(delays))
+            {
+                retryTierSourceBinding(runtime, source, delays.First());
+            }
+        }
+    }
+
+    /// <summary>
+    /// GH-6099. Dekaf itself only decompresses gzip, and a listener that fetches an LZ4, Zstd or Snappy batch
+    /// fails on it and fetches it again forever. 6.x read every codec through librdkafka, so the transport
+    /// registers the other three in the process-wide registry Dekaf's clients use. A codec that is already
+    /// registered is left alone, so this is idempotent and an application's own registration (with its own
+    /// compression level) wins.
+    /// </summary>
+    private static void registerCompressionCodecs()
+    {
+        var registry = CompressionCodecRegistry.Default;
+        if (!registry.IsSupported(CompressionType.Lz4)) registry.AddLz4();
+        if (!registry.IsSupported(CompressionType.Zstd)) registry.AddZstd();
+        if (!registry.IsSupported(CompressionType.Snappy)) registry.AddSnappy();
     }
 
     public override async ValueTask ConnectAsync(IWolverineRuntime runtime)
     {
         LoggerFactory ??= runtime.LoggerFactory;
 
-        var namedConnection = runtime.Services.GetService<KafkaNamedConnectionSource>();
-        if (namedConnection != null)
-        {
-            ConsumerConfig.BootstrapServers = namedConnection.BootstrapServers;
-            ProducerConfig.BootstrapServers = namedConnection.BootstrapServers;
-            AdminClientConfig.BootstrapServers = namedConnection.BootstrapServers;
-        }
+        registerCompressionCodecs();
 
         // GH-5201. Idempotent producers are the 7.0 default (Dekaf's own as well, but Wolverine owns it). 6.x ran on
         // Confluent.Kafka, whose producers were not, so RestoreV6Defaults() turns idempotence off wherever it was
@@ -221,17 +244,17 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
         // transport, re-pointing it at the tenant's own cluster. Producers/consumers/admin clients are lazy,
         // so there is no live connection to open here — but when AutoProvision is on we must create the shared
         // topic topology (including the DLQ topic) on every tenant cluster, since each is a separate broker.
-        if (Tenants.Any())
+        foreach (var tenant in Tenants)
         {
-            foreach (var tenant in Tenants)
-            {
-                tenant.Compile(this, runtime.Options);
-            }
+            tenant.Compile(this, runtime.Options);
+        }
 
-            if (AutoProvision)
-            {
-                await provisionTenantTopicsAsync(runtime);
-            }
+        // GH-6109: once the retry tiers and the tenants' options exist, so every consumer the listeners build is counted
+        WarnOnSharedGroupInstanceIds(runtime.LoggerFactory.CreateLogger<KafkaTransport>());
+
+        if (Tenants.Any() && AutoProvision)
+        {
+            await provisionTenantTopicsAsync(runtime);
         }
     }
 
@@ -266,17 +289,7 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
     // if the policy could apply to non-Kafka endpoints (where it degrades to an inline retry).
     private void registerRetryTopicListeners(IWolverineRuntime runtime)
     {
-        var delays = new HashSet<TimeSpan>();
-        foreach (var rule in runtime.Options.HandlerGraph.Failures)
-        {
-            if (rule.InfiniteSource is MoveToKafkaRetryTopicContinuation continuation)
-            {
-                foreach (var delay in continuation.Delays)
-                {
-                    delays.Add(delay);
-                }
-            }
-        }
+        var delays = retryTierDelays(runtime);
 
         if (delays.Count == 0)
         {
@@ -315,7 +328,7 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
                 // database DLQ, and on a storeless host it was simply dropped. The test covering this
                 // passed vacuously for months by consuming another suite's residue off the shared default
                 // DLQ topic.
-                tierTopic.NativeDeadLetterQueueEnabled = Topics[source].NativeDeadLetterQueueEnabled;
+                tierTopic.NativeDeadLetterQueueEnabled = retryTierSourceListener(source).NativeDeadLetterQueueEnabled;
                 // Stable group + earliest so a tier consumer never misses a just-produced retry record
                 // (a Latest consumer races the producer). Reads + commits its own retry-topic offsets.
                 tierTopic.ConsumerConfig = new KafkaConsumerOptions
@@ -323,6 +336,19 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
                     GroupId = $"{runtime.Options.ServiceName}-retry",
                     AutoOffsetReset = AutoOffsetReset.Earliest
                 };
+
+                // GH-6169: before Compile(), which registers the tier's sticky message handlers with the handler graph
+                var binding = retryTierSourceBinding(runtime, source, delay);
+                foreach (var chain in binding.Chains)
+                {
+                    chain.RegisterEndpoint(tierTopic);
+                }
+
+                foreach (var pair in binding.StickyMessageHandlers)
+                {
+                    tierTopic.RegisterStickyMessageHandler(pair.Key, pair.Value);
+                }
+
                 tierTopic.Compile(runtime);
 
                 logger.LogInformation("Registered Kafka retry-tier listener {Topic} (delay {Delay})",
@@ -339,23 +365,114 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
     /// </summary>
     internal IReadOnlyList<string> RetryTierSourceTopics(IReadOnlyCollection<TimeSpan> delays)
     {
-        var listeners = Topics
-            .Where(t => t.IsListener && t.TopicName != DeadLetterQueueTopicName
-                        && t.TopicName != KafkaTopic.WolverineTopicsName)
+        // GH-6127: the topics of a ListenToKafkaTopics(...) group are listened to as well, and the retry continuation
+        // moves their failures to {topic}.retry.{delay} the same way
+        var listened = Topics
+            .Where(t => t.IsListener && t.RetryTierDelay == null)
+            .Select(t => t.TopicName)
+            .Concat(TopicGroups.Where(g => g.IsListener).SelectMany(g => g.TopicNames))
+            .Where(name => name != DeadLetterQueueTopicName && name != KafkaTopic.WolverineTopicsName)
+            .Distinct()
             .ToList();
 
-        var tierNames = listeners
-            .SelectMany(t => delays.Select(delay => KafkaRetryNaming.RetryTopicName(t.TopicName, delay)))
+        var tierNames = listened
+            .SelectMany(name => delays.Select(delay => KafkaRetryNaming.RetryTopicName(name, delay)))
             .ToHashSet();
 
-        return listeners
-            .Where(t => t.RetryTierDelay == null && !tierNames.Contains(t.TopicName))
-            .Select(t => t.TopicName)
-            .ToList();
+        return listened.Where(name => !tierNames.Contains(name)).ToList();
     }
 
-    // GH-3139: surface the resolved group.instance.id so operators can verify per-node uniqueness, and
-    // warn loudly if static membership was requested but no stable id could be resolved.
+    // The listener a retry tier's source topic is read by: its own topic, or else the topic group that subscribes to
+    // it. Looked up without the Topics indexer, which would register a topic for every group member.
+    private KafkaTopic retryTierSourceListener(string topicName)
+    {
+        return retryTierSourceListeners(topicName).First();
+    }
+
+    // Every listener that reads a retry tier's source topic: its own topic first, then each topic group subscribing to it
+    private IEnumerable<KafkaTopic> retryTierSourceListeners(string topicName)
+    {
+        if (Topics.TryFind(topicName, out var topic) && topic.IsListener)
+        {
+            yield return topic;
+        }
+
+        foreach (var group in TopicGroups.Where(g => g.IsListener && g.TopicNames.Contains(topicName)))
+        {
+            yield return group;
+        }
+    }
+
+    // GH-6169: a retry tier is an endpoint of its own, registered here, after HandlerGraph.Compile() bound each handler
+    // chain to the endpoints its handler is sticky to. Without the source listener's bindings, a message moved to the
+    // tier found no chain for the tier: when every handler type of the message is sticky it was dead lettered on the
+    // first tier, and next to an unsticky handler type it was relayed to that type's local queue instead of retrying
+    // the handler that failed. The tier now runs exactly what its source listener runs.
+    //
+    // Tiers are Inline, so the ancillary store mapping of the durable inbox, built before the transports connect,
+    // does not need to know about them.
+    private RetryTierSourceBinding retryTierSourceBinding(IWolverineRuntime runtime, string source, TimeSpan delay)
+    {
+        var chains = runtime.Options.HandlerGraph.Chains;
+
+        var bindings = retryTierSourceListeners(source)
+            .Select(listener => new RetryTierSourceBinding(
+                listener,
+                chains.Where(c => c.Endpoints.Contains(listener)).ToArray(),
+                listener.AllStickyMessageHandlers().ToArray()))
+            .ToArray();
+
+        // A topic read by several listeners shares one set of tiers, and a tier cannot tell which listener a message
+        // was received by. That only works when they all run the same handlers
+        var first = bindings[0];
+        var different = bindings.Skip(1).FirstOrDefault(x => !x.RunsTheSameHandlersAs(first));
+        if (different != null)
+        {
+            throw new InvalidOperationException(
+                $"Kafka topic '{source}' is read by listeners {first.Listener.Uri} and {different.Listener.Uri}, which " +
+                "run different sticky handlers, and MoveToKafkaRetryTopic() moves failures on both to the same retry " +
+                $"topics ({KafkaRetryNaming.RetryTopicName(source, delay)} and its siblings). A retry " +
+                "topic cannot tell which listener a message came from, so it cannot run the right handler. Read the topic " +
+                "with one listener, or make the same handlers sticky to every listener that reads it.");
+        }
+
+        return first;
+    }
+
+    // The delays of every MoveToKafkaRetryTopic() policy in the global failure rules, one set of tiers per delay
+    private static HashSet<TimeSpan> retryTierDelays(IWolverineRuntime runtime)
+    {
+        var delays = new HashSet<TimeSpan>();
+        foreach (var rule in runtime.Options.HandlerGraph.Failures)
+        {
+            if (rule.InfiniteSource is MoveToKafkaRetryTopicContinuation continuation)
+            {
+                foreach (var delay in continuation.Delays)
+                {
+                    delays.Add(delay);
+                }
+            }
+        }
+
+        return delays;
+    }
+
+    private sealed record RetryTierSourceBinding(
+        KafkaTopic Listener,
+        HandlerChain[] Chains,
+        KeyValuePair<Type, IMessageHandler>[] StickyMessageHandlers)
+    {
+        public bool RunsTheSameHandlersAs(RetryTierSourceBinding other)
+        {
+            return Chains.ToHashSet().SetEquals(other.Chains) &&
+                   StickyMessageHandlers.Length == other.StickyMessageHandlers.Length &&
+                   StickyMessageHandlers.All(pair =>
+                       other.StickyMessageHandlers.Any(x => x.Key == pair.Key && ReferenceEquals(x.Value, pair.Value)));
+        }
+    }
+
+    // GH-3139: surface the resolved group.instance.id so operators can verify it, and warn loudly if static
+    // membership was requested but no stable id could be resolved.
     private void warnOnStaticMembership(IWolverineRuntime runtime)
     {
         var logger = runtime.LoggerFactory.CreateLogger<KafkaTransport>();
@@ -367,22 +484,61 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
             if (string.IsNullOrWhiteSpace(instanceId))
             {
                 logger.LogWarning(
-                    "Kafka static membership was requested ({Scope}) but no stable group.instance.id could be resolved (checked the supplied source, POD_NAME, HOSTNAME, and machine name). Static membership will not take effect and rolling restarts may trigger partition rebalancing. Provide an explicit per-node id via UseStaticMembership(...).",
+                    "Kafka static membership was requested ({Scope}) but no stable group.instance.id could be resolved (checked the supplied source, POD_NAME, HOSTNAME, and machine name). Static membership will not take effect and rolling restarts may trigger partition rebalancing. Provide an explicit id via UseStaticMembership(...).",
                     scope);
             }
             else
             {
                 logger.LogInformation(
-                    "Kafka static membership enabled ({Scope}) with group.instance.id '{InstanceId}'. Ensure this value is unique per node and stable across restarts of the same node.",
+                    "Kafka static membership enabled ({Scope}) with group.instance.id '{InstanceId}'. Ensure this value is unique per consumer in its group and stable across restarts of the same node.",
                     scope, instanceId);
             }
         }
 
-        Check(StaticMembershipRequested, ConsumerConfig.GroupInstanceId, "transport");
+        // GH-6109: the node-wide id is not used verbatim by any listener; each plain listener derives its own from it
+        Check(StaticMembershipRequested, ConsumerConfig.GroupInstanceId,
+            "transport, node-wide: each listener without consumer options of its own uses '{id}-{endpoint name}'");
 
         foreach (var topic in Topics.Where(x => x.StaticMembershipRequested))
         {
             Check(true, topic.GetEffectiveConsumerConfig().GroupInstanceId, $"topic '{topic.TopicName}'");
+        }
+    }
+
+    // GH-6109: every consumer in a group needs a group.instance.id of its own, and each listener runs its own
+    // consumer. The broker refuses all but one of the consumers that share an id with UNRELEASED_INSTANCE_ID,
+    // and Dekaf only logs that at Debug, so say it here. A listener without consumer options of its own derives an id
+    // of its own from a node-wide one (KafkaTopic.ListenerGroupInstanceId), so what is left to warn about is the same
+    // explicit id given to two listeners in one group. A listener can point ConfigureConsumer(...) at a cluster of its own, and each tenant has one, where the same
+    // group and id are another group, so the cluster is part of the key.
+    internal void WarnOnSharedGroupInstanceIds(ILogger logger)
+    {
+        var shared = endpoints()
+            .Where(x => x.IsListener && !x.IsHotTail)
+            .SelectMany(consumersOf)
+            .Where(x => x.Config.GroupInstanceId.IsNotEmpty())
+            .GroupBy(x => (x.Config.BootstrapServers, x.Config.GroupId, x.Config.GroupInstanceId))
+            .Where(x => x.Count() > 1);
+
+        foreach (var group in shared)
+        {
+            logger.LogWarning(
+                "Kafka listeners {Listeners} would all join consumer group '{GroupId}' with group.instance.id '{InstanceId}'. Every consumer in a group needs a group.instance.id of its own, so the broker refuses all but one of them with UNRELEASED_INSTANCE_ID and the others never receive messages. Give each listener its own id with ListenToKafkaTopic(...).UseStaticMembership(...), or use static membership for one listener per group. See GH-6109.",
+                string.Join(", ", group.Select(x => x.Listener)), group.Key.GroupId, group.Key.GroupInstanceId);
+        }
+    }
+
+    // The consumers a listening endpoint builds: one on the default cluster, and one on each tenant's cluster when it
+    // is tenant aware (KafkaTopic.BuildListenerAsync)
+    private IEnumerable<(string Listener, KafkaConsumerOptions Config)> consumersOf(KafkaTopic endpoint)
+    {
+        yield return (endpoint.Uri.ToString(), endpoint.GetListenerConsumerConfig());
+
+        if (endpoint.TenancyBehavior != TenancyBehavior.TenantAware) yield break;
+
+        foreach (var tenant in Tenants)
+        {
+            yield return ($"{endpoint.Uri} (tenant '{tenant.TenantId}')", endpoint.GetTenantConsumerConfig(tenant));
         }
     }
 
@@ -414,6 +570,10 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
     internal IKafkaConsumer<string, byte[]> CreateConsumer(KafkaConsumerOptions? config,
         IRebalanceListener? rebalanceListener = null)
     {
+        // GH-6126. Not only in ConnectAsync: a consumer built before the transport connects (a replay on a host
+        // that never ran ConnectAsync, say) must read compressed batches too. Idempotent.
+        registerCompressionCodecs();
+
         var consumerBuilder = DekafClient.CreateConsumer<string, byte[]>()
             .ApplyOptions(config ?? ConsumerConfig);
         if (LoggerFactory != null) consumerBuilder.WithLoggerFactory(LoggerFactory);
@@ -437,7 +597,75 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
         return adminClientBuilder.Build();
     }
 
+    private static readonly TimeSpan _topicCheckTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// GH-6132. Whether every one of these topics exists, read from the cluster's metadata through the admin client.
+    /// This is what <c>resources check</c> asks. It used to produce a "ping" record into each topic, which wrote a
+    /// record no consumer could read into every application topic on every check, and, under
+    /// <c>auto.create.topics.enable</c> (Kafka's default), created a missing topic with the broker's defaults rather
+    /// than its <see cref="KafkaTopic.Specification"/>. Auto-creation is turned off for the metadata request too.
+    /// </summary>
+    internal async ValueTask<bool> TopicsExistAsync(IReadOnlyCollection<string> topicNames)
+    {
+        if (topicNames.Count == 0) return true;
+
+        try
+        {
+            await using var admin = CreateAdminClient();
+            using var timeout = new CancellationTokenSource(_topicCheckTimeout);
+            var described = await admin.DescribeTopicsAsync(topicNames,
+                new DescribeTopicsOptions { AllowAutoTopicCreation = false }, timeout.Token);
+
+            return topicNames.All(name =>
+                described.TryGetValue(name, out var description) && description.ErrorCode == Dekaf.Protocol.ErrorCode.None);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// GH-6229. The resume probe of a latched Kafka sender: whether this cluster answers a metadata request for the
+    /// topic, with auto-creation off. The probe used to produce a "ping" record into the topic, which every consumer
+    /// that is not Wolverine's received as a record it cannot read, and the batched sender reported "resumed" whether
+    /// or not the broker took it. A missing topic still counts as reached, as before, so the next send decides; an
+    /// error such as a refused authorization does not.
+    /// </summary>
+    internal async Task<bool> ProbeTopicAsync(string topicName)
+    {
+        try
+        {
+            await using var admin = CreateAdminClient();
+            using var timeout = new CancellationTokenSource(_topicCheckTimeout);
+            var described = await admin.DescribeTopicsAsync([topicName],
+                new DescribeTopicsOptions { AllowAutoTopicCreation = false }, timeout.Token);
+
+            return !described.TryGetValue(topicName, out var description) ||
+                   description.ErrorCode is Dekaf.Protocol.ErrorCode.None
+                       or Dekaf.Protocol.ErrorCode.UnknownTopicOrPartition;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     internal ICollection<IKafkaClientHealthSource> Clients => _clients.Keys;
+
+    // GH-6227. Listeners on this cluster whose consumer stopped for good and that wait for their rebuild
+    private readonly ConcurrentDictionary<KafkaListener, byte> _awaitingRebuild = new();
+
+    internal void ListenerAwaitsRebuild(KafkaListener listener) => _awaitingRebuild.TryAdd(listener, 0);
+
+    internal void ListenerRebuilt(KafkaListener listener) => _awaitingRebuild.TryRemove(listener, out _);
+
+    /// <summary>
+    /// GH-6227. How many listeners on this cluster wait for their rebuild. The health check reports Degraded while
+    /// any does: an authorization failure leaves the client's broker connections live, so they alone read healthy
+    /// </summary>
+    internal int ListenersAwaitingRebuild => _awaitingRebuild.Count;
 
     internal void TrackClient(IKafkaClientHealthSource client) => _clients.TryAdd(client, 0);
 

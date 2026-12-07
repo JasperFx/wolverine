@@ -655,3 +655,24 @@ The original use case for this flag was a command line tool that needed to publi
 a system through Rabbit MQ then exit. Having that process also trying to publish messages received
 from Rabbit MQ kept the command line tool from quitting quickly as Wolverine had to "drain" ongoing
 work. For that kind of tool, we recommend this setting.
+
+The setting also covers the listeners that Wolverine starts later as agents of the cluster: exclusive listeners
+(`ListenWithStrictOrdering()` and friends), `ListenOnlyAtLeader()` listeners, dynamic listeners and sticky PostgreSQL
+queue listeners. A process with external listeners disabled refuses to start them, and the leader's attempt to start one
+there is logged as a failure. <Badge type="tip" text="7.0" />
+
+In `DurabilityMode.Balanced`, such a process still joins the cluster as a node. If it should take no part in the
+cluster's work at all, also make it a node with no [workloads](/guide/durability/node-roles), so the leader never
+assigns it anything and it never leads:
+
+```cs
+opts.DisableAllExternalListeners = true;
+opts.Durability.RunAsHttpOnlyNode();
+```
+
+The Kafka `kafka-replay` command does both for you.
+
+A process with external listeners disabled doesn't listen on its control endpoint either, so it never hears the
+leader's agent commands. A Balanced node that sets `DisableAllExternalListeners` without `RunAsHttpOnlyNode()` logs a
+warning at startup saying so, because the leader can still assign it agents and it can still become the leader.
+<Badge type="tip" text="7.0" />

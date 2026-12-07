@@ -23,7 +23,7 @@ public static async Task Handle(DebitAccount command, IDocumentSession session, 
     // do the real processing
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/Middleware/AppWithMiddleware/Account.cs#L18-L32' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_common_scenario' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L28-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_common_scenario' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 That added up to a lot of repetitive code, and it'd be nice if we introduced some kind of middleware to eliminate the duplication -- so let's do just that!
@@ -39,7 +39,7 @@ public interface IAccountCommand
     Guid AccountId { get; }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/Middleware/AppWithMiddleware/Account.cs#L35-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_iaccountcommand' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L44-L49' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_iaccountcommand' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 So a command message might look like this:
@@ -49,7 +49,7 @@ So a command message might look like this:
 ```cs
 public record CreditAccount(Guid AccountId, decimal Amount) : IAccountCommand;
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/Middleware/AppWithMiddleware/Account.cs#L43-L46' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_creditaccount' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L51-L53' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_creditaccount' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Skipping ahead a little bit, if we had a handler for the `CreditAccount` command type above that was counting on some kind of middleware to just "push" the matching
@@ -60,25 +60,22 @@ Skipping ahead a little bit, if we had a handler for the `CreditAccount` command
 ```cs
 public static class CreditAccountHandler
 {
-    public static void Handle(
+    public static Update<Account> Handle(
         CreditAccount command,
 
         // Wouldn't it be nice to just have Wolverine "push"
         // the right account into this method?
-        Account account,
-
-        // Using Marten for persistence here
-        IDocumentSession session)
+        Account account)
     {
         account.Balance += command.Amount;
 
-        // Just mark this account as needing to be updated
-        // in the database
-        session.Store(account);
+        // Tell Wolverine to store the changed account. The Marten
+        // transaction around the handler commits it
+        return Storage.Update(account);
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/Middleware/AppWithMiddleware/Account.cs#L48-L69' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_creditaccounthandler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L63-L80' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_creditaccounthandler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 You'll notice at this point that the message handler is synchronous because it's no longer doing any calls to the database. Besides removing some repetitive code, this appproach
@@ -92,11 +89,11 @@ or be aborted. Here's sample code to do exactly that:
 ```cs
 // This is *a* way to build middleware in Wolverine by basically just
 // writing functions/methods. There's a naming convention that
-// looks for Before/BeforeAsync or After/AfterAsync
+// looks for Before/BeforeAsync, Load/LoadAsync, or After/AfterAsync
 public static class AccountLookupMiddleware
 {
     // The message *has* to be first in the parameter list
-    // Before or BeforeAsync tells Wolverine this method should be called before the actual action
+    // Load or LoadAsync tells Wolverine this method should be called before the actual action
     public static async Task<(HandlerContinuation, Account?, OutgoingMessages)> LoadAsync(
         IAccountCommand command,
         ILogger logger,
@@ -121,7 +118,7 @@ public static class AccountLookupMiddleware
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/Middleware/AppWithMiddleware/Account.cs#L74-L106' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_accountlookupmiddleware' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L84-L115' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_accountlookupmiddleware' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Now, some notes about the code above:
@@ -145,6 +142,10 @@ builder.Host.UseWolverine(opts =>
 
     opts.UseFluentValidation();
 
+    // Every handler that touches Marten runs in a Marten transaction,
+    // with Wolverine's outbox, and without a [Transactional] attribute
+    opts.Policies.AutoApplyTransactions();
+
     // Explicit routing for the AccountUpdated
     // message handling. This has precedence over conventional routing
     opts.PublishMessage<AccountUpdated>()
@@ -158,5 +159,7 @@ builder.Host.UseWolverine(opts =>
         .BufferedInMemory();
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/Middleware/AppWithMiddleware/Program.cs#L30-L53' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_registering_middleware_by_message_type' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Program.cs#L48-L74' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_registering_middleware_by_message_type' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+The full sample is [Middleware](https://github.com/JasperFx/CritterStackSamples/tree/main/Middleware) in the CritterStackSamples repository.

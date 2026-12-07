@@ -158,7 +158,7 @@ public class EntityAttribute : WolverineParameterAttribute, IDataRequirement
 
         if (!tryFindIdentityVariable(chain, parameter, idType, out var identity))
         {
-            throw new InvalidEntityLoadUsageException(this, parameter);
+            throw new InvalidEntityLoadUsageException(this, parameter, idType, null);
         }
 
         if (identity.Creator != null)

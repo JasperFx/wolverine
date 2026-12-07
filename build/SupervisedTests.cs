@@ -52,6 +52,18 @@ partial class Build
     const int MaxRetriesPerRun = 25;
 
     /// <summary>
+    /// The CI diagnostics switch, as the build sees it. Under GitHub Actions the memory and wedge diagnostics
+    /// below -- worker RSS sampling and the dotnet-dump async-stack capture (StallCapture.cs) -- run only when
+    /// CI_DIAGNOSTICS is "true", which the workflows set from the repository variable of the same name
+    /// (`gh variable set CI_DIAGNOSTICS --body true` turns them back on; the whole list is at the top of
+    /// .github/workflows/tests.yml). Off in CI by default since 2026-12-03. Outside Actions nothing changes:
+    /// LocalGate and a developer's run keep every diagnostic whatever the variable says.
+    /// </summary>
+    static bool ciDiagnosticsOff
+        => Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true"
+           && !string.Equals(Environment.GetEnvironmentVariable("CI_DIAGNOSTICS"), "true", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// The standing exclusion every CI target applies: tests tagged [Trait("Category", "Flaky")]
     /// do not run. Same semantics as the old vstest `Category!=Flaky` filter.
     /// </summary>
@@ -238,9 +250,14 @@ partial class Build
         // - worker RSS sampled on the watchdog's own 15s cadence, attributed per test
         //   (GH-4089: a GREEN CIMarten grew its host 375MB -> 9334MB and nothing could say
         //   which tests grew it).
+        //
+        // The RSS sampling sits behind the CI diagnostics switch (ciDiagnosticsOff above): with it off in CI,
+        // the ledger's PeakWorkerRssMb is null ("unmeasured") and the "peak worker RSS" line is not printed.
+        // The stall threshold and heartbeat are not diagnostics of that kind -- they are what names a wedged
+        // test in the log of a job that never finishes -- so they stay on.
         supervisor.StallThreshold = TimeSpan.FromMinutes(5);
         supervisor.HeartbeatInterval = TimeSpan.FromSeconds(30);
-        supervisor.ResourceSampleInterval = TimeSpan.FromSeconds(15);
+        if (!ciDiagnosticsOff) supervisor.ResourceSampleInterval = TimeSpan.FromSeconds(15);
 
         // The previous main run's per-test durations, when a CI step (or a developer) has
         // fetched them into previous-durations/ — longest-processing-time lane balancing

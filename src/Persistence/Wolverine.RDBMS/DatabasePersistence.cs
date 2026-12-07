@@ -68,6 +68,38 @@ public static class DatabasePersistence
         }
     }
 
+    /// <summary>
+    ///     GH-6190. The envelopes a scheduled-message poll read whose rows its promotion actually claimed. The poll
+    ///     reads the due rows without locking them and promotes them in a separate statement, so a row cancelled
+    ///     (deleted) or rescheduled (moved later) in between is not promoted, and must not run either.
+    ///     <paramref name="claimed" /> are the (id, received_at) pairs the promotion reported back.
+    /// </summary>
+    public static IReadOnlyList<Envelope> ClaimedByPromotion(IReadOnlyList<Envelope> envelopes,
+        IEnumerable<(Guid Id, string ReceivedAt)> claimed)
+    {
+        var rows = claimed.ToHashSet();
+        if (rows.Count == envelopes.Count) return envelopes;
+
+        return envelopes.Where(x => rows.Contains((x.Id, x.Destination!.ToString()))).ToList();
+    }
+
+    /// <summary>
+    ///     GH-6190. Reads the (id, received_at) pairs a promotion statement returned.
+    /// </summary>
+    public static async Task<List<(Guid Id, string ReceivedAt)>> ReadClaimedRowsAsync(DbCommand command,
+        CancellationToken cancellation)
+    {
+        var claimed = new List<(Guid Id, string ReceivedAt)>();
+        await using var reader = await command.ExecuteReaderAsync(cancellation);
+        while (await reader.ReadAsync(cancellation))
+        {
+            claimed.Add((await reader.GetFieldValueAsync<Guid>(0, cancellation),
+                await reader.GetFieldValueAsync<string>(1, cancellation)));
+        }
+
+        return claimed;
+    }
+
     public static DbCommand BuildOutgoingStorageCommand(Envelope envelope, int ownerId,
         IMessageDatabase database)
     {

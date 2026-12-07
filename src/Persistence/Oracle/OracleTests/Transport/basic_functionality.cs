@@ -209,4 +209,63 @@ public class basic_functionality : IAsyncLifetime
         var stats = await theMessageStore.Admin.FetchCountsAsync();
         stats.Outgoing.ShouldBe(0);
     }
+
+    /// <summary>
+    /// GH-6156. When the scheduled row already exists, the move only has to retire the outgoing row. That cleanup
+    /// used to run on a second connection while the move's own transaction still held the outgoing row's lock (its
+    /// SELECT ... FOR UPDATE), so the delete waited on that lock forever. Bounded here so that a hang fails the test
+    /// instead of the suite.
+    ///
+    /// <para>
+    /// The scheduled write is a MERGE, which updates a row it can see, so ORA-00001 only comes from a scheduled row
+    /// another transaction inserted and had not committed when the MERGE looked: the MERGE inserts too, waits on that
+    /// transaction's index entry, and fails once it commits. That race is set up here with a second connection
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task move_from_outgoing_to_scheduled_when_the_scheduled_row_already_exists()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await theQueue.PurgeAsync(NullLogger.Instance);
+
+        var envelope = ObjectMother.Envelope();
+        envelope.ScheduleDelay = 1.Hours();
+        await theMessageStore.Outbox.StoreOutgoingAsync(envelope, 0);
+
+        // Another transaction writes the scheduled row first, and has not committed yet
+        var dataSource = new OracleDataSource(Servers.OracleConnectionString);
+        await using var other = await dataSource.OpenConnectionAsync(ct);
+        await using var otherTx = (OracleTransaction)await other.BeginTransactionAsync(ct);
+        await using (var insert = other.CreateCommand(
+                         $"INSERT INTO {theQueue.ScheduledTable.Identifier.QualifiedName} (id, body, message_type, execution_time) " +
+                         "VALUES (:id, :body, :type, :time)"))
+        {
+            insert.Transaction = otherTx;
+            insert.BindByName = true;
+            insert.With("id", envelope.Id);
+            insert.Parameters.Add(new OracleParameter("body", OracleDbType.Blob) { Value = new byte[] { 1, 2, 3 } });
+            insert.With("type", envelope.MessageType!);
+            insert.Parameters.Add(new OracleParameter("time", OracleDbType.TimeStampTZ)
+                { Value = envelope.ScheduledTime!.Value });
+            await insert.ExecuteNonQueryAsync(ct);
+        }
+
+        using var timeout = new CancellationTokenSource(30.Seconds());
+        var sender = new OracleQueueSender(theQueue);
+        var move = Task.Run(() => sender.MoveFromOutgoingToScheduledAsync(envelope, timeout.Token), timeout.Token);
+
+        // The move's MERGE cannot see the uncommitted row, so it inserts and waits on the other transaction
+        await Task.Delay(2.Seconds(), ct);
+        move.IsCompleted.ShouldBeFalse("The move should be waiting on the other transaction's scheduled row");
+
+        // Committed, the MERGE's insert fails with ORA-00001
+        await otherTx.CommitAsync(ct);
+
+        await move.WaitAsync(30.Seconds(), ct);
+
+        (await theQueue.ScheduledCountAsync()).ShouldBe(1);
+
+        var stats = await theMessageStore.Admin.FetchCountsAsync();
+        stats.Outgoing.ShouldBe(0, "The duplicate means the message is already scheduled, so the outgoing row is retired");
+    }
 }

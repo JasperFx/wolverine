@@ -73,9 +73,10 @@ internal class DurabilityAgent : IAgent
                 await executor.InvokeAsync(batch, new MessageBus(runtime), token);
                 _health.RecordPollSuccess();
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            catch (Exception e) when (_database.IsCancelledBy(e, token))
             {
-                // The agent is stopping, and this is the command it cancelled
+                // The agent is stopping, and this is the command it cancelled. GH-6218: SqlClient reports a
+                // statement cancelled mid-flight as a SqlException, which is still this orderly stop
             }
             catch (Exception e)
             {
@@ -109,6 +110,20 @@ internal class DurabilityAgent : IAgent
         {
             var batch = new DatabaseOperationBatch(_database, buildOperationBatch());
             _runningBlock.Post(batch);
+
+            // GH-6151: likewise the outbox stale sweep
+            if (_runtime.Options.Durability.OutboxStaleTime.HasValue && StaleOutboxSweep.RunsOnItsOwn(_database))
+            {
+                _runningBlock.Post(new ReleaseStaleOutgoingEnvelopesCommand(_database, _runtime.Options.Durability,
+                    DateTimeOffset.UtcNow));
+            }
+
+            // GH-6142: the stale-inbox sweep runs on its own when it cannot be one statement in the batch
+            if (_runtime.Options.Durability.InboxStaleTime.HasValue && StaleInboxSweep.RunsOnItsOwn(_database))
+            {
+                _runningBlock.Post(new ReleaseStaleIncomingEnvelopesCommand(_database, _runtime.Options.Durability,
+                    DateTimeOffset.UtcNow));
+            }
         }, _settings, recoveryStart, _settings.ScheduledJobPollingTime);
 
         // GH-3971: the orphaned-message sweep used to be appended to the recovery batch above, which put
@@ -393,12 +408,14 @@ internal class DurabilityAgent : IAgent
         // unbounded UPDATE holding the shared recovery transaction, and its predicate could not use an
         // index. See buildOrphanSweepAsync / ReleaseOrphanedMessagesCommand.
 
-        if (_runtime.Options.Durability.OutboxStaleTime.HasValue)
+        // GH-6151: or as a command of its own, posted after this batch. See ReleaseStaleOutgoingEnvelopesCommand
+        if (_runtime.Options.Durability.OutboxStaleTime.HasValue && !StaleOutboxSweep.RunsOnItsOwn(_database))
         {
             ops.Add(new BumpStaleOutgoingEnvelopesOperation(_database.DbObjectNameFor(DatabaseConstants.OutgoingTable), _runtime.Options.Durability, now));
         }
 
-        if (_runtime.Options.Durability.InboxStaleTime.HasValue)
+        // GH-6142: or as a command of its own, posted after this batch. See ReleaseStaleIncomingEnvelopesCommand
+        if (_runtime.Options.Durability.InboxStaleTime.HasValue && !StaleInboxSweep.RunsOnItsOwn(_database))
         {
             ops.Add(new BumpStaleIncomingEnvelopesOperation(incomingTable, _runtime.Options.Durability, now));
         }

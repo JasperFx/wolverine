@@ -154,7 +154,8 @@ public class AmazonSqsTransport : BrokerTransport<AmazonSqsQueue>, IAsyncDisposa
     /// The dead letter recovery settings when <c>EnableDeadLetterQueueRecovery()</c> is on, otherwise
     /// null. Queues read it to report
     /// <see cref="Wolverine.Configuration.DeadLetterStorageMode.NativeWithRecovery"/> when the recovery
-    /// listener drains their dead letter queue.
+    /// listener drains their dead letter queue. Each broker has its own: a named broker's recovery drains
+    /// that broker's dead letter queues with its own SQS client (GH-6066).
     /// </summary>
     public AmazonSqsDeadLetterQueueRecoverySettings? DeadLetterQueueRecovery { get; internal set; }
 
@@ -412,8 +413,17 @@ public class AmazonSqsTransport : BrokerTransport<AmazonSqsQueue>, IAsyncDisposa
 
                     if (tenantQueue.DeadLetterQueueName.IsNotEmpty() && !DisableDeadLetterQueues)
                     {
-                        await tenant.Transport.Queues[tenantQueue.DeadLetterQueueName!]
-                            .SetupAsync(tenant.Transport.Client!);
+                        // GH-6073: when this broker's dead letter queue is itself one of the queues provisioned here,
+                        // its tenant twin is provisioned by this loop too, so create the dead letter queue as that
+                        // twin. Created bare, it got other attributes than the twin, whichever came second failed on
+                        // the tenant account, and the tenant's listener could never dead letter
+                        var deadLetterQueueName = tenantQueue.DeadLetterQueueName!;
+                        var deadLetterQueue = applicationQueues.FirstOrDefault(x => x.QueueName == deadLetterQueueName);
+                        var tenantDeadLetterQueue = deadLetterQueue == null
+                            ? tenant.Transport.Queues[deadLetterQueueName]
+                            : deadLetterQueue.BuildTenantSibling(tenant);
+
+                        await tenantDeadLetterQueue.SetupAsync(tenant.Transport.Client!);
                     }
                 }
                 catch (Exception e)

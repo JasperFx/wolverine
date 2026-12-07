@@ -90,6 +90,12 @@ public static class ScaffoldNoticeCodes
     /// <summary>A multi-stream view's projection is to be registered with an Async lifecycle.</summary>
     public const string RegisterMultiStreamProjection = "register-multi-stream-projection";
 
+    /// <summary>
+    ///     GH-6124. A single-stream view of a declared-only View slice is to be registered with the event store as a
+    ///     snapshot projection. Until it is, the model sees no code behind the slice, however complete the view is.
+    /// </summary>
+    public const string RegisterViewProjection = "register-view-projection";
+
     /// <summary>A command deciding against several streams has no {Aggregate}Id member for one of them.</summary>
     public const string MissingStreamIdMember = "missing-stream-id-member";
 
@@ -631,6 +637,15 @@ public static class SliceScaffolder
         return identifier.Length == 0 || char.IsDigit(identifier[0]) ? "_" + identifier : identifier;
     }
 
+    /// <summary>
+    /// Whether the scaffold writes a command or query slice with this trigger as an HTTP endpoint rather than a handler:
+    /// an <see cref="TriggerKind.Http"/> trigger, or a person's (<see cref="TriggerKind.Human"/>, a screen, which is where
+    /// <c>write-specs --acts board</c> posts its examples, GH-6085), in an application that maps Wolverine HTTP endpoints.
+    /// <c>scaffold --pending-specs</c> asks the same, so a skeleton's act reaches what the scaffold wrote.
+    /// </summary>
+    public static bool ScaffoldsHttp(TriggerKind? trigger, bool wolverineHttp)
+        => wolverineHttp && trigger is TriggerKind.Http or TriggerKind.Human;
+
     /// <summary>The route a scaffolded HTTP endpoint is given: <c>ConfirmAppointment</c> → <c>/api/confirm-appointment</c>.</summary>
     public static string RouteFor(string identifier)
     {
@@ -776,12 +791,18 @@ public static class SliceScaffolder
                     writeSlice(slice, slice.CommandType, http: false);
                     break;
 
+                case TriggerKind.Human when _options.WolverineHttp:
+                    // GH-6085: a person on a board acts through a screen, and write-specs' default (--acts board,
+                    // GH-6004) POSTs a screen-triggered command at RouteFor(command), "the route scaffold writes for
+                    // it". So the endpoint at that route is what the generated specs can reach. GH-4884 made this a
+                    // message handler when the generated specs still sent every command through the bus.
+                    writeSlice(slice, slice.CommandType, http: true,
+                        note: " Triggered by a person (TriggerKind.Human), so it is scaffolded as the HTTP endpoint a screen posts to, at the route write-specs --acts board posts to; declare .TriggeredBy(TriggerKind.MessageHandler) instead for a message handler the UI sends.");
+                    break;
+
                 case TriggerKind.Human:
-                    // GH-4884: a screen is not a transport. Every command an import of a board produces is
-                    // screen-triggered, and the specs generated beside it send the command through the
-                    // message bus, so a message handler is what they can drive. Said in the report.
                     writeSlice(slice, slice.CommandType, http: false,
-                        note: " Triggered by a person (TriggerKind.Human), so it is scaffolded as a message handler the UI sends to; declare .TriggeredBy(TriggerKind.Http) instead for an HTTP endpoint.");
+                        note: " Triggered by a person (TriggerKind.Human), and the application maps no Wolverine HTTP endpoints, so it is scaffolded as a message handler the UI sends to. Specs from write-specs --acts board post to it: write them with --acts message, or reference WolverineFx.Http, call AddWolverineHttp() and MapWolverineEndpoints(), and scaffold again.");
                     break;
 
                 case TriggerKind.Grpc:
@@ -832,9 +853,15 @@ public static class SliceScaffolder
                     writeQuery(slice, http: false);
                     break;
 
+                case TriggerKind.Human when _options.WolverineHttp:
+                    // GH-6085: write-specs reads a query over HTTP at RouteFor(query), so the GET endpoint is what it reaches
+                    writeQuery(slice, http: true,
+                        note: " Triggered by a person (TriggerKind.Human), so it is scaffolded as the GET endpoint a screen reads, at the route write-specs reads it from; declare .TriggeredBy(TriggerKind.MessageHandler) instead for a query handler the UI invokes.");
+                    break;
+
                 case TriggerKind.Human:
                     writeQuery(slice, http: false,
-                        note: " Triggered by a person (TriggerKind.Human), so it is scaffolded as a query handler the UI invokes; declare .TriggeredBy(TriggerKind.Http) instead for a GET endpoint.");
+                        note: " Triggered by a person (TriggerKind.Human), and the application maps no Wolverine HTTP endpoints, so it is scaffolded as a query handler the UI invokes. Specs from write-specs read it over HTTP: reference WolverineFx.Http, call AddWolverineHttp() and MapWolverineEndpoints(), and scaffold again.");
                     break;
 
                 case TriggerKind.Grpc:
@@ -1003,8 +1030,23 @@ public static class SliceScaffolder
 
             foreach (var view in slice.ReadModelTypes)
             {
-                stateType(view, slice, isView: true).Events.AddRange(slice.ConsumedEvents);
-                if (slice.ViewProjection == ViewProjection.MultiStream) scaffoldMultiStreamProjection(slice, view);
+                var state = stateType(view, slice, isView: true);
+                state.Events.AddRange(slice.ConsumedEvents);
+
+                // Undeclared is the default, a single-stream view
+                switch (slice.ViewProjection ?? ViewProjection.SingleStream)
+                {
+                    case ViewProjection.MultiStream:
+                        state.MultiStream = true;
+                        scaffoldMultiStreamProjection(slice, view);
+                        break;
+
+                    // GH-6124: nothing else registers a single-stream view, and until something does the slice
+                    // stays declared-only however many of its methods the scaffold has written
+                    case ViewProjection.SingleStream:
+                        state.Snapshot = true;
+                        break;
+                }
             }
 
             if (slice.ConsumedEvents.Count == 0)
@@ -1819,131 +1861,148 @@ public static class SliceScaffolder
         {
             foreach (var state in _stateTypes.Values.OrderBy(x => x.Type.Name, StringComparer.Ordinal))
             {
-                var events = state.Events
-                    .GroupBy(x => x.Name, StringComparer.Ordinal).Select(x => x.First())
+                var path = scaffoldStateType(state);
+
+                // GH-6124: said on every run, the one that writes the view's methods and any after it, until a
+                // registered projection makes the slice derived and it is no longer scaffolded at all
+                if (state.Snapshot && !state.MultiStream)
+                {
+                    var name = _options.ResolveType(state.Type)?.ShortNameInCode() ?? IdentifierFor(state.Type.Name);
+                    Notices.Add(notice(ScaffoldNoticeCodes.RegisterViewProjection, ScaffoldNoticeKind.Edit, $"{state.Type.Name} (view)",
+                        $"register the view with the event store as a single-stream projection: opts.Projections.Snapshot<{name}>(SnapshotLifecycle.Async). " +
+                        "Until a projection of it is registered, the model sees no code behind its slice.", path));
+                }
+            }
+        }
+
+        /// <summary>The Apply methods one aggregate or view needs; the file it is declared or written in, when known.</summary>
+        private string? scaffoldStateType(StateType state)
+        {
+            var events = state.Events
+                .GroupBy(x => x.Name, StringComparer.Ordinal).Select(x => x.First())
+                .ToList();
+
+            // The events that start the stream come first, as they happen first
+            events = events.Where(isStarting).Concat(events.Where(e => !isStarting(e))).ToList();
+
+            var kind = state.IsView ? "view" : "aggregate";
+            var existing = _options.ResolveType(state.Type);
+
+            if (existing is not null)
+            {
+                var applied = EventModelRoles.AppliedEventsOf(existing);
+                var missing = events
+                    .Where(e => !applied.Any(a => EventModelSliceDescriptor.SameType(a, e)))
                     .ToList();
 
-                // The events that start the stream come first, as they happen first
-                events = events.Where(isStarting).Concat(events.Where(e => !isStarting(e))).ToList();
+                if (missing.Count == 0) return _options.FindSourceFile(existing);
 
-                var kind = state.IsView ? "view" : "aggregate";
-                var existing = _options.ResolveType(state.Type);
+                // A record has nothing to fold its first event into, so it builds itself from that event
+                // with a static Create: one for each event that starts its stream, or for the first event
+                // it folds when none of them does
+                var immutable = isRecord(existing);
+                var starters = events.Where(isStarting).ToList();
+                if (starters.Count == 0 && !hasCreate(existing)) starters.Add(events[0]);
+                bool creates(TypeDescriptor e)
+                    => immutable && starters.Any(x => EventModelSliceDescriptor.SameType(x, e));
 
-                if (existing is not null)
+                var signatures = string.Join("; ", missing.Select(e => creates(e)
+                    ? $"public static {existing.Name} Create({e.Name} e)"
+                    : immutable
+                        ? $"public {existing.Name} Apply({e.Name} e)"
+                        : $"public void Apply({e.Name} e)"));
+                var path = _options.FindSourceFile(existing);
+
+                // GH-4898: the methods go INTO the existing class -- the import writes aggregates and
+                // views as bare stubs, and without these every spec against them fails to project. Only
+                // the missing ones, each a TODO; nothing the class already has is touched.
+                if (path is not null)
                 {
-                    var applied = EventModelRoles.AppliedEventsOf(existing);
-                    var missing = events
-                        .Where(e => !applied.Any(a => EventModelSliceDescriptor.SameType(a, e)))
-                        .ToList();
+                    var members = new SourceWriter();
+                    var usings = new SortedSet<string>(StringComparer.Ordinal);
+                    var first = true;
 
-                    if (missing.Count == 0) continue;
-
-                    // A record has nothing to fold its first event into, so it builds itself from that event
-                    // with a static Create: one for each event that starts its stream, or for the first event
-                    // it folds when none of them does
-                    var immutable = isRecord(existing);
-                    var starters = events.Where(isStarting).ToList();
-                    if (starters.Count == 0 && !hasCreate(existing)) starters.Add(events[0]);
-                    bool creates(TypeDescriptor e)
-                        => immutable && starters.Any(x => EventModelSliceDescriptor.SameType(x, e));
-
-                    var signatures = string.Join("; ", missing.Select(e => creates(e)
-                        ? $"public static {existing.Name} Create({e.Name} e)"
-                        : immutable
-                            ? $"public {existing.Name} Apply({e.Name} e)"
-                            : $"public void Apply({e.Name} e)"));
-                    var path = _options.FindSourceFile(existing);
-
-                    // GH-4898: the methods go INTO the existing class -- the import writes aggregates and
-                    // views as bare stubs, and without these every spec against them fails to project. Only
-                    // the missing ones, each a TODO; nothing the class already has is touched.
-                    if (path is not null)
+                    // A record's members are init-only, so its Apply returns the new state -- the
+                    // immutable shape the stores fold a view or aggregate with -- rather than mutating
+                    foreach (var e in missing)
                     {
-                        var members = new SourceWriter();
-                        var usings = new SortedSet<string>(StringComparer.Ordinal);
-                        var first = true;
+                        if (!first) members.BlankLine();
+                        first = false;
 
-                        // A record's members are init-only, so its Apply returns the new state -- the
-                        // immutable shape the stores fold a view or aggregate with -- rather than mutating
-                        foreach (var e in missing)
+                        var resolved = _options.ResolveType(e);
+                        if (resolved?.Namespace is { } ns && ns != existing.Namespace) usings.Add(ns);
+                        var name = resolved?.ShortNameInCode() ?? e.Name;
+
+                        if (creates(e))
                         {
-                            if (!first) members.BlankLine();
-                            first = false;
-
-                            var resolved = _options.ResolveType(e);
-                            if (resolved?.Namespace is { } ns && ns != existing.Namespace) usings.Add(ns);
-                            var name = resolved?.ShortNameInCode() ?? e.Name;
-
-                            if (creates(e))
-                            {
-                                usings.Add("System");
-                                members.Write($"BLOCK:public static {existing.ShortNameInCode()} Create({name} e)");
-                                members.WriteLine($"// TODO: build the {kind} from {name}, the first event it sees");
-                                members.WriteLine($"throw new NotImplementedException(\"TODO: {existing.ShortNameInCode()} from {name}\");");
-                            }
-                            else if (immutable)
-                            {
-                                members.Write($"BLOCK:public {existing.ShortNameInCode()} Apply({name} e)");
-                                members.WriteLine($"// TODO: fold {name} into the {kind}, as a copy: this with {{ ... }}");
-                                members.WriteLine("return this;");
-                            }
-                            else
-                            {
-                                members.Write($"BLOCK:public void Apply({name} e)");
-                                members.WriteLine($"// TODO: fold {name} into the {kind}");
-                            }
-
-                            members.FinishBlock();
+                            usings.Add("System");
+                            members.Write($"BLOCK:public static {existing.ShortNameInCode()} Create({name} e)");
+                            members.WriteLine($"// TODO: build the {kind} from {name}, the first event it sees");
+                            members.WriteLine($"throw new NotImplementedException(\"TODO: {existing.ShortNameInCode()} from {name}\");");
+                        }
+                        else if (immutable)
+                        {
+                            members.Write($"BLOCK:public {existing.ShortNameInCode()} Apply({name} e)");
+                            members.WriteLine($"// TODO: fold {name} into the {kind}, as a copy: this with {{ ... }}");
+                            members.WriteLine("return this;");
+                        }
+                        else
+                        {
+                            members.Write($"BLOCK:public void Apply({name} e)");
+                            members.WriteLine($"// TODO: fold {name} into the {kind}");
                         }
 
-                        Files.Add(new ScaffoldFile(path, members.Code())
-                        {
-                            InsertInto = existing.Name,
-                            Usings = usings.ToArray()
-                        });
-                        Notices.Add(notice(ScaffoldNoticeCodes.ApplyMethodsAdded, ScaffoldNoticeKind.Wrote, $"{existing.FullName} ({kind})",
-                            $"added {signatures} to the existing {kind}.", path));
-                        continue;
+                        members.FinishBlock();
                     }
 
-                    // No source file to edit: say exactly what to add, so whoever picks this up need not guess
-                    Notices.Add(notice(ScaffoldNoticeCodes.ApplyMethodsByHand, ScaffoldNoticeKind.Edit, $"{existing.FullName} ({kind})",
-                        $"the {kind} already exists, so it was not rewritten. Add these methods to it by hand: {signatures}" +
-                        $". Its source file was not found; search for the declaration of {existing.Name}.",
-                        path));
-                    continue;
+                    Files.Add(new ScaffoldFile(path, members.Code())
+                    {
+                        InsertInto = existing.Name,
+                        Usings = usings.ToArray()
+                    });
+                    Notices.Add(notice(ScaffoldNoticeCodes.ApplyMethodsAdded, ScaffoldNoticeKind.Wrote, $"{existing.FullName} ({kind})",
+                        $"added {signatures} to the existing {kind}.", path));
+                    return path;
                 }
 
-                var identifier = IdentifierFor(state.Type.Name);
-                var filePath = pathFor(state.Groups, identifier);
-                if (_options.FileExists(filePath))
-                {
-                    Notices.Add(notice(ScaffoldNoticeCodes.FileExists, ScaffoldNoticeKind.Exists, $"{state.Type.Name} ({kind})",
-                        "the file already exists and was left exactly as it is.", filePath));
-                    continue;
-                }
-
-                // A name-only aggregate or view: ours to write in full
-                var file = new SliceFile(this, namespaceFor(state.Groups));
-                var writer = file.Body;
-
-                writer.WriteLine($"// Scaffolded by `wolverine scaffold` for the declared {kind} '{state.Type.Name}'.");
-                writer.Write($"BLOCK:public class {identifier}");
-                // GH-4883: an aggregate is identified as its stream is; a view keeps a Guid
-                writer.WriteLine($"public {(state.IsView ? "Guid" : file.Use(identityOf(state.Type)))} Id {{ get; set; }}");
-
-                foreach (var e in events)
-                {
-                    var name = file.Use(e);
-                    writer.BlankLine();
-                    writer.Write($"BLOCK:public void Apply({name} e)");
-                    writer.WriteLine($"// TODO: fold {name} into the {kind}");
-                    writer.FinishBlock();
-                }
-
-                writer.FinishBlock();
-                add($"{state.Type.Name} ({kind})", filePath, file);
+                // No source file to edit: say exactly what to add, so whoever picks this up need not guess
+                Notices.Add(notice(ScaffoldNoticeCodes.ApplyMethodsByHand, ScaffoldNoticeKind.Edit, $"{existing.FullName} ({kind})",
+                    $"the {kind} already exists, so it was not rewritten. Add these methods to it by hand: {signatures}" +
+                    $". Its source file was not found; search for the declaration of {existing.Name}.",
+                    path));
+                return path;
             }
+
+            var identifier = IdentifierFor(state.Type.Name);
+            var filePath = pathFor(state.Groups, identifier);
+            if (_options.FileExists(filePath))
+            {
+                Notices.Add(notice(ScaffoldNoticeCodes.FileExists, ScaffoldNoticeKind.Exists, $"{state.Type.Name} ({kind})",
+                    "the file already exists and was left exactly as it is.", filePath));
+                return filePath;
+            }
+
+            // A name-only aggregate or view: ours to write in full
+            var file = new SliceFile(this, namespaceFor(state.Groups));
+            var writer = file.Body;
+
+            writer.WriteLine($"// Scaffolded by `wolverine scaffold` for the declared {kind} '{state.Type.Name}'.");
+            writer.Write($"BLOCK:public class {identifier}");
+            // GH-4883: an aggregate is identified as its stream is; a view keeps a Guid
+            writer.WriteLine($"public {(state.IsView ? "Guid" : file.Use(identityOf(state.Type)))} Id {{ get; set; }}");
+
+            foreach (var e in events)
+            {
+                var name = file.Use(e);
+                writer.BlankLine();
+                writer.Write($"BLOCK:public void Apply({name} e)");
+                writer.WriteLine($"// TODO: fold {name} into the {kind}");
+                writer.FinishBlock();
+            }
+
+            writer.FinishBlock();
+            add($"{state.Type.Name} ({kind})", filePath, file);
+            return filePath;
         }
 
         // GH-4865: the members of a command that are strong-typed ids -- a type whose public Value is a Guid, a
@@ -2183,6 +2242,12 @@ public static class SliceScaffolder
         private sealed record StateType(TypeDescriptor Type, string[] Groups, bool IsView)
         {
             public List<TypeDescriptor> Events { get; } = new();
+
+            /// <summary>GH-6124. A view some declared-only slice folds as a single-stream projection.</summary>
+            public bool Snapshot { get; set; }
+
+            /// <summary>A view some declared-only slice folds as a multi-stream projection, which has its own registration notice.</summary>
+            public bool MultiStream { get; set; }
         }
     }
 

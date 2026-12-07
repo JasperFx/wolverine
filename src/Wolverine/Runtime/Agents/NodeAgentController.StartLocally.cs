@@ -125,6 +125,13 @@ public partial class NodeAgentController
 
         foreach (var controller in _agentFamilies.Values)
         {
+            // GH-6242: a node with DisableAllExternalListeners runs no listener agents, and would only log the
+            // refusal on every tick
+            if (_runtime.Options.DisableAllExternalListeners && controller is IExternalListenerAgentFamily)
+            {
+                continue;
+            }
+
             IReadOnlyList<Uri> allAgents;
             try
             {

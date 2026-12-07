@@ -1,3 +1,4 @@
+using JasperFx;
 using ImTools;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
@@ -167,6 +168,7 @@ public class HandlerInvocationException : Exception
     internal HandlerInvocationException(MessageHandlerGroup group, HandlerChain chain, Exception inner) : base(
         buildMessage(group, chain, inner), inner)
     {
+        HelpLink = WolverineErrorReference.For("handler-invocation-exception");
         MessageType = group.MessageType;
         HandlerType = MessageHandlerGroup.HandlerTypeOf(chain);
     }
@@ -195,4 +197,7 @@ public class HandlerInvocationException : Exception
                (completed.Length == 0 ? "No handler type had run before it. " : $"Already completed: {completed.Join(", ")}. ") +
                (skipped.Length == 0 ? "" : $"Not run: {skipped.Join(", ")}.");
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }

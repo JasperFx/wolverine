@@ -1,6 +1,7 @@
 # Getting Started
 
-Also see the full [quickstart code](https://github.com/JasperFx/wolverine/tree/main/src/Samples/Quickstart) on GitHub.
+Also see the full [Quickstart sample](https://github.com/JasperFx/CritterStackSamples/tree/main/Quickstart) on GitHub, which has
+the code on this page as a runnable application with its tests.
 
 ::: tip Wolverine plays best with transparent IoC registrations
 Wolverine generates handler adapter code at startup by reading your IoC registrations. Stick to concrete-type
@@ -21,10 +22,11 @@ Let's start a new web api project for this new system with:
 ```bash
 dotnet new webapi
 ```
-Next, let's add Wolverine to our project with:
+Next, let's add Wolverine, and Wolverine's own HTTP endpoints, to our project with:
 
 ```bash
 dotnet add package WolverineFx
+dotnet add package WolverineFx.Http
 ```
 
 `dotnet new webapi` writes a `Properties/launchSettings.json` that runs the application in the `Development`
@@ -62,7 +64,7 @@ The two *commands* for the POST endpoints are below:
 ```cs
 public record CreateIssue(Guid OriginatorId, string Title, string Description);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/Quickstart/CreateIssue.cs#L3-L6' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_quickstart_commands_createissue' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Quickstart/CreateIssue.cs#L10-L13' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_quickstart_commands_createissue' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 <!-- snippet: sample_quickstart_commands_assignissue -->
@@ -70,7 +72,7 @@ public record CreateIssue(Guid OriginatorId, string Title, string Description);
 ```cs
 public record AssignIssue(Guid IssueId, Guid AssigneeId);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/Quickstart/AssignIssue.cs#L3-L6' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_quickstart_commands_assignissue' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Quickstart/AssignIssue.cs#L10-L13' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_quickstart_commands_assignissue' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Let's jump right into the `Program.cs` file of our new web service:
@@ -78,10 +80,6 @@ Let's jump right into the `Program.cs` file of our new web service:
 <!-- snippet: sample_quickstart_program -->
 <a id='snippet-sample_quickstart_program'></a>
 ```cs
-using JasperFx;
-using Quickstart;
-using Wolverine;
-
 var builder = WebApplication.CreateBuilder(args);
 
 // The almost inevitable inclusion of OpenApi:)
@@ -92,19 +90,27 @@ builder.Services.AddOpenApi();
 // options later of course :-)
 builder.Host.UseWolverine();
 
+// Wolverine.Http, Wolverine's own way of writing HTTP endpoints
+builder.Services.AddWolverineHttp();
+
 // Some in memory services for our application, the
 // only thing that matters for now is that these are
 // systems built by the application's IoC container
 builder.Services.AddSingleton<UserRepository>();
 builder.Services.AddSingleton<IssueRepository>();
+builder.Services.AddSingleton<EmailGateway>();
 
 var app = builder.Build();
 
-// An endpoint to create a new issue that delegates to Wolverine as a mediator
-app.MapPost("/issues/create", (CreateIssue body, IMessageBus bus) => bus.InvokeAsync(body));
+// An endpoint to create a new issue. The request body goes
+// straight to the CreateIssue message handler
+app.MapPostToWolverine<CreateIssue>("/issues/create");
 
-// An endpoint to assign an issue to an existing user that delegates to Wolverine as a mediator
-app.MapPost("/issues/assign", (AssignIssue body, IMessageBus bus) => bus.InvokeAsync(body));
+// An endpoint to assign an issue to an existing user, the same way
+app.MapPostToWolverine<AssignIssue>("/issues/assign");
+
+// Every [WolverineGet] (or [WolverinePost]...) method in the application
+app.MapWolverineEndpoints();
 
 app.MapOpenApi();
 
@@ -113,7 +119,7 @@ app.MapOpenApi();
 // your Wolverine application
 return await app.RunJasperFxCommands(args);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/Quickstart/Program.cs#L1-L37' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_quickstart_program' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Quickstart/Program.cs#L20-L60' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_quickstart_program' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ::: tip
@@ -123,36 +129,28 @@ registers `IMessageBus` as a scoped service inside your application's DI contain
 
 Alright, let's talk about what we wrote up above:
 
-1. We integrated Wolverine into the new system through the call to `IHostBuilder.UseWolverine()`
-2. We registered the `UserRepository` and `IssueRepository` services
-3. We created a couple [Minimal API](https://docs.microsoft.com/en-us/aspnet/core/fundamentals/minimal-apis) endpoints
+1. We integrated Wolverine into the new system through the call to `IHostBuilder.UseWolverine()`, and added
+   [Wolverine.Http](/guide/http/) with `AddWolverineHttp()`
+2. We registered the `UserRepository`, `IssueRepository` and `EmailGateway` services
+3. We created a couple of POST endpoints with `MapPostToWolverine<T>()`
 
 See also: [Wolverine as Command Bus](/guide/messaging/transports/local.html)
 
-The two Web API functions directly delegate to Wolverine's `IMessageBus.InvokeAsync()` method.
-In that method, Wolverine will direct the command to the correct handler and invoke that handler
-inline. In a simplistic form, here is the entire handler file for the `CreateIssue`
+The two POST endpoints [send the request body straight to Wolverine](/guide/http/mediator) as a message, the same as
+calling `IMessageBus.InvokeAsync()` yourself. Wolverine will direct the command to the correct handler and invoke that
+handler inline. In a simplistic form, here is the entire handler file for the `CreateIssue`
 command:
 
 <!-- snippet: sample_quickstart_createissuehandler -->
 <a id='snippet-sample_quickstart_createissuehandler'></a>
 ```cs
-namespace Quickstart;
-
-public class CreateIssueHandler
+public static class CreateIssueHandler
 {
-    private readonly IssueRepository _repository;
-
-    public CreateIssueHandler(IssueRepository repository)
-    {
-        _repository = repository;
-    }
-
     // The IssueCreated event message being returned will be
     // published as a new "cascaded" message by Wolverine after
     // the original message and any related middleware has
     // succeeded
-    public IssueCreated Handle(CreateIssue command)
+    public static IssueCreated Handle(CreateIssue command, IssueRepository repository)
     {
         var issue = new Issue
         {
@@ -163,13 +161,13 @@ public class CreateIssueHandler
             OriginatorId = command.OriginatorId
         };
 
-        _repository.Store(issue);
+        repository.Store(issue);
 
         return new IssueCreated(issue.Id);
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/Quickstart/CreateIssueHandler.cs#L1-L34' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_quickstart_createissuehandler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Quickstart/CreateIssue.cs#L17-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_quickstart_createissuehandler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Hopefully that code is simple enough, but let's talk what you do not see in this code or
@@ -200,32 +198,31 @@ The `IssueCreated` event message will be handled by this code:
 ```cs
 public static class IssueCreatedHandler
 {
-    public static async Task Handle(IssueCreated created, IssueRepository repository)
+    public static async Task Handle(IssueCreated created, IssueRepository repository, EmailGateway email)
     {
         var issue = repository.Get(created.Id);
         var message = await BuildEmailMessage(issue);
-        using var client = new SmtpClient();
-        client.Send(message);
+        await email.SendAsync(message);
     }
 
-    // This is a little helper method I made public
-    // Wolverine will not expose this as a message handler
-    internal static Task<MailMessage> BuildEmailMessage(Issue issue)
+    // Wolverine only treats public methods named Handle (or Consume...)
+    // as message handlers, so this little helper is left alone
+    internal static Task<EmailMessage> BuildEmailMessage(Issue issue)
     {
         // Build up a templated email message, with
         // some sort of async method to look up additional
         // data just so we can show off an async
         // Wolverine Handler
-        return Task.FromResult(new MailMessage());
+        return Task.FromResult(new EmailMessage("triage@example.com", $"New issue: {issue.Title}", issue.Description));
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/Quickstart/IssueCreatedHandler.cs#L5-L28' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_quickstart_issuecreatedhandler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Quickstart/CreateIssue.cs#L43-L65' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_quickstart_issuecreatedhandler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Now, you'll notice that Wolverine is happy to allow you to use static methods as
-handler actions. And also notice that the `Handle()` method takes in an argument
-for `IssueRepository`. Wolverine always assumes that the first argument of a handler
+handler actions. And also notice that the `Handle()` method takes in arguments
+for `IssueRepository` and `EmailGateway`. Wolverine always assumes that the first argument of a handler
 method is the message type, but other arguments are inferred to be services from the
 system's underlying IoC container. By supporting [method injection](https://www.tatvasoft.com/outsourcing/2023/11/dependency-injection-in-csharp.html#Method) like this, Wolverine
 is able to cut down on even more of the typical cruft code forced upon you by other .NET tools.

@@ -88,8 +88,12 @@ public class KafkaTransportExpression : BrokerExpression<KafkaTransport, KafkaTo
     /// Enable Kafka static group membership (<c>group.instance.id</c>) so rolling restarts/deploys of the
     /// same node don't trigger partition churn. The id is resolved from <paramref name="instanceId"/> if
     /// supplied, otherwise from <c>POD_NAME</c>, then <c>HOSTNAME</c>, then the machine name. The id MUST
-    /// be unique per node and stable across restarts of that node — Wolverine logs the resolved value at
-    /// startup so you can verify. See GH-3139.
+    /// be unique per node and stable across restarts — Wolverine logs the resolved value at startup so you can
+    /// verify. Every consumer in a group needs an id of its own, so each listener without consumer options of its
+    /// own uses <c>{id}-{endpoint name}</c> rather than the node-wide id itself, which keeps it unique per listener
+    /// and stable across restarts. A listener's own
+    /// <see cref="KafkaListenerConfiguration.UseStaticMembership(Func{string?}?)" /> is used as given. See GH-3139
+    /// and GH-6109.
     /// </summary>
     public KafkaTransportExpression UseStaticMembership(Func<string?>? instanceId = null)
     {
@@ -99,9 +103,10 @@ public class KafkaTransportExpression : BrokerExpression<KafkaTransport, KafkaTo
     }
 
     /// <summary>
-    /// Enable Kafka static group membership with an explicit <c>group.instance.id</c>. Discouraged unless
-    /// the caller guarantees the value is unique per node (a single literal applied to every node makes
-    /// Kafka fence all but one out and silently lose messages). See GH-3139.
+    /// Enable Kafka static group membership with an explicit node-wide <c>group.instance.id</c>, from which each
+    /// listener derives <c>{id}-{endpoint name}</c>. Discouraged unless the caller guarantees the value is unique per
+    /// node (a single literal applied to every node makes the broker refuse all but one node's consumers, which then
+    /// never consume). See GH-3139 and GH-6109.
     /// </summary>
     public KafkaTransportExpression UseStaticMembership(string instanceId)
     {
@@ -159,7 +164,8 @@ public class KafkaTransportExpression : BrokerExpression<KafkaTransport, KafkaTo
     /// <summary>
     /// Set the consumer isolation level for every consumer on this node to <c>read_committed</c>, so
     /// records from aborted Kafka transactions are skipped when reading transactionally-written topics.
-    /// Default is <c>read_uncommitted</c>. See GH-3149.
+    /// This is the default (GH-6098); set <see cref="KafkaConsumerOptions.IsolationLevel" /> to
+    /// <c>ReadUncommitted</c> in <see cref="ConfigureConsumers" /> to read every record. See GH-3149.
     /// </summary>
     public KafkaTransportExpression UseReadCommitted()
     {

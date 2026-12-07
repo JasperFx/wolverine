@@ -11,6 +11,7 @@ namespace Wolverine.Bobcat.EventModel.Tests;
 /// <c>write-specs</c> under the import's code, once, and named in a pending specification <c>scaffold --pending-specs</c>
 /// writes from it. Neither stops anything being written.
 /// </summary>
+[Collection(ConsoleOutputCollection.Name)]
 public sealed class InferredHintTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("wolverine-inferred-hints-").FullName;

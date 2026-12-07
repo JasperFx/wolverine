@@ -236,7 +236,7 @@ catch (RpcException ex)
 }
 ```
 
-The [GreeterWithGrpcErrors](https://github.com/JasperFx/wolverine/tree/main/src/Samples/GreeterWithGrpcErrors)
+The [GreeterWithGrpcErrors](https://github.com/JasperFx/CritterStackSamples/tree/main/GreeterWithGrpcErrors)
 sample demonstrates both paths end-to-end.
 
 ::: warning

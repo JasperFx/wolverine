@@ -1,4 +1,3 @@
-using System.Reflection;
 using JasperFx.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -87,9 +86,7 @@ public class Bug_5314_dead_letter_listener_stop : IAsyncLifetime
     public async Task stopping_after_the_listener_connection_was_closed_does_not_throw()
     {
         // What the first of two concurrent stops did to the second one's channel close
-        var connection = (IConnection)typeof(DeadLetterQueueListener)
-            .GetField("_connection", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(theListener())!;
+        var connection = theListener().Consumers.Single().Connection!;
 
         var token = TestContext.Current.CancellationToken;
         var closing = connection.CloseAsync(token);
@@ -146,8 +143,7 @@ public class Bug_5314_dead_letter_listener_stop_with_closed_channel_and_connecti
         var listener = new DeadLetterQueueListener(new RabbitMqTransport(), Substitute.For<IWolverineRuntime>(),
             new DeadLetterQueueRecoverySettings(), NullLogger<DeadLetterQueueListener>.Instance);
 
-        setField(listener, "_channel", channel);
-        setField(listener, "_connection", connection);
+        listener.Consumers.Single().Attach(connection, "some_DLQ", channel);
 
         var token = TestContext.Current.CancellationToken;
         await Should.NotThrowAsync(() => Task.WhenAll(listener.StopAsync(token), listener.StopAsync(token)));
@@ -159,11 +155,5 @@ public class Bug_5314_dead_letter_listener_stop_with_closed_channel_and_connecti
             Arg.Any<bool>(), Arg.Any<CancellationToken>());
         channel.Received(1).Dispose();
         connection.Received(1).Dispose();
-    }
-
-    private static void setField(DeadLetterQueueListener listener, string name, object value)
-    {
-        typeof(DeadLetterQueueListener).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(listener, value);
     }
 }

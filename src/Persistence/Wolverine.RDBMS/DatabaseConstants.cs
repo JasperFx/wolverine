@@ -239,6 +239,22 @@ public class DatabaseConstants
 
     public const string LastUpdated = "last_updated";
 
+    /// <summary>
+    /// GH-3475. The broker's handle on every message a broker scheduled natively for a transport that can cancel it
+    /// (Azure Service Bus with <c>EnableNativeScheduledCancellation()</c>), one row per envelope id, so any node can
+    /// cancel or reschedule it. Provisioned only on the Main store and only when
+    /// <c>DurabilitySettings.TrackNativeScheduledMessages</c> is set, so an upgrade forces no migration on
+    /// applications without the feature.
+    /// </summary>
+    public const string NativeScheduledTableName = "wolverine_native_scheduled";
+
+    /// <summary>
+    /// GH-3475. The broker's handle, in its invariant string form (the Azure Service Bus sequence number)
+    /// </summary>
+    public const string NativeHandle = "native_handle";
+
+    public const string TenantId = "tenant_id";
+
     public static readonly string IncomingFields =
         $"{Body}, {Id}, {Status}, {OwnerId}, {ExecutionTime}, {Attempts}, {MessageType}, {ReceivedAt}, {KeepUntil}, {GroupId}";
 

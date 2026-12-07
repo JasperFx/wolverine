@@ -501,7 +501,7 @@ so a green suite pays nothing for them, and each is capped at 200 rows with "…
 A specification about failures usually spans two services, each a host of its own in the test process. `AlsoTrack(host)`
 tracks the second one in every act, and `DeadLettersFailTheAct = false` makes a dead letter an outcome to judge rather
 than a failed act. Steps that take `by` name a service by its `ServiceName`. The
-[SagaFaults sample](https://github.com/JasperFx/wolverine/tree/main/src/Samples/SagaFaults) uses all of these.
+[SagaFaults sample](https://github.com/JasperFx/CritterStackSamples/tree/main/SagaFaults) uses all of these.
 
 | Step | |
 |---|---|
@@ -549,8 +549,35 @@ await ThenDcbModel<SeatAvailability>(EventTagQuery.For(theScreeningId),
 | `TheDcbModel<T>(query)` | `T` projected over the events the query selects; null when nothing matches. Not a step |
 | `ThenDcbModel<T>(query, expected)` | and it matches `expected` |
 
-Tag-judging steps need the tags the act appended, which the tracked session sees. **No store reads an event's tags
-back**, so after a store-only act a tag-judging step fails and says why, rather than reporting every tagged event
+Tag-judging steps need the tags the act appended. An act through the bus has them from the tracked session. A
+store-only act (`WhenActing` on a `CritterStackSpec`, or a commit the tracked session never heard) reads its events
+back from the store with every tag they were appended with <Badge type="tip" text="7.0" />, so the same steps judge
+it on Marten, Polecat and Fisher:
+
+<!-- snippet: sample_bobcat_store_only_act_reads_tags_back -->
+<a id='snippet-sample_bobcat_store_only_act_reads_tags_back'></a>
+```cs
+[Fact]
+public async Task a_store_only_act_is_judged_on_the_tags_the_store_appended()
+{
+    var course = Guid.NewGuid();
+    await GivenEvents(course, new CourseOpened(theCourse, 10));
+
+    await WhenActing("a learner takes a seat", takingASeat(course, theCourse, theLearner));
+
+    // Selected by the tags the store wrote, whichever stream the event landed on
+    ThenEventsOn(EventTagQuery.For(theCourse), Specify<SeatTaken>().With(x => x.Learner, theLearner.Value));
+    ThenEventsOn(EventTagQuery.For(theLearner), Specify<SeatTaken>());
+
+    // Exactly these tags, in any order: a tag left out is as wrong as a wrong one
+    ThenEvents(Specify<SeatTaken>().Tagged(theCourse, theLearner));
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Bobcat/Wolverine.Bobcat.Tests/store_only_act_tags.cs#L23-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bobcat_store_only_act_reads_tags_back' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+A wrong tag fails with what the store appended beside what the step named. A store built against a JasperFx older
+than 3.20 returns no tags, and then a tag-judging step fails and says why, rather than reporting every tagged event
 missing.
 
 ### The boundary the decision loaded {#the-boundary-the-decision-loaded}
@@ -592,6 +619,53 @@ Inside, the act's save fails with a `DcbConcurrencyException` (`ThenRefusedWith<
 error policy retries it and `ThenRetried()` passes; outside, the act is not disturbed. It needs the store integrated
 with Wolverine (`IntegrateWithWolverine()`). An act that saves nothing never gives the append a moment to land, and
 fails saying so.
+
+### Implied tags {#implied-tags} <Badge type="tip" text="7.0" />
+
+An event the store tags by itself, through `[DcbTag]` members, tag rules or a discovered tag type, needs no
+`Tagged(...)` when it is arranged: `GivenEvents` and `WhileActing` append through the store, which adds its tags.
+`ThenEvents(...Tagged(...))` and the boundary steps judge what the store wrote. A whole event passed to
+`ThenAConcurrentEventWouldConflict` or `ThenAConcurrentEventWouldNotConflict` without tags is judged with the tags the
+store would append it with; an event the store would not tag at all is still refused.
+
+<!-- snippet: sample_bobcat_implied_dcb_tags -->
+<a id='snippet-sample_bobcat_implied_dcb_tags'></a>
+```cs
+[Fact]
+public async Task the_decision_and_its_event_carry_the_tags_the_store_implies()
+{
+    // No Tagged(...): [DcbTag] tags the CourseOpened, the tag rule the LearnerJoined
+    await GivenEvents(Guid.NewGuid(), new CourseOpened(theCourse, 10));
+    await GivenEvents(Guid.NewGuid(), new LearnerJoined(theLearner.Value, "Ada"));
+
+    await WhenReceived(new TakeSeat(theCourse, theLearner));
+
+    // What the store wrote: the course tag from [DcbTag], the learner tag from the rule
+    ThenEvents(Specify<SeatTaken>().Tagged(theCourse, theLearner));
+    ThenTheConsistencyBoundaryIs(theBoundary);
+
+    // A whole event named without tags carries the ones the store would append it with
+    ThenAConcurrentEventWouldConflict(new SeatTaken(theCourse, anotherLearner.Value));
+    ThenAConcurrentEventWouldConflict(new LearnerJoined(theLearner.Value, "Ada again"));
+    ThenAConcurrentEventWouldNotConflict(new SeatTaken(new CourseId(Guid.NewGuid()), anotherLearner.Value));
+    ThenAConcurrentEventWouldNotConflict(new CourseRenamed(theCourse, "Event Modeling 101"));
+}
+
+[Fact]
+public async Task a_concurrent_implicitly_tagged_append_inside_the_boundary_refuses_the_act()
+{
+    await GivenEvents(Guid.NewGuid(), new CourseOpened(theCourse, 10));
+    await GivenEvents(Guid.NewGuid(), new LearnerJoined(theLearner.Value, "Ada"));
+
+    WhileActing(concurrently: new SeatTaken(theCourse, anotherLearner.Value));
+
+    await WhenReceived(new TakeSeat(theCourse, theLearner));
+
+    ThenRefusedWith<DcbConcurrencyException>();
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Bobcat/Wolverine.Bobcat.Tests/implied_dcb_tags.cs#L204-L239' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bobcat_implied_dcb_tags' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 ## What the act eventually caused {#what-the-act-eventually-caused}
 
@@ -702,8 +776,6 @@ merged (see [Exporting the Event Model](/guide/command-line#exporting-the-event-
 
 ### What a specification's body states {#what-a-specifications-body-states} <Badge type="tip" text="7.0" />
 
-<!-- JEREMY: new section for GH-6022, written from the generator's behaviour on Bobcat 1.2.2; yours to reword. -->
-
 The roles give a slice its shape. The same build also writes each specification's **body**, the example it states:
 the events given, the one act and the outcomes. `describe-event-model --specs` prints it under the slice and a
 monitor draws it beside the specification's verdict (see
@@ -731,11 +803,9 @@ query. The one exception is a time step: a `TimeSpan` is never a constant, so th
 test wrote it, `TimeSpan.FromDays(14)` or `5.Minutes()`. `WhenActing` and `WhenTracked` run a lambda and leave the
 act unsaid. `ThenNotEmitted<T>` and `ThenCommandRefused()` state nothing.
 
-<!-- JEREMY: ThenNotEmitted<T> was named in GH-6022 for NothingEmitted but it only says "no T", so it was left off; see the PR. -->
-
 The last act is the specification's. When that is a time step or `WhenScheduledMessagesAreExecuted`, the message
 received before it arranged the specification and is no longer the slice's command, so bind such a specification to
-the slice it is about, as the [saga samples](https://github.com/JasperFx/wolverine/tree/main/src/Samples/EventSourcedSagas)
+the slice it is about, as the [saga samples](https://github.com/JasperFx/CritterStackSamples/tree/main/EventSourcedSagas)
 do for a timeout:
 
 ```csharp
@@ -747,8 +817,6 @@ public async Task an_unpaid_fulfillment_is_cancelled_when_its_payment_times_out(
     // ...
 }
 ```
-
-<!-- JEREMY: the paragraph above is a behaviour change worth your eye: before GH-6022 the StartOrderFulfillment in that spec was stamped as the slice's command. -->
 
 Like the roles, both attributes are read off the method a test calls: an `override` inherits them, and a method that
 hides or forwards to a vocabulary step has to re-declare them, or the step drops out of the body.
@@ -991,8 +1059,11 @@ Two consequences of reading by sequence, worth designing around:
   foreign events were seen says "cross-talk suspected" in its message; a passing one says nothing. The BankAccountES
   sample runs serially, with `[assembly: Xunit.v3.Parallelization(Mode = Xunit.Sdk.ParallelMode.None)]`. A
   `WolverineScenario` reads its act from Wolverine's tracked session, which knows exactly what the act committed.
-- **No store reads an event's tags back**, so a step that judges Dynamic Consistency Boundary tags after a store-only
-  act fails and says why, rather than reporting every tagged event missing.
+- **The act's events are read back with their Dynamic Consistency Boundary tags** <Badge type="tip" text="7.0" />, so
+  `ThenEventsOn(EventTagQuery, …)` and a `.Tagged(…)` expectation judge a store-only act as they judge one through
+  the bus, and an event carrying a tag value the specification arranged counts as its own on any stream. A store
+  built against a JasperFx older than 3.20 returns no tags, and then a step that judges tags fails and says why,
+  rather than reporting every tagged event missing.
 
 When an act's events can't be attributed that way at all (several writers, or a stream someone else also appends
 to), name the stream and the version instead, with `TheStreamVersion` and `ThenEventsOn<T>(id, afterVersion, …)`, or

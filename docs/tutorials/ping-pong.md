@@ -1,6 +1,6 @@
 # Ping/Pong Messaging with TCP
 
-To show off some of the messaging, let's just build [a very simple "Ping/Pong" example](https://github.com/JasperFx/wolverine/tree/main/src/Samples/PingPong) that will exchange messages between two small .NET processes.
+To show off some of the messaging, let's just build [a very simple "Ping/Pong" example](https://github.com/JasperFx/CritterStackSamples/tree/main/PingPong) that will exchange messages between two small .NET processes.
 
 ![Pinger and Ponger](/ping-pong.png)
 
@@ -9,17 +9,11 @@ First off, I'm going to build out a very small shared library just to hold the m
 <!-- snippet: sample_pingpongmessages -->
 <a id='snippet-sample_pingpongmessages'></a>
 ```cs
-public class Ping
-{
-    public int Number { get; set; }
-}
+public record Ping(int Number);
 
-public class Pong
-{
-    public int Number { get; set; }
-}
+public record Pong(int Number);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/PingPong/Messages/Messages.cs#L3-L14' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pingpongmessages' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/Messages.cs#L10-L14' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pingpongmessages' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 And next, I'll start a small *Pinger* service with the `dotnet new worker` template. There's just three pieces of code, starting with the boostrapping code:
@@ -27,30 +21,31 @@ And next, I'll start a small *Pinger* service with the `dotnet new worker` templ
 <!-- snippet: sample_bootstrappingpinger -->
 <a id='snippet-sample_bootstrappingpinger'></a>
 ```cs
-using Messages;
-using JasperFx;
-using Pinger;
-using Wolverine;
-using Wolverine.Transports.Tcp;
+var builder = Host.CreateApplicationBuilder(args);
 
-return await Host.CreateDefaultBuilder(args)
-    .UseWolverine(opts =>
-    {
-        // Using Wolverine's built in TCP transport
+builder.UseWolverine(opts =>
+{
+    // Normally inferred. Said out loud here because the tests run the Pinger and
+    // the Ponger in one process, and the inferred assembly is shared process-wide
+    opts.ApplicationAssembly = typeof(Program).Assembly;
 
-        // listen to incoming messages at port 5580
-        opts.ListenAtPort(5580);
+    // Using Wolverine's built in TCP transport
 
-        // route all Ping messages to port 5581
-        opts.PublishMessage<Ping>().ToPort(5581);
+    // listen to incoming messages at port 5580
+    opts.ListenAtPort(5580);
 
-        // Registering the hosted service here, but could do
-        // that with a separate call to IHostBuilder.ConfigureServices()
-        opts.Services.AddHostedService<Worker>();
-    })
-    .RunJasperFxCommands(args);
+    // route all Ping messages to port 5581
+    opts.PublishMessage<Ping>().ToPort(5581);
+});
+
+// Sends a new Ping once a second
+builder.Services.AddHostedService<Worker>();
+
+// JasperFx's command line: `dotnet run` to run it, `dotnet run -- describe` to see
+// Wolverine's routing, handlers and listeners
+return await builder.Build().RunJasperFxCommands(args);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/PingPong/Pinger/Program.cs#L1-L25' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bootstrappingpinger' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/PingerProgram.cs#L21-L45' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bootstrappingpinger' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 and the `Worker` class that's just going to publish a new `Ping` message once a second:
@@ -63,34 +58,30 @@ using Wolverine;
 
 namespace Pinger;
 
-public class Worker : BackgroundService
+public class Worker(IServiceScopeFactory scopes, ILogger<Worker> logger) : BackgroundService
 {
-    private readonly ILogger<Worker> _logger;
-    private readonly IServiceProvider _serviceProvider;
-
-    public Worker(ILogger<Worker> logger, IServiceProvider serviceProvider)
-    {
-        _logger = logger;
-        _serviceProvider = serviceProvider;
-    }
-
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var pingNumber = 1;
-
-        await using var scope= _serviceProvider.CreateAsyncScope();
+        // IMessageBus is a scoped service, so a long running service like
+        // this one makes a scope of its own to get one
+        await using var scope = scopes.CreateAsyncScope();
         var bus = scope.ServiceProvider.GetRequiredService<IMessageBus>();
-        while (!stoppingToken.IsCancellationRequested)
+
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        var pingNumber = 0;
+
+        while (await timer.WaitForNextTickAsync(stoppingToken))
         {
-            await Task.Delay(1000, stoppingToken);
-            _logger.LogInformation("Sending Ping #{Number}", pingNumber);
-            await bus.PublishAsync(new Ping { Number = pingNumber });
             pingNumber++;
+            logger.LogInformation("Sending Ping #{Number}", pingNumber);
+
+            // Routed to the Ponger by the PublishMessage<Ping>() rule in Program.cs
+            await bus.PublishAsync(new Ping(pingNumber));
         }
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/PingPong/Pinger/Worker.cs#L1-L34' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pingpong_worker' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/Worker.cs#L8-L36' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pingpong_worker' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 and lastly a message handler for any `Pong` messages coming back from the `Ponger` we'll build next:
@@ -102,15 +93,16 @@ using Messages;
 
 namespace Pinger;
 
-public class PongHandler
+public static class PongHandler
 {
-    public void Handle(Pong pong, ILogger<PongHandler> logger)
+    // Wolverine passes in an ILogger for the message type being handled
+    public static void Handle(Pong pong, ILogger logger)
     {
         logger.LogInformation("Received Pong #{Number}", pong.Number);
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/PingPong/Pinger/PongHandler.cs#L1-L14' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_ponghandler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/PongHandler.cs#L8-L21' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_ponghandler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Okay then, next let's move on to building the `Ponger` application. This time I'll use `dotnet new console` to start the new
@@ -119,22 +111,21 @@ project, then add references to our *Messages* library and Wolverine itself. For
 <!-- snippet: sample_pongerbootstrapping -->
 <a id='snippet-sample_pongerbootstrapping'></a>
 ```cs
-using Microsoft.Extensions.Hosting;
-using JasperFx;
-using Wolverine;
-using Wolverine.Transports.Tcp;
+var builder = Host.CreateApplicationBuilder(args);
 
-return await Host.CreateDefaultBuilder(args)
-    .UseWolverine(opts =>
-    {
-        opts.ApplicationAssembly = typeof(Program).Assembly;
+builder.UseWolverine(opts =>
+{
+    // Normally inferred. Said out loud here because the tests run the Pinger and
+    // the Ponger in one process, and the inferred assembly is shared process-wide
+    opts.ApplicationAssembly = typeof(Program).Assembly;
 
-        // Using Wolverine's built in TCP transport
-        opts.ListenAtPort(5581);
-    })
-    .RunJasperFxCommands(args);
+    // Using Wolverine's built in TCP transport
+    opts.ListenAtPort(5581);
+});
+
+return await builder.Build().RunJasperFxCommands(args);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/PingPong/Ponger/Program.cs#L1-L17' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pongerbootstrapping' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/PongerProgram.cs#L19-L33' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pongerbootstrapping' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 And a message handler for the `Ping` messages that will turn right around and shoot a `Pong` response right back
@@ -144,21 +135,23 @@ to the original sender:
 <a id='snippet-sample_pinghandler'></a>
 ```cs
 using Messages;
-using Microsoft.Extensions.Logging;
 using Wolverine;
 
 namespace Ponger;
 
-public class PingHandler
+public static class PingHandler
 {
-    public ValueTask Handle(Ping ping, ILogger<PingHandler> logger, IMessageContext context)
+    // A pure function: it takes the Ping and says what should happen next. Respond.ToSender()
+    // sends the Pong back to whichever application sent the Ping, because Wolverine puts the
+    // sender's reply address on every message it sends
+    public static RespondToSender Handle(Ping ping, ILogger logger)
     {
         logger.LogInformation("Got Ping #{Number}", ping.Number);
-        return context.RespondToSenderAsync(new Pong { Number = ping.Number });
+        return Respond.ToSender(new Pong(ping.Number));
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/PingPong/Ponger/PingHandler.cs#L1-L17' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pinghandler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/PingHandler.cs#L8-L25' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pinghandler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 If I start up first the *Ponger* service, then the *Pinger* service, I'll see console output like this from *Pinger*:

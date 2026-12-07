@@ -1,3 +1,4 @@
+using JasperFx;
 using System.Data.Common;
 using System.Diagnostics;
 using JasperFx.Core;
@@ -12,6 +13,7 @@ public class DatabaseBatchCommandException : Exception
 {
     public DatabaseBatchCommandException(DbCommand command, IDatabaseOperation[] operations, Exception inner) : base(toMessage(command, operations), inner)
     {
+        HelpLink = WolverineErrorReference.For("database-batch-command-exception");
     }
 
     private static string toMessage(DbCommand command, IDatabaseOperation[] operations)
@@ -30,6 +32,9 @@ public class DatabaseBatchCommandException : Exception
 
         return message;
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }
 
 internal class DatabaseOperationBatch : IAgentCommand
@@ -172,10 +177,10 @@ internal class DatabaseOperationBatch : IAgentCommand
         }
     }
 
-    private static bool isCancelledBy(Exception e, CancellationToken token)
+    // GH-6218: includes a driver's own report of a cancelled statement, such as SqlClient's SqlException
+    private bool isCancelledBy(Exception e, CancellationToken token)
     {
-        return token.IsCancellationRequested &&
-               (e is OperationCanceledException || e.InnerException is OperationCanceledException);
+        return _database.IsCancelledBy(e, token);
     }
 
     private AgentCommands postProcessingCommands()

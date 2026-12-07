@@ -9,7 +9,8 @@ namespace CoreTests.Configuration;
 // GH-5703. In 7.0 an application in the Production profile loads pre-generated code, so MissingPreBuiltTypesException
 // is the first thing a plain `dotnet run` of a 7.0 app can meet. Wherever it is thrown -- message handlers and saga
 // chains here, the Marten, Polecat and Fisher chains (handler chains too), HTTP endpoints and gRPC services in their own
-// test suites -- the message names the missing types and ends with what to do about it
+// test suites -- the message names the missing types and ends with what to do about it, then the line linking to
+// the error reference (GH-6186)
 public class missing_pre_built_types_say_how_to_fix_5703
 {
     [Fact]
@@ -18,7 +19,7 @@ public class missing_pre_built_types_say_how_to_fix_5703
         var ex = new MissingPreBuiltTypesException("Two pre-built types are missing");
 
         ex.Message.ShouldStartWith("Two pre-built types are missing");
-        ex.Message.ShouldEndWith(MissingPreBuiltTypesException.HowToFix);
+        ex.Message.ShouldEndWith(MissingPreBuiltTypesException.HowToFix + global::System.Environment.NewLine + "See " + global::Wolverine.WolverineErrorReference.For("missing-pre-built-types-exception"));
     }
 
     [Fact]
@@ -55,7 +56,7 @@ public class missing_pre_built_types_say_how_to_fix_5703
         ex.Message.ShouldContain(nameof(StartDelivery5703));
         ex.Message.ShouldContain(nameof(Delivery5703));
 
-        ex.Message.ShouldEndWith(MissingPreBuiltTypesException.HowToFix);
+        ex.Message.ShouldEndWith(MissingPreBuiltTypesException.HowToFix + global::System.Environment.NewLine + "See " + global::Wolverine.WolverineErrorReference.For("missing-pre-built-types-exception"));
     }
 }
 
@@ -94,6 +95,9 @@ public class every_sample_says_how_it_runs_its_generated_code_5703
             .Where(startsAWolverineHost)
             .Select(Path.GetDirectoryName)
             .OfType<string>()
+            // GH-6188: only a project's own entry point is a runnable sample. The docs snippets kept in
+            // DocumentationSamples/<App>/Program.cs are classes inside the DocumentationSamples project, not apps
+            .Where(x => Directory.EnumerateFiles(x, "*.*proj", SearchOption.TopDirectoryOnly).Any())
             .ToArray();
 
         samples.Length.ShouldBeGreaterThan(50);

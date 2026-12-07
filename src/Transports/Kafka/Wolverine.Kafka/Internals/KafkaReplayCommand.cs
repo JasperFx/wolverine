@@ -1,7 +1,9 @@
 using System.Globalization;
 using JasperFx;
 using JasperFx.CommandLine;
+using Microsoft.Extensions.Hosting;
 using Spectre.Console;
+using Wolverine.Tracking;
 
 namespace Wolverine.Kafka.Internals;
 
@@ -48,12 +50,50 @@ public class KafkaReplayCommand : JasperFxAsyncCommand<KafkaReplayInput>
         var request = BuildRequest(input);
 
         AnsiConsole.MarkupLine($"Replaying Kafka topic [blue]{input.Topic}[/]...");
-        var result = await host.ReplayKafkaTopicAsync(request, input.BrokerFlag);
+        var result = await ReplayAsync(host, request, input.BrokerFlag);
 
         AnsiConsole.MarkupLine(
             $"[green]Replayed {result.RecordsReplayed} record(s) across {result.PartitionsReplayed} partition(s).[/]");
 
         return true;
+    }
+
+    /// <summary>
+    /// GH-6126. <c>BuildHost()</c> only builds the host, and on a host that never started no handler is compiled
+    /// and the transport never connected. So start it, but with every external listener disabled: the command's
+    /// process must not join the application's consumer groups or drain its queues. Handlers, local queues and
+    /// outgoing senders run as usual, so what a replayed handler cascades is still sent.
+    ///
+    /// <para>GH-6226. The command runs while the application is up. Under <see cref="DurabilityMode.Solo" /> a start
+    /// cleared the node table and released every inbox and outbox row, and the stop released the rows of node 1, the
+    /// running application's own number, so the application ran its in-flight messages again. The command's host now
+    /// starts without Solo's node agents, scheduled message polling and ownership releases, under a node number of
+    /// its own.</para>
+    ///
+    /// <para>GH-6242. Under <see cref="DurabilityMode.Balanced" /> the command's host joined the running cluster as a
+    /// full node: the leader moved agents onto it for as long as the replay ran, exclusive listeners among them, and the
+    /// command took the leadership, and started those listeners itself, if the running application went away. The
+    /// host now joins as a node with no workloads (<see cref="NodeWorkloads.None" />). It still registers and
+    /// heartbeats, unlike the Solo case above, because a Balanced process whose node number is in no node table has
+    /// its inbox and outbox rows released by the running cluster's orphan sweep. But the leader never assigns it an
+    /// agent, it never leads, and it does not poll for scheduled messages.</para>
+    /// </summary>
+    internal static async Task<KafkaReplayResult> ReplayAsync(IHost host, KafkaReplayRequest request,
+        string? brokerName, CancellationToken token = default)
+    {
+        var options = host.GetRuntime().Options;
+        options.DisableAllExternalListeners = true;
+        options.Durability.StartedBesideTheRunningApplication = true;
+
+        await host.StartAsync(token);
+        try
+        {
+            return await host.ReplayKafkaTopicAsync(request, brokerName, token);
+        }
+        finally
+        {
+            await host.StopAsync(CancellationToken.None);
+        }
     }
 
     internal static KafkaReplayRequest BuildRequest(KafkaReplayInput input)

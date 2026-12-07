@@ -971,6 +971,10 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
     // above: the master is authoritative, per-tenant rows would be duplicates.
     public IRecurringMessageStore RecurringMessages => Main.RecurringMessages;
 
+    // GH-3475. A broker's handle on a natively scheduled message is bookkeeping about the broker, not tenant data, so
+    // it lives in the main store with the tenant id as a column
+    public INativeScheduledMessageStore NativeScheduledMessages => Main.NativeScheduledMessages;
+
     // Logical deduplication claims live in the main store, as [DeduplicatedWithResponse] claims already do.
     // Left at the interface default, every [Deduplicated] chain threw on its first keyed message.
     public IDeduplicationStore Deduplication => Main.Deduplication;
@@ -1531,5 +1535,40 @@ internal class TenantRoutedScheduledMessages : IScheduledMessages
     public Task<IReadOnlyList<ScheduledMessageCount>> SummarizeAsync(string serviceName, CancellationToken token)
     {
         return _parent.Main.ScheduledMessages.SummarizeAsync(serviceName, token);
+    }
+
+    // GH-6187. Routed like the rest: a query naming a tenant goes to that tenant's database
+    public async Task<ScheduledMessageChangeResult> TryCancelAsync(ScheduledMessageQuery query, DateTimeOffset now,
+        CancellationToken token)
+    {
+        ScheduledMessageSagaFilter.AssertHasCriteria(query);
+        var (store, routed) = await routeTenantOnlyByIdsAsync(query, token);
+        if (routed == null) return ScheduledMessageChangeResult.None;
+
+        return await store.TryCancelAsync(routed, now, token);
+    }
+
+    public async Task<ScheduledMessageChangeResult> TryRescheduleAsync(ScheduledMessageQuery query,
+        DateTimeOffset newExecutionTime, DateTimeOffset now, CancellationToken token)
+    {
+        ScheduledMessageSagaFilter.AssertHasCriteria(query);
+        var (store, routed) = await routeTenantOnlyByIdsAsync(query, token);
+        if (routed == null) return ScheduledMessageChangeResult.None;
+
+        return await store.TryRescheduleAsync(routed, newExecutionTime, now, token);
+    }
+
+    // Naming only the tenant leaves the routed query with no criteria, which means every scheduled message in the
+    // tenant's database: name them by id for the tenant store. Null when the tenant has nothing scheduled
+    private async Task<(IScheduledMessages, ScheduledMessageQuery?)> routeTenantOnlyByIdsAsync(
+        ScheduledMessageQuery query, CancellationToken token)
+    {
+        var (store, routed) = await routeAsync(query);
+        if (routed.HasCriteria) return (store, routed);
+
+        var all = await store.QueryAsync(new ScheduledMessageQuery { PageSize = 0 }, token);
+        if (all.Messages.Count == 0) return (store, null);
+
+        return (store, new ScheduledMessageQuery { MessageIds = all.Messages.Select(x => x.Id).ToArray() });
     }
 }

@@ -244,11 +244,22 @@ internal partial class OracleMessageStore
         await using var conn = await _dataSource.OpenConnectionAsync(_cancellation);
         var tx = (OracleTransaction)await conn.BeginTransactionAsync(_cancellation);
 
-        // Delete from incoming
-        await using var deleteCmd = conn.CreateCommand(
-            $"DELETE FROM {SchemaName}.{DatabaseConstants.IncomingTable} WHERE id = :id");
+        // Delete from incoming. GH-6158: only this envelope's own row, the same identity clause as
+        // DeleteIncomingEnvelopeAsync and MessageDatabase's dead-letter move. Matching on the id alone also deleted,
+        // under MessageIdentity.IdAndDestination, the row of the same message received at another destination,
+        // whose own handler might not have run yet. An envelope dead-lettered without a destination (GH-3166) still
+        // matches on its id alone, as before
+        await using var deleteCmd = conn.CreateCommand(envelope.Destination == null
+            ? $"DELETE FROM {SchemaName}.{DatabaseConstants.IncomingTable} WHERE id = :id"
+            : $"DELETE FROM {SchemaName}.{DatabaseConstants.IncomingTable} WHERE id = :id AND {DatabaseConstants.ReceivedAt} = :uri");
         deleteCmd.Transaction = tx;
+        deleteCmd.BindByName = true;
         deleteCmd.With("id", envelope.Id);
+        if (envelope.Destination != null)
+        {
+            deleteCmd.With("uri", envelope.Destination.ToString());
+        }
+
         await deleteCmd.ExecuteNonQueryAsync(_cancellation);
 
         // GH-5209. Fingerprint before serializing, so the failure-group header travels inside the stored envelope
@@ -313,7 +324,21 @@ internal partial class OracleMessageStore
             insertCmd.Parameters.Add(new OracleParameter("expires", OracleDbType.TimeStampTZ) { Value = expiration });
         }
 
-        await insertCmd.ExecuteNonQueryAsync(_cancellation);
+        try
+        {
+            await insertCmd.ExecuteNonQueryAsync(_cancellation);
+        }
+        catch (OracleException e) when (e.Number == 1) // ORA-00001: unique constraint violated
+        {
+            // GH-6155. The dead letter is already there: a retried move whose first attempt committed, or the same
+            // envelope dead-lettered twice. That is "already dead lettered", as MessageDatabase treats its own
+            // duplicate key. Oracle rolls back only the failed statement, so the delete above is still part of the
+            // transaction, and committing it retires the inbox row. Rethrowing here failed the move on every
+            // attempt, and the receiver kept rescheduling a message that could never be retired
+            _logger.LogDebug(
+                "Envelope {EnvelopeId} at {Uri} was already in dead letter storage, so only its inbox row was removed",
+                envelope.Id, envelope.Destination);
+        }
 
         await tx.CommitAsync(_cancellation);
         await conn.CloseAsync();

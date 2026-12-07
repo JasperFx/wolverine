@@ -3,14 +3,141 @@ using System.Text;
 using Oracle.ManagedDataAccess.Client;
 using Weasel.Oracle;
 using Wolverine.Oracle.Util;
+using Wolverine.Persistence.Durability.ScheduledMessageManagement;
 using Wolverine.RDBMS;
 using Wolverine.Runtime.Serialization;
 using Wolverine.Transports;
 
 namespace Wolverine.Oracle;
 
-internal partial class OracleMessageStore
+internal partial class OracleMessageStore : IOutboxScheduledMessages
 {
+    // GH-6200. Oracle allows 1000 expressions in an IN list
+    private const int OutboxIdChunkSize = 500;
+
+    /// <summary>
+    /// GH-6200. The outbox rows that may hold a scheduled message matching the query: by id, else by message type, else
+    /// all of them. The scheduled time, group, tenant and saga ids are only in the body, so the caller matches those
+    /// </summary>
+    public async Task<IReadOnlyList<Envelope>> LoadOutgoingForScheduledChangesAsync(ScheduledMessageQuery query,
+        CancellationToken token)
+    {
+        var list = new List<Envelope>();
+        var idChunks = query.MessageIds.Length > 0
+            ? query.MessageIds.Chunk(OutboxIdChunkSize).ToArray()
+            : [Array.Empty<Guid>()];
+
+        await using var conn = await _dataSource.OpenConnectionAsync(token);
+        try
+        {
+            foreach (var ids in idChunks)
+            {
+                await using var cmd = conn.CreateCommand("");
+                var sql = new StringBuilder(
+                    $"SELECT {DatabaseConstants.OutgoingFields} FROM {SchemaName}.{DatabaseConstants.OutgoingTable} WHERE 1 = 1");
+
+                if (ids.Length > 0)
+                {
+                    sql.Append($" AND id IN ({cmd.WithIdList("oid", ids)})");
+                }
+
+                if (query.MessageType != null)
+                {
+                    sql.Append(" AND message_type = :messageType");
+                    cmd.With("messageType", query.MessageType);
+                }
+
+                cmd.CommandText = sql.ToString();
+                list.AddRange(await cmd.FetchListAsync(r => OracleEnvelopeReader.ReadOutgoingAsync(r, token), token));
+            }
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+
+        return list;
+    }
+
+    /// <summary>
+    /// GH-6200. Delete the outbox row only while <paramref name="ownerId"/> still owns it
+    /// </summary>
+    public async Task<bool> TryDeleteOutgoingAsync(Guid envelopeId, int ownerId, CancellationToken token)
+    {
+        await using var conn = await _dataSource.OpenConnectionAsync(token);
+        try
+        {
+            await using var cmd = conn.CreateCommand(
+                $"DELETE FROM {SchemaName}.{DatabaseConstants.OutgoingTable} WHERE id = :id AND owner_id = :ownerId");
+            cmd.With("id", envelopeId);
+            cmd.With("ownerId", ownerId);
+
+            return await cmd.ExecuteNonQueryAsync(token) > 0;
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+    }
+
+    /// <summary>
+    /// GH-6200. Write the rescheduled envelope over its outbox row only while <paramref name="ownerId"/> still owns it
+    /// </summary>
+    public async Task<bool> TryReplaceOutgoingAsync(Envelope envelope, int ownerId, CancellationToken token)
+    {
+        await using var conn = await _dataSource.OpenConnectionAsync(token);
+        try
+        {
+            await using var cmd = conn.CreateCommand(
+                $"UPDATE {SchemaName}.{DatabaseConstants.OutgoingTable} SET body = :body WHERE id = :id AND owner_id = :ownerId");
+            cmd.Parameters.Add(new OracleParameter("body", OracleDbType.Blob)
+            {
+                Value = EnvelopeSerializer.Serialize(envelope)
+            });
+            cmd.With("id", envelope.Id);
+            cmd.With("ownerId", ownerId);
+
+            return await cmd.ExecuteNonQueryAsync(token) > 0;
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+    }
+
+    /// <summary>
+    /// GH-6200. What the outbox recovery actually claimed, as it is now
+    /// </summary>
+    public async Task<IReadOnlyList<Envelope>> LoadClaimedOutgoingAsync(Envelope[] claimed, int ownerId)
+    {
+        if (claimed.Length == 0 || HasDisposed) return claimed;
+
+        var list = new List<Envelope>(claimed.Length);
+
+        await using var conn = await _dataSource.OpenConnectionAsync(_cancellation);
+        try
+        {
+            foreach (var chunk in claimed.Chunk(OutboxIdChunkSize))
+            {
+                await using var cmd = conn.CreateCommand("");
+                var placeholders = cmd.WithEnvelopeIds("cid", chunk);
+                cmd.CommandText =
+                    $"SELECT {DatabaseConstants.OutgoingFields} FROM {SchemaName}.{DatabaseConstants.OutgoingTable} " +
+                    $"WHERE owner_id = :ownerId AND id IN ({placeholders})";
+                cmd.With("ownerId", ownerId);
+
+                list.AddRange(await cmd.FetchListAsync(r => OracleEnvelopeReader.ReadOutgoingAsync(r, _cancellation),
+                    _cancellation));
+            }
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+
+        return list;
+    }
+
     public async Task<IReadOnlyList<Envelope>> LoadOutgoingAsync(Uri destination)
     {
         await using var conn = await _dataSource.OpenConnectionAsync(_cancellation);
@@ -180,8 +307,11 @@ internal partial class OracleMessageStore
             {
                 await using var reassignCmd = conn.CreateCommand("");
                 var reassignPlaceholders = OracleCommandExtensions.WithEnvelopeIds(reassignCmd, "rid", reassigned);
+                // GH-6215: a node claims only the rows that are still unowned, so two nodes recovering the same
+                // destination at once never both take a row. Releasing rows back to any node stays unconditional
                 reassignCmd.CommandText =
-                    $"UPDATE {SchemaName}.{DatabaseConstants.OutgoingTable} SET owner_id = :node WHERE id IN ({reassignPlaceholders})";
+                    $"UPDATE {SchemaName}.{DatabaseConstants.OutgoingTable} SET owner_id = :node WHERE id IN ({reassignPlaceholders})" +
+                    (nodeId == TransportConstants.AnyNode ? "" : $" AND owner_id = {TransportConstants.AnyNode}");
                 reassignCmd.With("node", nodeId);
                 await reassignCmd.ExecuteNonQueryAsync(_cancellation);
             }

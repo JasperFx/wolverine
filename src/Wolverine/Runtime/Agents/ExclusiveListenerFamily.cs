@@ -74,7 +74,7 @@ internal class ExclusiveListenerAgent : IAgent
     }
 }
 
-internal class ExclusiveListenerFamily : IStaticAgentFamily
+internal class ExclusiveListenerFamily : IStaticAgentFamily, IExternalListenerAgentFamily
 {
     private readonly IWolverineRuntime _runtime;
     internal const string SchemeName = "wolverine-listener";

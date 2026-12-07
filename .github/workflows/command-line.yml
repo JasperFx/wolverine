@@ -2,7 +2,7 @@ name: command-line
 
 # Smoke tests for the Wolverine command-line surface.
 #
-# describe-handlers-smoke: builds the Quickstart sample (which opts into
+# describe-handlers-smoke: builds the Quickstart application in src/Testing/CommandLineQuickstart (which opts into
 # RunJasperFxCommands) and exercises the `wolverine-diagnostics describe-handlers`
 # command end to end: it must discover a known handler and emit the expected
 # DescribeHandlerMatch report, and it must exit non-zero for an unknown type. No
@@ -69,10 +69,8 @@ jobs:
       # exercises. The target starts its own rabbitmq container.
       - name: Codegen test gate
         run: ./build.sh CICodegenTest --framework net10.0
-
-      - name: Stop containers
-        if: always()
-        run: docker compose down
+      # No `docker compose down` at the end of these jobs: a GitHub-hosted runner's VM is discarded with
+      # its containers, and the step cost codegen-drift 10-11s a run for nothing.
 
   codegen-drift:
     runs-on: ubuntu-latest
@@ -104,7 +102,3 @@ jobs:
         run: |
           git status --porcelain
           git --no-pager diff
-
-      - name: Stop containers
-        if: always()
-        run: docker compose down

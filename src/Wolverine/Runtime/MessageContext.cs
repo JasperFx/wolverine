@@ -202,6 +202,13 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
 
     public Task FlushOutgoingMessagesAsync()
     {
+        // GH-6187. Scheduled message changes a side effect asked for inside a transaction, applied now that it
+        // has committed and before the outgoing messages go out
+        if (_scheduledChangesAfterCommit != null)
+        {
+            return applyScheduledChangesThenFlushAsync(false);
+        }
+
         // GH-5016: nothing can be trusted to run after a serverless request completes, so every flush sends
         // inline -- including the plain FlushOutgoingMessages postprocessor of a handler or HTTP endpoint that
         // has no transactional middleware to do it on commit
@@ -224,12 +231,54 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
     /// </summary>
     internal Task FlushOutgoingMessagesFromPipelineAsync()
     {
+        if (_scheduledChangesAfterCommit != null)
+        {
+            return applyScheduledChangesThenFlushAsync(true);
+        }
+
         if (Runtime.Options.Durability.Mode == DurabilityMode.ServerlessWithOutbox)
         {
             return sendAllOutgoingMessagesInlineAsync(true);
         }
 
         return flushOutgoingMessagesAsync(true);
+    }
+
+    private List<Func<CancellationToken, Task>>? _scheduledChangesAfterCommit;
+
+    /// <summary>
+    ///     GH-6187. Is this context enlisted in a transaction of its own, a Marten session or a DbContext, whose commit
+    ///     flushes the outgoing messages?
+    /// </summary>
+    internal bool IsInExternalTransaction => Transaction != null && !ReferenceEquals(Transaction, this);
+
+    /// <summary>
+    ///     GH-6187. Cancel or reschedule scheduled messages once the handler's transaction commits, together with
+    ///     its outgoing messages, so a handler that fails or rolls back changes nothing
+    /// </summary>
+    internal void ApplyScheduledChangeAfterCommit(Func<CancellationToken, Task> change)
+    {
+        (_scheduledChangesAfterCommit ??= new()).Add(change);
+    }
+
+    private async Task applyScheduledChangesThenFlushAsync(bool fromPipeline)
+    {
+        var changes = _scheduledChangesAfterCommit!;
+        _scheduledChangesAfterCommit = null;
+
+        foreach (var change in changes)
+        {
+            await change(Runtime.Cancellation).ConfigureAwait(false);
+        }
+
+        if (Runtime.Options.Durability.Mode == DurabilityMode.ServerlessWithOutbox)
+        {
+            await sendAllOutgoingMessagesInlineAsync(fromPipeline).ConfigureAwait(false);
+        }
+        else
+        {
+            await flushOutgoingMessagesAsync(fromPipeline).ConfigureAwait(false);
+        }
     }
 
     private async Task flushOutgoingMessagesAsync(bool fromPipeline)
@@ -388,7 +437,7 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
                 _ => null
             };
 
-            if (agent == null || sender == null || agent.Latched || envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+            if (agent == null || sender == null || agent.Latched || envelope.IsScheduledForLater(Runtime.DurabilitySettings.Clock.GetUtcNow()))
             {
                 await flushEnvelopeAsync(envelope).ConfigureAwait(false);
                 continue;
@@ -604,7 +653,8 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
     {
         try
         {
-            var utcNow = DateTimeOffset.UtcNow;
+            // GH-6174: judged by the application's clock
+            var utcNow = Runtime.DurabilitySettings.Clock.GetUtcNow();
             if (envelope.IsScheduledForLater(utcNow))
             {
                 if (!envelope.Sender!.IsDurable)
@@ -628,6 +678,14 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
                 else
                 {
                     Runtime.Logger.LogDebug("Envelope {EnvelopeId} ({MessageType}) is scheduled with durable sender to {Destination}, relying on durable inbox scheduling", envelope.Id, envelope.MessageType, envelope.Destination);
+
+                    // GH-6200. Held in the inbox until it is due, where cancelling and rescheduling find it, and only
+                    // then sent on. Remembered as natively scheduled when it was routed, it would also be counted as
+                    // not cancellable
+                    if (Runtime is WolverineRuntime wolverineRuntime)
+                    {
+                        wolverineRuntime.NativeScheduled.Forget(envelope.Id);
+                    }
                 }
 
                 // If NullMessageStore, then we're calling a different Send method that is marking the message
@@ -676,15 +734,23 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
     ///     retries as any first durable write. A failure throws into the executor, so it is a failure of the message
     ///     and the message's error policies decide what happens next. The flush afterward only forwards them.
     /// </summary>
-    internal async Task PersistOutgoingBeforeCompletionAsync(CancellationToken cancellation)
+    internal Task PersistOutgoingBeforeCompletionAsync(CancellationToken cancellation)
     {
-        if (!Runtime.Options.Durability.PersistOutgoingMessagesBeforeCompletion) return;
+        // GH-6178: every message runs through here, so the checks that end it for nearly all of them stay out of
+        // the async state machine below. Its lambda's closure is allocated on entry to the method, before any
+        // check, which cost every plain InvokeAsync 24 B with the option off.
+        if (!Runtime.Options.Durability.PersistOutgoingMessagesBeforeCompletion) return Task.CompletedTask;
 
         // An enlisted outbox has already put these envelopes into its own transaction
-        if (!ReferenceEquals(Transaction, this)) return;
+        if (!ReferenceEquals(Transaction, this)) return Task.CompletedTask;
 
-        if (Storage is NullMessageStore) return;
+        if (Storage is NullMessageStore) return Task.CompletedTask;
 
+        return persistOutgoingBeforeCompletionAsync(cancellation);
+    }
+
+    private async Task persistOutgoingBeforeCompletionAsync(CancellationToken cancellation)
+    {
         Envelope[] outstanding;
         // System.Threading.Lock's scope is a ref struct, which C# 12 refuses in an async method
         _outstandingLock.Enter();
@@ -1268,6 +1334,7 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
     public async ValueTask ClearAllAsync()
     {
         Scheduled.Clear();
+        _scheduledChangesAfterCommit = null;
         // System.Threading.Lock's scope is a ref struct, which C# 12 refuses in an async method
         _outstandingLock.Enter();
         try
@@ -1563,6 +1630,7 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         _sagaId = null;
         ScheduledSagaTimeouts = null;
         SupersededSagaTimeouts = null;
+        _scheduledChangesAfterCommit = null;
         _rescheduled = false;
         _eagerIdempotencyStamped = false;
         Tracker = null;

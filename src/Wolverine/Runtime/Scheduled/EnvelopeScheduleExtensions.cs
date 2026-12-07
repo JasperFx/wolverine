@@ -10,6 +10,8 @@ internal static class EnvelopeScheduleExtensions
     {
         return new Envelope(envelope, EnvelopeReaderWriter.Instance)
         {
+            // GH-6187. Derived from the real envelope's id, so cancelling by that id finds the wrapper
+            Id = EnvelopeIds.ScheduledSendWrapperIdFor(envelope.Id),
             Message = envelope,
             MessageType = TransportConstants.ScheduledEnvelope,
             ScheduledTime = envelope.ScheduledTime,

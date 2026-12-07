@@ -3,6 +3,9 @@ using JasperFx.CommandLine;
 using JasperFx.Core;
 using JasperFx.Events.EventModeling;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Console;
+using Microsoft.Extensions.Options;
 using Spectre.Console;
 
 namespace Wolverine.Configuration.EventModeling;
@@ -46,6 +49,17 @@ public class DescribeEventModelInput : NetCoreInput
     [Description("Write the model as EM Spec JSON (eventmodelers.ai's config.json) instead of the report")]
     [FlagAlias("emspec", true)]
     public bool EmSpecFlag { get; set; }
+
+    /// <summary>
+    ///     GH-6084: write the <c>--mermaid</c> diagram, the <c>--emspec</c> JSON or the plain-text report to this file,
+    ///     and nothing else, instead of standard output.
+    /// </summary>
+    [Description("Write the --mermaid diagram, the --emspec JSON or the plain-text report to this file instead of standard output")]
+    [FlagAlias("out", true)]
+    public string? OutFlag { get; set; }
+
+    /// <summary>Whether the command replaces the report with an export, <c>--mermaid</c> or <c>--emspec</c>.</summary>
+    internal bool Exporting => MermaidFlag || EmSpecFlag;
 }
 
 /// <summary>
@@ -70,12 +84,53 @@ public class DescribeEventModelCommand : JasperFxAsyncCommand<DescribeEventModel
             return false;
         }
 
+        // GH-6084: an export on standard output is for a pipe or a redirect, so nothing else may reach it. Everything
+        // the host writes while it is built -- its console logging, Wolverine's discovery, any Spectre.Console
+        // output -- goes to standard error instead, and the export alone to the standard output this started with.
+        // With --out the export goes to the file, and the console is left as it is.
+        if (!input.Exporting || input.OutFlag.IsNotEmpty())
+        {
+            return await execute(input, Console.Out, toStandardError: false);
+        }
+
+        var stdout = Console.Out;
+        var ansi = AnsiConsole.Console;
+        Console.SetOut(Console.Error);
+        AnsiConsole.Console = AnsiConsole.Create(new AnsiConsoleSettings { Out = new AnsiConsoleOutput(Console.Error) });
+        try
+        {
+            return await execute(input, stdout, toStandardError: true);
+        }
+        finally
+        {
+            Console.SetOut(stdout);
+            AnsiConsole.Console = ansi;
+        }
+    }
+
+    private static async Task<bool> execute(DescribeEventModelInput input, TextWriter stdout, bool toStandardError)
+    {
         // As the event-model command: lightweight bootstrap, the host built but never started
         DynamicCodeBuilder.WithinCodegenCommand = true;
+
+        ConsoleLoggerOptions? console = null;
+        var threshold = LogLevel.None;
 
         try
         {
             using var host = input.BuildHost();
+
+            // A host built before the command ran (WebApplication.CreateBuilder(...).Build() in Program.cs) has a console
+            // logger that already holds the real standard output, which Console.SetOut cannot reach. Every console
+            // logger reads this one options instance per message, so every level goes to standard error until the
+            // export is written.
+            if (toStandardError && host.Services.GetService<IOptionsMonitor<ConsoleLoggerOptions>>() is { } monitor)
+            {
+                console = monitor.CurrentValue;
+                threshold = console.LogToStandardErrorThreshold;
+                console.LogToStandardErrorThreshold = LogLevel.Trace;
+            }
+
             _ = host.Services.GetServices<ICodeFileCollection>().ToArray();
 
             var set = await WolverineEventModelExport.AssembleSetAsync(host.Services);
@@ -101,17 +156,31 @@ public class DescribeEventModelCommand : JasperFxAsyncCommand<DescribeEventModel
             }
 
             var filter = new EventModelReportFilter(input.ChapterFlag, input.DomainFlag, input.HotspotsOnlyFlag);
-            if (input.MermaidFlag || input.EmSpecFlag)
+            string? text = null;
+            if (input.Exporting)
             {
                 // The same narrowing as the report, applied to the model the diagram or the file is written from
                 var narrowed = model with { Slices = filter.Apply(model).ToList() };
-                Console.Write(input.MermaidFlag ? EventModelMermaid.Render(narrowed) : EventModelEmSpec.Render(narrowed));
+                text = input.MermaidFlag ? EventModelMermaid.Render(narrowed) : EventModelEmSpec.Render(narrowed);
+            }
+            else if (input.OutFlag.IsNotEmpty() || Console.IsOutputRedirected)
+            {
+                text = EventModelReport.Plain(model, filter);
+            }
+
+            if (input.OutFlag.IsNotEmpty())
+            {
+                var path = Path.GetFullPath(input.OutFlag!);
+                if (Path.GetDirectoryName(path) is { } directory) Directory.CreateDirectory(directory);
+                await File.WriteAllTextAsync(path, text);
+                Console.WriteLine($"Wrote {(input.MermaidFlag ? "the Mermaid diagram" : input.EmSpecFlag ? "the EM Spec JSON" : "the report")} to {path}");
                 return true;
             }
 
-            if (Console.IsOutputRedirected)
+            if (text is not null)
             {
-                Console.Write(EventModelReport.Plain(model, filter));
+                await stdout.WriteAsync(text);
+                await stdout.FlushAsync();
             }
             else
             {
@@ -122,6 +191,7 @@ public class DescribeEventModelCommand : JasperFxAsyncCommand<DescribeEventModel
         }
         finally
         {
+            if (console is not null) console.LogToStandardErrorThreshold = threshold;
             DynamicCodeBuilder.WithinCodegenCommand = false;
         }
     }

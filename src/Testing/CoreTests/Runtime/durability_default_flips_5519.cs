@@ -12,8 +12,9 @@ using Xunit;
 namespace CoreTests.Runtime;
 
 /// <summary>
-/// GH-5519. Four durability defaults flipped in 7.0: AlwaysMakeScheduledMessagesDurable, EnableInboxPartitioning,
-/// DeadLetterQueueExpirationEnabled and InboxStaleTime / OutboxStaleTime. These cover how each one resolves, that an
+/// GH-5519. Three durability defaults flipped in 7.0: AlwaysMakeScheduledMessagesDurable,
+/// DeadLetterQueueExpirationEnabled and InboxStaleTime / OutboxStaleTime. EnableInboxPartitioning was a fourth until
+/// GH-6176 turned it off again; it is covered here as the opt-in it is. These cover how each one resolves, that an
 /// explicit setting wins over RestoreV6Defaults() whichever is called first, and what each does in an application
 /// without a message store. The with-a-store side lives in PostgresqlTests.
 /// </summary>
@@ -58,7 +59,6 @@ public class durability_default_flips_5519
     {
         var on = explicitly(restoreFirst, o => o.Durability.EnableInboxPartitioning = true);
         on.Durability.EnableInboxPartitioning.ShouldBeTrue();
-        on.Durability.EnableInboxPartitioningExplicitly.ShouldBeTrue();
 
         var off = new WolverineOptions();
         off.Durability.EnableInboxPartitioning = false;
@@ -66,12 +66,15 @@ public class durability_default_flips_5519
     }
 
     [Fact]
-    public void the_7_0_default_of_EnableInboxPartitioning_does_not_reach_the_stores_other_than_postgresql()
+    public void EnableInboxPartitioning_is_an_opt_in_in_7_0_as_in_6x()
     {
-        // The other relational stores read EnableInboxPartitioningExplicitly, so their statements do not change
-        var options = new WolverineOptions();
-        options.Durability.EnableInboxPartitioning.ShouldBeTrue();
-        options.Durability.EnableInboxPartitioningExplicitly.ShouldBeFalse();
+        // GH-6176: on by default in the 7.0 previews (GH-5519), off again for 7.0 because it made durable local
+        // queues on PostgreSQL fall behind their publishers. 7.0 and 6.x agree, so RestoreV6Defaults() leaves it alone
+        new WolverineOptions().Durability.EnableInboxPartitioning.ShouldBeFalse();
+
+        var restored = new WolverineOptions();
+        restored.RestoreV6Defaults();
+        restored.Durability.EnableInboxPartitioning.ShouldBeFalse();
     }
 
     [Theory]

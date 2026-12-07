@@ -17,6 +17,8 @@
 
     <ItemGroup>
         <ProjectReference Include="..\Wolverine.Http\Wolverine.Http.csproj" />
+        <!-- GH-6193: UseFluentValidation() must not pin the test project either -->
+        <ProjectReference Include="..\Wolverine.Http.FluentValidation\Wolverine.Http.FluentValidation.csproj" />
     </ItemGroup>
 
 </Project>

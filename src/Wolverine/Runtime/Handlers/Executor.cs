@@ -249,10 +249,11 @@ internal class Executor : IExecutor
         // GH-4322: one linked source with CancelAfter replaces the previous timeout-CTS +
         // linked-CTS pair — the token still cancels on whichever of the execution timeout or the
         // caller's token fires first, at half the per-message allocations and registrations.
-        // Linked through a per-thread intermediate rather than straight to the receiver's token, which every
-        // message on every thread would otherwise register on: see CancellationShards
+        // GH-6177: linked straight to the receiver's token. Spreading the links over per-thread intermediates
+        // (74acfad9a) relieved its registration lock for many publishers but cost a single publisher 50-90% of its
+        // local-queue throughput, and no busy or backlog signal told the two apart; revisited in 7.1
         using var cts = cancellation.CanBeCanceled
-            ? CancellationTokenSource.CreateLinkedTokenSource(CancellationShards.For(cancellation))
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellation)
             : new CancellationTokenSource();
         cts.CancelAfter(_timeout);
 

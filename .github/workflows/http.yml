@@ -11,6 +11,9 @@ env:
   config: Release
   disable_test_parallelization: true
   ASPNETCORE_ENVIRONMENT: Development
+  # The CI diagnostics switch (off unless the repository variable CI_DIAGNOSTICS is 'true'): here it only
+  # reaches the build's own diagnostics, worker RSS sampling and dotnet-dump capture. See the top of tests.yml.
+  CI_DIAGNOSTICS: ${{ vars.CI_DIAGNOSTICS }}
 
 jobs:
   test:
@@ -29,7 +32,7 @@ jobs:
           dotnet-version: |
             10.0.x
             11.0.x
-      # Exercises the `openapi` command (GH-2903) against the TodoWebService sample, which uses
+      # Exercises the `openapi` command (GH-2903) against OpenApiDemonstrator, which uses
       # Marten/PostgreSQL-backed message persistence + AddOpenApi(). Runs *before* any database
       # container is started to prove the command generates the OpenAPI document without database
       # connectivity. Modeled on the command-line targets in the .NET CI target (./build.sh ci).

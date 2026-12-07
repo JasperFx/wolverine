@@ -71,8 +71,9 @@ public static class EventModelEmSpec
     public const string SchemaUrl = "https://raw.githubusercontent.com/dilgerma/event-modeling-spec/main/eventmodeling.schema.json";
 
     /// <summary>
-    ///     The properties the export writes that the published schema does not list: <c>chapter</c> and
-    ///     <c>description</c> on a slice, <c>tag</c> on a field, <c>context</c>, <c>contextNote</c>,
+    ///     The properties the export writes that the published schema does not list: <c>chapter</c>,
+    ///     <c>description</c> and <c>comments</c> (GH-6052: rules, questions and inferred hints, in the shape a
+    ///     specification's <c>comments</c> take) on a slice, <c>tag</c> on a field, <c>context</c>, <c>contextNote</c>,
     ///     <c>expectError</c> and <c>errorDescription</c> on a specification, and the <c>QUERY</c> step type. The
     ///     platform writes them itself (its GWT scenarios carry every one of them) and Bobcat's reader reads them; a
     ///     strict validation of an export fails on exactly these.
@@ -81,6 +82,7 @@ public static class EventModelEmSpec
     [
         new("chapter", "slice"),
         new("description", "slice"),
+        new("comments", "slice"),
         new("tag", "field"),
         new("context", "specification"),
         new("contextNote", "specification"),
@@ -375,6 +377,16 @@ public static class EventModelEmSpec
             if (slice.Chapter.IsNotEmpty()) json["chapter"] = slice.Chapter;
             if (slice.Description.IsNotEmpty()) json["description"] = slice.Description;
 
+            // GH-6052: the format has no field for a rule, a question or a guess, so they are the slice's comments,
+            // in the shape a specification's comments take
+            var sliceComments = new JsonArray();
+            foreach (var line in EventModelMermaid.ExampleMapComments(slice))
+            {
+                add(sliceComments, new JsonObject { ["description"] = capitalized(line) });
+            }
+
+            if (sliceComments.Count > 0) json["comments"] = sliceComments;
+
             var events = new JsonArray();
             foreach (var @event in consumedEvents.Concat(emittedEvents)) add(events, @event);
 
@@ -607,6 +619,11 @@ public static class EventModelEmSpec
                 {
                     writeBody(slice, body, id, json, given, context, when, then, comments);
                 }
+                else if (specification.ClaimedRule is { } claimed)
+                {
+                    // GH-6052: a specification with no body still says the rule it claims
+                    add(comments, new JsonObject { ["description"] = $"Rule: {claimed}" });
+                }
 
                 json["given"] = given;
                 // Past the published schema (SchemaExtensions): the platform's own GWT shape, which Bobcat reads
@@ -620,6 +637,8 @@ public static class EventModelEmSpec
 
             return specifications;
         }
+
+        private static string capitalized(string line) => line.Length == 0 ? line : char.ToUpperInvariant(line[0]) + line[1..];
 
         private void writeBody(EventModelSliceDescriptor slice, SpecificationBody body, string specificationId, JsonObject specification,
             JsonArray given, JsonArray context, JsonArray when, JsonArray then, JsonArray comments)

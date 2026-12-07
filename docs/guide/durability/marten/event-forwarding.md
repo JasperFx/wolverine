@@ -42,34 +42,31 @@ builder.Services.AddMarten(opts =>
     {
         var connString = builder
             .Configuration
-            .GetConnectionString("marten");
+            .GetConnectionString("postgres")!;
 
-        opts.Connection(connString!);
+        opts.Connection(connString);
+        opts.DatabaseSchemaName = "telehealth";
 
-        // There will be more here later...
+        // Create the telehealth_sample database itself if it isn't there yet
+        opts.CreateDatabasesForTenants(c =>
+            c.MaintenanceDatabase(new NpgsqlConnectionStringBuilder(connString) { Database = "postgres" }.ConnectionString)
+                .ForTenant()
+                .CheckAgainstPgDatabase());
 
-        opts.Projections
-            .Add<AppointmentDurationProjection>(ProjectionLifecycle.Async);
-
-        // OR ???
-
-        // opts.Projections
-        //     .Add<AppointmentDurationProjection>(ProjectionLifecycle.Inline);
-
-        opts.Projections.Add<AppointmentProjection>(ProjectionLifecycle.Inline);
-        opts.Projections
-            .Snapshot<ProviderShift>(JasperFx.Events.Projections.SnapshotLifecycle.Async);
+        // The Board and ProviderShift aggregates are kept up to date
+        // in the same transaction that appends their events
+        opts.Projections.Snapshot<Board>(SnapshotLifecycle.Inline);
+        opts.Projections.Snapshot<ProviderShift>(SnapshotLifecycle.Inline);
     })
-
-    // This adds a hosted service to run
-    // asynchronous projections in a background process
-    .AddAsyncDaemon(DaemonMode.HotCold)
 
     // Enroll Marten in the Wolverine outbox and opt into
     // forwarding events to the Wolverine outbox on SaveChangesAsync()
-    .IntegrateWithWolverine(x => x.UseFastEventForwarding = true);
+    .IntegrateWithWolverine(x => x.UseFastEventForwarding = true)
+
+    // Build Marten's and Wolverine's tables when the application starts
+    .ApplyAllDatabaseChangesOnStartup();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/CQRSWithMarten/TeleHealth.WebApi/Program.cs#L57-L89' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_opting_into_wolverine_event_publishing' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/CQRSWithMarten/Program.cs#L61-L90' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_opting_into_wolverine_event_publishing' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 This does need to be paired with a little bit of Wolverine configuration to add
@@ -101,8 +98,19 @@ builder.Host.UseWolverine(opts =>
     opts.Policies.AutoApplyTransactions();
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/CQRSWithMarten/TeleHealth.WebApi/Program.cs#L18-L42' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_wolverine_event_subscriptions' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/CQRSWithMarten/Program.cs#L30-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_wolverine_event_subscriptions' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+::: warning
+A routing rule like `PublishMessage<ChartingFinished>()` applies to the `ChartingFinished` message type only. A handler
+that takes `IEvent<ChartingFinished>` instead, to get at Marten's event metadata, handles a different message type, so
+the forwarded event is not routed by that rule. It goes to the handler's own local queue
+(`local://ieventchartingfinished`) instead. If you rely on a routing rule for a forwarded event, as this sample does
+for the durable "charting" queue, have the handler take the plain event type.
+:::
+
+The full sample is the [CQRSWithMarten sample](https://github.com/JasperFx/CritterStackSamples/tree/main/CQRSWithMarten)
+in the CritterStackSamples repository.
 
 This forwarding of events is using an outbox that can be awaited in your tests using this extension method:
 
@@ -162,7 +170,7 @@ public async Task execution_of_forwarded_events_can_be_awaited_from_tests()
     events[1].Data.ShouldBeOfType<FourthEvent>();
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/event_streaming.cs#L149-L179' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_execution_of_forwarded_events_can_be_awaited_from_tests' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/event_streaming.cs#L156-L186' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_execution_of_forwarded_events_can_be_awaited_from_tests' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Where the result contains `FourthEvent` because `SecondEvent` was forwarded as `SecondMessage` and that persisted `FourthEvent` in a handler such as:
@@ -177,7 +185,7 @@ public static Task HandleAsync(SecondMessage message, IDocumentSession session)
     return session.SaveChangesAsync();
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/event_streaming.cs#L223-L229' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_execution_of_forwarded_events_second_message_to_fourth_event' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/event_streaming.cs#L230-L236' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_execution_of_forwarded_events_second_message_to_fourth_event' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ::: tip Store-agnostic event forwarding <Badge type="tip" text="7.0" />

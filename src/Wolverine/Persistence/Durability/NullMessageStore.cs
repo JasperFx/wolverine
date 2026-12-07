@@ -17,6 +17,13 @@ public class NullMessageStore : IMessageStore, IMessageInbox, IMessageOutbox, IM
 {
     internal IScheduledJobProcessor? ScheduledJobs { get; set; }
 
+    /// <summary>
+    /// GH-6187. Every message waiting in the application's in-memory schedulers. Without a message store that is
+    /// where scheduled messages live, so querying, cancelling and rescheduling through
+    /// <see cref="ScheduledMessages"/> work on them instead of silently doing nothing
+    /// </summary>
+    internal InMemoryScheduledMessages? InMemory { get; set; }
+
     public Task<bool> ExistsAsync(Envelope envelope, CancellationToken cancellation)
     {
         return Task.FromResult(false);
@@ -97,6 +104,8 @@ public class NullMessageStore : IMessageStore, IMessageInbox, IMessageOutbox, IM
         return Task.CompletedTask;
     }
 
+    // GH-6174 / GH-6181: both a message the application scheduled and a retry Wolverine scheduled carry a time on the
+    // application's clock, which is the clock the in-memory scheduler reads
     public Task RescheduleExistingEnvelopeForRetryAsync(Envelope envelope)
     {
         if (envelope.ScheduledTime.HasValue)
@@ -145,7 +154,7 @@ public class NullMessageStore : IMessageStore, IMessageInbox, IMessageOutbox, IM
     public IMessageInbox Inbox => this;
     public IMessageOutbox Outbox => this;
     public IDeadLetters DeadLetters => this;
-    public IScheduledMessages ScheduledMessages => this;
+    public IScheduledMessages ScheduledMessages => (IScheduledMessages?)InMemory ?? this;
     // A no-op node persistence rather than throwing: observers / CritterWatch call this to record node
     // lifecycle and must not blow up on a storeless (Solo / NullMessageStore) host.
     public INodeAgentPersistence Nodes => NullNodeAgentPersistence.Instance;

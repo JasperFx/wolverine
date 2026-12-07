@@ -58,3 +58,43 @@ using var host = Host.CreateDefaultBuilder()
 ```
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ExceptionHandling.cs#L85-L107' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_scheduled_retry' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+## Cancelling natively scheduled messages <Badge type="tip" text="7.0" />
+
+A message Azure Service Bus scheduled natively lives in Azure Service Bus until it's due. Out of the box, Wolverine
+doesn't keep anything it could cancel it by, so `IMessageBus.CancelScheduledAsync()` and friends report it as
+`NotCancellable` instead of pretending.
+
+Opt in, and Wolverine keeps the sequence number Azure Service Bus answers with for every scheduled message, so you can
+cancel and reschedule those messages through Wolverine:
+
+```cs
+opts.UseAzureServiceBus(connectionString)
+    .EnableNativeScheduledCancellation();
+
+opts.PublishMessage<PaymentReminder>().ToAzureServiceBusQueue("reminders");
+
+// Leave out a queue that schedules lots of messages you'll never cancel
+opts.PublishMessage<RetryCheck>()
+    .ToAzureServiceBusQueue("retry-checks")
+    .DisableNativeScheduledCancellation();
+```
+
+A few things to know:
+
+* Every scheduled message then costs its own round trip to Azure Service Bus (`ScheduleMessageAsync()`) instead of
+  joining a batch, which is why this is opt-in.
+* With a relational message store, the sequence numbers are kept in a `wolverine_native_scheduled` table in the main
+  store, so any node can cancel or reschedule the message, also after a restart. Without one they only live in the
+  memory of the process that scheduled the message.
+* It works with a namespace per tenant (`AddTenantByConnectionString()`): a tenant's message is cancelled in the
+  tenant's own namespace.
+* Rescheduling schedules a copy at the new time, then cancels the original. The copy carries the same Wolverine envelope
+  id, but an Azure Service Bus `MessageId` of its own so that duplicate detection doesn't drop it.
+* The Azure Service Bus emulator still delivers a cancelled scheduled message when its time comes. Azure itself
+  doesn't.
+
+The other way to keep these messages cancellable is `DisableNativeScheduledSend()` on the subscriber, so Wolverine
+holds them in its own message store until they're due and only then sends them. See
+[Cancelling and Rescheduling Scheduled Messages](/guide/messaging/scheduled-cancellation#azure-service-bus) for the
+whole story.

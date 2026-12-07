@@ -17,7 +17,7 @@ of development, see [Understanding Event Sourcing with Marten](https://martendb.
 
 Let's get the entire "Critter Stack" (Wolverine + [Marten](https://martendb.io)) assembled and build a system using CQRS with Event Sourcing!
 
-We'll be using the [IncidentService](https://github.com/jasperfx/wolverine/tree/main/src/Samples/IncidentService) example service to show an example of using Wolverine with Marten in a headless
+We'll be using the [IncidentService](https://github.com/JasperFx/CritterStackSamples/tree/main/IncidentService) example service to show an example of using Wolverine with Marten in a headless
 web service with its accompanying test harness. The problem domain is pretty familiar to all of us developers because our
 lives are somewhat managed by issue tracking systems of some sort. Starting with some [Event Storming](https://jeremydmiller.com/2023/11/28/building-a-critter-stack-application-event-storming/), the first couple
 events and triggering commands might be something like this:
@@ -102,7 +102,7 @@ so we're going to skip ahead to some of our initial event types:
 public class Incident
 {
     public Guid Id { get; set; }
-    
+
     // THIS IS IMPORTANT! Marten will set this itself, and you
     // can use this to communicate the current version to clients
     // as a way to opt into optimistic concurrency checks to prevent
@@ -112,12 +112,8 @@ public class Incident
     public IncidentCategory? Category { get; set; }
     public bool HasOutstandingResponseToCustomer { get; set; } = false;
 
-    // Make serialization easy
-    public Incident()
-    {
-    }
-
     public void Apply(IncidentLogged _) { }
+    public void Apply(IncidentCategorised e) => Category = e.Category;
     public void Apply(AgentRespondedToIncident _) => HasOutstandingResponseToCustomer = false;
 
     public void Apply(CustomerRespondedToIncident _) => HasOutstandingResponseToCustomer = true;
@@ -128,10 +124,11 @@ public class Incident
 
     public void Apply(IncidentClosed _) => Status = IncidentStatus.Closed;
 
+    // Archiving the stream deletes the Incident document too
     public bool ShouldDelete(Archived @event) => true;
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/IncidentService/IncidentService/Incident.cs#L74-L107' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_incident_aggregate' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/IncidentService/Incident.cs#L57-L87' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_incident_aggregate' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ::: info
@@ -170,7 +167,7 @@ public record IncidentClosed(
     Guid ClosedBy
 );
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/IncidentService/IncidentService/Incident.cs#L6-L31' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_incident_events' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/IncidentService/Incident.cs#L12-L37' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_incident_events' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Many people -- myself included -- prefer to use `record` types for the event types. I would deviate from that though
@@ -204,12 +201,12 @@ public static class LogIncidentEndpoint
         var start = MartenOps.StartStream<Incident>(logged);
 
         var response = new CreationResponse<Guid>("/api/incidents/" + start.StreamId, start.StreamId);
-        
+
         return (response, start);
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/IncidentService/IncidentService/LogIncident.cs#L7-L31' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_logincident' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/IncidentService/LogIncident.cs#L13-L37' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_logincident' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 And maybe there's a few details to unpack. It might help to [see the code](/guide/codegen) that Wolverine generates for this HTTP
@@ -308,14 +305,17 @@ public void unit_test()
 
     // Pure function FTW!
     var (response, startStream) = LogIncidentEndpoint.Post(command);
-    
+
     // Should only have the one event
     startStream.Events.ShouldBe([
         new IncidentLogged(command.CustomerId, command.Contact, command.Description, command.LoggedBy)
     ]);
+
+    // And the response points at the new stream
+    response.Value.ShouldBe(startStream.StreamId);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/IncidentService/IncidentService.Tests/when_logging_an_incident.cs#L18-L34' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_unit_test_log_incident' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/IncidentService/Tests/when_logging_an_incident.cs#L14-L33' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_unit_test_log_incident' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ::: tip
@@ -346,9 +346,9 @@ As a little tip, I've added this bit of marker code to the very bottom of our `P
 ```cs
 // Adding this just makes it easier to bootstrap your
 // application in a test harness project. Only a convenience
-public partial class Program{}
+public partial class Program;
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/IncidentService/IncidentService/Program.cs#L68-L73' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_program_marker' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/IncidentService/Program.cs#L87-L92' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_program_marker' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Having that above, I'll switch to the test harness project and create a shared fixture to bootstrap
@@ -359,15 +359,18 @@ the `IHost` for the application throughout the integration tests:
 ```cs
 public class AppFixture : IAsyncLifetime
 {
-    public IAlbaHost? Host { get; private set; }
+    public IAlbaHost Host { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
+        // Program ends with RunJasperFxCommands(), so tell JasperFx to start the host
+        // when Alba builds it
+        JasperFxEnvironment.AutoStartHost = true;
+
         // This is bootstrapping the actual application using
         // its implied Program.Main() set up
         Host = await AlbaHost.For<Program>(x =>
         {
-            
             // Just showing that you *can* override service
             // registrations for testing if that's useful
             x.ConfigureServices(services =>
@@ -376,26 +379,20 @@ public class AppFixture : IAsyncLifetime
                 // turn that off for now
                 services.DisableAllExternalWolverineTransports();
 
-                /// THIS IS IMPORTANT!
-                services.MartenDaemonModeIsSolo();
+                // Don't wait on leader election in a test run
                 services.RunWolverineInSoloMode();
 
                 // Under xUnit v3 the test project is the entry assembly, which Wolverine would
                 // otherwise adopt as the application assembly -- and find no endpoints or handlers in
                 services.ConfigureWolverine(opts => opts.ApplicationAssembly = typeof(Program).Assembly);
             });
-
         });
     }
 
-    public async ValueTask DisposeAsync()
-    {
-        await Host!.StopAsync();
-        Host.Dispose();
-    }
+    public async ValueTask DisposeAsync() => await Host.DisposeAsync();
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/IncidentService/IncidentService.Tests/IntegrationContext.cs#L12-L51' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_appfixture_in_incident_service_testing' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/IncidentService/Tests/IntegrationContext.cs#L15-L51' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_appfixture_in_incident_service_testing' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 And I like to add a base class for integration tests with some convenience methods that have
@@ -408,43 +405,24 @@ been useful here and there:
 public class IntegrationCollection : ICollectionFixture<AppFixture>;
 
 [Collection("integration")]
-public abstract class IntegrationContext : IAsyncLifetime
+public abstract class IntegrationContext(AppFixture fixture) : IAsyncLifetime
 {
-    private readonly AppFixture _fixture;
-
-    protected IntegrationContext(AppFixture fixture)
-    {
-        _fixture = fixture;
-        Runtime = (WolverineRuntime)fixture.Host!.Services.GetRequiredService<IWolverineRuntime>();
-    }
-
-    public WolverineRuntime Runtime { get; }
-
-    public IAlbaHost Host => _fixture.Host!;
-    public IDocumentStore Store => _fixture.Host!.Services.GetRequiredService<IDocumentStore>();
+    public IAlbaHost Host => fixture.Host;
+    public IDocumentStore Store => fixture.Host.DocumentStore();
 
     async ValueTask IAsyncLifetime.InitializeAsync()
     {
-        // Using Marten, wipe out all data and reset the state
-        // back to exactly what we described in InitialAccountData
-        await Store.Advanced.ResetAllData();
-        
-        // SWitch to this instead please!!!! A super set of the above ^^^
+        // Using Marten, wipe out all data and reset the state, pausing and
+        // restarting any async projections around it
         await Host.ResetAllMartenDataAsync();
     }
 
     // This is required because of the IAsyncLifetime
     // interface. Note that I do *not* tear down database
     // state after the test. That's purposeful
-    public ValueTask DisposeAsync()
-    {
-        return ValueTask.CompletedTask;
-    }
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    public Task<IScenarioResult> Scenario(Action<Scenario> configure)
-    {
-        return Host.Scenario(configure);
-    }
+    public Task<IScenarioResult> Scenario(Action<Scenario> configure) => Host.Scenario(configure);
 
     // This method allows us to make HTTP calls into our system
     // in memory with Alba, but do so within Wolverine's test support
@@ -468,7 +446,7 @@ public abstract class IntegrationContext : IAsyncLifetime
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/IncidentService/IncidentService.Tests/IntegrationContext.cs#L53-L119' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_integrationcontext_for_integration_service' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/IncidentService/Tests/IntegrationContext.cs#L53-L99' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_integrationcontext_for_integration_service' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 With all of that in place (and if you're using Docker for your infrastructure, a quick `docker compose up -d` command),
@@ -482,7 +460,7 @@ public async Task happy_path_end_to_end()
 {
     var contact = new Contact(ContactChannel.Email);
     var command = new LogIncident(Guid.NewGuid(), contact, "It's broken", Guid.NewGuid());
-    
+
     // Log a new incident first
     var initial = await Scenario(x =>
     {
@@ -495,17 +473,15 @@ public async Task happy_path_end_to_end()
 
     // Reaching into Marten to build the current state of the new Incident
     // just to check the expected outcome
-    using var session = Host.DocumentStore().LightweightSession();
-    
-    
-    
+    await using var session = Store.LightweightSession();
+
     // This wallpapers over the exact projection lifecycle....
-    var incident = await session.Events.FetchLatest<Incident>(response.Value, TestContext.Current.CancellationToken);
-    
+    var incident = await session.Events.FetchLatest<Incident>(response!.Value, TestContext.Current.CancellationToken);
+
     incident!.Status.ShouldBe(IncidentStatus.Pending);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/IncidentService/IncidentService.Tests/when_logging_an_incident.cs#L36-L65' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_end_to_end_on_log_incident' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/IncidentService/Tests/when_logging_an_incident.cs#L35-L62' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_end_to_end_on_log_incident' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Appending Events to an Existing Stream
@@ -541,21 +517,21 @@ public static class CategoriseIncidentEndpoint
     // "NoProblems"
     public static ProblemDetails Validate(Incident incident)
     {
-        return incident.Status == IncidentStatus.Closed 
-            ? new ProblemDetails { Detail = "Incident is already closed" } 
-            
+        return incident.Status == IncidentStatus.Closed
+            ? new ProblemDetails { Detail = "Incident is already closed" }
+
             // All good, keep going!
             : WolverineContinue.NoProblems;
     }
-    
+
     // This tells Wolverine that the first "return value" is NOT the response
     // body
     [EmptyResponse]
     [WolverinePost("/api/incidents/{incidentId:guid}/category")]
     public static IncidentCategorised Post(
         // the actual command
-        CategoriseIncident command, 
-        
+        CategoriseIncident command,
+
         // Wolverine is generating code to look up the Incident aggregate
         // data for the event stream with this id
         [Aggregate("incidentId")] Incident incident)
@@ -566,7 +542,7 @@ public static class CategoriseIncidentEndpoint
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/IncidentService/IncidentService/CategoriseIncident.cs#L8-L48' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_categoriseincident' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/IncidentService/CategoriseIncident.cs#L14-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_categoriseincident' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 In this case, I'm sourcing the `Incident` value using the `incidentId` route argument as 

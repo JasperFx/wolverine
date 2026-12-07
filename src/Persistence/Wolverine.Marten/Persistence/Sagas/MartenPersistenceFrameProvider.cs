@@ -555,6 +555,11 @@ internal class SetVariableToNullIfSoftDeletedFrame : AsyncFrame
     }
 }
 
+/// <summary>
+///     Applies an <see cref="IStorageAction{T}" /> return value to the session at runtime. An
+///     <see cref="StorageAction.Update" /> of an <see cref="IRevisioned" /> document is written with
+///     <c>UpdateRevision(entity, entity.Version + 1)</c>, the same as a compiled <c>Update&lt;T&gt;</c> return value
+/// </summary>
 public static class MartenStorageActionApplier
 {
     public static void ApplyAction<T>(IDocumentSession session, IStorageAction<T> action) where T : notnull
@@ -573,7 +578,18 @@ public static class MartenStorageActionApplier
                 session.Store(action.Entity);
                 break;
             case StorageAction.Update:
-                session.Update(action.Entity);
+                // GH-6067: the runtime twin of UpdateEntityRevisionFrame (GH-6035). A revisioned document
+                // moves to the revision after the one it carries, or the commit fails with the store's
+                // ConcurrencyException if another writer got there first
+                if (action.Entity is IRevisioned revisioned)
+                {
+                    session.UpdateRevision(action.Entity, revisioned.Version + 1);
+                }
+                else
+                {
+                    session.Update(action.Entity);
+                }
+
                 break;
                 
         }

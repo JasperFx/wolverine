@@ -44,7 +44,7 @@ stoat gate run {plan}/{node}                        # from the worktree; the nod
   them while the containers boot (one `dotnet build` per framework over a generated solution in
   `artifacts/local-gate/`), then waits for the services' readiness probes.
 - **One unit per test project.** The CI shards of a project (CIMarten / CIMartenDistribution /
-  CIMartenTenancy, the SQL Server, Polecat, ASB and AWS shards) are one unit here. Each unit's
+  CIMartenNaturalKeys / CIMartenTenancy, the SQL Server, Polecat, ASB and AWS shards) are one unit here. Each unit's
   supervisor is configured exactly as its CI target's is (`configureSupervisor` in
   `build/SupervisedTests.cs`), and leaves its ledger in `artifacts/test-ledger/LocalGate.*.json`.
 - **Framework.** `.nuke/parameters.json` pins `net10.0`, as in CI; a suite that does not target it runs
@@ -155,7 +155,7 @@ code and commit.
 |---|---|---|
 | CoreTests | `./build.sh CoreTests --framework net10.0` | none |
 | PostgresqlTests (with PersistenceTests) | `./build.sh CIPostgresql --framework net10.0`, `./build.sh CIPostgresqlFeatures --framework net10.0` and `./build.sh CIPersistence --framework net10.0` (three shards of PostgresqlTests; all three make the whole suite) | postgresql, sqlserver, rabbitmq |
-| MartenTests | `./build.sh CIMartenDistribution --framework net10.0`, `./build.sh CIMartenTenancy --framework net10.0` and `./build.sh CIMarten --framework net10.0` (three shards of one project; all three make the whole suite) | postgresql |
+| MartenTests | `./build.sh CIMartenDistribution --framework net10.0`, `./build.sh CIMartenNaturalKeys --framework net10.0`, `./build.sh CIMartenTenancy --framework net10.0` and `./build.sh CIMarten --framework net10.0` (four shards of one project; all four make the whole suite) | postgresql |
 | EfCoreTests (with EfCoreTests.MultiTenancy) | `./build.sh CIEfCore --framework net10.0` and `./build.sh CIEfCoreMultiTenancy --framework net10.0` | postgresql, sqlserver, rabbitmq |
 | SqlServerTests | `./build.sh CISqlServer --framework net10.0` | sqlserver |
 
@@ -176,7 +176,7 @@ own projects.
 | `CISqlite` | SqliteTests | none | |
 | `CIFisher` | FisherTests, InMemoryTests | none | |
 | `CIEfCore` / `CIEfCoreMultiTenancy` | EfCoreTests; EfCoreTests.MultiTenancy (net10.0, own job) | postgresql, sqlserver, rabbitmq | |
-| `CIMartenDistribution` / `CIMartenTenancy` / `CIMarten` | MartenTests shards (+ MartenSubscriptionTests in `CIMarten`) | postgresql | |
+| `CIMartenDistribution` / `CIMartenNaturalKeys` / `CIMartenTenancy` / `CIMarten` | MartenTests shards (+ MartenSubscriptionTests in `CIMarten`) | postgresql | |
 | `CIPolecat` / `CIPolecatWorkflow` / `CIPolecatSagas` | PolecatTests shards (+ PolecatIncidentService.Tests in `CIPolecat`) | sqlserver | net10.0 |
 | `CICosmosDb` | CosmosDbTests, CosmosDbTests.LeaderElection | none from compose | starts its own emulator through Testcontainers (Docker required, dynamic ports) |
 | `CIRavenDb` | RavenDbTests, RavenDbTests.LeaderElection | none | embedded RavenDB server; net10.0 |

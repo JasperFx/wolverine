@@ -85,6 +85,8 @@ public partial class CosmosDbDurabilityAgent : IAgent
             {
                 try
                 {
+                    // GH-6154. Before the inbox recovery, so a replayed message is picked up on the same tick
+                    await tryMoveReplayableDeadLettersAsync();
                     await tryRecoverIncomingMessages();
                     await tryRecoverOutgoingMessagesAsync();
 
@@ -228,6 +230,27 @@ public partial class CosmosDbDurabilityAgent : IAgent
                     // the next cycle picks up anything this one missed
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// GH-6154. Moves replayable dead letters back into the inbox, as the relational durability agent does with
+    /// <c>MoveReplayableErrorMessagesToIncomingOperation</c>. A failure is logged and retried on the next tick, and
+    /// does not hold up the rest of the recovery
+    /// </summary>
+    private async Task tryMoveReplayableDeadLettersAsync()
+    {
+        try
+        {
+            var moved = await _parent.MoveReplayableDeadLettersToIncomingAsync(_logger, _combined.Token);
+            if (moved > 0)
+            {
+                _logger.LogInformation("Moved {Count} replayable dead letters back into the inbox", moved);
+            }
+        }
+        catch (Exception e) when (!_combined.IsCancellationRequested)
+        {
+            _logger.LogError(e, "Error trying to move replayable dead letters back into the inbox");
         }
     }
 

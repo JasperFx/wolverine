@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- GH-6188: the service AspireTestApps.AppHost starts for Wolverine.Aspire.Hosting.Tests. It publishes a ping
+       through whichever broker the AppHost runs (its Broker environment variable) and handles it from that broker. -->
+  <PropertyGroup>
+    <!-- One-entry TargetFrameworks, never TargetFramework (GH-5622, VerifyProjectReferenceFrameworks). Beside the root
+         Directory.Build.props' net10.0;net11.0 list, a TargetFramework makes `dotnet run` (how an AppHost starts a
+         project) refuse the project with "Your project targets multiple frameworks" (GH-5624), and a reference to it
+         builds a second instance of it beside the pinned solution build. -->
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../Transports/Pulsar/Wolverine.Pulsar/Wolverine.Pulsar.csproj" />
+    <ProjectReference Include="../../../Transports/AWS/Wolverine.AmazonSqs/Wolverine.AmazonSqs.csproj" />
+    <ProjectReference Include="../../../Transports/AWS/Wolverine.AmazonSns/Wolverine.AmazonSns.csproj" />
+    <ProjectReference Include="../../../Transports/GCP/Wolverine.Pubsub/Wolverine.Pubsub.csproj" />
+    <ProjectReference Include="../../../Transports/Kafka/Wolverine.Kafka/Wolverine.Kafka.csproj" />
+    <ProjectReference Include="../../../Transports/RabbitMQ/Wolverine.RabbitMQ/Wolverine.RabbitMQ.csproj" />
+    <ProjectReference Include="../../../Wolverine.ServiceDefaults/Wolverine.ServiceDefaults.csproj" />
+    <!-- Compiles Wolverine's generated handler code at runtime (TypeLoadMode.Dynamic) -->
+    <ProjectReference Include="../../../Wolverine.RuntimeCompilation/Wolverine.RuntimeCompilation.csproj" />
+  </ItemGroup>
+
+</Project>

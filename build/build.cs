@@ -222,8 +222,9 @@ partial class Build : NukeBuild
                 .AddApplicationArguments("preview"));
         });
 
-    // Exercises the Wolverine.Http `openapi` command (GH-2903) against the TodoWebService sample,
-    // which uses Marten/PostgreSQL-backed message persistence and AddOpenApi(). Modeled on
+    // Exercises the Wolverine.Http `openapi` command (GH-2903) against OpenApiDemonstrator, which uses
+    // Marten/PostgreSQL-backed message persistence and AddOpenApi() (the TodoWebService sample until it moved to
+    // CritterStackSamples, GH-6188). Modeled on
     // CodegenPreviewCommand above. This intentionally runs without a database (no docker services
     // started) to prove the command generates the OpenAPI document straight from endpoint metadata
     // without any database connectivity. Builds on demand so it can run as a standalone http CI step.
@@ -231,8 +232,7 @@ partial class Build : NukeBuild
         .ProceedAfterFailure()
         .Executes(() =>
         {
-            var project = RootDirectory / "src" / "Samples" / "TodoWebService" / "TodoWebService" /
-                          "TodoWebService.csproj";
+            var project = RootDirectory / "src" / "Http" / "OpenApiDemonstrator" / "OpenApiDemonstrator.csproj";
 
             // Full document for the default "v1" document. --no-launch-profile keeps the host
             // environment (e.g. ASPNETCORE_ENVIRONMENT=Development on CI) intact instead of letting
@@ -240,8 +240,8 @@ partial class Build : NukeBuild
             // guards the GH-2911 fix.
             //
             // GH-5523: http.yml sets Development for the whole job; a local run (./build.sh OpenApiCommand)
-            // gets the same unless the caller chose an environment. Without it the sample is a Production app,
-            // which in 7.0 loads pre-generated code, and TodoWebService commits none.
+            // gets the same unless the caller chose an environment. Without it the app is a Production app,
+            // which in 7.0 loads pre-generated code, and OpenApiDemonstrator commits none.
             var environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ?? "Development";
 
             DotNetRun(c => c
@@ -262,7 +262,7 @@ partial class Build : NukeBuild
                 .SetFramework(Framework)
                 .AddApplicationArguments("openapi")
                 .AddApplicationArguments("--route")
-                .AddApplicationArguments("todoitems"));
+                .AddApplicationArguments("json"));
         });
 
     Target SqliteTests => _ => _
@@ -297,20 +297,10 @@ partial class Build : NukeBuild
             RunTestProject(Solution.Transports.Pulsar.Wolverine_Pulsar_Tests);
         });
 
+    // GH-6188: the TodoWebService, AppWithMiddleware and ItemService samples moved to CritterStackSamples
     Target TestSamples => _ => _
-        .DependsOn(TodoWebServiceSampleTests, BankingServiceSampleTests, 
-            AppWithMiddlewareSampleTests, ItemServiceSampleTests);
-   
-    Target TodoWebServiceSampleTests => _ => _
-        .DependsOn(Compile, DockerUp)    
-        .ProceedAfterFailure()
-        .Executes(() =>
-        {
-            // net10.0-only (Alba 9), so a Compile pinned to another framework skips it
-            BuildTestProjects(Solution.Samples.TodoWebService.TodoWebServiceTests);
-            RunTestProject(Solution.Samples.TodoWebService.TodoWebServiceTests);
-        });
-   
+        .DependsOn(BankingServiceSampleTests);
+
     Target BankingServiceSampleTests => _ => _
         .DependsOn(Compile, DockerUp)    
         .ProceedAfterFailure()
@@ -319,26 +309,6 @@ partial class Build : NukeBuild
             // net10.0-only (Alba 9), so a Compile pinned to another framework skips it
             BuildTestProjects(Solution.Samples.TestHarness.BankingService_Tests);
             RunTestProject(Solution.Samples.TestHarness.BankingService_Tests);
-        });
-
-    Target AppWithMiddlewareSampleTests => _ => _
-        .DependsOn(Compile, DockerUp)    
-        .ProceedAfterFailure()
-        .Executes(() =>
-        {
-            // net10.0-only (Alba 9), so a Compile pinned to another framework skips it
-            BuildTestProjects(Solution.Samples.Middleware.AppWithMiddleware_Tests);
-            RunTestProject(Solution.Samples.Middleware.AppWithMiddleware_Tests);
-        });
-
-    Target ItemServiceSampleTests => _ => _
-        .DependsOn(Compile, DockerUp)    
-        .ProceedAfterFailure()
-        .Executes(() =>
-        {
-            // net10.0-only (Alba 9), so a Compile pinned to another framework skips it
-            BuildTestProjects(Solution.Samples.EFCoreSample.ItemService_Tests);
-            RunTestProject(Solution.Samples.EFCoreSample.ItemService_Tests);
         });
 
     // Every project that Pack publishes to nuget.org. Kept as a property rather than a local so

@@ -469,13 +469,13 @@ This ensures your async projections have fully processed all events before you m
 
 ## Sample Projects
 
-The Wolverine repository includes several complete sample projects that demonstrate these integration testing patterns:
+The [CritterStackSamples](https://github.com/JasperFx/CritterStackSamples) repository includes several complete sample projects that demonstrate these integration testing patterns:
 
-| Sample | Location | What It Demonstrates |
-|--------|----------|---------------------|
-| TodoWebService | `src/Samples/TodoWebService/` | Basic CRUD with Alba, tracked sessions, cascading `TodoCreated` events |
-| IncidentService | `src/Samples/IncidentService/` | Event sourcing with Marten, `CreationResponse`, `AppFixture` + `IntegrationContext` pattern |
-| EFCoreSample | `src/Samples/EFCoreSample/` | Entity Framework Core with `ExecuteAndWaitAsync`, database verification |
+| Sample | What It Demonstrates |
+|--------|---------------------|
+| [TodoWebService](https://github.com/JasperFx/CritterStackSamples/tree/main/TodoWebService) | Basic CRUD with Alba, tracked sessions, cascading `TodoCreated` events |
+| [IncidentService](https://github.com/JasperFx/CritterStackSamples/tree/main/IncidentService) | Event sourcing with Marten, `CreationResponse`, `AppFixture` + `IntegrationContext` pattern |
+| [EFCoreSample](https://github.com/JasperFx/CritterStackSamples/tree/main/EFCoreSample) | Entity Framework Core with `ExecuteAndWaitAsync`, database verification |
 
 ## Further Reading
 

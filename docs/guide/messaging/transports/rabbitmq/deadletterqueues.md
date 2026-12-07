@@ -173,6 +173,35 @@ opts.UseRabbitMq()
     .EnableDeadLetterQueueRecovery("orders-errors", "shipments-errors");
 ```
 
+Dead letter recovery belongs to the broker you enable it on. A [named broker](./multiple-brokers.html)
+that enables recovery has its dead letter queues read over its own connection, so brokers on different
+virtual hosts or clusters each recover their own dead letters <Badge type="tip" text="7.0" />:
+
+```csharp
+opts.UseRabbitMq()
+    .EnableDeadLetterQueueRecovery("orders_DLQ");
+
+opts.AddNamedRabbitMqBroker(new BrokerName("payments"), f => f.VirtualHost = "payments")
+    .EnableDeadLetterQueueRecovery(x =>
+    {
+        x.QueueNames.Add("payments_DLQ");
+
+        // How many dead letters are taken at a time, 10 by default
+        x.PrefetchCount = 20;
+    });
+```
+
+A dead letter queue that cannot be consumed, such as one that does not exist yet, is retried with a
+backoff and does not stop the recovery of the other queues.
+
+Recovery also covers the [per-tenant virtual hosts or brokers](./multi-tenancy.html) added with `AddTenant()`
+<Badge type="tip" text="7.0" />. A tenant aware listener dead letters a tenant's failed messages in that
+tenant's virtual host, so every tenant gets its own recovery over its own connection, reading the same
+dead letter queues the broker recovers wherever a tenant aware listener dead letters into them. Each
+tenant retries on its own, so one tenant's outage does not stop the others, and the recovered dead
+letters carry the tenant id. Global listeners only listen on the broker's own connection, so their
+dead letter queues are recovered there alone.
+
 The original exception type and message are reconstructed from the RabbitMQ `x-death` metadata (and
 from the [enhanced dead lettering](#enhanced-dead-lettering-with-exception-metadata) headers when
 those are present).

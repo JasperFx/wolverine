@@ -958,7 +958,7 @@ with Wolverine 7.0, the sender can ask for the fault itself when it sends the me
 // If CheckStock fails for good in inventory, send its Fault<CheckStock> back to this service
 await bus.SendAsync(new CheckStock("widget"), new DeliveryOptions().ReturnFaultToSender());
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/SagaFaults/SagaFaults.Specs/Specs/FaultsGoBackToTheSender.cs#L91-L94' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_return_fault_to_sender' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaFaults/FaultsGoBackToTheSender.cs#L22-L25' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_return_fault_to_sender' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 or name the address it wants the fault sent to:
@@ -969,8 +969,10 @@ or name the address it wants the fault sent to:
 // If CheckStock fails for good in inventory, send its Fault<CheckStock> to this address
 await bus.SendAsync(new CheckStock("widget"), new DeliveryOptions().FaultTo(TheServices.OrdersUri));
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/SagaFaults/SagaFaults.Specs/Specs/FaultsGoBackToTheSender.cs#L73-L76' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fault_to_an_address' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaFaults/FaultsGoBackToTheSender.cs#L14-L17' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fault_to_an_address' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+The full sample is [SagaFaults](https://github.com/JasperFx/CritterStackSamples/tree/main/SagaFaults) in the CritterStackSamples repository.
 
 Either one puts a `wolverine.fault.reply-to` header (`FaultHeaders.ReplyTo`) on the outgoing envelope. When the
 message is dead lettered on the receiving side, Wolverine sends its `Fault<T>` to that address:
@@ -1096,4 +1098,4 @@ ones.
 ### See also
 
 - [Message Encryption → Fault events](/guide/runtime/encryption#fault-events) -- byte-level encryption interaction.
-- [`FaultEventsDemo`](https://github.com/JasperFx/wolverine/tree/main/src/Samples/FaultEventsDemo) -- runnable single-process sample.
+- [`FaultEventsAndEncryption`](https://github.com/JasperFx/CritterStackSamples/tree/main/FaultEventsAndEncryption) -- runnable single-process sample in the CritterStackSamples repository.

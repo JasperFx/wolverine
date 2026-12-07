@@ -134,6 +134,30 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
     }
 
     /// <summary>
+    /// GH-6142. Mark-as-handled locks the inbox row by primary key and then its status and owner index entries;
+    /// an owner release or the stale-inbox sweep that reached its rows through those indexes locked them the other
+    /// way round, and InnoDB rolled one of the two back as a deadlock victim. See IReleaseOwnershipByKey.
+    /// </summary>
+    protected override bool releasesOwnershipByKey => true;
+
+    /// <summary>
+    /// GH-6142. Error 1213, "Deadlock found when trying to get lock".
+    /// </summary>
+    protected override bool isDeadlock(Exception exception)
+    {
+        return exception is MySqlException { ErrorCode: MySqlErrorCode.LockDeadlock };
+    }
+
+    /// <summary>
+    /// GH-6142. A plain select is a consistent read in InnoDB, so it neither takes nor waits on a lock.
+    /// </summary>
+    protected override string ownershipKeyReadSql(string table, string columns, string predicate, int? maxRows)
+    {
+        var sql = base.ownershipKeyReadSql(table, columns, predicate, maxRows);
+        return maxRows.HasValue ? $"{sql} limit {maxRows.Value}" : sql;
+    }
+
+    /// <summary>
     /// GH-5428. Bound the handled-envelope reap, as PostgreSQL, SQL Server and SQLite already do, so each
     /// statement holds its locks briefly instead of the whole expired range at once. The
     /// idx_wolverine_incoming_envelopes_keep_until index keeps it from locking rows it will not delete.
@@ -303,8 +327,11 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
             {
                 await using var reassignCmd = conn.CreateCommand();
                 var reassignPlaceholders = MySqlCommandExtensions.WithEnvelopeIds(reassignCmd, "rid", reassigned);
+                // GH-6215: a node claims only the rows that are still unowned, so two nodes recovering the same
+                // destination at once never both take a row. Releasing rows back to any node stays unconditional
                 reassignCmd.CommandText =
-                    $"UPDATE {SchemaName}.{DatabaseConstants.OutgoingTable} SET owner_id = @node WHERE id IN ({reassignPlaceholders})";
+                    $"UPDATE {SchemaName}.{DatabaseConstants.OutgoingTable} SET owner_id = @node WHERE id IN ({reassignPlaceholders})" +
+                    (nodeId == TransportConstants.AnyNode ? "" : $" AND owner_id = {TransportConstants.AnyNode}");
                 reassignCmd.Parameters.AddWithValue("@node", nodeId);
                 await reassignCmd.ExecuteNonQueryAsync(_cancellation);
             }
@@ -411,6 +438,22 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
 
     private string writePromotionSql(DbCommand command, IReadOnlyList<Envelope> envelopes)
     {
+        return $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} SET owner_id = @owner, status = '{EnvelopeStatus.Incoming}'{restartIncomingStaleClock} " +
+               $"WHERE status = '{EnvelopeStatus.Scheduled}' AND {DatabaseConstants.ExecutionTime} <= @now AND ({writeIdentityClauses(command, envelopes)})";
+    }
+
+    /// <summary>
+    ///     GH-6190. MySQL's UPDATE has no RETURNING, so the rows the promotion claimed are read back in the same
+    ///     transaction: the selected identities that are now Incoming and owned by this node.
+    /// </summary>
+    private string writeClaimedSql(DbCommand command, IReadOnlyList<Envelope> envelopes)
+    {
+        return $"SELECT {DatabaseConstants.Id}, {DatabaseConstants.ReceivedAt} FROM {SchemaName}.{DatabaseConstants.IncomingTable} " +
+               $"WHERE status = '{EnvelopeStatus.Incoming}' AND owner_id = @owner AND ({writeIdentityClauses(command, envelopes)})";
+    }
+
+    private string writeIdentityClauses(DbCommand command, IReadOnlyList<Envelope> envelopes)
+    {
         var matchesById = Durability.MessageIdentity == MessageIdentity.IdOnly;
         var clauses = new List<string>(envelopes.Count);
 
@@ -435,8 +478,7 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
             clauses.Add($"(id = @id_{i} AND {DatabaseConstants.ReceivedAt} = @uri_{i})");
         }
 
-        return $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} SET owner_id = @owner, status = '{EnvelopeStatus.Incoming}'{restartIncomingStaleClock} " +
-               $"WHERE status = '{EnvelopeStatus.Scheduled}' AND ({string.Join(" OR ", clauses)})";
+        return string.Join(" OR ", clauses);
     }
 
     public override Task PollForScheduledMessagesAsync(IWolverineRuntime runtime, ILogger logger,
@@ -472,7 +514,9 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
             if (gotLock)
             {
                 var builder = new DbCommandBuilder(new MySqlCommand());
-                WriteLoadScheduledEnvelopeSql(builder, DateTimeOffset.UtcNow);
+                // GH-6181: due as the application's clock reads it, the clock every scheduled time was computed from
+                var now = durabilitySettings.Clock.GetUtcNow();
+                WriteLoadScheduledEnvelopeSql(builder, now);
                 await using var cmd = (MySqlCommand)builder.Compile();
                 cmd.Connection = conn;
                 cmd.Transaction = tx;
@@ -492,11 +536,23 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
                     return ScheduledBatch.None;
                 }
 
+                var fetched = envelopes.Count;
+
+                // GH-6190: the read above takes no row locks, so a row cancelled (deleted) or rescheduled (moved
+                // later) since then is not promoted here, and only the rows this promotion claimed may run
                 await using var reassignCmd = conn.CreateCommand();
                 reassignCmd.Transaction = tx;
                 reassignCmd.CommandText = writePromotionSql(reassignCmd, envelopes);
                 reassignCmd.Parameters.AddWithValue("@owner", durabilitySettings.AssignedNodeNumber);
+                reassignCmd.Parameters.AddWithValue("@now", now);
                 await reassignCmd.ExecuteNonQueryAsync(_cancellation);
+
+                await using var claimedCmd = conn.CreateCommand();
+                claimedCmd.Transaction = tx;
+                claimedCmd.CommandText = writeClaimedSql(claimedCmd, envelopes);
+                claimedCmd.Parameters.AddWithValue("@owner", durabilitySettings.AssignedNodeNumber);
+                var claimed = await DatabasePersistence.ReadClaimedRowsAsync(claimedCmd, _cancellation);
+                envelopes = DatabasePersistence.ClaimedByPromotion(envelopes, claimed);
 
                 await using var releaseLockCmd2 = conn.CreateCommand();
                 releaseLockCmd2.Transaction = tx;
@@ -513,7 +569,7 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
 
                 await runtime.EnqueueDirectlyAsync(envelopes);
 
-                return new ScheduledBatch(envelopes.Count, envelopes);
+                return new ScheduledBatch(fetched, envelopes);
             }
 
             // Another node holds the scheduled job lock. Closing the connection ends the transaction
@@ -627,6 +683,12 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
             yield return new RecurringMessagesTable(SchemaName);
         }
 
+        // GH-3475. Main store only, behind its opt-in. See the PostgreSQL twin.
+        if (NativeScheduledMessages.Enabled)
+        {
+            yield return new NativeScheduledTable(SchemaName);
+        }
+
         if (Role == MessageStoreRole.Main)
         {
             var nodeTable = new Table(new DbObjectName(SchemaName, DatabaseConstants.NodeTableName));
@@ -698,7 +760,8 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
             eventTable.AddColumn("event_name", "varchar(500)").NotNull();
             // GH-5498: the age sweep filters on timestamp. Without this index it was a full scan that
             // next-key locked every row in the table under REPEATABLE READ and deadlocked with the row trim.
-            // It has to live here: an index added outside Wolverine is dropped by the next migration.
+            // It has to live here, so that every migration creates it. (Before GH-6137 an index added outside Wolverine
+            // was also dropped by the next migration; the store's tables are add-only now.)
             eventTable.AddColumn<DateTimeOffset>("timestamp").DefaultValueByExpression("(UTC_TIMESTAMP(6))").NotNull()
                 .AddIndex();
             eventTable.AddColumn("description", $"varchar({NodeRecord.DescriptionLength})").AllowNulls();
@@ -757,6 +820,9 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
 
         return storage;
     }
+
+    // GH-3475. This provider creates the wolverine_native_scheduled table
+    protected override bool NativeScheduledSupported => true;
 
     protected override void writeMessageIdArrayQueryList(DbCommandBuilder builder, Guid[] messageIds)
     {

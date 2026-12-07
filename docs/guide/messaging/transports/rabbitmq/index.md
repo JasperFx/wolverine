@@ -6,43 +6,45 @@ Wolverine uses the [Rabbit MQ .NET Client](https://www.rabbitmq.com/dotnet.html)
 
 ## Installing
 
-All the code samples in this section are from the [Ping/Pong with Rabbit MQ sample project](https://github.com/JasperFx/wolverine/tree/main/src/Samples/PingPongWithRabbitMq).
+All the code samples in this section are from the [Ping/Pong with Rabbit MQ sample project](https://github.com/JasperFx/CritterStackSamples/tree/main/PingPongWithRabbitMq).
 
 To use [RabbitMQ](http://www.rabbitmq.com/) as a transport with Wolverine, first install the `WolverineFX.RabbitMQ` library via nuget to your project. Behind the scenes, this package uses the [RabbitMQ C# Client](https://www.rabbitmq.com/dotnet.html) to both send and receive messages from RabbitMQ.
 
 <!-- snippet: sample_bootstrapping_rabbitmq -->
 <a id='snippet-sample_bootstrapping_rabbitmq'></a>
 ```cs
-return await Host.CreateDefaultBuilder(args)
-    .UseWolverine(opts =>
-    {
-        opts.ApplicationAssembly = typeof(Program).Assembly;
+builder.UseWolverine(opts =>
+{
+    // Normally inferred. Said out loud here because the tests run the Pinger and
+    // the Ponger in one process, and the inferred assembly is shared process-wide
+    opts.ApplicationAssembly = typeof(Program).Assembly;
 
-        // Listen for messages coming into the pongs queue
-        opts.ListenToRabbitQueue("pongs");
+    // Listen for messages coming into the "ping-pong-pongs" queue
+    opts.ListenToRabbitQueue("ping-pong-pongs");
 
-        // Publish messages to the pings queue
-        opts.PublishMessage<PingMessage>().ToRabbitExchange("pings");
+    // Publish messages to the "ping-pong-pings" exchange
+    opts.PublishMessage<PingMessage>().ToRabbitExchange("ping-pong-pings");
 
-        // Configure Rabbit MQ connection to the connection string
-        // named "rabbit" from IConfiguration. This is *a* way to use
-        // Wolverine + Rabbit MQ using Aspire
-        opts.UseRabbitMqUsingNamedConnection("rabbit")
-            // Directs Wolverine to build any declared queues, exchanges, or
-            // bindings with the Rabbit MQ broker as needed
-            .AutoProvision();
+    // Configure Rabbit MQ connection to the connection string
+    // named "rabbitmq" from IConfiguration. This is *a* way to use
+    // Wolverine + Rabbit MQ using Aspire
+    opts.UseRabbitMqUsingNamedConnection("rabbitmq")
+        // Directs Wolverine to build any declared queues, exchanges, or
+        // bindings with the Rabbit MQ broker as needed
+        .AutoProvision();
 
-        // Adds an IHostedService that sets up *all* known JasperFx resources
-        // at application startup, including Wolverine and Marten resources.
-        // This does not require AutoProvision().
-        opts.Services.AddResourceSetupOnStartup();
+    // Adds an IHostedService that sets up *all* known JasperFx resources
+    // at application startup, including Wolverine and Marten resources.
+    // This does not require AutoProvision().
+    opts.Services.AddResourceSetupOnStartup();
+});
 
-        // This will send ping messages on a continuous
-        // loop
-        opts.Services.AddHostedService<PingerService>();
-    }).RunJasperFxCommands(args);
+// This will send ping messages on a continuous loop
+builder.Services.AddHostedService<PingerService>();
+
+return await builder.Build().RunJasperFxCommands(args);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/PingPongWithRabbitMq/Pinger/Program.cs#L7-L37' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bootstrapping_rabbitmq' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPongWithRabbitMq/PingerProgram.cs#L23-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bootstrapping_rabbitmq' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 See the [Rabbit MQ .NET Client documentation](https://www.rabbitmq.com/dotnet-api-guide.html#connecting) for more information about configuring the `ConnectionFactory` to connect to Rabbit MQ.
@@ -176,7 +178,7 @@ wrong.
 ## Aspire Integration
 
 ::: tip
-See the full [Aspire + Wolverine RabbitMQ sample](https://github.com/JasperFx/wolverine/tree/main/src/Samples/AspireWithRabbitMq) for a working end-to-end example.
+See the full [Aspire + Wolverine RabbitMQ sample](https://github.com/JasperFx/CritterStackSamples/tree/main/AspireWithRabbitMq) for a working end-to-end example.
 :::
 
 The recommended way to integrate Wolverine with .NET Aspire for RabbitMQ is the `UseRabbitMqUsingNamedConnection()` overload.
