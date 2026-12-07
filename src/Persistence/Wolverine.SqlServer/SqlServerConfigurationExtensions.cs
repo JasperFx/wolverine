@@ -379,4 +379,15 @@ public static class SqlServerConfigurationExtensions
         return actors.UseShardedTopology(opts =>
             new PartitionedMessageTopologyWithDatabaseQueues(opts, PartitionSlots.Five, baseName, numberOfSlots));
     }
+
+    /// <summary>
+    /// GH-6259. Give one actor type slots of its own on SqlServer queues named baseName1, baseName2, and so on, for
+    /// example a few slots running one heavy actor each
+    /// </summary>
+    public static Wolverine.Actors.ActorTypeOptions UseShardedSqlServerQueues(this Wolverine.Actors.ActorTypeOptions actorType,
+        string baseName, int numberOfSlots)
+    {
+        return actorType.UseShardedTopology(opts =>
+            new PartitionedMessageTopologyWithDatabaseQueues(opts, PartitionSlots.Five, baseName, numberOfSlots));
+    }
 }

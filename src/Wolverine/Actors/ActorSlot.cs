@@ -129,6 +129,55 @@ internal sealed class ActorActivation
     /// </summary>
     public bool IsRegistered { get; set; }
 
+    /// <summary>
+    ///     GH-6259. The latest progress of the actor's long-running step, if it ever ran one on this node
+    /// </summary>
+    public ActorProgress? Progress { get; set; }
+
+    private ActorStep? _step;
+
+    /// <summary>
+    ///     GH-6259. Set by the generated code once the current message succeeded
+    /// </summary>
+    public bool MessageSucceeded { get; set; }
+
+    public ActorStep BeginStep(Wolverine.Runtime.MessageContext context, CancellationToken cancellation)
+    {
+        lock (_locker)
+        {
+            // One step per message: a handler asking twice gets the same one
+            return _step ??= new ActorStep(ActorUri, this, context.Envelope, context.Runtime, cancellation);
+        }
+    }
+
+    /// <summary>
+    ///     GH-6259. Cancel the running long-running step, from outside the mailbox. False when nothing is running
+    /// </summary>
+    public bool CancelStep()
+    {
+        ActorStep? step;
+        lock (_locker) step = _step;
+
+        if (step == null) return false;
+        step.Cancel();
+        return true;
+    }
+
+    /// <summary>
+    ///     GH-6259. The message that may have run a long-running step finished
+    /// </summary>
+    public void EndMessage()
+    {
+        ActorStep? step;
+        lock (_locker)
+        {
+            step = _step;
+            _step = null;
+        }
+
+        step?.End(MessageSucceeded, null);
+    }
+
     private long _stamp;
 
     /// <summary>

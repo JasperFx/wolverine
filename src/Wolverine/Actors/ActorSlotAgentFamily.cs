@@ -89,7 +89,39 @@ internal sealed class ActorSlotAgent : IAgent
 
     private ActorRuntime actors => ((WolverineRuntime)_runtime).Actors!;
 
+    // GH-6259. The node's own health check can restart a slot while an operator or the leader starts it too. Two starts
+    // running together would each drop the actors the other just loaded, and could start the listener twice
+    private readonly SemaphoreSlim _lifecycle = new(1, 1);
+
     public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        await _lifecycle.WaitAsync(cancellationToken);
+        try
+        {
+            if (Status == AgentStatus.Running) return;
+            await startAsync(cancellationToken);
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await _lifecycle.WaitAsync(cancellationToken);
+        try
+        {
+            if (Status == AgentStatus.Stopped) return;
+            await stopAsync(cancellationToken);
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+    }
+
+    private async Task startAsync(CancellationToken cancellationToken)
     {
         // Anything still in memory from an earlier ownership of this slot is stale by now
         _slot.DropAll();
@@ -122,7 +154,7 @@ internal sealed class ActorSlotAgent : IAgent
             _runtime.Options.Durability.AssignedNodeNumber);
     }
 
-    public async Task StopAsync(CancellationToken cancellationToken)
+    private async Task stopAsync(CancellationToken cancellationToken)
     {
         if (_cancellation != null)
         {

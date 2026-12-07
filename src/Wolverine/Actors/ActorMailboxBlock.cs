@@ -107,6 +107,7 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
                     try
                     {
                         envelope.ActorActivation = activation;
+                        activation.MessageSucceeded = false;
                         if (envelope.ActorReminderTick is { } reminder)
                         {
                             await executeReminderAsync(envelope, reminder).ConfigureAwait(false);
@@ -129,6 +130,16 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
                     }
                     finally
                     {
+                        // GH-6259. Ends any long-running step the message ran, and reports how it ended
+                        try
+                        {
+                            activation.EndMessage();
+                        }
+                        catch (Exception e)
+                        {
+                            _onError(envelope, e);
+                        }
+
                         finishOne();
                     }
                 }
