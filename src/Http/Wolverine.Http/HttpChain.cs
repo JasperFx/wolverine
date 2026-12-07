@@ -941,6 +941,8 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
             Metadata.Accepts(typeof(IFormFile), true, "application/x-www-form-urlencoded", "multipart/form-data");
         }
 
+        applyRawBodyMetadata(declaredAccepts);
+
         applyAntiforgeryMetadata();
 
         foreach (var attribute in Method.HandlerType.GetCustomAttributes()) Metadata.WithMetadata(attribute);
@@ -988,6 +990,46 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
             $"HTTP endpoint {Method.HandlerType.FullNameInCode()}.{Method.Method.Name} takes a MultipartReader, " +
             $"which streams the request body, but also reads the body through {other}. The body can only be read " +
             "once: read every part from the MultipartReader instead.");
+    }
+
+    /// <summary>
+    ///     GH-6274. Fail fast on a raw body that cannot be read the way the endpoint asks, and advertise the content
+    ///     types an <see cref="AcceptsContentTypeAttribute" /> names. Without one, a raw body endpoint adds no
+    ///     <c>Accepts</c> metadata at all, so routing lets every content type through (a webhook does not get to pick
+    ///     its sender's Content-Type); the OpenAPI document still describes it as <c>text/plain</c> or
+    ///     <c>application/octet-stream</c>. <c>[Consumes]</c> is <c>IAcceptsMetadata</c> itself and narrows routing
+    ///     on its own, as it does for any endpoint.
+    /// </summary>
+    private void applyRawBodyMetadata(AcceptsContentTypeAttribute? declaredAccepts)
+    {
+        if (RawBodyVariable is not { } raw) return;
+
+        var type = raw.VariableType;
+        assertCanReceiveARequestBody($"it binds the raw request body to a {type.NameInCode()} parameter");
+
+        var other = FileParameters.Any() ? $"the file parameter '{FileParameters[0].Name}'"
+            : StreamsMultipartBody ? "a MultipartReader"
+            : IsFormData ? "a form binding"
+            : RawBodyStrategy.IsStreamed(type) && HasRequestType && ReadsRequestBody
+                ? $"the JSON request body {RequestType.FullNameInCode()}"
+                : null;
+
+        if (other != null)
+        {
+            var advice = RawBodyStrategy.IsStreamed(type)
+                ? "A Stream or PipeReader hands the endpoint the body itself, which can only be read once. Bind the raw body as a byte[], ReadOnlyMemory<byte> or string to read it beside a JSON body, or read everything from the stream."
+                : "Only a JSON request body can be read beside a raw body.";
+
+            throw new InvalidOperationException(
+                $"HTTP endpoint {Method.HandlerType.FullNameInCode()}.{Method.Method.Name} binds the raw request body to a " +
+                $"{type.NameInCode()} parameter, but also reads the body through {other}. {advice}");
+        }
+
+        // A JSON body beside the raw one already declared its Accepts metadata above
+        if (declaredAccepts != null && !(HasRequestType && ReadsRequestBody))
+        {
+            Metadata.Accepts(type, false, declaredAccepts.ContentTypes[0], declaredAccepts.ContentTypes[1..]);
+        }
     }
 
     private void applyAntiforgeryMetadata()
@@ -1493,6 +1535,12 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
     ///     streams the multipart body itself, so nothing else on the chain may read the body.
     /// </summary>
     public bool StreamsMultipartBody { get; internal set; }
+
+    /// <summary>
+    ///     GH-6274. The raw request body bound by a <see cref="RawBodyAttribute" /> parameter (or a <c>[FromBody]</c>
+    ///     Stream or PipeReader), shared by the endpoint and its middleware. Null when nothing binds the raw body.
+    /// </summary>
+    internal Variable? RawBodyVariable { get; set; }
 
     /// <summary>
     ///     True when this chain actually reads a request body — a JSON body, a form, or uploaded files.

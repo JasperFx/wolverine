@@ -336,6 +336,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                         {text: 'Working with Querystring', link: '/guide/http/querystring'},
                         {text: 'Headers', link: '/guide/http/headers'},
                         {text: 'HTTP Form Data', link: '/guide/http/forms'},
+                        {text: 'Raw Request Body', link: '/guide/http/raw-body'},
                         {text: `AsParameters Binding`, link: '/guide/http/as-parameters'},
                         {text: 'Middleware', link: '/guide/http/middleware.md'},
                         {text: 'Exception Handling', link: '/guide/http/exception-handling'},
