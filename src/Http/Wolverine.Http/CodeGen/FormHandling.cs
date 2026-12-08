@@ -122,7 +122,7 @@ internal class ParsedCollectionFormValue : SyncFrame, IReadHttpFrame
         else
         {
             // Variable.Name is the form name, which need not be a legal identifier
-            var value = $"{Variable.Name.SanitizeFormNameForVariable()}Value";
+            var value = $"{Variable.LocalNameRoot()}Value";
             writer.Write($"BLOCK:foreach (var {value} in {_form!.Usage}[{Variable.Name.ToStringLiteral()}])");
 
             // Enums parse case-insensitively, matching the scalar binder
