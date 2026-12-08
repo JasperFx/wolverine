@@ -4,6 +4,7 @@ using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using JasperFx.Events;
 using Microsoft.Extensions.Logging;
+using Wolverine.Configuration;
 using Wolverine.Runtime;
 
 namespace Wolverine.Actors;
@@ -292,6 +293,14 @@ internal class RetainActorFrame : AsyncFrame
             $"await {typeof(ActorExecution).FullNameInCode()}.{nameof(ActorExecution.RetainAsync)}({_context!.Usage}, {_actor.Usage}, {_cancellation!.Usage}).ConfigureAwait(false);");
         Next?.GenerateCode(method, writer);
     }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("// Keep the actor in memory for its next message, now that this one succeeded");
+        writer.WriteLine(
+            $"do! {typeof(ActorExecution).FSharpName()}.{nameof(ActorExecution.RetainAsync)}({_context!.FSharpUsage}, {_actor.FSharpUsage}, {_cancellation!.FSharpUsage}).AsTask()");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>
@@ -327,6 +336,14 @@ internal class FlushActorRemindersFrame : AsyncFrame
             $"await {typeof(ActorExecution).FullNameInCode()}.{nameof(ActorExecution.FlushRemindersAsync)}({_context!.Usage}, {_actor.Usage}, {(_isNew ? "true" : "false")}, {_cancellation!.Usage}).ConfigureAwait(false);");
         Next?.GenerateCode(method, writer);
     }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("// Write the actor's reminder changes in the same transaction as the actor");
+        writer.WriteLine(
+            $"do! {typeof(ActorExecution).FSharpName()}.{nameof(ActorExecution.FlushRemindersAsync)}({_context!.FSharpUsage}, {_actor.FSharpUsage}, {(_isNew ? "true" : "false")}, {_cancellation!.FSharpUsage}).AsTask()");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>
@@ -334,6 +351,9 @@ internal class FlushActorRemindersFrame : AsyncFrame
 ///     <see cref="RetainActorFrame" /> (last of all), which work from the stream and the saga id, because a new
 ///     event-sourced actor started by a static <c>Start</c> has no instance yet
 /// </summary>
+[FSharpEmit(Skip = true,
+    Reason = "Only an event-sourced actor's chain uses it, and event-sourced saga chains refuse F# code generation in " +
+             "7.0 (EventSourcedSagaGuardFrame), so F# never reaches it.")]
 internal class EventSourcedActorFrame : AsyncFrame
 {
     private readonly Type _actorType;
@@ -400,6 +420,9 @@ internal class EventSourcedActorFrame : AsyncFrame
 ///     GH-6258 / C4. Runs just before an event-sourced actor's stream is fetched for writing, so the event store's write
 ///     cache can serve the actor from its slot's memory
 /// </summary>
+[FSharpEmit(Skip = true,
+    Reason = "Only an event-sourced actor's chain uses it, and event-sourced saga chains refuse F# code generation in " +
+             "7.0 (EventSourcedSagaGuardFrame), so F# never reaches it.")]
 internal class EnterEventSourcedActorFrame : SyncFrame
 {
     private readonly Type _actorType;

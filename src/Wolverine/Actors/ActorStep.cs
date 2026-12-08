@@ -310,4 +310,11 @@ internal class ActorStepFrame : SyncFrame
             $"var {Step.Usage} = {typeof(ActorStep).FullNameInCode()}.{nameof(ActorStep.For)}({_context!.Usage}, {_cancellation!.Usage});");
         Next?.GenerateCode(method, writer);
     }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine(
+            $"let {Step.FSharpUsage} = {typeof(ActorStep).FSharpName()}.{nameof(ActorStep.For)}({_context!.FSharpUsage}, {_cancellation!.FSharpUsage})");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
