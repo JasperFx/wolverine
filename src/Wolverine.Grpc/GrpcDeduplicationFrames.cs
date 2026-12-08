@@ -8,6 +8,7 @@ using Wolverine.Configuration;
 using Wolverine.Persistence;
 using Wolverine.Persistence.Codegen;
 using Wolverine.Attributes;
+using Wolverine.Util;
 
 namespace Wolverine.Grpc;
 
@@ -39,7 +40,7 @@ internal class GrpcDeduplicationStopFrame : SyncFrame
     {
         _condition = condition;
         _statusCode = statusCode;
-        _message = message.Replace("\"", "'");
+        _message = message;
         uses.Add(condition);
     }
 
@@ -52,7 +53,7 @@ internal class GrpcDeduplicationStopFrame : SyncFrame
         writer.WriteComment($"GH-4180: {_statusCode} for a failed logical deduplication check");
         writer.Write($"BLOCK:if ({_condition.Usage})");
         writer.Write(
-            $"throw new {rpcException}(new {status}({statusCode}.{_statusCode}, \"{_message}\"));");
+            $"throw new {rpcException}(new {status}({statusCode}.{_statusCode}, {_message.ToStringLiteral()}));");
         writer.FinishBlock();
 
         Next?.GenerateCode(method, writer);
@@ -95,7 +96,7 @@ internal class ReadGrpcDeduplicationIdFrame : SyncFrame
     {
         writer.WriteComment($"GH-4180: logical deduplication id from the '{_headerName}' request metadata");
         writer.Write(
-            $"var {Variable.Usage} = {_serverCallContextExpression}.{nameof(ServerCallContext.RequestHeaders)}?.{nameof(Metadata.GetValue)}(\"{_headerName}\");");
+            $"var {Variable.Usage} = {_serverCallContextExpression}.{nameof(ServerCallContext.RequestHeaders)}?.{nameof(Metadata.GetValue)}({_headerName.ToStringLiteral()});");
 
         Next?.GenerateCode(method, writer);
     }
