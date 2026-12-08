@@ -7,6 +7,7 @@ using Wolverine.Configuration;
 using Wolverine.Http.Runtime;
 using Wolverine.Persistence;
 using Wolverine.Persistence.Durability;
+using Wolverine.Util;
 
 namespace Wolverine.Http.Policies;
 
@@ -192,7 +193,7 @@ internal class ClaimDeduplicatedResponseFrame : AsyncFrame
             $"var {Variable.Usage} = await {_responses!.Usage}.{nameof(DeduplicatedResponses.TryClaimAsync)}({_deduplicationId.Usage}, {_fingerprint.Usage}, {ClaimToken.Usage}, {window}, {MarkerUsage(_ancillaryStoreMarker)}).ConfigureAwait(false);");
         writer.Write($"BLOCK:if ({Variable.Usage} != null)");
         writer.Write(
-            $"await {nameof(HttpHandler.AnswerDeduplicatedRepeatAsync)}({_httpContext!.Usage}, {Variable.Usage}, {_fingerprint.Usage}, {Constant.For(_keyName).Usage}).ConfigureAwait(false);");
+            $"await {nameof(HttpHandler.AnswerDeduplicatedRepeatAsync)}({_httpContext!.Usage}, {Variable.Usage}, {_fingerprint.Usage}, {_keyName.ToStringLiteral()}).ConfigureAwait(false);");
         writer.Write("return;");
         writer.FinishBlock();
 
@@ -216,7 +217,7 @@ internal class ClaimDeduplicatedResponseFrame : AsyncFrame
         // HttpHandler, so it needs the generated member's `this` self identifier (jasperfx#393).
         writer.Write($"BLOCK:if not (isNull {Variable.FSharpUsage}) then");
         writer.Write(
-            $"do! this.{nameof(HttpHandler.AnswerDeduplicatedRepeatAsync)}({_httpContext!.FSharpUsage}, {Variable.FSharpUsage}, {_fingerprint.FSharpUsage}, {Constant.For(_keyName).Usage})");
+            $"do! this.{nameof(HttpHandler.AnswerDeduplicatedRepeatAsync)}({_httpContext!.FSharpUsage}, {Variable.FSharpUsage}, {_fingerprint.FSharpUsage}, {_keyName.ToStringLiteral()})");
         writer.FinishBlock();
 
         writer.Write("BLOCK:else");
@@ -510,7 +511,7 @@ internal class AnswerExistingDeduplicatedResponseFrame : AsyncFrame
         writer.WriteComment("GH-5160: answer from an earlier request's committed claim; this one claims inside its own transaction");
         writer.Write($"BLOCK:if ({_existingClaim.Usage} != null)");
         writer.Write(
-            $"await {nameof(HttpHandler.AnswerDeduplicatedRepeatAsync)}({_httpContext!.Usage}, {_existingClaim.Usage}, {_fingerprint.Usage}, {Constant.For(_keyName).Usage}).ConfigureAwait(false);");
+            $"await {nameof(HttpHandler.AnswerDeduplicatedRepeatAsync)}({_httpContext!.Usage}, {_existingClaim.Usage}, {_fingerprint.Usage}, {_keyName.ToStringLiteral()}).ConfigureAwait(false);");
         writer.Write("return;");
         writer.FinishBlock();
 
@@ -524,7 +525,7 @@ internal class AnswerExistingDeduplicatedResponseFrame : AsyncFrame
         // No early `return` in F#: the rest of the chain goes in the `else`, as in ClaimDeduplicatedResponseFrame.
         writer.Write($"BLOCK:if not (isNull {_existingClaim.FSharpUsage}) then");
         writer.Write(
-            $"do! this.{nameof(HttpHandler.AnswerDeduplicatedRepeatAsync)}({_httpContext!.FSharpUsage}, {_existingClaim.FSharpUsage}, {_fingerprint.FSharpUsage}, {Constant.For(_keyName).Usage})");
+            $"do! this.{nameof(HttpHandler.AnswerDeduplicatedRepeatAsync)}({_httpContext!.FSharpUsage}, {_existingClaim.FSharpUsage}, {_fingerprint.FSharpUsage}, {_keyName.ToStringLiteral()})");
         writer.FinishBlock();
 
         writer.Write("BLOCK:else");
@@ -604,7 +605,7 @@ internal class AnswerDeduplicatedResponseRaceFrame : Frame
             $"BLOCK:catch ({typeof(Exception).FullNameInCode()} {ExceptionName}) when (!{typeof(HttpHandler).FullNameInCode()}.{nameof(HttpHandler.IsDeduplicatedResponseCommitted)}({_httpContext!.Usage}))");
         writer.WriteComment("GH-5160: the commit failed; answer from a claim a concurrent request committed first, if there is one");
         writer.Write(
-            $"BLOCK:if (!await {nameof(HttpHandler.TryAnswerDeduplicatedCommitFailureAsync)}({_httpContext.Usage}, {_responses!.Usage}, {_deduplicationId.Usage}, {_fingerprint.Usage}, {_pendingClaim.Usage}, {Constant.For(_keyName).Usage}, {ClaimDeduplicatedResponseFrame.MarkerUsage(_ancillaryStoreMarker)}, {ExceptionName}).ConfigureAwait(false))");
+            $"BLOCK:if (!await {nameof(HttpHandler.TryAnswerDeduplicatedCommitFailureAsync)}({_httpContext.Usage}, {_responses!.Usage}, {_deduplicationId.Usage}, {_fingerprint.Usage}, {_pendingClaim.Usage}, {_keyName.ToStringLiteral()}, {ClaimDeduplicatedResponseFrame.MarkerUsage(_ancillaryStoreMarker)}, {ExceptionName}).ConfigureAwait(false))");
         writer.Write("throw;");
         writer.FinishBlock();
         writer.FinishBlock();
@@ -631,7 +632,7 @@ internal class AnswerDeduplicatedResponseRaceFrame : Frame
             $"BLOCK:with {ExceptionName} when not ({typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.IsDeduplicatedResponseCommitted)}({_httpContext!.FSharpUsage})) ->");
         writer.WriteComment("GH-5160: the commit failed; answer from a claim a concurrent request committed first, if there is one");
         writer.Write(
-            $"let! deduplicatedCommitFailureAnswered = this.{nameof(HttpHandler.TryAnswerDeduplicatedCommitFailureAsync)}({_httpContext.FSharpUsage}, {_responses!.FSharpUsage}, {_deduplicationId.FSharpUsage}, {_fingerprint.FSharpUsage}, {_pendingClaim.FSharpUsage}, {Constant.For(_keyName).Usage}, {ClaimDeduplicatedResponseFrame.FSharpMarkerUsage(_ancillaryStoreMarker)}, {ExceptionName})");
+            $"let! deduplicatedCommitFailureAnswered = this.{nameof(HttpHandler.TryAnswerDeduplicatedCommitFailureAsync)}({_httpContext.FSharpUsage}, {_responses!.FSharpUsage}, {_deduplicationId.FSharpUsage}, {_fingerprint.FSharpUsage}, {_pendingClaim.FSharpUsage}, {_keyName.ToStringLiteral()}, {ClaimDeduplicatedResponseFrame.FSharpMarkerUsage(_ancillaryStoreMarker)}, {ExceptionName})");
         writer.Write("BLOCK:if not deduplicatedCommitFailureAnswered then");
         writer.Write(
             $"{typeof(System.Runtime.ExceptionServices.ExceptionDispatchInfo).FSharpName()}.Capture({ExceptionName}).Throw()");
@@ -775,7 +776,7 @@ internal class WatchForDeduplicatedRefusalFrame : SyncFrame
     {
         writer.WriteComment("GH-5206: until this request commits, a failure is looked up again in case a concurrent request with its key committed first");
         writer.Write(
-            $"{nameof(HttpHandler.WatchForDeduplicatedRefusal)}({_httpContext!.Usage}, {_responses!.Usage}, {_deduplicationId.Usage}, {_fingerprint.Usage}, {Constant.For(_keyName).Usage}, {ClaimDeduplicatedResponseFrame.MarkerUsage(_ancillaryStoreMarker)});");
+            $"{nameof(HttpHandler.WatchForDeduplicatedRefusal)}({_httpContext!.Usage}, {_responses!.Usage}, {_deduplicationId.Usage}, {_fingerprint.Usage}, {_keyName.ToStringLiteral()}, {ClaimDeduplicatedResponseFrame.MarkerUsage(_ancillaryStoreMarker)});");
         Next?.GenerateCode(method, writer);
     }
 
@@ -783,7 +784,7 @@ internal class WatchForDeduplicatedRefusalFrame : SyncFrame
     {
         writer.WriteComment("GH-5206: until this request commits, a failure is looked up again in case a concurrent request with its key committed first");
         writer.Write(
-            $"this.{nameof(HttpHandler.WatchForDeduplicatedRefusal)}({_httpContext!.FSharpUsage}, {_responses!.FSharpUsage}, {_deduplicationId.FSharpUsage}, {_fingerprint.FSharpUsage}, {Constant.For(_keyName).Usage}, {ClaimDeduplicatedResponseFrame.FSharpMarkerUsage(_ancillaryStoreMarker)})");
+            $"this.{nameof(HttpHandler.WatchForDeduplicatedRefusal)}({_httpContext!.FSharpUsage}, {_responses!.FSharpUsage}, {_deduplicationId.FSharpUsage}, {_fingerprint.FSharpUsage}, {_keyName.ToStringLiteral()}, {ClaimDeduplicatedResponseFrame.FSharpMarkerUsage(_ancillaryStoreMarker)})");
         Next?.GenerateFSharpCode(method, writer);
     }
 
@@ -824,7 +825,7 @@ internal class WatchForDuplicateRefusalFrame : SyncFrame
         _detail = detail;
     }
 
-    private string detailUsage => _detail == null ? "null" : Constant.For(_detail).Usage;
+    private string detailUsage => _detail == null ? "null" : _detail.ToStringLiteral();
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {

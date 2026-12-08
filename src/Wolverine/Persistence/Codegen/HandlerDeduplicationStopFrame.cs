@@ -4,6 +4,7 @@ using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using Wolverine.Configuration;
 using Wolverine.Runtime;
+using Wolverine.Util;
 
 namespace Wolverine.Persistence.Codegen;
 
@@ -89,7 +90,7 @@ internal class RecordHandlerDeduplicationOutcomeFrame : SyncFrame
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.Write(
-            $"{typeof(MessageDeduplicationOutcomes).FullNameInCode()}.{nameof(MessageDeduplicationOutcomes.Record)}({_context!.Usage}, {typeof(DeduplicatedExecutionOutcome).FullNameInCode()}.{_outcome}, \"{_handlerType}\");");
+            $"{typeof(MessageDeduplicationOutcomes).FullNameInCode()}.{nameof(MessageDeduplicationOutcomes.Record)}({_context!.Usage}, {typeof(DeduplicatedExecutionOutcome).FullNameInCode()}.{_outcome}, {_handlerType.ToStringLiteral()});");
 
         Next?.GenerateCode(method, writer);
     }
@@ -120,7 +121,7 @@ internal class MissingDeduplicationIdFrame : SyncFrame
     public MissingDeduplicationIdFrame(Variable condition, string description)
     {
         _condition = condition;
-        _description = description.Replace("\"", "'");
+        _description = description;
         uses.Add(condition);
     }
 
@@ -128,7 +129,7 @@ internal class MissingDeduplicationIdFrame : SyncFrame
     {
         writer.Write($"BLOCK:if ({_condition.Usage})");
         writer.Write(
-            $"throw new {typeof(MissingDeduplicationIdException).FullNameInCode()}(\"{_description}\");");
+            $"throw new {typeof(MissingDeduplicationIdException).FullNameInCode()}({_description.ToStringLiteral()});");
         writer.FinishBlock();
 
         Next?.GenerateCode(method, writer);

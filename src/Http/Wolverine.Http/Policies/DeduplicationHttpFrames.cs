@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Wolverine.Configuration;
 using Wolverine.Persistence;
 using Wolverine.Persistence.Codegen;
+using Wolverine.Util;
 
 namespace Wolverine.Http.Policies;
 
@@ -56,9 +57,8 @@ internal class DeduplicationProblemDetailsFrame : AsyncFrame
         writer.Write($"BLOCK:if ({_condition.Usage})");
         _recordDuplicate?.GenerateEmbedded(method, writer);
 
-        var constant = Constant.For(_message);
         writer.Write(
-            $"await {nameof(HttpHandler.WriteProblems)}({_statusCode}, {constant.Usage}, {_httpContext!.Usage}, null);");
+            $"await {nameof(HttpHandler.WriteProblems)}({_statusCode}, {_message.ToStringLiteral()}, {_httpContext!.Usage}, null);");
         writer.Write("return;");
 
         writer.FinishBlock();
