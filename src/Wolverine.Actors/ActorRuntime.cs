@@ -360,25 +360,46 @@ internal sealed class ActorRuntime : IActorsRuntime
     }
 
     /// <summary>
-    ///     GH-6256. Forget every actor of a tenant: its registry rows here, and its copies on this node
+    ///     GH-6256. Forget every actor of a tenant: its registry rows here, and its copies and reminders on this node
     /// </summary>
     public async Task<int> PurgeTenantAsync(string tenantId, CancellationToken token)
     {
         var tenant = ActorIdentity.NormalizeTenant(tenantId);
         if (tenant == null) return 0;
 
+        EvictTenantLocally(tenant);
+
+        return Store.Enabled ? await Store.DeleteTenantAsync(tenant, token).ConfigureAwait(false) : 0;
+    }
+
+    /// <summary>
+    ///     GH-6333. Drop every actor of a tenant from this node's memory, with the reminders its slots hold in memory for
+    ///     them, so a purged actor's reminder never comes due again here. Returns how many actors were dropped
+    /// </summary>
+    public int EvictTenantLocally(string tenantId)
+    {
+        var tenant = ActorIdentity.NormalizeTenant(tenantId);
+        if (tenant == null) return 0;
+
+        var evicted = 0;
         foreach (var slot in AllSlots())
         {
+            slot.Reminders.RemoveTenant(tenant);
+
             foreach (var activation in slot.Activations.ToArray())
             {
                 if (TryResolve(activation.ActorUri, out _, out _, out var actorTenant) && actorTenant == tenant)
                 {
                     activation.Evict();
+
+                    // One still busy with a message stays until it finishes, and registers again if it goes on
+                    activation.IsRegistered = false;
                     slot.TryRemoveIdle(activation, true);
+                    evicted++;
                 }
             }
         }
 
-        return Store.Enabled ? await Store.DeleteTenantAsync(tenant, token).ConfigureAwait(false) : 0;
+        return evicted;
     }
 }

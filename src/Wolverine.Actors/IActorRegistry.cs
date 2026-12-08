@@ -74,8 +74,9 @@ public interface IActorRegistry
     Task<ActorControlResult> PassivateAsync(Uri actor, CancellationToken token = default);
 
     /// <summary>
-    ///     Forget every actor of a tenant: its registry rows and reminders, and the copies on this node. Its state is
-    ///     left to the tenant's own storage
+    ///     Forget every actor of a tenant: its registry rows and reminders, and the copies every node keeps in memory,
+    ///     with their in-memory reminders. Its state is left to the tenant's own storage, so a message that reaches a
+    ///     purged actor later loads it from that storage and registers it again
     /// </summary>
     Task<int> PurgeTenantAsync(string tenantId, CancellationToken token = default);
 
@@ -111,6 +112,12 @@ public record PassivateActor(string ActorUri);
 ///     GH-6259. Sent to every node by <see cref="IActorRegistry.CancelStepAsync" /> when the actor's slot is elsewhere
 /// </summary>
 public record CancelActorStep(string ActorUri);
+
+/// <summary>
+///     GH-6333. Sent to every node by <see cref="IActorRegistry.PurgeTenantAsync" />, so each node drops its own copies of
+///     the tenant's actors and their in-memory reminders
+/// </summary>
+public record PurgeActorTenant(string TenantId);
 
 internal sealed class ActorRegistry : IActorRegistry
 {
@@ -233,9 +240,21 @@ internal sealed class ActorRegistry : IActorRegistry
             $"Asked actor {identity} to {verb}, behind the messages already in its mailbox");
     }
 
-    public Task<int> PurgeTenantAsync(string tenantId, CancellationToken token = default)
+    public async Task<int> PurgeTenantAsync(string tenantId, CancellationToken token = default)
     {
-        return actors.PurgeTenantAsync(tenantId, token);
+        var purged = await actors.PurgeTenantAsync(tenantId, token);
+
+        // GH-6333. A tenant's actors are spread over every node's slots, so every node drops its own copies and their
+        // in-memory reminders, as CancelStepAsync reaches every node
+        var tenant = ActorIdentity.NormalizeTenant(tenantId);
+        if (tenant != null && _runtime is WolverineRuntime { NodeController: not null } wolverine &&
+            wolverine.Options.Durability.Mode == DurabilityMode.Balanced)
+        {
+            await ((IBroadcastToAllNodes)new MessageBus(_runtime)).BroadcastToAllNodesAsync(new PurgeActorTenant(tenant),
+                null);
+        }
+
+        return purged;
     }
 
     public Task<IReadOnlyList<ActorReminder>> RemindersAsync(Uri actor, CancellationToken token = default)
@@ -312,6 +331,15 @@ public static class ActorControlHandler
         {
             activation.CancelStep();
         }
+    }
+
+    public static void Handle(PurgeActorTenant command, MessageContext context)
+    {
+        if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors }) return;
+
+        var evicted = actors.EvictTenantLocally(command.TenantId);
+        context.Runtime.Logger.LogInformation("Dropped {Count} actor(s) of purged tenant {TenantId} from this node",
+            evicted, command.TenantId);
     }
 
     public static async Task Handle(PassivateActor command, MessageContext context, CancellationToken cancellation)

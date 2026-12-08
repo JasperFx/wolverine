@@ -257,6 +257,13 @@ By default every registered actor stays in memory. An idle timeout (`ForActor<T>
 passivates actors of that type after they've sat idle that long. A passivated actor stays registered, its reminders keep
 firing, and its next message loads it again.
 
+<!-- Jeremy to review -->
+`PurgeTenantAsync(tenantId)` forgets every actor of one tenant <Badge type="tip" text="7.0" />: their registry rows and
+reminders are deleted, and every node in the cluster drops its own in-memory copies of them, along with the reminders
+its slots were holding in memory, so a purged actor's reminder never comes due again. The actors' state is left alone in
+the tenant's own storage. Purging isn't a tombstone: a message that reaches a purged actor later loads it from that
+storage like any other message would, and registers it again.
+
 You can also declare well-known actors by the message that starts them. Each one is started once, however many nodes
 start at the same time, and once it completes it never runs again:
 

@@ -160,6 +160,10 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
     // acknowledge. A failure leaves the reminder as it was, and it is delivered again after the retry delay
     private async Task executeReminderAsync(Envelope envelope, ActorReminder reminder)
     {
+        // GH-6333. Cancelled, replaced or purged while its tick waited here: running it now would load the actor and
+        // write the reminder's next occurrence back
+        if (!_slot.Reminders.IsCurrent(reminder)) return;
+
         try
         {
             await _pipeline.InvokeAsync(envelope, _reminderChannel).ConfigureAwait(false);
