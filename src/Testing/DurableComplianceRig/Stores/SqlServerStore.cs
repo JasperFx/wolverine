@@ -38,8 +38,8 @@ public class SqlServerStore : StoreProfile
 public static class SqlServerQueues
 {
     /// <summary>
-    /// <c>ISqlServerBackedPersistence.EnableMessageTransport</c> throws NotImplementedException, unlike its
-    /// PostgreSQL twin, so the transport comes from <c>UseSqlServerPersistenceAndTransport</c>. The queue tables go in
+    /// The transport comes from <c>UseSqlServerPersistenceAndTransport</c> (written before GH-6287 made
+    /// <c>ISqlServerBackedPersistence.EnableMessageTransport</c> work). The queue tables go in
     /// the store's own schema, which keeps parallel rig runs (RIG_SUFFIX) apart.
     /// </summary>
     public static void PersistMessages(WolverineOptions opts, string schema, bool withDatabaseQueues)

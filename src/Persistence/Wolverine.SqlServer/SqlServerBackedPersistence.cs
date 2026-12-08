@@ -28,9 +28,12 @@ namespace Wolverine.SqlServer;
 public interface ISqlServerBackedPersistence
 {
     /// <summary>
-    /// Enable and configure the PostgreSQL backed messaging transport
+    /// Enable and configure the SQL Server backed messaging transport, using this message store's
+    /// database (connection string and schema) for the queue tables. This is the fluent equivalent
+    /// of <c>UseSqlServerPersistenceAndTransport()</c>. The queue tables go in the envelope storage
+    /// schema unless <see cref="SqlServerPersistenceExpression.TransportSchemaName" /> says otherwise
     /// </summary>
-    /// <param name="configure">Optional configuration of the PostgreSQL backed messaging transport</param>
+    /// <param name="configure">Optional configuration of the SQL Server backed messaging transport</param>
     /// <returns></returns>
     ISqlServerBackedPersistence EnableMessageTransport(Action<SqlServerPersistenceExpression>? configure = null);
 
@@ -244,17 +247,6 @@ internal class SqlServerBackedPersistence : IWolverineExtension, ISqlServerBacke
 
         options.Services.AddSingleton<IDatabaseSource, MessageDatabaseDiscovery>();
 
-        if (_transportConfigurations.Any())
-        {
-            // var transport = options.Transports.GetOrCreate<SqlServerTransport>();
-            //
-            // var expression = new SqlServerPersistenceExpression(transport, options);
-            // foreach (var transportConfiguration in _transportConfigurations)
-            // {
-            //     transportConfiguration(expression);
-            // }
-        }
-
         // CritterWatch / saga-explorer diagnostic surface — every saga
         // persisted via Wolverine's lightweight (SQL Server-backed) saga
         // storage is owned by this provider. The runtime aggregator
@@ -334,12 +326,46 @@ internal class SqlServerBackedPersistence : IWolverineExtension, ISqlServerBacke
         };
     }
 
-    private List<Action<SqlServerPersistenceExpression>> _transportConfigurations = new();
-
-
     ISqlServerBackedPersistence ISqlServerBackedPersistence.EnableMessageTransport(Action<SqlServerPersistenceExpression>? configure)
     {
-        throw new NotImplementedException();
+        // GH-6287. Unlike the PostgreSQL transport, the SQL Server transport is not created lazily by
+        // ListenToSqlServerQueue() / ToSqlServerQueue(), so it has to be registered here even without a
+        // configuration callback
+        var transport = findOrAddMessageTransport();
+
+        configure?.Invoke(new SqlServerPersistenceExpression(transport, _options));
+
+        return this;
+    }
+
+    private SqlServerTransport findOrAddMessageTransport()
+    {
+        // Calling EnableMessageTransport() more than once, or alongside UseSqlServerPersistenceAndTransport(),
+        // configures the one transport
+        var existing = _options.Transports.OfType<SqlServerTransport>().FirstOrDefault();
+        if (existing != null) return existing;
+
+        // Same database and schema as this message store, as UseSqlServerPersistenceAndTransport() does. The
+        // transport rebinds to the message store's own settings when it connects at startup
+        var settings = new DatabaseSettings
+        {
+            ConnectionString = ConnectionString,
+            SchemaName = EnvelopeStorageSchemaName
+        };
+
+        if (NamedConnection != null)
+        {
+            // GH-5127. The connection string is only known once IConfiguration can be read, and the transport
+            // database (SqlServerTransportDatabase) can be built from these settings before the transport connects
+            _options.ApplyNamedConnectionString(NamedConnection, value => settings.ConnectionString = value);
+        }
+
+        var transport = new SqlServerTransport(settings);
+
+        _options.Services.AddTransient<IDatabase, SqlServerTransportDatabase>();
+        _options.Transports.Add(transport);
+
+        return transport;
     }
 
     ISqlServerBackedPersistence ISqlServerBackedPersistence.OverrideAutoCreateResources(AutoCreate autoCreate)

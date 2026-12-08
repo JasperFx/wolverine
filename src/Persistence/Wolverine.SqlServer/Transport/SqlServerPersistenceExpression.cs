@@ -23,6 +23,18 @@ public class SqlServerPersistenceExpression : BrokerExpression<SqlServerTranspor
     }
 
     /// <summary>
+    /// GH-6287. Override the schema for the Sql Server queue and scheduled message tables. The default is the
+    /// envelope storage schema. This is the <c>transportSchema</c> argument of
+    /// <c>UseSqlServerPersistenceAndTransport()</c>, for <c>PersistMessagesWithSqlServer().EnableMessageTransport()</c>.
+    /// A single database identifier, not a multi-part name
+    /// </summary>
+    public SqlServerPersistenceExpression TransportSchemaName(string schemaName)
+    {
+        Transport.TransportSchemaName = schemaName;
+        return this;
+    }
+
+    /// <summary>
     /// Use the higher-throughput storage layout for the Sql Server queue and scheduled message
     /// tables, and move existing tables to it. The tables are clustered on a monotonic identity column (FIFO
     /// dequeue + contiguous deletes) with a unique non-clustered index on the message id, rather than a clustered
