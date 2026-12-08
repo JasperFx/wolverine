@@ -2,6 +2,7 @@ using Alba;
 using IntegrationTests;
 using JasperFx.Resources;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Shouldly;
 using Wolverine.Attributes;
@@ -53,7 +54,16 @@ public class Bug_6285_lightweight_http_domain_events_are_atomic
 
         await using (await InboxInsertsRejected.StartAsync(db, MessageSchema))
         {
-            await Should.ThrowAsync<DbUpdateException>(() => host.Scenario(x => x.Post.Json(new CreateOrder(id)).ToUrl(url)));
+            var result = await host.Scenario(x =>
+            {
+                x.Post.Json(new CreateOrder(id)).ToUrl(url);
+                x.StatusCodeShouldBe(500);
+            });
+
+            // The request has to have failed on the envelope write, not on anything else
+            var failure = await result.ReadAsTextAsync();
+            failure.ShouldContain(typeof(DbUpdateException).FullName!);
+            failure.ShouldContain("Synthetic inbox failure");
         }
 
         (await db.Orders.AnyAsync(x => x.Id == id, TestContext.Current.CancellationToken)).ShouldBeFalse();
@@ -90,9 +100,28 @@ public class Bug_6285_lightweight_http_domain_events_are_atomic
 
         builder.Services.AddWolverineHttp();
 
-        return await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
-            opts.CustomizeHttpEndpointDiscovery(q =>
-                q.Excludes.WithCondition("Not a lightweight domain events endpoint", type => !EndpointTypes.Contains(type)))));
+        return await AlbaHost.For(builder, app =>
+        {
+            // What an unhandled exception looks like from outside depends on ASPNETCORE_ENVIRONMENT: the
+            // developer exception page turns it into a 500 under Development (the http workflow sets it),
+            // otherwise it escapes the TestServer. Report it the same way in every environment.
+            app.Use(async (context, next) =>
+            {
+                try
+                {
+                    await next(context);
+                }
+                catch (Exception e)
+                {
+                    context.Response.StatusCode = 500;
+                    await context.Response.WriteAsync($"{e.GetType().FullName}: {e.InnerException?.Message ?? e.Message}");
+                }
+            });
+
+            app.MapWolverineEndpoints(opts =>
+                opts.CustomizeHttpEndpointDiscovery(q =>
+                    q.Excludes.WithCondition("Not a lightweight domain events endpoint", type => !EndpointTypes.Contains(type))));
+        });
     }
 
     private static OrderContext openDatabase()
