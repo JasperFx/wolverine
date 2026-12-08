@@ -31,6 +31,13 @@ public class ActorDescriptor
     /// </summary>
     public TimeSpan? KeepCompletedFor { get; set; }
 
+    /// <summary>
+    /// GH-6338. How long a long-running step of this actor type may go without reporting progress before a reader
+    /// should suspect it is stuck (<c>ActorTypeOptions.ExpectProgressWithin</c>, or <c>ActorOptions.ExpectProgressWithin</c>
+    /// for every actor type), or null when nothing is declared. A step can declare its own, which its progress carries
+    /// </summary>
+    public TimeSpan? ExpectProgressWithin { get; set; }
+
     /// <summary>The global partitioned topology the actors of this type are placed on</summary>
     public ActorTopologyDescriptor Topology { get; set; } = new();
 

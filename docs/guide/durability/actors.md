@@ -407,6 +407,34 @@ wait in the mailbox behind the step it's trying to stop. `IActorRegistry.Progres
 `ActorProgress`, and any `IActorProgressObserver` you register in the container is told when a step starts, makes
 progress, completes, fails or is cancelled.
 
+<!-- Jeremy to review -->
+A step that ends because its token was cancelled by anything other than `CancelStepAsync()` is reported as
+`Interrupted` <Badge type="tip" text="7.0" />, not `Cancelled`. That's the application stopping, or the node giving the
+actor's slot up when the drain timed out. The difference matters to whoever is watching: a cancelled step is over, but
+an interrupted step's message wasn't completed, so it runs again on the slot's next owner and the step picks up from its
+own checkpoints.
+
+Observers get at most one progress report every 500 milliseconds. A report that arrives inside that window is held
+back, and the latest one held back is published once the window closes, so an observer is never left showing an old
+number while a step works through one slow item. The start and the end of a step are always published right away.
+
+A step can also say how long it may go without reporting before someone watching should suspect it's stuck:
+
+```cs
+public async Task Handle(RunBackfill command, ActorStep step)
+{
+    // A page should never take longer than this
+    step.ExpectProgressWithin(2.Minutes());
+
+    // ...
+}
+```
+
+That's carried on every `ActorProgress` as `ExpectedProgressWithin`, which is null when nothing was declared. You can
+give every step of an actor type a default with `ForActor<T>(x => x.ExpectProgressWithin = ...)`, or every actor type
+with `actors.ExpectProgressWithin`, and the actor type's default is in its `ActorDescriptor`. Wolverine states the
+expectation, and tools like CritterWatch decide what to do when a step misses it.
+
 Make each run of a job its own actor (say, `actor://import/{runId}`), so a dry run and the real run never collide. For
 heavy work, give the actor type slots of its own with only one actor running in each, as `ImportActor` gets in the
 configuration at the top of this page. Pinning one actor to one node isn't supported, so an import should read its
@@ -466,6 +494,7 @@ opts.UseActors(actors =>
 | `IsEventSourced`    | Whether it's an `EventSourcedActor`                                                                                      |
 | `IdleTimeout`       | How long an idle actor stays in memory before it's passivated, or null to keep it                                       |
 | `KeepCompletedFor`  | How long a completed actor's registry row is kept, or null when it's deleted right away                                 |
+| `ExpectProgressWithin` | How long a long-running step of this type may go without reporting progress, or null when nothing is declared |
 | `Topology`          | The topology's `Name`, its `SlotCount`, `HasOwnSlots` for a type with slots of its own, `MaxConcurrentActorsPerSlot`, and the Uri of each slot's endpoint in `SlotEndpoints` |
 | `Reminders`         | Each `[ActorReminder]`: its `Name`, `MessageType`, and its `Interval` or `Cron`                                          |
 | `StepMessages`      | The message types whose handler takes an `ActorStep`, so the actors that report progress and accept `CancelStepAsync()` |

@@ -94,6 +94,7 @@ internal sealed class ActorRuntime : IActorsRuntime
                 type = new ActorType(chain.SagaType, topology)
                 {
                     IdleTimeout = typeOptions.IdleTimeout,
+                    ExpectProgressWithin = typeOptions.ExpectProgressWithin ?? actorOptions.ExpectProgressWithin,
 
                     // GH-5632. Explicit, or as long as the actor type keeps its completed saga state
                     KeepCompletedFor = typeOptions.KeepCompletedFor ?? SagaRetention.ExplicitFor(chain.SagaType) ??
@@ -190,6 +191,7 @@ internal sealed class ActorRuntime : IActorsRuntime
             IsEventSourced = actorType.CanBeCastTo<EventSourcedActor>(),
             IdleTimeout = type.IdleTimeout,
             KeepCompletedFor = type.KeepCompletedFor,
+            ExpectProgressWithin = type.ExpectProgressWithin,
             Topology = new ActorTopologyDescriptor
             {
                 Name = topology.Name,

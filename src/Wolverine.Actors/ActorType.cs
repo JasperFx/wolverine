@@ -80,6 +80,12 @@ public sealed partial class ActorType
     public TimeSpan? KeepCompletedFor { get; internal set; }
 
     /// <summary>
+    ///     GH-6338. How long a long-running step of this actor type may go without reporting progress, unless the step
+    ///     declares its own, or null
+    /// </summary>
+    public TimeSpan? ExpectProgressWithin { get; internal set; }
+
+    /// <summary>
     ///     The saga storage that keeps this actor type
     /// </summary>
     internal IActorPersistenceSupport? Persistence { get; set; }

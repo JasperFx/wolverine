@@ -53,6 +53,13 @@ public sealed record ActorProgress
     public string? ExceptionType { get; init; }
 
     public string? ExceptionMessage { get; init; }
+
+    /// <summary>
+    ///     GH-6338. How long the step may go without reporting progress before a reader should suspect it is stuck, as
+    ///     the step declared with <see cref="ActorStep.ExpectProgressWithin" /> or its actor type's default. Null when
+    ///     nothing was declared, and a reader falls back to a default of its own
+    /// </summary>
+    public TimeSpan? ExpectedProgressWithin { get; init; }
 }
 
 /// <summary>
@@ -64,7 +71,17 @@ public enum ActorProgressTransition
     Progressed,
     Completed,
     Failed,
-    Cancelled
+
+    /// <summary>Cancelled from outside with <see cref="IActorRegistry.CancelStepAsync" />: the step is over</summary>
+    Cancelled,
+
+    /// <summary>
+    ///     GH-6334. Ended because its token was cancelled by something other than
+    ///     <see cref="IActorRegistry.CancelStepAsync" />: the application stopping, or this node giving the actor's slot
+    ///     up. The message was not completed, so it runs again on the slot's next owner and the step resumes from its
+    ///     own checkpoints
+    /// </summary>
+    Interrupted
 }
 
 /// <summary>
@@ -114,11 +131,42 @@ public sealed class ActorStep
             NodeNumber = runtime.Options.Durability.AssignedNodeNumber,
             StartedAt = now,
             LastProgressAt = now,
-            Transition = ActorProgressTransition.Started
+            Transition = ActorProgressTransition.Started,
+
+            // GH-6338. The actor type's default, if it has one, until the step declares its own
+            ExpectedProgressWithin = defaultExpectationFor(runtime, actorUri)
         };
 
         if (activation != null) activation.Progress = _progress;
         publish(_progress, true);
+    }
+
+    private static TimeSpan? defaultExpectationFor(IWolverineRuntime runtime, string actorUri)
+    {
+        if (runtime is not WolverineRuntime { Actors: ActorRuntime actors }) return null;
+        return actors.TryResolve(actorUri, out var type, out _, out _) ? type.ExpectProgressWithin : null;
+    }
+
+    /// <summary>
+    ///     GH-6338. Declare how long this step may go without reporting progress before a reader, such as a console,
+    ///     should suspect it is stuck. Carried on every <see cref="ActorProgress" /> the step reports from now on as
+    ///     <see cref="ActorProgress.ExpectedProgressWithin" />. Wolverine states the expectation; readers apply it
+    /// </summary>
+    public void ExpectProgressWithin(TimeSpan window)
+    {
+        if (window <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(window), "The window must be positive");
+        }
+
+        ActorProgress progress;
+        lock (_locker)
+        {
+            _progress = _progress with { ExpectedProgressWithin = window };
+            progress = _progress;
+        }
+
+        if (_activation != null) _activation.Progress = progress;
     }
 
     /// <summary>Cancelled when the step is cancelled from outside, or when the application stops</summary>
@@ -182,8 +230,12 @@ public sealed class ActorStep
         publish(progress, false);
     }
 
+    // GH-6334. Set only by Cancel(), so End() can tell an operator's cancellation from a shutdown or a handover
+    private volatile bool _cancelledFromOutside;
+
     internal void Cancel()
     {
+        _cancelledFromOutside = true;
         try
         {
             _cancellation.Cancel();
@@ -202,12 +254,15 @@ public sealed class ActorStep
         ActorProgress progress;
         lock (_locker)
         {
-            // A cancelled step is reported as cancelled whether the handler gave up quietly or threw
-            var transition = _cancellation.IsCancellationRequested
+            // A cancelled step is reported as cancelled whether the handler gave up quietly or threw. GH-6334: only
+            // IActorRegistry.CancelStepAsync() cancels it; anything else that cancelled its token interrupted it
+            var transition = _cancelledFromOutside
                 ? ActorProgressTransition.Cancelled
-                : succeeded
-                    ? ActorProgressTransition.Completed
-                    : ActorProgressTransition.Failed;
+                : _cancellation.IsCancellationRequested
+                    ? ActorProgressTransition.Interrupted
+                    : succeeded
+                        ? ActorProgressTransition.Completed
+                        : ActorProgressTransition.Failed;
 
             _progress = _progress with
             {
@@ -216,12 +271,29 @@ public sealed class ActorStep
                 ExceptionMessage = failure?.Message
             };
             progress = _progress;
+
+            // GH-6335. The end is always published, so a report still waiting for its window is dropped
+            _ended = true;
+            _pending = null;
+            _flush?.Change(Timeout.Infinite, Timeout.Infinite);
         }
 
         if (_activation != null) _activation.Progress = progress;
         publish(progress, true);
         _cancellation.Dispose();
+
+        lock (_locker)
+        {
+            _flush?.Dispose();
+            _flush = null;
+        }
     }
+
+    // GH-6335. The latest report the throttle dropped, published once the window closes unless another report gets
+    // there first
+    private ActorProgress? _pending;
+    private Timer? _flush;
+    private bool _ended;
 
     private void publish(ActorProgress progress, bool always)
     {
@@ -230,10 +302,55 @@ public sealed class ActorStep
         var now = DateTimeOffset.UtcNow;
         lock (_locker)
         {
-            if (!always && now - _lastPublished < Throttle) return;
+            if (_ended && !always) return;
+
+            if (!always && now - _lastPublished < Throttle)
+            {
+                // Arm the one-shot trailing flush if this is the first report dropped in this window
+                var arm = _pending == null;
+                _pending = progress;
+                if (arm)
+                {
+                    var due = Throttle - (now - _lastPublished);
+                    _flush ??= new Timer(static state => ((ActorStep)state!).flushPending(), this, Timeout.Infinite,
+                        Timeout.Infinite);
+                    _flush.Change(due < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : due,
+                        Timeout.InfiniteTimeSpan);
+                }
+
+                return;
+            }
+
             _lastPublished = now;
+
+            // This report supersedes anything still waiting for the window to close
+            if (_pending != null)
+            {
+                _pending = null;
+                _flush?.Change(Timeout.Infinite, Timeout.Infinite);
+            }
         }
 
+        notify(progress);
+    }
+
+    private void flushPending()
+    {
+        ActorProgress? progress;
+        lock (_locker)
+        {
+            progress = _pending;
+            _pending = null;
+            if (progress == null || _ended) return;
+
+            _lastPublished = DateTimeOffset.UtcNow;
+        }
+
+        notify(progress);
+    }
+
+    private void notify(ActorProgress progress)
+    {
         foreach (var observer in _observers)
         {
             try

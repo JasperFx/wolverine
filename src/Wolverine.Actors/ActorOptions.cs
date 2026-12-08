@@ -125,6 +125,13 @@ public sealed class ActorOptions
     ///     GH-6257. How long after a failed reminder message the reminder is delivered again. Default 30 seconds
     /// </summary>
     public TimeSpan ReminderRetryDelay { get; set; } = 30.Seconds();
+
+    /// <summary>
+    ///     GH-6338. How long a long-running step (<see cref="ActorStep" />) of any actor type may go without reporting
+    ///     progress before a reader should suspect it is stuck, unless the actor type or the step itself says otherwise.
+    ///     Carried as <see cref="ActorProgress.ExpectedProgressWithin" />. Null (the default) declares nothing
+    /// </summary>
+    public TimeSpan? ExpectProgressWithin { get; set; }
 }
 
 /// <summary>
@@ -181,6 +188,13 @@ public sealed class ActorTypeOptions
     ///     keeps every registered actor in memory.
     /// </summary>
     public TimeSpan? IdleTimeout { get; set; }
+
+    /// <summary>
+    ///     GH-6338. How long a long-running step of this actor type may go without reporting progress before a reader
+    ///     should suspect it is stuck, unless the step declares its own with <see cref="ActorStep.ExpectProgressWithin" />.
+    ///     Falls back to <see cref="ActorOptions.ExpectProgressWithin" />
+    /// </summary>
+    public TimeSpan? ExpectProgressWithin { get; set; }
 }
 
 /// <summary>
