@@ -551,6 +551,14 @@
       "tracks": []
     },
     {
+      "name": "OrdersApi.Tests",
+      "path": "src/Samples/GeneratedClientSample/OrdersApi.Tests/OrdersApi.Tests.csproj",
+      "ciTargets": "CIHttpCompat",
+      "workers": 1,
+      "services": [],
+      "tracks": []
+    },
+    {
       "name": "Wolverine.Http.AspVersioning.Tests",
       "path": "src/Http/Wolverine.Http.AspVersioning.Tests/Wolverine.Http.AspVersioning.Tests.csproj",
       "ciTargets": "CIHttpAspVersioning",

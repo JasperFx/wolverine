@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!--
+      GH-6282: a Kiota client generated from OrdersApi's OpenAPI document (openapi.json, the net11.0 document, which
+      has the union endpoint). Generated/ is Kiota's output and is never edited by hand: ../generate-client.sh
+      writes both. The client is plain HTTP, so it builds for both frameworks.
+    -->
+    <PropertyGroup>
+        <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.Kiota.Bundle" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <None Include="openapi.json" />
+    </ItemGroup>
+
+</Project>

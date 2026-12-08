@@ -1481,15 +1481,19 @@ partial class Build
     // GH-5147: Wolverine.Http against ASP.NET Core 11 (CSRF default, async DataAnnotations, [ShortCircuit],
     // OpenAPI 3.2). Runs on both frameworks whatever --framework says, because the behaviour under test is
     // deliberately different between them. No database or broker.
+    //
+    // GH-6282: also the generated (Kiota) client sample's tests, which call a Wolverine.Http application through a
+    // client generated from its OpenAPI document. Both frameworks too: the union endpoint is net11.0 only.
     Target CIHttpCompat => _ => _
         .Executes(() =>
         {
             var tests = RootDirectory / "src" / "Http" / "Wolverine.Http.Compat.Tests" / "Wolverine.Http.Compat.Tests.csproj";
+            var generatedClient = RootDirectory / "src" / "Samples" / "GeneratedClientSample" / "OrdersApi.Tests" / "OrdersApi.Tests.csproj";
 
             foreach (var framework in new[] { "net10.0", "net11.0" })
             {
-                BuildTestProjectsWithFramework(framework, tests);
-                RunTestProject(tests, frameworkOverride: framework);
+                BuildTestProjectsWithFramework(framework, tests, generatedClient);
+                RunTestProjects([tests, generatedClient], frameworkOverride: framework);
             }
         });
 
