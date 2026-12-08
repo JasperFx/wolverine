@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using Wolverine.Persistence.Sagas;
+using Wolverine.Runtime;
+using Wolverine.Runtime.Handlers;
 
 // ReSharper disable once CheckNamespace
 namespace Wolverine;
@@ -49,6 +51,9 @@ public abstract class CompensatingSaga : Saga
     private List<object>? _undoMessages;
     private HashSet<Guid>? _confirmed;
 
+    // GH-6346. The message type registry the undo stack's entries are read back through, aliases included
+    private HandlerGraph? _messageTypes;
+
     private bool recordsEvents => this is EventSourcedSaga;
 
     // The stack as this handler sees it
@@ -61,8 +66,9 @@ public abstract class CompensatingSaga : Saga
     /// therefore pending until that next step replies: call <see cref="ConfirmUndo" /> in the same handler to confirm it.
     /// </summary>
     /// <param name="undoMessage">
-    /// The message that undoes the step. Kept with the saga's state as System.Text.Json plus its .NET type name, so it
-    /// must round trip through System.Text.Json
+    /// The message that undoes the step. Kept with the saga's state as System.Text.Json plus its Wolverine message type
+    /// name (and .NET type name, as a fallback), so it must round trip through System.Text.Json. GH-6346: it is read
+    /// back by its message type name, so an alias keeps it readable after the type is renamed or moved
     /// </param>
     /// <param name="step">An optional label, for <see cref="ConfirmUndo" />, <see cref="UndoMessagesSince" /> and the log</param>
     /// <param name="confirmedBy">
@@ -149,7 +155,7 @@ public abstract class CompensatingSaga : Saga
         var messages = new OutgoingMessages();
         foreach (var entry in stack.Where(x => !x.Undoing).Where(filter).Reverse().ToArray())
         {
-            var message = entry.ToMessage();
+            var message = entry.ToMessage(_messageTypes);
             messages.Add(message);
             (_undoMessages ??= []).Add(message);
             (_undone ??= []).Add(entry.ToUndone());
@@ -165,21 +171,23 @@ public abstract class CompensatingSaga : Saga
         var entry = stack.LastOrDefault(x => !x.Undoing && (includePending || !x.Pending));
         if (entry == null) return null;
 
-        var message = entry.ToMessage();
+        var message = entry.ToMessage(_messageTypes);
         (_undoMessages ??= []).Add(message);
         record(new SagaUndoSent(entry.Id, true));
 
-        return SagaUndo.SendForConfirmation(this, entry, message);
+        return SagaUndo.SendForConfirmation(this, entry, message, _messageTypes);
     }
 
     // ---- Wolverine's bookkeeping --------------------------------------------------------------------------------------
 
     /// <summary>
     /// Forget what the last handler did to the stack. A saga kept in memory is the same object from one message to the
-    /// next
+    /// next. GH-6346: <paramref name="runtime" /> carries the message type registry the stack's entries are read back
+    /// through
     /// </summary>
-    internal void BeginHandling()
+    internal void BeginHandling(IWolverineRuntime? runtime)
     {
+        _messageTypes = runtime?.Options.HandlerGraph;
         _working = null;
         _unsaved = null;
         _pushed = null;
