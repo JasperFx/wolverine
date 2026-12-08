@@ -741,8 +741,123 @@ type GET_fsharp_strict_mixed(wolverineHttpOptions: Wolverine.Http.WolverineHttpO
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type GET_fsharp_names_query(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.BindingNameEndpoints").SetTag("http.route", "/fsharp/names/query").SetTag("http.request.method", "GET") |> ignore
+
+            // Tenant Id detection
+            // 1. Tenant Id is request header 'x-tenant-id'
+            let! tenantId = this.TryDetectTenantId(httpContext)
+            let filter_name_ = httpContext.Request.Query.["filter[name]"].ToString()
+            let bindingNameEndpoints = Wolverine.Http.FSharpContracts.BindingNameEndpoints()
+            
+            // The actual HTTP request handler execution
+            let result_of_Query = bindingNameEndpoints.Query(filter_name_)
+
+            do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_Query, 404)
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type GET_fsharp_names_query_array(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.BindingNameEndpoints").SetTag("http.route", "/fsharp/names/query-array").SetTag("http.request.method", "GET") |> ignore
+
+            // Tenant Id detection
+            // 1. Tenant Id is request header 'x-tenant-id'
+            let! tenantId = this.TryDetectTenantId(httpContext)
+            let filter_tags_ = httpContext.Request.Query.["filter[tags]"].ToArray()
+            let bindingNameEndpoints = Wolverine.Http.FSharpContracts.BindingNameEndpoints()
+            
+            // The actual HTTP request handler execution
+            let result_of_QueryArray = bindingNameEndpoints.QueryArray(filter_tags_)
+
+            do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_QueryArray, 404)
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type GET_fsharp_names_query_list(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.BindingNameEndpoints").SetTag("http.route", "/fsharp/names/query-list").SetTag("http.request.method", "GET") |> ignore
+
+            // Tenant Id detection
+            // 1. Tenant Id is request header 'x-tenant-id'
+            let! tenantId = this.TryDetectTenantId(httpContext)
+            let say__hi__ = System.Collections.Generic.List<int>()
+            let say__hi__Value_Unparseable = System.Collections.Generic.List<string>()
+            for say__hi__Value in httpContext.Request.Query.["say \"hi\u0060\\"] do
+                match System.Int32.TryParse(say__hi__Value, System.Globalization.CultureInfo.InvariantCulture) with
+                    | true, say__hi__ValueParsed -> say__hi__.Add(say__hi__ValueParsed)
+                    | _ -> if not (System.String.IsNullOrEmpty(say__hi__Value)) then say__hi__Value_Unparseable.Add(say__hi__Value)
+            if say__hi__Value_Unparseable.Count > 0 then
+                do! Wolverine.Http.HttpHandler.WriteQueryValueParsingProblem(httpContext, "say \"hi\u0060\\", say__hi__Value_Unparseable.[0], "int")
+            else
+                let bindingNameEndpoints = Wolverine.Http.FSharpContracts.BindingNameEndpoints()
+                
+                // The actual HTTP request handler execution
+                let result_of_QueryList = bindingNameEndpoints.QueryList(say__hi__)
+
+                do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_QueryList, 404)
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type GET_fsharp_names_header(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.BindingNameEndpoints").SetTag("http.route", "/fsharp/names/header").SetTag("http.request.method", "GET") |> ignore
+
+            // Tenant Id detection
+            // 1. Tenant Id is request header 'x-tenant-id'
+            let! tenantId = this.TryDetectTenantId(httpContext)
+            let value = Wolverine.Http.HttpHandler.ReadSingleHeaderValue(httpContext, "x-tick\u0060d")
+            let bindingNameEndpoints = Wolverine.Http.FSharpContracts.BindingNameEndpoints()
+            
+            // The actual HTTP request handler execution
+            let result_of_Header = bindingNameEndpoints.Header(value)
+
+            do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_Header, 404)
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type POST_fsharp_names_form(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.BindingNameEndpoints").SetTag("http.route", "/fsharp/names/form").SetTag("http.request.method", "POST") |> ignore
+            // Read the form without blocking the request thread
+            let! formCollection = httpContext.Request.ReadFormAsync(httpContext.RequestAborted)
+
+            // Tenant Id detection
+            // 1. Tenant Id is request header 'x-tenant-id'
+            let! tenantId = this.TryDetectTenantId(httpContext)
+            let user_name_ = formCollection.["user[name]"].ToString()
+            let bindingNameEndpoints = Wolverine.Http.FSharpContracts.BindingNameEndpoints()
+            
+            // The actual HTTP request handler execution
+            let result_of_Form = bindingNameEndpoints.Form(user_name_)
+
+            do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_Form, 404)
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
 type GeneratedHttpEndpointRegistry() =
     inherit Wolverine.Http.HttpEndpointRegistry()
     override this.EndpointTypes() : System.Type[] =
-        [| "Wolverine.Http.FSharpContracts.AuthedEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.QueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StrictQueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.ThingEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null" |] |> Array.choose (fun n -> System.Type.GetType(n) |> Option.ofObj)
+        [| "Wolverine.Http.FSharpContracts.AuthedEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.BindingNameEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.QueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StrictQueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.ThingEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null" |] |> Array.choose (fun n -> System.Type.GetType(n) |> Option.ofObj)
 

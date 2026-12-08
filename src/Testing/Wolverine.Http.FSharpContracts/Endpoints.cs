@@ -237,3 +237,25 @@ public class StrictQueryCollectionEndpoints
     public string Mixed(int[] ids, IReadOnlyList<Guid> keys, string[] tags)
         => $"{ids.Length} {keys.Count} {tags.Length}";
 }
+
+/// <summary>
+///     GH-6320. Query string, header and form names that are not identifiers, and one holding a quote, a backtick
+///     and a backslash, which F# string literals have to escape the way C# ones do.
+/// </summary>
+public class BindingNameEndpoints
+{
+    [WolverineGet("/fsharp/names/query")]
+    public string Query([FromQuery(Name = "filter[name]")] string? name) => name ?? "";
+
+    [WolverineGet("/fsharp/names/query-array")]
+    public string QueryArray([FromQuery(Name = "filter[tags]")] string[] tags) => string.Join(",", tags);
+
+    [WolverineGet("/fsharp/names/query-list")]
+    public string QueryList([FromQuery(Name = "say \"hi`\\")] List<int> codes) => string.Join(",", codes);
+
+    [WolverineGet("/fsharp/names/header")]
+    public string Header([FromHeader(Name = "x-tick`d")] string? value) => value ?? "";
+
+    [WolverinePost("/fsharp/names/form")]
+    public string Form([FromForm(Name = "user[name]")] string? name) => name ?? "";
+}
