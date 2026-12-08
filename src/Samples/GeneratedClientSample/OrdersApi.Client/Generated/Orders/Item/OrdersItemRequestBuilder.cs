@@ -46,7 +46,7 @@ namespace OrdersApi.Client.Orders.Item
         {
         }
         /// <summary>
-        /// DELETE_orders_id
+        /// Deletes an order
         /// </summary>
         /// <param name="cancellationToken">Cancellation token to use when cancelling requests</param>
         /// <param name="requestConfiguration">Configuration for the request such as headers, query parameters, and middleware options.</param>
@@ -63,7 +63,7 @@ namespace OrdersApi.Client.Orders.Item
             await RequestAdapter.SendNoContentAsync(requestInfo, default, cancellationToken).ConfigureAwait(false);
         }
         /// <summary>
-        /// GET_orders_id
+        /// Gets one order
         /// </summary>
         /// <returns>A <see cref="global::OrdersApi.Client.Models.Order"/></returns>
         /// <param name="cancellationToken">Cancellation token to use when cancelling requests</param>
@@ -81,7 +81,7 @@ namespace OrdersApi.Client.Orders.Item
             return await RequestAdapter.SendAsync<global::OrdersApi.Client.Models.Order>(requestInfo, global::OrdersApi.Client.Models.Order.CreateFromDiscriminatorValue, default, cancellationToken).ConfigureAwait(false);
         }
         /// <summary>
-        /// PATCH_orders_id
+        /// Changes an order with a JSON Merge Patch
         /// </summary>
         /// <returns>A <see cref="global::OrdersApi.Client.Models.Order"/></returns>
         /// <param name="body">The request body</param>
@@ -112,7 +112,7 @@ namespace OrdersApi.Client.Orders.Item
             return await RequestAdapter.SendAsync<global::OrdersApi.Client.Models.Order>(requestInfo, global::OrdersApi.Client.Models.Order.CreateFromDiscriminatorValue, errorMapping, cancellationToken).ConfigureAwait(false);
         }
         /// <summary>
-        /// DELETE_orders_id
+        /// Deletes an order
         /// </summary>
         /// <returns>A <see cref="RequestInformation"/></returns>
         /// <param name="requestConfiguration">Configuration for the request such as headers, query parameters, and middleware options.</param>
@@ -130,7 +130,7 @@ namespace OrdersApi.Client.Orders.Item
             return requestInfo;
         }
         /// <summary>
-        /// GET_orders_id
+        /// Gets one order
         /// </summary>
         /// <returns>A <see cref="RequestInformation"/></returns>
         /// <param name="requestConfiguration">Configuration for the request such as headers, query parameters, and middleware options.</param>
@@ -149,7 +149,7 @@ namespace OrdersApi.Client.Orders.Item
             return requestInfo;
         }
         /// <summary>
-        /// PATCH_orders_id
+        /// Changes an order with a JSON Merge Patch
         /// </summary>
         /// <returns>A <see cref="RequestInformation"/></returns>
         /// <param name="body">The request body</param>

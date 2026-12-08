@@ -53,7 +53,7 @@ namespace OrdersApi.Client.Orders
         {
         }
         /// <summary>
-        /// GET_orders
+        /// Searches the orders
         /// </summary>
         /// <returns>A List&lt;global::OrdersApi.Client.Models.Order&gt;</returns>
         /// <param name="cancellationToken">Cancellation token to use when cancelling requests</param>
@@ -72,7 +72,7 @@ namespace OrdersApi.Client.Orders
             return collectionResult?.AsList();
         }
         /// <summary>
-        /// POST_orders
+        /// Places a new order
         /// </summary>
         /// <returns>A <see cref="global::OrdersApi.Client.Models.CreationResponseOfOrder"/></returns>
         /// <param name="body">The request body</param>
@@ -97,7 +97,7 @@ namespace OrdersApi.Client.Orders
             return await RequestAdapter.SendAsync<global::OrdersApi.Client.Models.CreationResponseOfOrder>(requestInfo, global::OrdersApi.Client.Models.CreationResponseOfOrder.CreateFromDiscriminatorValue, errorMapping, cancellationToken).ConfigureAwait(false);
         }
         /// <summary>
-        /// GET_orders
+        /// Searches the orders
         /// </summary>
         /// <returns>A <see cref="RequestInformation"/></returns>
         /// <param name="requestConfiguration">Configuration for the request such as headers, query parameters, and middleware options.</param>
@@ -116,7 +116,7 @@ namespace OrdersApi.Client.Orders
             return requestInfo;
         }
         /// <summary>
-        /// POST_orders
+        /// Places a new order
         /// </summary>
         /// <returns>A <see cref="RequestInformation"/></returns>
         /// <param name="body">The request body</param>
@@ -147,7 +147,7 @@ namespace OrdersApi.Client.Orders
             return new global::OrdersApi.Client.Orders.OrdersRequestBuilder(rawUrl, RequestAdapter);
         }
         /// <summary>
-        /// GET_orders
+        /// Searches the orders
         /// </summary>
         [global::System.CodeDom.Compiler.GeneratedCode("Kiota", "1.0.0")]
         public partial class OrdersRequestBuilderGetQueryParameters 

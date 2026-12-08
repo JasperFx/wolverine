@@ -21,6 +21,7 @@ public union ShipOutcome(OrderShipped, OrderNotFound, OrderAlreadyShipped);
 public static class ShipOrderEndpoint
 {
     #region sample_generated_client_union_endpoint
+    /// <summary>Ships an order</summary>
     [WolverinePost("/orders/{id}/ship")]
     public static (ShipOutcome, IStorageAction<Order>) Post(Guid id, [Entity(Required = false)] Order? order)
     {

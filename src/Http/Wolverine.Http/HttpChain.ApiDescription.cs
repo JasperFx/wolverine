@@ -28,7 +28,15 @@ public class WolverineActionDescriptor : ControllerActionDescriptor
     public WolverineActionDescriptor(HttpChain chain)
     {
         RouteValues = new Dictionary<string, string?>();
-        RouteValues["controller"] = chain.Method.Method.DeclaringType?.FullNameInCode();
+
+        // ASP.NET Core's OpenAPI generator and Swashbuckle both tag an operation with its "controller" when it has no
+        // [Tags]. GH-6291: the class name alone in 7.0, the full name under OpenApiNamingStyle.GeneratedFileNames
+        var declaringType = chain.Method.Method.DeclaringType;
+        RouteValues["controller"] = declaringType == null
+            ? null
+            : chain.UsesGeneratedOpenApiNames
+                ? declaringType.FullNameInCode()
+                : OpenApiOperationIds.TagName(declaringType);
         RouteValues["action"] = chain.Method.Method.Name;
         Chain = chain;
 
@@ -50,6 +58,14 @@ public class WolverineActionDescriptor : ControllerActionDescriptor
                 !metadata.OfType<IEndpointDescriptionMetadata>().Any())
             {
                 metadata.Add(new EndpointDescriptionAttribute(chain.EndpointDescription));
+            }
+
+            // GH-6291. The OpenAPI generators take the operationId from the last endpoint name in this metadata, which
+            // is a copy made for the API description alone. Adding the OpenAPI name here, and not to the endpoint,
+            // leaves the endpoint name LinkGenerator resolves exactly as it was
+            if (chain.OpenApiOperationId.IsNotEmpty())
+            {
+                metadata.Add(new EndpointNameMetadata(chain.OpenApiOperationId));
             }
 
             EndpointMetadata = metadata.ToArray();

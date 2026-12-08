@@ -34,7 +34,7 @@ namespace OrdersApi.Client.Orders.Item.Receipt
         {
         }
         /// <summary>
-        /// PUT_orders_id_receipt_application_pdf
+        /// Stores the PDF receipt of an order
         /// </summary>
         /// <returns>A <see cref="global::OrdersApi.Client.Models.ReceiptStored"/></returns>
         /// <param name="body">Binary request body</param>
@@ -54,7 +54,7 @@ namespace OrdersApi.Client.Orders.Item.Receipt
             return await RequestAdapter.SendAsync<global::OrdersApi.Client.Models.ReceiptStored>(requestInfo, global::OrdersApi.Client.Models.ReceiptStored.CreateFromDiscriminatorValue, default, cancellationToken).ConfigureAwait(false);
         }
         /// <summary>
-        /// PUT_orders_id_receipt_application_pdf
+        /// Stores the PDF receipt of an order
         /// </summary>
         /// <returns>A <see cref="RequestInformation"/></returns>
         /// <param name="body">Binary request body</param>

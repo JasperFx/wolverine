@@ -55,6 +55,7 @@ list.
 | Durable recovery, and the flush after a commit, when one destination is slow | a destination that was slow to take its messages held up recovery for the others (RavenDB and CosmosDB: everything behind it; relational stores: once 20 were stuck), and the flush waited on each destination in turn | each destination is recovered and flushed on its own; nothing more is claimed for a destination still taking its last page | None. See [one slow destination doesn't hold up recovery](/guide/durability/#one-slow-destination-doesn-t-hold-up-recovery) |
 | `DurabilitySettings.Workloads` | not there: every node ran listeners, agents and scheduled polling | new, default `All`, so nothing changes; `None` makes an HTTP-only node | None. Roll out workloads other than `All` only after every node runs 7.0; see [node workloads](#node-workloads-http-only-messaging-and-durability-nodes) |
 | A stream that does not exist, on an HTTP endpoint of the aggregate handler workflow with an expected version | a `ConcurrencyException`: a 500, or a 409 with `MapConcurrencyFailuresToConflict()`. 6.66 could opt in to the 404 with `EntityDefaults.CheckExpectedVersionAfterMissingAggregate` | 404, or what the aggregate's `OnMissing` asks for, whatever the expected version. Message handlers are unchanged *(BREAKING for clients that expect a 409)* | Delete any `CheckExpectedVersionAfterMissingAggregate` line; 7.0 has no such setting. See [Wolverine.Http defaults](#wolverine-http-defaults-that-changed-in-7-0) |
+| Wolverine.Http OpenAPI `operationId`, `summary`, `description` and default tag <!-- Jeremy to review --> | the generated code file name (`POST_orders`) for all three, and the endpoint class's full name as the tag | `operationId` from the handler method (`Search`, `PlaceOrderEndpoint_Post`), no summary or description unless the endpoint supplies one, the class name as the tag. The endpoint name `LinkGenerator` uses is unchanged | Regenerate any client built from the document; `opts.OpenApiNaming = OpenApiNamingStyle.GeneratedFileNames` or `RestoreV6Defaults()` keeps the 6.x names. See [OpenAPI names](#openapi-operation-ids-summaries-and-tags-in-7-0) |
 | Form, file and multipart endpoints on .NET 11 | antiforgery validation only with `AutoAntiforgeryOnFormEndpoints()` or `[ValidateAntiforgery]` | required by default on net11: a cross-site browser request answers 400. net10 is unchanged | `opts.DisableAutoAntiforgeryOnFormEndpoints()` in `MapWolverineEndpoints()`; `RestoreV6Defaults()` doesn't turn it off. See [antiforgery](/guide/http/antiforgery#net-11-on-by-default-for-form-endpoints) |
 | `write-specs` (`WolverineFx.Bobcat.EventModel`): the act of a command example | always `WhenReceived` | `--acts board`: the board's `apiEndpoint`, else an HTTP endpoint for a command a screen triggers, else `WhenReceived` | Pass `--acts message` to keep writing every command as a message received. See [which act a command gets](/guide/command-line#which-act-a-command-gets-acts) |
 
@@ -173,6 +174,7 @@ value, so `RestoreV6Defaults()` leaves it alone. If you still call `RestoreV5Def
 | `WolverineHttpOptions.ApplyCorrelationIdHeaderToAllEndpoints` | `false` | `true`: the `X-Correlation-ID` header reaches every endpoint, and the events it appends | `opts.ApplyCorrelationIdHeaderToAllEndpoints = false` in `MapWolverineEndpoints()` | `restore_v6_http_defaults` |
 | `WolverineHttpOptions.RejectUnparseableHeaderValues` | `false`: an unparseable `[FromHeader]` value binds the parameter's default | `true`: it answers 400 with ProblemDetails, matching `RejectUnparseableQueryValues` | `opts.RejectUnparseableHeaderValues = false` in `MapWolverineEndpoints()` | `restore_v6_http_defaults` |
 | `WolverineHttpOptions.RejectNullRequestBodies` | `false`: a non-nullable body sent as JSON `null` binds null and the endpoint runs | `true`: it answers 400 with ProblemDetails, as an empty body does | `opts.RejectNullRequestBodies = false` in `MapWolverineEndpoints()` | `restore_v6_http_defaults` |
+| `WolverineHttpOptions.OpenApiNaming` | `GeneratedFileNames`: the generated code file name (`POST_orders`) is the OpenAPI `operationId`, `summary` and `description` of an endpoint that names none of them, and the class's full name its default tag | `HandlerNames`: the `operationId` comes from the handler method (`Search`, `PlaceOrderEndpoint_Post`), there is no summary or description unless the endpoint supplies one, and the default tag is the class name. Only the OpenAPI document changes | `opts.OpenApiNaming = OpenApiNamingStyle.GeneratedFileNames` in `MapWolverineEndpoints()` | `restore_v6_openapi_names` |
 | FluentValidation ProblemDetails for HTTP (`WolverineFx.Http.FluentValidation`) | off unless `UseFluentValidationProblemDetailMiddleware()` is called as well as `UseFluentValidation()` | on wherever `UseFluentValidation()` is called: a failed validator answers 400 with `ValidationProblemDetails`. `UseFluentValidationProblemDetailMiddleware()` still works and is no longer needed | `opts.DoNotUseFluentValidationProblemDetailMiddleware()` in `MapWolverineEndpoints()` | `restore_v6_http_defaults` |
 | `WolverineOptions.EnableRelayOfUserName` | `false` | `true`: the authenticated HTTP user is relayed onto the message context, the outboxed Marten, Polecat or Fisher session, and **the `user-name` header of every message sent, to every transport**. `WolverineHttpOptions.UserNameClaimType` names the claim when `Identity.Name` is null | `opts.EnableRelayOfUserName = false` | `restore_v6_defaults_tests` |
 | `PushReceiverOptions.DeduplicateWithInbox` | `false` | `true` when the application has a message store | `o.DeduplicateWithInbox = false` in `MapWolverinePushReceiver()` | `push_receiver_5016` |
@@ -245,9 +247,9 @@ runtime as they did in 6.x. To test the pre-generated code itself, set the mode 
 
 ### Wolverine.Http defaults that changed in 7.0
 
-Eight Wolverine.Http defaults flipped in 7.0 (GH-5195, GH-5520, GH-5976). They are the rows of the table above that name
-`WolverineHttpOptions`, `PushReceiverOptions` or FluentValidation ProblemDetails, and `RestoreV6Defaults()` puts back
-all eight. The user name relay, a core setting, is [below](#the-user-name-travels-with-every-message-by-default).
+Nine Wolverine.Http defaults flipped in 7.0 (GH-5195, GH-5520, GH-5976, GH-6291). They are the rows of the table above
+that name `WolverineHttpOptions`, `PushReceiverOptions` or FluentValidation ProblemDetails, and `RestoreV6Defaults()` puts
+back all nine. The user name relay, a core setting, is [below](#the-user-name-travels-with-every-message-by-default).
 
 - **Strict query string binding.** A query string value that is present but cannot be parsed, such as `?page=abc` on an
   `int page` parameter, now answers 400 with a ProblemDetails naming the parameter, as MVC and minimal APIs do. In 6.x it
@@ -286,6 +288,7 @@ all eight. The user name relay, a core setting, is [below](#the-user-name-travel
 - **The correlation id reaches every endpoint.** The request's `X-Correlation-ID` header is now applied wherever an
   endpoint's message context is created, so the events an endpoint appends record the caller's correlation id, not
   just the messages it sends. See [middleware](/guide/http/middleware).
+- **OpenAPI names come from the handler.** See [below](#openapi-operation-ids-summaries-and-tags-in-7-0).
 - **Push receivers deduplicate with the inbox.** When the application has a message store, a push receiver now claims
   each message id in the durable inbox, so a redelivery is recognized instead of run again. See
   [serverless](/guide/serverless).
@@ -311,6 +314,58 @@ Minimal API's do. ASP.NET Core 11 brings its own CSRF protection middleware, so 
 same-origin browser requests and non-browser clients go through, and a cross-site browser request answers 400 with
 ProblemDetails. On .NET 10 nothing changes. To keep the 6.x behaviour, call `opts.DisableAutoAntiforgeryOnFormEndpoints()`
 in `MapWolverineEndpoints()`; `RestoreV6Defaults()` doesn't. See [antiforgery](/guide/http/antiforgery#net-11-on-by-default-for-form-endpoints).
+
+### OpenAPI operation ids, summaries and tags in 7.0 {#openapi-operation-ids-summaries-and-tags-in-7-0} <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+
+Wolverine.Http names its endpoints differently in the OpenAPI document (GH-6291), through both Microsoft.AspNetCore.OpenApi
+and Swashbuckle. In 6.x an endpoint that named nothing was described like this:
+
+```json
+"post": {
+  "tags": [ "OrdersApi.PlaceOrderEndpoint" ],
+  "summary": "POST_orders",
+  "description": "POST_orders",
+  "operationId": "POST_orders"
+}
+```
+
+The generated code file name was the `operationId`, the `summary` and the `description`, and an `[AcceptsContentType]`
+endpoint's even carried the content type (`PUT_orders_id_receipt_application_pdf`). Client generators that name methods
+after the `operationId`, such as NSwag and Refitter, generated `POST_ordersAsync()`, and Kiota put `/// POST_orders` on
+every method. In 7.0 the same endpoint is:
+
+```json
+"post": {
+  "tags": [ "PlaceOrderEndpoint" ],
+  "operationId": "PlaceOrderEndpoint_Post"
+}
+```
+
+* The `operationId` is the handler method's name (`Search`) when no other endpoint has a method of that name and it is
+  more than an HTTP verb or a handler convention, otherwise the class and method names (`PlaceOrderEndpoint_Post`), with
+  the namespace in front when even that collides. It is unique across the application. See
+  [operation ids](/guide/http/metadata#operation-id) for the rules.
+* There is no `summary` or `description` unless the endpoint supplies one, through the route attribute,
+  `[EndpointSummary]`, `[EndpointDescription]` or XML comments.
+* The default tag is the class name without its namespace.
+* A name you chose wins, as before: `OperationId` on the route attribute, `WithName()`, `[EndpointName]` and `[Tags]`.
+* The endpoint name ASP.NET Core's `LinkGenerator` resolves is **not** changed. An endpoint you did not name is still
+  found by its generated code file name (`GET_orders_id`), so `LinkGenerator.GetPathByName()` calls keep working. Only the
+  OpenAPI document reads the new names.
+
+**What to do:** regenerate any client built from the document, since a generator that names its methods after the
+`operationId` renames them. `HttpChain.OperationId` keeps its 6.x value (`OrdersApi.PlaceOrderEndpoint.Post`), so a
+Swashbuckle `IOperationFilter` that copies it into the document, like the `WolverineOperationFilter` sample, still writes
+that. To keep the 6.x names, call `opts.RestoreV6Defaults()`, or set just this:
+
+```cs
+app.MapWolverineEndpoints(opts =>
+{
+    opts.OpenApiNaming = OpenApiNamingStyle.GeneratedFileNames;
+});
+```
 
 ### The user name travels with every message by default
 

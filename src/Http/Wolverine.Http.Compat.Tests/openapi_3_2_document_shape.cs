@@ -99,11 +99,25 @@ public class openapi_3_2_document_shape : IAsyncLifetime
         }
 
         var media = content.EnumerateObject().Select(x =>
-            x.Value.TryGetProperty("schema", out var schema)
+            x.Value.TryGetProperty("schema", out var schema) || tryReadStreamItem(x.Name, x.Value, out schema)
                 ? $"{x.Name}={JsonSerializer.Serialize(schema)}"
                 : x.Name);
 
         return $"{response.Name}{{{string.Join(";", media)}}}";
+    }
+
+    /// <summary>
+    ///     GH-6293. 3.2 describes the item of a [StreamResponse] with itemSchema where 3.1 has schema: the item itself
+    ///     for NDJSON, and an event whose data is the item for Server-Sent Events. Read back to the item, it has to be what
+    ///     3.1 describes.
+    /// </summary>
+    private static bool tryReadStreamItem(string contentType, JsonElement media, out JsonElement item)
+    {
+        item = default;
+        if (!media.TryGetProperty("itemSchema", out var itemSchema)) return false;
+
+        item = contentType == "text/event-stream" ? itemSchema.GetProperty("properties").GetProperty("data") : itemSchema;
+        return true;
     }
 
     private static void assertShape(string text)

@@ -146,6 +146,33 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
 
     public string OperationId { get; set; }
     public bool HasExplicitOperationId { get; private set; }
+
+    /// <summary>
+    ///     GH-6291. The <c>operationId</c> this endpoint has in an OpenAPI document. Assigned when the endpoints are
+    ///     mapped, and unique across the application: a name the endpoint chose (<c>OperationId</c> on the route
+    ///     attribute, <see cref="OperationId" /> changed by a policy, <c>WithName()</c> or <c>[EndpointName]</c>), or one
+    ///     derived from the endpoint method, as <see cref="WolverineHttpOptions.OpenApiNaming" /> describes. Null under
+    ///     <see cref="OpenApiNamingStyle.GeneratedFileNames" />, where the generated code file name is used as in 6.x.
+    ///     Only the OpenAPI document reads it; the endpoint name <c>LinkGenerator</c> looks the endpoint up by is not
+    ///     changed.
+    /// </summary>
+    public string? OpenApiOperationId { get; internal set; }
+
+    /// <summary>
+    ///     GH-6291. The OpenAPI name of a chain whose handler method says nothing about it, such as the shared method of
+    ///     every <c>PublishMessage&lt;T&gt;()</c> endpoint
+    /// </summary>
+    internal OpenApiNameHint? OpenApiNameHint { get; set; }
+
+    // GH-6291. The OperationId Wolverine assigned itself, so a policy that changes OperationId reads as a chosen name
+    private string _defaultOperationId = null!;
+
+    // GH-6291. True when the route attribute named the operation; ApiVersioningPolicy also makes an OperationId
+    // explicit, but only to keep the endpoint names unique, so that one is still a generated name
+    private bool _operationIdFromAttribute;
+
+    // GH-6291. The EndpointNameMetadata BuildEndpoint() adds for an explicit OperationId, told apart from WithName()
+    private EndpointNameMetadata? _explicitOperationIdName;
     public string? EndpointSummary { get; set; }
     public string? EndpointDescription { get; set; }
 
@@ -233,6 +260,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
             {
                 OperationId = att.OperationId;
                 HasExplicitOperationId = true;
+                _operationIdFromAttribute = true;
             }
 
             if (att.Summary.IsNotEmpty())
@@ -254,6 +282,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         }
 
         OperationId ??= $"{Method.HandlerType.FullNameInCode()}.{Method.Method.Name}";
+        _defaultOperationId = OperationId;
 
         // Apply attributes and the Configure() method if that exists too
         applyAttributesAndConfigureMethods(_parent.Rules, _parent.Container);
@@ -484,6 +513,8 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         // 2024-01-01 still produce a legal identifier (2024_01_01) instead of leaking hyphens.
         var versionSuffix = NonAlphanumeric.Replace(version.ToString(), "_");
         clone.OperationId = $"{clone.OperationId}_v{versionSuffix}";
+        clone._defaultOperationId = clone.OperationId;
+        clone.OpenApiNameHint = OpenApiNameHint;
 
         if (isDeprecated)
         {
@@ -1632,7 +1663,54 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
 
     string IEndpointNameMetadata.EndpointName => HasExplicitOperationId ? OperationId : ToString();
 
-    string IEndpointSummaryMetadata.Summary => EndpointSummary ?? ToString();
+    // GH-6291. Under the 7.0 OpenApiNamingStyle.HandlerNames an endpoint without a summary or description has none,
+    // rather than repeating the generated file name. ASP.NET Core's OpenAPI generator and Swashbuckle both read a null
+    // as "not set". A WithSummary() applied before this chain was added to its own metadata, as from a Configure()
+    // method, is otherwise hidden behind it, so the chain answers with that one first.
+    string IEndpointSummaryMetadata.Summary => EndpointSummary
+                                               ?? otherMetadata<IEndpointSummaryMetadata>()?.Summary
+                                               ?? (UsesGeneratedOpenApiNames ? ToString() : null!);
+
+    string IEndpointDescriptionMetadata.Description => EndpointDescription
+                                                       ?? otherMetadata<IEndpointDescriptionMetadata>()?.Description
+                                                       ?? (UsesGeneratedOpenApiNames ? Description : null!);
+
+    private T? otherMetadata<T>() where T : class
+    {
+        return Endpoint?.Metadata.OfType<T>().LastOrDefault(x => !ReferenceEquals(x, this));
+    }
+
+    internal bool UsesGeneratedOpenApiNames => _parent.OpenApiNaming == OpenApiNamingStyle.GeneratedFileNames;
+
+    /// <summary>
+    ///     GH-6291. Name this chain in OpenAPI as <paramref name="hint" /> says rather than by its handler method, for a
+    ///     chain Wolverine builds itself around a shared method. <paramref name="operationId" /> becomes
+    ///     <see cref="OperationId" /> without counting as a name somebody chose.
+    /// </summary>
+    internal void UseGeneratedOperationId(string operationId, OpenApiNameHint hint)
+    {
+        OperationId = operationId;
+        _defaultOperationId = operationId;
+        OpenApiNameHint = hint;
+    }
+
+    /// <summary>
+    ///     GH-6291. The OpenAPI name somebody chose for this endpoint, or null when Wolverine should derive one. Read
+    ///     once the endpoint is built, which is when <c>WithName()</c> and <c>[EndpointName]</c> are visible.
+    /// </summary>
+    internal string? ChosenOperationId()
+    {
+        if (_operationIdFromAttribute) return OperationId;
+
+        // WithName(), [EndpointName] or any other endpoint name, other than this chain and the one BuildEndpoint()
+        // adds for an explicit OperationId
+        var named = Endpoint?.Metadata.OfType<IEndpointNameMetadata>()
+            .LastOrDefault(x => !ReferenceEquals(x, this) && !ReferenceEquals(x, _explicitOperationIdName));
+        if (named != null) return named.EndpointName;
+
+        // A policy or Configure() method set OperationId
+        return OperationId != _defaultOperationId ? OperationId : null;
+    }
 
     /// <summary>
     /// Sets an explicit operation ID (endpoint name) and marks it as explicit so it is used

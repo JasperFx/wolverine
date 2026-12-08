@@ -372,6 +372,30 @@ public class WolverineHttpOptions
     private bool? _applyCorrelationIdHeaderToAllEndpoints;
 
     /// <summary>
+    ///     GH-6291. How endpoints are named in the OpenAPI document: the <c>operationId</c>, the <c>summary</c> and
+    ///     <c>description</c> of an endpoint that gives none, and the default tag. <b><see cref="OpenApiNamingStyle.HandlerNames" />
+    ///     by default from Wolverine 7.0</b>: the <c>operationId</c> comes from the endpoint method (<c>Search</c>, or
+    ///     <c>PlaceOrderEndpoint_Post</c> where the method name alone is a verb or is not unique), there is no summary or
+    ///     description unless the endpoint supplies one, and the tag is the endpoint class name. Set it to
+    ///     <see cref="OpenApiNamingStyle.GeneratedFileNames" />, or call <c>WolverineOptions.RestoreV6Defaults()</c>, for
+    ///     the 6.x names, where all three are the generated code file name (<c>POST_orders</c>) and the tag is the class's
+    ///     full name; an explicit setting wins over both.
+    ///     <para>
+    ///     Either way a name the endpoint chooses wins: <c>OperationId</c> on the route attribute, <c>WithName()</c>,
+    ///     <c>[EndpointName]</c>, <c>[EndpointSummary]</c>, <c>[EndpointDescription]</c> and <c>[Tags]</c>. Only the OpenAPI
+    ///     document changes; the endpoint name <c>LinkGenerator</c> looks endpoints up by is the generated code file name
+    ///     in both styles, as it was in 6.x.
+    ///     </para>
+    /// </summary>
+    public OpenApiNamingStyle OpenApiNaming
+    {
+        get => _openApiNaming ?? OpenApiNamingStyle.HandlerNames;
+        set => _openApiNaming = value;
+    }
+
+    private OpenApiNamingStyle? _openApiNaming;
+
+    /// <summary>
     /// Potentially control how the Wolverine HTTP routes are "warmed up" at runtime
     /// to alleviate concurrent access problems
     /// </summary>
@@ -861,6 +885,7 @@ public class WolverineHttpOptions
         _rejectUnparseableHeaderValues ??= v7;
         _rejectNullRequestBodies ??= v7;
         _applyCorrelationIdHeaderToAllEndpoints ??= v7;
+        _openApiNaming ??= v7 ? OpenApiNamingStyle.HandlerNames : OpenApiNamingStyle.GeneratedFileNames;
 
         if (_concurrencyFailureMapping == null && v7)
         {
@@ -962,7 +987,7 @@ public class WolverineHttpOptions
         var chain = Endpoints!.Add(method, httpMethod, url);
 
         chain.DisplayName = $"Forward {typeof(T).FullNameInCode()} to Wolverine";
-        chain.OperationId = $"Publish:{typeof(T).FullNameInCode()}";
+        chain.UseGeneratedOperationId($"Publish:{typeof(T).FullNameInCode()}", OpenApiNameHint.For("Publish", typeof(T)));
         customize?.Invoke(chain);
 
         return chain.Metadata;
@@ -989,7 +1014,7 @@ public class WolverineHttpOptions
         var chain = Endpoints!.Add(method, httpMethod, url);
 
         chain.DisplayName = $"Forward {typeof(T).FullNameInCode()} to Wolverine";
-        chain.OperationId = $"Send:{typeof(T).FullNameInCode()}";
+        chain.UseGeneratedOperationId($"Send:{typeof(T).FullNameInCode()}", OpenApiNameHint.For("Send", typeof(T)));
         customize?.Invoke(chain);
 
         return chain.Metadata;
