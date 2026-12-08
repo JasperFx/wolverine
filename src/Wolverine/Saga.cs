@@ -69,6 +69,80 @@ public abstract class Saga
     /// </summary>
     [System.ComponentModel.DataAnnotations.Schema.NotMapped]
     public Dictionary<string, Guid>? LatestTimeoutIds { get; set; }
+
+    // ---- SPIKE GH-5669: parent and child saga links ----
+
+    /// <summary>
+    /// SPIKE GH-5669. The parent saga that started this one with <see cref="StartChild{TChild}" />, if any. Written by
+    /// Wolverine, kept with the saga's state
+    /// </summary>
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public SagaParentLink? ParentSaga { get; set; }
+
+    /// <summary>
+    /// SPIKE GH-5669. The child sagas this saga started and has not heard back from yet. Written by Wolverine, kept with
+    /// the saga's state
+    /// </summary>
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public List<ChildSagaLink>? RunningChildren { get; set; }
+
+    /// <summary>SPIKE GH-5669. Is any child this saga started still running?</summary>
+    protected bool HasRunningChildren() => RunningChildren is { Count: > 0 };
+
+    /// <summary>
+    /// SPIKE GH-5669. Start a child saga of type <typeparamref name="TChild" /> with <paramref name="message" />, its
+    /// starting message, which must carry the child's id. Return the result as a cascading message. When the child
+    /// completes, Wolverine sends this saga <see cref="ChildSagaCompleted{TChild}" /> or
+    /// <see cref="ChildSagaFailed{TChild}" />
+    /// </summary>
+    protected object StartChild<TChild>(object message) where TChild : Saga
+    {
+        var childId = Persistence.Sagas.Children.ChildSagas.ChildIdFor(typeof(TChild), message);
+        (RunningChildren ??= []).Add(new ChildSagaLink(childId, typeof(TChild).FullName!));
+
+        var parent = new SagaParentLink(Persistence.Sagas.Children.ChildSagas.IdOf(this), GetType().FullName!);
+        return new Persistence.Sagas.Children.ChildSagaStart(message, childId, parent);
+    }
+
+    /// <summary>
+    /// SPIKE GH-5669. Cancel every child this saga started that is still running. Return the result as cascading
+    /// messages. The children are no longer waited for
+    /// </summary>
+    protected OutgoingMessages CancelChildren(string? reason = null)
+    {
+        var messages = new OutgoingMessages();
+        foreach (var child in RunningChildren ?? [])
+        {
+            messages.Add(Persistence.Sagas.Children.ChildSagas.CancelMessageFor(child, reason), new DeliveryOptions { SagaId = child.Id });
+        }
+
+        RunningChildren?.Clear();
+        return messages;
+    }
+
+    private bool _failed;
+    private string? _failure;
+
+    /// <summary>
+    /// SPIKE GH-5669. Complete this saga as a failure. A child saga then reports
+    /// <see cref="ChildSagaFailed{TChild}" /> to its parent instead of <see cref="ChildSagaCompleted{TChild}" />
+    /// </summary>
+    protected void MarkFailed(string? reason = null)
+    {
+        _failed = true;
+        _failure = reason;
+        MarkCompleted();
+    }
+
+    internal bool HasFailed(out string? reason)
+    {
+        reason = _failure;
+        return _failed;
+    }
+
+    /// <summary>Not called by application code: what a child saga does with a cancellation it declares no Handle for</summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public void CancelledByParent() => MarkCompleted();
 }
 
 #endregion

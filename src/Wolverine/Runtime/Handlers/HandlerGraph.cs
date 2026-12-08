@@ -937,6 +937,10 @@ public partial class HandlerGraph : ICodeFileCollectionWithServices, IWithFailur
         // GH-5701: the saga descriptions and flow diagrams read what each Compensate method covers from here
         CompensationCoverage = coverage;
 
+        // SPIKE GH-5669: child saga types, and the chain each gets for its parent's cancellation
+        calls.AddRange(Wolverine.Persistence.Sagas.Children.ChildSagas.FindCalls(calls, out var childSagaTypes));
+        ChildSagaTypes = childSagaTypes;
+
         if (methods.Length == 0)
         {
             logger.LogWarning(
@@ -1289,6 +1293,9 @@ public partial class HandlerGraph : ICodeFileCollectionWithServices, IWithFailur
     /// GH-5553. The messages each saga asks for the <see cref="Fault{T}" /> of. See <see cref="SagaFaultReplies" />
     /// </summary>
     internal SagaFaultReplies FaultReplies { get; private set; } = SagaFaultReplies.None;
+
+    /// <summary>SPIKE GH-5669. Saga types some parent saga hears back from</summary>
+    internal IReadOnlySet<Type> ChildSagaTypes { get; private set; } = new HashSet<Type>();
 
     /// <summary>
     /// GH-5553. Once routing is known: a saga does not ask for the fault of a <c>T</c> when this application already

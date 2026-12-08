@@ -304,7 +304,7 @@ public partial class SagaChain : HandlerChain
         StartingCalls = findByNames(Start, Starts, StartOrHandle, StartsOrHandles);
 
         ExistingCalls = findByNames(Orchestrate, Orchestrates, StartOrHandle, StartsOrHandles, Handle, Handles,
-            Consume, Consumes);
+            Consume, Consumes, nameof(Saga.CancelledByParent));
 
         CompensateCalls = findByNames(SagaCompensations.Compensate);
         if (CompensateCalls.Length != 0 && ExistingCalls.Length != 0)
@@ -404,6 +404,9 @@ public partial class SagaChain : HandlerChain
 
         // GH-5673: a reply about an undo message for a saga that has gone has nothing left to unwind
         if (IsUndoReplyChain) return SagaMissingBehavior.Discard;
+
+        // SPIKE GH-5669: a report for a parent that has gone, or a cancellation for a child that has
+        if (IsChildReportChain || IsChildCancelChain) return SagaMissingBehavior.Discard;
 
         if (MessageType.HasAttribute<DiscardIfSagaMissingAttribute>() ||
             SagaHandlerCalls().Any(x => x.Method.HasAttribute<DiscardIfSagaMissingAttribute>()))
@@ -565,8 +568,29 @@ public partial class SagaChain : HandlerChain
         // GH-6257: a new actor's declared reminders, and any it scheduled, go in with it
         if (IsActor) frames.Add(actorsFeature.FlushRemindersFrame(sagaVariable, true));
 
+        // SPIKE GH-5669
+        frames.AddRange(childSagaFramesBeforeSave(sagaVariable, true));
+
         var ifNotCompleted = buildFrameForConditionalInsert(sagaVariable, frameProvider, container, retainsCompletedSagas);
         frames.Add(ifNotCompleted);
+    }
+
+    // SPIKE GH-5669: this chain's saga is started as a child by some parent saga
+    private bool isChildSaga => _options?.HandlerGraph.ChildSagaTypes.Contains(SagaType) == true;
+
+    // SPIKE GH-5669: this chain is a parent's chain for a child's report
+    internal bool IsChildReportChain => Children.ChildSagas.ChildTypeOfReport(MessageType) != null;
+
+    // SPIKE GH-5669: this chain is a child's chain for its parent's cancellation
+    internal bool IsChildCancelChain => Children.ChildSagas.IsCancel(MessageType);
+
+    private IEnumerable<Frame> childSagaFramesBeforeSave(Variable saga, bool starting)
+    {
+        if (!isChildSaga) yield break;
+        if (starting) yield return new Children.CaptureParentSagaFrame(saga);
+
+        // A child its parent cancelled does not report back: the parent asked
+        if (!IsChildCancelChain) yield return new Children.ReportToParentSagaFrame(saga);
     }
 
     // GH-5673: this chain is a compensating saga's sequential-unwind replies
@@ -662,6 +686,9 @@ public partial class SagaChain : HandlerChain
             // GH-6257: a new actor's declared reminders, and any it scheduled, go in with it
             if (IsActor) yield return actorsFeature.FlushRemindersFrame(saga, true);
 
+            // SPIKE GH-5669
+            foreach (var frame in childSagaFramesBeforeSave(saga, true)) yield return frame;
+
             var ifNotCompleted = buildFrameForConditionalInsert(saga, frameProvider, container, retainsCompletedSagas);
             yield return ifNotCompleted;
         }
@@ -695,6 +722,10 @@ public partial class SagaChain : HandlerChain
         yield return new SetSagaIdFrame(sagaId, SagaType);
 
         var handlerFrames = new List<Frame>();
+
+        // SPIKE GH-5669: a parent hears from each child once
+        if (IsChildReportChain) handlerFrames.Add(new Children.ChildReportGuardFrame(saga, MessageType));
+
         foreach (var call in ExistingCalls)
         {
             handlerFrames.Add(call);
@@ -745,6 +776,9 @@ public partial class SagaChain : HandlerChain
 
         // GH-6257: the actor's reminder changes ride the transaction that saves the actor
         if (IsActor) body.Add(actorsFeature.FlushRemindersFrame(saga, false));
+
+        // SPIKE GH-5669
+        body.AddRange(childSagaFramesBeforeSave(saga, false));
 
         body.Add(new SagaStoreOrDeleteFrame(saga, update, delete, retainsCompletedSagas));
 
