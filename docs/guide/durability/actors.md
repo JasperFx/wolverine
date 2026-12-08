@@ -177,6 +177,41 @@ The actor's slot is a hash of that whole identity, so a tenant's actors spread o
 rather keep all of a tenant's actors on the same node (each one still in its own mailbox), opt in with
 `[Actor("device", TenantPlacement = true)]`.
 
+<!-- Jeremy to review -->
+### Pinning and Pausing a Slot <Badge type="tip" text="7.0" />
+
+You can't pin one actor to one node, and that's on purpose. An actor's slot is a function of its identity (or of its
+tenant, with `TenantPlacement`), and every sender works out the slot from the identity without looking anything up, so
+there's nowhere to record "this one actor lives over there". If you're coming from Orleans or Akka.NET, "move this actor
+to that node" is probably one of the first things you'll ask for, and the answer in Wolverine is one level up: **a slot
+can be pinned**.
+
+Each slot is owned by its exclusive listener, which is an [agent](/guide/durability/leadership-and-troubleshooting) like
+any other, so you can pin a slot to a node or pause it exactly as you would any agent. The agent Uri of each slot is in
+the actor type's `ActorDescriptor.Topology.SlotAgents` (it's `wolverine-listener://{transport}/{slot endpoint name}`):
+
+```cs
+var runtime = host.Services.GetRequiredService<IWolverineRuntime>();
+
+var restrictions = new AgentRestrictions();
+
+// Run the first imports slot on node 3, say the one with the big disk
+restrictions.PinAgent(new Uri("wolverine-listener://postgresql/imports1"), 3);
+
+// Or hold every actor in a slot still
+// restrictions.PauseAgent(new Uri("wolverine-listener://postgresql/imports2"));
+
+await runtime.Agents.ApplyRestrictionsAsync(restrictions, CancellationToken.None);
+```
+
+Pinning or pausing a slot does it to **every** actor in that slot, not just the one you were thinking of. If what you
+want is "the imports run on that node", give the actor type slots of its own with `ForActor<T>(x => x.GlobalPartitioned(...))`,
+as `ImportActor` gets in the configuration at the top of this page, and pin those slots: nothing else lives in them.
+
+To see where an actor is right now, `IActorRegistry.FindAsync()` returns an `ActorSnapshot` whose `OwningNodeNumber` is
+the assigned number of the node that owns the actor's slot, read from the agent assignments Wolverine persists with
+the nodes. It's null while the slot isn't assigned to any node, and outside of `Balanced` mode.
+
 ::: warning
 An actor's slot has to depend only on its identity, or two nodes could load the same actor. Wolverine sets the
 `GroupId` of every message to an actor itself, and refuses a message to an actor that was sent with a different
@@ -411,7 +446,8 @@ public record RunBackfill(string Id, int Pages);
 
 `IActorRegistry.CancelStepAsync(actor)` cancels the running step right away, because a "please stop" message would just
 wait in the mailbox behind the step it's trying to stop. `IActorRegistry.ProgressOf(actor)` gives you the latest
-`ActorProgress`, and any `IActorProgressObserver` you register in the container is told when a step starts, makes
+`ActorProgress` when this node owns the actor's slot, and `ProgressAsync(actor)` <Badge type="tip" text="7.0" /> answers from
+any node by asking the node that owns the slot. Any `IActorProgressObserver` you register in the container is told when a step starts, makes
 progress, completes, fails or is cancelled.
 
 <!-- Jeremy to review -->
@@ -445,7 +481,8 @@ expectation, and tools like CritterWatch decide what to do when a step misses it
 Make each run of a job its own actor (say, `actor://import/{runId}`), so a dry run and the real run never collide. For
 heavy work, give the actor type slots of its own with only one actor running in each, as `ImportActor` gets in the
 configuration at the top of this page. Pinning one actor to one node isn't supported, so an import should read its
-file from shared storage, not from one node's local disk.
+file from shared storage, not from one node's local disk, or you can [pin the import type's own slots](#pinning-and-pausing-a-slot)
+to the node that has the disk.
 
 ## Keeping Completed Actors
 
@@ -502,7 +539,7 @@ opts.UseActors(actors =>
 | `IdleTimeout`       | How long an idle actor stays in memory before it's passivated, or null to keep it                                       |
 | `KeepCompletedFor`  | How long a completed actor's registry row is kept, or null when it's deleted right away                                 |
 | `ExpectProgressWithin` | How long a long-running step of this type may go without reporting progress, or null when nothing is declared |
-| `Topology`          | The topology's `Name`, its `SlotCount`, `HasOwnSlots` for a type with slots of its own, `MaxConcurrentActorsPerSlot`, and the Uri of each slot's endpoint in `SlotEndpoints` |
+| `Topology`          | The topology's `Name`, its `SlotCount`, `HasOwnSlots` for a type with slots of its own, `MaxConcurrentActorsPerSlot`, and the Uri of each slot's endpoint in `SlotEndpoints` and of its agent in `SlotAgents` |
 | `Reminders`         | Each `[ActorReminder]`: its `Name`, `MessageType`, and its `Interval` or `Cron`                                          |
 | `StepMessages`      | The message types whose handler takes an `ActorStep`, so the actors that report progress and accept `CancelStepAsync()` |
 | `Declared`          | Each well-known actor from `Declare()`: the `MessageType` that starts it and the `Identity` of the actor it starts       |

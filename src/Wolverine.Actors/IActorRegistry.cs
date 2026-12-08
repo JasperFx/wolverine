@@ -2,6 +2,7 @@ using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.Extensions.Logging;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Agents;
 
 namespace Wolverine.Actors;
 
@@ -37,6 +38,35 @@ public sealed record ActorControlResult(Uri Actor, ActorControlOutcome Outcome, 
 public sealed record ActorSnapshot(ActorRecord Record, int Slot, bool LoadedOnThisNode)
 {
     public Uri Actor => new(Record.Uri);
+
+    /// <summary>
+    ///     GH-6337. The assigned node number of the node that owns the actor's slot, from the agent assignments persisted
+    ///     with the nodes. Null when the slot is not assigned to any node right now, or when the host is not in
+    ///     <see cref="DurabilityMode.Balanced" /> mode
+    /// </summary>
+    public int? OwningNodeNumber { get; init; }
+}
+
+/// <summary>
+///     GH-6337. Asks the node that owns an actor's slot for the progress of the actor's long-running step. Sent by
+///     <see cref="IActorRegistry.ProgressAsync" />; not meant to be used directly
+/// </summary>
+public record QueryActorProgress(string ActorUri) : IAgentCommand
+{
+    public Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken)
+    {
+        var progress = runtime is WolverineRuntime { Actors: ActorRuntime actors } ? actors.LocalProgressOf(ActorUri) : null;
+        return Task.FromResult<AgentCommands>([new ActorProgressReport(ActorUri, progress)]);
+    }
+}
+
+/// <summary>
+///     GH-6337. The answer to <see cref="QueryActorProgress" />
+/// </summary>
+public record ActorProgressReport(string ActorUri, ActorProgress? Progress) : IAgentCommand
+{
+    public Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken) =>
+        Task.FromResult(AgentCommands.Empty);
 }
 
 /// <summary>
@@ -93,9 +123,18 @@ public interface IActorRegistry
     Task<ActorControlResult> CancelStepAsync(Uri actor, CancellationToken token = default);
 
     /// <summary>
-    ///     GH-6259. The latest progress of the actor's long-running step, when this node owns its slot and it ran one
+    ///     GH-6259. The latest progress of the actor's long-running step, when this node owns its slot and it ran one.
+    ///     The cheap local read; <see cref="ProgressAsync" /> asks the node that owns the slot
     /// </summary>
     ActorProgress? ProgressOf(Uri actor);
+
+    /// <summary>
+    ///     GH-6337. The latest progress of the actor's long-running step from any node: answered here when this node owns
+    ///     the actor's slot, and otherwise by asking the node that owns it. Null when the actor never ran a step on that
+    ///     node, its slot is not assigned right now, or the owning node could not be reached
+    /// </summary>
+    Task<ActorProgress?> ProgressAsync(Uri actor, CancellationToken token = default) =>
+        Task.FromResult(ProgressOf(actor));
 }
 
 /// <summary>
@@ -159,21 +198,44 @@ internal sealed class ActorRegistry : IActorRegistry
         var record = await actors.Store.FindAsync(identity, token);
         if (record == null) return null;
 
-        return snapshotOf(record);
+        return await snapshotOfAsync(record, token);
     }
 
-    private ActorSnapshot snapshotOf(ActorRecord record)
+    private async Task<ActorSnapshot> snapshotOfAsync(ActorRecord record, CancellationToken token)
     {
         var slot = -1;
         var loaded = false;
+        WolverineNode? owner = null;
         if (actors.TryResolve(record.Uri, out var type, out _, out var tenant))
         {
             var actorSlot = actors.SlotFor(type, record.Uri, tenant);
             slot = actorSlot.Index;
             loaded = actorSlot.TryFind(record.Uri, out var activation) && activation.IsLoaded;
+            owner = await ownerOfAsync(actorSlot, token);
         }
 
-        return new ActorSnapshot(record, slot, loaded);
+        return new ActorSnapshot(record, slot, loaded) { OwningNodeNumber = owner?.AssignedNodeNumber };
+    }
+
+    /// <summary>
+    ///     GH-6337. The node that owns a slot in Balanced mode: the one whose persisted agent assignments include the
+    ///     slot's exclusive listener. Null in any other mode, or while the slot is unassigned
+    /// </summary>
+    private async Task<WolverineNode?> ownerOfAsync(ActorSlot slot, CancellationToken token)
+    {
+        if (_runtime is not WolverineRuntime wolverine || wolverine.Options.Durability.Mode != DurabilityMode.Balanced)
+        {
+            return null;
+        }
+
+        var agent = ExclusiveListenerAgent.AgentUriFor(slot.External);
+        var nodes = await wolverine.Storage.Nodes.LoadAllNodesAsync(token);
+        var staleTime = DateTimeOffset.UtcNow.Subtract(wolverine.Options.Durability.StaleNodeTimeout);
+
+        return nodes.Where(x => x.ActiveAgents.Contains(agent))
+            .OrderByDescending(x => x.LastHealthCheck >= staleTime)
+            .ThenByDescending(x => x.LastHealthCheck)
+            .FirstOrDefault();
     }
 
     public Task<ActorPage> QueryAsync(ActorQuery query, CancellationToken token = default)
@@ -291,12 +353,32 @@ internal sealed class ActorRegistry : IActorRegistry
             $"Actor {identity} is not running a step on this node");
     }
 
-    public ActorProgress? ProgressOf(Uri actor)
+    public ActorProgress? ProgressOf(Uri actor) => actors.LocalProgressOf(actor.ToString());
+
+    public async Task<ActorProgress?> ProgressAsync(Uri actor, CancellationToken token = default)
     {
         var identity = actor.ToString();
         if (!actors.TryResolve(identity, out var type, out _, out var tenant)) return null;
 
-        return actors.SlotFor(type, identity, tenant).TryFind(identity, out var activation) ? activation.Progress : null;
+        var slot = actors.SlotFor(type, identity, tenant);
+        if (slot.IsOwned) return actors.LocalProgressOf(identity);
+
+        var owner = await ownerOfAsync(slot, token);
+        if (owner?.ControlUri == null || owner.NodeId == _runtime.Options.UniqueNodeId) return null;
+
+        try
+        {
+            var report = await _runtime.Agents.InvokeAsync<ActorProgressReport>(
+                new NodeDestination(owner.NodeId, owner.ControlUri), new QueryActorProgress(identity), 10.Seconds());
+
+            return report?.Progress;
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            _runtime.Logger.LogWarning(e, "Could not ask node {Node} for the progress of actor {Actor}",
+                owner.AssignedNodeNumber, identity);
+            return null;
+        }
     }
 }
 

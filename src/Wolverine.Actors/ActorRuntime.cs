@@ -198,7 +198,9 @@ internal sealed class ActorRuntime : IActorsRuntime
                 SlotCount = topology.Slots.Length,
                 HasOwnSlots = !ReferenceEquals(topology, Options.Topology),
                 MaxConcurrentActorsPerSlot = topology.MaxConcurrentActorsPerSlot,
-                SlotEndpoints = topology.Slots.Select(x => x.External.Uri.ToString()).ToList()
+                SlotEndpoints = topology.Slots.Select(x => x.External.Uri.ToString()).ToList(),
+                SlotAgents = topology.Slots
+                    .Select(x => Wolverine.Runtime.Agents.ExclusiveListenerAgent.AgentUriFor(x.External).ToString()).ToList()
             }
         };
 
@@ -269,6 +271,15 @@ internal sealed class ActorRuntime : IActorsRuntime
     public ActorSlot SlotFor(ActorType type, string identity, string? tenantId)
     {
         return type.Topology.SlotFor(type.PlacementKeyFor(identity, tenantId));
+    }
+
+    /// <summary>
+    ///     GH-6259 / GH-6337. The latest progress of an actor's long-running step on this node, or null
+    /// </summary>
+    public ActorProgress? LocalProgressOf(string identity)
+    {
+        if (!TryResolve(identity, out var type, out _, out var tenant)) return null;
+        return SlotFor(type, identity, tenant).TryFind(identity, out var activation) ? activation.Progress : null;
     }
 
     /// <summary>

@@ -19,8 +19,15 @@ internal class ExclusiveListenerAgent : IAgent
         // Include the endpoint's transport scheme so two endpoints that share the same logical
         // EndpointName across different transports (e.g. a "critterwatch" queue on both Rabbit and
         // SQS) don't collapse to the same agent Uri and collide in the family's ToDictionary. GH-3027.
-        Uri = new Uri($"{ExclusiveListenerFamily.SchemeName}://{_endpoint.Uri.Scheme}/{_endpoint.EndpointName}");
+        Uri = AgentUriFor(_endpoint);
     }
+
+    /// <summary>
+    ///     The agent Uri of the exclusive listener of <paramref name="endpoint" />. GH-6337: the actor registry finds the node
+    ///     that owns an actor's slot by looking for it in the persisted agent assignments
+    /// </summary>
+    internal static Uri AgentUriFor(Endpoint endpoint) =>
+        new($"{ExclusiveListenerFamily.SchemeName}://{endpoint.Uri.Scheme}/{endpoint.EndpointName}");
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {

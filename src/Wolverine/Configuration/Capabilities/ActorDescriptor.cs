@@ -80,6 +80,13 @@ public class ActorTopologyDescriptor
     /// already reads
     /// </summary>
     public List<string> SlotEndpoints { get; set; } = [];
+
+    /// <summary>
+    /// GH-6337. The agent Uri of each slot's exclusive listener, by slot number. A slot is an agent like any other, so
+    /// it can be pinned to a node or paused with <c>IAgentRuntime.ApplyRestrictionsAsync()</c>, which moves or holds
+    /// every actor in that slot
+    /// </summary>
+    public List<string> SlotAgents { get; set; } = [];
 }
 
 /// <summary>

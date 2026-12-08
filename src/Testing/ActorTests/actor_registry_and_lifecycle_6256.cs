@@ -105,6 +105,9 @@ public abstract class actor_registry_and_lifecycle_6256<TBackend> : IAsyncLifeti
         snapshot.Record.Status.ShouldBe(ActorStatus.Active);
         snapshot.Record.PlacementHash.ShouldBe(ActorIdentity.PlacementHash($"actor://counter/{id}"));
         snapshot.LoadedOnThisNode.ShouldBeTrue();
+
+        // GH-6337. Only a Balanced host knows which node owns a slot
+        snapshot.OwningNodeNumber.ShouldBeNull();
     }
 
     [Fact]
