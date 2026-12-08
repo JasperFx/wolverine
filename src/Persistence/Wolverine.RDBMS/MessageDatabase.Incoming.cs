@@ -718,14 +718,14 @@ public abstract partial class MessageDatabase<T>
     }
 
     /// <summary>
-    /// Internal alias on top of <see cref="IsDuplicateEnvelopeException"/> for use by
-    /// other components in this assembly that need cross-provider unique-constraint
-    /// violation detection on inserts they own (e.g. the dynamic listener registry).
+    /// Alias on top of <see cref="IsDuplicateEnvelopeException"/> for components that need
+    /// cross-provider unique-constraint violation detection on inserts they own (e.g. the
+    /// dynamic listener registry, and the EF Core eager idempotency check since GH-6306).
     /// The underlying exception shape is the same regardless of which table fired
     /// the unique constraint, so the per-provider <c>isExceptionFromDuplicateEnvelope</c>
     /// override is reused as-is.
     /// </summary>
-    internal bool IsUniqueConstraintViolation(Exception ex) => IsDuplicateEnvelopeException(ex);
+    public bool IsUniqueConstraintViolation(Exception ex) => IsDuplicateEnvelopeException(ex);
 
     protected abstract bool isExceptionFromDuplicateEnvelope(Exception ex);
 }

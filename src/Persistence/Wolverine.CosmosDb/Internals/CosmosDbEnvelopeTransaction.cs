@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Azure.Cosmos;
 using Wolverine.Persistence.Durability;
 using Wolverine.Runtime;
@@ -42,7 +43,9 @@ public class CosmosDbEnvelopeTransaction : IEnvelopeTransaction
             envelope.Status = EnvelopeStatus.Handled;
             return true;
         }
-        catch (Exception)
+        // GH-6306: only a duplicate is a duplicate (409 Conflict). Any other failure -- throttling, a lost connection,
+        // a bad document -- propagates as itself rather than being reported as a DuplicateIncomingEnvelopeException
+        catch (CosmosException e) when (e.StatusCode == HttpStatusCode.Conflict)
         {
             return false;
         }

@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using Wolverine.Attributes;
 using Wolverine.Persistence.Durability;
 using Wolverine.Runtime.Serialization;
+using Wolverine.Transports;
 using Wolverine.Util;
 
 namespace Wolverine;
@@ -686,7 +687,11 @@ public partial class Envelope : IHasTenantId
             Data = [],
             OwnerId = 0,
             Status = EnvelopeStatus.Handled,
-            Destination = original.Destination,
+
+            // GH-6306: a message handled inline by InvokeAsync() has no destination, and received_at is NOT NULL
+            // on SQL Server, MySQL and Oracle (and part of the primary key under MessageIdentity.IdAndDestination
+            // everywhere). Without one the Handled row could not be written there at all
+            Destination = original.Destination ?? TransportConstants.UnknownDestination,
             MessageType = original.MessageType,
             KeepUntil = now.Add(settings.KeepAfterMessageHandling)
         };
