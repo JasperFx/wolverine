@@ -124,6 +124,48 @@ with your own metadata if you need to use a different status code like this:
     [ProducesResponseType(typeof(ProblemDetails), 418)]
 ```
 
+<!-- Jeremy to review -->
+<Badge type="tip" text="7.0" /> The attribute can also go on the `Validate` or `Before` method itself, where it says
+which status that method's `ProblemDetails` answers. A `ProblemDetails` status declared there replaces the default 400
+for that method:
+
+<!-- snippet: sample_declaring_the_status_of_a_problem_details_continuation -->
+<a id='snippet-sample_declaring_the_status_of_a_problem_details_continuation'></a>
+```cs
+public static class ReserveSeatEndpoint
+{
+    // Without the attribute, a ProblemDetails from a Validate or Before method is
+    // described as a 400. The attribute says which status this one really answers
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")]
+    public static ProblemDetails Validate(ReserveSeat command)
+    {
+        if (command.Number > 100)
+        {
+            return new ProblemDetails
+            {
+                Status = StatusCodes.Status409Conflict,
+                Detail = "That seat is already taken"
+            };
+        }
+
+        return WolverineContinue.NoProblems;
+    }
+
+    [WolverinePost("/problems/declared-status")]
+    public static string Post(ReserveSeat command) => "Reserved";
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/ProblemDetailsStatusEndpoints.cs#L10-L33' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_declaring_the_status_of_a_problem_details_continuation' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Wolverine also declares the problem statuses it knows an endpoint can answer, so a client generated from the OpenAPI
+document (NSwag, Kiota and the like) reads the problem body instead of throwing it away:
+
+* 422 on a [`MergePatch<T>` or `JsonPatchDocument<T>`](./patch) endpoint with a `ProblemDetails` continuation, the status
+  `ApplyToOrProblem()` answers
+* 412, and 428 with `RequireIfMatch`, on a [conditional write](./conditional-requests)
+* 404 when a missing resource is written as a problem ([below](#problemdetails-for-a-missing-resource))
+
 ### Using ProblemDetails with Marten aggregates
 
 Of course, if you are using [Marten's aggregates within your Wolverine http handlers](./marten), you also want to be able to validation using the aggregate's details in your middleware and this is perfectly possible like this:

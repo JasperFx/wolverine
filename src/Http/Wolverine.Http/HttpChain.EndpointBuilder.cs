@@ -1,12 +1,14 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using JasperFx.CodeGeneration;
+using JasperFx.CodeGeneration.Frames;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.Routing;
 using Wolverine.Http.Resources;
 
@@ -170,15 +172,7 @@ public partial class HttpChain : IEndpointConventionBuilder
             tryApplyAsEndpointMetadataProvider(created.VariableType, builder);
         }
 
-        // Set up OpenAPI data for ProblemDetails with status code 400 if not already exists
-        if (Middleware.SelectMany(x => x.Creates).Any(x => x.VariableType == typeof(ProblemDetails)))
-        {
-            if (!builder.Metadata.OfType<WolverineProducesResponseTypeMetadata>()
-                    .Any(x => x.Type != null && x.Type.CanBeCastTo<ProblemDetails>()))
-            {
-                builder.Metadata.Add(new ProducesProblemDetailsResponseTypeMetadata());
-            }
-        }
+        describeProblemDetailsContinuations(builder);
 
         if (RouteName.IsNotEmpty())
         {
@@ -202,6 +196,98 @@ public partial class HttpChain : IEndpointConventionBuilder
 
         Endpoint = (RouteEndpoint?)builder.Build();
         return Endpoint!;
+    }
+
+    /// <summary>
+    ///     The OpenAPI responses of the <c>Validate</c>, <c>Before</c> and middleware methods. A method returning
+    ///     <see cref="ProblemDetails" /> is described as a 400 problem unless it says otherwise.
+    /// </summary>
+    /// <remarks>
+    ///     GH-6292. The 400 used to be the only status a <see cref="ProblemDetails" /> continuation was ever described
+    ///     with, whatever its <see cref="ProblemDetails.Status" />, so a generated client threw away the problem body of
+    ///     any other status. Now:
+    ///     <list type="bullet">
+    ///         <item>
+    ///             <c>[ProducesResponseType]</c> (or any other response metadata attribute) on a middleware method is part
+    ///             of the endpoint's description. When it gives a <see cref="ProblemDetails" /> status, that replaces the
+    ///             default 400 for that method.
+    ///         </item>
+    ///         <item>
+    ///             A <see cref="MergePatch{T}" /> or <c>JsonPatchDocument&lt;T&gt;</c> endpoint with a
+    ///             <see cref="ProblemDetails" /> continuation also declares the 422 that <c>ApplyToOrProblem()</c> answers.
+    ///         </item>
+    ///     </list>
+    ///     The 404, 412 and 428 problems are declared where they are decided: the missing resource rules and
+    ///     <see cref="ConditionalRequestAttribute" />.
+    /// </remarks>
+    private void describeProblemDetailsContinuations(RouteEndpointBuilder builder)
+    {
+        var needsDefault400 = false;
+        var hasProblemDetailsContinuation = false;
+
+        foreach (var frame in Middleware)
+        {
+            var createsProblem = frame.Creates.Any(x => x.VariableType == typeof(ProblemDetails));
+            hasProblemDetailsContinuation |= createsProblem;
+
+            var declared = frame is MethodCall call ? responseMetadataOf(call.Method) : [];
+            foreach (var metadata in declared)
+            {
+                builder.Metadata.Add(metadata);
+            }
+
+            if (createsProblem && !declared.Any(declaresProblemDetails))
+            {
+                needsDefault400 = true;
+            }
+        }
+
+        // Set up OpenAPI data for ProblemDetails with status code 400 if not already exists
+        if (needsDefault400 && !builder.Metadata.OfType<WolverineProducesResponseTypeMetadata>()
+                .Any(x => x.Type != null && x.Type.CanBeCastTo<ProblemDetails>()))
+        {
+            builder.Metadata.Add(new ProducesProblemDetailsResponseTypeMetadata());
+        }
+
+        if (hasProblemDetailsContinuation && isPatchDocument(RequestType) && !declaresStatus(builder, 422))
+        {
+            builder.Metadata.Add(new ProducesProblemDetailsResponseTypeMetadata(StatusCodes.Status422UnprocessableEntity));
+        }
+    }
+
+    private static object[] responseMetadataOf(MethodInfo method)
+    {
+        return method.GetCustomAttributes(true)
+            .Where(x => x is IProducesResponseTypeMetadata or IApiResponseMetadataProvider)
+            .ToArray();
+    }
+
+    private static bool declaresProblemDetails(object metadata)
+    {
+        var type = metadata switch
+        {
+            IProducesResponseTypeMetadata produces => produces.Type,
+            IApiResponseMetadataProvider provider => provider.Type,
+            _ => null
+        };
+
+        return type != null && type.CanBeCastTo<ProblemDetails>();
+    }
+
+    private static bool declaresStatus(RouteEndpointBuilder builder, int statusCode)
+    {
+        return builder.Metadata.OfType<IProducesResponseTypeMetadata>().Any(x => x.StatusCode == statusCode)
+               || builder.Metadata.OfType<IApiResponseMetadataProvider>().Any(x => x.StatusCode == statusCode);
+    }
+
+    // JsonPatchDocument<T> lives in WolverineFx.Http.JsonPatch, which Wolverine.Http cannot reference
+    private const string JsonPatchDocumentTypeName = "Microsoft.AspNetCore.JsonPatch.SystemTextJson.JsonPatchDocument`1";
+
+    private static bool isPatchDocument(Type? type)
+    {
+        return MergePatchTypes.IsMergePatch(type) ||
+               type is { IsGenericType: true } &&
+               type.GetGenericTypeDefinition().FullName == JsonPatchDocumentTypeName;
     }
 
     private void establishResourceTypeMetadata(RouteEndpointBuilder builder)
@@ -338,7 +424,12 @@ public partial class HttpChain : IEndpointConventionBuilder
 
 internal class ProducesProblemDetailsResponseTypeMetadata : IProducesResponseTypeMetadata
 {
+    public ProducesProblemDetailsResponseTypeMetadata(int statusCode = StatusCodes.Status400BadRequest)
+    {
+        StatusCode = statusCode;
+    }
+
     public Type? Type => typeof(ProblemDetails);
-    public int StatusCode => 400;
+    public int StatusCode { get; }
     public IEnumerable<string> ContentTypes => new string[] {"application/problem+json" };
 }

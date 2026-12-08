@@ -50,6 +50,11 @@ with the document stores. `ApplyToOrProblem(target)` does the same and turns a p
 unknown or read-only member, `null` for a non-nullable value, a value of the wrong type -- into a 422 `ProblemDetails`,
 which stops the request when it is returned from a `Validate` or `Before` method.
 
+<!-- Jeremy to review -->
+The OpenAPI description of a `MergePatch<T>` or `JsonPatchDocument<T>` endpoint with a `ProblemDetails` continuation
+declares that 422 as `application/problem+json`, next to the 400 every `ProblemDetails` continuation gets, so a
+generated client reads the problem body. See [ProblemDetails](./problemdetails).
+
 <!-- snippet: sample_testing_a_merge_patch -->
 <a id='snippet-sample_testing_a_merge_patch'></a>
 ```cs
