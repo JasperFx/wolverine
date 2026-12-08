@@ -25,6 +25,12 @@ public class NatsEnvelopeMapper : EnvelopeMapper<NatsMsg<byte[]>, NatsHeaders>, 
     {
         _destination = endpoint.Uri;
         _tenantMapper = tenantMapper;
+
+        // GH-6301: a reply-uri header wins, and without one the native reply subject is where the reply goes. A
+        // plain NATS requester (nats req, nats.ws, NATS.Net's RequestAsync) sends only the latter, and the default
+        // header reader used to overwrite it with null.
+        MapIncomingProperty(x => x.ReplyUri!,
+            (envelope, incoming) => envelope.ReplyUri = NatsReplyUri.Read(envelope, incoming.Headers, incoming.ReplyTo));
     }
 
     protected override void writeOutgoingHeader(NatsHeaders headers, string key, string value)
@@ -79,15 +85,6 @@ public class NatsEnvelopeMapper : EnvelopeMapper<NatsMsg<byte[]>, NatsHeaders>, 
             }
         }
 
-        if (!string.IsNullOrEmpty(incoming.ReplyTo))
-        {
-            EnvelopeSerializer.ReadDataElement(
-                envelope,
-                EnvelopeConstants.ReplyUriKey,
-                $"nats://subject/{incoming.ReplyTo}"
-            );
-        }
-
         if (incoming.Headers != null)
         {
             foreach (var header in incoming.Headers)
@@ -116,6 +113,10 @@ public class JetStreamEnvelopeMapper : EnvelopeMapper<INatsJSMsg<byte[]>, NatsHe
         _destination = endpoint.Uri;
         _tenantMapper = tenantMapper;
         _tenancy = new IncomingTenancy(endpoint, tenantMapper);
+
+        // GH-6301, see NatsEnvelopeMapper
+        MapIncomingProperty(x => x.ReplyUri!,
+            (envelope, incoming) => envelope.ReplyUri = NatsReplyUri.Read(envelope, incoming.Headers, incoming.ReplyTo));
     }
 
     /// <summary>
@@ -203,15 +204,6 @@ public class JetStreamEnvelopeMapper : EnvelopeMapper<INatsJSMsg<byte[]>, NatsHe
             }
         }
 
-        if (!string.IsNullOrEmpty(incoming.ReplyTo))
-        {
-            EnvelopeSerializer.ReadDataElement(
-                envelope,
-                EnvelopeConstants.ReplyUriKey,
-                $"nats://subject/{incoming.ReplyTo}"
-            );
-        }
-
         if (incoming.Metadata != null)
         {
             var metadata = incoming.Metadata.Value;
@@ -230,6 +222,43 @@ public class JetStreamEnvelopeMapper : EnvelopeMapper<INatsJSMsg<byte[]>, NatsHe
                 envelope.Headers[header.Key] = header.Value;
             }
         }
+    }
+}
+
+/// <summary>
+/// GH-6301. Where the reply to an incoming NATS message goes: the <c>reply-uri</c> header a Wolverine sender writes,
+/// or, without one, the native reply subject every NATS request carries.
+/// </summary>
+internal static class NatsReplyUri
+{
+    public static Uri? Read(Envelope envelope, NatsHeaders? headers, string? replyTo)
+    {
+        if (envelope.HasHeaders && envelope.Headers.TryGetValue(EnvelopeConstants.ReplyUriKey, out var copied) &&
+            !string.IsNullOrEmpty(copied))
+        {
+            return new Uri(copied);
+        }
+
+        if (headers != null && headers.TryGetValue(EnvelopeConstants.ReplyUriKey, out var values))
+        {
+            var header = values.ToString();
+            if (!string.IsNullOrEmpty(header))
+            {
+                return new Uri(header);
+            }
+        }
+
+        return IsRequesterReplySubject(replyTo) ? new Uri($"nats://subject/{replyTo}") : null;
+    }
+
+    /// <summary>
+    /// Whether a message's native reply subject is a requester waiting for an answer. A message a JetStream consumer
+    /// delivers carries the consumer's ack subject there instead, and a "reply" published to that would settle the
+    /// message.
+    /// </summary>
+    public static bool IsRequesterReplySubject(string? replyTo)
+    {
+        return !string.IsNullOrEmpty(replyTo) && !replyTo.StartsWith("$JS.ACK.", StringComparison.Ordinal);
     }
 }
 
