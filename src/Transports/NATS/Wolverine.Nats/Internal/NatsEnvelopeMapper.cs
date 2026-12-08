@@ -2,11 +2,13 @@ using NATS.Client.Core;
 using NATS.Client.JetStream;
 using Wolverine.Runtime.Serialization;
 using Wolverine.Transports;
+using Wolverine.Util;
 
 namespace Wolverine.Nats.Internal;
 
 public class NatsEnvelopeMapper : EnvelopeMapper<NatsMsg<byte[]>, NatsHeaders>
 {
+    private readonly NatsEndpoint _natsEndpoint;
     private readonly Uri _destination;
     private readonly ITenantSubjectMapper? _tenantMapper;
     private readonly IncomingTenancy _tenancy;
@@ -14,6 +16,7 @@ public class NatsEnvelopeMapper : EnvelopeMapper<NatsMsg<byte[]>, NatsHeaders>
     public NatsEnvelopeMapper(NatsEndpoint endpoint, ITenantSubjectMapper? tenantMapper = null)
         : base(endpoint)
     {
+        _natsEndpoint = endpoint;
         _destination = endpoint.Uri;
         _tenantMapper = tenantMapper;
         _tenancy = new IncomingTenancy(endpoint, tenantMapper);
@@ -33,6 +36,25 @@ public class NatsEnvelopeMapper : EnvelopeMapper<NatsMsg<byte[]>, NatsHeaders>
     {
         MapIncomingToEnvelope(envelope, incoming);
         _tenancy.Apply(envelope, incoming.Subject);
+        applyReply(envelope, incoming.ReplyTo);
+    }
+
+    // GH-6302. A request from a client that is not Wolverine has a NATS reply subject but none of Wolverine's
+    // headers. With RepliesWith<T>() on the listener, it is answered with T as if it had asked for T
+    private void applyReply(Envelope envelope, string? replyTo)
+    {
+        var replyType = _natsEndpoint.ReplyMessageType;
+        if (replyType == null || !NatsReplyUri.IsRequesterReplySubject(replyTo))
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(envelope.ReplyRequested))
+        {
+            envelope.ReplyRequested = replyType.ToMessageTypeName();
+        }
+
+        envelope.ReplyUri ??= new Uri($"{_destination.Scheme}://subject/{replyTo}");
     }
 
     protected override void writeOutgoingHeader(NatsHeaders headers, string key, string value)

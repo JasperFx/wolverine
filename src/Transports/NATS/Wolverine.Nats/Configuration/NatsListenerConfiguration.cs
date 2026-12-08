@@ -11,6 +11,38 @@ public class NatsListenerConfiguration
         : base(endpoint) { }
 
     /// <summary>
+    /// GH-6302. Answer requests from clients that are not Wolverine (<c>nats req</c>, nats.ws, NATS.Net's
+    /// <c>RequestAsync</c>) with the message of type <typeparamref name="T"/> the handler returns. Such a request
+    /// carries a NATS reply subject, but not the <c>reply-requested</c> header naming the response type that
+    /// Wolverine needs to send a reply; on this listener, a message with a reply subject and no such header is
+    /// handled as if it named <typeparamref name="T"/>. A request that has the header works as it always did.
+    /// Applies to core NATS listeners.
+    /// </summary>
+    /// <typeparam name="T">The response message type</typeparam>
+    /// <returns></returns>
+    public NatsListenerConfiguration RepliesWith<T>()
+    {
+        return RepliesWith(typeof(T));
+    }
+
+    /// <summary>
+    /// GH-6302. Answer requests from clients that are not Wolverine (<c>nats req</c>, nats.ws, NATS.Net's
+    /// <c>RequestAsync</c>) with the message of the <paramref name="responseType"/> the handler returns. Such a
+    /// request carries a NATS reply subject, but not the <c>reply-requested</c> header naming the response type that
+    /// Wolverine needs to send a reply; on this listener, a message with a reply subject and no such header is
+    /// handled as if it named <paramref name="responseType"/>. A request that has the header works as it always did.
+    /// Applies to core NATS listeners.
+    /// </summary>
+    /// <param name="responseType">The response message type</param>
+    /// <returns></returns>
+    public NatsListenerConfiguration RepliesWith(Type responseType)
+    {
+        ArgumentNullException.ThrowIfNull(responseType);
+        add(e => e.ReplyMessageType = responseType);
+        return this;
+    }
+
+    /// <summary>
     /// For a Durable JetStream listener: the most consumed messages the subscriber coalesces (for at
     /// most 5ms) into one batched inbox insert instead of one insert per message -- the same knob the
     /// RabbitMQ and Kafka listeners have. 1 reverts to strict message-at-a-time persistence. Ignored
