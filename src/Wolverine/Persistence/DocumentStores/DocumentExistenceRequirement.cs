@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Wolverine.Attributes;
 using Wolverine.Configuration;
 using Wolverine.Persistence.DocumentStores.Codegen;
+using Wolverine.Util;
 
 namespace Wolverine.Persistence.DocumentStores;
 
@@ -140,9 +141,9 @@ internal class DocumentExistenceCheckFrame : AsyncFrame
 
         writer.Write(_mustExist ? $"BLOCK:if (!{existsVar})" : $"BLOCK:if ({existsVar})");
         writer.WriteLine(
-            $"{_logger!.Usage}.LogWarning(\"{_sessionTypes.StoreName} data requirement failure: {{Message}}\", \"{msg}\");");
+            $"{_logger!.Usage}.LogWarning({$"{_sessionTypes.StoreName} data requirement failure: {{Message}}".ToStringLiteral()}, {msg.ToStringLiteral()});");
         writer.WriteLine(
-            $"throw new {typeof(RequiredDataMissingException).FullNameInCode()}(\"{msg}\");");
+            $"throw new {typeof(RequiredDataMissingException).FullNameInCode()}({msg.ToStringLiteral()});");
         writer.FinishBlock();
 
         Next?.GenerateCode(method, writer);
@@ -168,8 +169,8 @@ internal class DocumentExistenceCheckFrame : AsyncFrame
         // does not open Microsoft.Extensions.Logging. The array is the params object[] argument.
         writer.Write(_mustExist ? $"BLOCK:if not {existsVar} then" : $"BLOCK:if {existsVar} then");
         writer.Write(
-            $"{typeof(LoggerExtensions).FSharpName()}.{nameof(LoggerExtensions.LogWarning)}({_logger!.FSharpUsage}, \"{_sessionTypes.StoreName} data requirement failure: {{Message}}\", [| box \"{msg}\" |])");
-        writer.Write($"raise ({typeof(RequiredDataMissingException).FSharpName()}(\"{msg}\"))");
+            $"{typeof(LoggerExtensions).FSharpName()}.{nameof(LoggerExtensions.LogWarning)}({_logger!.FSharpUsage}, {$"{_sessionTypes.StoreName} data requirement failure: {{Message}}".ToStringLiteral()}, [| box {msg.ToStringLiteral()} |])");
+        writer.Write($"raise ({typeof(RequiredDataMissingException).FSharpName()}({msg.ToStringLiteral()}))");
         writer.FinishBlock();
 
         Next?.GenerateFSharpCode(method, writer);

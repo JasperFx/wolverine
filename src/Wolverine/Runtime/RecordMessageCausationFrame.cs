@@ -3,6 +3,7 @@ using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
 using JasperFx.Core;
 using Wolverine.Runtime.Handlers;
+using Wolverine.Util;
 
 namespace Wolverine.Runtime;
 
@@ -50,7 +51,7 @@ internal class RecordMessageCausationFrame : Frame
 
         // No handler calls to name (should not happen for a generated handler chain): fall back to the
         // two-argument overload, which reports the generated class name as it always has.
-        return _handlerTypeName.IsEmpty() ? args : $"{args}, \"{_handlerTypeName}\"";
+        return _handlerTypeName.IsEmpty() ? args : $"{args}, {_handlerTypeName.ToStringLiteral()}";
     }
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)

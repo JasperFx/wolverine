@@ -1,8 +1,10 @@
+using System.Text.RegularExpressions;
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using Wolverine.Configuration;
+using Wolverine.Util;
 
 namespace Wolverine.Runtime.Handlers;
 
@@ -27,8 +29,11 @@ internal class ReadEnvelopeHeaderFrame : SyncFrame
         _valueType = valueType;
         _isNullable = valueType.IsNullable();
         _rawType = _isNullable ? valueType.GetInnerTypeFromNullable() : valueType;
-        Variable = new Variable(valueType, $"envelopeHeader_{headerKey.Replace("-", "_")}", this);
+        Variable = new Variable(valueType, $"envelopeHeader_{toIdentifier(headerKey)}", this);
     }
+
+    // GH-6323: a header name may hold any character, so replace every non-identifier character
+    private static string toIdentifier(string headerKey) => Regex.Replace(headerKey, @"\W", "_");
 
     public Variable Variable { get; }
 
@@ -49,7 +54,7 @@ internal class ReadEnvelopeHeaderFrame : SyncFrame
     private void writeStringValue(ISourceWriter writer)
     {
         writer.Write(
-            $"context.Envelope!.TryGetHeader(\"{_headerKey}\", out var {Variable.Usage}_raw);");
+            $"context.Envelope!.TryGetHeader({_headerKey.ToStringLiteral()}, out var {Variable.Usage}_raw);");
         writer.Write($"var {Variable.Usage} = {Variable.Usage}_raw;");
     }
 
@@ -58,7 +63,7 @@ internal class ReadEnvelopeHeaderFrame : SyncFrame
         var typeName = _rawType.FullNameInCode();
 
         writer.Write(
-            $"context.Envelope!.TryGetHeader(\"{_headerKey}\", out var {Variable.Usage}_raw);");
+            $"context.Envelope!.TryGetHeader({_headerKey.ToStringLiteral()}, out var {Variable.Usage}_raw);");
         writer.Write($"{_valueType.FullNameInCode()} {Variable.Usage} = default;");
 
         if (_rawType.IsEnum)

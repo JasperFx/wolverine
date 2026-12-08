@@ -259,3 +259,13 @@ public class BindingNameEndpoints
     [WolverinePost("/fsharp/names/form")]
     public string Form([FromForm(Name = "user[name]")] string? name) => name ?? "";
 }
+
+/// <summary>
+///     GH-6323. A route pattern holding a backtick, which SourceWriter rewrites to a double quote, and a regex
+///     constraint's backslash. TagHttpHandlerFrame embeds the pattern as the <c>http.route</c> tag.
+/// </summary>
+public class RoutePatternEndpoints
+{
+    [WolverineGet(@"/fsharp/tick`d/{id:regex(^\d+$)}")]
+    public string Get(string id) => id;
+}
