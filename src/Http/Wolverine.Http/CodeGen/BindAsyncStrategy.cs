@@ -1,3 +1,4 @@
+using Wolverine.Configuration;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using JasperFx;
@@ -121,6 +122,47 @@ internal class BindAsyncFrame : AsyncFrame
 
         writer.WriteComment($"GH-6276: bind '{_parameterName}' with its static BindAsync()");
         writer.Write($"var {Variable.Usage} = await {declaringType}.BindAsync({arguments}).ConfigureAwait(false);");
+        writeNullCheck(method, writer);
+
+        Next?.GenerateCode(method, writer);
+    }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var handler = typeof(HttpHandler).FSharpName();
+        var arguments = _bindAsync.GetParameters().Length == 2
+            ? $"httpContext, {handler}.{nameof(HttpHandler.EndpointParameter)}(typeof<{_handlerType.FSharpName()}>, {_methodName.ToStringLiteral()}, {_position})"
+            : "httpContext";
+
+        writer.WriteComment($"GH-6276: bind '{_parameterName}' with its static BindAsync()");
+        writer.Write($"let! {Variable.Usage} = {_bindAsync.DeclaringType!.FSharpName()}.BindAsync({arguments})");
+
+        if (!_required)
+        {
+            Next?.GenerateFSharpCode(method, writer);
+            return;
+        }
+
+        writer.Write($"BLOCK:if isNull (box {Variable.Usage}) then");
+        writer.Write(
+            $"do! {handler}.{nameof(HttpHandler.WriteBindingValueParsingProblem)}(httpContext, \"BindAsync\", {_parameterName.ToStringLiteral()}, null, \"{Variable.VariableType.FullNameInCode()}\")");
+        writer.Write(FSharpEmitHelpers.AbortExpression(method));
+        writer.FinishBlock();
+        writer.Write("BLOCK:else");
+        if (Next != null)
+        {
+            Next.GenerateFSharpCode(method, writer);
+        }
+        else
+        {
+            writer.Write(FSharpEmitHelpers.AbortExpression(method));
+        }
+
+        writer.FinishBlock();
+    }
+
+    private void writeNullCheck(GeneratedMethod method, ISourceWriter writer)
+    {
 
         if (_required)
         {
@@ -130,8 +172,6 @@ internal class BindAsyncFrame : AsyncFrame
             writer.Write(method.ToExitStatement());
             writer.FinishBlock();
         }
-
-        Next?.GenerateCode(method, writer);
     }
 }
 
@@ -178,6 +218,23 @@ internal class ReadHeaderValuesFrame : AsyncFrame, IReadHttpFrame
         }
 
         return ParsedCollectionQueryStringValue.CanParse(type);
+    }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_elementType != typeof(string) || Mode != AssignMode.WriteToVariable)
+        {
+            throw new NotSupportedException(
+                "F# code generation supports binding a header collection of strings to a method argument only (GH-6276)");
+        }
+
+        writer.WriteComment($"GH-6276: every value of the '{Variable.Name}' header, repeated or comma separated");
+        var values = $"{typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.ReadHeaderValues)}(httpContext, {Variable.Name.ToStringLiteral()})";
+        writer.Write(_isArray
+            ? $"let {Variable.Usage} = {values}.ToArray()"
+            : $"let {Variable.Usage} = {values}");
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)

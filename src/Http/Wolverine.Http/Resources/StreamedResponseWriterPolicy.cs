@@ -125,4 +125,23 @@ internal class WriteStreamedResponseFrame : AsyncFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        // The NDJSON and array writers are inherited instance methods (qualified with `this`), the SSE ones static
+        var handler = typeof(HttpHandler).FSharpName();
+        var call = _streamed.Format switch
+        {
+            StreamFormat.NdJson => $"this.{nameof(HttpHandler.WriteNdJsonStreamAsync)}(httpContext, {_stream.FSharpUsage})",
+            StreamFormat.JsonArray => $"this.{nameof(HttpHandler.WriteJsonArrayStreamAsync)}(httpContext, {_stream.FSharpUsage})",
+            _ when StreamedResponse.TryReadSseItem(_streamed.ItemType, out _) =>
+                $"{handler}.{nameof(HttpHandler.WriteServerSentEventsAsync)}(httpContext, {_stream.FSharpUsage})",
+            _ => $"{handler}.{nameof(HttpHandler.WriteItemsAsServerSentEventsAsync)}(httpContext, {_stream.FSharpUsage})"
+        };
+
+        writer.WriteComment($"GH-6272: stream the response as {_streamed.ContentType}");
+        writer.Write(method.AsyncMode == AsyncMode.AsyncTask ? $"do! {call}" : call);
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

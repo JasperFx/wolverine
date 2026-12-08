@@ -51,6 +51,27 @@ internal class ReadClaimOrCookieFrame : AsyncFrame
             : $"httpContext.Request.Cookies[{key}]";
     }
 
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_rawType != typeof(string))
+        {
+            throw new NotSupportedException(
+                $"F# code generation does not yet support binding a parsed {_rawType.FullNameInCode()} from a claim or cookie (GH-6276); bind it as a string");
+        }
+
+        var key = _key.ToStringLiteral();
+        var source = _source == ClaimOrCookie.Claim
+            ? $"(match httpContext.User with | null -> null | user -> match user.FindFirst({key}) with | null -> null | claim -> claim.Value)"
+            : $"httpContext.Request.Cookies.[{key}]";
+
+        writer.WriteComment($"GH-6276: bind {Variable.Usage} from the {(_source == ClaimOrCookie.Claim ? "claim" : "cookie")} '{_key}'");
+        writer.Write(_defaultValueCode == null
+            ? $"let {Variable.Usage} = {source}"
+            : $"let {Variable.Usage} = match {source} with | null -> {_defaultValueCode} | value -> value");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.WriteComment($"GH-6276: bind {Variable.Usage} from the {(_source == ClaimOrCookie.Claim ? "claim" : "cookie")} '{_key}'");

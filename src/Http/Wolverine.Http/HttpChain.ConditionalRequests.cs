@@ -1,3 +1,4 @@
+using Wolverine.Configuration;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using JasperFx.CodeGeneration;
@@ -170,6 +171,14 @@ internal sealed record ConditionalRequestRules(
         return member != null;
     }
 
+    internal static string FSharpAccess(Variable variable, MemberInfo member)
+    {
+        var nullable = !variable.VariableType.IsValueType || variable.VariableType.IsNullable();
+        return nullable
+            ? $"(if isNull (box {variable.FSharpUsage}) then null else box {variable.FSharpUsage}.{member.Name})"
+            : $"(box {variable.FSharpUsage}.{member.Name})";
+    }
+
     internal static string Access(Variable variable, MemberInfo member)
     {
         // A reference type (or a nullable) may be null; the helpers treat a null version as no ETag
@@ -211,6 +220,22 @@ internal class WriteETagFrame : SyncFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("GH-6273: the ETag from the resource's version" + (_isRead ? ", and a 304 for a matching If-None-Match" : ""));
+        var call =
+            $"{typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.WriteETag)}(httpContext, {ConditionalRequestRules.FSharpAccess(_resource, _member)}, {(_isRead ? "true" : "false")})";
+
+        if (_isRead)
+        {
+            FSharpEmitHelpers.WriteAbortGuard(writer, method, call, Next);
+            return;
+        }
+
+        writer.Write($"{call} |> ignore");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 internal class CheckIfMatchFrame : AsyncFrame
@@ -242,5 +267,14 @@ internal class CheckIfMatchFrame : AsyncFrame
         writer.FinishBlock();
 
         Next?.GenerateCode(method, writer);
+    }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("GH-6273: compare If-Match with the loaded version, 412 on a mismatch");
+        var passed = $"{_entity!.FSharpUsage}_ifMatch";
+        writer.Write(
+            $"let! {passed} = {typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.CheckIfMatchAsync)}(httpContext, {ConditionalRequestRules.FSharpAccess(_entity!, _member)}, {(_required ? "true" : "false")})");
+        FSharpEmitHelpers.WriteAbortGuard(writer, method, $"not {passed}", Next);
     }
 }
