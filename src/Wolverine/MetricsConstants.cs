@@ -85,6 +85,14 @@ public class MetricsConstants
     // per chain, since each chain claims its own id (GH-5133).
     public const string MessageDeduplicationOutcomes = "wolverine.deduplication.outcomes";
 
+    // GH-5831. One measurement per gRPC call to a [Deduplicated] method that was refused as a duplicate or kept its
+    // claim, tagged with DeduplicationOutcomeKey, RpcServiceKey and RpcMethodKey. The gRPC twin of DeduplicationOutcomes.
+    public const string GrpcDeduplicationOutcomes = "wolverine.grpc.deduplication.outcomes";
+
+    // The OpenTelemetry RPC semantic convention names for the fully qualified gRPC service and the method within it
+    public const string RpcServiceKey = "rpc.service";
+    public const string RpcMethodKey = "rpc.method";
+
     public const string MessageHandlerKey = "wolverine.message.handler";
     public const string DatabaseKey = "database";
     public const string ServerKey = "server";

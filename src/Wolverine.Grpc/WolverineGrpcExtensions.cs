@@ -86,6 +86,8 @@ public static class WolverineGrpcExtensions
             new GrpcEndpointDescriptorSource(sp.GetRequiredService<IGrpcEndpointManifest>(),
                 sp.GetService<WolverineOptions>()));
 
+        // GH-5831. Injected into generated services that have a [Deduplicated] method
+        services.AddSingleton<GrpcDeduplicationOutcomes>();
         services.AddSingleton<WolverineGrpcExceptionInterceptor>();
         services.AddSingleton<WolverineGrpcServicePropagationInterceptor>();
         services.Configure<GrpcServiceOptions>(opts =>

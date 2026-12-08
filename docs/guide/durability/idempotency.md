@@ -610,7 +610,8 @@ as `claimed` too, so one message can be counted more than once.
 The same outcome is added to the message's span as a `wolverine.deduplication.{outcome}` event. Handlers generated
 ahead of time with `codegen write` start counting once they're generated again. HTTP endpoints count on
 `wolverine.http.deduplication.outcomes` instead, as described in
-[Idempotency Keys](/guide/http/deduplication#metrics-and-tracing). gRPC methods aren't counted.
+[Idempotency Keys](/guide/http/deduplication#metrics-and-tracing), and gRPC methods count on
+`wolverine.grpc.deduplication.outcomes`, as described in [gRPC deduplication](/guide/grpc/deduplication#metrics-and-tracing).
 
 ### Why a separate table
 
