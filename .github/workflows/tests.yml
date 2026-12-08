@@ -74,6 +74,8 @@ jobs:
         env:
           # The full matrix, one build target per line. Lines starting with # are comments.
           TESTS_MATRIX: |
+            # GH-6260: every actor specification on PostgreSQL, SQL Server and Rabbit MQ slots
+            CIActors
             # AWS is split three ways: the SQS project is far and away the heavier of the two, so it is further
             # split into its compliance batteries and everything else. See #3350.
             CIAWSSqs

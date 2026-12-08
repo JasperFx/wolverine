@@ -29,6 +29,7 @@ using Wolverine.Attributes;
 [assembly: InternalsVisibleTo("Wolverine.AmazonSqs.Tests")]
 [assembly: InternalsVisibleTo("Wolverine.AzureServiceBus.Tests")]
 [assembly: InternalsVisibleTo("PersistenceTests")]
+[assembly: InternalsVisibleTo("ActorTests")]
 [assembly: InternalsVisibleTo("EfCoreTests")]
 [assembly: InternalsVisibleTo("EfCoreTests.MultiTenancy")]
 [assembly: InternalsVisibleTo("MartenTests")]

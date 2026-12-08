@@ -213,6 +213,8 @@
     <Project Path="src/Samples/TestHarness/BankingService/BankingService.csproj" />
   </Folder>
   <Folder Name="/Testing/">
+    <!-- GH-6260: every actor specification on every actor backend (PostgreSQL, SQL Server, Rabbit MQ slots) -->
+    <Project Path="src/Testing/ActorTests/ActorTests.csproj" />
     <Project Path="src/Testing/BackPressureTests/BackPressureTests.csproj" />
     <Project Path="src/Testing/BuildTests/BuildTests.csproj" />
     <!-- GH-6188: the application CICommandLineSmoke runs the command line of (build/CommandLineSmoke.cs) -->

@@ -343,9 +343,35 @@ public partial class SagaChain : HandlerChain
 
         // .Concat(handlerReturnValueFrames)
 
-        return Middleware.Concat(container.TryCreateConstructorFrames(Handlers)).Concat(list).Concat(Postprocessors)
+        var frames = Middleware.Concat(container.TryCreateConstructorFrames(Handlers)).Concat(list).Concat(Postprocessors)
             .Concat(PostCommitPostprocessors) // GH-3975
             .ToList();
+
+        // GH-6255. Last of all, so it only runs once everything before it, the commit included, has succeeded
+        if (IsActor && _actorVariable != null)
+        {
+            frames.Add(new Wolverine.Actors.RetainActorFrame(_actorVariable));
+        }
+
+        return frames;
+    }
+
+    /// <summary>
+    /// GH-6255. Is this chain's saga an <see cref="Actor" />, kept in memory by the slot that owns it?
+    /// </summary>
+    public bool IsActor => Wolverine.Actors.ActorTypes.IsActorType(SagaType);
+
+    // GH-6255. The actor the generated code resolves or creates, handed back to the slot's memory at the end
+    private Variable? _actorVariable;
+
+    private Frame determineLoadFrame(IServiceContainer container, IPersistenceFrameProvider frameProvider, Variable sagaId)
+    {
+        if (IsActor && frameProvider is IActorPersistenceSupport actors)
+        {
+            return actors.DetermineActorLoadFrame(container, SagaType, sagaId);
+        }
+
+        return frameProvider.DetermineLoadFrame(container, SagaType, sagaId);
     }
 
     private WolverineOptions? _options;
@@ -423,7 +449,7 @@ public partial class SagaChain : HandlerChain
             : new PullSagaIdFromMessageFrame(MessageType, SagaType, SagaIdMember);
 
 
-        var load = frameProvider.DetermineLoadFrame(container, SagaType, findSagaId.Creates.First());
+        var load = determineLoadFrame(container, frameProvider, findSagaId.Creates.First());
 
         if (IdNotProvidedCalls.Length != 0)
         {
@@ -436,6 +462,7 @@ public partial class SagaChain : HandlerChain
         frames.Add(resolve);
         var saga = resolve.Saga;
         var sagaId = resolve.SagaId;
+        _actorVariable = saga;
 
         var startingFrames = DetermineSagaDoesNotExistSteps(sagaId, saga, frameProvider, container).ToArray();
         var existingFrames = DetermineSagaExistsSteps(sagaId, saga, frameProvider, container, messageVariable).ToArray();
@@ -502,6 +529,8 @@ public partial class SagaChain : HandlerChain
             sagaVariable = creator.Saga;
         }
 
+        _actorVariable = sagaVariable;
+
         foreach (var startingCall in StartingCalls)
         {
             frames.Add(startingCall);
@@ -527,6 +556,9 @@ public partial class SagaChain : HandlerChain
         if (usesReplacingTimeouts) frames.Add(new RecordSagaTimeoutsFrame(sagaVariable, false));
         // GH-5665
         if (recordHistory(sagaVariable, null, StartingCalls, SagaHistoryStep.Start) is { } record) frames.Add(record);
+
+        // GH-6257: a new actor's declared reminders, and any it scheduled, go in with it
+        if (IsActor) frames.Add(new Wolverine.Actors.FlushActorRemindersFrame(sagaVariable, true));
 
         var ifNotCompleted = buildFrameForConditionalInsert(sagaVariable, frameProvider, container, retainsCompletedSagas);
         frames.Add(ifNotCompleted);
@@ -622,6 +654,9 @@ public partial class SagaChain : HandlerChain
             // GH-5665
             if (recordHistory(saga, sagaId, StartingCalls, SagaHistoryStep.Start) is { } record) yield return record;
 
+            // GH-6257: a new actor's declared reminders, and any it scheduled, go in with it
+            if (IsActor) yield return new Wolverine.Actors.FlushActorRemindersFrame(saga, true);
+
             var ifNotCompleted = buildFrameForConditionalInsert(saga, frameProvider, container, retainsCompletedSagas);
             yield return ifNotCompleted;
         }
@@ -702,6 +737,9 @@ public partial class SagaChain : HandlerChain
 
         var update = frameProvider.DetermineUpdateFrame(saga, container);
         var delete = frameProvider.DetermineDeleteFrame(sagaId, saga, container);
+
+        // GH-6257: the actor's reminder changes ride the transaction that saves the actor
+        if (IsActor) body.Add(new Wolverine.Actors.FlushActorRemindersFrame(saga, false));
 
         body.Add(new SagaStoreOrDeleteFrame(saga, update, delete, retainsCompletedSagas));
 

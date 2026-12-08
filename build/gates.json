@@ -102,6 +102,23 @@
       "tracks": []
     },
     {
+      "name": "ActorTests",
+      "path": "src/Testing/ActorTests/ActorTests.csproj",
+      "ciTargets": "CIActors",
+      "workers": 1,
+      "frameworks": [
+        "net10.0"
+      ],
+      "postgres": "OwnDatabase",
+      "sqlServer": "OwnDatabase",
+      "services": [
+        "postgresql",
+        "sqlserver",
+        "rabbitmq"
+      ],
+      "tracks": []
+    },
+    {
       "name": "SqlServerTests",
       "path": "src/Persistence/SqlServerTests/SqlServerTests.csproj",
       "ciTargets": "CISqlServer, CISqlServerTransport",

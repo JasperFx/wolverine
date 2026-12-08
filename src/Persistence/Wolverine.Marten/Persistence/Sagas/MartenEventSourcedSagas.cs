@@ -52,5 +52,8 @@ internal static class MartenEventSourcedSagas
             _snapshot.MakeGenericMethod(sagaType).Invoke(options.Projections, [SnapshotLifecycle.Inline, null]);
             registration.Record(sagaType, ProjectionLifecycle.Inline);
         }
+
+        // GH-6258 / C4: event-sourced actors stay in memory between their messages through the store's write cache
+        Wolverine.Actors.ActorAggregateWriteCache.Enroll(options.Events.AggregateWriteCaching, sagaTypes);
     }
 }

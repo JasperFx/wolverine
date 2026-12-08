@@ -769,6 +769,7 @@ partial class Build
     // still runs somewhere.
 
     AbsolutePath PostgresqlTests => RootDirectory / "src" / "Persistence" / "PostgresqlTests" / "PostgresqlTests.csproj";
+    AbsolutePath ActorTests => RootDirectory / "src" / "Testing" / "ActorTests" / "ActorTests.csproj";
 
     static readonly string[] PostgresqlFeaturesShard =
     [
@@ -810,6 +811,21 @@ partial class Build
             RunTestProject(persistenceTests, frameworkOverride: "net10.0");
             RunTestProject(PostgresqlTests,
                 testFilter: excludeNamespaces([.. PostgresqlShard, .. PostgresqlFeaturesShard]));
+        });
+
+    /// <summary>
+    /// GH-6260. Every actor specification on every actor backend: PostgreSQL, SQL Server, and Rabbit MQ slots over
+    /// PostgreSQL. One serial suite (the actor types keep static records), ~9 minutes.
+    /// </summary>
+    Target CIActors => _ => _
+        .ProceedAfterFailure()
+        .Executes(() =>
+        {
+            LaunchDockerServices("postgresql", "sqlserver", "rabbitmq");
+            BuildTestProjects(ActorTests);
+            AwaitDockerServices("postgresql", "sqlserver", "rabbitmq");
+
+            RunTestProject(ActorTests);
         });
 
     /// <summary>

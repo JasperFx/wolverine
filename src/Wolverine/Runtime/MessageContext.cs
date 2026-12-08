@@ -1634,13 +1634,23 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         _rescheduled = false;
         _eagerIdempotencyStamped = false;
         Tracker = null;
+        PendingActorReminders = null;
     }
+
+    /// <summary>
+    ///     GH-6257. The actor reminder changes of the message being handled, written with the actor's state and applied
+    ///     to its slot's memory once the message succeeded
+    /// </summary>
+    internal Wolverine.Actors.PendingActorReminders? PendingActorReminders { get; set; }
 
     public void SetSagaId(object sagaId) => _sagaId = sagaId;
 
     private protected override DeliveryOptions? applySagaGrouping(DeliveryOptions? options, Type messageType)
     {
-        if (options?.SagaId != null || !Runtime.Options.MessagePartitioning.GroupsBySagaId(messageType)) return options;
+        // GH-6255. A message for an actor that carries no actor id of its own is for the actor handling this message,
+        // as with any saga, and its route needs that id to find the actor's slot
+        var forActor = Runtime is WolverineRuntime { Actors: { } actors } && actors.TypesHandling(messageType).Length != 0;
+        if (options?.SagaId != null || !(forActor || Runtime.Options.MessagePartitioning.GroupsBySagaId(messageType))) return options;
 
         // The same precedence TrackEnvelopeCorrelation stamps the outgoing saga id with
         var sagaId = _sagaId?.ToString() ?? Envelope?.SagaId;

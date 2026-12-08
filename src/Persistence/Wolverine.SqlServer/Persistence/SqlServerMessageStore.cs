@@ -116,6 +116,9 @@ public partial class SqlServerMessageStore : MessageDatabase<SqlConnection>, ICo
     // GH-3475. This provider creates the wolverine_native_scheduled table
     protected override bool NativeScheduledSupported => true;
 
+    // GH-6256. This provider creates the actor registry tables
+    protected override bool ActorsSupported => true;
+
     protected override void writeMessageIdArrayQueryList(DbCommandBuilder builder, Guid[] messageIds)
     {
         if (messageIds.Length == 1)
@@ -940,6 +943,12 @@ group by o.name, ps.index_id, i.name";
         if (NativeScheduledMessages.Enabled)
         {
             yield return new NativeScheduledTable(SchemaName);
+        }
+
+        // GH-6256. The actor registry -- Main store only, and only under opts.UseActors()
+        if (Durability.EnableActors && Role == MessageStoreRole.Main)
+        {
+            foreach (var table in ActorTables.For(SchemaName)) yield return table;
         }
 
         foreach (var table in _externalTables)

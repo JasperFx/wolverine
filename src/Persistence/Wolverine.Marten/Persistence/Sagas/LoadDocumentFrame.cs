@@ -65,6 +65,13 @@ internal class LoadDocumentFrame : AsyncFrame, IBatchableFrame
 
     public Variable Saga { get; }
 
+    /// <summary>
+    ///     GH-6255. Resolve an actor: the copy its slot keeps in memory, or else the stored document
+    /// </summary>
+    public bool InMemoryActor { get; set; }
+
+    private Variable? _context;
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         yield return _sagaId;
@@ -79,14 +86,26 @@ internal class LoadDocumentFrame : AsyncFrame, IBatchableFrame
         {
             yield return _batchQuery;
         }
+
+        if (InMemoryActor)
+        {
+            _context = chain.FindVariable(typeof(Wolverine.Runtime.MessageContext));
+            yield return _context;
+        }
     }
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.WriteLine("");
-        writer.WriteComment("Try to load the existing saga document");
-        if (_batchQueryItem == null)
+        if (InMemoryActor)
         {
+            writer.WriteComment("The actor's copy kept in memory by its slot, or else the stored document");
+            writer.Write(
+                $"var {Saga.Usage} = {typeof(Wolverine.Actors.ActorExecution).FullNameInCode()}.{nameof(Wolverine.Actors.ActorExecution.TakeInMemory)}<{Saga.VariableType.FullNameInCode()}>({_context!.Usage}) ?? await {_session!.Usage}.LoadAsync<{Saga.VariableType.FullNameInCode()}>({_sagaId.Usage}, {_cancellation!.Usage}).ConfigureAwait(false);");
+        }
+        else if (_batchQueryItem == null)
+        {
+            writer.WriteComment("Try to load the existing saga document");
             writer.Write(
                 $"var {Saga.Usage} = await {_session!.Usage}.LoadAsync<{Saga.VariableType.FullNameInCode()}>({_sagaId.Usage}, {_cancellation!.Usage}).ConfigureAwait(false);");
         }

@@ -31,6 +31,19 @@ public static class EnvelopeConstants
     public const string CausationIdKey = "causation-id";
 
     /// <summary>
+    ///     GH-6255. The identity of the actor a message is for, <c>actor://{name}/{id}</c>. A loose
+    ///     <see cref="Envelope.Headers" /> entry rather than a mapped envelope property, so it travels through every
+    ///     transport and the envelope serializer without changing any of them, and costs nothing for a message that is
+    ///     not for an actor.
+    /// </summary>
+    public const string ActorIdKey = "actor-id";
+
+    /// <summary>
+    ///     GH-6257. The name of the actor reminder an envelope delivers
+    /// </summary>
+    public const string ActorReminderKey = "actor-reminder";
+
+    /// <summary>
     ///     The W3C id of the failed processing attempt that an error handling continuation retried, requeued or
     ///     rescheduled. The next attempt's span carries it as an <see cref="System.Diagnostics.ActivityLink" />.
     ///     Deliberately a loose <see cref="Envelope.Headers" /> entry rather than a mapped envelope property, so an

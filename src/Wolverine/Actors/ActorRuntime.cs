@@ -1,0 +1,326 @@
+using ImTools;
+using JasperFx;
+using JasperFx.Core;
+using JasperFx.Core.Reflection;
+using Microsoft.Extensions.Logging;
+using Wolverine.ErrorHandling;
+using Wolverine.Persistence;
+using Wolverine.Persistence.Sagas;
+using Wolverine.Runtime;
+using Wolverine.Runtime.Handlers;
+
+namespace Wolverine.Actors;
+
+/// <summary>
+///     GH-6255. The actor types of an application and the slots they are placed on. Built once at startup, after the
+///     handler graph, and only when actors are turned on with <c>opts.UseActors(...)</c>.
+/// </summary>
+internal sealed class ActorRuntime
+{
+    private readonly ActorType[] _types;
+    private ImHashMap<Type, ActorType> _byType = ImHashMap<Type, ActorType>.Empty;
+    private ImHashMap<Type, ActorType[]> _byMessageType = ImHashMap<Type, ActorType[]>.Empty;
+    private readonly Dictionary<string, ActorType> _byAlias = new();
+
+    private ActorRuntime(WolverineRuntime runtime, ActorOptions options, ActorType[] types)
+    {
+        Runtime = runtime;
+        Options = options;
+        _types = types;
+
+        foreach (var type in types)
+        {
+            _byType = _byType.AddOrUpdate(type.Type, type);
+            _byAlias[type.Alias] = type;
+
+            foreach (var messageType in type.MessageTypes)
+            {
+                var existing = _byMessageType.TryFind(messageType, out var found) ? found : [];
+                _byMessageType = _byMessageType.AddOrUpdate(messageType, [..existing, type]);
+            }
+        }
+    }
+
+    public WolverineRuntime Runtime { get; }
+    public ActorOptions Options { get; }
+
+    public IReadOnlyList<ActorType> Types => _types;
+
+    public IEnumerable<ActorTopology> Topologies => Options.AllTopologies();
+
+    public ActorType? TypeFor(Type actorType) => _byType.TryFind(actorType, out var type) ? type : null;
+
+    public ActorType? TypeForAlias(string alias) => _byAlias.TryGetValue(alias, out var type) ? type : null;
+
+    public ActorType[] TypesHandling(Type messageType) =>
+        _byMessageType.TryFind(messageType, out var types) ? types : [];
+
+    public IEnumerable<ActorSlot> AllSlots() => Topologies.SelectMany(x => x.Slots);
+
+    /// <summary>
+    ///     Find the actor types among the handlers, and refuse anything that cannot run as an actor. Null when the
+    ///     application does not use actors.
+    /// </summary>
+    public static ActorRuntime? Build(WolverineRuntime runtime, IServiceContainer container)
+    {
+        var options = runtime.Options;
+        var actorChains = options.HandlerGraph.Chains.OfType<SagaChain>()
+            .Where(x => ActorTypes.IsActorType(x.SagaType))
+            .ToArray();
+
+        if (options.Actors == null)
+        {
+            if (actorChains.Length == 0) return null;
+
+            var names = actorChains.Select(x => x.SagaType.FullNameInCode()).Distinct().Join(", ");
+            throw new InvalidActorException(
+                $"Actor types were found ({names}), but actors are not turned on. Call opts.{nameof(WolverineOptions.UseActors)}(...) to configure the slots they are placed on.");
+        }
+
+        var actorOptions = options.Actors;
+
+        if (options.Durability.Mode is DurabilityMode.MediatorOnly or DurabilityMode.Serverless
+            or DurabilityMode.ServerlessWithOutbox && !options.LightweightMode)
+        {
+            throw new InvalidActorException(
+                $"Actors are placed on global partitioned slots owned by exclusive listener agents, and Durability.Mode {options.Durability.Mode} runs none. Run this host in Solo or Balanced mode, or remove opts.{nameof(WolverineOptions.UseActors)}()");
+        }
+
+        var defaultTopology = actorOptions.Topology;
+
+        var types = new Dictionary<Type, ActorType>();
+        foreach (var chain in actorChains)
+        {
+            if (!types.TryGetValue(chain.SagaType, out var type))
+            {
+                // GH-6259. An actor type may have slots of its own
+                var typeOptions = actorOptions.OptionsFor(chain.SagaType);
+                var topology = typeOptions.Topology ?? defaultTopology ?? throw new InvalidActorException(
+                    $"Actor type {chain.SagaType.FullNameInCode()} has no global partitioned topology: give opts.{nameof(WolverineOptions.UseActors)}() one, such as actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues(\"actors\", 8)), or the actor type its own with actors.ForActor<T>(x => x.GlobalPartitioned(...))");
+
+                type = new ActorType(chain.SagaType, topology)
+                {
+                    IdleTimeout = typeOptions.IdleTimeout,
+
+                    // GH-5632. Explicit, or as long as the actor type keeps its completed saga state
+                    KeepCompletedFor = typeOptions.KeepCompletedFor ?? SagaRetention.ExplicitFor(chain.SagaType) ??
+                        options.Durability.CompletedSagaRetention
+                };
+                types[chain.SagaType] = type;
+
+                type.Persistence = assertStorageCanHoldActors(options, container, chain);
+                assertNoIdNotProvided(chain.SagaType);
+            }
+
+            // One chain per message type: the actor's slot runs every handler of a message it receives
+            var others = options.HandlerGraph.ChainsFor(chain.MessageType).Where(x => !ReferenceEquals(x, chain)).ToArray();
+            if (others.Length != 0)
+            {
+                throw new InvalidActorException(
+                    $"Message type {chain.MessageType.FullNameInCode()} is handled by actor type {chain.SagaType.FullNameInCode()} and by {others.Select(x => x.Description).Join(", ")}. A message for an actor runs in the actor's mailbox on the node that owns the actor, so it cannot also be handled anywhere else. Use a separate message type.");
+            }
+
+            type.RegisterMessage(chain.MessageType, chain.SagaIdMember);
+
+            // The actor's topology routes exactly the message types its actors handle
+            type.Topology.Global.Message(chain.MessageType);
+
+            // GH-6255 / C2. A stale copy fails the version check. The copy is evicted with the failure, so one immediate
+            // retry loads the actor from storage and normally succeeds; anything after that is the application's own
+            // error handling
+            chain.OnException<ConcurrencyException>().RetryOnce();
+        }
+
+        foreach (var type in types.Values)
+        {
+            type.AssertDeclaredRemindersAreValid();
+        }
+
+        var duplicates = types.Values.GroupBy(x => x.Alias).Where(x => x.Count() > 1).ToArray();
+        if (duplicates.Length != 0)
+        {
+            var group = duplicates[0];
+            throw new InvalidActorException(
+                $"Actor types {group.Select(x => x.Type.FullNameInCode()).Join(", ")} share the alias '{group.Key}'. Give each one its own name with [Actor(\"...\")]");
+        }
+
+        foreach (var used in types.Values.Select(x => x.Topology).Distinct())
+        {
+            used.Global.AssertValidity();
+        }
+
+        return new ActorRuntime(runtime, actorOptions, types.Values.ToArray());
+    }
+
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Actor types come from handler discovery, which roots them.")]
+    private static void assertNoIdNotProvided(Type actorType)
+    {
+        if (actorType.GetMethods().Any(x => x.Name is SagaChain.IdNotProvided or SagaChain.IdNotProvided + "Async"))
+        {
+            throw new InvalidActorException(
+                $"Actor type {actorType.FullNameInCode()} declares {SagaChain.IdNotProvided}(), but a message for an actor must say which actor it is for: it is routed to that actor's slot by its id");
+        }
+    }
+
+    private static IActorPersistenceSupport assertStorageCanHoldActors(WolverineOptions options,
+        IServiceContainer container, SagaChain chain)
+    {
+        var provider = options.CodeGeneration.GetPersistenceProviders(chain, container);
+        var support = provider as IActorPersistenceSupport;
+        var reason = support != null
+            ? support.WhyActorIsNotSupported(chain.SagaType, container)
+            : $"its saga storage ({provider.GetType().FullNameInCode()}) has no optimistic concurrency check that Wolverine can rely on to fence a stale copy of an actor";
+
+        if (reason != null)
+        {
+            throw new InvalidActorException($"Actor type {chain.SagaType.FullNameInCode()} cannot be used: {reason}");
+        }
+
+        return support!;
+    }
+
+    /// <summary>
+    ///     GH-6256. The actor registry of the main message store
+    /// </summary>
+    public IActorStore Store => Runtime.Storage.Actors;
+
+    /// <summary>
+    ///     The actor type and id an identity names, or false for one that is not an actor of this application
+    /// </summary>
+    public bool TryResolve(string identity, out ActorType type, out string id, out string? tenantId)
+    {
+        type = null!;
+        id = null!;
+        tenantId = null;
+
+        if (!Uri.TryCreate(identity, UriKind.Absolute, out var uri)) return false;
+        if (!ActorIdentity.TryParse(uri, out var alias, out tenantId, out var parsed)) return false;
+
+        var found = TypeForAlias(alias);
+        if (found == null) return false;
+
+        type = found;
+        id = parsed;
+        return true;
+    }
+
+    /// <summary>
+    ///     The slot an actor is placed in
+    /// </summary>
+    public ActorSlot SlotFor(ActorType type, string identity, string? tenantId)
+    {
+        return type.Topology.SlotFor(type.PlacementKeyFor(identity, tenantId));
+    }
+
+    /// <summary>
+    ///     GH-6256. Record an actor in the registry after its first successful commit on this node. Never throws: the
+    ///     message already succeeded, and a failed write is tried again by the actor's next message
+    /// </summary>
+    internal async ValueTask RegisterAsync(ActorActivation activation, ActorType type, string id, string? tenantId,
+        CancellationToken token)
+    {
+        if (activation.IsRegistered) return;
+
+        if (await RegisterAsync(activation.ActorUri, type, id, tenantId, token).ConfigureAwait(false))
+        {
+            activation.IsRegistered = true;
+        }
+    }
+
+    internal async ValueTask<bool> RegisterAsync(string identity, ActorType type, string id, string? tenantId,
+        CancellationToken token)
+    {
+        if (!Store.Enabled) return false;
+
+        try
+        {
+            var record = type.RecordFor(identity, id, tenantId, DateTimeOffset.UtcNow);
+            await Store.RegisterAsync(record, token).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            Runtime.Logger.LogWarning(e, "Could not record actor {Actor} in the actor registry; its next message tries again",
+                identity);
+            return false;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6256. An actor completed: drop it from the registry, or keep a declared actor's row as Completed. Never
+    ///     throws, for the same reason as registering does
+    /// </summary>
+    internal async ValueTask CompleteAsync(string identity, CancellationToken token)
+    {
+        if (!Store.Enabled) return;
+
+        try
+        {
+            // GH-5632. A completed row is kept for as long as its actor type says, then purged by its slot
+            var now = DateTimeOffset.UtcNow;
+            DateTimeOffset? keepUntil = TryResolve(identity, out var type, out _, out _) && type.KeepCompletedFor is { } keep
+                ? now.Add(keep)
+                : null;
+
+            await Store.CompleteAsync(identity, now, keepUntil, token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            Runtime.Logger.LogWarning(e, "Could not mark completed actor {Actor} in the actor registry", identity);
+        }
+    }
+
+    /// <summary>
+    ///     GH-6256. Start the declared, well-known actors whose registry row is absent. Several nodes starting at once
+    ///     is safe: only the node that inserts the row sends the start message
+    /// </summary>
+    internal async Task DeclareWellKnownActorsAsync(CancellationToken token)
+    {
+        foreach (var message in Options.Declared)
+        {
+            var types = TypesHandling(message.GetType());
+            if (types.Length != 1)
+            {
+                throw new InvalidActorException(
+                    $"Declared actor message {message.GetType().FullNameInCode()} must start exactly one actor type, but {types.Length} actor types handle it");
+            }
+
+            var type = types[0];
+            var id = type.IdFor(message, null) ?? throw new InvalidActorException(
+                $"Declared actor message {message.GetType().FullNameInCode()} does not carry the id of the actor it starts");
+
+            var identity = type.IdentityFor(id, null);
+            var record = type.RecordFor(identity, id, null, DateTimeOffset.UtcNow) with { Declared = true };
+
+            if (await Store.DeclareAsync(record, token).ConfigureAwait(false))
+            {
+                Runtime.Logger.LogInformation("Starting declared actor {Actor}", identity);
+                await new MessageBus(Runtime).SendAsync(message).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>
+    ///     GH-6256. Forget every actor of a tenant: its registry rows here, and its copies on this node
+    /// </summary>
+    internal async Task<int> PurgeTenantAsync(string tenantId, CancellationToken token)
+    {
+        var tenant = ActorIdentity.NormalizeTenant(tenantId);
+        if (tenant == null) return 0;
+
+        foreach (var slot in AllSlots())
+        {
+            foreach (var activation in slot.Activations.ToArray())
+            {
+                if (TryResolve(activation.ActorUri, out _, out _, out var actorTenant) && actorTenant == tenant)
+                {
+                    activation.Evict();
+                    slot.TryRemoveIdle(activation, true);
+                }
+            }
+        }
+
+        return Store.Enabled ? await Store.DeleteTenantAsync(tenant, token).ConfigureAwait(false) : 0;
+    }
+}

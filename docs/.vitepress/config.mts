@@ -96,6 +96,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                         {text: 'Getting Started', link: '/introduction/getting-started'},
                         {text: 'Support Policy', link: '/introduction/support-policy'},
                         {text: 'Wolverine for MediatR Users', link: '/introduction/from-mediatr'},
+                        {text: 'Wolverine for Orleans and Akka.NET Users', link: '/introduction/from-orleans-and-akka'},
                         {text: 'Best Practices', link: '/introduction/best-practices'},
                         {text: 'Migrating to Wolverine', link: '/guide/migrating-to-wolverine'},
                     ]
@@ -388,6 +389,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                         {text: 'Node Roles: HTTP, Messaging and Durability Nodes', link: '/guide/durability/node-roles'},
                         {text: 'Sagas', link: '/guide/durability/sagas'},
                         {text: 'Event-Sourced Sagas', link: '/guide/durability/event-sourced-sagas'},
+                        {text: 'Actors', link: '/guide/durability/actors'},
                         {text: 'Unit Testing Aggregate Handlers', link: '/guide/durability/unit-testing-aggregate-handlers'},
                         {text: 'Marten Integration', link: '/guide/durability/marten/',  collapsed: false, items: [
                                 {text: 'Transactional Middleware', link: '/guide/durability/marten/transactional-middleware'},

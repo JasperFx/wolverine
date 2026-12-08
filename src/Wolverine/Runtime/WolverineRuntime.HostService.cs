@@ -316,6 +316,10 @@ public partial class WolverineRuntime
             // Build up the message handlers
             Handlers.Compile(Options, _container);
 
+            // GH-6255. The actor types among the handlers, refused here if anything about them cannot run as an actor,
+            // and before any listener or agent can start
+            Actors = Wolverine.Actors.ActorRuntime.Build(this, _container);
+
             // GH-5138. A BatchMessagesOf<T>() batch is a member of T's handler group. When T has handler chains of its
             // own, the batch gets a local queue of its own next to theirs. Done before the messaging transports start so
             // the new queue still receives the durable/local-queue endpoint policies.
@@ -495,6 +499,13 @@ public partial class WolverineRuntime
             await Observer.RuntimeIsFullyStarted();
             _hasStarted = true;
             _fullyStarted.TrySetResult();
+
+            // GH-6256. Declared, well-known actors whose registry row is absent are started once, whichever node gets there
+            // first. Not in a lightweight run, which only reads metadata
+            if (Actors != null && !Options.LightweightMode && mode is DurabilityMode.Solo or DurabilityMode.Balanced)
+            {
+                await Actors.DeclareWellKnownActorsAsync(Cancellation);
+            }
 
             // GH-5723: created after everything the startup built, so the container disposes it before any of them
             _container.Services.GetService(typeof(StopWolverineBeforeItsServicesAreDisposed));
