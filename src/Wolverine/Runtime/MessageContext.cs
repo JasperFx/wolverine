@@ -179,6 +179,15 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
 
     public async Task PersistHandledAsync()
     {
+        // GH-6304. The envelope already has its inbox row, so inserting it again could only collide with it:
+        // - the eager idempotency check put a Handled row into the handler's own transaction, which records it on
+        //   commit. A chain can get both: an EF Core saga runs in its DbContext's transaction without being marked
+        //   transactional, so AutoApplyIdempotencyOnNonTransactionalHandlers() added this call too. The second
+        //   insert, on another connection, waited on that uncommitted transaction (until the command timed out on
+        //   PostgreSQL), or failed as a duplicate after the commit.
+        // - a durable endpoint stored the envelope when it arrived and marks it handled itself when it completes.
+        if (_eagerIdempotencyStamped || Envelope!.WasPersistedInInbox) return;
+
         var handled = Envelope.ForPersistedHandled(Envelope!, DateTimeOffset.UtcNow, Runtime.Options.Durability);
         try
         {
