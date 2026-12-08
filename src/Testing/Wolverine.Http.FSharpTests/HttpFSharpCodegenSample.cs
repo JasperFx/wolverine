@@ -124,12 +124,22 @@ public static class HttpFSharpCodegenSample
             HttpChain.ChainFor<StrictQueryCollectionEndpoints>(x => x.Mixed(null!, null!, null!), strictGraph)
         };
 
+        // GH-6320: binding names that are not identifiers, or hold characters a string literal has to escape
+        var bindingNameChains = new[]
+        {
+            HttpChain.ChainFor<BindingNameEndpoints>(x => x.Query(null), httpGraph),
+            HttpChain.ChainFor<BindingNameEndpoints>(x => x.QueryArray(null!), httpGraph),
+            HttpChain.ChainFor<BindingNameEndpoints>(x => x.QueryList(null!), strictGraph),
+            HttpChain.ChainFor<BindingNameEndpoints>(x => x.Header(null), httpGraph),
+            HttpChain.ChainFor<BindingNameEndpoints>(x => x.Form(null), httpGraph)
+        };
+
         var chains = new[]
         {
             helloChain, createChain, getByIdChain, searchChain, getItemsChain,
             pagedChain, resultChain, deleteChain, publishChain, filterChain, uploadChain, dedupChain,
             dedupWithoutBodyChain, thingIdChain, thingCodeChain, authedChain
-        }.Concat(queryCollectionChains).Concat(strictQueryCollectionChains).ToArray();
+        }.Concat(queryCollectionChains).Concat(strictQueryCollectionChains).Concat(bindingNameChains).ToArray();
 
         // TagHttpHandlerFrame.GenerateFSharpCode — applied to all chains via TagHttpHandlerPolicy.
         // DetectTenantIdFrame.GenerateFSharpCode — applied to all chains when at least one
@@ -152,7 +162,7 @@ public static class HttpFSharpCodegenSample
         var allEndpointTypes = new[]
         {
             typeof(ThingEndpoints), typeof(AuthedEndpoints), typeof(QueryCollectionEndpoints),
-            typeof(StrictQueryCollectionEndpoints)
+            typeof(StrictQueryCollectionEndpoints), typeof(BindingNameEndpoints)
         };
         var registryFile = new HttpEndpointRegistryCodeFile(allEndpointTypes);
         ((ICodeFile)registryFile).AssembleTypes(generatedAssembly);

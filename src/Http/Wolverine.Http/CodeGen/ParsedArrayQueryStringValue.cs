@@ -2,6 +2,7 @@ using System.Reflection;
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
 using JasperFx.Core.Reflection;
+using Wolverine.Util;
 
 namespace Wolverine.Http.CodeGen;
 
@@ -42,11 +43,11 @@ internal class ParsedArrayQueryStringValue : SyncFrame, IReadHttpFrame
         {
             if (Mode == AssignMode.WriteToVariable)
             {
-                writer.Write($"var {Variable.Usage} = httpContext.Request.Query[\"{Variable.Name}\"].ToArray();");
+                writer.Write($"var {Variable.Usage} = httpContext.Request.Query[{Variable.Name.ToStringLiteral()}].ToArray();");
             }
             else
             {
-                writer.Write($"{_property} = httpContext.Request.Query[\"{Variable.Name}\"].ToArray();");
+                writer.Write($"{_property} = httpContext.Request.Query[{Variable.Name.ToStringLiteral()}].ToArray();");
             }
         }
         else
@@ -56,7 +57,7 @@ internal class ParsedArrayQueryStringValue : SyncFrame, IReadHttpFrame
 
             writer.Write($"var {Variable.Usage}_List = new {collectionAlias}();");
             
-            writer.Write($"BLOCK:foreach (var {Variable.Usage}Value in httpContext.Request.Query[\"{Variable.Name}\"])");
+            writer.Write($"BLOCK:foreach (var {Variable.Usage}Value in httpContext.Request.Query[{Variable.Name.ToStringLiteral()}])");
 
             // Enum names parse case-insensitively, matching the scalar binder
             writer.Write($"BLOCK:if ({ParsingCode.TryParse(elementType!, $"{Variable.Usage}Value", $"var {Variable.Usage}ValueParsed")})");
@@ -87,8 +88,8 @@ internal class ParsedArrayQueryStringValue : SyncFrame, IReadHttpFrame
         if (elementType == typeof(string))
         {
             writer.Write(Mode == AssignMode.WriteToVariable
-                ? $"let {Variable.Usage} = httpContext.Request.Query.[\"{Variable.Name}\"].ToArray()"
-                : $"{_property} <- httpContext.Request.Query.[\"{Variable.Name}\"].ToArray()");
+                ? $"let {Variable.Usage} = httpContext.Request.Query.[{Variable.Name.ToStringLiteral()}].ToArray()"
+                : $"{_property} <- httpContext.Request.Query.[{Variable.Name.ToStringLiteral()}].ToArray()");
 
             Next?.GenerateFSharpCode(method, writer);
             return;
