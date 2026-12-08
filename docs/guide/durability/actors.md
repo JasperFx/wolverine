@@ -575,6 +575,34 @@ opts.UseActors(actors =>
 Message types are reported as type descriptors, like the rest of the saga descriptor, so the capabilities serialize to
 JSON and travel to a console that isn't running in the same process.
 
+## Metrics and Tracing <Badge type="tip" text="7.0" /> {#metrics-and-tracing}
+
+<!-- Jeremy to review -->
+The actor runtime publishes these instruments on Wolverine's own `Wolverine` meter, next to the
+[message metrics](/guide/logging#metrics). Every one is tagged with `source` (the service name):
+
+| Instrument                            | Kind             | Tags                                                       |
+|---------------------------------------|------------------|------------------------------------------------------------|
+| `wolverine.actors.loaded`             | Observable gauge | `wolverine.actor.alias`, `wolverine.actor.topology`        |
+| `wolverine.actors.activations`        | Counter          | `wolverine.actor.alias`                                    |
+| `wolverine.actors.passivations`       | Counter          | `wolverine.actor.alias`, `wolverine.actor.passivation.reason` (`idle` or `requested`) |
+| `wolverine.actors.completions`        | Counter          | `wolverine.actor.alias`                                    |
+| `wolverine.actors.load_failures`      | Counter          | `wolverine.actor.alias`, `exception.type`                  |
+| `wolverine.actors.mailbox.depth`      | Observable gauge | `wolverine.actor.topology`, `wolverine.actor.slot`, for the slots this node owns |
+| `wolverine.actors.mailbox.wait`       | Histogram (ms)   | `wolverine.actor.alias`                                    |
+| `wolverine.actors.reminders.fired`    | Counter          | `wolverine.actor.alias`, `wolverine.actor.reminder`        |
+| `wolverine.actors.reminders.lateness` | Histogram (ms)   | `wolverine.actor.alias`, `wolverine.actor.reminder`        |
+| `wolverine.actors.steps.running`      | Observable gauge | `wolverine.actor.alias`                                    |
+| `wolverine.actors.steps.ended`        | Counter          | `wolverine.actor.alias`, `wolverine.actor.step.transition` |
+
+An activation is an actor's state coming into memory on a node: loaded when its slot starts, or by a message. The
+execution time, succeeded, failed and dead letter instruments get `wolverine.actor.alias` too when an actor handled the
+message, and the handling span carries `wolverine.actor.id` and `wolverine.actor.alias`, so you can find a trace by
+actor.
+
+Every metric tag is bounded by your configuration. The actor id and the tenant are deliberately never metric tags,
+because one series per actor would be unbounded; the id is on spans only.
+
 ## What Actors Don't Do (Yet)
 
 * Request/reply between actors with `InvokeAsync()` can deadlock when the two actors share a slot or the calls form a

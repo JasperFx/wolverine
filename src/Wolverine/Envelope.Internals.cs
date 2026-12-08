@@ -634,6 +634,13 @@ public partial class Envelope
         activity.MaybeSetTag(MetricsConstants.TenantIdKey, TenantId);
         activity.MaybeSetTag(WolverineTracing.SagaId, SagaId);
 
+        // GH-6343. The actor a message is for, so a trace can be found by actor
+        if (ActorId is { } actorId)
+        {
+            activity.SetTag(WolverineTracing.ActorId, actorId);
+            activity.MaybeSetTag(WolverineTracing.ActorAlias, Wolverine.Actors.ActorIdentity.AliasOf(actorId));
+        }
+
         // True when this envelope was scheduled for delayed delivery and is
         // now being processed (or sent) past its ScheduledTime. Useful for
         // trace consumers that want to distinguish a saga-timeout

@@ -138,6 +138,22 @@ public sealed partial class WolverineRuntime : IMessageTracker
         return tags;
     }
 
+    /// <summary>
+    /// GH-6343. The tags of the execution time, succeeded, failed and dead letter instruments: <see cref="metricTags" />,
+    /// plus the actor alias when an actor handled the message, so latency and failures can be read per actor type and
+    /// message type. Never the actor id or its tenant, which would be unbounded
+    /// </summary>
+    private TagList handledTags(Envelope envelope)
+    {
+        var tags = metricTags(envelope);
+        if (Wolverine.Actors.ActorIdentity.AliasOf(envelope.ActorId) is { } alias)
+        {
+            tags.Add(MetricsConstants.ActorAliasKey, alias);
+        }
+
+        return tags;
+    }
+
     internal void RecordDeduplicationOutcome(Envelope? envelope, DeduplicatedExecutionOutcome outcome,
         string handlerType)
     {
@@ -225,7 +241,7 @@ public sealed partial class WolverineRuntime : IMessageTracker
     {
         if (time >= 0 && _executionCounter.Enabled)
         {
-            _executionCounter.Record(time, metricTags(envelope));
+            _executionCounter.Record(time, handledTags(envelope));
         }
 
         ActiveSession?.Record(MessageEventType.ExecutionFinished, envelope, _serviceName, _uniqueNodeId);
@@ -243,7 +259,7 @@ public sealed partial class WolverineRuntime : IMessageTracker
         // One tag set serves both instruments; the exception type is only added for the failure counter
         if (recordTime || _failureCounter.Enabled)
         {
-            var tags = metricTags(envelope);
+            var tags = handledTags(envelope);
             if (recordTime)
             {
                 _executionCounter.Record(time, tags);
@@ -263,7 +279,7 @@ public sealed partial class WolverineRuntime : IMessageTracker
     {
         var recordCount = _successCounter.Enabled;
         var recordEffectiveTime = _effectiveTime.Enabled;
-        var tags = recordCount || recordEffectiveTime ? metricTags(envelope) : default;
+        var tags = recordCount || recordEffectiveTime ? handledTags(envelope) : default;
         if (recordCount)
         {
             _successCounter.Add(1, tags);
@@ -301,7 +317,7 @@ public sealed partial class WolverineRuntime : IMessageTracker
     {
         var recordCount = _deadLetterQueueCounter.Enabled;
         var recordEffectiveTime = _effectiveTime.Enabled;
-        var tags = recordCount || recordEffectiveTime ? metricTags(envelope) : default;
+        var tags = recordCount || recordEffectiveTime ? handledTags(envelope) : default;
         if (recordCount)
         {
             _deadLetterQueueCounter.Add(1, tags);
@@ -369,7 +385,7 @@ public sealed partial class WolverineRuntime : IMessageTracker
     {
         var recordCount = _deadLetterQueueCounter.Enabled;
         var recordEffectiveTime = _effectiveTime.Enabled;
-        var tags = recordCount || recordEffectiveTime ? metricTags(envelope) : default;
+        var tags = recordCount || recordEffectiveTime ? handledTags(envelope) : default;
         if (recordCount)
         {
             _deadLetterQueueCounter.Add(1, tags);

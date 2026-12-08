@@ -123,6 +123,7 @@ internal sealed class ActorSlotOwnership
         }
         catch (Exception e) when (!token.IsCancellationRequested)
         {
+            actors.Metrics.LoadFailed(row.Alias, e);
             _runtime.Logger.LogWarning(e, "Could not load actor {Actor}; it loads with its next message instead", row.Uri);
         }
     }
@@ -185,6 +186,7 @@ internal sealed class ActorSlotOwnership
             if (envelope != null && _slot.Mailbox?.PostReminder(envelope) == true)
             {
                 fired++;
+                actors.Metrics.ReminderFired(reminder, reminder.NextDue, now);
                 continue;
             }
 
@@ -268,6 +270,9 @@ internal sealed class ActorSlotOwnership
             if (timeout == null || now - activation.LastActivity < timeout.Value) continue;
 
             if (!_slot.TryRemoveIdle(activation, true)) continue;
+
+            // GH-6343
+            actors.Metrics.Passivated(activation.Alias, ActorMetrics.Idle);
 
             try
             {

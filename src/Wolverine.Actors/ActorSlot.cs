@@ -165,6 +165,11 @@ internal sealed class ActorSlot : IActorSlot
     public ActorMailboxBlock? Mailbox { get; set; }
 
     /// <summary>
+    ///     GH-6343. The actor runtime's instruments, set when the actor runtime is built
+    /// </summary>
+    internal ActorMetrics? Metrics { get; set; }
+
+    /// <summary>
     ///     The activation for an actor, created on first use. Never one that has been dropped
     /// </summary>
     public ActorActivation Activate(string actorUri)
@@ -227,7 +232,7 @@ internal sealed class ActorSlot : IActorSlot
 internal sealed class ActorActivation : IActorActivation
 {
     private readonly object _locker = new();
-    private readonly Queue<Envelope> _mailbox = new();
+    private readonly Queue<(Envelope Envelope, long EnqueuedAt)> _mailbox = new();
     private Saga? _instance;
     private bool _running;
     private bool _dropped;
@@ -350,7 +355,7 @@ internal sealed class ActorActivation : IActorActivation
             dropped = _dropped;
             if (_dropped) return false;
 
-            _mailbox.Enqueue(envelope);
+            _mailbox.Enqueue((envelope, System.Diagnostics.Stopwatch.GetTimestamp()));
             Interlocked.Increment(ref _stamp);
             LastActivity = DateTimeOffset.UtcNow;
             if (_running) return false;
@@ -362,9 +367,43 @@ internal sealed class ActorActivation : IActorActivation
 
     public bool TryDequeue(out Envelope envelope)
     {
+        long enqueuedAt;
         lock (_locker)
         {
-            return _mailbox.TryDequeue(out envelope!);
+            if (!_mailbox.TryDequeue(out var queued))
+            {
+                envelope = null!;
+                return false;
+            }
+
+            envelope = queued.Envelope;
+            enqueuedAt = queued.EnqueuedAt;
+        }
+
+        // GH-6343. How long it waited behind this actor's other messages
+        Slot.Metrics?.WaitedInMailbox(Alias, enqueuedAt);
+        return true;
+    }
+
+    // GH-6343. Whether the actor's state is in memory between messages, which Take() does not change: an activation is
+    // counted when this turns on
+    private bool _resident;
+
+    private void markResident()
+    {
+        if (_resident) return;
+        _resident = true;
+        Slot.Metrics?.Activated(Alias);
+    }
+
+    /// <summary>
+    ///     GH-6343. Whether the message running now runs a long-running step
+    /// </summary>
+    public bool HasRunningStep
+    {
+        get
+        {
+            lock (_locker) return _step != null;
         }
     }
 
@@ -436,6 +475,7 @@ internal sealed class ActorActivation : IActorActivation
             _instance = saga;
             _version = version;
             LastActivity = DateTimeOffset.UtcNow;
+            markResident();
             return true;
         }
     }
@@ -451,6 +491,7 @@ internal sealed class ActorActivation : IActorActivation
             if (_dropped || Generation != Slot.Generation) return;
             _instance = saga;
             LastActivity = DateTimeOffset.UtcNow;
+            markResident();
         }
     }
 
@@ -468,6 +509,7 @@ internal sealed class ActorActivation : IActorActivation
             if (Interlocked.Read(ref _stamp) != stamp) return false;
 
             _instance = saga;
+            markResident();
             return true;
         }
     }
@@ -494,6 +536,7 @@ internal sealed class ActorActivation : IActorActivation
         {
             _instance = null;
             _version = 0;
+            _resident = false;
         }
     }
 
@@ -503,6 +546,7 @@ internal sealed class ActorActivation : IActorActivation
         {
             _dropped = true;
             _instance = null;
+            _resident = false;
         }
     }
 
@@ -516,6 +560,7 @@ internal sealed class ActorActivation : IActorActivation
 
             _dropped = true;
             _instance = null;
+            _resident = false;
             return true;
         }
     }

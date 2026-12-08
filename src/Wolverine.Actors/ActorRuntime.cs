@@ -41,7 +41,16 @@ internal sealed class ActorRuntime : IActorsRuntime
                 _byMessageType = _byMessageType.AddOrUpdate(messageType, [..existing, type]);
             }
         }
+
+        // GH-6343
+        Metrics = new ActorMetrics(this, runtime.Meter, runtime.Options.ServiceName);
+        foreach (var slot in AllSlots()) slot.Metrics = Metrics;
     }
+
+    /// <summary>
+    ///     GH-6343. The actor runtime's instruments
+    /// </summary>
+    public ActorMetrics Metrics { get; }
 
     public WolverineRuntime Runtime { get; }
     public ActorOptions Options { get; }
@@ -322,7 +331,11 @@ internal sealed class ActorRuntime : IActorsRuntime
     /// </summary>
     internal async ValueTask CompleteAsync(string identity, CancellationToken token)
     {
-        if (!Store.Enabled) return;
+        if (!Store.Enabled)
+        {
+            if (ActorIdentity.AliasOf(identity) is { } completed) Metrics.Completed(completed);
+            return;
+        }
 
         try
         {
@@ -333,6 +346,8 @@ internal sealed class ActorRuntime : IActorsRuntime
                 : null;
 
             await Store.CompleteAsync(identity, now, keepUntil, token).ConfigureAwait(false);
+
+            if (ActorIdentity.AliasOf(identity) is { } alias) Metrics.Completed(alias);
         }
         catch (Exception e) when (!token.IsCancellationRequested)
         {

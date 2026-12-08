@@ -106,6 +106,7 @@ public sealed class ActorStep
     private readonly ActorActivation? _activation;
     private readonly IReadOnlyList<IActorProgressObserver> _observers;
     private readonly ILogger _logger;
+    private readonly ActorMetrics? _metrics;
     private readonly CancellationTokenSource _cancellation;
     private readonly Dictionary<string, long> _counters = new();
     private readonly object _locker = new();
@@ -120,6 +121,7 @@ public sealed class ActorStep
         _activation = activation;
         _observers = runtime.Services.GetServices<IActorProgressObserver>().ToArray();
         _logger = runtime.Logger;
+        _metrics = (runtime as WolverineRuntime)?.Actors is ActorRuntime actors ? actors.Metrics : null;
         _cancellation = CancellationTokenSource.CreateLinkedTokenSource(runtimeCancellation);
 
         var now = DateTimeOffset.UtcNow;
@@ -280,6 +282,9 @@ public sealed class ActorStep
 
         if (_activation != null) _activation.Progress = progress;
         publish(progress, true);
+
+        // GH-6343
+        if (ActorIdentity.AliasOf(progress.ActorUri) is { } alias) _metrics?.StepEnded(alias, progress.Transition);
         _cancellation.Dispose();
 
         lock (_locker)

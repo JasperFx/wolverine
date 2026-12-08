@@ -435,6 +435,9 @@ public static class ActorControlHandler
 
             // Its next message marks it Active again
             activation.IsRegistered = false;
+
+            // GH-6343
+            actors.Metrics.Passivated(activation.Alias, ActorMetrics.Requested);
         }
 
         if (actors.Store.Enabled)
