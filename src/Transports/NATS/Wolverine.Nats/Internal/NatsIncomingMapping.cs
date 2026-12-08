@@ -1,6 +1,7 @@
 using NATS.Client.Core;
 using NATS.Client.JetStream;
 using Wolverine.Runtime.Serialization;
+using Wolverine.Util;
 
 namespace Wolverine.Nats.Internal;
 
@@ -15,6 +16,7 @@ internal sealed class NatsIncomingMapping
     private readonly NatsEndpoint _endpoint;
     private readonly IncomingTenancy _tenancy;
     private readonly bool _customMapper;
+    private readonly string? _replyMessageTypeName;
 
     public NatsIncomingMapping(NatsEndpoint endpoint, INatsEnvelopeMapper mapper, ITenantSubjectMapper? tenantMapper)
     {
@@ -22,6 +24,7 @@ internal sealed class NatsIncomingMapping
         Mapper = mapper;
         _tenancy = new IncomingTenancy(endpoint, tenantMapper);
         _customMapper = endpoint.UsesCustomEnvelopeMapper;
+        _replyMessageTypeName = endpoint.ReplyMessageType?.ToMessageTypeName();
     }
 
     public INatsEnvelopeMapper Mapper { get; }
@@ -34,6 +37,7 @@ internal sealed class NatsIncomingMapping
         var envelope = new NatsEnvelope(incoming, null);
         Mapper.MapIncomingToEnvelope(envelope, incoming);
         _tenancy.Apply(envelope, incoming.Subject);
+        applyReply(envelope, incoming.ReplyTo);
 
         return isRecognizable(envelope) ? envelope : null;
     }
@@ -77,6 +81,7 @@ internal sealed class NatsIncomingMapping
 
         Mapper.MapIncomingToEnvelope(envelope, message);
         _tenancy.Apply(envelope, incoming.Subject);
+        applyReply(envelope, incoming.ReplyTo);
 
         // A missing or unreadable id header is mapped to Guid.Empty instead, which the durable receiver replaces
         // with a fresh IdGenerator() value just before the inbox insert. Neither is an id.
@@ -87,6 +92,25 @@ internal sealed class NatsIncomingMapping
         }
 
         return envelope;
+    }
+
+    // GH-6302. A request from a client that is not Wolverine has a NATS reply subject but none of Wolverine's
+    // headers. With RepliesWith<T>() on the listener, it is answered with T as if it had asked for T. Outside of
+    // the mapper, so a custom mapper or ReceiveRawJson() gets it too, which is also why the reply subject is read
+    // here when the mapping left no ReplyUri.
+    private void applyReply(Envelope envelope, string? replyTo)
+    {
+        if (_replyMessageTypeName == null || !NatsReplyUri.IsRequesterReplySubject(replyTo))
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(envelope.ReplyRequested))
+        {
+            envelope.ReplyRequested = _replyMessageTypeName;
+        }
+
+        envelope.ReplyUri ??= new Uri($"{_endpoint.Uri.Scheme}://subject/{replyTo}");
     }
 
     // The built in mapping skips a message it cannot name a message type for, as it always did for a message
