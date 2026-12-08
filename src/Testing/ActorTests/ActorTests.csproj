@@ -21,6 +21,7 @@
 
     <ItemGroup>
         <!-- Dynamic codegen in the test host, as Wolverine.ComplianceTests brings it to the other suites -->
+        <ProjectReference Include="..\..\Wolverine.Actors\Wolverine.Actors.csproj"/>
         <ProjectReference Include="..\..\Wolverine.RuntimeCompilation\Wolverine.RuntimeCompilation.csproj"/>
         <ProjectReference Include="..\..\Persistence\Wolverine.Postgresql\Wolverine.Postgresql.csproj"/>
         <ProjectReference Include="..\..\Persistence\Wolverine.SqlServer\Wolverine.SqlServer.csproj"/>

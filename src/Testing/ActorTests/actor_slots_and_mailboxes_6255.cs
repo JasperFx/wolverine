@@ -63,7 +63,7 @@ public abstract class actor_slots_and_mailboxes_6255<TBackend> : IAsyncLifetime 
 
     private WolverineRuntime theRuntime => _host.GetRuntime();
 
-    private ActorSlot theSlot => theRuntime.Actors!.AllSlots().Single();
+    private ActorSlot theSlot => theRuntime.ActorRuntime()!.AllSlots().Single();
 
     private Task<ITrackedSession> sendAsync(object message)
     {

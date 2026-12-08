@@ -72,8 +72,8 @@ public abstract class actor_reminders_6257<TBackend> : IAsyncLifetime where TBac
     private ActorSlot slotOf(string id)
     {
         var identity = $"actor://alarm/{id}";
-        theRuntime.Actors!.TryResolve(identity, out var type, out _, out var tenant).ShouldBeTrue();
-        return theRuntime.Actors.SlotFor(type, identity, tenant);
+        theRuntime.ActorRuntime()!.TryResolve(identity, out var type, out _, out var tenant).ShouldBeTrue();
+        return theRuntime.ActorRuntime()!.SlotFor(type, identity, tenant);
     }
 
     [Fact]

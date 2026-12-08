@@ -158,7 +158,7 @@ public partial class Envelope
     ///     GH-6255. The in-memory actor this envelope is being handled for, set by the actor slot's mailbox just before
     ///     the message runs. Runtime only, never serialized
     /// </summary>
-    internal Actors.ActorActivation? ActorActivation { get; set; }
+    internal Actors.IActorActivation? ActorActivation { get; set; }
 
     /// <summary>
     ///     GH-6257. Set on an envelope an actor slot builds in memory to deliver a reminder that came due: the reminder it

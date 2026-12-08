@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using JasperFx.Blocks;
 using Wolverine.Configuration;
 using Wolverine.Runtime;
 
@@ -9,7 +10,7 @@ namespace Wolverine.Actors;
 ///     slot, each with its own mailbox. Ownership is global partitioning's: the node whose exclusive listener holds the
 ///     slot's sharded endpoint owns the slot, and the slot's companion local queue runs the mailboxes.
 /// </summary>
-internal sealed class ActorSlot
+internal sealed class ActorSlot : IActorSlot
 {
     private readonly ConcurrentDictionary<string, ActorActivation> _activations = new(StringComparer.Ordinal);
     private readonly object _ownership = new();
@@ -59,7 +60,7 @@ internal sealed class ActorSlot
     ///     Called by the slot's listener when this node starts listening to the slot. Also called when a listener that
     ///     still owns the slot resumes after back pressure or a pause, which changes nothing
     /// </summary>
-    internal ValueTask AcquiredAsync(IWolverineRuntime runtime)
+    public ValueTask AcquiredAsync(IWolverineRuntime runtime)
     {
         lock (_ownership)
         {
@@ -69,7 +70,7 @@ internal sealed class ActorSlot
             // Anything still in memory from an earlier ownership of this slot is stale by now
             DropAll();
 
-            if (runtime is WolverineRuntime { Actors: not null } wolverineRuntime)
+            if (runtime is WolverineRuntime { Actors: ActorRuntime } wolverineRuntime)
             {
                 _owner = ActorSlotOwnership.Start(this, wolverineRuntime);
             }
@@ -107,7 +108,7 @@ internal sealed class ActorSlot
     ///     running handlers finished or the drain timed out, and the queued messages went back to the inbox for the
     ///     slot's next owner
     /// </summary>
-    internal async ValueTask ReleasedAsync(IWolverineRuntime runtime)
+    public async ValueTask ReleasedAsync(IWolverineRuntime runtime)
     {
         lock (_ownership)
         {
@@ -125,7 +126,18 @@ internal sealed class ActorSlot
     ///     GH-6257. Called by the slot's listener before it drains the companion queue on a real stop: stop the eager
     ///     load, the passivation loop and the reminder timer, so nothing new is put into a mailbox that is draining
     /// </summary>
-    internal ValueTask ReleasingAsync(IWolverineRuntime runtime) => stopOwnershipAsync();
+    public ValueTask ReleasingAsync(IWolverineRuntime runtime) => stopOwnershipAsync();
+
+    /// <summary>
+    ///     GH-6255. The execution block of the slot's companion local queue: a mailbox per actor, keyed by the actor id
+    ///     on the envelope
+    /// </summary>
+    public IBlock<Envelope> BuildMailbox(int boundedCapacity, Func<Envelope, CancellationToken, Task> execute,
+        IHandlerPipeline pipeline)
+    {
+        return new ActorMailboxBlock(this, Topology.MaxConcurrentActorsPerSlot, boundedCapacity, execute, pipeline,
+            Topology.ReminderRetryDelay);
+    }
 
     private async ValueTask stopOwnershipAsync()
     {
@@ -212,7 +224,7 @@ internal sealed class ActorSlot
 ///     back after the message succeeded, so a failure anywhere evicts it and the retry, or the next message, loads it
 ///     from storage again.
 /// </summary>
-internal sealed class ActorActivation
+internal sealed class ActorActivation : IActorActivation
 {
     private readonly object _locker = new();
     private readonly Queue<Envelope> _mailbox = new();

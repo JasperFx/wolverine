@@ -32,7 +32,7 @@ Wolverine has both halves of that story now:
 * [Sagas](/guide/durability/sagas) and the [aggregate handler workflow](/guide/durability/marten/event-sourcing) give
   you durable state per key, with timeouts and compensation
 * [Actors](/guide/durability/actors) keep that state in memory on its one owning node between messages, give every
-  key its own mailbox, and add durable reminders and a registry
+  key its own mailbox, and add durable reminders and a registry. They ship in the `WolverineFx.Actors` package
 * [Agents](/tutorials/leader-election) give you cluster singletons and sharded background work placed by the leader
 
 The difference from Orleans and Akka.NET is that a Wolverine actor still saves its state on every message, through

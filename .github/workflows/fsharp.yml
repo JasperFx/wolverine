@@ -16,6 +16,7 @@ on:
     branches: [ main, '7.0' ]
     paths:
       - 'src/Wolverine/**'
+      - 'src/Wolverine.Actors/**'
       - 'src/Http/**'
       - 'src/Persistence/**'
       - '**/*Frame.cs'

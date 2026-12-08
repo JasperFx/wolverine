@@ -58,7 +58,7 @@ public class LoadSagaOperation : AsyncFrame
         {
             writer.WriteComment("The actor's copy kept in memory by its slot, or else the one in storage");
             writer.WriteLine(
-                $"var {Saga.Usage} = {typeof(Wolverine.Actors.ActorExecution).FullNameInCode()}.{nameof(Wolverine.Actors.ActorExecution.TakeInMemory)}<{_sagaType.FullNameInCode()}>({_context!.Usage}) ?? await {_storage.Usage}.LoadAsync({_sagaId.Usage}, {_cancellation.Usage});");
+                $"var {Saga.Usage} = {typeof(Wolverine.Actors.ActorMemory).FullNameInCode()}.{nameof(Wolverine.Actors.ActorMemory.TakeInMemory)}<{_sagaType.FullNameInCode()}>({_context!.Usage}) ?? await {_storage.Usage}.LoadAsync({_sagaId.Usage}, {_cancellation.Usage});");
         }
         else
         {

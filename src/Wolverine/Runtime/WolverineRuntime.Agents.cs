@@ -47,7 +47,7 @@ public partial class WolverineRuntime : IAgentRuntime
     /// <summary>
     ///     GH-6255. The application's actor types and slots, or null when actors are not turned on
     /// </summary>
-    internal Wolverine.Actors.ActorRuntime? Actors { get; private set; }
+    internal Wolverine.Actors.IActorsRuntime? Actors { get; private set; }
 
     public Task StartLocallyAsync(Uri agentUri)
     {

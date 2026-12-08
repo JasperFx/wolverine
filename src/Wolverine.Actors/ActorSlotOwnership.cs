@@ -49,7 +49,7 @@ internal sealed class ActorSlotOwnership
     /// </summary>
     public Task Loaded { get; }
 
-    private ActorRuntime actors => _runtime.Actors!;
+    private ActorRuntime actors => ((ActorRuntime)_runtime.Actors!);
 
     public async Task StopAsync()
     {

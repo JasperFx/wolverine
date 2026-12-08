@@ -384,7 +384,7 @@ public abstract class Endpoint : ICircuitParameters, IDescribesProperties
     ///     GH-6255. Set on the companion local queue of one slot of the actor topology. The queue runs a mailbox per
     ///     actor instead of partitioned lanes, and the slot's listener tells the slot when this node gains or loses it
     /// </summary>
-    internal Actors.ActorSlot? ActorSlot { get; set; }
+    internal Actors.IActorSlot? ActorSlot { get; set; }
 
     /// <summary>
     /// In the case of using "sticky handlers"

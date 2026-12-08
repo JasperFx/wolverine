@@ -15,7 +15,7 @@ internal sealed class ActorRouteSource : IMessageRouteSource
 {
     public IEnumerable<IMessageRoute> FindRoutes(Type messageType, IWolverineRuntime runtime)
     {
-        if (runtime is not WolverineRuntime { Actors: { } actors }) yield break;
+        if (runtime is not WolverineRuntime { Actors: ActorRuntime actors }) yield break;
 
         foreach (var type in actors.TypesHandling(messageType))
         {

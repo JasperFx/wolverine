@@ -71,14 +71,14 @@ public partial class SagaChain
         var list = new List<Frame> { findSagaId, load, guard };
 
         // GH-6258 / C4: an event-sourced actor's fetch is served from its slot's memory through the store's write cache
-        if (IsActor) list.Insert(1, new Wolverine.Actors.EnterEventSourcedActorFrame(SagaType, sagaId));
+        if (IsActor) list.Insert(1, actorsFeature.EnterEventSourcedFrame(SagaType, sagaId));
 
         var frames = Middleware.Concat(container.TryCreateConstructorFrames(Handlers)).Concat(list).Concat(Postprocessors)
             .Concat(PostCommitPostprocessors)
             .ToList();
 
         // GH-6258: an event-sourced actor's registry row and reminders are kept up to date once its message succeeded
-        if (IsActor) frames.Add(Wolverine.Actors.EventSourcedActorFrame.Retain(SagaType, stream, saga, sagaId));
+        if (IsActor) frames.Add(actorsFeature.RetainEventSourcedFrame(SagaType, stream, saga, sagaId));
 
         return frames;
     }
@@ -114,7 +114,7 @@ public partial class SagaChain
             yield return new AfterEventSourcedSagaHandlingFrame(stream, saga, archiveWhenCompleted);
 
             // GH-6258: a new event-sourced actor's declared reminders, and any it scheduled, are written with its events
-            if (IsActor) yield return Wolverine.Actors.EventSourcedActorFrame.Flush(SagaType, stream, saga, sagaId, true);
+            if (IsActor) yield return actorsFeature.FlushEventSourcedRemindersFrame(SagaType, stream, saga, sagaId, true);
 
             yield return new TranslateStreamCollisionFrame(frameProvider.CommitUnitOfWorkFrame(saga, container), SagaType,
                 sagaId);
@@ -211,7 +211,7 @@ public partial class SagaChain
         body.Add(new AfterEventSourcedSagaHandlingFrame(stream, saga, archiveWhenCompleted));
 
         // GH-6258: the actor's reminder changes are written with its events
-        if (IsActor) body.Add(Wolverine.Actors.EventSourcedActorFrame.Flush(SagaType, stream, saga, sagaId, false));
+        if (IsActor) body.Add(actorsFeature.FlushEventSourcedRemindersFrame(SagaType, stream, saga, sagaId, false));
 
         body.Add(frameProvider.CommitUnitOfWorkFrame(saga, container));
 

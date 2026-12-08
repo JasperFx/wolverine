@@ -103,7 +103,10 @@ public class FSharpCoverageRatchet
     private static Assembly[] CoveredAssemblies() =>
     [
         typeof(WolverineOptions).Assembly,
-        typeof(HttpChain).Assembly
+        typeof(HttpChain).Assembly,
+
+        // The actor frames moved to WolverineFx.Actors along with the rest of the actor runtime
+        typeof(Wolverine.Actors.ActorExecution).Assembly
     ];
 
     [Fact]

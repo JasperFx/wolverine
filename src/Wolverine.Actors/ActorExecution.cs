@@ -16,26 +16,14 @@ namespace Wolverine.Actors;
 public static class ActorExecution
 {
     /// <summary>
-    ///     The copy of the actor that its slot keeps in memory, taken out for this one message, or null when the slot
-    ///     has none (the actor is not loaded yet, the last message for it failed, or the message did not come through
-    ///     the actor's mailbox at all). Taking it leaves nothing behind: the copy only goes back after the message
-    ///     succeeded, so any failure evicts it and the retry loads the actor from storage.
-    /// </summary>
-    public static T? TakeInMemory<T>(MessageContext context) where T : Saga
-    {
-        var activation = context.Envelope?.ActorActivation;
-        return activation?.Take() as T;
-    }
-
-    /// <summary>
     ///     Keep the actor in memory after its message succeeded, or forget it if the message completed it
     /// </summary>
     public static ValueTask RetainAsync(MessageContext context, Saga? actor, CancellationToken cancellation)
     {
         if (actor == null) return ValueTask.CompletedTask;
 
-        var activation = context.Envelope?.ActorActivation;
-        if (context.Runtime is not WolverineRuntime { Actors: { } actors })
+        var activation = context.Envelope?.ActorActivation as ActorActivation;
+        if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors })
         {
             activation?.Evict();
             return ValueTask.CompletedTask;
@@ -59,8 +47,8 @@ public static class ActorExecution
     /// </summary>
     public static void EnterEventSourced(MessageContext context, Type actorType, object? actorId)
     {
-        var activation = context.Envelope?.ActorActivation;
-        if (activation == null || actorId == null || context.Runtime is not WolverineRuntime { Actors: { } actors })
+        var activation = context.Envelope?.ActorActivation as ActorActivation;
+        if (activation == null || actorId == null || context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors })
         {
             ActorAggregateWriteCache.Leave();
             return;
@@ -89,7 +77,7 @@ public static class ActorExecution
         // Nothing was there and nothing was started: a NotFound or a discarded message
         if (actor == null && stream.Events.Count == 0) return ValueTask.CompletedTask;
 
-        if (context.Runtime is not WolverineRuntime { Actors: { } actors }) return ValueTask.CompletedTask;
+        if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors }) return ValueTask.CompletedTask;
         var type = actors.TypeFor(typeof(TActor));
         if (type == null) return ValueTask.CompletedTask;
 
@@ -105,7 +93,7 @@ public static class ActorExecution
     private static async ValueTask afterSuccessAsync(MessageContext context, ActorRuntime actors, ActorType type,
         string id, Saga? actor, bool completed, CancellationToken cancellation)
     {
-        var activation = context.Envelope?.ActorActivation;
+        var activation = context.Envelope?.ActorActivation as ActorActivation;
         var identity = type.IdentityFor(id, context.TenantId);
         var slot = actors.SlotFor(type, identity, context.TenantId);
 
@@ -191,7 +179,7 @@ public static class ActorExecution
         var requests = source.TakeReminderRequests();
         if (saga.IsCompleted()) return ValueTask.CompletedTask;
 
-        if (context.Runtime is not WolverineRuntime { Actors: { } actors }) return ValueTask.CompletedTask;
+        if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors }) return ValueTask.CompletedTask;
         var type = actors.TypeFor(saga.GetType());
         var id = type?.IdOf(saga);
         if (type == null || id == null) return ValueTask.CompletedTask;
@@ -209,7 +197,7 @@ public static class ActorExecution
         var requests = (actor as IActorReminderSource)?.TakeReminderRequests();
         if (isCompleted(stream, actor)) return ValueTask.CompletedTask;
 
-        if (context.Runtime is not WolverineRuntime { Actors: { } actors }) return ValueTask.CompletedTask;
+        if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors }) return ValueTask.CompletedTask;
         var type = actors.TypeFor(typeof(TActor));
         if (type == null) return ValueTask.CompletedTask;
 

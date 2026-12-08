@@ -1,0 +1,155 @@
+using JasperFx;
+using JasperFx.Blocks;
+using JasperFx.CodeGeneration.Frames;
+using JasperFx.CodeGeneration.Model;
+using JasperFx.Core.Reflection;
+using Wolverine.Configuration.Capabilities;
+using Wolverine.Runtime;
+
+namespace Wolverine.Actors;
+
+// The actor runtime lives in the WolverineFx.Actors package. Core keeps only the store-facing contracts
+// (IActorStore, the reminder records, the write cache) and these seams, which the package implements, so the
+// handler pipeline, the listeners and the saga code generation can reach the actor runtime without referencing it.
+
+/// <summary>
+///     Marks the <c>Actor</c> and <c>EventSourcedActor</c> base classes of WolverineFx.Actors
+/// </summary>
+internal interface IActorSaga;
+
+/// <summary>
+///     What makes a saga type an actor
+/// </summary>
+public static class ActorTypes
+{
+    /// <summary>
+    ///     Is this saga type an actor: an <c>Actor</c> or an <c>EventSourcedActor</c> from WolverineFx.Actors?
+    /// </summary>
+    public static bool IsActorType(Type type) => type.CanBeCastTo<IActorSaga>();
+
+    /// <summary>
+    ///     Is this saga type an <c>EventSourcedActor</c>, whose state is its own event stream?
+    /// </summary>
+    public static bool IsEventSourcedActorType(Type type) =>
+        IsActorType(type) && type.CanBeCastTo<EventSourcedSaga>();
+}
+
+/// <summary>
+///     GH-6255. An actor type or an actor message that Wolverine cannot run as an actor
+/// </summary>
+public class InvalidActorException : Exception
+{
+    public InvalidActorException(string message) : base(message)
+    {
+    }
+}
+
+/// <summary>
+///     Set on <see cref="WolverineOptions" /> by <c>opts.UseActors()</c>
+/// </summary>
+internal interface IActorsFeature
+{
+    IActorsRuntime Build(WolverineRuntime runtime, IServiceContainer container);
+
+    /// <summary>Keep a document actor in memory once its message succeeded</summary>
+    Frame RetainFrame(Variable actor);
+
+    /// <summary>Write the reminder changes of an actor's message with its state</summary>
+    Frame FlushRemindersFrame(Variable actor, bool isNew);
+
+    /// <summary>Serve an event-sourced actor from its slot's memory through the event store's write cache</summary>
+    Frame EnterEventSourcedFrame(Type actorType, Variable actorId);
+
+    Frame RetainEventSourcedFrame(Type actorType, Variable stream, Variable actor, Variable actorId);
+
+    Frame FlushEventSourcedRemindersFrame(Type actorType, Variable stream, Variable actor, Variable actorId, bool isNew);
+}
+
+/// <summary>
+///     Set on <see cref="WolverineRuntime" /> at startup when actors are turned on
+/// </summary>
+internal interface IActorsRuntime
+{
+    /// <summary>Is this message type handled by an actor?</summary>
+    bool HandlesMessage(Type messageType);
+
+    ActorDescriptor? Describe(Type actorType);
+
+    Task DeclareWellKnownActorsAsync(CancellationToken token);
+
+    Task<int> PurgeTenantAsync(string tenantId, CancellationToken token);
+}
+
+/// <summary>
+///     One slot of an actor topology, set on the companion local queue endpoint of a global partitioned slot
+/// </summary>
+internal interface IActorSlot
+{
+    /// <summary>This node now owns the slot. Idempotent: a back pressure resume calls it again</summary>
+    ValueTask AcquiredAsync(IWolverineRuntime runtime);
+
+    /// <summary>This node is giving the slot up: stop the slot's background work before the companion queue drains</summary>
+    ValueTask ReleasingAsync(IWolverineRuntime runtime);
+
+    /// <summary>The companion queue drained: forget the slot's actors</summary>
+    ValueTask ReleasedAsync(IWolverineRuntime runtime);
+
+    /// <summary>The execution block of the companion queue: one mailbox per actor</summary>
+    IBlock<Envelope> BuildMailbox(int boundedCapacity, Func<Envelope, CancellationToken, Task> execute,
+        IHandlerPipeline pipeline);
+}
+
+/// <summary>
+///     The in-memory copy of one actor, set on the envelope of each message that runs through the actor's mailbox
+/// </summary>
+internal interface IActorActivation
+{
+    string ActorUri { get; }
+
+    /// <summary>Take out the copy kept in memory, if any</summary>
+    Saga? Take();
+
+    bool TryTakeEventSourced([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Saga? saga, out long version);
+
+    bool RetainEventSourced(Saga saga, long version);
+
+    void Evict();
+}
+
+/// <summary>
+///     Called by the generated handler code of actor types. Not meant for application code.
+/// </summary>
+public static class ActorMemory
+{
+    /// <summary>
+    ///     The copy of the actor that its slot keeps in memory, taken out for this one message, or null when the slot
+    ///     has none (the actor is not loaded yet, the last message for it failed, or the message did not come through
+    ///     the actor's mailbox at all). Taking it leaves nothing behind: the copy only goes back after the message
+    ///     succeeded, so any failure evicts it and the retry loads the actor from storage.
+    /// </summary>
+    public static T? TakeInMemory<T>(MessageContext context) where T : Saga
+    {
+        return context.Envelope?.ActorActivation?.Take() as T;
+    }
+}
+
+internal static class ActorStartup
+{
+    /// <summary>
+    ///     Actor types need <c>opts.UseActors()</c> to place them on slots. Refuse them at startup when it was never
+    ///     called
+    /// </summary>
+    public static IActorsRuntime? RefuseActorTypesWithoutActors(WolverineOptions options)
+    {
+        var names = options.HandlerGraph.Chains.OfType<Wolverine.Persistence.Sagas.SagaChain>()
+            .Where(x => ActorTypes.IsActorType(x.SagaType))
+            .Select(x => x.SagaType.FullNameInCode())
+            .Distinct()
+            .ToArray();
+
+        if (names.Length == 0) return null;
+
+        throw new InvalidActorException(
+            $"Actor types were found ({string.Join(", ", names)}), but actors are not turned on. Call opts.UseActors(...) to configure the slots they are placed on.");
+    }
+}

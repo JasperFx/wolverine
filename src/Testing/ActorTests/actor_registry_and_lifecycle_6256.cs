@@ -77,8 +77,8 @@ public abstract class actor_registry_and_lifecycle_6256<TBackend> : IAsyncLifeti
 
     private ActorSlot slotOf(string identity)
     {
-        theRuntime.Actors!.TryResolve(identity, out var type, out _, out var tenant).ShouldBeTrue();
-        return theRuntime.Actors.SlotFor(type, identity, tenant);
+        theRuntime.ActorRuntime()!.TryResolve(identity, out var type, out _, out var tenant).ShouldBeTrue();
+        return theRuntime.ActorRuntime()!.SlotFor(type, identity, tenant);
     }
 
     private async Task restartSlotAsync(string identity)
@@ -181,7 +181,7 @@ public abstract class actor_registry_and_lifecycle_6256<TBackend> : IAsyncLifeti
 
             // A second node starting at the same time declares it too, and starts nothing
             var runtime = first.GetRuntime();
-            await runtime.Actors!.DeclareWellKnownActorsAsync(TestContext.Current.CancellationToken);
+            await runtime.ActorRuntime()!.DeclareWellKnownActorsAsync(TestContext.Current.CancellationToken);
             await Task.Delay(500, TestContext.Current.CancellationToken);
             LifecycleActor.Starts["well-known"].ShouldBe(1);
 

@@ -1,0 +1,96 @@
+using JasperFx;
+using JasperFx.CodeGeneration.Frames;
+using JasperFx.CodeGeneration.Model;
+using Microsoft.Extensions.DependencyInjection;
+using Wolverine.Actors;
+using Wolverine.Runtime;
+
+namespace Wolverine;
+
+public static class WolverineActorsExtensions
+{
+    /// <summary>
+    ///     Turn on actors: <see cref="Actor" /> types kept in memory on exactly one node, placed on the slots of a
+    ///     global partitioned topology that this call configures. Without this call an application gets no actor
+    ///     topology, routes or tables, and any <see cref="Actor" /> type found by handler discovery fails startup.
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// opts.UseActors(actors =>
+    /// {
+    ///     actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues("actors", 8));
+    ///     actors.MaxConcurrentActorsPerSlot = 50;
+    /// });
+    /// </code>
+    /// </example>
+    public static WolverineOptions UseActors(this WolverineOptions options, Action<ActorOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(configure);
+
+        if (options.Actors is not ActorsFeature feature)
+        {
+            feature = new ActorsFeature(new ActorOptions(options));
+            options.Actors = feature;
+
+            // The registry and reminder tables in the main message store
+            options.Durability.EnableActors = true;
+
+            options.Services.AddSingleton<IActorRegistry, ActorRegistry>();
+
+            // The generated handler code of actor types calls into this assembly
+            options.CodeGeneration.ReferenceAssembly(typeof(ActorExecution).Assembly);
+
+            // GH-6259. An actor handler can take an ActorStep for a long-running step
+            options.CodeGeneration.Sources.Add(new ActorStepVariableSource());
+
+            // GH-6256. Runs IActorRegistry's stop and passivate controls inside the actor's own mailbox
+            options.Discovery.IncludeType(typeof(ActorControlHandler));
+
+            // Ahead of every other route source: a message for an actor goes to its slot and nowhere else
+            options.InternalRouteSources.Insert(0, new ActorRouteSource());
+        }
+
+        configure(feature.Options);
+        return options;
+    }
+
+    /// <summary>
+    ///     The actor configuration of these options, or null when actors are not turned on
+    /// </summary>
+    internal static ActorOptions? ActorOptions(this WolverineOptions options) => (options.Actors as ActorsFeature)?.Options;
+
+    /// <summary>
+    ///     The actor runtime of a started host, or null when actors are not turned on
+    /// </summary>
+    internal static ActorRuntime? ActorRuntime(this WolverineRuntime runtime) => runtime.Actors as ActorRuntime;
+}
+
+/// <summary>
+///     What core Wolverine reaches the actor runtime through
+/// </summary>
+internal sealed class ActorsFeature : IActorsFeature
+{
+    public ActorsFeature(ActorOptions options)
+    {
+        Options = options;
+    }
+
+    public ActorOptions Options { get; }
+
+    public IActorsRuntime Build(WolverineRuntime runtime, IServiceContainer container) =>
+        ActorRuntime.Build(runtime, container, Options);
+
+    public Frame RetainFrame(Variable actor) => new RetainActorFrame(actor);
+
+    public Frame FlushRemindersFrame(Variable actor, bool isNew) => new FlushActorRemindersFrame(actor, isNew);
+
+    public Frame EnterEventSourcedFrame(Type actorType, Variable actorId) =>
+        new EnterEventSourcedActorFrame(actorType, actorId);
+
+    public Frame RetainEventSourcedFrame(Type actorType, Variable stream, Variable actor, Variable actorId) =>
+        EventSourcedActorFrame.Retain(actorType, stream, actor, actorId);
+
+    public Frame FlushEventSourcedRemindersFrame(Type actorType, Variable stream, Variable actor, Variable actorId,
+        bool isNew) => EventSourcedActorFrame.Flush(actorType, stream, actor, actorId, isNew);
+}

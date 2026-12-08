@@ -83,7 +83,7 @@ public abstract class actor_slot_failover_balanced_6260<TBackend> : IAsyncLifeti
     }
 
     private static ActorSlot[] slotsOn(IHost host) =>
-        host.GetRuntime().Actors!.AllSlots().Where(x => x.IsOwned).ToArray();
+        host.GetRuntime().ActorRuntime()!.AllSlots().Where(x => x.IsOwned).ToArray();
 
     [Fact]
     public async Task a_slot_fails_over_to_the_surviving_node_in_the_middle_of_a_stepped_run()
@@ -95,7 +95,7 @@ public abstract class actor_slot_failover_balanced_6260<TBackend> : IAsyncLifeti
         await Poll.UntilAsync(() => slotsOn(one).Length == 1 && slotsOn(two).Length == 1, 60.Seconds());
 
         // An actor whose slot is on node one
-        var actors = one.GetRuntime().Actors!;
+        var actors = one.GetRuntime().ActorRuntime()!;
         var slotOnOne = slotsOn(one).Single().Index;
         var type = actors.TypeForAlias("relay")!;
         Guid id;

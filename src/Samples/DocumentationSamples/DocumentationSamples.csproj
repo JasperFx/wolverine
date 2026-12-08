@@ -16,6 +16,7 @@
         <ProjectReference Include="..\..\Persistence\Wolverine.EntityFrameworkCore\Wolverine.EntityFrameworkCore.csproj"/>
         <ProjectReference Include="..\..\Persistence\Wolverine.SqlServer\Wolverine.SqlServer.csproj"/>
         <ProjectReference Include="..\..\Persistence\Wolverine.Postgresql\Wolverine.Postgresql.csproj"/>
+        <ProjectReference Include="..\..\Wolverine.Actors\Wolverine.Actors.csproj"/>
         <ProjectReference Include="..\..\Wolverine.Grpc\Wolverine.Grpc.csproj"/>
         <ProjectReference Include="..\..\Wolverine.ServiceDefaults\Wolverine.ServiceDefaults.csproj"/>
         <ProjectReference Include="..\..\Transports\SignalR\Wolverine.SignalR\Wolverine.SignalR.csproj"/>
