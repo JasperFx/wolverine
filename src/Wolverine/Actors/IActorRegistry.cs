@@ -1,0 +1,333 @@
+using JasperFx.Core;
+using JasperFx.Core.Reflection;
+using Microsoft.Extensions.Logging;
+using Wolverine.Runtime;
+
+namespace Wolverine.Actors;
+
+/// <summary>
+///     GH-6256. What a control asked of an actor came to. A control never reports success for something it did not do
+/// </summary>
+public enum ActorControlOutcome
+{
+    /// <summary>The control was put in the actor's mailbox, behind the messages already waiting there</summary>
+    Accepted,
+
+    /// <summary>No actor with this identity is registered</summary>
+    NotFound,
+
+    /// <summary>The actor has already completed, so there is nothing to do</summary>
+    AlreadyCompleted,
+
+    /// <summary>The identity does not name an actor type of this application</summary>
+    UnknownActorType,
+
+    /// <summary>The control cannot be applied to this actor. The message says why</summary>
+    Refused
+}
+
+/// <summary>
+///     GH-6256. The typed answer of an <see cref="IActorRegistry" /> control
+/// </summary>
+public sealed record ActorControlResult(Uri Actor, ActorControlOutcome Outcome, string Message);
+
+/// <summary>
+///     GH-6256. One actor as the registry and this node see it
+/// </summary>
+public sealed record ActorSnapshot(ActorRecord Record, int Slot, bool LoadedOnThisNode)
+{
+    public Uri Actor => new(Record.Uri);
+}
+
+/// <summary>
+///     GH-6256. The runtime API for actor instances: start, find, query, stop and passivate them. Registered as a
+///     singleton when actors are turned on with <c>opts.UseActors()</c>.
+/// </summary>
+public interface IActorRegistry
+{
+    /// <summary>
+    ///     Start an actor by sending it its starting message, through the actor's own slot so its creation is ordered
+    ///     with any messages already on their way to it. Returns the new actor's identity
+    /// </summary>
+    Task<Uri> StartAsync(object startMessage, DeliveryOptions? options = null, CancellationToken token = default);
+
+    /// <summary>
+    ///     One actor, or null when no actor with this identity is registered
+    /// </summary>
+    Task<ActorSnapshot?> FindAsync(Uri actor, CancellationToken token = default);
+
+    /// <summary>
+    ///     Registered actors by alias, tenant and status, a page at a time
+    /// </summary>
+    Task<ActorPage> QueryAsync(ActorQuery query, CancellationToken token = default);
+
+    /// <summary>
+    ///     Stop an actor: a stop message goes into the actor's own mailbox, so it runs after the messages already waiting
+    ///     and the actor never stops halfway through its own work. The actor's state is completed as
+    ///     <c>MarkCompleted()</c> would, and it is dropped from memory and from the registry
+    /// </summary>
+    Task<ActorControlResult> StopAsync(Uri actor, CancellationToken token = default);
+
+    /// <summary>
+    ///     Drop an actor from memory now. It stays registered, and its next message or reminder loads it again
+    /// </summary>
+    Task<ActorControlResult> PassivateAsync(Uri actor, CancellationToken token = default);
+
+    /// <summary>
+    ///     Forget every actor of a tenant: its registry rows and reminders, and the copies on this node. Its state is
+    ///     left to the tenant's own storage
+    /// </summary>
+    Task<int> PurgeTenantAsync(string tenantId, CancellationToken token = default);
+
+    /// <summary>
+    ///     GH-6257. The durable reminders of one actor, by name
+    /// </summary>
+    Task<IReadOnlyList<ActorReminder>> RemindersAsync(Uri actor, CancellationToken token = default);
+
+    /// <summary>
+    ///     GH-6259. Cancel the actor's running long-running step (<see cref="ActorStep.Cancellation" />), outside its
+    ///     mailbox, because a message would queue behind the step it is trying to stop. Asks every node when the actor's
+    ///     slot is not owned by this one
+    /// </summary>
+    Task<ActorControlResult> CancelStepAsync(Uri actor, CancellationToken token = default);
+
+    /// <summary>
+    ///     GH-6259. The latest progress of the actor's long-running step, when this node owns its slot and it ran one
+    /// </summary>
+    ActorProgress? ProgressOf(Uri actor);
+}
+
+/// <summary>
+///     GH-6256. Put in an actor's mailbox by <see cref="IActorRegistry.StopAsync" />
+/// </summary>
+public record StopActor(string ActorUri);
+
+/// <summary>
+///     GH-6256. Put in an actor's mailbox by <see cref="IActorRegistry.PassivateAsync" />
+/// </summary>
+public record PassivateActor(string ActorUri);
+
+/// <summary>
+///     GH-6259. Sent to every node by <see cref="IActorRegistry.CancelStepAsync" /> when the actor's slot is elsewhere
+/// </summary>
+public record CancelActorStep(string ActorUri);
+
+internal sealed class ActorRegistry : IActorRegistry
+{
+    private readonly IWolverineRuntime _runtime;
+
+    public ActorRegistry(IWolverineRuntime runtime)
+    {
+        _runtime = runtime;
+    }
+
+    private ActorRuntime actors => (_runtime as WolverineRuntime)?.Actors
+                                   ?? throw new InvalidOperationException("Actors are not turned on");
+
+    public async Task<Uri> StartAsync(object startMessage, DeliveryOptions? options = null,
+        CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(startMessage);
+
+        var types = actors.TypesHandling(startMessage.GetType());
+        if (types.Length != 1)
+        {
+            throw new InvalidActorException(
+                $"{startMessage.GetType().FullNameInCode()} is handled by {types.Length} actor types; StartAsync() needs a message that one actor type handles");
+        }
+
+        var type = types[0];
+        var id = type.IdFor(startMessage, options?.SagaId) ?? throw new InvalidActorException(
+            $"{startMessage.GetType().FullNameInCode()} does not carry the id of the actor it starts, so its slot cannot be known");
+
+        var bus = new MessageBus(_runtime);
+        await bus.SendAsync(startMessage, options);
+
+        return new Uri(type.IdentityFor(id, options?.TenantId));
+    }
+
+    public async Task<ActorSnapshot?> FindAsync(Uri actor, CancellationToken token = default)
+    {
+        var identity = actor.ToString();
+        var record = await actors.Store.FindAsync(identity, token);
+        if (record == null) return null;
+
+        return snapshotOf(record);
+    }
+
+    private ActorSnapshot snapshotOf(ActorRecord record)
+    {
+        var slot = -1;
+        var loaded = false;
+        if (actors.TryResolve(record.Uri, out var type, out _, out var tenant))
+        {
+            var actorSlot = actors.SlotFor(type, record.Uri, tenant);
+            slot = actorSlot.Index;
+            loaded = actorSlot.TryFind(record.Uri, out var activation) && activation.IsLoaded;
+        }
+
+        return new ActorSnapshot(record, slot, loaded);
+    }
+
+    public Task<ActorPage> QueryAsync(ActorQuery query, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        return actors.Store.QueryAsync(query, token);
+    }
+
+    public Task<ActorControlResult> StopAsync(Uri actor, CancellationToken token = default)
+    {
+        return controlAsync(actor, a => new StopActor(a), "stop", true, token);
+    }
+
+    public Task<ActorControlResult> PassivateAsync(Uri actor, CancellationToken token = default)
+    {
+        return controlAsync(actor, a => new PassivateActor(a), "passivate", false, token);
+    }
+
+    private async Task<ActorControlResult> controlAsync(Uri actor, Func<string, object> control, string verb,
+        bool completesState, CancellationToken token)
+    {
+        var identity = actor.ToString();
+        if (!actors.TryResolve(identity, out var type, out _, out var tenant))
+        {
+            return new ActorControlResult(actor, ActorControlOutcome.UnknownActorType,
+                $"{identity} does not name an actor type of this application");
+        }
+
+        var record = await actors.Store.FindAsync(identity, token);
+        if (record == null && actors.Store.Enabled)
+        {
+            return new ActorControlResult(actor, ActorControlOutcome.NotFound, $"No actor {identity} is registered");
+        }
+
+        if (record?.Status == ActorStatus.Completed)
+        {
+            return new ActorControlResult(actor, ActorControlOutcome.AlreadyCompleted, $"Actor {identity} has already completed");
+        }
+
+        if (completesState && tenant != null)
+        {
+            // Completing state from outside a handler reaches the saga storage's default database only
+            return new ActorControlResult(actor, ActorControlOutcome.Refused,
+                $"Actor {identity} belongs to tenant {tenant}, and stopping a tenant's actor from outside is not supported yet. Have the actor call MarkCompleted() instead");
+        }
+
+        var slot = actors.SlotFor(type, identity, tenant);
+        var options = new DeliveryOptions
+        {
+            GroupId = type.PlacementKeyFor(identity, tenant),
+            TenantId = tenant
+        };
+        options.Headers[EnvelopeConstants.ActorIdKey] = identity;
+
+        // Straight to the slot's companion queue when this node owns the slot, as global partitioning's local shortcut
+        // does, and through the slot's sharded endpoint when another node does
+        var destination = slot.IsOwned ? slot.Companion.Uri : slot.External.Uri;
+        await new MessageBus(_runtime).EndpointFor(destination).SendAsync(control(identity), options);
+
+        _runtime.Logger.LogInformation("Asked actor {Actor} to {Verb}", identity, verb);
+        return new ActorControlResult(actor, ActorControlOutcome.Accepted,
+            $"Asked actor {identity} to {verb}, behind the messages already in its mailbox");
+    }
+
+    public Task<int> PurgeTenantAsync(string tenantId, CancellationToken token = default)
+    {
+        return actors.PurgeTenantAsync(tenantId, token);
+    }
+
+    public Task<IReadOnlyList<ActorReminder>> RemindersAsync(Uri actor, CancellationToken token = default)
+    {
+        return actors.Store.RemindersForAsync(actor.ToString(), token);
+    }
+
+    public async Task<ActorControlResult> CancelStepAsync(Uri actor, CancellationToken token = default)
+    {
+        var identity = actor.ToString();
+        if (!actors.TryResolve(identity, out var type, out _, out var tenant))
+        {
+            return new ActorControlResult(actor, ActorControlOutcome.UnknownActorType,
+                $"{identity} does not name an actor type of this application");
+        }
+
+        var slot = actors.SlotFor(type, identity, tenant);
+        if (slot.TryFind(identity, out var activation) && activation.CancelStep())
+        {
+            return new ActorControlResult(actor, ActorControlOutcome.Accepted,
+                $"Cancelled the running step of actor {identity}");
+        }
+
+        // Not running here. The node that owns the slot cancels it, if a step is running there
+        if (_runtime is WolverineRuntime { NodeController: not null } wolverine &&
+            wolverine.Options.Durability.Mode == DurabilityMode.Balanced)
+        {
+            await ((IBroadcastToAllNodes)new MessageBus(_runtime)).BroadcastToAllNodesAsync(new CancelActorStep(identity), null);
+            return new ActorControlResult(actor, ActorControlOutcome.Accepted,
+                $"Asked every node to cancel the running step of actor {identity}");
+        }
+
+        return new ActorControlResult(actor, ActorControlOutcome.Refused,
+            $"Actor {identity} is not running a step on this node");
+    }
+
+    public ActorProgress? ProgressOf(Uri actor)
+    {
+        var identity = actor.ToString();
+        if (!actors.TryResolve(identity, out var type, out _, out var tenant)) return null;
+
+        return actors.SlotFor(type, identity, tenant).TryFind(identity, out var activation) ? activation.Progress : null;
+    }
+}
+
+/// <summary>
+///     GH-6256. Runs the controls of <see cref="IActorRegistry" /> inside the actor's own mailbox. Registered by
+///     <c>opts.UseActors()</c>; not meant to be called directly.
+/// </summary>
+public static class ActorControlHandler
+{
+    public static async Task Handle(StopActor command, MessageContext context, CancellationToken cancellation)
+    {
+        if (context.Runtime is not WolverineRuntime { Actors: { } actors }) return;
+        if (!actors.TryResolve(command.ActorUri, out var type, out var id, out _)) return;
+
+        context.Envelope?.ActorActivation?.Evict();
+
+        var result = await context.Runtime.SagaStorage.CompleteSagaAsync(type.Type.FullNameInCode(), id,
+            $"Stopped with {nameof(IActorRegistry)}.{nameof(IActorRegistry.StopAsync)}()", cancellation);
+
+        await actors.CompleteAsync(command.ActorUri, cancellation);
+
+        context.Runtime.Logger.LogInformation("Stopped actor {Actor}: {Outcome}", command.ActorUri, result.Outcome);
+    }
+
+    public static void Handle(CancelActorStep command, MessageContext context)
+    {
+        if (context.Runtime is not WolverineRuntime { Actors: { } actors }) return;
+        if (!actors.TryResolve(command.ActorUri, out var type, out _, out var tenant)) return;
+
+        if (actors.SlotFor(type, command.ActorUri, tenant).TryFind(command.ActorUri, out var activation))
+        {
+            activation.CancelStep();
+        }
+    }
+
+    public static async Task Handle(PassivateActor command, MessageContext context, CancellationToken cancellation)
+    {
+        if (context.Runtime is not WolverineRuntime { Actors: { } actors }) return;
+
+        var activation = context.Envelope?.ActorActivation;
+        if (activation != null)
+        {
+            activation.Evict();
+
+            // Its next message marks it Active again
+            activation.IsRegistered = false;
+        }
+
+        if (actors.Store.Enabled)
+        {
+            await actors.Store.SetStatusAsync(command.ActorUri, ActorStatus.Passivated, DateTimeOffset.UtcNow,
+                cancellation);
+        }
+    }
+}

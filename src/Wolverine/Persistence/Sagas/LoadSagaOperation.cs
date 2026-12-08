@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
+using JasperFx.Core.Reflection;
 
 namespace Wolverine.Persistence.Sagas;
 
@@ -36,11 +37,34 @@ public class LoadSagaOperation : AsyncFrame
 
         _cancellation = chain.FindVariable(typeof(CancellationToken));
         yield return _cancellation;
+
+        if (InMemoryActor)
+        {
+            _context = chain.FindVariable(typeof(Wolverine.Runtime.MessageContext));
+            yield return _context;
+        }
     }
+
+    /// <summary>
+    ///     GH-6255. Resolve an actor: the copy its slot keeps in memory, or else the one in storage
+    /// </summary>
+    public bool InMemoryActor { get; set; }
+
+    private Variable? _context;
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
-        writer.WriteLine($"var {Saga.Usage} = await {_storage.Usage}.LoadAsync({_sagaId.Usage}, {_cancellation.Usage});");
+        if (InMemoryActor)
+        {
+            writer.WriteComment("The actor's copy kept in memory by its slot, or else the one in storage");
+            writer.WriteLine(
+                $"var {Saga.Usage} = {typeof(Wolverine.Actors.ActorExecution).FullNameInCode()}.{nameof(Wolverine.Actors.ActorExecution.TakeInMemory)}<{_sagaType.FullNameInCode()}>({_context!.Usage}) ?? await {_storage.Usage}.LoadAsync({_sagaId.Usage}, {_cancellation.Usage});");
+        }
+        else
+        {
+            writer.WriteLine($"var {Saga.Usage} = await {_storage.Usage}.LoadAsync({_sagaId.Usage}, {_cancellation.Usage});");
+        }
+
         Next?.GenerateCode(method, writer);
     }
 }

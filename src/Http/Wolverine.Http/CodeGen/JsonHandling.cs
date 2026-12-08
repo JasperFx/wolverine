@@ -1,3 +1,4 @@
+using Wolverine.Util;
 using System.Reflection;
 using JasperFx;
 using JasperFx.CodeGeneration;
@@ -46,8 +47,20 @@ internal class ReadJsonBody : AsyncFrame
 
     private string readMethodName => RejectNull ? nameof(HttpHandler.ReadNonNullJsonAsync) : nameof(HttpHandler.ReadJsonAsync);
 
+    /// <summary>
+    ///     GH-6278. The [Reads] methods that read other content types, when the endpoint negotiates media types. JSON
+    ///     is always the last reader offered
+    /// </summary>
+    internal IReadOnlyList<ContentNegotiation.ContentTypeReader> Readers { get; init; } = [];
+
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
+        if (Readers.Count > 0)
+        {
+            writeNegotiatedRead(method, writer);
+            return;
+        }
+
         writer.WriteComment("Reading the request body via JSON deserialization");
         var optionalArg = Optional ? ", true" : "";
         writer.Write(
@@ -58,8 +71,50 @@ internal class ReadJsonBody : AsyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    private void writeNegotiatedRead(GeneratedMethod method, ISourceWriter writer)
+    {
+        var offered = string.Join("|", Readers.Select(x => x.ContentType).Append("application/json"));
+        var typeName = Variable.VariableType.FullNameInCode();
+        var index = $"{Variable.Usage}_reader";
+
+        writer.WriteComment("GH-6278: the request Content-Type selects the reader, 415 when none reads it");
+        writer.Write($"{typeName} {Variable.Usage} = default;");
+        writer.Write(
+            $"var {index} = {typeof(HttpHandler).FullNameInCode()}.{nameof(HttpHandler.NegotiateReader)}(httpContext, {offered.ToStringLiteral()});");
+
+        for (var i = 0; i < Readers.Count; i++)
+        {
+            var reader = Readers[i];
+            writer.Write($"BLOCK:{(i == 0 ? "if" : "else if")} ({index} == {i})");
+            var call = $"{reader.HandlerType.FullNameInCode()}.{reader.Method.Name}(httpContext)";
+            writer.Write(reader.IsAsync ? $"{Variable.Usage} = await {call};" : $"{Variable.Usage} = {call};");
+            writer.FinishBlock();
+        }
+
+        writer.Write($"BLOCK:else if ({index} == {Readers.Count})");
+        var optionalArg = Optional ? ", true" : "";
+        writer.Write(
+            $"var ({Variable.Usage}_json, jsonContinue) = await {readMethodName}<{typeName}>(httpContext{optionalArg});");
+        writer.Write(
+            $"if (jsonContinue == {typeof(HandlerContinuation).FullNameInCode()}.{nameof(HandlerContinuation.Stop)}) return;");
+        writer.Write($"{Variable.Usage} = {Variable.Usage}_json;");
+        writer.FinishBlock();
+
+        writer.Write("BLOCK:else");
+        writer.Write("httpContext.Response.StatusCode = 415;");
+        writer.Write("return;");
+        writer.FinishBlock();
+
+        Next?.GenerateCode(method, writer);
+    }
+
     public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
     {
+        if (Readers.Count > 0)
+        {
+            throw new NotSupportedException("F# code generation does not support [Reads] content negotiation (GH-6278) yet");
+        }
+
         writer.WriteComment("Reading the request body via JSON deserialization");
 
         // ReadJsonAsync is an inherited *instance* method on HttpHandler (qualified with the member's
@@ -147,7 +202,7 @@ internal class JsonBodyParameterStrategy : IParameterStrategy
 
             // It *could* be used twice, so let's watch out for this!
             chain.RequestBodyVariable ??= Usage == JsonUsage.SystemTextJson
-                ? new ReadJsonBody(parameter) { Optional = chain.RequestBodyIsOptional, RejectNull = chain.RequestBodyRejectsNull }.Variable
+                ? new ReadJsonBody(parameter) { Optional = chain.RequestBodyIsOptional, RejectNull = chain.RequestBodyRejectsNull, Readers = chain.ContentTypeReaders(parameter.ParameterType) }.Variable
                 : requireNewtonsoftCodeGen().CreateReadJsonBodyVariable(parameter);
 
             variable = chain.RequestBodyVariable;
@@ -193,7 +248,7 @@ internal class JsonBodyParameterStrategy : IParameterStrategy
         {
             // It *could* be used twice, so let's watch out for this!
             chain.RequestBodyVariable ??= Usage == JsonUsage.SystemTextJson
-                ? new ReadJsonBody(chain.RequestType!) { Optional = chain.RequestBodyIsOptional, RejectNull = chain.RequestBodyRejectsNull }.Variable
+                ? new ReadJsonBody(chain.RequestType!) { Optional = chain.RequestBodyIsOptional, RejectNull = chain.RequestBodyRejectsNull, Readers = chain.ContentTypeReaders(chain.RequestType!) }.Variable
                 : requireNewtonsoftCodeGen().CreateReadJsonBodyVariable(chain.RequestType!);
 
             variable = chain.RequestBodyVariable;

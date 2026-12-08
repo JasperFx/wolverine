@@ -56,6 +56,25 @@ public class NullableResourceEndpoints
         Task.FromResult(name == "missing" ? null : new CompatDto(name));
 }
 
+// ─── GH-6290: a merge patch body is described as the type it patches ───
+
+public class PatchedThing
+{
+    public string Name { get; set; } = null!;
+    public string? Color { get; set; }
+}
+
+public class MergePatchEndpoints
+{
+    [WolverinePatch("/compat/merge-patch")]
+    public static string Patch(MergePatch<PatchedThing> patch)
+    {
+        var thing = new PatchedThing { Name = "original" };
+        patch.ApplyTo(thing);
+        return thing.Name;
+    }
+}
+
 // ─── Validation ───
 
 public class ValidatedRequest

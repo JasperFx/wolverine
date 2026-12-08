@@ -1,0 +1,183 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
+using Wolverine.Runtime;
+using Wolverine.Transports;
+
+namespace Wolverine.Actors;
+
+/// <summary>
+///     GH-6257. The reminders of one slot's actors, held in memory by the node that owns the slot. Loaded with the slot's
+///     actors and kept current by the messages that change them; a reminder that comes due is delivered from here into
+///     its actor's mailbox, so it puts no load on the scheduled message poller and always fires on the actor's node.
+/// </summary>
+internal sealed class ActorSlotReminders
+{
+    private readonly object _locker = new();
+    private readonly Dictionary<(string Uri, string Name), Entry> _entries = new();
+
+    private sealed class Entry
+    {
+        public Entry(ActorReminder reminder)
+        {
+            Reminder = reminder;
+        }
+
+        public ActorReminder Reminder { get; }
+        public bool InFlight { get; set; }
+        public DateTimeOffset? RetryAt { get; set; }
+
+        public DateTimeOffset DueAt => RetryAt ?? Reminder.NextDue;
+    }
+
+    public int Count
+    {
+        get
+        {
+            lock (_locker) return _entries.Count;
+        }
+    }
+
+    public void Load(IEnumerable<ActorReminder> reminders)
+    {
+        lock (_locker)
+        {
+            _entries.Clear();
+            foreach (var reminder in reminders)
+            {
+                _entries[(reminder.ActorUri, reminder.Name)] = new Entry(reminder);
+            }
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_locker) _entries.Clear();
+    }
+
+    public ActorReminder? Find(string actorUri, string name)
+    {
+        lock (_locker)
+        {
+            return _entries.TryGetValue((actorUri, name), out var entry) ? entry.Reminder : null;
+        }
+    }
+
+    public IReadOnlyList<ActorReminder> For(string actorUri)
+    {
+        lock (_locker)
+        {
+            return _entries.Values.Where(x => x.Reminder.ActorUri == actorUri).Select(x => x.Reminder).ToArray();
+        }
+    }
+
+    public void Apply(IEnumerable<ActorReminderChange> changes)
+    {
+        lock (_locker)
+        {
+            foreach (var change in changes)
+            {
+                if (change.Upsert is { } reminder)
+                {
+                    _entries[(change.ActorUri, change.Name)] = new Entry(reminder);
+                }
+                else
+                {
+                    _entries.Remove((change.ActorUri, change.Name));
+                }
+            }
+        }
+    }
+
+    public void RemoveActor(string actorUri)
+    {
+        lock (_locker)
+        {
+            foreach (var key in _entries.Keys.Where(x => x.Uri == actorUri).ToArray())
+            {
+                _entries.Remove(key);
+            }
+        }
+    }
+
+    /// <summary>
+    ///     The reminders due now that are not already on their way to their actor, marked as on their way
+    /// </summary>
+    public IReadOnlyList<ActorReminder> TakeDue(DateTimeOffset now)
+    {
+        lock (_locker)
+        {
+            var due = _entries.Values.Where(x => !x.InFlight && x.DueAt <= now).ToArray();
+            foreach (var entry in due) entry.InFlight = true;
+            return due.Select(x => x.Reminder).ToArray();
+        }
+    }
+
+    /// <summary>
+    ///     A delivered reminder's message finished. If it succeeded, the message already replaced the reminder with its
+    ///     next occurrence (or removed it); if the reminder is still the one delivered, the message failed and the
+    ///     reminder is tried again after <paramref name="retryAt" />
+    /// </summary>
+    public void Finished(ActorReminder delivered, DateTimeOffset retryAt)
+    {
+        lock (_locker)
+        {
+            if (!_entries.TryGetValue((delivered.ActorUri, delivered.Name), out var entry)) return;
+            if (!ReferenceEquals(entry.Reminder, delivered) || !entry.InFlight) return;
+
+            entry.InFlight = false;
+            entry.RetryAt = retryAt;
+        }
+    }
+}
+
+/// <summary>
+///     GH-6257. Builds the in-memory envelope that delivers a reminder to its actor's mailbox
+/// </summary>
+internal static class ActorReminderTicks
+{
+    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Reminder messages are application message types, rooted by handler discovery")]
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Reminder messages are application message types, rooted by handler discovery")]
+    public static Envelope? Build(WolverineRuntime runtime, ActorRuntime actors, ActorSlot slot, ActorReminder reminder)
+    {
+        if (!actors.TryResolve(reminder.ActorUri, out var type, out var id, out var tenant)) return null;
+        if (!runtime.Options.HandlerGraph.TryFindMessageType(reminder.MessageType, out var messageType)) return null;
+
+        var message = JsonSerializer.Deserialize(reminder.Body, messageType);
+        if (message == null) return null;
+
+        var envelope = new Envelope(message)
+        {
+            TenantId = tenant,
+            SagaId = id,
+            GroupId = type.PlacementKeyFor(reminder.ActorUri, tenant),
+            Destination = slot.Companion.Uri,
+            Serializer = runtime.Options.DefaultSerializer,
+            ContentType = runtime.Options.DefaultSerializer.ContentType,
+            SentAt = DateTimeOffset.UtcNow,
+            ActorReminderTick = reminder
+        };
+
+        envelope.ActorId = reminder.ActorUri;
+        envelope.Headers[EnvelopeConstants.ActorReminderKey] = reminder.Name;
+
+        return envelope;
+    }
+}
+
+/// <summary>
+///     The channel a reminder's in-memory envelope runs against. Nothing to acknowledge: the envelope never touched the
+///     inbox, and a failed reminder is simply delivered again later
+/// </summary>
+internal sealed class ActorReminderChannel : IChannelCallback
+{
+    public ActorReminderChannel(IHandlerPipeline pipeline)
+    {
+        Pipeline = pipeline;
+    }
+
+    public IHandlerPipeline? Pipeline { get; }
+
+    public ValueTask CompleteAsync(Envelope envelope) => ValueTask.CompletedTask;
+
+    public ValueTask DeferAsync(Envelope envelope) => ValueTask.CompletedTask;
+}

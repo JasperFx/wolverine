@@ -72,3 +72,36 @@ app.MapWolverineEndpoints(opts =>
 It was `false` throughout Wolverine 6.x. `opts.RestoreV6Defaults()` in `UseWolverine()` turns it off too, and an
 explicit setting wins over both. F# code generation does not support strict binding yet, so an application that
 pre-generates F# code for an endpoint with a parsed header parameter has to set it to `false`.
+
+## Binding a Header to an Array or List <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+
+`[FromHeader]` on an array, `List<T>`, `IList<T>`, `IReadOnlyList<T>` or `IEnumerable<T>` binds every value of the
+header: a header sent more than once, a comma separated list, or both. Values are trimmed and empty ones dropped. The
+elements are `string`, or anything Wolverine parses from the query string (numbers, `Guid`, enums, dates and so on),
+and an element that cannot be parsed is a 400 `ProblemDetails` under `RejectUnparseableHeaderValues` as above. A
+missing header binds an empty collection.
+
+<!-- snippet: sample_header_collection_binding -->
+<a id='snippet-sample_header_collection_binding'></a>
+```cs
+// Every value of the x-tag header, whether the header was sent more than
+// once or as a comma separated list
+[WolverineGet("/binding/headers/tags")]
+public static string Tags([FromHeader(Name = "x-tag")] string[] tags)
+    => string.Join("|", tags);
+
+// Each element parsed like a query string array element
+[WolverineGet("/binding/headers/ids")]
+public static string SumIds([FromHeader(Name = "x-id")] IReadOnlyList<int> ids)
+    => ids.Sum().ToString();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/BindingGapEndpoints.cs#L45-L56' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_header_collection_binding' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The header is described as an array-typed header parameter in the OpenAPI document. Commas inside quoted values are
+not treated specially: every comma separates two values.
+
+Claims and cookies have their own attributes, `[FromClaim]` and `[FromCookie]`. See
+[Claims, Cookies and BindAsync](./parameter-binding).

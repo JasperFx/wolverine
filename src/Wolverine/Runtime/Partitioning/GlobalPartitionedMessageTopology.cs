@@ -31,6 +31,11 @@ public class GlobalPartitionedMessageTopology : IPartitionedTopology
     internal bool UsesNativeAcks => _nativeAcks;
 
     /// <summary>
+    /// GH-6255. The mode of the slots and their companion local queues, Durable unless <see cref="Mode"/> changed it
+    /// </summary>
+    internal EndpointMode SlotMode => _mode;
+
+    /// <summary>
     /// Opt the partitioned slots — the external endpoints AND their companion local queues — out of
     /// the default <see cref="EndpointMode.Durable"/>. Use <see cref="EndpointMode.BufferedInMemory"/>
     /// for lossy, re-reported traffic (telemetry, metrics) where at-most-once delivery with

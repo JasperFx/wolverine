@@ -155,6 +155,18 @@ public partial class Envelope
     internal int? BatchGroupId { get; set; }
 
     /// <summary>
+    ///     GH-6255. The in-memory actor this envelope is being handled for, set by the actor slot's mailbox just before
+    ///     the message runs. Runtime only, never serialized
+    /// </summary>
+    internal Actors.ActorActivation? ActorActivation { get; set; }
+
+    /// <summary>
+    ///     GH-6257. Set on an envelope an actor slot builds in memory to deliver a reminder that came due: the reminder it
+    ///     delivers. Such an envelope is never in the inbox. Runtime only, never serialized
+    /// </summary>
+    internal Actors.ActorReminder? ActorReminderTick { get; set; }
+
+    /// <summary>
     /// Set to <c>true</c> by <see cref="Runtime.WolverineRuntime.AcquireInternalEnvelope"/>
     /// when this envelope was pulled from <see cref="Runtime.WolverineRuntime.EnvelopePool"/>.
     /// Consumers downstream of the acquire site (e.g. the outgoing send path's
@@ -806,6 +818,8 @@ public partial class Envelope
         OwnerId = 0;
         InBatch = false;
         BatchGroupId = null;
+        ActorActivation = null;
+        ActorReminderTick = null;
         FromPool = false;
         Sender = null;
         Listener = null;

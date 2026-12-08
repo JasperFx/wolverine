@@ -102,6 +102,23 @@
       "tracks": []
     },
     {
+      "name": "ActorTests",
+      "path": "src/Testing/ActorTests/ActorTests.csproj",
+      "ciTargets": "CIActors",
+      "workers": 1,
+      "frameworks": [
+        "net10.0"
+      ],
+      "postgres": "OwnDatabase",
+      "sqlServer": "OwnDatabase",
+      "services": [
+        "postgresql",
+        "sqlserver",
+        "rabbitmq"
+      ],
+      "tracks": []
+    },
+    {
       "name": "SqlServerTests",
       "path": "src/Persistence/SqlServerTests/SqlServerTests.csproj",
       "ciTargets": "CISqlServer, CISqlServerTransport",
@@ -528,6 +545,14 @@
     {
       "name": "Wolverine.Http.Compat.Tests",
       "path": "src/Http/Wolverine.Http.Compat.Tests/Wolverine.Http.Compat.Tests.csproj",
+      "ciTargets": "CIHttpCompat",
+      "workers": 1,
+      "services": [],
+      "tracks": []
+    },
+    {
+      "name": "OrdersApi.Tests",
+      "path": "src/Samples/GeneratedClientSample/OrdersApi.Tests/OrdersApi.Tests.csproj",
       "ciTargets": "CIHttpCompat",
       "workers": 1,
       "services": [],

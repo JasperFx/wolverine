@@ -364,6 +364,7 @@ partial class Build : NukeBuild
                 Solution.Http.Wolverine_Http_AspVersioning,
                 Solution.Http.Wolverine_Http_Newtonsoft,
                 Solution.Http.Wolverine_Http_FluentValidation,
+                Solution.Http.Wolverine_Http_JsonPatch,
                 Solution.Http.Wolverine_Http_Marten,
                 Solution.Persistence.Polecat.Wolverine_Http_Polecat,
                 Solution.Persistence.Fisher.Wolverine_Http_Fisher,

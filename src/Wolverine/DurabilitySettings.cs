@@ -792,6 +792,13 @@ public class DurabilitySettings : IDescribeMyself
     internal bool EnableRecurringMessages { get; set; }
 
     /// <summary>
+    ///     GH-6256. Turned on by <c>opts.UseActors()</c>: the main relational store provisions the
+    ///     <c>wolverine_actors</c> registry and the <c>wolverine_actor_reminders</c> table and builds a real actor store.
+    ///     Off, nothing is provisioned, so an application without actors sees no schema change.
+    /// </summary>
+    internal bool EnableActors { get; set; }
+
+    /// <summary>
     ///     GH-3475. Does any transport keep the broker's handle on messages it scheduled natively, so that they can be
     ///     cancelled or rescheduled from any node? Flipped by a transport option, such as Azure Service Bus's
     ///     <c>EnableNativeScheduledCancellation()</c>, never by hand.

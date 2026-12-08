@@ -310,6 +310,35 @@ await host.StartAsync();
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/SqlServerTests/Transport/DocumentationSamples.cs#L13-L51' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_sql_server_transport' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+<!-- Jeremy to review -->
+If you already register the message persistence with `PersistMessagesWithSqlServer()`, you can turn on the transport
+from there instead with `EnableMessageTransport()`, just like `PersistMessagesWithPostgresql().EnableMessageTransport()`
+for the PostgreSQL transport. The queue tables go in the same database, and by default the same schema, as the envelope
+storage, and `TransportSchemaName()` moves them to a schema of their own: <Badge type="tip" text="7.0" />
+
+<!-- snippet: sample_enable_sql_server_transport_from_persistence -->
+<a id='snippet-sample_enable_sql_server_transport_from_persistence'></a>
+```cs
+_host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        opts.Discovery.DisableConventionalDiscovery().IncludeType(typeof(Gh6287Handler));
+        opts.Durability.Mode = DurabilityMode.Solo;
+
+        opts.PersistMessagesWithSqlServer(Servers.SqlServerConnectionString, SchemaName)
+            .EnableMessageTransport(transport =>
+            {
+                // Put the queue tables in their own schema rather than the envelope storage schema
+                transport.TransportSchemaName(TransportSchema).AutoProvision();
+            });
+
+        opts.PublishMessage<Gh6287Message>().ToSqlServerQueue(QueueName);
+        opts.ListenToSqlServerQueue(QueueName);
+    }).StartAsync();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/SqlServerTests/Transport/Bug_6287_enable_message_transport_from_persistence.cs#L38-L57' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_enable_sql_server_transport_from_persistence' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
 The Sql Server transport is strictly queue-based at this point. The queues are configured as durable by default, meaning
 that they are utilizing the transactional inbox and outbox. The Sql Server queues can also be buffered:
 

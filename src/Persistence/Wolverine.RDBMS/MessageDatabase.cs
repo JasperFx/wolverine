@@ -211,6 +211,14 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
             RecurringMessages = BuildRecurringMessageStore();
         }
 
+        // GH-6256. The actor registry: Main store only, behind opts.UseActors(), and only on a provider that creates
+        // its tables (see ActorsSupported)
+        if (settings.EnableActors && Role == MessageStoreRole.Main && ActorsSupported)
+        {
+            Actors = new Actors.RdbmsActorStore(_dataSource, QuotedTableNameFor(DatabaseConstants.ActorsTableName),
+                QuotedTableNameFor(DatabaseConstants.ActorRemindersTableName), IsUniqueConstraintViolation);
+        }
+
         // GH-3475. The broker's handles on natively scheduled messages: Main store only, behind its opt-in, and only
         // on a provider that creates the table (see NativeScheduledSupported)
         if (settings.TrackNativeScheduledMessages && Role == MessageStoreRole.Main && NativeScheduledSupported)
@@ -308,6 +316,14 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
 
     /// <inheritdoc />
     public IRecurringMessageStore RecurringMessages { get; private set; } = NullRecurringMessageStore.Instance;
+
+    /// <summary>
+    /// GH-6256. Does this provider create the actor registry tables? PostgreSQL and SQL Server do
+    /// </summary>
+    protected virtual bool ActorsSupported => false;
+
+    /// <inheritdoc />
+    public Wolverine.Actors.IActorStore Actors { get; private set; } = Wolverine.Actors.NullActorStore.Instance;
 
     /// <summary>
     /// Factory hook for constructing the per-database <see cref="IListenerStore"/> when

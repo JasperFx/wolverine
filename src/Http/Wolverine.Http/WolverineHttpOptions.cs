@@ -459,6 +459,60 @@ public class WolverineHttpOptions
     /// </remarks>
     public OnMissingResponseBody OnMissingResponseBody { get; set; } = OnMissingResponseBody.NotFound404;
 
+    /// <summary>
+    ///     GH-6275. What every 404 for a missing resource writes: an empty body (<see cref="MissingResourceBody.Empty" />,
+    ///     the default and the behaviour of every earlier version), or a <c>ProblemDetails</c> body
+    ///     (<see cref="MissingResourceBody.ProblemDetails" />). It covers a null response body, a <c>[Required]</c>
+    ///     parameter that is null, and an <c>[Entity]</c>, aggregate or document load that finds nothing with the
+    ///     default <c>OnMissing.Simple404</c>. Override per endpoint with <see cref="ProblemDetailsIfMissingAttribute" />
+    ///     or <see cref="NotFoundIfMissingAttribute" />, and per load with an explicit <c>OnMissing</c>.
+    /// </summary>
+    public MissingResourceBody MissingResourceBody { get; set; } = MissingResourceBody.Empty;
+
+    internal Action<MissingResource>? MissingResourceProblemCustomization { get; private set; }
+
+    /// <summary>
+    ///     GH-6276. Bind an endpoint parameter whose type has a static <c>BindAsync(HttpContext)</c> or
+    ///     <c>BindAsync(HttpContext, ParameterInfo)</c> method by calling that method, the convention ASP.NET Core
+    ///     Minimal API honours. Off by default, because an existing endpoint may already bind such a type another way
+    ///     (most likely as its JSON body). A parameter with an explicit source -- <c>[FromBody]</c>,
+    ///     <c>[FromServices]</c>, <c>[FromQuery]</c> and the like -- keeps it. A <c>null</c> bound to a parameter that
+    ///     cannot be null is a 400 <c>ProblemDetails</c>.
+    /// </summary>
+    public bool UseBindAsyncForParameters { get; set; }
+
+    /// <summary>
+    ///     GH-6273. Turn on conditional requests (<c>ETag</c>, <c>If-None-Match</c>, <c>If-Match</c>) for every endpoint
+    ///     whose resource, entity or aggregate has a version member, as if each carried
+    ///     <see cref="ConditionalRequestAttribute" />. Off by default; endpoints without a version member are left alone.
+    ///     <see cref="ConditionalRequestAttribute" /> turns it on for one endpoint or class.
+    /// </summary>
+    public bool ConditionalRequestsOnAllEndpoints { get; set; }
+
+    /// <summary>
+    ///     GH-6278. RFC 9110 content negotiation for every endpoint, as
+    ///     <see cref="ContentNegotiation.NegotiateMediaTypesAttribute" /> does for one: the <c>Accept</c> header picks
+    ///     among an endpoint's <c>[Writes]</c> writers by quality, wildcards and structured suffixes, with a 406 when
+    ///     nothing matches, and the request <c>Content-Type</c> picks among its <c>[Reads]</c> readers and JSON, with a
+    ///     415 when none reads it. Off by default, because it changes which requests succeed: a <c>[Writes]</c>
+    ///     endpoint otherwise matches <c>Accept</c> by substring and falls back to JSON, and <c>[Reads]</c> methods are
+    ///     otherwise ignored. Endpoints without <c>[Writes]</c> or <c>[Reads]</c> methods are not affected.
+    /// </summary>
+    public bool NegotiateMediaTypes { get; set; }
+
+    /// <summary>
+    ///     GH-6275. Shape the <c>ProblemDetails</c> written for a missing resource -- its title, detail, type or
+    ///     extensions -- from the resource type and the identity that was not found. Applies wherever Wolverine writes
+    ///     a missing resource as a problem: under <see cref="MissingResourceBody.ProblemDetails" />,
+    ///     <see cref="ProblemDetailsIfMissingAttribute" />, or <c>OnMissing.ProblemDetailsWith404</c> /
+    ///     <c>OnMissing.ProblemDetailsWith400</c> on a load.
+    /// </summary>
+    public WolverineHttpOptions CustomizeMissingResourceProblem(Action<MissingResource> customize)
+    {
+        MissingResourceProblemCustomization = customize ?? throw new ArgumentNullException(nameof(customize));
+        return this;
+    }
+
     internal TenantIdDetection TenantIdDetection { get; } = new();
 
     internal Lazy<JsonSerializerOptions> JsonSerializerOptions { get; set; } = new(() => new JsonSerializerOptions());

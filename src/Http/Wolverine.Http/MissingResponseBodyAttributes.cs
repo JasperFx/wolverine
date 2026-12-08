@@ -28,5 +28,26 @@ public class NoContentIfMissingAttribute : Attribute;
 ///     an application wide <c>WolverineHttpOptions.OnMissingResponseBody = OnMissingResponseBody.NoContent204</c>,
 ///     or to opt one method out of a class level <see cref="NoContentIfMissingAttribute" />.
 /// </summary>
+/// <remarks>
+///     GH-6275. It also opts the endpoint out of <c>WolverineHttpOptions.MissingResourceBody =
+///     MissingResourceBody.ProblemDetails</c>, or out of a class level <see cref="ProblemDetailsIfMissingAttribute" />:
+///     every missing resource on the endpoint is then an empty 404 again.
+/// </remarks>
 [AttributeUsage(AttributeTargets.Method | AttributeTargets.Class)]
 public class NotFoundIfMissingAttribute : Attribute;
+
+/// <summary>
+///     GH-6275. Directs Wolverine to write a <c>ProblemDetails</c> body (<c>application/problem+json</c>) with every
+///     404 this endpoint answers for a missing resource, instead of an empty 404: a null response body, a
+///     <c>[Required]</c> parameter that is null, and an <c>[Entity]</c>, aggregate or document load that finds
+///     nothing and has the default <c>OnMissing.Simple404</c>. Valid on an endpoint method or class; a method level
+///     <see cref="NotFoundIfMissingAttribute" /> opts one method back out. The application wide switch is
+///     <c>WolverineHttpOptions.MissingResourceBody</c>.
+/// </summary>
+/// <remarks>
+///     A null response body on an endpoint that answers 204 for it (<see cref="NoContentIfMissingAttribute" />) is
+///     still an empty 204, and a load with an explicit <c>OnMissing</c> other than <c>Simple404</c> keeps its own
+///     answer.
+/// </remarks>
+[AttributeUsage(AttributeTargets.Method | AttributeTargets.Class)]
+public class ProblemDetailsIfMissingAttribute : Attribute;

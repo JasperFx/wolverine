@@ -66,6 +66,7 @@
     <!-- net10.0;net11.0 (GH-5147); the CIHttpCompat target runs it on both. -->
     <Project Path="src/Http/Wolverine.Http.Compat.Tests/Wolverine.Http.Compat.Tests.csproj" />
     <Project Path="src/Http/Wolverine.Http.FluentValidation/Wolverine.Http.FluentValidation.csproj" />
+    <Project Path="src/Http/Wolverine.Http.JsonPatch/Wolverine.Http.JsonPatch.csproj" />
     <Project Path="src/Http/Wolverine.Http.Marten/Wolverine.Http.Marten.csproj" />
     <Project Path="src/Http/Wolverine.Http.Tests.AncillaryStore/Wolverine.Http.Tests.AncillaryStore.csproj" />
     <Project Path="src/Http/Wolverine.Http.Tests.DifferentAssembly/Wolverine.Http.Tests.DifferentAssembly.csproj" />
@@ -190,6 +191,12 @@
     <Project Path="src/Samples/ChaosSender/ChaosSender.csproj" />
     <Project Path="src/Samples/DocumentationSamples/DocumentationSamples.csproj" />
   </Folder>
+  <!-- GH-6282: a Kiota client generated from a Wolverine.Http application's OpenAPI document, and its tests -->
+  <Folder Name="/Samples/GeneratedClientSample/">
+    <Project Path="src/Samples/GeneratedClientSample/OrdersApi/OrdersApi.csproj" />
+    <Project Path="src/Samples/GeneratedClientSample/OrdersApi.Client/OrdersApi.Client.csproj" />
+    <Project Path="src/Samples/GeneratedClientSample/OrdersApi.Tests/OrdersApi.Tests.csproj" />
+  </Folder>
   <Folder Name="/Samples/Diagnostics/">
     <Project Path="src/Samples/Diagnostics/DiagnosticsApp/DiagnosticsApp.csproj" />
     <Project Path="src/Samples/Diagnostics/DiagnosticsModule/DiagnosticsModule.csproj" />
@@ -212,6 +219,8 @@
     <Project Path="src/Samples/TestHarness/BankingService/BankingService.csproj" />
   </Folder>
   <Folder Name="/Testing/">
+    <!-- GH-6260: every actor specification on every actor backend (PostgreSQL, SQL Server, Rabbit MQ slots) -->
+    <Project Path="src/Testing/ActorTests/ActorTests.csproj" />
     <Project Path="src/Testing/BackPressureTests/BackPressureTests.csproj" />
     <Project Path="src/Testing/BuildTests/BuildTests.csproj" />
     <!-- GH-6188: the application CICommandLineSmoke runs the command line of (build/CommandLineSmoke.cs) -->

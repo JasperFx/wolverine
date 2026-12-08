@@ -24,7 +24,7 @@ using IRevisioned = JasperFx.IRevisioned;
 
 namespace Wolverine.Marten.Persistence.Sagas;
 
-internal partial class MartenPersistenceFrameProvider : IPersistenceFrameProvider, Wolverine.Persistence.DocumentStores.IDocumentStoreFrameProvider,
+internal partial class MartenPersistenceFrameProvider : IPersistenceFrameProvider, IActorPersistenceSupport, Wolverine.Persistence.DocumentStores.IDocumentStoreFrameProvider,
     ITransactionalReplayableDeduplicationProvider, IDatabaseCommitHookProvider
 {
     // Marten can persist any document, so CanPersist claims every type. Yield to selective
@@ -382,6 +382,44 @@ internal partial class MartenPersistenceFrameProvider : IPersistenceFrameProvide
     public Frame DetermineLoadFrame(IServiceContainer container, Type sagaType, Variable sagaId)
     {
         return new LoadDocumentFrame(sagaType, sagaId);
+    }
+
+    // GH-6255. A Marten saga document only gets a version check when it implements IRevisioned, and an actor needs one
+    public string? WhyActorIsNotSupported(Type actorType, IServiceContainer container)
+    {
+        // GH-6258: an event-sourced actor's stream version is always checked when its events are appended
+        if (actorType.CanBeCastTo<EventSourcedSaga>()) return null;
+
+        return actorType.CanBeCastTo<IRevisioned>()
+            ? null
+            : $"Marten stores it as a document, and only checks the version of a document that implements {typeof(IRevisioned).FullNameInCode()}. Add IRevisioned to the actor type so a stale copy of it cannot overwrite a newer one";
+    }
+
+    public Frame DetermineActorLoadFrame(IServiceContainer container, Type actorType, Variable actorId)
+    {
+        return new LoadDocumentFrame(actorType, actorId) { InMemoryActor = true };
+    }
+
+    // GH-6256. Load an actor document, with its revision, for a slot loading its actors at start
+    [UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "Actor types are classes rooted by handler discovery, and a generic method closed over a reference type shares canonical code.")]
+    public async Task<Saga?> LoadActorAsync(IWolverineRuntime runtime, Type actorType, object id, string? tenantId,
+        CancellationToken token)
+    {
+        if (runtime.Services.GetService(typeof(IDocumentStore)) is not IDocumentStore store) return null;
+
+        await using var session = tenantId == null ? store.QuerySession() : store.QuerySession(tenantId);
+        var method = typeof(MartenPersistenceFrameProvider)
+            .GetMethod(nameof(loadActorAsync), BindingFlags.Static | BindingFlags.NonPublic)!
+            .MakeGenericMethod(actorType);
+
+        return await ((Task<Saga?>)method.Invoke(null, [session, id, token])!).ConfigureAwait(false);
+    }
+
+    private static async Task<Saga?> loadActorAsync<TActor>(IQuerySession session, object id, CancellationToken token)
+        where TActor : notnull
+    {
+        return await session.LoadAsync<TActor>(id, token).ConfigureAwait(false) as Saga;
     }
 
     public Frame DetermineInsertFrame(Variable saga, IServiceContainer container)

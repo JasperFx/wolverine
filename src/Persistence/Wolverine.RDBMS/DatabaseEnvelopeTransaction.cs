@@ -1,11 +1,13 @@
 ﻿using System.Data.Common;
+using Wolverine.Actors;
 using Wolverine.Persistence.Durability;
 using Wolverine.Persistence.Sagas;
+using Wolverine.RDBMS.Actors;
 using Wolverine.Runtime;
 
 namespace Wolverine.RDBMS;
 
-public class DatabaseEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTransaction, IDisposable
+public class DatabaseEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTransaction, IActorReminderTransaction, IDisposable
 {
     private readonly IMessageDatabase _database;
     private readonly DbTransaction _tx;
@@ -86,6 +88,16 @@ public class DatabaseEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTra
         if (_database is not ISagaHistoryDatabase history) return false;
 
         await history.DeleteSagaHistoryAsync(_tx, sagaType, sagaId, tenantId, token);
+        return true;
+    }
+
+    // GH-6257: an actor's reminder changes go into the actor's own transaction, when it is the main store's
+    public async Task<bool> TryApplyActorReminderChangesAsync(IReadOnlyList<ActorReminderChange> changes,
+        CancellationToken token)
+    {
+        if (_database.Actors is not RdbmsActorStore store || _tx.Connection == null) return false;
+
+        await store.ApplyReminderChangesAsync(_tx.Connection, _tx, changes, token);
         return true;
     }
 }
