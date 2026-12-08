@@ -37,6 +37,13 @@ public class NatsEndpoint : Endpoint, IBrokerEndpoint
     /// </summary>
     public override string BrokerRole => UseJetStream ? "stream" : "subject";
 
+    /// <summary>
+    /// GH-6302. The message type a core NATS listener replies with when a request carries a NATS reply subject but
+    /// no <c>reply-requested</c> header, as from a requester that is not Wolverine (<c>nats req</c>, nats.ws,
+    /// NATS.Net's <c>RequestAsync</c>). Set with <see cref="NatsListenerConfiguration.RepliesWith{T}"/>.
+    /// </summary>
+    public Type? ReplyMessageType { get; set; }
+
     public string Subject { get; }
     [IgnoreDescription]
     public object? NatsSerializer { get; set; }
