@@ -193,10 +193,15 @@ public partial class HandWrittenGrpcServiceChain : Chain<HandWrittenGrpcServiceC
 
         // GH-4180. Declared once for the type, consumed per method; only when this chain opted in.
         InjectedField? deduplicatorField = null;
+        InjectedField? deduplicationOutcomesField = null;
         if (GrpcDeduplication.AnyRequires(this, ServiceClassType, SupportedMethods.Select(x => x.Method)))
         {
             deduplicatorField = new InjectedField(typeof(IMessageDeduplicator), "deduplicator");
             _generatedType.AllInjectedFields.Add(deduplicatorField);
+
+            // GH-5831. Counts how each deduplicated call ended
+            deduplicationOutcomesField = new InjectedField(typeof(GrpcDeduplicationOutcomes), "deduplicationOutcomes");
+            _generatedType.AllInjectedFields.Add(deduplicationOutcomesField);
         }
 
         var befores = DiscoveredBefores;
@@ -251,7 +256,7 @@ public partial class HandWrittenGrpcServiceChain : Chain<HandWrittenGrpcServiceC
                 generatedMethod.AsyncMode = AsyncMode.AsyncTask;
 
                 foreach (var frame in GrpcDeduplication.BuildFrames(this, deduplication,
-                             $"{contextParam.Name}.{nameof(CallContext.ServerCallContext)}", deduplicatorField!))
+                             $"{contextParam.Name}.{nameof(CallContext.ServerCallContext)}", deduplicatorField!, deduplicationOutcomesField!))
                 {
                     generatedMethod.Frames.Add(frame);
                 }

@@ -50,12 +50,17 @@ public static class DedupEchoHandler
 {
     public static readonly List<string> Received = [];
 
+    public const string FailingName = "fail";
+
     public static DedupEchoReply Handle(DedupEchoRequest request)
     {
         lock (Received)
         {
             Received.Add(request.Name ?? "");
         }
+
+        // GH-5831. A call that fails gives its claim back, and is not counted as claimed
+        if (request.Name == FailingName) throw new InvalidOperationException("The echo failed");
 
         return new DedupEchoReply { Name = request.Name };
     }

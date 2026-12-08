@@ -265,10 +265,15 @@ public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServic
         // GH-4180. Declared once for the type, consumed per method. Only added when this chain actually
         // opted into logical deduplication, so a service that did not asks for no extra dependency.
         InjectedField? deduplicatorField = null;
+        InjectedField? deduplicationOutcomesField = null;
         if (GrpcDeduplication.AnyRequires(this, StubType, SupportedMethods.Select(x => x.Method)))
         {
             deduplicatorField = new InjectedField(typeof(IMessageDeduplicator), "deduplicator");
             _generatedType.AllInjectedFields.Add(deduplicatorField);
+
+            // GH-5831. Counts how each deduplicated call ended
+            deduplicationOutcomesField = new InjectedField(typeof(GrpcDeduplicationOutcomes), "deduplicationOutcomes");
+            _generatedType.AllInjectedFields.Add(deduplicationOutcomesField);
         }
 
         var befores = DiscoveredBefores;
@@ -309,7 +314,7 @@ public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServic
                 generatedMethod.AsyncMode = AsyncMode.AsyncTask;
 
                 foreach (var frame in GrpcDeduplication.BuildFrames(this, deduplication, contextName,
-                             deduplicatorField!))
+                             deduplicatorField!, deduplicationOutcomesField!))
                 {
                     generatedMethod.Frames.Add(frame);
                 }

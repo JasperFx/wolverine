@@ -35,12 +35,15 @@ internal class GrpcDeduplicationStopFrame : SyncFrame
     private readonly Variable _condition;
     private readonly StatusCode _statusCode;
     private readonly string _message;
+    private readonly Frame? _recordDuplicate;
 
-    public GrpcDeduplicationStopFrame(Variable condition, StatusCode statusCode, string message)
+    public GrpcDeduplicationStopFrame(Variable condition, StatusCode statusCode, string message,
+        Frame? recordDuplicate = null)
     {
         _condition = condition;
         _statusCode = statusCode;
         _message = message;
+        _recordDuplicate = recordDuplicate;
         uses.Add(condition);
     }
 
@@ -52,6 +55,9 @@ internal class GrpcDeduplicationStopFrame : SyncFrame
 
         writer.WriteComment($"GH-4180: {_statusCode} for a failed logical deduplication check");
         writer.Write($"BLOCK:if ({_condition.Usage})");
+
+        // GH-5831. Counted before the throw, because the throw is the refusal
+        _recordDuplicate?.GenerateEmbedded(method, writer);
         writer.Write(
             $"throw new {rpcException}(new {status}({statusCode}.{_statusCode}, {_message.ToStringLiteral()}));");
         writer.FinishBlock();
@@ -175,8 +181,11 @@ internal static class GrpcDeduplication
     /// gRPC service types are composed from declared <c>InjectedField</c>s rather than the
     /// container-driven variable sources handler and HTTP chains resolve against.
     /// </param>
+    /// <param name="outcomesField">
+    /// The generated type's injected <see cref="GrpcDeduplicationOutcomes" />, which counts how each call ended (GH-5831).
+    /// </param>
     public static IEnumerable<Frame> BuildFrames(IChain chain, DeduplicationRequirement requirement,
-        string serverCallContextExpression, InjectedField deduplicatorField)
+        string serverCallContextExpression, InjectedField deduplicatorField, InjectedField outcomesField)
     {
         if (requirement.Source is not (ValueSource.Anything or ValueSource.Header))
         {
@@ -206,11 +215,12 @@ internal static class GrpcDeduplication
             deduplicatorField.Usage, cancellation, requirement.Window);
         yield return claim;
 
-        foreach (var frame in chain.BuildDeduplicationStopCondition(claim.Variable,
-                     DeduplicationOutcome.Duplicate, requirement))
-        {
-            yield return frame;
-        }
+        // GH-5831. Built here rather than through chain.BuildDeduplicationStopCondition, because the recording needs
+        // this RPC method's ServerCallContext and the generated type's injected recorder, which only this method has.
+        // The refusal itself is the same one BuildStopCondition gives.
+        yield return duplicateStop(claim.Variable, requirement,
+            new RecordGrpcDeduplicationOutcomeFrame(outcomesField.Usage, serverCallContextExpression,
+                DeduplicatedExecutionOutcome.Duplicate));
 
         // A gRPC service method is never enrolled in a Wolverine transaction of its own -- it forwards to
         // the bus, and any transaction belongs to the handler on the other side. So the claim is always
@@ -226,30 +236,74 @@ internal static class GrpcDeduplication
         // Wolverine.Grpc.Tests.Deduplication.grpc_chains_are_never_transactional_4566, which fails if
         // that ever stops being true.
         yield return new ReleaseDeduplicationIdOnFailureFrame(read.Variable, chain.AncillaryStoreType,
-            deduplicatorField.Usage, cancellation);
+            deduplicatorField.Usage, cancellation)
+        {
+            RecordClaimKept = new RecordGrpcDeduplicationOutcomeFrame(outcomesField.Usage,
+                serverCallContextExpression, DeduplicatedExecutionOutcome.Claimed)
+        };
     }
+
+    private static string headerNameFor(DeduplicationRequirement requirement)
+        // Lower-cased to match what a caller must actually send: Grpc.Core.Metadata rejects a key with
+        // upper-case characters outright, so naming the header as configured ("Idempotency-Key") in an
+        // error message would send the reader off to write a call that cannot compile.
+        => (requirement.Key ?? DeduplicationRequirement.DefaultHeaderName).ToLowerInvariant();
+
+    private static GrpcDeduplicationStopFrame duplicateStop(Variable condition, DeduplicationRequirement requirement,
+        Frame? recordDuplicate = null)
+        => new(condition, StatusCode.AlreadyExists,
+            $"A call with this '{headerNameFor(requirement)}' has already been handled", recordDuplicate);
 
     public static Frame[] BuildStopCondition(Variable condition, DeduplicationOutcome outcome,
         DeduplicationRequirement requirement)
     {
-        // Lower-cased to match what a caller must actually send: Grpc.Core.Metadata rejects a key with
-        // upper-case characters outright, so naming the header as configured ("Idempotency-Key") in an
-        // error message would send the reader off to write a call that cannot compile.
-        var key = (requirement.Key ?? DeduplicationRequirement.DefaultHeaderName).ToLowerInvariant();
-
         return outcome switch
         {
-            DeduplicationOutcome.Duplicate =>
-            [
-                new GrpcDeduplicationStopFrame(condition, StatusCode.AlreadyExists,
-                    $"A call with this '{key}' has already been handled")
-            ],
+            DeduplicationOutcome.Duplicate => [duplicateStop(condition, requirement)],
             DeduplicationOutcome.MissingId =>
             [
                 new GrpcDeduplicationStopFrame(condition, StatusCode.InvalidArgument,
-                    $"This method requires a logical deduplication id in the '{key}' request metadata")
+                    $"This method requires a logical deduplication id in the '{headerNameFor(requirement)}' request metadata")
             ],
             _ => throw new ArgumentOutOfRangeException(nameof(outcome))
         };
+    }
+}
+
+/// <summary>
+/// GH-5831. Records one call's deduplication outcome through the generated type's injected
+/// <see cref="GrpcDeduplicationOutcomes" />. Only ever written inside another frame's C#: before the duplicate
+/// refusal's throw, and in the release frame's <c>finally</c> when the claim is kept.
+/// </summary>
+/// <remarks>
+/// Takes the recorder and the <see cref="ServerCallContext" /> as expression strings rather than variables, for the
+/// reason <see cref="ReadGrpcDeduplicationIdFrame" /> gives: gRPC service types are built from injected fields, and
+/// each RPC method names its context parameter differently.
+/// </remarks>
+internal class RecordGrpcDeduplicationOutcomeFrame : SyncFrame
+{
+    private readonly string _outcomesUsage;
+    private readonly string _serverCallContextExpression;
+    private readonly DeduplicatedExecutionOutcome _outcome;
+
+    public RecordGrpcDeduplicationOutcomeFrame(string outcomesUsage, string serverCallContextExpression,
+        DeduplicatedExecutionOutcome outcome)
+    {
+        _outcomesUsage = outcomesUsage;
+        _serverCallContextExpression = serverCallContextExpression;
+        _outcome = outcome;
+    }
+
+    public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write(
+            $"{_outcomesUsage}.{nameof(GrpcDeduplicationOutcomes.Record)}({_serverCallContextExpression}, {typeof(DeduplicatedExecutionOutcome).FullNameInCode()}.{_outcome});");
+
+        Next?.GenerateCode(method, writer);
+    }
+
+    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
+    {
+        yield break;
     }
 }
