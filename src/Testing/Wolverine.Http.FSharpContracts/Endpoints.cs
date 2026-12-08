@@ -258,4 +258,16 @@ public class BindingNameEndpoints
 
     [WolverinePost("/fsharp/names/form")]
     public string Form([FromForm(Name = "user[name]")] string? name) => name ?? "";
+
+    // GH-6322: F# keywords, and two names that sanitise to the same identifier
+    [WolverineGet("/fsharp/names/keyword")]
+    public string Keyword([FromQuery(Name = "let")] string? value, [FromQuery(Name = "type")] int kind) =>
+        $"{value}|{kind}";
+
+    [WolverineGet("/fsharp/names/keyword-list")]
+    public string KeywordList([FromQuery(Name = "match")] List<int> values) => string.Join(",", values);
+
+    [WolverineGet("/fsharp/names/collide")]
+    public string Collide([FromQuery(Name = "a[b]")] string? first, [FromQuery(Name = "a_b_")] string? second) =>
+        $"{first}|{second}";
 }

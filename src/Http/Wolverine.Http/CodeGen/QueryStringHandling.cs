@@ -162,7 +162,7 @@ internal class ParsedCollectionQueryStringValue : SyncFrame, IReadHttpFrame
         }
         else
         {
-            var value = $"{Variable.Name.SanitizeFormNameForVariable()}Value";
+            var value = $"{Variable.LocalNameRoot()}Value";
             writer.Write($"BLOCK:foreach (var {value} in httpContext.Request.Query[{Variable.Name.ToStringLiteral()}])");
 
             // Enums parse case-insensitively, matching the scalar binder
@@ -187,7 +187,7 @@ internal class ParsedCollectionQueryStringValue : SyncFrame, IReadHttpFrame
         // In property mode Variable.Usage is the property ("query.Ids"), so the list is built in a local first
         var listUsage = Mode == AssignMode.WriteToVariable
             ? Variable.Usage
-            : $"{Variable.Name.SanitizeFormNameForVariable()}_List";
+            : $"{Variable.LocalNameRoot()}_List";
 
         if (_collectionElementType == typeof(string))
         {
@@ -203,7 +203,7 @@ internal class ParsedCollectionQueryStringValue : SyncFrame, IReadHttpFrame
             throw new NotSupportedException(StrictQueryBinding.FSharpStrictPropertyBindingNotSupported);
         }
 
-        var value = $"{Variable.Name.SanitizeFormNameForVariable()}Value";
+        var value = $"{Variable.LocalNameRoot()}Value";
         var rejected = _rejectUnparseableValue ? $"{value}_Unparseable" : null;
 
         StrictQueryBinding.WriteFSharpParsedValues(writer, Variable.Name, _collectionElementType, listUsage, value,
