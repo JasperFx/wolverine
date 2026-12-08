@@ -346,6 +346,33 @@ reminder that repeats at an interval, or one on a cron schedule, and `CancelRemi
 a reminder under a name that's already used replaces it, which is exactly what "push this device's 'went quiet' check
 back another 15 minutes" needs. `IActorRegistry.RemindersAsync(actor)` lists an actor's reminders.
 
+<!-- Jeremy to review -->
+An operator, or any code that isn't the actor, can change one of an actor's reminders through `IActorRegistry`
+<Badge type="tip" text="7.0" />, without stopping the actor or touching its other reminders:
+
+```cs
+// Turn off the nightly sync of this one device, which is hitting a system that's down for the week
+await registry.CancelReminderAsync(device, "nightly-sync");
+
+// Move a one-time reminder that was scheduled for the wrong time
+await registry.RescheduleReminderAsync(device, "went-quiet", DateTimeOffset.UtcNow.AddHours(1));
+
+// Fire it now, to test a fix or catch up after an incident
+await registry.FireReminderNowAsync(device, "health-check");
+```
+
+Each one answers with an `ActorControlResult`, `NotFound` for an actor or a reminder that isn't there, and goes
+through the actor's own mailbox, just like `StopAsync()`. That keeps the reminder table and the slot's reminders in
+memory in step, and orders the change with the actor's own `ScheduleReminder()` and `CancelReminder()` calls, so an
+operator's cancel can't race a handler that's rescheduling the same reminder. Firing a recurring reminder now, or
+rescheduling it, keeps its interval or cron schedule, and the schedule carries on from that occurrence.
+
+A control message reaches a passivated actor's mailbox like any other message, but it only changes the reminder: the
+actor's own state isn't loaded until a message for the actor itself arrives. Controls work for a tenant's actor too,
+since nothing about a reminder change completes the actor's state. Cancelling a reminder declared with
+`[ActorReminder]` turns it off for that one actor for good, because declared reminders are only written when an actor is
+created.
+
 If your whole cluster was down when a reminder came due, it fires once when its actor's slot starts again, not once for
 every occurrence it missed. A reminder whose message fails is tried again after `ReminderRetryDelay`, and completing an
 actor deletes its reminders. Plain scheduled messages and saga `TimeoutMessage`s work for actors exactly as they do for

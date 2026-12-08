@@ -135,7 +135,52 @@ public interface IActorRegistry
     /// </summary>
     Task<ActorProgress?> ProgressAsync(Uri actor, CancellationToken token = default) =>
         Task.FromResult(ProgressOf(actor));
+
+    /// <summary>
+    ///     GH-6348. Cancel one of the actor's reminders, leaving the actor and its other reminders alone. Goes through the
+    ///     actor's own mailbox like <see cref="StopAsync" />, so it is ordered with the actor's own
+    ///     <c>ScheduleReminder()</c> and <c>CancelReminder()</c> calls. A reminder declared with <c>[ActorReminder]</c> is
+    ///     only written when the actor is created, so cancelling it turns it off for this actor for good
+    /// </summary>
+    Task<ActorControlResult> CancelReminderAsync(Uri actor, string name, CancellationToken token = default) =>
+        Task.FromResult(new ActorControlResult(actor, ActorControlOutcome.Refused,
+            $"{GetType().FullNameInCode()} does not support reminder controls"));
+
+    /// <summary>
+    ///     GH-6348. Move one of the actor's reminders so it is next due at <paramref name="nextDue" />. A recurring
+    ///     reminder keeps its interval or cron schedule, which carries on from that occurrence. Through the actor's own
+    ///     mailbox, like <see cref="CancelReminderAsync" />
+    /// </summary>
+    Task<ActorControlResult> RescheduleReminderAsync(Uri actor, string name, DateTimeOffset nextDue,
+        CancellationToken token = default) =>
+        Task.FromResult(new ActorControlResult(actor, ActorControlOutcome.Refused,
+            $"{GetType().FullNameInCode()} does not support reminder controls"));
+
+    /// <summary>
+    ///     GH-6348. Fire one of the actor's reminders now: its next due becomes now, and a recurring reminder keeps its
+    ///     interval or cron schedule, carrying on from this occurrence. Through the actor's own mailbox, like
+    ///     <see cref="CancelReminderAsync" />
+    /// </summary>
+    Task<ActorControlResult> FireReminderNowAsync(Uri actor, string name, CancellationToken token = default) =>
+        Task.FromResult(new ActorControlResult(actor, ActorControlOutcome.Refused,
+            $"{GetType().FullNameInCode()} does not support reminder controls"));
 }
+
+/// <summary>
+///     GH-6348. What <see cref="ControlActorReminder" /> does to a reminder
+/// </summary>
+public enum ActorReminderControl
+{
+    Cancel,
+    Reschedule,
+    FireNow
+}
+
+/// <summary>
+///     GH-6348. Put in an actor's mailbox by <see cref="IActorRegistry.CancelReminderAsync" />,
+///     <see cref="IActorRegistry.RescheduleReminderAsync" /> and <see cref="IActorRegistry.FireReminderNowAsync" />
+/// </summary>
+public record ControlActorReminder(string ActorUri, string Name, ActorReminderControl Control, DateTimeOffset? NextDue);
 
 /// <summary>
 ///     GH-6256. Put in an actor's mailbox by <see cref="IActorRegistry.StopAsync" />
@@ -324,6 +369,44 @@ internal sealed class ActorRegistry : IActorRegistry
         return actors.Store.RemindersForAsync(actor.ToString(), token);
     }
 
+    public Task<ActorControlResult> CancelReminderAsync(Uri actor, string name, CancellationToken token = default) =>
+        reminderControlAsync(actor, name, ActorReminderControl.Cancel, null, token);
+
+    public Task<ActorControlResult> RescheduleReminderAsync(Uri actor, string name, DateTimeOffset nextDue,
+        CancellationToken token = default) =>
+        reminderControlAsync(actor, name, ActorReminderControl.Reschedule, nextDue, token);
+
+    public Task<ActorControlResult> FireReminderNowAsync(Uri actor, string name, CancellationToken token = default) =>
+        reminderControlAsync(actor, name, ActorReminderControl.FireNow, null, token);
+
+    // GH-6348. Through the actor's mailbox like stop and passivate. Nothing completes saga state, so a tenant's actor is
+    // never refused
+    private async Task<ActorControlResult> reminderControlAsync(Uri actor, string name, ActorReminderControl control,
+        DateTimeOffset? nextDue, CancellationToken token)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+
+        var identity = actor.ToString();
+        if (actors.TryResolve(identity, out _, out _, out _) && actors.Store.Enabled)
+        {
+            var reminders = await actors.Store.RemindersForAsync(identity, token);
+            if (reminders.All(x => x.Name != name) && await actors.Store.FindAsync(identity, token) != null)
+            {
+                return new ActorControlResult(actor, ActorControlOutcome.NotFound,
+                    $"Actor {identity} has no reminder named '{name}'");
+            }
+        }
+
+        var verb = control switch
+        {
+            ActorReminderControl.Cancel => $"cancel its reminder '{name}'",
+            ActorReminderControl.Reschedule => $"move its reminder '{name}' to {nextDue:O}",
+            _ => $"fire its reminder '{name}' now"
+        };
+
+        return await controlAsync(actor, a => new ControlActorReminder(a, name, control, nextDue), verb, false, token);
+    }
+
     public async Task<ActorControlResult> CancelStepAsync(Uri actor, CancellationToken token = default)
     {
         var identity = actor.ToString();
@@ -413,6 +496,51 @@ public static class ActorControlHandler
         {
             activation.CancelStep();
         }
+    }
+
+    /// <summary>
+    ///     GH-6348. Change one reminder in the actor's own mailbox, in the reminder table and in the slot's memory alike, so
+    ///     the node that delivers reminders sees the change at once
+    /// </summary>
+    public static async Task Handle(ControlActorReminder command, MessageContext context, CancellationToken cancellation)
+    {
+        if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors }) return;
+        if (!actors.TryResolve(command.ActorUri, out var type, out _, out var tenant)) return;
+
+        var slot = actors.SlotFor(type, command.ActorUri, tenant);
+        var current = slot.Reminders.Find(command.ActorUri, command.Name);
+        if (current == null && actors.Store.Enabled)
+        {
+            current = (await actors.Store.RemindersForAsync(command.ActorUri, cancellation))
+                .FirstOrDefault(x => x.Name == command.Name);
+        }
+
+        if (current == null)
+        {
+            context.Runtime.Logger.LogInformation("Actor {Actor} has no reminder {Reminder} to {Control}",
+                command.ActorUri, command.Name, command.Control);
+            return;
+        }
+
+        var change = command.Control switch
+        {
+            ActorReminderControl.Cancel => ActorReminderChange.Delete(command.ActorUri, command.Name),
+            ActorReminderControl.Reschedule => ActorReminderChange.Replace(current with
+            {
+                NextDue = command.NextDue ?? DateTimeOffset.UtcNow
+            }),
+            _ => ActorReminderChange.Replace(current with { NextDue = DateTimeOffset.UtcNow })
+        };
+
+        if (actors.Store.Enabled)
+        {
+            await actors.Store.ApplyReminderChangesAsync([change], cancellation);
+        }
+
+        slot.Reminders.Apply([change]);
+
+        context.Runtime.Logger.LogInformation("Applied {Control} to reminder {Reminder} of actor {Actor}",
+            command.Control, command.Name, command.ActorUri);
     }
 
     public static void Handle(PurgeActorTenant command, MessageContext context)
