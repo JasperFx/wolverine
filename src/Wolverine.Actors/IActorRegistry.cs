@@ -206,11 +206,13 @@ internal sealed class ActorRegistry : IActorRegistry
             return new ActorControlResult(actor, ActorControlOutcome.AlreadyCompleted, $"Actor {identity} has already completed");
         }
 
-        if (completesState && tenant != null)
+        // GH-6336. A tenant's actor is completed where its tenant's sagas are kept. Refused only for a saga storage that
+        // says it cannot
+        if (completesState && tenant != null &&
+            !_runtime.SagaStorage.SupportsSagaCompletion(type.Type.FullNameInCode(), tenant))
         {
-            // Completing state from outside a handler reaches the saga storage's default database only
             return new ActorControlResult(actor, ActorControlOutcome.Refused,
-                $"Actor {identity} belongs to tenant {tenant}, and stopping a tenant's actor from outside is not supported yet. Have the actor call MarkCompleted() instead");
+                $"Actor {identity} belongs to tenant {tenant}, and its saga storage cannot complete a tenant's saga from outside its handlers. Have the actor call MarkCompleted() instead");
         }
 
         var slot = actors.SlotFor(type, identity, tenant);
@@ -288,12 +290,13 @@ public static class ActorControlHandler
     public static async Task Handle(StopActor command, MessageContext context, CancellationToken cancellation)
     {
         if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors }) return;
-        if (!actors.TryResolve(command.ActorUri, out var type, out var id, out _)) return;
+        if (!actors.TryResolve(command.ActorUri, out var type, out var id, out var tenant)) return;
 
         (context.Envelope?.ActorActivation as ActorActivation)?.Evict();
 
+        // GH-6336. A tenant's actor is completed in its tenant's saga storage
         var result = await context.Runtime.SagaStorage.CompleteSagaAsync(type.Type.FullNameInCode(), id,
-            $"Stopped with {nameof(IActorRegistry)}.{nameof(IActorRegistry.StopAsync)}()", cancellation);
+            $"Stopped with {nameof(IActorRegistry)}.{nameof(IActorRegistry.StopAsync)}()", tenant, cancellation);
 
         await actors.CompleteAsync(command.ActorUri, cancellation);
 

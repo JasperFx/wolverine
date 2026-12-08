@@ -70,11 +70,16 @@ public sealed class DatabaseSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
         return Task.FromResult<IReadOnlyList<SagaDescriptor>>(descriptors);
     }
 
-    public async Task<SagaInstanceState?> ReadSagaAsync(string sagaTypeName, object identity, CancellationToken ct)
+    public Task<SagaInstanceState?> ReadSagaAsync(string sagaTypeName, object identity, CancellationToken ct)
+        => ReadSagaAsync(sagaTypeName, identity, null, ct);
+
+    public async Task<SagaInstanceState?> ReadSagaAsync(string sagaTypeName, object identity, string? tenantId,
+        CancellationToken ct)
     {
         if (!sagaIndex().TryGetValue(sagaTypeName, out var definition)) return null;
 
-        var conn = _database.DataSource.CreateConnection();
+        var database = await sagaDatabaseForAsync(tenantId).ConfigureAwait(false);
+        var conn = database.DataSource.CreateConnection();
         await conn.OpenAsync(ct).ConfigureAwait(false);
         try
         {
@@ -197,13 +202,29 @@ public sealed class DatabaseSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
         Justification = "Finds the store's public SagaSchemaFor method; message store types are rooted by their registration.")]
     [UnconditionalSuppressMessage("Trimming", "IL2060",
         Justification = "Closes SagaSchemaFor over the saga and id types, which handler discovery roots.")]
-    public async Task<SagaTerminationResult> CompleteSagaAsync(string sagaTypeName, object identity, string reason,
+    public Task<SagaTerminationResult> CompleteSagaAsync(string sagaTypeName, object identity, string reason,
         CancellationToken ct)
+        => CompleteSagaAsync(sagaTypeName, identity, reason, null, ct);
+
+    // GH-6336. A tenant's saga is completed in the tenant's own database under database-per-tenant message storage, and
+    // in the main database otherwise, where the lightweight saga tables keep every tenant's sagas
+    public bool SupportsSagaCompletion(string sagaTypeName, string? tenantId) => SupportsSagaCompletion(sagaTypeName);
+
+    [UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "Diagnostics only: closes the store's saga schema and a helper over the saga and id types, which handler discovery roots. Same as the saga runtime's non-generated path.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "Finds the store's public SagaSchemaFor method; message store types are rooted by their registration.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2060",
+        Justification = "Closes SagaSchemaFor over the saga and id types, which handler discovery roots.")]
+    public async Task<SagaTerminationResult> CompleteSagaAsync(string sagaTypeName, object identity, string reason,
+        string? tenantId, CancellationToken ct)
     {
         if (!sagaIndex().TryGetValue(sagaTypeName, out var definition))
         {
             throw SagaTermination.NotSupported(sagaTypeName, "Database saga storage");
         }
+
+        var database = await sagaDatabaseForAsync(tenantId).ConfigureAwait(false);
 
         var idType = idTypeOf(definition);
         var id = coerceIdentity(identity, idType);
@@ -215,14 +236,14 @@ public sealed class DatabaseSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
 
         // MessageDatabase<T>.SagaSchemaFor<TSaga, TId>() is the schema the saga's own handlers write through, so the
         // completion uses the same table name, serializer and version check
-        var schemaFor = _database.GetType().GetMethods()
+        var schemaFor = database.GetType().GetMethods()
             .First(m => m.Name == "SagaSchemaFor" && m.IsGenericMethodDefinition && m.GetParameters().Length == 0);
-        var schema = schemaFor.MakeGenericMethod(definition.SagaType, idType).Invoke(_database, null)!;
+        var schema = schemaFor.MakeGenericMethod(definition.SagaType, idType).Invoke(database, null)!;
 
         var task = (Task<SagaTerminationOutcome>)typeof(DatabaseSagaStoreDiagnostics)
             .GetMethod(nameof(completeAsync), System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
             .MakeGenericMethod(idType, definition.SagaType)
-            .Invoke(null, [_database, schema, id, SagaTermination.IsRetained(definition.SagaType, _runtime.Options), ct])!;
+            .Invoke(null, [database, schema, id, SagaTermination.IsRetained(definition.SagaType, _runtime.Options), ct])!;
 
         var outcome = await task.ConfigureAwait(false);
         return new SagaTerminationResult(definition.SagaType.FullNameInCode(), identity, outcome);
@@ -424,6 +445,21 @@ public sealed class DatabaseSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
 
     private static bool isMySql(DbConnection conn)
         => (conn.GetType().FullName ?? string.Empty).Contains("MySql", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// GH-6336. The database a tenant's saga is kept in: the tenant's own database under database-per-tenant message
+    /// storage, and the main database otherwise, because a lightweight saga table has no tenant column and a message
+    /// store that is not multi-tenanted keeps every tenant's sagas in it
+    /// </summary>
+    private async ValueTask<IMessageDatabase> sagaDatabaseForAsync(string? tenantId)
+    {
+        if (SagaTermination.TenantOf(tenantId) is not { } tenant) return _database;
+        if (_runtime.Storage is not MultiTenantedMessageStore multiTenanted) return _database;
+
+        var store = await multiTenanted.GetDatabaseAsync(tenant).ConfigureAwait(false);
+        return store as IMessageDatabase ?? throw new NotSupportedException(
+            $"The message store for tenant '{tenant}' is not a database with lightweight saga tables");
+    }
 
     /// <summary>
     /// The database holding the tenant's lightweight saga tables: the main database for no tenant (or the

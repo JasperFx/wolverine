@@ -25,7 +25,7 @@ public interface ISagaHistoryDiagnostics
     /// page with a total count of 0.
     /// </summary>
     /// <param name="sagaTypeName">The saga type's full name in code, as <c>SagaDescriptor.StateType</c> names it.</param>
-    /// <param name="identity">The saga identity, coerced as <see cref="ISagaStoreDiagnostics.ReadSagaAsync" /> coerces it.</param>
+    /// <param name="identity">The saga identity, coerced as <see cref="ISagaStoreDiagnostics.ReadSagaAsync(string, object, CancellationToken)" /> coerces it.</param>
     /// <param name="page">Which page, and how many events to a page.</param>
     /// <param name="ct">Token to cancel the diagnostic call.</param>
     Task<SagaHistoryPage> ReadSagaHistoryAsync(string sagaTypeName, object identity, SagaHistoryPageRequest page,

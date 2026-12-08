@@ -239,6 +239,15 @@ The controls answer with an `ActorControlResult` that says what actually happene
 `AlreadyCompleted`, `UnknownActorType` or `Refused`. `StopAsync()` puts a stop message in the actor's own mailbox, so
 the actor never stops halfway through its own work.
 
+<!-- Jeremy to review -->
+`StopAsync()` works for an actor that belongs to a tenant too <Badge type="tip" text="7.0" />. The actor's state is
+completed where that tenant's sagas are kept: through a session for the tenant on Marten, Polecat and Fisher (conjoined
+or database per tenant), through the tenant's `DbContext` under Wolverine-managed EF Core multi-tenancy, and in the
+tenant's own database for the lightweight saga tables under database-per-tenant storage. It answers `Refused` only for a
+saga storage that says it can't complete a tenant's saga. The same tenant-aware calls are on
+`IWolverineRuntime.SagaStorage` for any saga, actor or not: `CompleteSagaAsync(sagaType, id, reason, tenantId, token)`,
+`ReadSagaAsync(sagaType, id, tenantId, token)` and `SupportsSagaCompletion(sagaType, tenantId)`.
+
 By default every registered actor stays in memory. An idle timeout (`ForActor<T>(x => x.IdleTimeout = ...)`, above)
 passivates actors of that type after they've sat idle that long. A passivated actor stays registered, its reminders keep
 firing, and its next message loads it again.
