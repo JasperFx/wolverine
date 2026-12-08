@@ -529,6 +529,19 @@ public class DurabilitySettings : IDescribeMyself
     public bool DurabilityAgentEnabled { get; set; } = true;
 
     /// <summary>
+    ///     GH-6331. When true, a listener on a database queue that runs on one node at a time (an exclusive listener,
+    ///     a global partitioning slot, a sequential partition, or a listener pinned to the leader) only polls while it
+    ///     holds a lock the database enforces for that queue: a session-level advisory lock on PostgreSQL and a
+    ///     session-owned <c>sp_getapplock</c> on SQL Server, each held on a dedicated connection that the listener
+    ///     also polls through. A node that is hung or cut off from the leader then cannot go on reading the queue
+    ///     beside the node the leader reassigned it to: the new owner waits for the lock instead.
+    ///
+    ///     The cost is one database connection per fenced queue on the node that owns it. The default is false.
+    ///     MySQL, Oracle and SQLite queues are not fenced.
+    /// </summary>
+    public bool FenceExclusiveDatabaseQueueListeners { get; set; }
+
+    /// <summary>
     ///     GH-6226. Set by a command that starts the application's host beside the running application, such as
     ///     <c>kafka-replay</c>. Solo assumes its process is the only one: it clears the node table and releases every
     ///     inbox and outbox row on start, and releases the rows of node 1, the running application's own number, on
@@ -1587,6 +1600,7 @@ public class DurabilitySettings : IDescribeMyself
         desc.AddValue(nameof(Mode), Mode);
         desc.AddValue(nameof(MessageIdentity), MessageIdentity);
         desc.AddValue(nameof(DurabilityAgentEnabled), DurabilityAgentEnabled);
+        desc.AddValue(nameof(FenceExclusiveDatabaseQueueListeners), FenceExclusiveDatabaseQueueListeners);
         desc.AddValue(nameof(Workloads), Workloads);
         desc.AddValue(nameof(NodeRole), NodeRole);
         desc.AddValue(nameof(RecoveryBatchSize), RecoveryBatchSize);

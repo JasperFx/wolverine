@@ -47,11 +47,25 @@ internal class SqlServerDurablePop
 
     public bool HasUnconfirmedPop => _unconfirmedPop != null;
 
-    public async Task<IReadOnlyList<Envelope>> TryPopAsync(int count, int nodeNumber, MessageIdentity identity,
+    public Task<IReadOnlyList<Envelope>> TryPopAsync(int count, int nodeNumber, MessageIdentity identity,
         ILogger logger, CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(_connectionString);
-        await conn.OpenAsync(cancellationToken);
+        return TryPopAsync(count, nodeNumber, identity, logger, null, cancellationToken);
+    }
+
+    /// <summary>
+    ///     GH-6331. With <paramref name="fencedConnection" />, the pop runs on the connection that holds the queue's
+    ///     application lock, and leaves it open.
+    /// </summary>
+    public async Task<IReadOnlyList<Envelope>> TryPopAsync(int count, int nodeNumber, MessageIdentity identity,
+        ILogger logger, SqlConnection? fencedConnection, CancellationToken cancellationToken)
+    {
+        var conn = fencedConnection;
+        if (conn == null)
+        {
+            conn = new SqlConnection(_connectionString);
+            await conn.OpenAsync(cancellationToken);
+        }
 
         try
         {
@@ -111,7 +125,10 @@ internal class SqlServerDurablePop
         }
         finally
         {
-            await conn.CloseAsync();
+            if (fencedConnection == null)
+            {
+                await conn.DisposeAsync();
+            }
         }
     }
 

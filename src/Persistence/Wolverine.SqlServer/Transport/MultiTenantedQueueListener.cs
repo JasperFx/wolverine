@@ -10,8 +10,15 @@ using MultiTenantedMessageStore = Wolverine.Persistence.Durability.MultiTenanted
 
 namespace Wolverine.SqlServer.Transport;
 
-public class MultiTenantedQueueListener : IListener, ITenantDatabaseListener
+public class MultiTenantedQueueListener : IListener, ITenantDatabaseListener, IFencedListener
 {
+    // GH-6331: each database's listener holds its own lock, in its own database
+    public ListenerFenceStatus FenceStatus =>
+        ListenerFenceStatusExtensions.Combine(_listeners.Enumerate().Select(x => x.Value.FenceStatus));
+
+    public string? FenceDescription => _listeners.Enumerate().Select(x => x.Value.FenceDescription)
+        .FirstOrDefault(x => x != null);
+
     private readonly ILogger _logger;
     private readonly SqlServerQueue _queue;
     private readonly MultiTenantedMessageStore _stores;

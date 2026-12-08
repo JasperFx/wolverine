@@ -138,6 +138,19 @@ internal class StickyPostgresqlQueueListenerAgent : IAgent
             var listeningAgent = _runtime.Endpoints.FindListeningAgent(_tenantEndpoint.Uri);
             if (listeningAgent is not null)
             {
+                // GH-6331: a fenced listener without its database lock is not polling this tenant's queue
+                if (listeningAgent.FenceHealth($"{_queue}/{_databaseIdentifier}") is { } fenceHealth)
+                {
+                    if (fenceHealth.Status == HealthStatus.Unhealthy)
+                    {
+                        unhealthyReason ??= fenceHealth.Description;
+                    }
+                    else
+                    {
+                        degraded.Add(fenceHealth.Description!);
+                    }
+                }
+
                 switch (listeningAgent.Status)
                 {
                     case ListeningStatus.TooBusy:
