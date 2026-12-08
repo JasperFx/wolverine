@@ -398,6 +398,61 @@ again. `KeepCompletedFor` keeps the rows of completed actors of a type for a whi
 slot purges its own expired rows. An actor type that keeps its completed saga state with `[RetainWhenCompleted]` keeps
 its registry rows for as long.
 
+## Describing Actor Types <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+A monitoring tool such as CritterWatch lists actor instances with `IActorRegistry.QueryAsync()`, and reads how each actor
+type is configured from the service capabilities. An actor type is a saga, so it is in `ServiceCapabilities.Sagas`
+like any other, and its `SagaDescriptor.Actor` describes it as an actor. `Actor` is null for every saga that isn't an
+actor. Wolverine builds the actor types when the host starts, so `Actor` is only filled in for a started host.
+
+Given this configuration:
+
+<!-- snippet: sample_describing_actor_types -->
+<a id='snippet-sample_describing_actor_types'></a>
+```cs
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "actors", 3));
+    actors.MaxConcurrentActorsPerSlot = 20;
+
+    actors.ForActor<DescribedCounterActor>(x =>
+    {
+        x.IdleTimeout = 5.Minutes();
+        x.KeepCompletedFor = 1.Days();
+    });
+
+    // Heavy imports run on two slots of their own, one import at a time in each
+    actors.ForActor<DescribedImportActor>(x =>
+    {
+        x.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "imports", 2));
+        x.MaxConcurrentActorsPerSlot = 1;
+    });
+
+    // A well-known actor, started once
+    actors.Declare(new StartDescribedCounter(DeclaredId));
+});
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Marten/describing_actor_types_6299.cs#L52-L74' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_describing_actor_types' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`SagaDescriptor.Actor` is an `ActorDescriptor` with:
+
+| Property            | What it tells you                                                                                                        |
+|---------------------|--------------------------------------------------------------------------------------------------------------------------|
+| `Alias`             | The `{name}` in `actor://{name}/{id}`, from `[Actor("...")]` or the type name in lower case                              |
+| `TenantPlacement`   | Whether a tenant's actors of this type all share one slot                                                                |
+| `IsEventSourced`    | Whether it's an `EventSourcedActor`                                                                                      |
+| `IdleTimeout`       | How long an idle actor stays in memory before it's passivated, or null to keep it                                       |
+| `KeepCompletedFor`  | How long a completed actor's registry row is kept, or null when it's deleted right away                                 |
+| `Topology`          | The topology's `Name`, its `SlotCount`, `HasOwnSlots` for a type with slots of its own, `MaxConcurrentActorsPerSlot`, and the Uri of each slot's endpoint in `SlotEndpoints` |
+| `Reminders`         | Each `[ActorReminder]`: its `Name`, `MessageType`, and its `Interval` or `Cron`                                          |
+| `StepMessages`      | The message types whose handler takes an `ActorStep`, so the actors that report progress and accept `CancelStepAsync()` |
+| `Declared`          | Each well-known actor from `Declare()`: the `MessageType` that starts it and the `Identity` of the actor it starts       |
+
+Message types are reported as type descriptors, like the rest of the saga descriptor, so the capabilities serialize to
+JSON and travel to a console that isn't running in the same process.
+
 ## What Actors Don't Do (Yet)
 
 * Request/reply between actors with `InvokeAsync()` can deadlock when the two actors share a slot or the calls form a

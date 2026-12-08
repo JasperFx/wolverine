@@ -88,6 +88,13 @@ public class SagaDescriptor
     /// covers (<see cref="SagaCompensationDescriptor.Covers" />).
     /// </summary>
     public List<SagaCompensationDescriptor> Compensations { get; set; } = new();
+
+    /// <summary>
+    /// GH-6299. How this saga type is configured as an actor: its alias, its slots, its reminders and its long-running
+    /// steps. Null for a saga that is not an <see cref="Wolverine.Actor" /> or an <see cref="Wolverine.EventSourcedActor" />, and for any
+    /// saga read before the host started.
+    /// </summary>
+    public ActorDescriptor? Actor { get; set; }
 }
 
 /// <summary>GH-5665. What a saga's history is made of, as <see cref="SagaDescriptor.HistoryKind" /> reports it</summary>

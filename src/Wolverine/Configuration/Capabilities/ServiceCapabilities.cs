@@ -474,6 +474,10 @@ public class ServiceCapabilities : OptionsDescription
 
             // GH-5665: a document saga that records its message history
             SagaHistory.Describe(runtime, descriptor, sagaType);
+
+            // GH-6299: an actor type also says how it is configured as an actor
+            descriptor.Actor = (runtime as WolverineRuntime)?.Actors?.Describe(sagaType);
+
             descriptors.Add(descriptor);
         }
 

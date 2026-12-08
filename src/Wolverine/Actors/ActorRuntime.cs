@@ -2,7 +2,9 @@ using ImTools;
 using JasperFx;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
+using JasperFx.Descriptors;
 using Microsoft.Extensions.Logging;
+using Wolverine.Configuration.Capabilities;
 using Wolverine.ErrorHandling;
 using Wolverine.Persistence;
 using Wolverine.Persistence.Sagas;
@@ -178,6 +180,69 @@ internal sealed class ActorRuntime
         }
 
         return support!;
+    }
+
+    /// <summary>
+    ///     GH-6299. How an actor type is configured, for the service capabilities, or null when the type is not one of
+    ///     this application's actor types
+    /// </summary>
+    public ActorDescriptor? Describe(Type actorType)
+    {
+        var type = TypeFor(actorType);
+        if (type == null) return null;
+
+        var topology = type.Topology;
+        var descriptor = new ActorDescriptor
+        {
+            Alias = type.Alias,
+            TenantPlacement = type.TenantPlacement,
+            IsEventSourced = actorType.CanBeCastTo<EventSourcedActor>(),
+            IdleTimeout = type.IdleTimeout,
+            KeepCompletedFor = type.KeepCompletedFor,
+            Topology = new ActorTopologyDescriptor
+            {
+                Name = topology.Name,
+                SlotCount = topology.Slots.Length,
+                HasOwnSlots = !ReferenceEquals(topology, Options.Topology),
+                MaxConcurrentActorsPerSlot = topology.MaxConcurrentActorsPerSlot,
+                SlotEndpoints = topology.Slots.Select(x => x.External.Uri.ToString()).ToList()
+            }
+        };
+
+        foreach (var attribute in type.DeclaredReminderAttributes.OrderBy(x => x.Name))
+        {
+            descriptor.Reminders.Add(new ActorReminderDescriptor
+            {
+                Name = attribute.Name,
+                MessageType = TypeDescriptor.For(attribute.MessageType),
+                Interval = attribute.IntervalSeconds > 0 ? TimeSpan.FromSeconds(attribute.IntervalSeconds) : null,
+                Cron = attribute.IntervalSeconds > 0 ? null : attribute.Cron
+            });
+        }
+
+        // The message types whose handler on this actor type takes an ActorStep
+        descriptor.StepMessages.AddRange(Runtime.Options.HandlerGraph.SagaChains()
+            .Where(x => x.SagaType == actorType)
+            .Where(x => x.SagaHandlerCalls().Any(call =>
+                call.Method.GetParameters().Any(p => p.ParameterType == typeof(ActorStep))))
+            .Select(x => x.MessageType)
+            .Distinct()
+            .OrderBy(x => x.FullNameInCode())
+            .Select(TypeDescriptor.For));
+
+        foreach (var message in Options.Declared)
+        {
+            if (!TypesHandling(message.GetType()).Contains(type)) continue;
+
+            var id = type.IdFor(message, null);
+            descriptor.Declared.Add(new DeclaredActorDescriptor
+            {
+                MessageType = TypeDescriptor.For(message.GetType()),
+                Identity = id == null ? null : type.IdentityFor(id, null)
+            });
+        }
+
+        return descriptor;
     }
 
     /// <summary>
