@@ -475,7 +475,7 @@ Running a generator over the document is a good test of the document. These are 
 | Header parameters (`If-Match`, `If-None-Match`) | Not generated | Set the headers on the request configuration |
 | No `summary` or `description` unless the endpoint has one (before 7.0, the generated code file name, `POST_orders`) | No method comment | XML comments on the endpoint method, as in this sample, or `Summary` on the route attribute. See [operation ids](./metadata#operation-id) |
 | A `ProblemDetails` from `Validate` is always described as `400` | Other statuses are a bare `ApiException` | `[ProducesResponseType<ProblemDetails>(...)]`, [GH-6292](https://github.com/JasperFx/wolverine/issues/6292) |
-| A stream's item type is described as the whole body | A `Stream` (Kiota reads no sequences anyway) | [GH-6293](https://github.com/JasperFx/wolverine/issues/6293) |
+| A stream is described with the 3.2 `itemSchema`, the type of one item (in 3.1, `schema`, which reads as the whole body) | A `Stream` (Kiota reads no sequences either way) | Read the lines yourself, as above. See [streaming](./streaming#streaming-an-iasyncenumerable) |
 
 ## NSwag and Refit
 

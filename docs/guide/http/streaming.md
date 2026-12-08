@@ -210,4 +210,8 @@ public static IAsyncEnumerable<string> StoreThenStream(string id, IDocumentSessi
 * NDJSON and the JSON array use the endpoint's JSON options (never indented, for NDJSON); Server-Sent Events use
   ASP.NET Core's `JsonOptions`, as `TypedResults.ServerSentEvents()` does.
 * The OpenAPI description documents the item type with the streamed content type (an array of items for
-  `JsonArray`).
+  `JsonArray`). <Badge type="tip" text="7.0" /> <!-- Jeremy to review --> In an OpenAPI 3.2 document, ASP.NET Core 11's
+  default, an NDJSON or Server-Sent Events stream is described with `itemSchema` rather than `schema`, so the document
+  says each line or event is one item rather than that the whole body is: the item itself for NDJSON, and for
+  Server-Sent Events an event whose `data` is the item, as ASP.NET Core describes `TypedResults.ServerSentEvents()`.
+  A 3.0 or 3.1 document, which has no way to say it, keeps `schema`.

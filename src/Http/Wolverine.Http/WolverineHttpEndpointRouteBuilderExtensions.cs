@@ -205,8 +205,14 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
         // return as oneOf [null, T], but Wolverine answers a null resource with an empty 404/204 and never writes
         // that null. ConfigureAll reaches every named document from AddOpenApi(name), and costs nothing in an
         // application that never calls AddOpenApi().
+        //
+        // GH-6293. An OpenAPI 3.2 document describes the items of a [StreamResponse] with itemSchema. The transformer
+        // holds the options it is added to, so it reads the document's final OpenApiVersion however that is set.
         services.ConfigureAll<Microsoft.AspNetCore.OpenApi.OpenApiOptions>(options =>
-            options.AddOperationTransformer(new Wolverine.Http.Metadata.NullResourceResponseTransformer()));
+        {
+            options.AddOperationTransformer(new Wolverine.Http.Metadata.NullResourceResponseTransformer());
+            options.AddOperationTransformer(new Wolverine.Http.Metadata.StreamedResponseItemSchemaTransformer(options));
+        });
 #endif
 
         // Issue #84 — surface the Wolverine HTTP graph as an
