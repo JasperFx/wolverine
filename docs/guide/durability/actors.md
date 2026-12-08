@@ -168,6 +168,34 @@ Like any saga, an actor with a `Handle(Fault<T>)` (or a `Compensate(T, ...)`) me
 sends, so it's told when that message is dead-lettered even if you never turned on `PublishFaultEvents()`. With fault
 events on as well, the fault still reaches the actor only once.
 
+### Activate on First Message
+
+<!-- Jeremy to review -->
+An Orleans grain exists the moment something calls it. The Wolverine equivalent is a `StartOrHandle` method, which the
+saga conventions run whether or not the actor exists yet. The first message for an id creates the actor, which is
+registered and kept in memory like any other, and every later message for that id reaches the same copy:
+
+```cs
+[Actor("visitor")]
+public class VisitorActor : Actor
+{
+    public Guid Id { get; set; }
+    public int Visits { get; set; }
+
+    // Called whether or not the actor exists yet
+    public void StartOrHandle(Visit visit)
+    {
+        Id = visit.Id;
+        Visits++;
+    }
+}
+
+public record Visit(Guid Id);
+```
+
+Use `Start` instead when an actor should only be created by one particular message, and `StartOrHandle` when any
+message of that type may be the first one.
+
 ## Identity and Placement
 
 Every actor has a Uri identity, `actor://{name}/{id}`, or `actor://{name}/{tenant}/{id}` for an actor that belongs to a
@@ -178,7 +206,7 @@ rather keep all of a tenant's actors on the same node (each one still in its own
 `[Actor("device", TenantPlacement = true)]`.
 
 <!-- Jeremy to review -->
-### Pinning and Pausing a Slot <Badge type="tip" text="7.0" />
+### Pinning and Pausing a Slot <Badge type="tip" text="7.0" /> {#pinning-and-pausing-a-slot}
 
 You can't pin one actor to one node, and that's on purpose. An actor's slot is a function of its identity (or of its
 tenant, with `TenantPlacement`), and every sender works out the slot from the identity without looking anything up, so
@@ -186,7 +214,7 @@ there's nowhere to record "this one actor lives over there". If you're coming fr
 to that node" is probably one of the first things you'll ask for, and the answer in Wolverine is one level up: **a slot
 can be pinned**.
 
-Each slot is owned by its exclusive listener, which is an [agent](/guide/durability/leadership-and-troubleshooting) like
+Each slot is owned by its exclusive listener, which is an [agent](/tutorials/leader-election) like
 any other, so you can pin a slot to a node or pause it exactly as you would any agent. The agent Uri of each slot is in
 the actor type's `ActorDescriptor.Topology.SlotAgents` (it's `wolverine-listener://{transport}/{slot endpoint name}`):
 
@@ -553,3 +581,6 @@ JSON and travel to a console that isn't running in the same process.
   cycle. Send messages between actors instead
 * There are no read-only handlers that run beside an actor's mailbox
 * A message type handled by an actor can't also be handled by anything else
+* <!-- Jeremy to review --> There are no streams and no supervision trees. Publish messages (or use a Marten
+  subscription, or SignalR) where you'd use a stream, and Wolverine's error handling policies per message where you'd
+  use a supervisor. See [What's Not Here](/introduction/from-orleans-and-akka#what-s-not-here) for more
