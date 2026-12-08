@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <Description>Actors for Wolverine: stateful sagas kept in memory on exactly one node, placed on global partitioned slots</Description>
+        <PackageId>WolverineFx.Actors</PackageId>
+        <GenerateAssemblyProductAttribute>false</GenerateAssemblyProductAttribute>
+        <GenerateAssemblyCopyrightAttribute>false</GenerateAssemblyCopyrightAttribute>
+        <GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
+        <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
+        <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
+        <!--
+          The actor runtime moved out of core WolverineFx so that the actor test suite (CIActors) only runs when
+          core or this package changes. Core keeps the store-facing contracts (IActorStore, the reminder records,
+          the event store write cache) and the internal seams in src/Wolverine/Actors/ActorSeams.cs, opened to this
+          assembly with InternalsVisibleTo. Same AOT posture as core: the code moved over unchanged.
+        -->
+        <IsAotCompatible>true</IsAotCompatible>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Wolverine\Wolverine.csproj"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="ActorTests"/>
+    </ItemGroup>
+</Project>

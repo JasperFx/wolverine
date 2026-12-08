@@ -289,13 +289,3 @@ public sealed partial class ActorType
         return TenantPlacement && tenant != null ? tenant : identity;
     }
 }
-
-/// <summary>
-///     GH-6255. An actor type or an actor message that Wolverine cannot run as an actor
-/// </summary>
-public class InvalidActorException : Exception
-{
-    public InvalidActorException(string message) : base(message)
-    {
-    }
-}

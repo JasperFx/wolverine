@@ -91,7 +91,7 @@ public class SagaDescriptor
 
     /// <summary>
     /// GH-6299. How this saga type is configured as an actor: its alias, its slots, its reminders and its long-running
-    /// steps. Null for a saga that is not an <see cref="Wolverine.Actor" /> or an <see cref="Wolverine.EventSourcedActor" />, and for any
+    /// steps. Null for a saga that is not an <c>Actor</c> or an <c>EventSourcedActor</c>, and for any
     /// saga read before the host started.
     /// </summary>
     public ActorDescriptor? Actor { get; set; }

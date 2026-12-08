@@ -121,7 +121,7 @@ internal sealed class ActorRegistry : IActorRegistry
         _runtime = runtime;
     }
 
-    private ActorRuntime actors => (_runtime as WolverineRuntime)?.Actors
+    private ActorRuntime actors => ((_runtime as WolverineRuntime)?.Actors as ActorRuntime)
                                    ?? throw new InvalidOperationException("Actors are not turned on");
 
     public async Task<Uri> StartAsync(object startMessage, DeliveryOptions? options = null,
@@ -287,10 +287,10 @@ public static class ActorControlHandler
 {
     public static async Task Handle(StopActor command, MessageContext context, CancellationToken cancellation)
     {
-        if (context.Runtime is not WolverineRuntime { Actors: { } actors }) return;
+        if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors }) return;
         if (!actors.TryResolve(command.ActorUri, out var type, out var id, out _)) return;
 
-        context.Envelope?.ActorActivation?.Evict();
+        (context.Envelope?.ActorActivation as ActorActivation)?.Evict();
 
         var result = await context.Runtime.SagaStorage.CompleteSagaAsync(type.Type.FullNameInCode(), id,
             $"Stopped with {nameof(IActorRegistry)}.{nameof(IActorRegistry.StopAsync)}()", cancellation);
@@ -302,7 +302,7 @@ public static class ActorControlHandler
 
     public static void Handle(CancelActorStep command, MessageContext context)
     {
-        if (context.Runtime is not WolverineRuntime { Actors: { } actors }) return;
+        if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors }) return;
         if (!actors.TryResolve(command.ActorUri, out var type, out _, out var tenant)) return;
 
         if (actors.SlotFor(type, command.ActorUri, tenant).TryFind(command.ActorUri, out var activation))
@@ -313,9 +313,9 @@ public static class ActorControlHandler
 
     public static async Task Handle(PassivateActor command, MessageContext context, CancellationToken cancellation)
     {
-        if (context.Runtime is not WolverineRuntime { Actors: { } actors }) return;
+        if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors }) return;
 
-        var activation = context.Envelope?.ActorActivation;
+        var activation = context.Envelope?.ActorActivation as ActorActivation;
         if (activation != null)
         {
             activation.Evict();

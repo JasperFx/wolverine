@@ -322,6 +322,7 @@ partial class Build : NukeBuild
                 Solution.Wolverine,
                 Solution.Wolverine_Analyzers,
                 Solution.Wolverine_RuntimeCompilation,
+                Solution.Wolverine_Actors,
                 Solution.Wolverine_HealthChecks,
                 Solution.Wolverine_ServiceDefaults,
                 Solution.Transports.RabbitMQ.Wolverine_RabbitMQ,

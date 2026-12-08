@@ -5,7 +5,7 @@ using JasperFx.Events.Fetching;
 namespace Wolverine.Actors;
 
 /// <summary>
-///     GH-6258 / C4. Keeps an <see cref="EventSourcedActor" /> in memory between its messages through the event store's
+///     GH-6258 / C4. Keeps an <c>EventSourcedActor</c> in memory between its messages through the event store's
 ///     own second-level cache for <c>FetchForWriting</c> (<see cref="IAggregateWriteCache" />, shared by Marten,
 ///     Polecat and Fisher). Inside one of the actor's own messages, the cache key of that actor is served from the
 ///     actor's activation in its slot: <see cref="TryTake" /> hands the store the instance held in memory and the stream
@@ -46,7 +46,7 @@ public sealed class ActorAggregateWriteCache : IAggregateWriteCache
     {
         ArgumentNullException.ThrowIfNull(caching);
 
-        var actorTypes = sagaTypes.Where(x => x.CanBeCastTo<EventSourcedActor>()).ToArray();
+        var actorTypes = sagaTypes.Where(x => ActorTypes.IsEventSourcedActorType(x)).ToArray();
         if (actorTypes.Length == 0) return;
 
         if (caching.Cache is not ActorAggregateWriteCache cache)
@@ -70,7 +70,7 @@ public sealed class ActorAggregateWriteCache : IAggregateWriteCache
     ///     Set by the generated code of an event-sourced actor's message just before it fetches the actor's stream. Only
     ///     the handler's own async flow sees it
     /// </summary>
-    internal static void Enter(ActorActivation activation, Type actorType, string id)
+    internal static void Enter(IActorActivation activation, Type actorType, string id)
     {
         _scope.Value = new ActorCacheScope(activation, actorType, id);
     }
@@ -158,4 +158,4 @@ public sealed class ActorAggregateWriteCache : IAggregateWriteCache
 /// <summary>
 ///     The event-sourced actor whose message is running in this async flow
 /// </summary>
-internal sealed record ActorCacheScope(ActorActivation Activation, Type ActorType, string Id);
+internal sealed record ActorCacheScope(IActorActivation Activation, Type ActorType, string Id);

@@ -69,7 +69,7 @@ public abstract class actor_slot_handover_chaos_6260<TBackend> : IAsyncLifetime 
 
         // The slot moves: the drain times out with the handler still running, the actors are forgotten, and the slot
         // starts again with nothing in memory
-        var slot = runtime.Actors!.AllSlots().Single();
+        var slot = runtime.ActorRuntime()!.AllSlots().Single();
         await runtime.Endpoints.StopListenerAsync(slot.External, CancellationToken.None);
         await runtime.Endpoints.StartListenerAsync(slot.External, CancellationToken.None);
 

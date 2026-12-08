@@ -1649,7 +1649,7 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
     {
         // GH-6255. A message for an actor that carries no actor id of its own is for the actor handling this message,
         // as with any saga, and its route needs that id to find the actor's slot
-        var forActor = Runtime is WolverineRuntime { Actors: { } actors } && actors.TypesHandling(messageType).Length != 0;
+        var forActor = Runtime is WolverineRuntime { Actors: { } actors } && actors.HandlesMessage(messageType);
         if (options?.SagaId != null || !(forActor || Runtime.Options.MessagePartitioning.GroupsBySagaId(messageType))) return options;
 
         // The same precedence TrackEnvelopeCorrelation stamps the outgoing saga id with

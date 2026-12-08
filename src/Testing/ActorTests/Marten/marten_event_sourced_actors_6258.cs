@@ -124,7 +124,7 @@ public abstract class marten_event_sourced_actors_6258<TBackend> : IAsyncLifetim
         seen.Skip(1).Select(x => x.Instance).Distinct().Count().ShouldBe(1);
 
         var identity = $"actor://account/{id}";
-        var actors = _host.GetRuntime().Actors!;
+        var actors = _host.GetRuntime().ActorRuntime()!;
         actors.TryResolve(identity, out var type, out _, out var tenant).ShouldBeTrue();
         actors.SlotFor(type, identity, tenant).TryFind(identity, out var activation).ShouldBeTrue();
         activation.IsLoaded.ShouldBeTrue();

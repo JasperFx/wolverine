@@ -83,9 +83,9 @@ public abstract class completed_actor_retention_5632<TBackend> : IAsyncLifetime 
 
         // As a declaration at startup would
         var runtime = _host.GetRuntime();
-        var type = runtime.Actors!.TypeForAlias("lifecycle")!;
+        var type = runtime.ActorRuntime()!.TypeForAlias("lifecycle")!;
         var identity = actor.ToString();
-        await runtime.Actors.Store.DeclareAsync(
+        await runtime.ActorRuntime()!.Store.DeclareAsync(
             type.RecordFor(identity, name, null, DateTimeOffset.UtcNow) with { Declared = true },
             TestContext.Current.CancellationToken);
 

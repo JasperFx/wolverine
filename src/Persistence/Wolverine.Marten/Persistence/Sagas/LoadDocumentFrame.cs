@@ -101,7 +101,7 @@ internal class LoadDocumentFrame : AsyncFrame, IBatchableFrame
         {
             writer.WriteComment("The actor's copy kept in memory by its slot, or else the stored document");
             writer.Write(
-                $"var {Saga.Usage} = {typeof(Wolverine.Actors.ActorExecution).FullNameInCode()}.{nameof(Wolverine.Actors.ActorExecution.TakeInMemory)}<{Saga.VariableType.FullNameInCode()}>({_context!.Usage}) ?? await {_session!.Usage}.LoadAsync<{Saga.VariableType.FullNameInCode()}>({_sagaId.Usage}, {_cancellation!.Usage}).ConfigureAwait(false);");
+                $"var {Saga.Usage} = {typeof(Wolverine.Actors.ActorMemory).FullNameInCode()}.{nameof(Wolverine.Actors.ActorMemory.TakeInMemory)}<{Saga.VariableType.FullNameInCode()}>({_context!.Usage}) ?? await {_session!.Usage}.LoadAsync<{Saga.VariableType.FullNameInCode()}>({_sagaId.Usage}, {_cancellation!.Usage}).ConfigureAwait(false);");
         }
         else if (_batchQueryItem == null)
         {

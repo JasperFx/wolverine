@@ -3,7 +3,7 @@ using JasperFx.Descriptors;
 namespace Wolverine.Configuration.Capabilities;
 
 /// <summary>
-/// GH-6299. How one <see cref="Actor" /> or <see cref="EventSourcedActor" /> type is configured, so a monitoring tool
+/// GH-6299. How one <c>Actor</c> or <c>EventSourcedActor</c> type is configured, so a monitoring tool
 /// such as CritterWatch can describe the actor instances it lists through <c>IActorRegistry.QueryAsync</c> without
 /// re-deriving any of Wolverine's rules. Reported as <see cref="SagaDescriptor.Actor" /> on the saga descriptor of an
 /// actor type, and null on every other saga. Read from the actor types Wolverine builds when the host starts, so it is
@@ -20,7 +20,7 @@ public class ActorDescriptor
     /// <summary>Whether every actor of this type in one tenant is placed in the same slot</summary>
     public bool TenantPlacement { get; set; }
 
-    /// <summary>Whether this is an <see cref="EventSourcedActor" />, whose state is its own event stream</summary>
+    /// <summary>Whether this is an <c>EventSourcedActor</c>, whose state is its own event stream</summary>
     public bool IsEventSourced { get; set; }
 
     /// <summary>How long an actor of this type may sit idle before it is passivated, or null to keep it in memory</summary>

@@ -23,6 +23,13 @@ What you get:
 ## Turning Actors On
 
 <!-- Jeremy to review -->
+Actors ship in their own NuGet package, `WolverineFx.Actors`, which brings in the `Actor` and `EventSourcedActor`
+base classes, `IActorRegistry` and the `UseActors()` extension method:
+
+```bash
+dotnet add package WolverineFx.Actors
+```
+
 Actors are opt-in. You turn them on with `UseActors()`, which also says where the actors live. Actors are built on
 [global partitioning](/guide/messaging/partitioning): you give them a global partitioned topology of their own, and
 each of its "slots" is owned by exactly one node of the cluster at a time. The actors' state, the registry and the

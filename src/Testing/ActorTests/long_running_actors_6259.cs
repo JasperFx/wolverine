@@ -76,16 +76,16 @@ public abstract class long_running_actors_6259<TBackend> : IAsyncLifetime where 
     [Fact]
     public void an_actor_type_can_have_slots_of_its_own()
     {
-        var import = theRuntime.Actors!.TypeForAlias("import")!;
+        var import = theRuntime.ActorRuntime()!.TypeForAlias("import")!;
         import.Topology.Name.ShouldBe(Backend.SlotTopologyName(Schema, "imports"));
         import.Topology.Slots.Length.ShouldBe(3);
         import.Topology.MaxConcurrentActorsPerSlot.ShouldBe(1);
 
-        theRuntime.Actors.TypeForAlias("backfill")!.Topology.Name.ShouldBe(Backend.SlotTopologyName(Schema, "work"));
+        theRuntime.ActorRuntime()!.TypeForAlias("backfill")!.Topology.Name.ShouldBe(Backend.SlotTopologyName(Schema, "work"));
 
         // Solo: this node listens to every slot of both topologies, so it owns them all
-        theRuntime.Actors.AllSlots().Count().ShouldBe(5);
-        theRuntime.Actors.AllSlots().ShouldAllBe(x => x.IsOwned);
+        theRuntime.ActorRuntime()!.AllSlots().Count().ShouldBe(5);
+        theRuntime.ActorRuntime()!.AllSlots().ShouldAllBe(x => x.IsOwned);
     }
 
     // #6268. When actors had their own slot route, every step an actor sent itself went through the slot's PostgreSQL
@@ -132,8 +132,8 @@ public abstract class long_running_actors_6259<TBackend> : IAsyncLifetime where 
 
         // The slot moves in the middle of the run: it drains, forgets the import, and the next owner loads it again
         var identity = $"actor://import/{id}";
-        theRuntime.Actors!.TryResolve(identity, out var type, out _, out var tenant).ShouldBeTrue();
-        var slot = theRuntime.Actors.SlotFor(type, identity, tenant);
+        theRuntime.ActorRuntime()!.TryResolve(identity, out var type, out _, out var tenant).ShouldBeTrue();
+        var slot = theRuntime.ActorRuntime()!.SlotFor(type, identity, tenant);
         await theRuntime.Endpoints.StopListenerAsync(slot.External, CancellationToken.None);
         await theRuntime.Endpoints.StartListenerAsync(slot.External, CancellationToken.None);
 

@@ -17,7 +17,7 @@ namespace Wolverine.Actors;
 ///     GH-6255. The actor types of an application and the slots they are placed on. Built once at startup, after the
 ///     handler graph, and only when actors are turned on with <c>opts.UseActors(...)</c>.
 /// </summary>
-internal sealed class ActorRuntime
+internal sealed class ActorRuntime : IActorsRuntime
 {
     private readonly ActorType[] _types;
     private ImHashMap<Type, ActorType> _byType = ImHashMap<Type, ActorType>.Empty;
@@ -54,6 +54,8 @@ internal sealed class ActorRuntime
 
     public ActorType? TypeForAlias(string alias) => _byAlias.TryGetValue(alias, out var type) ? type : null;
 
+    public bool HandlesMessage(Type messageType) => TypesHandling(messageType).Length != 0;
+
     public ActorType[] TypesHandling(Type messageType) =>
         _byMessageType.TryFind(messageType, out var types) ? types : [];
 
@@ -63,29 +65,18 @@ internal sealed class ActorRuntime
     ///     Find the actor types among the handlers, and refuse anything that cannot run as an actor. Null when the
     ///     application does not use actors.
     /// </summary>
-    public static ActorRuntime? Build(WolverineRuntime runtime, IServiceContainer container)
+    public static ActorRuntime Build(WolverineRuntime runtime, IServiceContainer container, ActorOptions actorOptions)
     {
         var options = runtime.Options;
         var actorChains = options.HandlerGraph.Chains.OfType<SagaChain>()
             .Where(x => ActorTypes.IsActorType(x.SagaType))
             .ToArray();
 
-        if (options.Actors == null)
-        {
-            if (actorChains.Length == 0) return null;
-
-            var names = actorChains.Select(x => x.SagaType.FullNameInCode()).Distinct().Join(", ");
-            throw new InvalidActorException(
-                $"Actor types were found ({names}), but actors are not turned on. Call opts.{nameof(WolverineOptions.UseActors)}(...) to configure the slots they are placed on.");
-        }
-
-        var actorOptions = options.Actors;
-
         if (options.Durability.Mode is DurabilityMode.MediatorOnly or DurabilityMode.Serverless
             or DurabilityMode.ServerlessWithOutbox && !options.LightweightMode)
         {
             throw new InvalidActorException(
-                $"Actors are placed on global partitioned slots owned by exclusive listener agents, and Durability.Mode {options.Durability.Mode} runs none. Run this host in Solo or Balanced mode, or remove opts.{nameof(WolverineOptions.UseActors)}()");
+                $"Actors are placed on global partitioned slots owned by exclusive listener agents, and Durability.Mode {options.Durability.Mode} runs none. Run this host in Solo or Balanced mode, or remove opts.{nameof(WolverineActorsExtensions.UseActors)}()");
         }
 
         var defaultTopology = actorOptions.Topology;
@@ -98,7 +89,7 @@ internal sealed class ActorRuntime
                 // GH-6259. An actor type may have slots of its own
                 var typeOptions = actorOptions.OptionsFor(chain.SagaType);
                 var topology = typeOptions.Topology ?? defaultTopology ?? throw new InvalidActorException(
-                    $"Actor type {chain.SagaType.FullNameInCode()} has no global partitioned topology: give opts.{nameof(WolverineOptions.UseActors)}() one, such as actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues(\"actors\", 8)), or the actor type its own with actors.ForActor<T>(x => x.GlobalPartitioned(...))");
+                    $"Actor type {chain.SagaType.FullNameInCode()} has no global partitioned topology: give opts.{nameof(WolverineActorsExtensions.UseActors)}() one, such as actors.GlobalPartitioned(t => t.UseShardedPostgresqlQueues(\"actors\", 8)), or the actor type its own with actors.ForActor<T>(x => x.GlobalPartitioned(...))");
 
                 type = new ActorType(chain.SagaType, topology)
                 {
@@ -340,7 +331,7 @@ internal sealed class ActorRuntime
     ///     GH-6256. Start the declared, well-known actors whose registry row is absent. Several nodes starting at once
     ///     is safe: only the node that inserts the row sends the start message
     /// </summary>
-    internal async Task DeclareWellKnownActorsAsync(CancellationToken token)
+    public async Task DeclareWellKnownActorsAsync(CancellationToken token)
     {
         foreach (var message in Options.Declared)
         {
@@ -369,7 +360,7 @@ internal sealed class ActorRuntime
     /// <summary>
     ///     GH-6256. Forget every actor of a tenant: its registry rows here, and its copies on this node
     /// </summary>
-    internal async Task<int> PurgeTenantAsync(string tenantId, CancellationToken token)
+    public async Task<int> PurgeTenantAsync(string tenantId, CancellationToken token)
     {
         var tenant = ActorIdentity.NormalizeTenant(tenantId);
         if (tenant == null) return 0;

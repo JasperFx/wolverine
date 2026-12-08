@@ -92,63 +92,6 @@ public interface IActorReminderTransaction
 }
 
 /// <summary>
-///     GH-6257. Declare a recurring reminder on an actor type. Every actor of the type gets it when it is created: the
-///     message type is built with its parameterless constructor (its actor id member, if it has one, set to the actor's
-///     id) and delivered to the actor at the interval or on the cron schedule
-/// </summary>
-[AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
-public sealed class ActorReminderAttribute : Attribute
-{
-    public ActorReminderAttribute(string name, Type messageType)
-    {
-        Name = name;
-        MessageType = messageType;
-    }
-
-    public string Name { get; }
-    public Type MessageType { get; }
-
-    /// <summary>Repeat every this many seconds</summary>
-    public int IntervalSeconds { get; set; }
-
-    /// <summary>Or repeat on this cron schedule</summary>
-    public string? Cron { get; set; }
-}
-
-/// <summary>
-///     A reminder an actor asked for, or cancelled, while handling a message
-/// </summary>
-internal sealed record ActorReminderRequest(string Name, object? Message, DateTimeOffset? Due, TimeSpan? Interval,
-    string? Cron)
-{
-    public bool IsCancel => Message == null;
-
-    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Reminder messages are application message types, rooted by handler discovery")]
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Reminder messages are application message types, rooted by handler discovery")]
-    public ActorReminder ToReminder(ActorType type, string identity, string? tenantId, DateTimeOffset now)
-    {
-        var tenant = ActorIdentity.NormalizeTenant(tenantId);
-        var due = Due ?? (Interval.HasValue
-            ? now + Interval.Value
-            : CronSchedule.Parse(Cron!).NextOccurrence(now) ?? DateTimeOffset.MaxValue);
-
-        return new ActorReminder
-        {
-            ActorUri = identity,
-            Name = Name,
-            Alias = type.Alias,
-            TenantId = tenant,
-            PlacementHash = ActorIdentity.PlacementHash(type.PlacementKeyFor(identity, tenant)),
-            MessageType = Message!.GetType().ToMessageTypeName(),
-            Body = JsonSerializer.Serialize(Message, Message.GetType()),
-            NextDue = due,
-            Interval = Interval,
-            Cron = Cron
-        };
-    }
-}
-
-/// <summary>
 ///     The reminder changes of the message being handled, written with the actor's state and then applied to the slot's
 ///     memory once the message succeeded
 /// </summary>

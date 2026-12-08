@@ -16,7 +16,7 @@ namespace Wolverine;
 ///     Actors are opt-in: an application with actor types must call <c>opts.UseActors(...)</c>. Name the actor with
 ///     <see cref="Actors.ActorAttribute" /> so renaming the class does not orphan the actors already stored.
 /// </remarks>
-public abstract class Actor : Saga, IActorReminderSource
+public abstract class Actor : Saga, IActorReminderSource, IActorSaga
 {
     // Deliberately a private field: never serialized with the actor's state
     private readonly ActorReminderRequests _reminders = new();
@@ -57,7 +57,7 @@ public abstract class Actor : Saga, IActorReminderSource
 ///     snapshot is written with the events) and everything an <see cref="Actor" /> gets: one slot, its own mailbox, the
 ///     registry and reminders. The stream version is the fence: an append from a stale state fails.
 /// </summary>
-public abstract class EventSourcedActor : EventSourcedSaga, IActorReminderSource
+public abstract class EventSourcedActor : EventSourcedSaga, IActorReminderSource, IActorSaga
 {
     // Deliberately a private field: never serialized with the snapshot
     private readonly ActorReminderRequests _reminders = new();

@@ -33,6 +33,7 @@
   </Folder>
   <Folder Name="/Wolverine/">
     <Project Path="src/Wolverine/Wolverine.csproj" />
+    <Project Path="src/Wolverine.Actors/Wolverine.Actors.csproj" />
     <Project Path="src/Http/Wolverine.Http/Wolverine.Http.csproj" />
     <Project Path="src/Persistence/Wolverine.EntityFrameworkCore/Wolverine.EntityFrameworkCore.csproj" />
     <Project Path="src/Persistence/Wolverine.Marten/Wolverine.Marten.csproj" />

@@ -265,7 +265,7 @@ public sealed class ActorStep
     /// </summary>
     public static ActorStep For(MessageContext context, CancellationToken cancellation)
     {
-        var activation = context.Envelope?.ActorActivation;
+        var activation = context.Envelope?.ActorActivation as ActorActivation;
         if (activation != null) return activation.BeginStep(context, cancellation);
 
         // Outside an actor's mailbox (InvokeAsync), a step only knows the application's cancellation

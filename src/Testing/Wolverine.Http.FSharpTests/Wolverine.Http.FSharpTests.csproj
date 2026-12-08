@@ -27,6 +27,7 @@
     <ItemGroup>
         <ProjectReference Include="..\Wolverine.Http.FSharpContracts\Wolverine.Http.FSharpContracts.csproj" />
         <ProjectReference Include="..\..\Http\Wolverine.Http\Wolverine.Http.csproj" />
+        <ProjectReference Include="..\..\Wolverine.Actors\Wolverine.Actors.csproj" />
     </ItemGroup>
 
 </Project>

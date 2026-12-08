@@ -77,7 +77,7 @@ internal class LoadDocumentFrame : AsyncFrame
 
         // GH-6258: an actor's copy kept in memory by its slot comes first
         var inMemory = InMemoryActor
-            ? $"{typeof(Wolverine.Actors.ActorExecution).FullNameInCode()}.{nameof(Wolverine.Actors.ActorExecution.TakeInMemory)}<{Saga.VariableType.FullNameInCode()}>({_context!.Usage}) ?? "
+            ? $"{typeof(Wolverine.Actors.ActorMemory).FullNameInCode()}.{nameof(Wolverine.Actors.ActorMemory.TakeInMemory)}<{Saga.VariableType.FullNameInCode()}>({_context!.Usage}) ?? "
             : "";
 
         writer.Write(
