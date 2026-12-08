@@ -58,6 +58,7 @@ list.
 | Wolverine.Http OpenAPI `operationId`, `summary`, `description` and default tag <!-- Jeremy to review --> | the generated code file name (`POST_orders`) for all three, and the endpoint class's full name as the tag | `operationId` from the handler method (`Search`, `PlaceOrderEndpoint_Post`), no summary or description unless the endpoint supplies one, the class name as the tag. The endpoint name `LinkGenerator` uses is unchanged | Regenerate any client built from the document; `opts.OpenApiNaming = OpenApiNamingStyle.GeneratedFileNames` or `RestoreV6Defaults()` keeps the 6.x names. See [OpenAPI names](#openapi-operation-ids-summaries-and-tags-in-7-0) |
 | Form, file and multipart endpoints on .NET 11 | antiforgery validation only with `AutoAntiforgeryOnFormEndpoints()` or `[ValidateAntiforgery]` | required by default on net11: a cross-site browser request answers 400. net10 is unchanged | `opts.DisableAutoAntiforgeryOnFormEndpoints()` in `MapWolverineEndpoints()`; `RestoreV6Defaults()` doesn't turn it off. See [antiforgery](/guide/http/antiforgery#net-11-on-by-default-for-form-endpoints) |
 | `write-specs` (`WolverineFx.Bobcat.EventModel`): the act of a command example | always `WhenReceived` | `--acts board`: the board's `apiEndpoint`, else an HTTP endpoint for a command a screen triggers, else `WhenReceived` | Pass `--acts message` to keep writing every command as a message received. See [which act a command gets](/guide/command-line#which-act-a-command-gets-acts) |
+| Actors (`Actor`, `EventSourcedActor`, `UseActors()`, `IActorRegistry`) <!-- Jeremy to review --> | not there | new in 7.0, in the **`WolverineFx.Actors`** package. 7.0.0-rc.9 shipped them in core `WolverineFx` | None for 6.x applications. An application that used actors on 7.0.0-rc.9 adds the `WolverineFx.Actors` package reference. See [actors ship in their own package](#actors-ship-in-the-wolverinefx-actors-package) |
 
 ### Wolverine's analyzers are on by default
 
@@ -1024,6 +1025,31 @@ Polecat or Fisher. See [Event-Sourced Sagas](/guide/durability/event-sourced-sag
 An event store that keeps an event-sourced saga registers four event types of Wolverine's own, under
 `wolverine_`-prefixed aliases (`wolverine_saga_completed`, `wolverine_saga_compensating`, `wolverine_saga_compensated`,
 `wolverine_saga_compensation_failed`); a store with no event-sourced sagas is left exactly as it was.
+
+### Actors ship in the `WolverineFx.Actors` package
+
+<!-- Jeremy to review -->
+[Actors](/guide/durability/actors) are new in 7.0, so a 6.x application has nothing to migrate. They ship in their own
+package, `WolverineFx.Actors`, so that an application that doesn't use actors doesn't carry their runtime:
+
+```bash
+dotnet add package WolverineFx.Actors
+```
+
+**If you used actors on 7.0.0-rc.9**, which shipped them in core `WolverineFx`, add that package reference. Nothing
+else in your code changes:
+
+* The namespaces are the same: `Wolverine.Actor`, `Wolverine.EventSourcedActor` and `Wolverine.Actors`.
+* `opts.UseActors(...)` is now an extension method in the `Wolverine` namespace instead of a method on
+  `WolverineOptions`, so a call to it compiles as before once the package is referenced. Code compiled against rc.9
+  must be recompiled.
+* The `wolverine_actors` and `wolverine_actor_reminders` tables are unchanged: they are still created by the main
+  message store when `UseActors()` is called.
+* Regenerate any pre-generated code (`dotnet run -- codegen write`). Generated actor handlers now call
+  `Wolverine.Actors.ActorMemory.TakeInMemory<T>()`, which was `ActorExecution.TakeInMemory<T>()` in rc.9.
+
+Without the package, an actor type cannot compile at all, since its base class lives there. With the package but no
+`UseActors()` call, startup still fails with an `InvalidActorException` that tells you to call it.
 
 ### Obsolete in 7.0
 
