@@ -163,6 +163,11 @@ await bus.SendAsync(new DeviceReading(deviceId, 21.5));
 Wolverine works out which actor the message is for, stamps the actor's identity on the envelope and sends it to the
 slot that owns that actor.
 
+<!-- Jeremy to review -->
+Like any saga, an actor with a `Handle(Fault<T>)` (or a `Compensate(T, ...)`) method asks for the fault of every `T` it
+sends, so it's told when that message is dead-lettered even if you never turned on `PublishFaultEvents()`. With fault
+events on as well, the fault still reaches the actor only once.
+
 ## Identity and Placement
 
 Every actor has a Uri identity, `actor://{name}/{id}`, or `actor://{name}/{tenant}/{id}` for an actor that belongs to a
