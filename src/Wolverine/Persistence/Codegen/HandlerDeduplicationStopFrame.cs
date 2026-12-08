@@ -2,6 +2,7 @@ using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
+using Wolverine.Util;
 
 namespace Wolverine.Persistence.Codegen;
 
@@ -77,7 +78,7 @@ internal class MissingDeduplicationIdFrame : SyncFrame
     public MissingDeduplicationIdFrame(Variable condition, string description)
     {
         _condition = condition;
-        _description = description.Replace("\"", "'");
+        _description = description;
         uses.Add(condition);
     }
 
@@ -85,7 +86,7 @@ internal class MissingDeduplicationIdFrame : SyncFrame
     {
         writer.Write($"BLOCK:if ({_condition.Usage})");
         writer.Write(
-            $"throw new {typeof(MissingDeduplicationIdException).FullNameInCode()}(\"{_description}\");");
+            $"throw new {typeof(MissingDeduplicationIdException).FullNameInCode()}({_description.ToStringLiteral()});");
         writer.FinishBlock();
 
         Next?.GenerateCode(method, writer);

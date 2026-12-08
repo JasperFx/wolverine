@@ -4,6 +4,7 @@ using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Http;
 using Wolverine.Persistence.Codegen;
+using Wolverine.Util;
 
 namespace Wolverine.Http.Policies;
 
@@ -44,9 +45,8 @@ internal class DeduplicationProblemDetailsFrame : AsyncFrame
         writer.WriteComment($"GH-4180: {_statusCode} for a failed logical deduplication check");
         writer.Write($"BLOCK:if ({_condition.Usage})");
 
-        var constant = Constant.For(_message);
         writer.Write(
-            $"await {nameof(HttpHandler.WriteProblems)}({_statusCode}, {constant.Usage}, {_httpContext!.Usage}, null);");
+            $"await {nameof(HttpHandler.WriteProblems)}({_statusCode}, {_message.ToStringLiteral()}, {_httpContext!.Usage}, null);");
         writer.Write("return;");
 
         writer.FinishBlock();

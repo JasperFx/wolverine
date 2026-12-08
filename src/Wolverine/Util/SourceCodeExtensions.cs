@@ -13,6 +13,10 @@ internal static class SourceCodeExtensions
     /// <c>[Entity(MissingMessage = "...")]</c>, say — has to come through here instead. A quote, a
     /// backslash or a newline in such a value would otherwise emit source that does not compile.
     /// </para>
+    /// <para>
+    /// It also escapes the backtick, which JasperFx's <c>SourceWriter</c> rewrites to a double quote on every
+    /// line it writes (GH-6317).
+    /// </para>
     /// </summary>
     public static string ToStringLiteral(this string value)
     {
@@ -28,9 +32,6 @@ internal static class SourceCodeExtensions
                     break;
                 case '\\':
                     builder.Append("\\\\");
-                    break;
-                case '\0':
-                    builder.Append("\\0");
                     break;
                 case '\a':
                     builder.Append("\\a");
@@ -52,6 +53,10 @@ internal static class SourceCodeExtensions
                     break;
                 case '\v':
                     builder.Append("\\v");
+                    break;
+                case '`':
+                    // SourceWriter rewrites every backtick to a double quote; the escape survives it
+                    builder.Append("\\u0060");
                     break;
                 default:
                     // Anything else the C# lexer will not take verbatim inside a literal: other
