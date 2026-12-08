@@ -275,6 +275,45 @@ type IncrementCountHandler540640831(inMemorySagaPersistor: Wolverine.Persistence
         System.Threading.Tasks.Task.CompletedTask
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type IncrementGenericCountHandler1330455382(inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _inMemorySagaPersistor = inMemorySagaPersistor
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        // The actual message body
+        let incrementGenericCount = context.Envelope.Message :?> Wolverine.Core.FSharpContracts.IncrementGenericCount
+
+        // Application-specific Open Telemetry auditing
+        if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("Id", incrementGenericCount.Id) |> ignore
+        if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "Wolverine.Core.FSharpContracts.GenericCountingSaga<Wolverine.Core.FSharpContracts.StartGenericCount>") |> ignore
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "Wolverine.Core.FSharpContracts.GenericCountingSaga<Wolverine.Core.FSharpContracts.StartGenericCount>") |> ignore
+        let sagaId = if isNull incrementGenericCount.Id then context.Envelope.SagaId else incrementGenericCount.Id
+        if System.String.IsNullOrEmpty(sagaId) then
+            raise (Wolverine.Persistence.Sagas.IndeterminateSagaStateIdException(context.Envelope, typeof<Wolverine.Core.FSharpContracts.GenericCountingSaga<Wolverine.Core.FSharpContracts.StartGenericCount>>, "Id"))
+        let genericCountingSagaOfStartGenericCount = _inMemorySagaPersistor.Load<Wolverine.Core.FSharpContracts.GenericCountingSaga<Wolverine.Core.FSharpContracts.StartGenericCount>>(sagaId)
+        if isNull (box genericCountingSagaOfStartGenericCount) then
+            raise (Wolverine.Persistence.Sagas.UnknownSagaException(typeof<Wolverine.Core.FSharpContracts.GenericCountingSaga<Wolverine.Core.FSharpContracts.StartGenericCount>>, sagaId))
+        else
+            context.SetSagaId(sagaId)
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", sagaId.ToString()) |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "Wolverine.Core.FSharpContracts.GenericCountingSaga\u00601[[Wolverine.Core.FSharpContracts.StartGenericCount, Wolverine.Core.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null]]") |> ignore
+            
+            // The actual message execution
+            genericCountingSagaOfStartGenericCount.Handle(incrementGenericCount)
+
+            // Delete the saga if completed, otherwise update it
+            if genericCountingSagaOfStartGenericCount.IsCompleted() then
+                _inMemorySagaPersistor.Delete<Wolverine.Core.FSharpContracts.GenericCountingSaga<Wolverine.Core.FSharpContracts.StartGenericCount>>(sagaId)
+            else
+                (genericCountingSagaOfStartGenericCount :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                _inMemorySagaPersistor.Store<Wolverine.Core.FSharpContracts.GenericCountingSaga<Wolverine.Core.FSharpContracts.StartGenericCount>>(genericCountingSagaOfStartGenericCount)
+            // No unit of work
+        System.Threading.Tasks.Task.CompletedTask
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
 type ReserveStockHandler1480957991(inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
     let _inMemorySagaPersistor = inMemorySagaPersistor
@@ -339,6 +378,35 @@ type StartCountHandler1561563330(inMemorySagaPersistor: Wolverine.Persistence.Sa
         if not (outgoing1.IsCompleted()) then
             (outgoing1 :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
             _inMemorySagaPersistor.Store<Wolverine.Core.FSharpContracts.CountingSaga>(outgoing1)
+        // No unit of work
+        System.Threading.Tasks.Task.CompletedTask
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type StartGenericCountHandler2015267369(inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _inMemorySagaPersistor = inMemorySagaPersistor
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        // The actual message body
+        let startGenericCount = context.Envelope.Message :?> Wolverine.Core.FSharpContracts.StartGenericCount
+
+        // Application-specific Open Telemetry auditing
+        if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("Id", startGenericCount.Id) |> ignore
+        if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "Wolverine.Core.FSharpContracts.GenericCountingSaga<Wolverine.Core.FSharpContracts.StartGenericCount>") |> ignore
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "Wolverine.Core.FSharpContracts.GenericCountingSaga<Wolverine.Core.FSharpContracts.StartGenericCount>") |> ignore
+        
+        // The actual message execution
+        let outgoing1 = Wolverine.Core.FSharpContracts.GenericCountingSaga<Wolverine.Core.FSharpContracts.StartGenericCount>.Start(startGenericCount)
+
+        context.SetSagaId(startGenericCount.Id)
+        if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", startGenericCount.Id.ToString()) |> ignore
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "Wolverine.Core.FSharpContracts.GenericCountingSaga\u00601[[Wolverine.Core.FSharpContracts.StartGenericCount, Wolverine.Core.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null]]") |> ignore
+        if not (outgoing1.IsCompleted()) then
+            (outgoing1 :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+            _inMemorySagaPersistor.Store<Wolverine.Core.FSharpContracts.GenericCountingSaga<Wolverine.Core.FSharpContracts.StartGenericCount>>(outgoing1)
         // No unit of work
         System.Threading.Tasks.Task.CompletedTask
 

@@ -6,6 +6,7 @@ using JasperFx.Core.Reflection;
 using JasperFx.Events;
 using Wolverine.Logging;
 using Wolverine.Runtime;
+using Wolverine.Util;
 
 namespace Wolverine.Persistence.EventSourcing;
 
@@ -58,7 +59,7 @@ internal class TagAggregateOtelFrame : SyncFrame
     {
         var activity = MessageActivityVariable.UsageFor(_activity);
         writer.WriteLine($"{activity}?.{nameof(Activity.SetTag)}(\"{_tag}\", {_aggregateId.Usage});");
-        writer.WriteLine($"{activity}?.{nameof(Activity.SetTag)}(\"{WolverineTracing.StreamType}\", \"{_aggregateType.FullName}\");");
+        writer.WriteLine($"{activity}?.{nameof(Activity.SetTag)}(\"{WolverineTracing.StreamType}\", {_aggregateType.FullName!.ToStringLiteral()});");
         Next?.GenerateCode(method, writer);
     }
 
@@ -72,7 +73,7 @@ internal class TagAggregateOtelFrame : SyncFrame
         writer.WriteLine(
             $"if not (isNull {activity}) then {activity}.{nameof(Activity.SetTag)}(\"{_tag}\", {value}) |> ignore");
         writer.WriteLine(
-            $"if not (isNull {activity}) then {activity}.{nameof(Activity.SetTag)}(\"{WolverineTracing.StreamType}\", \"{_aggregateType.FullName}\") |> ignore");
+            $"if not (isNull {activity}) then {activity}.{nameof(Activity.SetTag)}(\"{WolverineTracing.StreamType}\", {_aggregateType.FullName!.ToStringLiteral()}) |> ignore");
         Next?.GenerateFSharpCode(method, writer);
     }
 }

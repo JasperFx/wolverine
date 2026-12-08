@@ -1,6 +1,7 @@
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
+using Wolverine.Util;
 
 namespace Wolverine.Runtime;
 
@@ -34,7 +35,7 @@ public class RecordEndpointCausationFrame : Frame
     {
         writer.Write(
             $"{typeof(EndpointCausation).FullName}.{nameof(EndpointCausation.RecordEndpointCauseAndEffect)}(" +
-            $"{_context!.Usage}, {_context!.Usage}.Runtime.Observer, \"{_endpointOrigin}\", \"{_handlerType}\");");
+            $"{_context!.Usage}, {_context!.Usage}.Runtime.Observer, {_endpointOrigin.ToStringLiteral()}, {_handlerType.ToStringLiteral()});");
         Next?.GenerateCode(method, writer);
     }
 
@@ -42,7 +43,7 @@ public class RecordEndpointCausationFrame : Frame
     {
         writer.Write(
             $"{typeof(EndpointCausation).FullName}.{nameof(EndpointCausation.RecordEndpointCauseAndEffect)}(" +
-            $"{_context!.Usage}, {_context!.Usage}.Runtime.Observer, \"{_endpointOrigin}\", \"{_handlerType}\") |> ignore");
+            $"{_context!.Usage}, {_context!.Usage}.Runtime.Observer, {_endpointOrigin.ToStringLiteral()}, {_handlerType.ToStringLiteral()}) |> ignore");
         Next?.GenerateFSharpCode(method, writer);
     }
 }

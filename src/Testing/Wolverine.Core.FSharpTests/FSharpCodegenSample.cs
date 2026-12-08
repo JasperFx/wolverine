@@ -40,6 +40,8 @@ public static class FSharpCodegenSample
                     // StartOrHandle: CreateMissingSagaFrame in the saga-missing branch
                     opts.Discovery.IncludeType<TallySaga>();
                     opts.Discovery.IncludeType<TickHandler>();
+                    // GH-6323: a generic saga, whose FullName holds a backtick
+                    opts.Discovery.IncludeType<GenericCountingSaga<StartGenericCount>>();
 
                     // TickMiddleware has both Before() and Finally() methods. When applied to
                     // the TickHandler chain it triggers TryFinallyWrapperFrame code generation.
