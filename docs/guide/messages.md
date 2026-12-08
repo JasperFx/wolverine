@@ -85,6 +85,14 @@ public void message_alias_is_fullname_by_default()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/MessageVersioning.cs#L61-L69' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_explicit_message_alias' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+::: tip
+Renaming a message type changes its message type name, so any messages of the old name still sitting in a message store,
+such as scheduled saga timeouts or dead letters, can no longer be handled. Give the type its old name as an alias until they
+are gone. Wolverine can warn you about them at startup; see
+[stored messages with an unknown message type](/guide/durability/managing#stored-messages-with-an-unknown-message-type).
+<!-- Jeremy to review -->
+:::
+
 ## Message Discovery
 
 ::: tip

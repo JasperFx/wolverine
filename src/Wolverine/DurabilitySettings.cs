@@ -610,6 +610,24 @@ public class DurabilitySettings : IDescribeMyself
     public bool RecordSagaHistory { get; set; }
 
     /// <summary>
+    ///     GH-5671. After the application starts, look in every message store, tenant databases included, for stored
+    ///     messages whose message type name no handler or message type alias recognises -- incoming and scheduled
+    ///     envelopes, dead letters that are not archived, and actor reminders -- and log a warning naming each unknown
+    ///     type, how many messages have it and where they are. A renamed message type is the usual cause: until a
+    ///     handler or an alias claims the old name again, those messages cannot be handled. Off by default. The check
+    ///     runs in the background after startup, one query per store that counts by type name, and never delays
+    ///     startup. The <c>describe</c> command always shows the same report when there is a message store
+    /// </summary>
+    public bool WarnAboutUnknownStoredMessageTypes { get; set; }
+
+    /// <summary>
+    ///     GH-5671. How long the check for <see cref="WarnAboutUnknownStoredMessageTypes" />, or the same report in
+    ///     <c>describe</c>, waits for the message stores before it gives up on the stores that have not answered. The
+    ///     default is 30 seconds
+    /// </summary>
+    public TimeSpan UnknownStoredMessageTypesTimeout { get; set; } = 30.Seconds();
+
+    /// <summary>
     ///     GH-5665. Set while the handler graph is built when a saga type carries <see cref="RecordSagaHistoryAttribute" />
     /// </summary>
     internal bool SagaHistoryRequested { get; set; }

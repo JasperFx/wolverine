@@ -58,6 +58,50 @@ public partial class RavenDbMessageStore : IMessageStoreAdmin
         };
     }
 
+    // GH-5671. Grouped by RavenDB's map-reduce, so only distinct type names travel back
+    public async Task<IReadOnlyList<StoredMessageTypeCount>?> FetchStoredMessageTypesAsync(CancellationToken token)
+    {
+        using var session = _store.OpenAsyncSession();
+
+        var incoming = await session.Query<IncomingMessage>()
+            .Customize(x => x.WaitForNonStaleResults())
+            .GroupBy(x => new { x.MessageType, x.Status })
+            .Select(g => new StoredMessageTypeRow
+            {
+                MessageType = g.Key.MessageType, Status = g.Key.Status, Count = g.Count()
+            })
+            .ToListAsync(token);
+
+        // A dynamic group-by query can only filter on what it groups by, so archived dead letters are grouped apart and
+        // dropped here: every dead letter that is not archived falls into one group per type name
+        var deadLetters = await session.Query<DeadLetterMessage>()
+            .Customize(x => x.WaitForNonStaleResults())
+            .GroupBy(x => new { x.MessageType, x.ArchivedAt })
+            .Select(g => new StoredMessageTypeRow
+            {
+                MessageType = g.Key.MessageType, ArchivedAt = g.Key.ArchivedAt, Count = g.Count()
+            })
+            .ToListAsync(token);
+
+        return incoming
+            .Where(x => x.Status != EnvelopeStatus.Handled && x.MessageType.IsNotEmpty())
+            .Select(x => new StoredMessageTypeCount(x.MessageType!,
+                x.Status == EnvelopeStatus.Scheduled ? StoredMessageLocation.Scheduled : StoredMessageLocation.Incoming,
+                x.Count))
+            .Concat(deadLetters
+                .Where(x => x.ArchivedAt == null && x.MessageType.IsNotEmpty())
+                .Select(x => new StoredMessageTypeCount(x.MessageType!, StoredMessageLocation.DeadLetter, x.Count)))
+            .ToList();
+    }
+
+    internal class StoredMessageTypeRow
+    {
+        public string? MessageType { get; set; }
+        public EnvelopeStatus Status { get; set; }
+        public DateTimeOffset? ArchivedAt { get; set; }
+        public int Count { get; set; }
+    }
+
     public async Task<IReadOnlyList<Envelope>> AllIncomingAsync()
     {
         using var session = _store.OpenAsyncSession();
