@@ -180,10 +180,18 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
     /// expiration feature removes it when that is turned on. A durability pass deletes it by
     /// <see cref="IncomingMessage.KeepUntil"/> either way
     /// </summary>
-    internal async Task StoreIncomingAsync(IAsyncDocumentSession session, Envelope envelope)
+    internal async Task StoreIncomingAsync(IAsyncDocumentSession session, Envelope envelope, bool mustNotExist = false)
     {
         var incoming = new IncomingMessage(envelope, this);
-        await session.StoreAsync(incoming);
+        if (mustNotExist)
+        {
+            // GH-6316. An empty change vector is RavenDB's "this document must not exist yet"
+            await session.StoreAsync(incoming, string.Empty, incoming.Id);
+        }
+        else
+        {
+            await session.StoreAsync(incoming);
+        }
 
         if (incoming.KeepUntil.HasValue)
         {

@@ -38,7 +38,16 @@ public class RavenDbEnvelopeTransaction : IEnvelopeTransaction
         var copy = Envelope.ForPersistedHandled(envelope, DateTimeOffset.UtcNow, settings);
         try
         {
-            await PersistIncomingAsync(copy);
+            // GH-6316: StoreAsync replaces a document that is already there, so the write alone never failed for
+            // an envelope that was handled before. Look for it first, then store the Handled document as one that
+            // must not exist yet, so a concurrent attempt that got past the look fails at SaveChangesAsync with a
+            // ConcurrencyException instead of overwriting the first one's document
+            if (await Session.Advanced.ExistsAsync(_store.IdentityFor(copy), cancellation))
+            {
+                return false;
+            }
+
+            await _store.StoreIncomingAsync(Session, copy, mustNotExist: true);
             envelope.WasPersistedInInbox = true;
             envelope.Status = EnvelopeStatus.Handled;
             return true;
