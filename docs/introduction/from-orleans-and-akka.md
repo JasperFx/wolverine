@@ -1,4 +1,4 @@
-# Wolverine for Orleans and Akka.NET Users <Badge type="tip" text="7.1" />
+# Wolverine for Orleans and Akka.NET Users <Badge type="tip" text="7.0" />
 
 We get asked fairly often whether Wolverine "does actors," usually by folks who are comparing Wolverine against
 [Microsoft Orleans](https://learn.microsoft.com/en-us/dotnet/orleans/overview) or [Akka.NET](https://getakka.net/)

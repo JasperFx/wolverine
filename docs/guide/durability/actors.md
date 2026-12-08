@@ -1,4 +1,4 @@
-# Actors <Badge type="tip" text="7.1" />
+# Actors <Badge type="tip" text="7.0" />
 
 An actor is a [saga](/guide/durability/sagas) that Wolverine keeps in memory on exactly one node of your cluster. You
 write it exactly like any other saga, with the same `Start`, `Handle`, `NotFound` and `MarkCompleted()` conventions,
