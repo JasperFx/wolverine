@@ -7,6 +7,7 @@ using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Configuration;
 using Wolverine.Runtime;
+using Wolverine.Util;
 
 namespace Wolverine.Http.CodeGen;
 
@@ -42,7 +43,7 @@ internal static class StrictQueryBinding
     {
         writer.Write($"BLOCK:else if (!string.IsNullOrEmpty({valueUsage}))");
         writer.Write(
-            $"await {nameof(HttpHandler.WriteQueryValueParsingProblem)}(httpContext, \"{parameterName}\", {valueUsage}, \"{elementAlias}\").ConfigureAwait(false);");
+            $"await {nameof(HttpHandler.WriteQueryValueParsingProblem)}(httpContext, {parameterName.ToStringLiteral()}, {valueUsage}, \"{elementAlias}\").ConfigureAwait(false);");
         writer.Write(method.ToExitStatement());
         writer.FinishBlock();
     }
@@ -66,7 +67,7 @@ internal static class StrictQueryBinding
         // A property's name is capitalized, and an uppercase identifier in a pattern is warning FS0049
         valueUsage = char.ToLowerInvariant(valueUsage[0]) + valueUsage[1..];
 
-        writer.Write($"BLOCK:for {valueUsage} in httpContext.Request.Query.[\"{key}\"] do");
+        writer.Write($"BLOCK:for {valueUsage} in httpContext.Request.Query.[{key.ToStringLiteral()}] do");
 
         // Enums parse case-insensitively, matching the scalar binder
         writer.Write($"BLOCK:match {ParsingCode.FSharpTryParse(elementType, valueUsage)} with");
@@ -86,7 +87,7 @@ internal static class StrictQueryBinding
         string rejectedUsage, Type elementType, Action writeRest)
     {
         var problem =
-            $"{typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.WriteQueryValueParsingProblem)}(httpContext, \"{key}\", {rejectedUsage}.[0], \"{elementType.FullNameInCode()}\")";
+            $"{typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.WriteQueryValueParsingProblem)}(httpContext, {key.ToStringLiteral()}, {rejectedUsage}.[0], \"{elementType.FullNameInCode()}\")";
 
         writer.Write($"BLOCK:if {rejectedUsage}.Count > 0 then");
 
@@ -157,12 +158,12 @@ internal class ParsedCollectionQueryStringValue : SyncFrame, IReadHttpFrame
 
         if (_collectionElementType == typeof(string))
         {
-            writer.Write($"{Variable.Usage}.AddRange(httpContext.Request.Query[\"{Variable.Name}\"]);");
+            writer.Write($"{Variable.Usage}.AddRange(httpContext.Request.Query[{Variable.Name.ToStringLiteral()}]);");
         }
         else
         {
             var value = $"{Variable.Name.SanitizeFormNameForVariable()}Value";
-            writer.Write($"BLOCK:foreach (var {value} in httpContext.Request.Query[\"{Variable.Name}\"])");
+            writer.Write($"BLOCK:foreach (var {value} in httpContext.Request.Query[{Variable.Name.ToStringLiteral()}])");
 
             // Enums parse case-insensitively, matching the scalar binder
             writer.Write($"BLOCK:if ({ParsingCode.TryParse(_collectionElementType!, value, $"var {value}Parsed")})");
@@ -191,7 +192,7 @@ internal class ParsedCollectionQueryStringValue : SyncFrame, IReadHttpFrame
         if (_collectionElementType == typeof(string))
         {
             writer.Write(
-                $"let {listUsage} = System.Collections.Generic.List<string>(httpContext.Request.Query.[\"{Variable.Name}\"])");
+                $"let {listUsage} = System.Collections.Generic.List<string>(httpContext.Request.Query.[{Variable.Name.ToStringLiteral()}])");
             writeFSharpPropertyAssignment(writer, listUsage);
             Next?.GenerateFSharpCode(method, writer);
             return;

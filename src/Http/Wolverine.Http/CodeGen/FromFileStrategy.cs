@@ -7,6 +7,7 @@ using JasperFx.Core;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
 using Wolverine.Runtime;
+using Wolverine.Util;
 
 namespace Wolverine.Http.CodeGen;
 
@@ -152,12 +153,12 @@ internal class FormFilePropertyFrame : SyncFrame, IReadHttpFrame
         if (Mode == AssignMode.WriteToProperty && _property != null)
         {
             writer.Write(
-                $"{_property} = {_form!.Usage}.Files.GetFile(\"{_formName}\");");
+                $"{_property} = {_form!.Usage}.Files.GetFile({_formName.ToStringLiteral()});");
         }
         else
         {
             writer.Write(
-                $"var {Variable.Usage} = {_form!.Usage}.Files.GetFile(\"{_formName}\");");
+                $"var {Variable.Usage} = {_form!.Usage}.Files.GetFile({_formName.ToStringLiteral()});");
         }
 
         Next?.GenerateCode(method, writer);
