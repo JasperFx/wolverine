@@ -31,9 +31,15 @@ public class binding_names_in_generated_code : IAsyncLifetime
         builder.Services.AddWolverineHttp();
 
         theHost = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
+        {
+            // 6.x answers an unparseable query value with the parameter's default unless this is on;
+            // Wolverine 7 makes the 400 the default.
+            opts.RejectUnparseableQueryValues = true;
+
             opts.CustomizeHttpEndpointDiscovery(q =>
                 q.Excludes.WithCondition("Not the binding name endpoints",
-                    type => type != typeof(BindingNameEndpoints)))));
+                    type => type != typeof(BindingNameEndpoints)));
+        }));
     }
 
     async ValueTask IAsyncDisposable.DisposeAsync()
@@ -138,12 +144,6 @@ public class binding_names_in_generated_code : IAsyncLifetime
     public async Task parsed_header_with_a_backtick_in_its_name()
     {
         (await getWithHeader("/binding-names/header/int", "x-tick`d", "42")).ShouldBe("42");
-    }
-
-    [Fact]
-    public async Task header_array_with_a_backtick_in_its_name()
-    {
-        (await getWithHeader("/binding-names/header/int-array", "x-tick`d", "1,2")).ShouldBe("1,2");
     }
 
     [Fact]
@@ -262,8 +262,7 @@ public static class BindingNameEndpoints
     [WolverineGet("/binding-names/header/int")]
     public static string HeaderInt([FromHeader(Name = "x-tick`d")] int value) => value.ToString();
 
-    [WolverineGet("/binding-names/header/int-array")]
-    public static string HeaderIntArray([FromHeader(Name = "x-tick`d")] int[] values) => string.Join(",", values);
+    // No header array endpoint on 6.x: binding a collection from a header is Wolverine 7 (#6276).
 
     [WolverineGet("/binding-names/vary")]
     [ResponseCache(Duration = 60, VaryByHeader = "x-tick`d")]
