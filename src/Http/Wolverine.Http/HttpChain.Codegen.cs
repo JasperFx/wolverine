@@ -92,6 +92,57 @@ public partial class HttpChain
                 httpContext => $"{typeof(HttpHandler).FullNameInCode()}.{nameof(HttpHandler.RequestActivity)}({httpContext})"));
 
             handleMethod.Frames.AddRange(DetermineFrames(assembly.Rules));
+
+            makeBindingVariableNamesSafe(handleMethod);
+        }
+    }
+
+    /// <summary>
+    ///     GH-6322. A query string, form, header or route value is declared as a local named after the name it
+    ///     is bound by. That name can be a keyword (<c>class</c>, <c>let</c>), a name the method already declares
+    ///     (<c>httpContext</c>), or the same identifier another binding sanitises to (<c>a[b]</c> and
+    ///     <c>a_b_</c>). Rename only those, so every other endpoint generates exactly what it did before.
+    /// </summary>
+    private void makeBindingVariableNamesSafe(GeneratedMethod method)
+    {
+        var bindings = _routeVariables.OfType<HttpElementVariable>()
+            .Concat(_querystringVariables)
+            .Concat(_formValueVariables)
+            .Concat(_headerVariables)
+            .Concat(_postprocessorQuerystringVariables)
+            .Concat(_postprocessorHeaderVariables)
+            // By reference: two bindings whose names sanitise alike are equal as JasperFx variables
+            .Distinct(ReferenceEqualityComparer.Instance)
+            .Cast<HttpElementVariable>()
+            .ToList();
+        var bindingSet = new HashSet<object>(bindings, ReferenceEqualityComparer.Instance);
+
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var argument in method.Arguments) taken.Add(argument.Usage);
+        foreach (var created in method.Frames.SelectMany(x => x.Creates))
+        {
+            if (bindingSet.Contains(created)) continue;
+            taken.Add(created.Usage);
+        }
+
+        foreach (var variable in bindings)
+        {
+            // A value bound straight onto a property ("query.Kind") declares no local of its own
+            if (variable.Usage.Contains('.')) continue;
+
+            var usage = variable.Usage.IsReservedIdentifier() ? variable.Usage + "_" : variable.Usage;
+            var candidate = usage;
+            var suffix = 2;
+            while (taken.Contains(candidate) || candidate.IsReservedIdentifier())
+            {
+                candidate = $"{usage}_{suffix++}";
+            }
+
+            taken.Add(candidate);
+            if (candidate != variable.Usage)
+            {
+                variable.OverrideName(candidate);
+            }
         }
     }
 
