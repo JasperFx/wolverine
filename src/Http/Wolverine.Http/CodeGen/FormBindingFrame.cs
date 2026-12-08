@@ -94,7 +94,8 @@ internal class FormBindingFrame : SyncFrame
         {
             if (parameter.ParameterType == typeof(IFormFile))
             {
-                var fileFrame = new FormFilePropertyFrame(parameter.Name!);
+                // GH-6322: by its [FromForm(Name = …)], as an IFormFile property already is
+                var fileFrame = new FormFilePropertyFrame(parameter.FormNameFor());
                 _parameters.Add(fileFrame.Variable);
                 continue;
             }

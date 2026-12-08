@@ -147,7 +147,8 @@ public partial class HttpChain
         {
             var parameterDescription = new ApiParameterDescription
             {
-                Name = parameter.Name!,
+                // GH-6322: the form field the file is read from
+                Name = CodeGen.CodeGenExtensions.FormNameFor(parameter),
                 ModelMetadata = new EndpointModelMetadata(parameter.ParameterType),
                 Source = BindingSource.FormFile,
                 ParameterDescriptor = new ParameterDescriptor

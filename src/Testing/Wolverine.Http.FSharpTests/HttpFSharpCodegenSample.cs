@@ -149,7 +149,10 @@ public static class HttpFSharpCodegenSample
             HttpChain.ChainFor<BindingNameEndpoints>(x => x.QueryArray(null!), httpGraph),
             HttpChain.ChainFor<BindingNameEndpoints>(x => x.QueryList(null!), strictGraph),
             HttpChain.ChainFor<BindingNameEndpoints>(x => x.Header(null), httpGraph),
-            HttpChain.ChainFor<BindingNameEndpoints>(x => x.Form(null), httpGraph)
+            HttpChain.ChainFor<BindingNameEndpoints>(x => x.Form(null), httpGraph),
+            HttpChain.ChainFor<BindingNameEndpoints>(x => x.Keyword(null, 0), httpGraph),
+            HttpChain.ChainFor<BindingNameEndpoints>(x => x.KeywordList(null!), httpGraph),
+            HttpChain.ChainFor<BindingNameEndpoints>(x => x.Collide(null, null), httpGraph)
         };
 
         var chains = new[]

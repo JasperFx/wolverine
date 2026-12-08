@@ -23,7 +23,7 @@ public class FromFileStrategy : IParameterStrategy
             // Match by both type and parameter name so multiple IFormFile parameters
             // each get their own variable, while middleware+handler sharing still works
             var existing = chain.ChainVariables.FirstOrDefault(x =>
-                x.VariableType == typeof(IFormFile) && x.Usage == parameter.Name);
+                x.VariableType == typeof(IFormFile) && x.Usage == parameter.Name!.ToBindingVariableName());
             if (existing != null)
             {
                 variable = existing;
@@ -78,12 +78,13 @@ public class FromFileStrategy : IParameterStrategy
 internal class FromFileValue : SyncFrame
 {
     private Variable? _form;
-    private readonly string _parameterName;
+    private readonly string _formName;
 
     public FromFileValue(ParameterInfo parameter)
     {
-        _parameterName = parameter.Name!;
-        Variable = new Variable(parameter.ParameterType, parameter.Name!, this);
+        // GH-6322: read the file by its [FromForm(Name = …)], like every other form value
+        _formName = parameter.FormNameFor();
+        Variable = new Variable(parameter.ParameterType, parameter.Name!.ToBindingVariableName(), this);
     }
 
     public Variable Variable { get; }
@@ -98,7 +99,7 @@ internal class FromFileValue : SyncFrame
     {
         writer.WriteComment("Retrieve the named file from the request");
         writer.Write(
-            $"var {Variable.Usage} = {_form!.Usage}.Files.GetFile(\"{_parameterName}\");");
+            $"var {Variable.Usage} = {_form!.Usage}.Files.GetFile({_formName.ToStringLiteral()});");
         Next?.GenerateCode(method, writer);
     }
 }
@@ -108,7 +109,7 @@ internal class FromFileValues : SyncFrame
     private Variable? _form;
     public FromFileValues(ParameterInfo parameter)
     {
-        Variable = new Variable(parameter.ParameterType, parameter.Name!, this);
+        Variable = new Variable(parameter.ParameterType, parameter.Name!.ToBindingVariableName(), this);
     }
 
     public Variable Variable { get; }
@@ -137,7 +138,7 @@ internal class FormFilePropertyFrame : SyncFrame, IReadHttpFrame
     public FormFilePropertyFrame(string formName)
     {
         _formName = formName;
-        Variable = new HttpElementVariable(typeof(IFormFile), formName.SanitizeFormNameForVariable(), this);
+        Variable = new HttpElementVariable(typeof(IFormFile), formName.ToBindingVariableName(), this);
     }
 
     public HttpElementVariable Variable { get; }
