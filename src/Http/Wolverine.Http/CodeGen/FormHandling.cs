@@ -8,6 +8,7 @@ using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Runtime;
+using Wolverine.Util;
 
 namespace Wolverine.Http.CodeGen;
 
@@ -116,16 +117,18 @@ internal class ParsedCollectionFormValue : SyncFrame, IReadHttpFrame
 
         if (_collectionElementType == typeof(string))
         {
-            writer.Write($"{Variable.Usage}.AddRange({_form!.Usage}[\"{Variable.Name}\"]);");
+            writer.Write($"{Variable.Usage}.AddRange({_form!.Usage}[{Variable.Name.ToStringLiteral()}]);");
         }
         else
         {
-            writer.Write($"BLOCK:foreach (var {Variable.Name}Value in {_form!.Usage}[\"{Variable.Name}\"])");
+            // Variable.Name is the form name, which need not be a legal identifier
+            var value = $"{Variable.Name.SanitizeFormNameForVariable()}Value";
+            writer.Write($"BLOCK:foreach (var {value} in {_form!.Usage}[{Variable.Name.ToStringLiteral()}])");
 
             // Enums parse case-insensitively, matching the scalar binder
-            writer.Write($"BLOCK:if ({ParsingCode.TryParse(_collectionElementType!, $"{Variable.Name}Value", $"var {Variable.Name}ValueParsed")})");
+            writer.Write($"BLOCK:if ({ParsingCode.TryParse(_collectionElementType!, value, $"var {value}Parsed")})");
 
-            writer.Write($"{Variable.Usage}.Add({Variable.Name}ValueParsed);");
+            writer.Write($"{Variable.Usage}.Add({value}Parsed);");
             writer.FinishBlock(); // parsing block
 
             writer.FinishBlock(); // foreach blobck
@@ -200,15 +203,19 @@ internal class ParsedArrayFormValue : SyncFrame, IReadHttpFrame
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         var elementType = Variable.VariableType.GetElementType();
+
+        // Read by the form name, which [FromForm(Name = "...")] can set apart from the parameter's
+        var formName = Variable.Name.ToStringLiteral();
+
         if (elementType == typeof(string))
         {
             if (Mode == AssignMode.WriteToVariable)
             {
-                writer.Write($"var {Variable.Usage} = {_form!.Usage}[\"{Variable.Usage}\"].ToArray();");
+                writer.Write($"var {Variable.Usage} = {_form!.Usage}[{formName}].ToArray();");
             }
             else
             {
-                writer.Write($"{_property} = {_form!.Usage}[\"{Variable.Usage}\"].ToArray();");
+                writer.Write($"{_property} = {_form!.Usage}[{formName}].ToArray();");
             }
         }
         else
@@ -218,7 +225,7 @@ internal class ParsedArrayFormValue : SyncFrame, IReadHttpFrame
 
             writer.Write($"var {Variable.Usage}_List = new {collectionAlias}();");
             
-            writer.Write($"BLOCK:foreach (var {Variable.Usage}Value in {_form!.Usage}[\"{Variable.Usage}\"])");
+            writer.Write($"BLOCK:foreach (var {Variable.Usage}Value in {_form!.Usage}[{formName}])");
 
             // Enums parse case-insensitively, matching the scalar binder
             writer.Write($"BLOCK:if ({ParsingCode.TryParse(elementType!, $"{Variable.Usage}Value", $"var {Variable.Usage}ValueParsed")})");

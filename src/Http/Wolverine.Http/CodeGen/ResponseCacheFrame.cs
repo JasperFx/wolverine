@@ -5,6 +5,7 @@ using JasperFx.CodeGeneration.Model;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine.Util;
 
 namespace Wolverine.Http.CodeGen;
 
@@ -43,7 +44,8 @@ internal class ResponseCacheFrame : SyncFrame
 
         if (_cache.VaryByHeader.IsNotEmpty())
         {
-            writer.Write($"httpContext.Response.Headers[\"vary\"] = {Constant.ForString(_cache.VaryByHeader).Usage};");
+            // Constant.ForString only wraps the value in quotes; a header name may hold a backtick
+            writer.Write($"httpContext.Response.Headers[\"vary\"] = {_cache.VaryByHeader.ToStringLiteral()};");
         }
         
         Next?.GenerateCode(method, writer);

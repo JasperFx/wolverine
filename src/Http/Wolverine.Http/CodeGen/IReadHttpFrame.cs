@@ -5,6 +5,7 @@ using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Http;
 using Wolverine.Configuration;
+using Wolverine.Util;
 
 namespace Wolverine.Http.CodeGen;
 
@@ -92,23 +93,26 @@ internal class ReadHttpFrame : SyncFrame, IReadHttpFrame
         set => Variable.Name = value;
     }
 
+    // The key is application text, such as [FromQuery(Name = "...")], so it goes out as an escaped literal
+    private string keyLiteral => Key.ToStringLiteral();
+
     // string array out of query string will be "special"
     private string rawValueSource()
     {
         switch (_source)
         {
             case BindingSource.Form:
-                return $"{_form!.Usage}[\"{Key}\"]";
+                return $"{_form!.Usage}[{keyLiteral}]";
             
             case BindingSource.Header:
-                return $"{nameof(HttpHandler.ReadSingleHeaderValue)}(httpContext, \"{Key}\")";
+                return $"{nameof(HttpHandler.ReadSingleHeaderValue)}(httpContext, {keyLiteral})";
             
             case BindingSource.QueryString:
                 // TODO -- watch for arrays!!!
-                return $"httpContext.Request.Query[\"{Key}\"]";
+                return $"httpContext.Request.Query[{keyLiteral}]";
             
             case BindingSource.RouteValue:
-                return $"(string?)httpContext.GetRouteValue(\"{Key}\")";
+                return $"(string?)httpContext.GetRouteValue({keyLiteral})";
             
             default:
                 throw new ArgumentOutOfRangeException();
@@ -264,16 +268,16 @@ internal class ReadHttpFrame : SyncFrame, IReadHttpFrame
         switch (_source)
         {
             case BindingSource.Form:
-                return $"{_form!.FSharpUsage}.[\"{Key}\"].ToString()";
+                return $"{_form!.FSharpUsage}.[{keyLiteral}].ToString()";
 
             case BindingSource.Header:
-                return $"{typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.ReadSingleHeaderValue)}(httpContext, \"{Key}\")";
+                return $"{typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.ReadSingleHeaderValue)}(httpContext, {keyLiteral})";
 
             case BindingSource.QueryString:
-                return $"httpContext.Request.Query.[\"{Key}\"].ToString()";
+                return $"httpContext.Request.Query.[{keyLiteral}].ToString()";
 
             case BindingSource.RouteValue:
-                return $"(httpContext.GetRouteValue(\"{Key}\") :?> string)";
+                return $"(httpContext.GetRouteValue({keyLiteral}) :?> string)";
 
             default:
                 throw new ArgumentOutOfRangeException();
@@ -351,7 +355,7 @@ internal class ReadHttpFrame : SyncFrame, IReadHttpFrame
 
             writer.Write($"BLOCK:else if (!string.IsNullOrEmpty({Variable.Usage}_rawValue))");
             writer.Write(
-                $"await {writeProblem}(httpContext, \"{Key}\", {Variable.Usage}_rawValue, \"{_rawType.FullNameInCode()}\").ConfigureAwait(false);");
+                $"await {writeProblem}(httpContext, {keyLiteral}, {Variable.Usage}_rawValue, \"{_rawType.FullNameInCode()}\").ConfigureAwait(false);");
             writer.Write(method.ToExitStatement());
             writer.FinishBlock();
         }
