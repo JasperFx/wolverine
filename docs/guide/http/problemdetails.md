@@ -175,6 +175,15 @@ public static class SimpleValidationHttpEnumerableEndpoint
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/SimpleValidationUsage.cs#L6-L23' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_simple_validation_http_ienumerable' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+## ProblemDetails for a Missing Resource <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+
+A 404 for a missing resource -- a null response body, a `[Required]` parameter, or an `[Entity]` or aggregate load
+that finds nothing -- is empty by default. `[ProblemDetailsIfMissing]` on an endpoint, or
+`WolverineHttpOptions.MissingResourceBody = MissingResourceBody.ProblemDetails` for the whole application, writes a
+`ProblemDetails` body with it instead. See [A ProblemDetails Body for a Missing Resource](./endpoints#a-problemdetails-body-for-a-missing-resource).
+
 ## Within Message Handlers <Badge type="tip" text="3.0" />
 
 `ProblemDetails` can be used within message handlers as well with similar rules. See this example

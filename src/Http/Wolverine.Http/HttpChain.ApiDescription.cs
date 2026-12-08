@@ -400,10 +400,62 @@ public partial class HttpChain
 
             copyAcceptsMetadataToRequestFormats(apiDescription);
         }
+        else if (RawBodyVariable is { } raw && apiDescription.HttpMethod != "GET")
+        {
+            fillRawRequestBody(apiDescription, raw.VariableType);
+        }
+    }
+
+    /// <summary>
+    ///     GH-6274. A raw body is text for a string and binary for everything else. Its content types come from
+    ///     <c>[Consumes]</c> or <see cref="AcceptsContentTypeAttribute" />, else <c>text/plain</c> for text and
+    ///     <c>application/octet-stream</c> for binary.
+    /// </summary>
+    private void fillRawRequestBody(ApiDescription apiDescription, Type rawType)
+    {
+        var isText = rawType == typeof(string);
+
+        // Described as a Stream so the document generators write `type: string, format: binary` rather than the
+        // base64 string a byte[] serializes to as JSON
+        var described = isText ? typeof(string) : typeof(Stream);
+
+        apiDescription.ParameterDescriptions.Add(new ApiParameterDescription
+        {
+            Name = "body",
+            ModelMetadata = new EndpointModelMetadata(described),
+            Source = BindingSource.Body,
+            Type = described,
+            IsRequired = true
+        });
+
+        copyAcceptsMetadataToRequestFormats(apiDescription);
+
+        if (apiDescription.SupportedRequestFormats.Count == 0)
+        {
+            apiDescription.SupportedRequestFormats.Add(new ApiRequestFormat
+            {
+                MediaType = isText ? "text/plain" : "application/octet-stream"
+            });
+        }
     }
 
     private void fillKnownHeaderParameters(ApiDescription apiDescription)
     {
+        // GH-6273: the conditional request header this endpoint reads
+        if (ConditionalRequests is { } conditional &&
+            (conditional.IsRead || conditional.EntityType != null))
+        {
+            var name = conditional.IsRead ? "If-None-Match" : "If-Match";
+            apiDescription.ParameterDescriptions.Add(new ApiParameterDescription
+            {
+                Name = name,
+                ModelMetadata = new EndpointModelMetadata(typeof(string)),
+                Source = BindingSource.Header,
+                Type = typeof(string),
+                IsRequired = !conditional.IsRead && conditional.RequireIfMatch
+            });
+        }
+
         foreach (var headerGroup in _headerVariables.GroupBy(x => x.Name))
         {
             var variable = headerGroup.First();

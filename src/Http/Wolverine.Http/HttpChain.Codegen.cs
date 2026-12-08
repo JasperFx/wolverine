@@ -150,6 +150,42 @@ public partial class HttpChain
         Middleware.Insert(0, tags);
     }
 
+    /// <summary>
+    ///     GH-6274. A raw body read as bytes or text beside a JSON body: buffer and rewind the request, and read the
+    ///     raw bytes first, whatever order the endpoint's parameters came in, so the JSON read that follows sees the
+    ///     whole body again.
+    /// </summary>
+    private void readTheRawBodyBeforeTheJsonBody()
+    {
+        if (RawBodyVariable?.Creator is not ReadRawBody raw) return;
+        if (!Middleware.Remove(raw)) return;
+
+        // Middleware binding the raw body (a Validate method checking a signature, say) is matched after the
+        // endpoint, so the read was appended behind it. It goes ahead of its first reader
+        var rawVariable = RawBodyVariable;
+        var position = Middleware.FindIndex(x => x is MethodCall call && call.Arguments.Contains(rawVariable));
+        if (position < 0) position = Middleware.Count;
+
+        var json = RequestBodyVariable?.Creator;
+        if (json != null && !ReferenceEquals(json, raw))
+        {
+            raw.Rewind = true;
+
+            var jsonIndex = Middleware.IndexOf(json);
+            if (jsonIndex < 0)
+            {
+                // Reached only as a variable, the JSON read would be put at the very front of the method
+                Middleware.Insert(position, json);
+            }
+            else if (jsonIndex < position)
+            {
+                position = jsonIndex;
+            }
+        }
+
+        Middleware.Insert(position, raw);
+    }
+
     private void readTheFormAfterTheAntiforgeryCheck()
     {
         var tags = Middleware.OfType<TagHttpHandlerFrame>().FirstOrDefault();
@@ -172,6 +208,9 @@ public partial class HttpChain
     {
         // GH-5401: before the writers, so the wait lands between the commit and the response
         applyReadYourWrites();
+
+        // GH-6273: the If-Match check ahead of the endpoint, the ETag ahead of the writers
+        applyConditionalRequests();
 
         // Add frames for any writers
         if (ResourceType != typeof(void))
@@ -225,6 +264,8 @@ public partial class HttpChain
         }
 
         bufferRequestForDeduplicatedWithResponse();
+
+        readTheRawBodyBeforeTheJsonBody();
 
         // GH-5147: refuse a request the antiforgery/CSRF middleware marked invalid before anything binds from it.
         // Inserted last so it lands ahead of the body read, validation and tenant detection.

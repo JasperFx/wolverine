@@ -12,12 +12,17 @@ public partial class HttpGraph
 {
     private readonly List<IParameterStrategy> _strategies =
     [
+        // GH-6274: an explicit [RawBody] (or [FromBody] Stream / PipeReader) wins over every inferred binding
+        new RawBodyStrategy(),
         new FromFormAttributeUsage(),
         new FromQueryAttributeUsage(),
         new AsParamatersAttributeUsage(),
         new FromFileStrategy(),
         new MultipartReaderStrategy(),
+        new FromClaimStrategy(),
+        new FromCookieStrategy(),
         new HttpChainParameterAttributeStrategy(),
+        new BindAsyncStrategy(),
         new FromServicesParameterStrategy(),
         new MessageBusStrategy(),
         new HttpContextElements(),

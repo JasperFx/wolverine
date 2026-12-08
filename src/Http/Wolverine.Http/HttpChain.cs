@@ -106,6 +106,32 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
 
     internal bool RequestBodyRejectsNull => RequestBodyIsNonNullable && _parent.RejectNullRequestBodies;
 
+    /// <summary>
+    ///     GH-6276. Mirrors <see cref="WolverineHttpOptions.UseBindAsyncForParameters" />
+    /// </summary>
+    internal bool UsesBindAsyncForParameters => _parent.UseBindAsyncForParameters;
+
+    /// <summary>
+    ///     GH-6278. True when this endpoint negotiates media types per RFC 9110:
+    ///     <see cref="NegotiateMediaTypesAttribute" /> on the method or class, or
+    ///     <see cref="WolverineHttpOptions.NegotiateMediaTypes" />
+    /// </summary>
+    public bool NegotiatesMediaTypes => Method.Method.HasAttribute<NegotiateMediaTypesAttribute>() ||
+                                        Method.HandlerType.HasAttribute<NegotiateMediaTypesAttribute>() ||
+                                        _parent.NegotiateMediaTypes;
+
+    private List<ContentTypeReader>? _contentTypeReaders;
+
+    /// <summary>
+    ///     GH-6278. The [Reads] methods that read this endpoint's request body when it negotiates media types. Empty
+    ///     otherwise, so [Reads] keeps being ignored for every other endpoint
+    /// </summary>
+    internal IReadOnlyList<ContentTypeReader> ContentTypeReaders(Type requestType)
+    {
+        if (!NegotiatesMediaTypes) return [];
+        return _contentTypeReaders ??= ContentTypeReader.Discover(Method.HandlerType, requestType);
+    }
+
     private string? _fileName;
     private string? _typeNameOverride;
     private readonly List<string> _httpMethods = [];
@@ -306,8 +332,20 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         var responseBody = method.Creates.First();
 
         resourceType = responseBody.VariableType;
+
+        // GH-6272. An IAsyncEnumerable<T> is otherwise refused as a response (it cascades messages instead), so
+        // only [StreamResponse] makes it one
+        StreamedResponse = Resources.StreamedResponse.TryRead(method.Method, resourceType);
+        if (StreamedResponse != null) return true;
+
         return IsValidResponseType(resourceType);
     }
+
+    /// <summary>
+    ///     GH-6272. Set when the endpoint is marked <see cref="StreamResponseAttribute" /> and streams its
+    ///     <c>IAsyncEnumerable&lt;T&gt;</c> response
+    /// </summary>
+    internal Resources.StreamedResponse? StreamedResponse { get; private set; }
 
     public bool NoContent { get; }
 
@@ -560,8 +598,46 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
 
     public override Frame[] AddStopConditionIfNull(Variable variable)
     {
+        // GH-6275
+        if (WritesProblemDetailsForMissingResources())
+        {
+            Metadata.Produces<ProblemDetails>(404, "application/problem+json");
+            return
+            [
+                new WriteProblemDetailsIfNull(variable, null, $"Required {variable.VariableType.NameInCode()} was not found", 404)
+                {
+                    InPlaceOfEmpty404 = true
+                }
+            ];
+        }
+
         return [new SetStatusCodeAndReturnIfEntityIsNullFrame(variable)];
     }
+
+    /// <summary>
+    ///     GH-6275. Does a 404 for a missing resource on this endpoint carry a <c>ProblemDetails</c> body? Read off
+    ///     <see cref="ProblemDetailsIfMissingAttribute" /> / <see cref="NotFoundIfMissingAttribute" /> on the method,
+    ///     then on the class, then <see cref="WolverineHttpOptions.MissingResourceBody" />. Off unless one of them
+    ///     says so, so nothing changes for an existing endpoint.
+    /// </summary>
+    internal bool WritesProblemDetailsForMissingResources()
+    {
+        if (Method.Method.HasAttribute<ProblemDetailsIfMissingAttribute>()) return true;
+        if (Method.Method.HasAttribute<NotFoundIfMissingAttribute>()) return false;
+        if (Method.HandlerType.HasAttribute<ProblemDetailsIfMissingAttribute>()) return true;
+        if (Method.HandlerType.HasAttribute<NotFoundIfMissingAttribute>()) return false;
+
+        return _parent.MissingResourceBody == MissingResourceBody.ProblemDetails;
+    }
+
+    /// <summary>
+    ///     GH-6275. True when a null response body is answered with a 404 that carries a <c>ProblemDetails</c> body.
+    ///     Resolved with <see cref="MissingResponseBodyStatusCode" />; never true for an endpoint that answers 204.
+    /// </summary>
+    public bool MissingResponseBodyWritesProblemDetails { get; private set; }
+
+    internal string MissingResponseBodyMessage =>
+        $"Required {(HasResourceType() ? ResourceType!.NameInCode() : "resource")} was not found";
 
     /// <inheritdoc />
     /// <remarks>
@@ -687,6 +763,13 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         switch (requirement.OnMissing)
         {
             case OnMissing.Simple404:
+                // GH-6275. The endpoint or the application asked for a problem body with every missing resource
+                if (WritesProblemDetailsForMissingResources())
+                {
+                    Metadata.Produces<ProblemDetails>(404, "application/problem+json");
+                    return [new WriteProblemDetailsIfNull(data, identity, message, 404) { InPlaceOfEmpty404 = true }];
+                }
+
                 Metadata.Produces(404);
                 return [new SetStatusCodeAndReturnIfEntityIsNullFrame(data)];
                 
@@ -768,6 +851,15 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
             options.OnMissingResponseBody == OnMissingResponseBody.NoContent204 && IsReadOnlyEndpoint() ? 204 : 404;
     }
 
+    /// <summary>
+    ///     GH-6275. Called right after <see cref="ResolveMissingResponseBody" />, for every chain, explicit or not
+    /// </summary>
+    internal void ResolveMissingResponseBodyProblem()
+    {
+        MissingResponseBodyWritesProblemDetails =
+            MissingResponseBodyStatusCode == 404 && WritesProblemDetailsForMissingResources();
+    }
+
     private static bool tryReadMissingResponseBodyAttribute(MemberInfo member, out int statusCode)
     {
         if (member.HasAttribute<NoContentIfMissingAttribute>())
@@ -811,6 +903,15 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
 
     private void assertNotBothAttributes(MemberInfo member, string level)
     {
+        // GH-6275
+        if (member.HasAttribute<ProblemDetailsIfMissingAttribute>() && member.HasAttribute<NotFoundIfMissingAttribute>())
+        {
+            throw new InvalidOperationException(
+                $"HTTP endpoint {Method.HandlerType.FullNameInCode()}.{Method.Method.Name} has both " +
+                $"[ProblemDetailsIfMissing] and [NotFoundIfMissing] on the same {level}. These are mutually " +
+                "exclusive -- keep whichever one you meant.");
+        }
+
         if (member.HasAttribute<NoContentIfMissingAttribute>() && member.HasAttribute<NotFoundIfMissingAttribute>())
         {
             throw new InvalidOperationException(
@@ -929,6 +1030,17 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
                 Metadata.Accepts(RequestType, false, declaredAccepts.ContentTypes[0],
                     declaredAccepts.ContentTypes[1..]);
             }
+            else if (MergePatchTypes.IsMergePatch(RequestType))
+            {
+                // GH-6277: a JSON Merge Patch body, under its own media type or plain JSON
+                Metadata.Accepts(RequestType, false, "application/merge-patch+json", "application/json");
+            }
+            else if (ContentTypeReaders(RequestType) is { Count: > 0 } readers)
+            {
+                // GH-6278: every content type a [Reads] method reads, then JSON
+                Metadata.Accepts(RequestType, false, readers[0].ContentType,
+                    readers.Skip(1).Select(x => x.ContentType).Append("application/json").ToArray());
+            }
             else
             {
                 Metadata.Accepts(RequestType, false, "application/json");
@@ -940,6 +1052,8 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
                 $"it takes the file parameter '{FileParameters[0].Name}', which is read from a form");
             Metadata.Accepts(typeof(IFormFile), true, "application/x-www-form-urlencoded", "multipart/form-data");
         }
+
+        applyRawBodyMetadata(declaredAccepts);
 
         applyAntiforgeryMetadata();
 
@@ -988,6 +1102,46 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
             $"HTTP endpoint {Method.HandlerType.FullNameInCode()}.{Method.Method.Name} takes a MultipartReader, " +
             $"which streams the request body, but also reads the body through {other}. The body can only be read " +
             "once: read every part from the MultipartReader instead.");
+    }
+
+    /// <summary>
+    ///     GH-6274. Fail fast on a raw body that cannot be read the way the endpoint asks, and advertise the content
+    ///     types an <see cref="AcceptsContentTypeAttribute" /> names. Without one, a raw body endpoint adds no
+    ///     <c>Accepts</c> metadata at all, so routing lets every content type through (a webhook does not get to pick
+    ///     its sender's Content-Type); the OpenAPI document still describes it as <c>text/plain</c> or
+    ///     <c>application/octet-stream</c>. <c>[Consumes]</c> is <c>IAcceptsMetadata</c> itself and narrows routing
+    ///     on its own, as it does for any endpoint.
+    /// </summary>
+    private void applyRawBodyMetadata(AcceptsContentTypeAttribute? declaredAccepts)
+    {
+        if (RawBodyVariable is not { } raw) return;
+
+        var type = raw.VariableType;
+        assertCanReceiveARequestBody($"it binds the raw request body to a {type.NameInCode()} parameter");
+
+        var other = FileParameters.Any() ? $"the file parameter '{FileParameters[0].Name}'"
+            : StreamsMultipartBody ? "a MultipartReader"
+            : IsFormData ? "a form binding"
+            : RawBodyStrategy.IsStreamed(type) && HasRequestType && ReadsRequestBody
+                ? $"the JSON request body {RequestType.FullNameInCode()}"
+                : null;
+
+        if (other != null)
+        {
+            var advice = RawBodyStrategy.IsStreamed(type)
+                ? "A Stream or PipeReader hands the endpoint the body itself, which can only be read once. Bind the raw body as a byte[], ReadOnlyMemory<byte> or string to read it beside a JSON body, or read everything from the stream."
+                : "Only a JSON request body can be read beside a raw body.";
+
+            throw new InvalidOperationException(
+                $"HTTP endpoint {Method.HandlerType.FullNameInCode()}.{Method.Method.Name} binds the raw request body to a " +
+                $"{type.NameInCode()} parameter, but also reads the body through {other}. {advice}");
+        }
+
+        // A JSON body beside the raw one already declared its Accepts metadata above
+        if (declaredAccepts != null && !(HasRequestType && ReadsRequestBody))
+        {
+            Metadata.Accepts(type, false, declaredAccepts.ContentTypes[0], declaredAccepts.ContentTypes[1..]);
+        }
     }
 
     private void applyAntiforgeryMetadata()
@@ -1420,6 +1574,16 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
             return existing;
         }
 
+        // GH-6276. A repeated or comma separated header bound to an array or list
+        if (ReadHeaderValuesFrame.CanRead(parameter.ParameterType))
+        {
+            var many = new ReadHeaderValuesFrame(parameter.ParameterType, parameter.Name!, metadata.Name ?? parameter.Name!,
+                _parent.RejectUnparseableHeaderValues);
+            many.Variable.BoundParameter = parameter;
+            _headerVariables.Add(many.Variable);
+            return many.Variable;
+        }
+
         var frame = new ReadHttpFrame(BindingSource.Header, parameter.ParameterType, parameter.Name!,
             rejectUnparseableValue: _parent.RejectUnparseableHeaderValues)
         {
@@ -1442,6 +1606,16 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         {
             existing.BoundParameter ??= new PropertyAsParameterInfo(property);
             return existing;
+        }
+
+        // GH-6276. A repeated or comma separated header bound to an array or list
+        if (ReadHeaderValuesFrame.CanRead(property.PropertyType))
+        {
+            var many = new ReadHeaderValuesFrame(property.PropertyType, property.Name, metadata.Name ?? property.Name,
+                _parent.RejectUnparseableHeaderValues);
+            many.Variable.BoundParameter = new PropertyAsParameterInfo(property);
+            _headerVariables.Add(many.Variable);
+            return many.Variable;
         }
 
         var frame = new ReadHttpFrame(BindingSource.Header, property.PropertyType, property.Name,
@@ -1493,6 +1667,12 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
     ///     streams the multipart body itself, so nothing else on the chain may read the body.
     /// </summary>
     public bool StreamsMultipartBody { get; internal set; }
+
+    /// <summary>
+    ///     GH-6274. The raw request body bound by a <see cref="RawBodyAttribute" /> parameter (or a <c>[FromBody]</c>
+    ///     Stream or PipeReader), shared by the endpoint and its middleware. Null when nothing binds the raw body.
+    /// </summary>
+    internal Variable? RawBodyVariable { get; set; }
 
     /// <summary>
     ///     True when this chain actually reads a request body — a JSON body, a form, or uploaded files.

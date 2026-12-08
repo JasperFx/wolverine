@@ -127,6 +127,9 @@
     <PackageVersion Include="MessagePack" Version="3.1.12" />
     <PackageVersion Include="Meziantou.Extensions.Logging.Xunit" Version="1.0.15" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="9.0.14" />
+    <!-- GH-6277: WolverineFx.Http.JsonPatch. Each TFM takes its own servicing line, like SignalR.Client below. -->
+    <PackageVersion Include="Microsoft.AspNetCore.JsonPatch.SystemTextJson" Version="10.0.13" Condition="'$(TargetFramework)' == 'net10.0'" />
+    <PackageVersion Include="Microsoft.AspNetCore.JsonPatch.SystemTextJson" Version="11.0.0" Condition="'$(TargetFramework)' == 'net11.0'" />
     <!-- GHSA-334f-vvp4-7g6p / CVE-2026-70159 (HIGH, NU1903): SignalR.Client 9.0.8 brings
          Microsoft.AspNetCore.SignalR.Common 9.0.8, patched in 9.0.21 and 10.0.13. Each TFM takes
          its own servicing line. -->
