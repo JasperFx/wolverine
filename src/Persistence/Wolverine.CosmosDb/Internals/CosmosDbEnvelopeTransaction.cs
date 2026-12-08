@@ -38,7 +38,11 @@ public class CosmosDbEnvelopeTransaction : IEnvelopeTransaction
         var copy = Envelope.ForPersistedHandled(envelope, DateTimeOffset.UtcNow, settings);
         try
         {
-            await PersistIncomingAsync(copy);
+            // GH-6316: a create, not an upsert. An upsert overwrites a document that is already there and never
+            // raises the 409 Conflict this check relies on, so a redelivered message was handled again
+            var incoming = new IncomingMessage(copy, _store);
+            await Container.CreateItemAsync(incoming, new PartitionKey(incoming.PartitionKey),
+                cancellationToken: cancellation);
             envelope.WasPersistedInInbox = true;
             envelope.Status = EnvelopeStatus.Handled;
             return true;
