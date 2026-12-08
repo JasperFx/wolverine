@@ -27,6 +27,7 @@ public sealed partial class ActorType
         var attribute = type.GetCustomAttribute<ActorAttribute>();
         Alias = (attribute?.Alias ?? type.Name).ToLowerInvariant();
         TenantPlacement = attribute?.TenantPlacement ?? false;
+        Pausable = attribute?.Pausable ?? true;
 
         if (!validAlias().IsMatch(Alias))
         {
@@ -60,6 +61,11 @@ public sealed partial class ActorType
     ///     Whether every actor of this type in one tenant is placed in the same slot
     /// </summary>
     public bool TenantPlacement { get; }
+
+    /// <summary>
+    ///     GH-6339. Whether actors of this type may be paused with <c>IActorRegistry.PauseAsync()</c>
+    /// </summary>
+    public bool Pausable { get; }
 
     /// <summary>The actor's identity member</summary>
     public MemberInfo IdMember { get; }

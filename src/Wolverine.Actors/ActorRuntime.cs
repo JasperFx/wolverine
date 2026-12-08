@@ -198,6 +198,7 @@ internal sealed class ActorRuntime : IActorsRuntime
             Alias = type.Alias,
             TenantPlacement = type.TenantPlacement,
             IsEventSourced = actorType.CanBeCastTo<EventSourcedActor>(),
+            Pausable = type.Pausable,
             IdleTimeout = type.IdleTimeout,
             KeepCompletedFor = type.KeepCompletedFor,
             ExpectProgressWithin = type.ExpectProgressWithin,
@@ -280,6 +281,34 @@ internal sealed class ActorRuntime : IActorsRuntime
     public ActorSlot SlotFor(ActorType type, string identity, string? tenantId)
     {
         return type.Topology.SlotFor(type.PlacementKeyFor(identity, tenantId));
+    }
+
+    /// <summary>
+    ///     GH-6339. Hold one actor still on this node, when this node owns its slot. A slot this node does not own reads
+    ///     the pause from the registry row when it starts here
+    /// </summary>
+    public void PauseLocally(string identity, string? reason)
+    {
+        if (!TryResolve(identity, out var type, out _, out var tenant)) return;
+
+        var slot = SlotFor(type, identity, tenant);
+        if (!slot.IsOwned) return;
+
+        slot.Activate(identity).Pause(reason);
+    }
+
+    /// <summary>
+    ///     GH-6339. Let one actor's mailbox go again on this node, and run what it held
+    /// </summary>
+    public void ResumeLocally(string identity)
+    {
+        if (!TryResolve(identity, out var type, out _, out var tenant)) return;
+
+        var slot = SlotFor(type, identity, tenant);
+        if (!slot.TryFind(identity, out var activation)) return;
+
+        // An owned slot always has its mailbox block
+        if (activation.Resume()) slot.Mailbox?.RunResumed(activation);
     }
 
     /// <summary>

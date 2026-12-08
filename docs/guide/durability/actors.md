@@ -316,6 +316,48 @@ saga storage that says it can't complete a tenant's saga. The same tenant-aware 
 `IWolverineRuntime.SagaStorage` for any saga, actor or not: `CompleteSagaAsync(sagaType, id, reason, tenantId, token)`,
 `ReadSagaAsync(sagaType, id, tenantId, token)` and `SupportsSagaCompletion(sagaType, tenantId)`.
 
+### Pausing and Resuming an Actor <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+Sometimes you need one actor to hold still and carry on later: an import hammering a downstream system that's having
+an incident, an actor failing every message for a reason that needs a fix, or a tenant who asked for their jobs to be
+suspended. Stopping it throws its work away, and leaving it running fills your dead letter queue:
+
+```cs
+await registry.PauseAsync(import, "The billing API is down, INC-4211");
+
+// ...later
+await registry.ResumeAsync(import);
+```
+
+While an actor is paused:
+
+* Its mailbox isn't dispatched. Messages for it keep arriving and wait in its mailbox in the order they came, and it
+  handles them in that order once it's resumed
+* A message or [long-running step](#long-running-work) that was already running isn't interrupted. Use
+  `CancelStepAsync()` to stop a step; the pause then holds whatever comes next, including the step's message when it
+  runs again
+* Reminders that come due wait, and each one fires once when the actor is resumed, not once for every occurrence it
+  missed
+* It isn't passivated, however long it sits idle
+* Its registry row has the `Paused` status and the reason you gave, so `QueryAsync()` can find paused actors and
+  `FindAsync()` says why
+
+The pause is recorded on the actor's registry row, not just in memory, so it survives a slot handover or a restart. When
+the slot moves, the messages the paused actor was holding go back to the inbox unacknowledged, and the slot's next owner
+reads the pause from the registry before it dispatches anything, so it holds the actor too.
+
+A few choices worth knowing about:
+
+* A paused actor's messages count toward its slot's buffering limits like any other messages, so a flood of messages to
+  a paused actor eventually applies back pressure to its whole slot. Pause for an incident, not as a place to park
+  traffic for days
+* Controls that go through the actor's mailbox, like `StopAsync()`, `PassivateAsync()` and the reminder controls, wait
+  behind the pause like everything else. Resume an actor before you stop it
+* An actor type can opt out with `[Actor("payments", Pausable = false)]` where holding its messages isn't safe, and
+  `PauseAsync()` answers `Refused` for its actors. `ActorDescriptor.Pausable` says which types can be paused
+* `UseActors()` adds a nullable `paused_reason` column to the `wolverine_actors` table
+
 By default every registered actor stays in memory. An idle timeout (`ForActor<T>(x => x.IdleTimeout = ...)`, above)
 passivates actors of that type after they've sat idle that long. A passivated actor stays registered, its reminders keep
 firing, and its next message loads it again.
@@ -591,6 +633,7 @@ opts.UseActors(actors =>
 | `Alias`             | The `{name}` in `actor://{name}/{id}`, from `[Actor("...")]` or the type name in lower case                              |
 | `TenantPlacement`   | Whether a tenant's actors of this type all share one slot                                                                |
 | `IsEventSourced`    | Whether it's an `EventSourcedActor`                                                                                      |
+| `Pausable`          | Whether `IActorRegistry.PauseAsync()` may pause its actors, false for `[Actor(..., Pausable = false)]` |
 | `IdleTimeout`       | How long an idle actor stays in memory before it's passivated, or null to keep it                                       |
 | `KeepCompletedFor`  | How long a completed actor's registry row is kept, or null when it's deleted right away                                 |
 | `ExpectProgressWithin` | How long a long-running step of this type may go without reporting progress, or null when nothing is declared |

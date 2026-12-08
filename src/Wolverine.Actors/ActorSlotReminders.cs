@@ -100,6 +100,22 @@ internal sealed class ActorSlotReminders
     }
 
     /// <summary>
+    ///     GH-6339. Put back a reminder taken as due without delivering it, because its actor is paused. It stays due, so
+    ///     it fires once when the actor is resumed
+    /// </summary>
+    public void Release(ActorReminder reminder)
+    {
+        lock (_locker)
+        {
+            if (_entries.TryGetValue((reminder.ActorUri, reminder.Name), out var entry) &&
+                ReferenceEquals(entry.Reminder, reminder))
+            {
+                entry.InFlight = false;
+            }
+        }
+    }
+
+    /// <summary>
     ///     GH-6333. Whether a reminder delivered into a mailbox is still the one this slot holds. A reminder cancelled,
     ///     replaced or purged while its tick waited in the mailbox is not run
     /// </summary>

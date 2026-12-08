@@ -164,7 +164,37 @@ public interface IActorRegistry
     Task<ActorControlResult> FireReminderNowAsync(Uri actor, string name, CancellationToken token = default) =>
         Task.FromResult(new ActorControlResult(actor, ActorControlOutcome.Refused,
             $"{GetType().FullNameInCode()} does not support reminder controls"));
+
+    /// <summary>
+    ///     GH-6339. Hold one actor still: its mailbox is not dispatched and its messages wait in order, its reminders
+    ///     wait and fire once on resume, and a message or long-running step already running is not interrupted
+    ///     (<see cref="CancelStepAsync" /> stops a step). Recorded on the actor's registry row as
+    ///     <see cref="ActorStatus.Paused" />, so the slot's next owner holds it too after a handover or a restart. Refused
+    ///     for an actor type declared with <c>[Actor(..., Pausable = false)]</c>
+    /// </summary>
+    Task<ActorControlResult> PauseAsync(Uri actor, string reason, CancellationToken token = default) =>
+        Task.FromResult(new ActorControlResult(actor, ActorControlOutcome.Refused,
+            $"{GetType().FullNameInCode()} does not support pausing actors"));
+
+    /// <summary>
+    ///     GH-6339. Let a paused actor go again: it handles the messages it held, in order, and any reminder that came
+    ///     due while it was paused fires once
+    /// </summary>
+    Task<ActorControlResult> ResumeAsync(Uri actor, CancellationToken token = default) =>
+        Task.FromResult(new ActorControlResult(actor, ActorControlOutcome.Refused,
+            $"{GetType().FullNameInCode()} does not support pausing actors"));
 }
+
+/// <summary>
+///     GH-6339. Sent to every node by <see cref="IActorRegistry.PauseAsync" /> after the pause is recorded on the actor's
+///     registry row, so the node that owns the actor's slot holds it at once
+/// </summary>
+public record PauseActor(string ActorUri, string Reason);
+
+/// <summary>
+///     GH-6339. Sent to every node by <see cref="IActorRegistry.ResumeAsync" />
+/// </summary>
+public record ResumeActor(string ActorUri);
 
 /// <summary>
 ///     GH-6348. What <see cref="ControlActorReminder" /> does to a reminder
@@ -369,6 +399,90 @@ internal sealed class ActorRegistry : IActorRegistry
         return actors.Store.RemindersForAsync(actor.ToString(), token);
     }
 
+    public async Task<ActorControlResult> PauseAsync(Uri actor, string reason, CancellationToken token = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(reason);
+
+        var identity = actor.ToString();
+        if (!actors.TryResolve(identity, out var type, out _, out _))
+        {
+            return new ActorControlResult(actor, ActorControlOutcome.UnknownActorType,
+                $"{identity} does not name an actor type of this application");
+        }
+
+        if (!type.Pausable)
+        {
+            return new ActorControlResult(actor, ActorControlOutcome.Refused,
+                $"Actor type {type.Type.FullNameInCode()} is declared with [Actor(..., Pausable = false)]");
+        }
+
+        if (!actors.Store.Enabled)
+        {
+            return new ActorControlResult(actor, ActorControlOutcome.Refused,
+                "Pausing an actor needs the actor registry of a message store, which this application has none of");
+        }
+
+        var record = await actors.Store.FindAsync(identity, token);
+        if (record == null) return new ActorControlResult(actor, ActorControlOutcome.NotFound, $"No actor {identity} is registered");
+        if (record.Status == ActorStatus.Completed)
+        {
+            return new ActorControlResult(actor, ActorControlOutcome.AlreadyCompleted, $"Actor {identity} has already completed");
+        }
+
+        // The registry row first, so a slot that starts on another node from now on holds the actor too
+        if (!await actors.Store.PauseAsync(identity, reason, DateTimeOffset.UtcNow, token))
+        {
+            return new ActorControlResult(actor, ActorControlOutcome.NotFound, $"No actor {identity} is registered");
+        }
+
+        await applyEverywhereAsync(new PauseActor(identity, reason), () => actors.PauseLocally(identity, reason));
+
+        _runtime.Logger.LogInformation("Paused actor {Actor}: {Reason}", identity, reason);
+        return new ActorControlResult(actor, ActorControlOutcome.Accepted, $"Paused actor {identity}");
+    }
+
+    public async Task<ActorControlResult> ResumeAsync(Uri actor, CancellationToken token = default)
+    {
+        var identity = actor.ToString();
+        if (!actors.TryResolve(identity, out _, out _, out _))
+        {
+            return new ActorControlResult(actor, ActorControlOutcome.UnknownActorType,
+                $"{identity} does not name an actor type of this application");
+        }
+
+        if (!actors.Store.Enabled)
+        {
+            return new ActorControlResult(actor, ActorControlOutcome.Refused,
+                "Resuming an actor needs the actor registry of a message store, which this application has none of");
+        }
+
+        var record = await actors.Store.FindAsync(identity, token);
+        if (record == null) return new ActorControlResult(actor, ActorControlOutcome.NotFound, $"No actor {identity} is registered");
+        if (record.Status != ActorStatus.Paused)
+        {
+            return new ActorControlResult(actor, ActorControlOutcome.Refused, $"Actor {identity} is not paused");
+        }
+
+        await actors.Store.ResumeAsync(identity, DateTimeOffset.UtcNow, token);
+        await applyEverywhereAsync(new ResumeActor(identity), () => actors.ResumeLocally(identity));
+
+        _runtime.Logger.LogInformation("Resumed actor {Actor}", identity);
+        return new ActorControlResult(actor, ActorControlOutcome.Accepted, $"Resumed actor {identity}");
+    }
+
+    // GH-6339. Outside the mailbox, which a pause holds still: every node in Balanced mode, this node otherwise
+    private async Task applyEverywhereAsync(object message, Action local)
+    {
+        if (_runtime is WolverineRuntime { NodeController: not null } wolverine &&
+            wolverine.Options.Durability.Mode == DurabilityMode.Balanced)
+        {
+            await ((IBroadcastToAllNodes)new MessageBus(_runtime)).BroadcastToAllNodesAsync(message, null);
+            return;
+        }
+
+        local();
+    }
+
     public Task<ActorControlResult> CancelReminderAsync(Uri actor, string name, CancellationToken token = default) =>
         reminderControlAsync(actor, name, ActorReminderControl.Cancel, null, token);
 
@@ -541,6 +655,22 @@ public static class ActorControlHandler
 
         context.Runtime.Logger.LogInformation("Applied {Control} to reminder {Reminder} of actor {Actor}",
             command.Control, command.Name, command.ActorUri);
+    }
+
+    public static void Handle(PauseActor command, MessageContext context)
+    {
+        if (context.Runtime is WolverineRuntime { Actors: ActorRuntime actors })
+        {
+            actors.PauseLocally(command.ActorUri, command.Reason);
+        }
+    }
+
+    public static void Handle(ResumeActor command, MessageContext context)
+    {
+        if (context.Runtime is WolverineRuntime { Actors: ActorRuntime actors })
+        {
+            actors.ResumeLocally(command.ActorUri);
+        }
     }
 
     public static void Handle(PurgeActorTenant command, MessageContext context)

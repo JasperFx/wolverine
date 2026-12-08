@@ -23,6 +23,12 @@ public class ActorDescriptor
     /// <summary>Whether this is an <c>EventSourcedActor</c>, whose state is its own event stream</summary>
     public bool IsEventSourced { get; set; }
 
+    /// <summary>
+    /// GH-6339. Whether actors of this type may be paused with <c>IActorRegistry.PauseAsync</c>:
+    /// <c>[Actor(..., Pausable = false)]</c> opts a type out
+    /// </summary>
+    public bool Pausable { get; set; } = true;
+
     /// <summary>How long an actor of this type may sit idle before it is passivated, or null to keep it in memory</summary>
     public TimeSpan? IdleTimeout { get; set; }
 

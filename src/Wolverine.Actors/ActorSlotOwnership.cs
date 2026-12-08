@@ -26,10 +26,22 @@ internal sealed class ActorSlotOwnership
         // GH-6256 / E2. Eager load in the background; a message for an actor not loaded yet loads it on the spot
         var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Loaded = loaded.Task;
+        var pauses = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        PausesLoaded = pauses.Task;
         _background = Task.Run(async () =>
         {
             try
             {
+                // GH-6339. First, and quickly: the mailboxes wait for it
+                try
+                {
+                    await loadPausedActorsAsync(token);
+                }
+                finally
+                {
+                    pauses.TrySetResult();
+                }
+
                 await loadRegisteredActorsAsync(token);
                 await loadRemindersAsync(token);
             }
@@ -43,6 +55,40 @@ internal sealed class ActorSlotOwnership
     }
 
     public static ActorSlotOwnership Start(ActorSlot slot, WolverineRuntime runtime) => new(slot, runtime);
+
+    /// <summary>
+    ///     GH-6339. Completes once the slot's paused actors are marked paused
+    /// </summary>
+    public Task PausesLoaded { get; }
+
+    // GH-6339. The pause is recorded on the registry row, so this node holds an actor the last owner held
+    private async Task loadPausedActorsAsync(CancellationToken token)
+    {
+        var store = actors.Store;
+        if (!store.Enabled) return;
+
+        try
+        {
+            var aliases = actors.Types.Where(x => x.Topology == _slot.Topology).Select(x => x.Alias).ToArray();
+            var rows = await store.LoadSlotAsync(aliases, _slot.Index, _slot.Topology.Slots.Length, ActorStatus.Paused,
+                token);
+
+            foreach (var row in rows)
+            {
+                var activation = _slot.Activate(row.Uri);
+                activation.IsRegistered = true;
+                activation.Pause(row.PausedReason);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // The slot moved on
+        }
+        catch (Exception e)
+        {
+            _runtime.Logger.LogError(e, "Could not load the paused actors of slot {Slot}", _slot.External.Uri);
+        }
+    }
 
     /// <summary>
     ///     Completes once the slot's registered actors have been loaded into memory
@@ -182,6 +228,13 @@ internal sealed class ActorSlotOwnership
         var fired = 0;
         foreach (var reminder in due)
         {
+            // GH-6339. A paused actor's reminder waits, and fires once when the actor is resumed
+            if (_slot.TryFind(reminder.ActorUri, out var target) && target.IsPaused)
+            {
+                _slot.Reminders.Release(reminder);
+                continue;
+            }
+
             var envelope = ActorReminderTicks.Build(_runtime, actors, _slot, reminder);
             if (envelope != null && _slot.Mailbox?.PostReminder(envelope) == true)
             {
@@ -260,6 +313,9 @@ internal sealed class ActorSlotOwnership
     {
         foreach (var activation in _slot.Activations.ToArray())
         {
+            // GH-6339. A paused actor stays in memory, or its pause and its held messages would be forgotten
+            if (activation.IsPaused) continue;
+
             if (!activation.IsLoaded)
             {
                 _slot.TryRemoveIdle(activation, false);
