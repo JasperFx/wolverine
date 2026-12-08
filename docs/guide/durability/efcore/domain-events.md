@@ -118,9 +118,10 @@ persisted to the transactional inbox or outbox (depending on configuration) befo
 To make this as clear as possible, this approach is completely reliant on the EF Core transactional middleware.
 :::
 
-The scraping works the same in both transaction middleware modes. If you run your handlers in
-`TransactionMiddlewareMode.Lightweight`, Wolverine scrapes the `ChangeTracker`, enqueues what it finds, and then
-saves again so the outgoing envelopes land in the same database write -- no explicit transaction required. See
+The scraping works the same in both transaction middleware modes. If you run your handlers or HTTP endpoints in
+`TransactionMiddlewareMode.Lightweight`, Wolverine scrapes the `ChangeTracker` and enqueues what it finds just
+before the middleware's `SaveChangesAsync()`, so the outgoing envelopes land in the same database write -- no
+explicit transaction required. See
 [Lightweight Mode and the Outbox](/guide/durability/efcore/transactional-middleware#lightweight-mode-and-the-outbox).
 
 ::: warning
