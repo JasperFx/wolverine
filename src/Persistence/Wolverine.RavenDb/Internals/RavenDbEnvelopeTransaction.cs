@@ -1,4 +1,5 @@
 using Raven.Client.Documents.Session;
+using Raven.Client.Exceptions.Documents.Session;
 using Wolverine.Persistence.Durability;
 using Wolverine.Runtime;
 using Wolverine.Transports;
@@ -42,7 +43,9 @@ public class RavenDbEnvelopeTransaction : IEnvelopeTransaction
             envelope.Status = EnvelopeStatus.Handled;
             return true;
         }
-        catch (Exception)
+        // GH-6306: only a duplicate is a duplicate. The session refuses a second document with the same id; any other
+        // failure propagates as itself rather than being reported as a DuplicateIncomingEnvelopeException
+        catch (NonUniqueObjectException)
         {
             return false;
         }

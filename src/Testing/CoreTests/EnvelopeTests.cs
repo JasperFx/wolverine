@@ -684,6 +684,18 @@ public class EnvelopeTests
         }
 
         [Fact]
+        public void destination_of_an_envelope_handled_inline()
+        {
+            // GH-6306: InvokeAsync() hands the handler an envelope with no destination, and received_at is NOT NULL
+            // on SQL Server, MySQL and Oracle
+            theOriginal.Destination = null;
+
+            var handled = Envelope.ForPersistedHandled(theOriginal, now, theSettings);
+
+            handled.Destination.ShouldBe(TransportConstants.UnknownDestination);
+        }
+
+        [Fact]
         public void message_type()
         {
             theHandledEnvelope.MessageType.ShouldBe(theOriginal.MessageType);

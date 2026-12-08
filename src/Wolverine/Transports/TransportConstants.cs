@@ -27,5 +27,13 @@ public static class TransportConstants
 
     public static readonly Uri LocalStubs = "stub://system".ToUri();
 
+    /// <summary>
+    ///     GH-6306. Where an envelope with no <see cref="Envelope.Destination" /> says it was received when its row
+    ///     is stored: a message handled inline by <c>InvokeAsync()</c> has none. The same address the database
+    ///     stores write for a dead letter without a destination (<c>DatabaseConstants.UnknownReceivedAt</c>),
+    ///     although as a <see cref="Uri" /> it is stored with a trailing slash, <c>unknown://none/</c>
+    /// </summary>
+    public static readonly Uri UnknownDestination = "unknown://none".ToUri();
+
     public static readonly int AnyNode = 0;
 }
