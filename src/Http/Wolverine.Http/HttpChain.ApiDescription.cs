@@ -386,12 +386,13 @@ public partial class HttpChain
         // IsFormData being (wrongly) true; now that IsFormData reflects reality, this is the guard.
         if (HasRequestType && ReadsRequestBody && !IsFormData && apiDescription.HttpMethod != "GET")
         {
+            var describedType = MergePatchTypes.DescribedRequestType(RequestType);
             var parameterDescription = new ApiParameterDescription
             {
                 Name = RequestType.NameInCode(),
-                ModelMetadata = new EndpointModelMetadata(RequestType),
+                ModelMetadata = new EndpointModelMetadata(describedType),
                 Source = BindingSource.Body,
-                Type = RequestType,
+                Type = describedType,
                 // A nullable [FromBody] member inside an [AsParameters] type is an optional body. See GH-3135.
                 IsRequired = !RequestBodyIsOptional
             };

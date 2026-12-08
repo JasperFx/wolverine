@@ -184,6 +184,15 @@ internal static class MergePatchTypes
 {
     internal static bool IsMergePatch(Type? type)
         => type is { IsGenericType: true } && type.GetGenericTypeDefinition() == typeof(MergePatch<>);
+
+    /// <summary>
+    ///     GH-6290. The type the OpenAPI document describes a request body of this type as. A merge patch is
+    ///     written as a JSON object with the members of its T, so it is described as T: MergePatch&lt;T&gt; itself
+    ///     has no public members, and was described as an object with no properties, which a generated client
+    ///     can only take as untyped JSON.
+    /// </summary>
+    internal static Type DescribedRequestType(Type requestType)
+        => IsMergePatch(requestType) ? requestType.GetGenericArguments()[0] : requestType;
 }
 
 internal sealed class MergePatchJsonConverterFactory : JsonConverterFactory

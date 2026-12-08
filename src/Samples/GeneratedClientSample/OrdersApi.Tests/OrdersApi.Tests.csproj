@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!--
+      GH-6282: the generated Kiota client in OrdersApi.Client against OrdersApi in an Alba host. No database and no
+      broker. Both frameworks; the union endpoint and its tests are net11.0 only.
+    -->
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Alba" />
+        <PackageReference Include="Microsoft.NET.Test.Sdk" />
+        <PackageReference Include="Shouldly" />
+        <PackageReference Include="xunit.v3" />
+        <PackageReference Include="xunit.runner.visualstudio">
+            <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+            <PrivateAssets>all</PrivateAssets>
+        </PackageReference>
+        <PackageReference Include="GitHubActionsTestLogger" PrivateAssets="All" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\OrdersApi\OrdersApi.csproj" />
+        <ProjectReference Include="..\OrdersApi.Client\OrdersApi.Client.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- The committed document the client was generated from, compared with what OrdersApi describes now -->
+        <None Include="..\OrdersApi.Client\openapi.json" Link="openapi.json" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
+</Project>

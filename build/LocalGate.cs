@@ -408,6 +408,8 @@ partial class Build
         // ─── http.yml ───
         new("src/Http/Wolverine.Http.Tests/Wolverine.Http.Tests.csproj", "CIHttp") { Postgres = ServerUse.OwnDatabase },
         new("src/Http/Wolverine.Http.Compat.Tests/Wolverine.Http.Compat.Tests.csproj", "CIHttpCompat"),
+        // GH-6282: the generated (Kiota) client against a Wolverine.Http sample. No database or broker
+        new("src/Samples/GeneratedClientSample/OrdersApi.Tests/OrdersApi.Tests.csproj", "CIHttpCompat"),
         new("src/Http/Wolverine.Http.AspVersioning.Tests/Wolverine.Http.AspVersioning.Tests.csproj", "CIHttpAspVersioning")
         {
             Frameworks = ["net10.0"]
