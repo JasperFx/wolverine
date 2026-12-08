@@ -14,6 +14,25 @@ namespace Wolverine.Oracle;
 
 internal partial class OracleMessageStore
 {
+    /// <summary>
+    ///     GH-6306. ORA-00001, anywhere inside <paramref name="ex" />: an EF Core <c>SaveChangesAsync</c> wraps it
+    ///     in a <c>DbUpdateException</c>
+    /// </summary>
+    public bool IsUniqueConstraintViolation(Exception ex)
+    {
+        for (var current = ex; current != null; current = current.InnerException)
+        {
+            if (current is OracleException { Number: 1 }) return true;
+
+            if (current is AggregateException aggregate && aggregate.InnerExceptions.Any(IsUniqueConstraintViolation))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public async Task StoreIncomingAsync(Envelope envelope)
     {
         var data = envelope.Status == EnvelopeStatus.Handled

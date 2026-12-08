@@ -113,6 +113,15 @@ public interface IMessageDatabase : IMessageStoreWithAgentSupport, ITenantDataba
     Task StoreOutgoingAsync(DbTransaction tx, Envelope[] envelopes);
 
     /// <summary>
+    ///     GH-6306. Whether <paramref name="ex" />, or an exception inside it, is this provider's unique or primary
+    ///     key violation: 2627 / 2601 on SQL Server, 23505 on PostgreSQL, ORA-00001 on Oracle and so on. Used by an
+    ///     eager idempotency check that writes the Handled row through somebody else's command, such as an EF Core
+    ///     <c>SaveChangesAsync</c>, to tell a duplicate message apart from a storage failure. This default knows
+    ///     no provider's error, so every exception is a real failure
+    /// </summary>
+    bool IsUniqueConstraintViolation(Exception ex) => false;
+
+    /// <summary>
     /// Mark an already-persisted incoming envelope as handled on a caller-supplied connection and
     /// transaction — used by <c>EfCoreEnvelopeTransaction.CommitAsync</c> to close out a durable-inbox
     /// message inside the application's own EF Core transaction. Matches the whole inbox identity, <c>id</c>
