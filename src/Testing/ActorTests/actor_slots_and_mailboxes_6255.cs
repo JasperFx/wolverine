@@ -4,27 +4,27 @@ using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
 using Microsoft.Extensions.Hosting;
-using Npgsql;
 using Shouldly;
 using Wolverine;
 using Wolverine.Actors;
 using Wolverine.Attributes;
 using Wolverine.ErrorHandling;
-using Wolverine.Postgresql;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
-using Xunit;
 
-namespace PostgresqlTests.Actors;
+using ActorTests.Backends;
+
+namespace ActorTests;
 
 // GH-6255. Actors on a global partitioned topology of PostgreSQL queues: the slot owned by whichever node listens to
 // it, a mailbox per actor on the slot's companion local queue, the copy kept in memory between messages, eviction
 // after any failure and the version check as the fence against a stale copy
-[Collection("actors")]
-public class actor_slots_and_mailboxes_6255 : IAsyncLifetime
+public abstract class actor_slots_and_mailboxes_6255<TBackend> : IAsyncLifetime where TBackend : IActorBackend, new()
 {
-    internal const string Schema = "actors_6255";
+    protected static readonly TBackend Backend = new();
+
+    internal static readonly string Schema = Backend.SchemaFor("actors_6255");
 
     private IHost _host = null!;
 
@@ -38,8 +38,7 @@ public class actor_slots_and_mailboxes_6255 : IAsyncLifetime
                 opts.Durability.Mode = DurabilityMode.Solo;
                 opts.Discovery.DisableConventionalDiscovery().IncludeType<CounterActor>();
 
-                opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, Schema)
-                    .EnableMessageTransport(x => x.TransportSchemaName($"{Schema}_queues").AutoProvision().AutoPurgeOnStartup());
+                Backend.PersistMessages(opts, Schema);
                 opts.AddSagaType<CounterActor>();
 
                 opts.OnException<CounterBoomException>().RetryOnce();
@@ -47,7 +46,7 @@ public class actor_slots_and_mailboxes_6255 : IAsyncLifetime
                 opts.UseActors(actors =>
                 {
                     // One slot, so every actor in these tests shares it
-                    actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, Schema, "counters", 1));
+                    actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "counters", 1));
                     actors.MaxConcurrentActorsPerSlot = 10;
                 });
             }).StartAsync();
@@ -251,13 +250,7 @@ public class actor_slots_and_mailboxes_6255 : IAsyncLifetime
 
     private static async Task<int> readCountAsync(Guid id)
     {
-        await using var conn = new NpgsqlConnection(Servers.PostgresConnectionString);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"select body ->> 'Count' from {Schema}.counteractor_saga where id = @id";
-        cmd.Parameters.AddWithValue("id", id);
-        var raw = await cmd.ExecuteScalarAsync();
-        return int.Parse((string)raw!);
+        return (await Backend.ReadSagaMemberAsync(Schema, "counteractor_saga", id, "Count"))!.Value;
     }
 }
 
@@ -383,3 +376,10 @@ internal static class Poll
         }
     }
 }
+
+// The backends this specification runs on
+public class actor_slots_and_mailboxes_6255_on_postgresql : actor_slots_and_mailboxes_6255<PostgresqlActors>;
+
+public class actor_slots_and_mailboxes_6255_on_sqlserver : actor_slots_and_mailboxes_6255<SqlServerActors>;
+
+public class actor_slots_and_mailboxes_6255_on_rabbitmq : actor_slots_and_mailboxes_6255<RabbitMqActors>;

@@ -13,13 +13,17 @@ using Wolverine.Attributes;
 using Wolverine.Marten;
 using Wolverine.Postgresql;
 using Wolverine.Tracking;
-using Xunit;
 
-namespace MartenTests.Actors;
+using ActorTests.Backends;
+
+namespace ActorTests.Marten;
 
 // GH-6257. A Marten document actor's reminders are written by the Marten session that saves the actor
-public class marten_actor_reminders_6257 : IAsyncLifetime
+public abstract class marten_actor_reminders_6257<TBackend> : IAsyncLifetime where TBackend : IActorBackend, new()
 {
+    protected static readonly TBackend Backend = new();
+    private static readonly string Schema = Backend.SchemaFor("marten_actors_6257");
+
     private IHost _host = null!;
 
     public async ValueTask InitializeAsync()
@@ -36,12 +40,12 @@ public class marten_actor_reminders_6257 : IAsyncLifetime
                 {
                     m.DisableNpgsqlLogging = true;
                     m.Connection(Servers.PostgresConnectionString);
-                    m.DatabaseSchemaName = "marten_actors_6257";
-                }).IntegrateWithWolverine(x => x.TransportSchemaName = "marten_actors_6257_queues");
+                    m.DatabaseSchemaName = Schema;
+                }).IntegrateWithWolverine(x => x.TransportSchemaName = $"{Schema}_queues");
 
                 opts.UseActors(actors =>
                 {
-                    actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, "marten_actors_6257", "beacons", 1));
+                    actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "beacons", 1));
                     actors.ReminderPollingTime = 100.Milliseconds();
                 });
 
@@ -113,3 +117,8 @@ public class BeaconActor : Actor, IRevisioned
 public record StartBeacon(Guid Id);
 
 public class Pulse;
+
+// The backends this specification runs on
+public class marten_actor_reminders_6257_on_postgresql : marten_actor_reminders_6257<PostgresqlActors>;
+
+public class marten_actor_reminders_6257_on_rabbitmq : marten_actor_reminders_6257<RabbitMqActors>;

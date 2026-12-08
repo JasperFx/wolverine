@@ -13,14 +13,18 @@ using Wolverine.Marten;
 using Wolverine.Postgresql;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
-using Xunit;
 
-namespace MartenTests.Actors;
+using ActorTests.Backends;
+
+namespace ActorTests.Marten;
 
 // GH-6258. Event-sourced actors on Marten: an EventSourcedActor's messages run in its own mailbox on the node that owns
 // its slot, its handlers return events, the inline snapshot is written with them, and the stream version is the fence
-public class marten_event_sourced_actors_6258 : IAsyncLifetime
+public abstract class marten_event_sourced_actors_6258<TBackend> : IAsyncLifetime where TBackend : IActorBackend, new()
 {
+    protected static readonly TBackend Backend = new();
+    private static readonly string Schema = Backend.SchemaFor("marten_actors_6258");
+
     private IHost _host = null!;
 
     public async ValueTask InitializeAsync()
@@ -38,12 +42,12 @@ public class marten_event_sourced_actors_6258 : IAsyncLifetime
                 {
                     m.DisableNpgsqlLogging = true;
                     m.Connection(Servers.PostgresConnectionString);
-                    m.DatabaseSchemaName = "marten_actors_6258";
-                }).IntegrateWithWolverine(x => x.TransportSchemaName = "marten_actors_6258_queues");
+                    m.DatabaseSchemaName = Schema;
+                }).IntegrateWithWolverine(x => x.TransportSchemaName = $"{Schema}_queues");
 
                 opts.UseActors(actors =>
                 {
-                    actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, "marten_actors_6258", "accounts", 2));
+                    actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "accounts", 2));
                     actors.ReminderPollingTime = 100.Milliseconds();
                 });
 
@@ -251,3 +255,8 @@ public record Deposited(decimal Amount);
 public record StatementSent;
 
 public record AccountClosed;
+
+// The backends this specification runs on
+public class marten_event_sourced_actors_6258_on_postgresql : marten_event_sourced_actors_6258<PostgresqlActors>;
+
+public class marten_event_sourced_actors_6258_on_rabbitmq : marten_event_sourced_actors_6258<RabbitMqActors>;

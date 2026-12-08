@@ -14,14 +14,18 @@ using Wolverine.Attributes;
 using Wolverine.Marten;
 using Wolverine.Postgresql;
 using Wolverine.Tracking;
-using Xunit;
 
-namespace MartenTests.Actors;
+using ActorTests.Backends;
+
+namespace ActorTests.Marten;
 
 // GH-6255. Actors stored as Marten documents: the document must implement IRevisioned, the copy is kept in memory
 // between messages, and Marten's revision check fences a stale copy
-public class marten_document_actors_6255 : IAsyncLifetime
+public abstract class marten_document_actors_6255<TBackend> : IAsyncLifetime where TBackend : IActorBackend, new()
 {
+    protected static readonly TBackend Backend = new();
+    private static readonly string Schema = Backend.SchemaFor("marten_actors_6255");
+
     private IHost _host = null!;
 
     public async ValueTask InitializeAsync()
@@ -38,10 +42,10 @@ public class marten_document_actors_6255 : IAsyncLifetime
                 {
                     m.DisableNpgsqlLogging = true;
                     m.Connection(Servers.PostgresConnectionString);
-                    m.DatabaseSchemaName = "marten_actors_6255";
-                }).IntegrateWithWolverine(x => x.TransportSchemaName = "marten_actors_6255_queues");
+                    m.DatabaseSchemaName = Schema;
+                }).IntegrateWithWolverine(x => x.TransportSchemaName = $"{Schema}_queues");
 
-                opts.UseActors(actors => actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, "marten_actors_6255", "tallies", 2)));
+                opts.UseActors(actors => actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "tallies", 2)));
 
                 opts.Services.AddResourceSetupOnStartup();
             }).StartAsync();
@@ -117,7 +121,7 @@ public class marten_actor_without_a_revision_is_refused_6255
                         m.DatabaseSchemaName = "marten_actors_6255";
                     }).IntegrateWithWolverine(x => x.TransportSchemaName = "marten_actors_6255_queues");
 
-                    opts.UseActors(actors => actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, "marten_actors_6255", "unrevisioned", 1)));
+                    opts.UseActors(actors => actors.GlobalPartitioned(t => new PostgresqlActors().UseSlots(opts, t, "marten_actors_6255", "unrevisioned", 1)));
                 }).StartAsync();
         });
 
@@ -165,7 +169,7 @@ public class marten_actor_without_a_revision_is_refused_6255
                         m.DatabaseSchemaName = "marten_actors_6255";
                     }).IntegrateWithWolverine(x => x.TransportSchemaName = "marten_actors_6255_queues");
 
-                    opts.UseActors(actors => actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, "marten_actors_6255", "mediator", 1)));
+                    opts.UseActors(actors => actors.GlobalPartitioned(t => new PostgresqlActors().UseSlots(opts, t, "marten_actors_6255", "mediator", 1)));
                 }).StartAsync();
         });
 
@@ -206,3 +210,8 @@ public class UnrevisionedActor : Actor
 }
 
 public record StartUnrevisioned(Guid Id);
+
+// The backends this specification runs on
+public class marten_document_actors_6255_on_postgresql : marten_document_actors_6255<PostgresqlActors>;
+
+public class marten_document_actors_6255_on_rabbitmq : marten_document_actors_6255<RabbitMqActors>;

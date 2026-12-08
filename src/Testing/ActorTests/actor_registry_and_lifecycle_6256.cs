@@ -4,25 +4,25 @@ using JasperFx.Core;
 using JasperFx.Resources;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Npgsql;
 using Shouldly;
 using Wolverine;
 using Wolverine.Actors;
 using Wolverine.Attributes;
-using Wolverine.Postgresql;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
-using Xunit;
 
-namespace PostgresqlTests.Actors;
+using ActorTests.Backends;
+
+namespace ActorTests;
 
 // GH-6256. The wolverine_actors registry, loading actors when a slot starts, passivation, declared actors and
 // IActorRegistry
-[Collection("actors")]
-public class actor_registry_and_lifecycle_6256 : IAsyncLifetime
+public abstract class actor_registry_and_lifecycle_6256<TBackend> : IAsyncLifetime where TBackend : IActorBackend, new()
 {
-    private const string Schema = "actors_6256";
+    protected static readonly TBackend Backend = new();
+
+    private static readonly string Schema = Backend.SchemaFor("actors_6256");
 
     private IHost _host = null!;
 
@@ -35,8 +35,10 @@ public class actor_registry_and_lifecycle_6256 : IAsyncLifetime
         await _host.ResetResourceState();
     }
 
-    private static Task<IHost> buildHostAsync(string schema = Schema, bool declare = false)
+    private static Task<IHost> buildHostAsync(string? schema = null, bool declare = false)
     {
+        schema ??= Schema;
+
         return Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
@@ -45,14 +47,13 @@ public class actor_registry_and_lifecycle_6256 : IAsyncLifetime
                     .IncludeType<CounterActor>()
                     .IncludeType<LifecycleActor>();
 
-                opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, schema)
-                    .EnableMessageTransport(x => x.TransportSchemaName($"{schema}_queues").AutoProvision().AutoPurgeOnStartup());
+                Backend.PersistMessages(opts, schema);
                 opts.AddSagaType<CounterActor>();
                 opts.AddSagaType<LifecycleActor>();
 
                 opts.UseActors(actors =>
                 {
-                    actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, schema, "lifecycle", 2));
+                    actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, schema, "lifecycle", 2));
                     actors.PassivationPollingTime = 250.Milliseconds();
                     actors.ForActor<LifecycleActor>(x => x.IdleTimeout = 1.Seconds());
                     if (declare) actors.Declare(new StartLifecycle("well-known"));
@@ -134,14 +135,7 @@ public class actor_registry_and_lifecycle_6256 : IAsyncLifetime
         var identity = $"actor://counter/{id}";
         await sendAsync(new StartCounter(id));
 
-        await using (var conn = new NpgsqlConnection(Servers.PostgresConnectionString))
-        {
-            await conn.OpenAsync(TestContext.Current.CancellationToken);
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = $"delete from {Schema}.wolverine_actors where uri = @uri";
-            cmd.Parameters.AddWithValue("uri", identity);
-            await cmd.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
-        }
+        await Backend.ExecuteAsync($"delete from {Schema}.wolverine_actors where uri = @uri", ("uri", identity));
 
         await restartSlotAsync(identity);
         slotOf(identity).TryFind(identity, out _).ShouldBeFalse();
@@ -175,16 +169,10 @@ public class actor_registry_and_lifecycle_6256 : IAsyncLifetime
     [Fact]
     public async Task a_declared_actor_is_started_once_and_keeps_a_completed_row()
     {
-        const string schema = "actors_6256_declared";
+        var schema = Backend.SchemaFor("actors_6256_declared");
         var identity = new Uri("actor://lifecycle/well-known");
 
-        await using (var conn = new NpgsqlConnection(Servers.PostgresConnectionString))
-        {
-            await conn.OpenAsync(TestContext.Current.CancellationToken);
-            await using var drop = conn.CreateCommand();
-            drop.CommandText = $"drop schema if exists {schema} cascade; drop schema if exists {schema}_queues cascade";
-            await drop.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
-        }
+        await Backend.DropSchemasAsync(schema, $"{schema}_queues");
 
         // The first node declares it at startup and starts it
         using (var first = await buildHostAsync(schema, declare: true))
@@ -302,12 +290,8 @@ public class actor_registry_and_lifecycle_6256 : IAsyncLifetime
 
     private static async Task<bool> counterRowExistsAsync(Guid id)
     {
-        await using var conn = new NpgsqlConnection(Servers.PostgresConnectionString);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"select count(*) from {Schema}.counteractor_saga where id = @id";
-        cmd.Parameters.AddWithValue("id", id);
-        return (long)(await cmd.ExecuteScalarAsync())! > 0;
+        var count = await Backend.ScalarAsync($"select count(*) from {Schema}.counteractor_saga where id = @id", ("id", id));
+        return Convert.ToInt64(count) > 0;
     }
 }
 
@@ -349,3 +333,10 @@ public record StartLifecycle(string Id);
 public record PingLifecycle(string Id);
 
 public record FinishLifecycle(string Id);
+
+// The backends this specification runs on
+public class actor_registry_and_lifecycle_6256_on_postgresql : actor_registry_and_lifecycle_6256<PostgresqlActors>;
+
+public class actor_registry_and_lifecycle_6256_on_sqlserver : actor_registry_and_lifecycle_6256<SqlServerActors>;
+
+public class actor_registry_and_lifecycle_6256_on_rabbitmq : actor_registry_and_lifecycle_6256<RabbitMqActors>;

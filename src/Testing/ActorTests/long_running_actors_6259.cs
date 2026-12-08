@@ -6,23 +6,24 @@ using JasperFx.Resources;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
-using Xunit;
 using Wolverine;
 using Wolverine.Actors;
 using Wolverine.Attributes;
-using Wolverine.Postgresql;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
 
-namespace PostgresqlTests.Actors;
+using ActorTests.Backends;
+
+namespace ActorTests;
 
 // GH-6259. Long-running work as actors: stepped work that survives its slot moving, a long-running step cancelled from
 // outside the mailbox while it reports progress, and an actor type with slots of its own
-[Collection("actors")]
-public class long_running_actors_6259 : IAsyncLifetime
+public abstract class long_running_actors_6259<TBackend> : IAsyncLifetime where TBackend : IActorBackend, new()
 {
-    private const string Schema = "actors_6259";
+    protected static readonly TBackend Backend = new();
+
+    private static readonly string Schema = Backend.SchemaFor("actors_6259");
 
     private IHost _host = null!;
     private readonly RecordingProgressObserver _observer = new();
@@ -40,8 +41,7 @@ public class long_running_actors_6259 : IAsyncLifetime
                     .IncludeType<ImportActor>()
                     .IncludeType<BackfillActor>();
 
-                opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, Schema)
-                    .EnableMessageTransport(x => x.TransportSchemaName($"{Schema}_queues").AutoProvision().AutoPurgeOnStartup());
+                Backend.PersistMessages(opts, Schema);
                 opts.AddSagaType<ImportActor>();
                 opts.AddSagaType<BackfillActor>();
 
@@ -49,12 +49,12 @@ public class long_running_actors_6259 : IAsyncLifetime
 
                 opts.UseActors(actors =>
                 {
-                    actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, Schema, "work", 2));
+                    actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "work", 2));
 
                     // Heavy imports: three slots of their own, one import running in each
                     actors.ForActor<ImportActor>(x =>
                     {
-                        x.GlobalPartitioned(t => ActorSlots.Use(opts, t, Schema, "imports", 3));
+                        x.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "imports", 3));
                         x.MaxConcurrentActorsPerSlot = 1;
                     });
                 });
@@ -77,11 +77,11 @@ public class long_running_actors_6259 : IAsyncLifetime
     public void an_actor_type_can_have_slots_of_its_own()
     {
         var import = theRuntime.Actors!.TypeForAlias("import")!;
-        import.Topology.Name.ShouldBe(ActorSlots.NameOf(Schema, "imports"));
+        import.Topology.Name.ShouldBe(Backend.SlotTopologyName(Schema, "imports"));
         import.Topology.Slots.Length.ShouldBe(3);
         import.Topology.MaxConcurrentActorsPerSlot.ShouldBe(1);
 
-        theRuntime.Actors.TypeForAlias("backfill")!.Topology.Name.ShouldBe(ActorSlots.NameOf(Schema, "work"));
+        theRuntime.Actors.TypeForAlias("backfill")!.Topology.Name.ShouldBe(Backend.SlotTopologyName(Schema, "work"));
 
         // Solo: this node listens to every slot of both topologies, so it owns them all
         theRuntime.Actors.AllSlots().Count().ShouldBe(5);
@@ -335,3 +335,10 @@ public class BackfillActor : Actor
 public record StartBackfill(Guid Id);
 
 public record RunBackfill(Guid Id, int Pages);
+
+// The backends this specification runs on
+public class long_running_actors_6259_on_postgresql : long_running_actors_6259<PostgresqlActors>;
+
+public class long_running_actors_6259_on_sqlserver : long_running_actors_6259<SqlServerActors>;
+
+public class long_running_actors_6259_on_rabbitmq : long_running_actors_6259<RabbitMqActors>;

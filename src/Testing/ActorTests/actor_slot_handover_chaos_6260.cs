@@ -2,25 +2,25 @@ using IntegrationTests;
 using JasperFx.Core;
 using JasperFx.Resources;
 using Microsoft.Extensions.Hosting;
-using Npgsql;
 using Shouldly;
 using Wolverine;
-using Wolverine.Postgresql;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
-using Xunit;
 
-namespace PostgresqlTests.Actors;
+using ActorTests.Backends;
+
+namespace ActorTests;
 
 // GH-6260. A deterministic version of the chaos rig's "drain timeout expires with a handler still running" scenario:
 // the slot moves while an actor's handler is stuck, the next owner runs the actor's next message, and the late writer's
 // save from its stale copy must fail the version check rather than overwrite the newer state. Nothing is lost and
 // nothing is applied twice
-[Collection("actors")]
-public class actor_slot_handover_chaos_6260 : IAsyncLifetime
+public abstract class actor_slot_handover_chaos_6260<TBackend> : IAsyncLifetime where TBackend : IActorBackend, new()
 {
-    private const string Schema = "actors_6260";
+    protected static readonly TBackend Backend = new();
+
+    private static readonly string Schema = Backend.SchemaFor("actors_6260");
 
     private IHost _host = null!;
 
@@ -38,11 +38,10 @@ public class actor_slot_handover_chaos_6260 : IAsyncLifetime
 
                 opts.Discovery.DisableConventionalDiscovery().IncludeType<CounterActor>();
 
-                opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, Schema)
-                    .EnableMessageTransport(x => x.TransportSchemaName($"{Schema}_queues").AutoProvision().AutoPurgeOnStartup());
+                Backend.PersistMessages(opts, Schema);
                 opts.AddSagaType<CounterActor>();
 
-                opts.UseActors(actors => actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, Schema, "handover", 1)));
+                opts.UseActors(actors => actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "handover", 1)));
             }).StartAsync();
 
         await _host.ResetResourceState();
@@ -91,11 +90,13 @@ public class actor_slot_handover_chaos_6260 : IAsyncLifetime
 
     private static async Task<int> readCountAsync(Guid id)
     {
-        await using var conn = new NpgsqlConnection(Servers.PostgresConnectionString);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"select body ->> 'Count' from {Schema}.counteractor_saga where id = @id";
-        cmd.Parameters.AddWithValue("id", id);
-        return int.Parse((string)(await cmd.ExecuteScalarAsync())!);
+        return (await Backend.ReadSagaMemberAsync(Schema, "counteractor_saga", id, "Count"))!.Value;
     }
 }
+
+// The backends this specification runs on
+public class actor_slot_handover_chaos_6260_on_postgresql : actor_slot_handover_chaos_6260<PostgresqlActors>;
+
+public class actor_slot_handover_chaos_6260_on_sqlserver : actor_slot_handover_chaos_6260<SqlServerActors>;
+
+public class actor_slot_handover_chaos_6260_on_rabbitmq : actor_slot_handover_chaos_6260<RabbitMqActors>;

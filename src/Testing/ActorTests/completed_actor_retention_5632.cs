@@ -4,21 +4,22 @@ using JasperFx.Resources;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
-using Xunit;
 using Wolverine;
 using Wolverine.Actors;
-using Wolverine.Postgresql;
 using Wolverine.RDBMS;
 using Wolverine.Tracking;
 
-namespace PostgresqlTests.Actors;
+using ActorTests.Backends;
+
+namespace ActorTests;
 
 // GH-5632. "Keep until" retention for the registry rows of completed actors: kept for as long as the actor type says,
 // then purged by the actor's own slot, while a declared actor's Completed row is never purged
-[Collection("actors")]
-public class completed_actor_retention_5632 : IAsyncLifetime
+public abstract class completed_actor_retention_5632<TBackend> : IAsyncLifetime where TBackend : IActorBackend, new()
 {
-    private const string Schema = "actors_5632";
+    protected static readonly TBackend Backend = new();
+
+    private static readonly string Schema = Backend.SchemaFor("actors_5632");
 
     private IHost _host = null!;
 
@@ -32,14 +33,13 @@ public class completed_actor_retention_5632 : IAsyncLifetime
                 opts.Durability.Mode = DurabilityMode.Solo;
                 opts.Discovery.DisableConventionalDiscovery().IncludeType<LifecycleActor>();
 
-                opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, Schema)
-                    .EnableMessageTransport(x => x.TransportSchemaName($"{Schema}_queues").AutoProvision().AutoPurgeOnStartup());
+                Backend.PersistMessages(opts, Schema);
                 opts.AddSagaType<LifecycleActor>();
 
 
                 opts.UseActors(actors =>
                 {
-                    actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, Schema, "retained", 1));
+                    actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "retained", 1));
                     actors.PassivationPollingTime = 200.Milliseconds();
                     actors.ForActor<LifecycleActor>(x => x.KeepCompletedFor = 1.Seconds());
                 });
@@ -104,3 +104,10 @@ public class completed_actor_retention_5632 : IAsyncLifetime
         row.Record.Status.ShouldBe(ActorStatus.Completed);
     }
 }
+
+// The backends this specification runs on
+public class completed_actor_retention_5632_on_postgresql : completed_actor_retention_5632<PostgresqlActors>;
+
+public class completed_actor_retention_5632_on_sqlserver : completed_actor_retention_5632<SqlServerActors>;
+
+public class completed_actor_retention_5632_on_rabbitmq : completed_actor_retention_5632<RabbitMqActors>;

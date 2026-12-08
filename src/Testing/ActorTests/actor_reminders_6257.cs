@@ -4,31 +4,32 @@ using JasperFx.Core;
 using JasperFx.Resources;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Npgsql;
 using Shouldly;
 using Wolverine;
 using Wolverine.Actors;
 using Wolverine.Attributes;
-using Wolverine.Postgresql;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
-using Xunit;
 
-namespace PostgresqlTests.Actors;
+using ActorTests.Backends;
+
+namespace ActorTests;
 
 // GH-6257. Durable actor reminders: declared on the actor type or scheduled by the actor, fired from memory into the
 // actor's mailbox on the node that owns its slot, advanced in the same transaction as the actor's state
-[Collection("actors")]
-public class actor_reminders_6257 : IAsyncLifetime
+public abstract class actor_reminders_6257<TBackend> : IAsyncLifetime where TBackend : IActorBackend, new()
 {
-    private const string Schema = "actors_6257";
+    protected static readonly TBackend Backend = new();
+
+    private static readonly string Schema = Backend.SchemaFor("actors_6257");
 
     private IHost _host = null!;
 
     public async ValueTask InitializeAsync()
     {
         AlarmActor.Reset();
+        AlarmActor.ReadDue = readDueAsync;
 
         _host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
@@ -36,13 +37,12 @@ public class actor_reminders_6257 : IAsyncLifetime
                 opts.Durability.Mode = DurabilityMode.Solo;
                 opts.Discovery.DisableConventionalDiscovery().IncludeType<AlarmActor>();
 
-                opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, Schema)
-                    .EnableMessageTransport(x => x.TransportSchemaName($"{Schema}_queues").AutoProvision().AutoPurgeOnStartup());
+                Backend.PersistMessages(opts, Schema);
                 opts.AddSagaType<AlarmActor>();
 
                 opts.UseActors(actors =>
                 {
-                    actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, Schema, "alarms", 2));
+                    actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "alarms", 2));
                     actors.ReminderPollingTime = 100.Milliseconds();
                     actors.ReminderRetryDelay = 200.Milliseconds();
                 });
@@ -185,15 +185,8 @@ public class actor_reminders_6257 : IAsyncLifetime
         await theRuntime.Endpoints.StopListenerAsync(slot.External, CancellationToken.None);
 
         // Ten minutes of heartbeats missed
-        await using (var conn = new NpgsqlConnection(Servers.PostgresConnectionString))
-        {
-            await conn.OpenAsync(TestContext.Current.CancellationToken);
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText =
-                $"update {Schema}.wolverine_actor_reminders set next_due = now() - interval '10 minutes' where uri = @uri";
-            cmd.Parameters.AddWithValue("uri", $"actor://alarm/{id}");
-            (await cmd.ExecuteNonQueryAsync(TestContext.Current.CancellationToken)).ShouldBe(1);
-        }
+        (await Backend.ExecuteAsync($"update {Schema}.wolverine_actor_reminders set next_due = @due where uri = @uri",
+            ("due", DateTimeOffset.UtcNow.AddMinutes(-10)), ("uri", $"actor://alarm/{id}"))).ShouldBe(1);
 
         var before = AlarmActor.Heartbeats[id];
         AlarmActor.HoldHeartbeatsAt[id] = before + 1;
@@ -223,25 +216,22 @@ public class actor_reminders_6257 : IAsyncLifetime
 
     private static async Task<int> readBeatsAsync(string id)
     {
-        await using var conn = new NpgsqlConnection(Servers.PostgresConnectionString);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"select body ->> 'Beats' from {Schema}.alarmactor_saga where id = @id";
-        cmd.Parameters.AddWithValue("id", id);
-        return int.Parse((string)(await cmd.ExecuteScalarAsync())!);
+        return (await Backend.ReadSagaMemberAsync(Schema, "alarmactor_saga", id, "Beats"))!.Value;
     }
 
     internal static async Task<DateTimeOffset?> readDueAsync(string id, string name)
     {
-        await using var conn = new NpgsqlConnection(Servers.PostgresConnectionString);
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"select next_due from {Schema}.wolverine_actor_reminders where uri = @uri and name = @name";
-        cmd.Parameters.AddWithValue("uri", $"actor://alarm/{id}");
-        cmd.Parameters.AddWithValue("name", name);
-        return await cmd.ExecuteScalarAsync() as DateTime? is { } raw
-            ? new DateTimeOffset(DateTime.SpecifyKind(raw, DateTimeKind.Utc))
-            : null;
+        var raw = await Backend.ScalarAsync(
+            $"select next_due from {Schema}.wolverine_actor_reminders where uri = @uri and name = @name",
+            ("uri", $"actor://alarm/{id}"), ("name", name));
+
+        // timestamptz comes back from Npgsql as a UTC DateTime, datetimeoffset from SqlClient as a DateTimeOffset
+        return raw switch
+        {
+            DateTimeOffset offset => offset,
+            DateTime time => new DateTimeOffset(DateTime.SpecifyKind(time, DateTimeKind.Utc)),
+            _ => null
+        };
     }
 }
 
@@ -258,6 +248,9 @@ public class AlarmActor : Actor
     public static readonly ConcurrentDictionary<string, bool> FailFirst = new();
     public static readonly ConcurrentDictionary<string, DateTimeOffset> SeenDue = new();
     public static readonly ConcurrentDictionary<string, DateTimeOffset> RingTimes = new();
+
+    // Set by the specification: reads a reminder's next due time from whichever database the backend uses
+    public static Func<string, string, Task<DateTimeOffset?>> ReadDue = (_, _) => Task.FromResult<DateTimeOffset?>(null);
 
     public static void Reset()
     {
@@ -307,7 +300,7 @@ public class AlarmActor : Actor
         if (FailFirst.ContainsKey(key))
         {
             if (attempt == 1) throw new InvalidOperationException("The first ring fails");
-            SeenDue[key] = (await actor_reminders_6257.readDueAsync(Id, ring.Name))!.Value;
+            SeenDue[key] = (await ReadDue(Id, ring.Name))!.Value;
         }
 
         Rings.AddOrUpdate(key, 1, (_, n) => n + 1);
@@ -335,3 +328,10 @@ public class Ring
 {
     public string Name { get; set; } = null!;
 }
+
+// The backends this specification runs on
+public class actor_reminders_6257_on_postgresql : actor_reminders_6257<PostgresqlActors>;
+
+public class actor_reminders_6257_on_sqlserver : actor_reminders_6257<SqlServerActors>;
+
+public class actor_reminders_6257_on_rabbitmq : actor_reminders_6257<RabbitMqActors>;

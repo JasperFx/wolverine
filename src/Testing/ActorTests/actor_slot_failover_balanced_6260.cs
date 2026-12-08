@@ -5,19 +5,17 @@ using JasperFx.Core;
 using JasperFx.Resources;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Npgsql;
 using Shouldly;
-using Weasel.Postgresql;
 using Wolverine;
 using Wolverine.Actors;
 using Wolverine.Attributes;
-using Wolverine.Postgresql;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
-using Xunit;
 
-namespace PostgresqlTests.Actors;
+using ActorTests.Backends;
+
+namespace ActorTests;
 
 // GH-6260. A slot fails over in a real Balanced cluster on PostgreSQL slot queues: the leader spreads the actor
 // topology's two slots over two nodes as ordinary global partitioning exclusive listeners, a stepped actor runs on one
@@ -25,10 +23,11 @@ namespace PostgresqlTests.Actors;
 // finishes there. Every step is applied exactly once and in order, and the nodes never interleave. The steps the actor
 // sends itself take the local shortcut on whichever node owns its slot; the run is started from the other node, so its
 // first message travels through the slot's PostgreSQL queue
-[Collection("actors")]
-public class actor_slot_failover_balanced_6260 : IAsyncLifetime
+public abstract class actor_slot_failover_balanced_6260<TBackend> : IAsyncLifetime where TBackend : IActorBackend, new()
 {
-    private const string Schema = "actors_6260_balanced";
+    protected static readonly TBackend Backend = new();
+
+    private static readonly string Schema = Backend.SchemaFor("actors_6260_balanced");
 
     private readonly List<IHost> _hosts = [];
 
@@ -36,11 +35,7 @@ public class actor_slot_failover_balanced_6260 : IAsyncLifetime
     {
         RelayActor.Reset();
 
-        await using var conn = new NpgsqlConnection(Servers.PostgresConnectionString);
-        await conn.OpenAsync(TestContext.Current.CancellationToken);
-        await conn.DropSchemaAsync(Schema);
-        await conn.DropSchemaAsync($"{Schema}_queues");
-        await conn.CloseAsync();
+        await Backend.DropSchemasAsync(Schema, $"{Schema}_queues");
     }
 
     public async ValueTask DisposeAsync()
@@ -67,11 +62,10 @@ public class actor_slot_failover_balanced_6260 : IAsyncLifetime
                 opts.Discovery.DisableConventionalDiscovery().IncludeType<RelayActor>();
                 opts.Services.AddSingleton(new RelayNode(name));
 
-                opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, Schema)
-                    .EnableMessageTransport(x => x.TransportSchemaName($"{Schema}_queues").AutoProvision());
+                Backend.PersistMessages(opts, Schema, autoPurgeQueues: false);
                 opts.AddSagaType<RelayActor>();
 
-                opts.UseActors(actors => actors.GlobalPartitioned(t => ActorSlots.Use(opts, t, Schema, "relays", 2)));
+                opts.UseActors(actors => actors.GlobalPartitioned(t => Backend.UseSlots(opts, t, Schema, "relays", 2)));
 
                 opts.Services.AddResourceSetupOnStartup();
             }).StartAsync(TestContext.Current.CancellationToken);
@@ -181,3 +175,10 @@ public class RelayActor : Actor
         return null;
     }
 }
+
+// The backends this specification runs on
+public class actor_slot_failover_balanced_6260_on_postgresql : actor_slot_failover_balanced_6260<PostgresqlActors>;
+
+public class actor_slot_failover_balanced_6260_on_sqlserver : actor_slot_failover_balanced_6260<SqlServerActors>;
+
+public class actor_slot_failover_balanced_6260_on_rabbitmq : actor_slot_failover_balanced_6260<RabbitMqActors>;
