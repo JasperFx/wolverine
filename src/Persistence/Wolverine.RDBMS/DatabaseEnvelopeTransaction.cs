@@ -61,7 +61,10 @@ public class DatabaseEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTra
             envelope.Status = EnvelopeStatus.Handled;
             return true;
         }
-        catch (Exception)
+        // GH-6306: only a duplicate is a duplicate. StoreIncomingAsync translates the provider's key violation into
+        // this exception; anything else is a storage failure that has to fail the message with the real error,
+        // where returning false reported it as a DuplicateIncomingEnvelopeException
+        catch (DuplicateIncomingEnvelopeException)
         {
             return false;
         }

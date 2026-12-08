@@ -232,7 +232,8 @@ public class EfCoreEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTrans
         // tracked so it commits with the handler's own SaveChangesAsync, or not at all
         if (DbContext.Database.CurrentTransaction == null)
         {
-            if (await _database.Inbox.ExistsAsync(envelope, cancellation))
+            // Asked of the copy, which carries the received_at its Handled row is written with (GH-6306)
+            if (await _database.Inbox.ExistsAsync(copy, cancellation))
             {
                 return false;
             }
@@ -255,7 +256,10 @@ public class EfCoreEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTrans
 
             return true;
         }
-        catch (Exception)
+        // GH-6306: only the provider's unique key violation means the inbox already holds this message. Any other
+        // failure -- a NOT NULL column, a lost connection, a timeout -- is not a duplicate, and reporting it as one
+        // hid the real error behind a DuplicateIncomingEnvelopeException, so it propagates instead
+        catch (Exception e) when (_database.IsUniqueConstraintViolation(e))
         {
             if (DbContext.Database.CurrentTransaction != null)
             {
