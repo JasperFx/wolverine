@@ -1066,6 +1066,33 @@ carries its own reply subject on the wire -- the node's reply subject plus a per
 `wolverine.response.{service}.{node}.>`. A Wolverine responder answers on exactly the reply subject the request
 carried, so it keeps working when its NATS user may only publish responses (`allow_responses`).
 
+### Replying to Requesters That Aren't Wolverine <Badge type="tip" text="7.0" />
+
+<!-- JEREMY: draft wording, please review -->
+A client that isn't Wolverine, like `nats req` or a browser using nats.ws, sends a request with a NATS reply
+subject, but not the `reply-requested` header Wolverine uses to know which message type the requester wants back.
+Without that header, whatever the handler returns is just a cascading message, and the requester times out. Tell the
+listener what it replies with:
+
+<!-- snippet: sample_nats_replies_with -->
+<a id='snippet-sample_nats_replies_with'></a>
+```cs
+opts.ListenToNatsSubject(LookupSubject)
+    .DefaultIncomingMessage<Gh6302LookupOrder>()
+
+    // A request with a reply subject but no reply-requested header, as from
+    // nats req or nats.ws, gets the Gh6302OrderLookupReply the handler returns
+    .RepliesWith<Gh6302OrderLookupReply>();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/NATS/Wolverine.Nats.Tests/Gh6302_replies_to_requesters_that_are_not_wolverine.cs#L48-L57' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_nats_replies_with' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+On that listener, a message with a reply subject and no `reply-requested` header is handled as if it asked for the
+`RepliesWith<T>()` type, and the handler's return value of that type goes to the reply subject. A request that does
+carry `reply-requested`, as every Wolverine request does, works exactly as before, and so does a message published
+without a reply subject. `RepliesWith<T>()` also works with `ReceiveRawJson<T>()`. A JetStream consumer's ack
+subject is never mistaken for a reply subject.
+
 ## Interoperability <Badge type="tip" text="7.0" />
 
 ::: tip
