@@ -772,6 +772,8 @@ types the store registered with `RegisterTagType<T>()`, and the tags bound to th
 The body of `Load()` is never read, so the query the model shows is the one implied by those facts. Mark a value the
 system generates with `[JasperFx.Generated]` and personal data with `[JasperFx.Pii]` on the member (or a record's
 positional parameter); the model's field shapes carry both flags, beside `[JasperFx.Identity]` for the identity.
+<!-- Jeremy to review -->
+`[JasperFx.EventModelLabel("…")]` in the same places gives a field the text the canvas shows in the domain's language.
 
 Identity resolution follows the same conventions as `[Entity]`, in this order: an explicit
 `[WriteModel("orderId")]`, then a member marked with `[JasperFx.Identity]` on the message, then a

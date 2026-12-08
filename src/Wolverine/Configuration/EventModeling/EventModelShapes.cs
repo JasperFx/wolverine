@@ -33,6 +33,12 @@ namespace Wolverine.Configuration.EventModeling;
 ///         <b>What only an attribute can say.</b> <c>[Generated]</c> (or <c>[DatabaseGenerated]</c>) and
 ///         <c>[Pii]</c>. Nothing reads a method body to decide that a value is generated.
 ///     </para>
+///     <para>
+///         <b>Labels.</b> A field's <see cref="FieldDescriptor.Label" /> is the <c>[EventModelLabel]</c> on the member,
+///         else on the record's positional parameter of the same name (<see cref="EventModelLabels" />, which matches
+///         the attribute by name, so a domain project may declare its own). The text a canvas shows for the field, in
+///         the domain's language; the field's name stays the code's.
+///     </para>
 /// </remarks>
 public static class EventModelShapes
 {
@@ -99,13 +105,13 @@ public static class EventModelShapes
                     case PropertyInfo { CanRead: true } property when property.GetIndexParameters().Length == 0 &&
                                                                      property.GetMethod?.IsStatic == false &&
                                                                      seen.Add(property.Name):
-                        fields.Add(field(type, property.Name, property.PropertyType, nullability.Create(property),
-                            property.GetCustomAttributes(true), parameters, derivation, () => XmlDocComments.SummaryOf(property)));
+                        fields.Add(field(type, property, property.PropertyType, nullability.Create(property),
+                            parameters, derivation, () => XmlDocComments.SummaryOf(property)));
                         break;
 
                     case FieldInfo { IsStatic: false, IsLiteral: false } fieldInfo when seen.Add(fieldInfo.Name):
-                        fields.Add(field(type, fieldInfo.Name, fieldInfo.FieldType, nullability.Create(fieldInfo),
-                            fieldInfo.GetCustomAttributes(true), parameters, derivation, () => XmlDocComments.SummaryOf(fieldInfo)));
+                        fields.Add(field(type, fieldInfo, fieldInfo.FieldType, nullability.Create(fieldInfo),
+                            parameters, derivation, () => XmlDocComments.SummaryOf(fieldInfo)));
                         break;
                 }
             }
@@ -127,11 +133,11 @@ public static class EventModelShapes
 
     [UnconditionalSuppressMessage("Trimming", "IL2070",
         Justification = "Member types come from handler discovery, which already roots them; describe-time diagnostics on a JIT runtime, never dispatch.")]
-    private static FieldDescriptor field(Type owner, string name, Type memberType, NullabilityInfo nullability,
-        object[] memberAttributes, IReadOnlyList<ParameterInfo> parameters, EventModelDerivation derivation,
-        Func<string?> describe)
+    private static FieldDescriptor field(Type owner, MemberInfo member, Type memberType, NullabilityInfo nullability,
+        IReadOnlyList<ParameterInfo> parameters, EventModelDerivation derivation, Func<string?> describe)
     {
-        var attributes = memberAttributes.ToList();
+        var name = member.Name;
+        var attributes = member.GetCustomAttributes(true).ToList();
         var parameter = parameters.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.Ordinal));
         if (parameter is not null) attributes.AddRange(parameter.GetCustomAttributes(true));
 
@@ -177,8 +183,33 @@ public static class EventModelShapes
             Generated = generated,
             Pii = pii,
             Tag = tag,
-            Description = derivation.ReadDocComments ? describe() : null
+            Description = derivation.ReadDocComments ? describe() : null,
+            // The member's own label, else its positional parameter's: the generator's precedence
+            Label = EventModelLabels.Of(member) ?? (parameter is null ? null : EventModelLabels.Of(parameter))
         };
+    }
+
+    /// <summary>
+    ///     jasperfx#1371. <paramref name="model" /> with a shape for every event and read model it names that has none
+    ///     yet: the events in the streams and the documents the projections build, which another source, such as the
+    ///     store's, may have named without describing. Reflected with <see cref="Reflect" /> where
+    ///     <paramref name="derivation" /> allows, so they carry the store's tags and the documentation comments, else
+    ///     taken from the source generator's manifests (<see cref="TypeShapes.GeneratedShapes" />), which is how a Native
+    ///     AOT host gets them. A type that already has a shape keeps it.
+    /// </summary>
+    public static EventModelDescriptor WithStreamAndProjectionShapes(EventModelDescriptor model, EventModelDerivation derivation)
+    {
+        var generated = TypeShapes.GeneratedShapes();
+
+        return TypeShapes.WithMissingShapes(model, descriptor =>
+        {
+            if (derivation.ReflectShapes && TypeShapes.Resolve(descriptor) is { } type && IsShapeable(type))
+            {
+                return Reflect(type, derivation);
+            }
+
+            return generated.TryGetValue(descriptor, out var shape) ? shape : null;
+        });
     }
 
     /// <summary>The <c>T</c> of an <c>IEnumerable&lt;T&gt;</c> the type is or implements, else null -- the generator's rule.</summary>
