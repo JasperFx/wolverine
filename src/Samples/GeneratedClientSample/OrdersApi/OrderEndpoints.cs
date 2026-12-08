@@ -14,6 +14,7 @@ public static class PlaceOrderEndpoint
             : WolverineContinue.NoProblems;
 
     // 201 with a Location header and the new order
+    /// <summary>Places a new order</summary>
     [WolverinePost("/orders")]
     public static (CreationResponse<Order>, IStorageAction<Order>) Post(PlaceOrder command)
     {
@@ -33,6 +34,7 @@ public static class PlaceOrderEndpoint
 public static class GetOrderEndpoint
 {
     // 404 when there is no such order, and 304 when If-None-Match matches its version
+    /// <summary>Gets one order</summary>
     [ConditionalRequest]
     [WolverineGet("/orders/{id}")]
     public static Order Get([Entity] Order order) => order;
@@ -41,6 +43,7 @@ public static class GetOrderEndpoint
 public static class SearchOrdersEndpoint
 {
     // Query string parameters of several types
+    /// <summary>Searches the orders</summary>
     [WolverineGet("/orders")]
     public static IReadOnlyList<Order> Search(
         [All] IReadOnlyList<Order> orders,
@@ -67,6 +70,7 @@ public static class PatchOrderEndpoint
         => patch.ApplyToOrProblem(order);
 
     // If-Match is required (428 without it), and a stale one is a 412
+    /// <summary>Changes an order with a JSON Merge Patch</summary>
     [ConditionalRequest(RequireIfMatch = true)]
     [WolverinePatch("/orders/{id}")]
     // Describes the 422 of ApplyToOrProblem(), so the generated client reads it as a ProblemDetails
@@ -82,6 +86,7 @@ public static class PatchOrderEndpoint
 public static class OrderReceiptEndpoint
 {
     // The raw bytes of a PDF; any other content type is a 415
+    /// <summary>Stores the PDF receipt of an order</summary>
     [WolverinePut("/orders/{id}/receipt"), AcceptsContentType("application/pdf")]
     public static ReceiptStored Put([RawBody] byte[] body, [Entity] Order order)
         => new(order.Id, body.Length, "application/pdf");
@@ -90,6 +95,7 @@ public static class OrderReceiptEndpoint
 public static class OrderFeedEndpoint
 {
     // Newline delimited JSON, one order per line
+    /// <summary>Streams every order</summary>
     [StreamResponse]
     [WolverineGet("/orders/feed")]
     public static async IAsyncEnumerable<Order> Feed(
@@ -108,6 +114,7 @@ public static class OrderFeedEndpoint
 public static class DeleteOrderEndpoint
 {
     // 204 with no body
+    /// <summary>Deletes an order</summary>
     [WolverineDelete("/orders/{id}")]
     public static IStorageAction<Order> Delete([Entity] Order order) => Storage.Delete(order);
 }

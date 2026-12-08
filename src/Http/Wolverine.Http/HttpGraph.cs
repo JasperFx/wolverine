@@ -133,6 +133,12 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
     /// </summary>
     internal string? UserNameClaimType { get; set; }
 
+    /// <summary>
+    /// GH-6291. Mirrors <see cref="WolverineHttpOptions.OpenApiNaming"/>; transferred before endpoint discovery,
+    /// like <see cref="ApplyCorrelationIdHeaderToAllEndpoints"/>.
+    /// </summary>
+    internal OpenApiNamingStyle OpenApiNaming { get; set; } = OpenApiNamingStyle.HandlerNames;
+
     private int _warnedAboutLenientQueryBinding;
 
     /// <summary>
@@ -409,6 +415,12 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
         warnAboutDeduplicatedResponsesWithoutStorage(logger);
 
         _endpoints.AddRange(_chains.Select(x => x.BuildEndpoint(wolverineHttpOptions.WarmUpRoutes)));
+
+        // GH-6291. After BuildEndpoint: WithName() and [EndpointName] are only visible on the built endpoint
+        if (OpenApiNaming == OpenApiNamingStyle.HandlerNames)
+        {
+            OpenApiOperationIds.Assign(_chains);
+        }
 
         // After BuildEndpoint: the authorization metadata this reads only exists on the built endpoint.
         warnAboutAnonymousUserScopedDeduplication(logger);

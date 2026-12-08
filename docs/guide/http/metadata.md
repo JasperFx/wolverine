@@ -117,16 +117,67 @@ builder.Services.AddSwaggerGen(x =>
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/Program.cs#L61-L78' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_register_custom_swashbuckle_filter' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-## Operation Id
-
-::: warning
-You will have to use the custom `WolverineOperationFilter` in the previous section to relay Wolverine's operation id
-determination to Swashbuckle. We have not (yet) been able to relay that information to Swashbuckle otherwise.
+::: tip
+<!-- Jeremy to review -->
+From Wolverine 7.0, Swashbuckle gets a readable `operationId` for every Wolverine endpoint without any filter (see
+below). The filter above replaces it with `HttpChain.OperationId`, the full `Namespace.Class.Method` name.
 :::
 
-By default, Wolverine.HTTP is trying to mimic the logic for determining the OpenAPI `operationId` logic from MVC Core which
-is *endpoint class name*.*method name*. You can also override the operation id through the normal routing attribute through
-an optional property as shown below (from the Wolverine.HTTP test code):
+## Operation Ids, Summaries and Tags {#operation-id} <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+
+Wolverine 7.0 names each endpoint in the OpenAPI document after its handler method, for both Microsoft.AspNetCore.OpenApi
+(`AddOpenApi()`) and Swashbuckle. Client generators such as NSwag and Refitter name their methods after the
+`operationId`, so this is what a generated client's methods are called:
+
+| Endpoint | `operationId` |
+|----------|---------------|
+| `SearchOrdersEndpoint.Search()` | `Search` |
+| `PlaceOrderEndpoint.Post()` | `PlaceOrderEndpoint_Post` |
+| `OrderEndpoints.GetOrderAsync()` | `GetOrder` |
+
+* The method name alone, without any `Async` suffix, when no other endpoint in the application has a method of that
+  name and it is more than an HTTP verb or a handler convention (`Get`, `Post`, `Put`, `Patch`, `Delete`, `Head`,
+  `Options`, `Query`, `Handle`, `Consume`, `Execute`, `Invoke`).
+* Otherwise the class and method names, `PlaceOrderEndpoint_Post`.
+* When that still collides, two classes of the same name in different namespaces, the namespace too:
+  `OrdersApi_V2_PlaceOrderEndpoint_Post`.
+* A versioned endpoint gets its version on the end, `PlaceOrderEndpoint_Post_v2`.
+
+Every `operationId` is unique across the application, and the same whatever order Wolverine discovered the endpoints in.
+`HttpChain.OpenApiOperationId` tells you what an endpoint got.
+
+There is no `summary` or `description` unless the endpoint supplies one, and the default tag is the endpoint class name
+without its namespace (`PlaceOrderEndpoint`). Anything you choose wins:
+
+* the operation id: `OperationId` on the route attribute, `WithName()`, `[EndpointName]`, or `HttpChain.OperationId`
+  set by a policy
+* the summary and description: `Summary` and `Description` on the route attribute, `[EndpointSummary]`,
+  `[EndpointDescription]`, `WithSummary()`, `WithDescription()`, or XML comments with Microsoft.AspNetCore.OpenApi's XML
+  comment support (`<GenerateDocumentationFile>true</GenerateDocumentationFile>`): the `<summary>` becomes the summary
+  and `<remarks>` the description
+* the tag: `[Tags]` or `WithTags()`
+
+::: tip
+The endpoint *name* is not changed. ASP.NET Core's `LinkGenerator` still finds a Wolverine endpoint by the generated code
+file name (`GET_orders_id`) unless you named it, exactly as in 6.x. Only the OpenAPI document reads the new names.
+:::
+
+Before 7.0, the generated code file name (`POST_orders`, `PUT_orders_id_receipt_application_pdf`) was the
+`operationId`, the `summary` and the `description` of every endpoint that named none of them, and the tag was the
+endpoint class's full name (`OrdersApi.PlaceOrderEndpoint`). To keep those names, call `opts.RestoreV6Defaults()` in
+`UseWolverine()`, or choose them on their own:
+
+```cs
+app.MapWolverineEndpoints(opts =>
+{
+    // The Wolverine 6.x names in the OpenAPI document
+    opts.OpenApiNaming = OpenApiNamingStyle.GeneratedFileNames;
+});
+```
+
+You can still choose an operation id through the route attribute (from the Wolverine.HTTP test code):
 
 <!-- snippet: sample_override_operation_id_for_openapi -->
 <a id='snippet-sample_override_operation_id_for_openapi'></a>

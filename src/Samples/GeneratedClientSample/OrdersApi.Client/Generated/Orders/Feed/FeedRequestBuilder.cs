@@ -33,7 +33,7 @@ namespace OrdersApi.Client.Orders.Feed
         {
         }
         /// <summary>
-        /// GET_orders_feed
+        /// Streams every order
         /// </summary>
         /// <returns>A <see cref="Stream"/></returns>
         /// <param name="cancellationToken">Cancellation token to use when cancelling requests</param>
@@ -51,7 +51,7 @@ namespace OrdersApi.Client.Orders.Feed
             return await RequestAdapter.SendPrimitiveAsync<Stream>(requestInfo, default, cancellationToken).ConfigureAwait(false);
         }
         /// <summary>
-        /// GET_orders_feed
+        /// Streams every order
         /// </summary>
         /// <returns>A <see cref="RequestInformation"/></returns>
         /// <param name="requestConfiguration">Configuration for the request such as headers, query parameters, and middleware options.</param>

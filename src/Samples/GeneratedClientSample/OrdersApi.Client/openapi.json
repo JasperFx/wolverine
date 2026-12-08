@@ -8,11 +8,10 @@
     "/orders": {
       "post": {
         "tags": [
-          "OrdersApi.PlaceOrderEndpoint"
+          "PlaceOrderEndpoint"
         ],
-        "summary": "POST_orders",
-        "description": "POST_orders",
-        "operationId": "POST_orders",
+        "summary": "Places a new order",
+        "operationId": "PlaceOrderEndpoint_Post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -48,11 +47,10 @@
       },
       "get": {
         "tags": [
-          "OrdersApi.SearchOrdersEndpoint"
+          "SearchOrdersEndpoint"
         ],
-        "summary": "GET_orders",
-        "description": "GET_orders",
-        "operationId": "GET_orders",
+        "summary": "Searches the orders",
+        "operationId": "Search",
         "parameters": [
           {
             "name": "status",
@@ -108,11 +106,10 @@
     "/orders/{id}": {
       "get": {
         "tags": [
-          "OrdersApi.GetOrderEndpoint"
+          "GetOrderEndpoint"
         ],
-        "summary": "GET_orders_id",
-        "description": "GET_orders_id",
-        "operationId": "GET_orders_id",
+        "summary": "Gets one order",
+        "operationId": "GetOrderEndpoint_Get",
         "parameters": [
           {
             "name": "id",
@@ -152,11 +149,10 @@
       },
       "patch": {
         "tags": [
-          "OrdersApi.PatchOrderEndpoint"
+          "PatchOrderEndpoint"
         ],
-        "summary": "PATCH_orders_id",
-        "description": "PATCH_orders_id",
-        "operationId": "PATCH_orders_id",
+        "summary": "Changes an order with a JSON Merge Patch",
+        "operationId": "PatchOrderEndpoint_Patch",
         "parameters": [
           {
             "name": "id",
@@ -249,11 +245,10 @@
       },
       "delete": {
         "tags": [
-          "OrdersApi.DeleteOrderEndpoint"
+          "DeleteOrderEndpoint"
         ],
-        "summary": "DELETE_orders_id",
-        "description": "DELETE_orders_id",
-        "operationId": "DELETE_orders_id",
+        "summary": "Deletes an order",
+        "operationId": "DeleteOrderEndpoint_Delete",
         "parameters": [
           {
             "name": "id",
@@ -278,11 +273,10 @@
     "/orders/{id}/receipt": {
       "put": {
         "tags": [
-          "OrdersApi.OrderReceiptEndpoint"
+          "OrderReceiptEndpoint"
         ],
-        "summary": "PUT_orders_id_receipt_application_pdf",
-        "description": "PUT_orders_id_receipt_application_pdf",
-        "operationId": "PUT_orders_id_receipt_application_pdf",
+        "summary": "Stores the PDF receipt of an order",
+        "operationId": "OrderReceiptEndpoint_Put",
         "parameters": [
           {
             "name": "id",
@@ -324,11 +318,10 @@
     "/orders/feed": {
       "get": {
         "tags": [
-          "OrdersApi.OrderFeedEndpoint"
+          "OrderFeedEndpoint"
         ],
-        "summary": "GET_orders_feed",
-        "description": "GET_orders_feed",
-        "operationId": "GET_orders_feed",
+        "summary": "Streams every order",
+        "operationId": "Feed",
         "responses": {
           "200": {
             "description": "OK",
@@ -349,11 +342,10 @@
     "/orders/{id}/ship": {
       "post": {
         "tags": [
-          "OrdersApi.ShipOrderEndpoint"
+          "ShipOrderEndpoint"
         ],
-        "summary": "POST_orders_id_ship",
-        "description": "POST_orders_id_ship",
-        "operationId": "POST_orders_id_ship",
+        "summary": "Ships an order",
+        "operationId": "ShipOrderEndpoint_Post",
         "parameters": [
           {
             "name": "id",
@@ -612,28 +604,28 @@
   },
   "tags": [
     {
-      "name": "OrdersApi.DeleteOrderEndpoint"
+      "name": "DeleteOrderEndpoint"
     },
     {
-      "name": "OrdersApi.GetOrderEndpoint"
+      "name": "GetOrderEndpoint"
     },
     {
-      "name": "OrdersApi.OrderFeedEndpoint"
+      "name": "OrderFeedEndpoint"
     },
     {
-      "name": "OrdersApi.OrderReceiptEndpoint"
+      "name": "OrderReceiptEndpoint"
     },
     {
-      "name": "OrdersApi.PatchOrderEndpoint"
+      "name": "PatchOrderEndpoint"
     },
     {
-      "name": "OrdersApi.PlaceOrderEndpoint"
+      "name": "PlaceOrderEndpoint"
     },
     {
-      "name": "OrdersApi.SearchOrdersEndpoint"
+      "name": "SearchOrdersEndpoint"
     },
     {
-      "name": "OrdersApi.ShipOrderEndpoint"
+      "name": "ShipOrderEndpoint"
     }
   ]
 }

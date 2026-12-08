@@ -181,7 +181,8 @@ public partial class HttpChain : IEndpointConventionBuilder
 
         if (HasExplicitOperationId)
         {
-            builder.Metadata.Add(new EndpointNameMetadata(OperationId));
+            _explicitOperationIdName = new EndpointNameMetadata(OperationId);
+            builder.Metadata.Add(_explicitOperationIdName);
         }
 
         if (EndpointSummary.IsNotEmpty())

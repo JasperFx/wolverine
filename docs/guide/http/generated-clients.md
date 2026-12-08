@@ -54,6 +54,20 @@ Without the enum converter, an enum is described as a bare `integer` and the gen
 strict number handling, ASP.NET Core's web defaults also read numbers out of JSON strings, and every number is described
 as "integer or string".
 
+<!-- Jeremy to review -->
+
+Each operation's `operationId` comes from its endpoint method (`Search`, or `PlaceOrderEndpoint_Post` where the method
+name alone is only a verb), and its tag from the endpoint class (`PlaceOrderEndpoint`); see
+[operation ids](./metadata#operation-id). An operation has no summary or description unless the endpoint gives it one.
+`OrdersApi` gives them with XML comments on the endpoint methods, which ASP.NET Core's OpenAPI support reads when the
+project generates its documentation file:
+
+```xml
+<GenerateDocumentationFile>true</GenerateDocumentationFile>
+```
+
+The `<summary>` becomes the operation's summary, and Kiota writes it as the comment of the generated method.
+
 To write the document to a file, use Wolverine's `openapi` command. It builds the application's host but never starts
 it, so it needs no database or message broker:
 
@@ -257,6 +271,7 @@ public static class PatchOrderEndpoint
         => patch.ApplyToOrProblem(order);
 
     // If-Match is required (428 without it), and a stale one is a 412
+    /// <summary>Changes an order with a JSON Merge Patch</summary>
     [ConditionalRequest(RequireIfMatch = true)]
     [WolverinePatch("/orders/{id}")]
     // Describes the 422 of ApplyToOrProblem(), so the generated client reads it as a ProblemDetails
@@ -268,7 +283,7 @@ public static class PatchOrderEndpoint
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/GeneratedClientSample/OrdersApi/OrderEndpoints.cs#L62-L80' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_generated_client_patch_endpoint' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/GeneratedClientSample/OrdersApi/OrderEndpoints.cs#L65-L84' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_generated_client_patch_endpoint' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 <!-- snippet: sample_generated_client_patch -->
@@ -366,6 +381,7 @@ public union ShipOutcome(OrderShipped, OrderNotFound, OrderAlreadyShipped);
 <!-- snippet: sample_generated_client_union_endpoint -->
 <a id='snippet-sample_generated_client_union_endpoint'></a>
 ```cs
+/// <summary>Ships an order</summary>
 [WolverinePost("/orders/{id}/ship")]
 public static (ShipOutcome, IStorageAction<Order>) Post(Guid id, [Entity(Required = false)] Order? order)
 {
@@ -384,7 +400,7 @@ public static (ShipOutcome, IStorageAction<Order>) Post(Guid id, [Entity(Require
     return (new OrderShipped(id, DateTimeOffset.UtcNow), Storage.Update(order));
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/GeneratedClientSample/OrdersApi/ShipOrderEndpoint.cs#L23-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_generated_client_union_endpoint' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/GeneratedClientSample/OrdersApi/ShipOrderEndpoint.cs#L23-L42' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_generated_client_union_endpoint' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 In the generated client, the 2xx case is the return value, and every other case is an exception type of its own,
@@ -457,7 +473,7 @@ Running a generator over the document is a good test of the document. These are 
 | Every member is optional and nullable | Every property is nullable | Kiota's choice; check for `null` |
 | No `servers` entry | The base URL is unset | Set it on the request adapter |
 | Header parameters (`If-Match`, `If-None-Match`) | Not generated | Set the headers on the request configuration |
-| The `operationId`, `summary` and `description` are the generated code file name (`POST_orders`) | Method comments read `/// POST_orders` | [GH-6291](https://github.com/JasperFx/wolverine/issues/6291) |
+| No `summary` or `description` unless the endpoint has one (before 7.0, the generated code file name, `POST_orders`) | No method comment | XML comments on the endpoint method, as in this sample, or `Summary` on the route attribute. See [operation ids](./metadata#operation-id) |
 | A `ProblemDetails` from `Validate` is always described as `400` | Other statuses are a bare `ApiException` | `[ProducesResponseType<ProblemDetails>(...)]`, [GH-6292](https://github.com/JasperFx/wolverine/issues/6292) |
 | A stream's item type is described as the whole body | A `Stream` (Kiota reads no sequences anyway) | [GH-6293](https://github.com/JasperFx/wolverine/issues/6293) |
 
@@ -473,6 +489,8 @@ The same document works with the other generators:
 * **Refitter** generates [Refit](https://github.com/reactiveui/refit) interfaces from the document, for Refit's own
   `HttpClient` plumbing.
 
-Both name the client methods after each operation's `operationId`. Until
-[GH-6291](https://github.com/JasperFx/wolverine/issues/6291) settles the default, give the endpoints you call from a
-generated client an explicit one, such as `[WolverinePost("/orders", OperationId = "PlaceOrder")]`.
+Both name the client methods after each operation's `operationId`. <!-- Jeremy to review --> From Wolverine 7.0 that
+comes from the endpoint method: `Search` for `SearchOrdersEndpoint.Search()`, and `PlaceOrderEndpoint_Post` where the
+method name is only a verb, so NSwag generates `PlaceOrderEndpoint_PostAsync()` where 6.x's document gave it
+`POST_ordersAsync()`. For a name of your own, give the endpoint an explicit one, such as
+`[WolverinePost("/orders", OperationId = "PlaceOrder")]`. See [operation ids](./metadata#operation-id).

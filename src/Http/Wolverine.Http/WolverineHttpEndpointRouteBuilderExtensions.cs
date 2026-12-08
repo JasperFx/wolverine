@@ -316,6 +316,7 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
         options.Endpoints.NegotiateMediaTypes = options.NegotiateMediaTypes;
         options.Endpoints.ApplyCorrelationIdHeaderToAllEndpoints = options.ApplyCorrelationIdHeaderToAllEndpoints;
         options.Endpoints.UserNameClaimType = options.UserNameClaimType;
+        options.Endpoints.OpenApiNaming = options.OpenApiNaming;
         options.Endpoints.DiscoverEndpoints(options);
         runtime.Options.Parts.Add(options.Endpoints);
 

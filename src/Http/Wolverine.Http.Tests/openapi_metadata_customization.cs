@@ -50,6 +50,41 @@ public class openapi_metadata_customization : IntegrationContext
 
     #endregion
 
+    #region GH-6291 7.0 names through Swashbuckle
+
+    [Fact]
+    public void the_api_description_carries_the_openapi_operation_id_as_its_last_endpoint_name()
+    {
+        // Swashbuckle's and Microsoft.AspNetCore.OpenApi's default operationId is the last endpoint name here
+        var chain = HttpChains.ChainFor("GET", "/openapi/default-metadata")!;
+        chain.OpenApiOperationId.ShouldBe(nameof(OpenApiMetadataEndpoints.GetDefaultMetadata));
+
+        var apiDesc = chain.CreateApiDescription("GET");
+        apiDesc.ActionDescriptor.EndpointMetadata.OfType<IEndpointNameMetadata>().Last().EndpointName
+            .ShouldBe(nameof(OpenApiMetadataEndpoints.GetDefaultMetadata));
+
+        // ...while the endpoint itself keeps the generated file name, which LinkGenerator resolves
+        EndpointFor("/openapi/default-metadata").Metadata.GetMetadata<IEndpointNameMetadata>()!.EndpointName
+            .ShouldBe(chain.ToString());
+    }
+
+    [Fact]
+    public void an_endpoint_without_a_summary_has_none_in_swashbuckle()
+    {
+        var (_, op) = FindOpenApiDocument(OperationType.Get, "/openapi/default-metadata");
+        op.Summary.ShouldBeNull();
+        op.Description.ShouldBeNull();
+    }
+
+    [Fact]
+    public void the_default_swashbuckle_tag_is_the_endpoint_class_name()
+    {
+        var (_, op) = FindOpenApiDocument(OperationType.Get, "/openapi/default-metadata");
+        op.Tags!.Select(x => x.Name).ShouldBe([nameof(OpenApiMetadataEndpoints)]);
+    }
+
+    #endregion
+
     #region Chain property tests
 
     [Fact]
