@@ -640,6 +640,11 @@ internal class EFCorePersistenceFrameProvider : IPersistenceFrameProvider
     {
         if (enrolledInTransaction)
         {
+            if (mode == TransactionMiddlewareMode.Lightweight)
+            {
+                scrapeDomainEventsBeforeSaving(chain, dbContextType, saveChanges);
+            }
+
             chain.Postprocessors.Add(new CommitEfCoreEnvelopeTransaction());
             chain.Postprocessors.Add(new FlushOutboxAfterCommit());
         }

@@ -320,7 +320,7 @@ Domain events are extracted from entity changes before the transaction commits:
 - **`OutgoingDomainEventsScraper`** — Takes events from an `OutgoingDomainEvents` collection (populated manually by handler code) and enqueues them.
 - **`DomainEventScraper<T, TEvent>`** — Scans the `ChangeTracker` for entities of type `T`, extracts events via a configured function, and publishes them.
 
-Scrapers implement `IDomainEventScraper` and are invoked by `EfCoreEnvelopeTransaction.CommitAsync()` just before the database transaction commits.
+Scrapers implement `IDomainEventScraper` and are invoked by `EfCoreEnvelopeTransaction.CommitAsync()` just before the database transaction commits, or in `Lightweight` mode by the `ScrapeDomainEvents` frame just before the middleware's `SaveChangesAsync()`.
 
 ### 6. EF Core Model Integration
 

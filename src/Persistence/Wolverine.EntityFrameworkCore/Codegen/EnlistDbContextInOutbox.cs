@@ -45,7 +45,6 @@ internal class EnlistDbContextInOutbox : AsyncFrame, IFlushesMessages
     private readonly Variable _envelopeTransaction;
     private Variable _dbContext = null!;
     private Variable? _context;
-    private Variable _scrapers = null!;
     private Variable _cancellation = null!;
 
     public EnlistDbContextInOutbox(Type dbContextType, IdempotencyStyle idempotencyStyle = IdempotencyStyle.None)
@@ -65,7 +64,7 @@ internal class EnlistDbContextInOutbox : AsyncFrame, IFlushesMessages
             "GH-3291: enroll the DbContext & IMessagingContext in the outbox so cascaded messages buffer");
         writer.WriteComment(
             "and flush AFTER SaveChangesAsync commits. No explicit transaction is started (Lightweight mode).");
-        writer.Write($"var {_envelopeTransaction.Usage} = new {typeof(EfCoreEnvelopeTransaction).FullNameInCode()}({_dbContext.Usage}, {_context!.Usage}, {_scrapers.Usage});");
+        writer.Write($"var {_envelopeTransaction.Usage} = new {typeof(EfCoreEnvelopeTransaction).FullNameInCode()}({_dbContext.Usage}, {_context!.Usage});");
         writer.Write($"await {_context.Usage}.{nameof(MessageContext.EnlistInOutboxAsync)}({_envelopeTransaction.Usage}).ConfigureAwait(false);");
 
         // GH-4630: Lightweight chains report IsTransactional = true, so
@@ -89,7 +88,7 @@ internal class EnlistDbContextInOutbox : AsyncFrame, IFlushesMessages
         writer.Write("");
         writer.WriteComment(
             "GH-3291: enroll the DbContext & IMessagingContext in the outbox (Lightweight mode, no explicit transaction)");
-        writer.Write($"{_envelopeTransaction.FSharpAssignmentUsage} = {typeof(EfCoreEnvelopeTransaction).FSharpName()}({_dbContext.FSharpUsage}, {_context!.FSharpUsage}, {_scrapers.FSharpUsage})");
+        writer.Write($"{_envelopeTransaction.FSharpAssignmentUsage} = {typeof(EfCoreEnvelopeTransaction).FSharpName()}({_dbContext.FSharpUsage}, {_context!.FSharpUsage})");
         writer.Write($"do! {_context.FSharpUsage}.{nameof(MessageContext.EnlistInOutboxAsync)}({_envelopeTransaction.FSharpUsage})");
 
         if (emitsIdempotencyCheck)
@@ -102,9 +101,6 @@ internal class EnlistDbContextInOutbox : AsyncFrame, IFlushesMessages
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
-        _scrapers = chain.FindVariable(typeof(IEnumerable<IDomainEventScraper>));
-        yield return _scrapers;
-
         _context = chain.FindVariable(typeof(MessageContext));
         yield return _context;
 
