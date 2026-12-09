@@ -94,10 +94,18 @@ public static class WolverineEventModelExport
         // jasperfx#1371: the events in the streams and the projection documents get their fields, whichever source
         // named them
         var derivation = EventModelDerivation.For(services);
-        return set with
+        var models = set.Models.Select(x => EventModelShapes.WithStreamAndProjectionShapes(x, derivation)).ToList();
+
+        // GH-6372: a View whose projection writes its documents in its own code (a batch IProjection, an
+        // EventProjection) gets the projection the store registered for its read model. The stores are asked only
+        // when some view still has none.
+        if (models.Any(EventModelProjections.HasViewsWithoutProjections))
         {
-            Models = set.Models.Select(x => EventModelShapes.WithStreamAndProjectionShapes(x, derivation)).ToList()
-        };
+            var registered = await EventModelProjections.RegisteredAsync(services, token).ConfigureAwait(false);
+            models = models.Select(x => EventModelProjections.WithRegisteredProjections(x, registered)).ToList();
+        }
+
+        return set with { Models = models };
     }
 
     /// <summary>

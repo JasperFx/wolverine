@@ -649,7 +649,11 @@ public static class EventModelRoles
             }
             else if (parameter.HasAttribute<DcbModelAttribute>())
             {
-                roles.AddBoundary(parameterType);
+                // GH-6372. [DcbModel] IEventBoundary<T> folds T exactly as [DcbModel] T does (DcbModelAttribute
+                // unwraps it the same way), so the model is T, whose Apply methods are the events the boundary
+                // reads. Reported as the interface, the model applied no events, and the boundary query fell back
+                // to the slice's own emitted events.
+                roles.AddBoundary(boundaryModelOf(parameterType));
             }
             else if (parameter.HasAttribute<ReadModelAttribute>())
             {
@@ -663,6 +667,18 @@ public static class EventModelRoles
                 roles.ReadsFrom.Add(parameterType);
             }
         }
+    }
+
+    /// <summary>
+    ///     GH-6372. The model a <c>[DcbModel]</c> parameter folds: <c>T</c> for an <see cref="IEventBoundary{T}" />,
+    ///     else the parameter's own type, as <see cref="DcbModelAttribute" /> resolves it.
+    /// </summary>
+    private static Type boundaryModelOf(Type parameterType)
+    {
+        var type = Nullable.GetUnderlyingType(parameterType) ?? parameterType;
+        return type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IEventBoundary<>)
+            ? type.GetGenericArguments()[0]
+            : type;
     }
 
     // Per handler assembly, read once: diagnostic surface only, never per message

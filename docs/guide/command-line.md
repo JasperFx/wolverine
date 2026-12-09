@@ -397,7 +397,7 @@ comes from a registration, an attribute, a signature, a return type or an XML do
 | --- | --- |
 | The tag catalogue (`Tags`) | the event store's registered tag types -- `opts.Events.RegisterTagType<CourseId>()` -- named `courseId` for `CourseId`, with the primitive inside each |
 | The tags an event carries (`EventTags`) | the registered tag types the event has exactly one public property of, which is the rule the store applies when it writes the event |
-| What a command reads (`Reads`) and the boundary query | for a handler with a `Load()` / `Before()` method returning an `EventTagQuery`: the `[DcbModel]` model (else the aggregate a `[DeciderFunction]` folds), read by every tag the command carries as a member, plus every registry tag bound to the model with `ForAggregate<T>()`. The query is computed from the reads and the event tags; the body of `Load()` is never read. A host described without its store reads by the command's strong-typed identifiers instead |
+| What a command reads (`Reads`) and the boundary query | for a handler with a `Load()` / `Before()` method returning an `EventTagQuery`: the `[DcbModel]` model (`T` for a `[DcbModel] IEventBoundary<T>` parameter, else the aggregate a `[DeciderFunction]` folds), read by every tag the command carries as a member, plus every registry tag bound to the model with `ForAggregate<T>()`. The query is computed from the reads and the event tags; the body of `Load()` is never read. A host described without its store reads by the command's strong-typed identifiers instead |
 | Rejection reasons | **never derived.** Which guard refuses with what message is in the method body; the Specified rung (Bobcat) and the declaration fill it |
 | `Schedule` | `opts.Schedules.ScheduleRecurring<T>(cron)` makes `T`'s slice a cron schedule; a slice whose command another slice returns as a `ScheduledMessage<T>` or a `TimeoutMessage` is `scheduled by` that producer |
 | `Actor` | the roles an HTTP endpoint requires through `[Authorize(Roles = "...")]`, on the method or its class; an `[AllowAnonymous]` endpoint requires none. The derived actor is named by its roles, and takes the name a declaration gave the same slice before the two merge, so agreeing roles raise no finding and differing roles do |
@@ -433,6 +433,49 @@ ChangeCourseCapacity  [Command]  <- Human via Http "Registrar changes the capaci
 event and the system it comes from; `untagged:` lists the projections a declaration marked as read without a tag.
 The boundary query folds in the events each read model applies (`Apply` methods), so it is the query the store
 would run, not only the slice's own append condition.
+
+<!-- Jeremy to review -->
+#### What the boundary query lists for each tag <Badge type="tip" text="7.0" />
+
+The boundary query names, for each tag the command reads by, the events the store selects through that tag: the
+ones the slice itself appends, and the ones the model applies that carry the tag. A `Load()` like the
+HotelManagement sample's Book Room narrows each tag to its own events:
+
+```cs
+public static EventTagQuery Load(BookRoom command)
+    => EventTagQuery.For(new RoomNumber(command.RoomNumber)).AndEventsOfType<RoomAdded, RoomBooked, CheckedOut>()
+        .Or(new GuestEmail(command.Email)).AndEventsOfType<Registered>();
+```
+
+Wolverine doesn't read that body. It reads the `Apply` methods of the model, `[DcbModel] BookingDecision` or
+`[DcbModel] IEventBoundary<BookingDecision>` alike, and the tags each event carries, from its `[DcbTag]` members,
+the typed tag rules (`TagWith<TEvent, TTag>`), its members of a registered tag type and a declaration's
+`TaggedBy<T>()`. So `describe-event-model` prints:
+
+```
+  boundary query: roomNumber: RoomBooked, RoomAdded, CheckedOut; guestEmail: Registered, CheckedOut
+```
+
+That can be wider than the `Load()`: `CheckedOut` carries the guest's email, so the model can't rule out reading it
+by the guest, though this `Load()` doesn't. An event whose tags nothing in the model reports, because nothing
+emits it or because only an untyped tag rule (`TagWith<TEvent>`) tags it, is listed under every tag.
+
+Before 7.0, a `[DcbModel] IEventBoundary<T>` parameter was reported as the boundary rather than the model `T`, so
+the query listed only the slice's own events, and a tag the command appends nothing by showed `(no event types)`.
+
+#### Views and their projections <Badge type="tip" text="7.0" />
+
+A `View` slice is `handled by:` the projections that build its read model, for example
+`handled by: BookingLookupProjection (projection)`. The store's registration decides which projections those
+are, and the body of a projection is never read. A projection builds a view's read model when:
+
+* its aggregate type is the read model, for a single-stream or multi-stream projection;
+* it declares the read model among the documents it publishes, as an event projection that creates or stores them does;
+* it names nothing it writes, like a batch `IProjection`, and it's registered under the read model's name:
+  `opts.Projections.Add(new RoomAvailabilityProjection(), ProjectionLifecycle.Inline, "RoomAvailability")`.
+
+Otherwise, say it on the view: `model.View<RoomAvailability>().Projects<RoomAvailabilityProjection>()`. A view
+with neither is still `handled by: nothing yet`.
 
 Every `EventModelDefinition` subclass in the application's assemblies is registered for you (GH-4916), from the
 manifest JasperFx's source generator writes at compile time, so one definition per chapter needs no
