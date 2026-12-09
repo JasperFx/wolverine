@@ -144,13 +144,21 @@ internal class BoundaryEventCaptureActionSource : IReturnVariableActionSource
         {
             var boundaryType = typeof(IEventBoundary<>).MakeGenericType(_aggregateType);
 
-            yield return new MethodCall(boundaryType, nameof(IEventBoundary<string>.AppendOne))
+            var append = new MethodCall(boundaryType, nameof(IEventBoundary<string>.AppendOne))
             {
                 Arguments =
                 {
                     [0] = _variable
                 }
             };
+
+            // GH-6371: the DCB twin of GH-4309. A [DcbModel] handler that sometimes has nothing to
+            // append says so by returning a null event. Guard the append the same way the aggregate
+            // handler workflow does, rather than letting the null reach IEventBoundary.AppendOne,
+            // which throws ArgumentNullException.
+            yield return EventCaptureActionSource.ActionSource.CouldBeNull(_variable.VariableType)
+                ? append.WrapIfNotNull(_variable)
+                : append;
         }
     }
 }
