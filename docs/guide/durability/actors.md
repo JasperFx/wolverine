@@ -257,6 +257,8 @@ other. That's why Wolverine refuses an actor type at startup if its storage does
 
 * The lightweight saga tables for PostgreSQL and SQL Server always check the saga's version
 * A Marten, Polecat or Fisher document actor must implement `JasperFx.IRevisioned`
+* An [actor stored through EF Core](#actors-in-ef-core) must have a concurrency token mapped on its entity type, such as
+  `Version` with `.IsConcurrencyToken()` <Badge type="tip" text="7.0" />
 * An [event-sourced actor](#event-sourced-actors) always checks its stream version
 
 If a message for an actor fails for any reason, Wolverine throws away the copy in memory, and the retry (or the next
@@ -580,6 +582,148 @@ heavy work, give the actor type slots of its own with only one actor running in 
 configuration at the top of this page. Pinning one actor to one node isn't supported, so an import should read its
 file from shared storage, not from one node's local disk, or you can [pin the import type's own slots](#pinning-and-pausing-a-slot)
 to the node that has the disk.
+
+## Actors in EF Core <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+An actor can be an entity in one of your own `DbContext` types, just like an EF Core saga. Its state is then saved in
+the `DbContext`'s own transaction, together with everything else the handler changed through that `DbContext`, the
+messages it sent through the EF Core outbox, and its reminder changes. That's the shape stepped work wants: a chunk's
+rows, the actor's cursor and the message for the next step all commit together, or none of them do. A crash anywhere
+in a step leaves the actor where the last step left it, and the retry runs the same chunk again from scratch, so
+there's no second checkpoint of your own to keep.
+
+Register the `DbContext` with Wolverine and turn on the EF Core transactional middleware as usual:
+
+<!-- snippet: sample_efcore_actor_storage -->
+<a id='snippet-sample_efcore_actor_storage'></a>
+```cs
+// The actors are mapped in this DbContext, and saved in its transaction together with whatever else
+// the handler changed through it, the messages it sends and its reminders
+opts.Services.AddDbContextWithWolverineIntegration<ActorWorkDbContext>(x => Backend.UseDatabase(x), Schema);
+
+opts.UseEntityFrameworkCoreTransactions();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/EfCore/efcore_actors_6355.cs#L49-L57' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_efcore_actor_storage' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The actor's entity type has to map a concurrency token, because that's what keeps a stale copy of the actor from ever
+overwriting a newer one. The simplest is the `Version` property every actor inherits from `Saga`, which Wolverine
+increments whenever the actor changes. A rowversion property mapped with `.IsRowVersion()` works too. Wolverine refuses
+an actor type without one at startup, and the message says how to map it:
+
+<!-- snippet: sample_efcore_actor_dbcontext -->
+<a id='snippet-sample_efcore_actor_dbcontext'></a>
+```cs
+public class ActorWorkDbContext : DbContext
+{
+    public ActorWorkDbContext(DbContextOptions<ActorWorkDbContext> options) : base(options)
+    {
+    }
+
+    public DbSet<EfImportActor> Imports => Set<EfImportActor>();
+    public DbSet<ImportedRow> ImportedRows => Set<ImportedRow>();
+    public DbSet<EfTallyActor> Tallies => Set<EfTallyActor>();
+    public DbSet<EfBeaconActor> Beacons => Set<EfBeaconActor>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.HasDefaultSchema("efcore_actors");
+
+        modelBuilder.Entity<EfImportActor>(map =>
+        {
+            map.ToTable("imports");
+            map.HasKey(x => x.Id);
+
+            // Required for an actor: EF Core checks the version this copy was read at on every update, so a stale copy
+            // of the actor can never overwrite a newer one. Wolverine increments Version whenever the actor changes
+            map.Property(x => x.Version).IsConcurrencyToken();
+        });
+
+        modelBuilder.Entity<ImportedRow>(map =>
+        {
+            map.ToTable("imported_rows");
+            map.HasKey(x => new { x.ImportId, x.Chunk, x.Line });
+        });
+
+        modelBuilder.Entity<EfTallyActor>(map =>
+        {
+            map.ToTable("tallies");
+            map.HasKey(x => x.Id);
+            map.Property(x => x.Version).IsConcurrencyToken();
+        });
+
+        modelBuilder.Entity<EfBeaconActor>(map =>
+        {
+            map.ToTable("beacons");
+            map.HasKey(x => x.Id);
+            map.Property(x => x.Version).IsConcurrencyToken();
+        });
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/EfCore/efcore_actors_6355.cs#L219-L268' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_efcore_actor_dbcontext' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The token has to be a property of the actor class itself. A shadow property, such as the `xmin` column that Npgsql's
+`UseXminAsConcurrencyToken()` maps, only lives in the change tracker, and the copy the actor's slot keeps in memory
+between messages can't carry it from one message's `DbContext` to the next.
+
+Here's the stepped import from above, with every chunk's rows written through the `DbContext`:
+
+<!-- snippet: sample_efcore_stepped_import_actor -->
+<a id='snippet-sample_efcore_stepped_import_actor'></a>
+```cs
+// Ignored by conventional discovery so the other hosts in this assembly, which do not use actors, start
+[WolverineIgnore]
+[Actor("ef-import")]
+public partial class EfImportActor : Actor
+{
+    public Guid Id { get; set; }
+    public int Chunks { get; set; }
+    public int RowsPerChunk { get; set; }
+
+    // The next chunk to import, saved in the same transaction as the rows of the chunk before it
+    public int Cursor { get; set; }
+    public bool Done { get; set; }
+
+    public static (EfImportActor, ImportEfChunk) Start(StartEfImport command) =>
+        (new EfImportActor { Id = command.Id, Chunks = command.Chunks, RowsPerChunk = command.RowsPerChunk },
+            new ImportEfChunk(command.Id));
+
+    // One chunk per message. The chunk's rows, the cursor, and the next step all commit in the DbContext's transaction,
+    // or none of them does: a crash anywhere in a step leaves the import where the last step left it, and the retry
+    // imports the same chunk again from scratch
+    public ImportEfChunk? Handle(ImportEfChunk step, ActorWorkDbContext db)
+    {
+        for (var line = 0; line < RowsPerChunk; line++)
+        {
+            db.ImportedRows.Add(new ImportedRow { ImportId = Id, Chunk = Cursor, Line = line });
+        }
+
+        Cursor++;
+        if (Cursor < Chunks) return new ImportEfChunk(Id);
+
+        Done = true;
+        return null;
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/EfCore/efcore_actors_6355.cs#L270-L307' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_efcore_stepped_import_actor' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+How it works:
+
+* The copy of the actor kept in memory is attached to each message's `DbContext`, so EF Core's update checks the version
+  that copy was read at. If something outside the actor's mailbox changed the actor in the meantime, the update fails,
+  the stale copy is thrown away, and the message is retried once against a fresh load, as for any other actor storage
+* When a slot starts, its registered actors are loaded with a `DbContext` of their own, the tenant's own one for a
+  `DbContext` Wolverine builds per tenant
+* Reminder changes are written on the `DbContext`'s connection and transaction when the `DbContext` is in the main message
+  store's database, which is where the reminder table is. For a tenant's database, or a `DbContext` enrolled in an
+  ancillary store, they are written right after the commit instead. That's also what happens with
+  `TransactionMiddlewareMode.Lightweight`, which has no transaction of its own to write them into
+* An event-sourced actor can't be stored through EF Core, because EF Core has no event store
 
 ## Keeping Completed Actors
 
