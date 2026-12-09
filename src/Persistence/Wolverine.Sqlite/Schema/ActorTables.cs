@@ -39,6 +39,9 @@ internal class ActorsTable : Table
         AddColumn(DatabaseConstants.LastActivity, "TEXT").NotNull();
         AddColumn(DatabaseConstants.KeepUntil, "TEXT").AllowNulls();
 
+        // GH-6339. Set while the actor is paused, so the slot's next owner holds it too
+        AddColumn(DatabaseConstants.PausedReason, "TEXT").AllowNulls();
+
         Indexes.Add(new IndexDefinition($"idx_{tableName}_alias_status")
         {
             Columns = [DatabaseConstants.ActorAlias, DatabaseConstants.ActorStatus]
