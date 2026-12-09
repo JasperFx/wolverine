@@ -26,6 +26,7 @@ public class entity_on_step_methods_with_managed_multi_tenancy : IAsyncLifetime
         typeof(StepEntityRenameOnEndpoint),
         typeof(StepEntityReadEndpoint),
         typeof(StepEntityQueryPlanEndpoint),
+        typeof(StepEntityQueryPlanRenameEndpoint),
         typeof(StepEntityTwoPlansEndpoint),
         typeof(StepEntityTagsEndpoint),
         typeof(StepEntityScheduleEndpoint)
@@ -217,6 +218,20 @@ public class entity_on_step_methods_with_managed_multi_tenancy : IAsyncLifetime
         });
 
         (await result.ReadAsTextAsync()).ShouldBe("original");
+    }
+
+    [Fact]
+    public async Task a_query_plan_returned_from_load_saves_the_mutation_to_the_tenant_database()
+    {
+        var id = await seedInTenantDatabaseAsync();
+
+        await theHost.Scenario(x =>
+        {
+            x.Post.Url($"/step-entity/{id}/rename-from-plan?tenant=red");
+            x.StatusCodeShouldBe(204);
+        });
+
+        (await nameInTenantDatabaseAsync(id)).ShouldBe("renamed");
     }
 
     [Fact]

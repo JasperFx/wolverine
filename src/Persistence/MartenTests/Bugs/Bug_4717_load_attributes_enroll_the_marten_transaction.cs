@@ -75,6 +75,25 @@ public static class RenameMartenThingExplicitlyHandler
     }
 }
 
+public record RenameMartenThingsFromPlan(string Name);
+
+public class AllMartenThings : QueryListPlan<MartenThing>
+{
+    public override IQueryable<MartenThing> Query(IQuerySession session) => session.Query<MartenThing>();
+}
+
+// GH-6366. The session is only reached through the plan Load returns
+[WolverineIgnore]
+public static class RenameMartenThingsFromPlanHandler
+{
+    public static AllMartenThings Load(RenameMartenThingsFromPlan command) => new();
+
+    public static void Handle(RenameMartenThingsFromPlan command, IReadOnlyList<MartenThing> things)
+    {
+        foreach (var thing in things) thing.Name = command.Name;
+    }
+}
+
 public class Bug_4717_load_attributes_enroll_the_marten_transaction : IAsyncLifetime
 {
     private IHost _host = null!;
@@ -87,7 +106,8 @@ public class Bug_4717_load_attributes_enroll_the_marten_transaction : IAsyncLife
                 opts.Discovery.DisableConventionalDiscovery()
                     .IncludeType(typeof(RenameMartenThingHandler))
                     .IncludeType(typeof(ListMartenThingsHandler))
-                    .IncludeType(typeof(RenameMartenThingExplicitlyHandler));
+                    .IncludeType(typeof(RenameMartenThingExplicitlyHandler))
+                    .IncludeType(typeof(RenameMartenThingsFromPlanHandler));
 
                 opts.Services.AddMarten(m =>
                 {
@@ -146,6 +166,17 @@ public class Bug_4717_load_attributes_enroll_the_marten_transaction : IAsyncLife
         // IsTransactional alone would pass on a flag set without frames -- see GH-4716.
         chainFor<RenameMartenThing>().Postprocessors.OfType<MethodCall>()
             .ShouldContain(x => x.Method.Name == nameof(IDocumentSession.SaveChangesAsync));
+    }
+
+    [Fact]
+    public void a_query_plan_returned_from_load_gets_the_commit()
+    {
+        var chain = chainFor<RenameMartenThingsFromPlan>();
+
+        chain.Postprocessors.OfType<MethodCall>()
+            .ShouldContain(x => x.Method.Name == nameof(IDocumentSession.SaveChangesAsync));
+
+        chain.IsTransactional.ShouldBeTrue();
     }
 
     [Fact]

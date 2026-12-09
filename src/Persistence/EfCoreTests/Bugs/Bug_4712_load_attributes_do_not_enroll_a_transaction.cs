@@ -62,6 +62,8 @@ public class Bug_4712_load_attributes_do_not_enroll_a_transaction : IAsyncLifeti
                 opts.Discovery.DisableConventionalDiscovery()
                     .IncludeType(typeof(RenamerHandler))
                     .IncludeType(typeof(LoadedPlanHandler))
+                    .IncludeType(typeof(LoadedPlanTupleHandler))
+                    .IncludeType(typeof(LoadNothingPersistentHandler))
                     .IncludeType(typeof(NoPersistenceHandler));
 
                 opts.Services.AddDbContextWithWolverineIntegration<RenamerDbContext>(o =>
@@ -124,6 +126,8 @@ public class Bug_4712_load_attributes_do_not_enroll_a_transaction : IAsyncLifeti
     [InlineData(typeof(RenameFirstOrDefault))]
     [InlineData(typeof(RenameQueryable))]
     [InlineData(typeof(RenameSpecification))]
+    [InlineData(typeof(RenameLoadedPlan))]
+    [InlineData(typeof(RenameLoadedPlanTuple))]
     public void a_load_attribute_makes_the_chain_transactional(Type messageType)
     {
         _host.GetRuntime().Handlers.HandlerFor(messageType);
@@ -206,17 +210,32 @@ public class Bug_4712_load_attributes_do_not_enroll_a_transaction : IAsyncLifeti
         (await nameOfAsync(id)).ShouldBe("renamed");
     }
 
-    /// <summary>
-    /// The one shape in the reporter's matrix this fix does NOT reach. A query plan returned from a
-    /// <c>Load</c> method carries no attribute -- EFCoreQuerySpecificationPolicy injects its frame during
-    /// codegen, as an IMethodPreCompilationPolicy, long after every IChainPolicy has run and with nothing on
-    /// the chain to detect. Asserted as it actually behaves so the gap is recorded rather than assumed
-    /// fixed; see the note in the PR.
-    /// </summary>
+    // GH-6366. The last row of the reporter's matrix, left as a known gap by the first fix. A plan returned from Load
+    // carries no attribute, so it is recognised from the step's return value instead.
     [Fact]
-    public void a_query_plan_returned_from_load_is_still_not_detected()
+    public async Task a_query_plan_returned_from_load_saves_the_mutation()
     {
-        sourceFor<RenameLoadedPlan>().ShouldNotContain("SaveChangesAsync");
+        var id = await seedAsync();
+
+        await _host.InvokeMessageAndWaitAsync(new RenameLoadedPlan());
+
+        (await nameOfAsync(id)).ShouldBe("renamed");
+    }
+
+    [Fact]
+    public async Task a_query_plan_returned_in_a_tuple_from_load_async_saves_the_mutation()
+    {
+        var id = await seedAsync();
+
+        await _host.InvokeMessageAndWaitAsync(new RenameLoadedPlanTuple(id));
+
+        (await nameOfAsync(id)).ShouldBe("renamed");
+    }
+
+    [Fact]
+    public void a_load_that_returns_no_query_plan_is_left_alone()
+    {
+        sourceFor<LoadNothingPersistent>().ShouldNotContain("SaveChangesAsync");
     }
 
     [Fact]
@@ -266,6 +285,10 @@ public record RenameQueryable;
 public record RenameSpecification;
 
 public record RenameLoadedPlan;
+
+public record RenameLoadedPlanTuple(Guid Id);
+
+public record LoadNothingPersistent(Guid Id);
 
 public record RenameWithDbContext(Guid Id);
 
@@ -361,6 +384,44 @@ public static class LoadedPlanHandler
     public static void Handle(RenameLoadedPlan cmd, IReadOnlyList<RenamerItem> items)
     {
         foreach (var item in items) item.Name = "renamed";
+    }
+}
+
+public class RenamerItemById : QueryPlan<RenamerDbContext, RenamerItem>
+{
+    private readonly Guid _id;
+
+    public RenamerItemById(Guid id)
+    {
+        _id = id;
+    }
+
+    public override IQueryable<RenamerItem> Query(RenamerDbContext dbContext) =>
+        dbContext.Set<RenamerItem>().Where(x => x.Id == _id);
+}
+
+public record RenamerLookupKey(Guid Id);
+
+[WolverineIgnore]
+public static class LoadedPlanTupleHandler
+{
+    public static Task<(RenamerItemById, RenamerLookupKey)> LoadAsync(RenameLoadedPlanTuple cmd) =>
+        Task.FromResult((new RenamerItemById(cmd.Id), new RenamerLookupKey(cmd.Id)));
+
+    public static void Handle(RenameLoadedPlanTuple cmd, RenamerItem? item, RenamerLookupKey key)
+    {
+        if (item != null) item.Name = "renamed";
+    }
+}
+
+// A Load that returns something other than a query plan claims nothing
+[WolverineIgnore]
+public static class LoadNothingPersistentHandler
+{
+    public static RenamerLookupKey Load(LoadNothingPersistent cmd) => new(cmd.Id);
+
+    public static void Handle(LoadNothingPersistent cmd, RenamerLookupKey key)
+    {
     }
 }
 
