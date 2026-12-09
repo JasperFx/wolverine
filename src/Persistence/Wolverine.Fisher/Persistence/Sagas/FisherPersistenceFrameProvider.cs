@@ -273,6 +273,29 @@ internal partial class FisherPersistenceFrameProvider : IPersistenceFrameProvide
         return new LoadDocumentFrame(actorType, actorId) { InMemoryActor = true };
     }
 
+    // GH-6359. Load an actor document, with its revision, for a slot loading its actors at start. Without it a slot
+    // left every registered Fisher actor to be loaded by its next message
+    [UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "Actor types are classes rooted by handler discovery, and a generic method closed over a reference type shares canonical code.")]
+    public async Task<Saga?> LoadActorAsync(IWolverineRuntime runtime, Type actorType, object id, string? tenantId,
+        CancellationToken token)
+    {
+        if (runtime.Services.GetService(typeof(IDocumentStore)) is not IDocumentStore store) return null;
+
+        await using var session = tenantId == null ? store.QuerySession() : store.QuerySession(tenantId);
+        var method = typeof(FisherPersistenceFrameProvider)
+            .GetMethod(nameof(loadActorAsync), BindingFlags.Static | BindingFlags.NonPublic)!
+            .MakeGenericMethod(actorType);
+
+        return await ((Task<Saga?>)method.Invoke(null, [session, id, token])!).ConfigureAwait(false);
+    }
+
+    private static async Task<Saga?> loadActorAsync<TActor>(IQuerySession session, object id, CancellationToken token)
+        where TActor : notnull
+    {
+        return await session.LoadAsync<TActor>(id, token).ConfigureAwait(false) as Saga;
+    }
+
     public Frame DetermineInsertFrame(Variable saga, IServiceContainer container)
     {
         return new DocumentSessionOperationFrame(saga, nameof(IDocumentSession.Insert));

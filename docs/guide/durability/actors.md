@@ -76,7 +76,8 @@ using var host = await Host.CreateDefaultBuilder()
 <!-- Jeremy to review -->
 The actor topology is an ordinary global partitioned topology, so anything that works there works here: PostgreSQL or
 SQL Server queues as in the sample above, or Rabbit MQ, Amazon SQS, Azure Service Bus, Kafka and the rest through their
-own `UseSharded...()` methods. Wolverine adds every message type your actors handle to it for you.
+own `UseSharded...()` methods. Wolverine adds every message type your actors handle to it for you. Fisher
+applications use SQLite queues, see [Actors on Polecat and Fisher](#actors-on-polecat-and-fisher).
 
 The node that owns a slot keeps the slot's actors in memory and runs each actor's messages one at a time, in order, in
 the actor's own mailbox on the slot's local queue. A message for an actor in a slot this node owns, which includes every
@@ -97,7 +98,32 @@ A few things to know:
 * The actor topology has to be durable, and can't use `ProcessInParallelWithNativeAcks()`, which takes away the local
   queues the actors' mailboxes run on
 * `UseActors()` adds two tables to your main message store, `wolverine_actors` and `wolverine_actor_reminders`, on
-  PostgreSQL and SQL Server. Applications that don't use actors get no schema change at all
+  PostgreSQL, SQL Server and SQLite. Applications that don't use actors get no schema change at all
+
+### Actors on Polecat and Fisher <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+Polecat and Fisher hold actors just like Marten does. Document actors must implement `JasperFx.IRevisioned`,
+event-sourced actors use their stream version, and the registry and reminders live in the store's own message
+storage. When an actor's message moves a reminder forward, that change commits in the same Polecat or Fisher
+transaction as the actor's state. The one exception is a session on a tenant database, which can't reach the main
+store's reminder table, so the reminder change is written right after the commit instead.
+
+With Polecat, the slots can sit on SQL Server queues in the same database with `t.UseShardedSqlServerQueues(...)`, or
+on any broker. With Fisher, `t.UseShardedSqliteQueues(...)` puts the slots in the Fisher file itself. A SQLite file has
+only one writer, so a Fisher application runs its actors on a single node in `DurabilityMode.Solo`:
+
+```cs
+opts.Services.AddFisher(m => m.Connection("Data Source=app.db"))
+    .IntegrateWithWolverine();
+
+opts.Durability.Mode = DurabilityMode.Solo;
+
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedSqliteQueues("actors", 4));
+});
+```
 
 ## Writing an Actor
 

@@ -6,8 +6,8 @@ using Wolverine.Actors;
 namespace Wolverine.RDBMS.Actors;
 
 /// <summary>
-///     GH-6256. The <c>wolverine_actors</c> registry over plain parameterized SQL that PostgreSQL and SQL Server both
-///     accept, like the recurring message store: no provider-specific upsert, and the provider's duplicate-key
+///     GH-6256. The <c>wolverine_actors</c> registry over plain parameterized SQL that PostgreSQL, SQL Server and
+///     SQLite (GH-6359) accept, like the recurring message store: no provider-specific upsert, and the provider's duplicate-key
 ///     classifier settles the one real race, two nodes inserting the same row.
 /// </summary>
 internal sealed partial class RdbmsActorStore : IActorStore
@@ -16,6 +16,7 @@ internal sealed partial class RdbmsActorStore : IActorStore
     private readonly string _table;
     private readonly string _reminders;
     private readonly Func<Exception, bool> _isUniqueConstraintViolation;
+    private readonly bool _pageWithLimit;
 
     private const string Fields =
         $"{DatabaseConstants.ActorUri}, {DatabaseConstants.ActorAlias}, {DatabaseConstants.ActorId}, " +
@@ -24,12 +25,13 @@ internal sealed partial class RdbmsActorStore : IActorStore
         $"{DatabaseConstants.KeepUntil}";
 
     public RdbmsActorStore(DbDataSource dataSource, string actorsTable, string remindersTable,
-        Func<Exception, bool> isUniqueConstraintViolation)
+        Func<Exception, bool> isUniqueConstraintViolation, bool pageWithLimit = false)
     {
         _dataSource = dataSource;
         _table = actorsTable;
         _reminders = remindersTable;
         _isUniqueConstraintViolation = isUniqueConstraintViolation;
+        _pageWithLimit = pageWithLimit;
     }
 
     public bool Enabled => true;
@@ -204,7 +206,7 @@ internal sealed partial class RdbmsActorStore : IActorStore
 
         await using var page = bind(_dataSource.CreateCommand(
                 $"select {Fields} from {_table}{filter} order by {DatabaseConstants.ActorUri} " +
-                "offset @skip rows fetch next @take rows only"))
+                (_pageWithLimit ? "limit @take offset @skip" : "offset @skip rows fetch next @take rows only")))
             .With("skip", (long)(pageNumber - 1) * pageSize)
             .With("take", (long)pageSize);
 

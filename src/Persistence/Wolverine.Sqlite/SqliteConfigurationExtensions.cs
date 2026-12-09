@@ -6,6 +6,7 @@ using Microsoft.Data.Sqlite;
 using Wolverine.Configuration;
 using Wolverine.Persistence.Durability;
 using Wolverine.RDBMS.MultiTenancy;
+using Wolverine.Runtime.Partitioning;
 using Wolverine.Sqlite.Transport;
 
 namespace Wolverine.Sqlite;
@@ -229,5 +230,31 @@ public static class SqliteConfigurationExtensions
         publishing.To(queue.Uri);
 
         return new SqliteSubscriberConfiguration(queue);
+    }
+
+    /// <summary>
+    /// GH-6359. Use sharded SQLite queues for global partitioned message processing, such as the slots of Fisher
+    /// actors. Queues will be named baseName1, baseName2, etc. A SQLite file has one writer, so run the host in Solo
+    /// durability mode
+    /// </summary>
+    /// <param name="topology"></param>
+    /// <param name="baseName"></param>
+    /// <param name="numberOfEndpoints"></param>
+    /// <param name="configure"></param>
+    /// <returns></returns>
+    public static GlobalPartitionedMessageTopology UseShardedSqliteQueues(
+        this GlobalPartitionedMessageTopology topology, string baseName, int numberOfEndpoints,
+        Action<PartitionedMessageTopologyWithDatabaseQueues>? configure = null)
+    {
+        topology.SetExternalTopology(opts =>
+        {
+            var t = new PartitionedMessageTopologyWithDatabaseQueues(opts, PartitionSlots.Five, baseName,
+                numberOfEndpoints);
+            t.ConfigureListening(x => { });
+            configure?.Invoke(t);
+            return t;
+        }, baseName);
+
+        return topology;
     }
 }

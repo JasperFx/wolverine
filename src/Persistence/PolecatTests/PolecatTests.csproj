@@ -39,6 +39,8 @@
     </ItemGroup>
 
     <ItemGroup>
+        <!-- GH-6359: the actor specifications of this store -->
+        <ProjectReference Include="..\..\Wolverine.Actors\Wolverine.Actors.csproj" />
         <ProjectReference Include="..\Wolverine.Polecat\Wolverine.Polecat.csproj"/>
         <ProjectReference Include="..\..\Http\Wolverine.Http.Polecat\Wolverine.Http.Polecat.csproj" />
         <ProjectReference Include="..\..\Testing\Wolverine.ComplianceTests\Wolverine.ComplianceTests.csproj" />
