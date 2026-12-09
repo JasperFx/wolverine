@@ -150,12 +150,13 @@ internal class EventCaptureActionSource : IReturnVariableActionSource
             // way the Events/EventsToAppend path already does with WrapIfNotNull, rather than
             // letting the null reach IEventStream.AppendOne, which throws ArgumentNullException
             // from inside the store.
-            yield return couldBeNull(_variable.VariableType) ? append.WrapIfNotNull(_variable) : append;
+            yield return CouldBeNull(_variable.VariableType) ? append.WrapIfNotNull(_variable) : append;
         }
 
         // A non-nullable struct event can never be null, and `!= null` against one is not even
-        // legal C# — emit the guard only where a null is representable.
-        private static bool couldBeNull(Type type)
+        // legal C# — emit the guard only where a null is representable. GH-6371: shared with the
+        // DCB twin, BoundaryEventCaptureActionSource.
+        internal static bool CouldBeNull(Type type)
             => !type.IsValueType || Nullable.GetUnderlyingType(type) is not null;
     }
 }
