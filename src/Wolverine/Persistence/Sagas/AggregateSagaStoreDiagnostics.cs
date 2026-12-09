@@ -11,7 +11,7 @@ namespace Wolverine.Persistence.Sagas;
 /// Internal fan-out implementation of <see cref="ISagaStoreDiagnostics"/>
 /// used when a Wolverine host registers more than one saga storage —
 /// e.g. Marten for one set of saga types and EF Core for another.
-/// Routes <see cref="ReadSagaAsync"/> and
+/// Routes <see cref="ReadSagaAsync(string, object, CancellationToken)"/> and
 /// <see cref="ListSagaInstancesAsync"/> to whichever child storage owns
 /// the requested saga type, and concatenates
 /// <see cref="GetRegisteredSagasAsync"/> across all children so the
@@ -143,8 +143,35 @@ internal sealed class AggregateSagaStoreDiagnostics : ISagaStoreDiagnostics, ISa
         return false;
     }
 
-    public async Task<SagaTerminationResult> CompleteSagaAsync(string sagaTypeName, object identity, string reason,
+    public Task<SagaTerminationResult> CompleteSagaAsync(string sagaTypeName, object identity, string reason,
         CancellationToken ct)
+    {
+        return CompleteSagaAsync(sagaTypeName, identity, reason, null, ct);
+    }
+
+    // GH-6336: tenant-aware completion and reads route like the rest, to the storage that owns the saga type
+
+    public bool SupportsSagaCompletion(string sagaTypeName, string? tenantId)
+    {
+        foreach (var child in _children)
+        {
+            if (child.SupportsSagaCompletion(sagaTypeName, tenantId)) return true;
+        }
+
+        return false;
+    }
+
+    public async Task<SagaInstanceState?> ReadSagaAsync(string sagaTypeName, object identity, string? tenantId,
+        CancellationToken ct)
+    {
+        var routes = await ensureRoutesAsync(ct).ConfigureAwait(false);
+        return routes.TryGetValue(sagaTypeName, out var child)
+            ? await child.ReadSagaAsync(sagaTypeName, identity, tenantId, ct).ConfigureAwait(false)
+            : null;
+    }
+
+    public async Task<SagaTerminationResult> CompleteSagaAsync(string sagaTypeName, object identity, string reason,
+        string? tenantId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(identity);
         if (string.IsNullOrWhiteSpace(reason))
@@ -158,13 +185,16 @@ internal sealed class AggregateSagaStoreDiagnostics : ISagaStoreDiagnostics, ISa
             throw new NotSupportedException($"No saga storage in this service keeps sagas of type {sagaTypeName}.");
         }
 
-        var result = await child.CompleteSagaAsync(sagaTypeName, identity, reason, ct).ConfigureAwait(false);
+        var tenant = SagaTermination.TenantOf(tenantId);
+        var result = tenant == null
+            ? await child.CompleteSagaAsync(sagaTypeName, identity, reason, ct).ConfigureAwait(false)
+            : await child.CompleteSagaAsync(sagaTypeName, identity, reason, tenant, ct).ConfigureAwait(false);
 
         if (result.Terminated && _runtime != null)
         {
             _runtime.Logger.LogInformation(
-                "Saga {SagaType} with identity {SagaId} was completed from outside its handlers ({Outcome}): {Reason}",
-                result.SagaTypeName, identity, result.Outcome, reason);
+                "Saga {SagaType} with identity {SagaId} (tenant {TenantId}) was completed from outside its handlers ({Outcome}): {Reason}",
+                result.SagaTypeName, identity, tenant ?? "default", result.Outcome, reason);
         }
 
         return result;

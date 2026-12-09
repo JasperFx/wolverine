@@ -85,14 +85,25 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
 
     [UnconditionalSuppressMessage("AOT", "IL3050",
         Justification = "Runs in a native image. Saga state types are classes rooted by handler discovery, and a generic method closed over a reference type shares canonical code, so no new native code is needed. Same suppression the Marten-only copy carried (GH-5142).")]
-    public async Task<SagaInstanceState?> ReadSagaAsync(string sagaTypeName, object identity, CancellationToken ct)
+    public Task<SagaInstanceState?> ReadSagaAsync(string sagaTypeName, object identity, CancellationToken ct)
+        => ReadSagaAsync(sagaTypeName, identity, null, ct);
+
+    /// <summary>
+    ///     GH-6336. Read a saga from a session for its tenant, which every document store opens for conjoined and
+    ///     database-per-tenant tenancy alike
+    /// </summary>
+    [UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "Runs in a native image. Saga state types are classes rooted by handler discovery, and a generic method closed over a reference type shares canonical code, so no new native code is needed. Same suppression the Marten-only copy carried (GH-5142).")]
+    public async Task<SagaInstanceState?> ReadSagaAsync(string sagaTypeName, object identity, string? tenantId,
+        CancellationToken ct)
     {
         if (!sagaIndex().TryGetValue(sagaTypeName, out var entry)) return null;
 
         var coercedId = coerceIdentity(identity, entry.IdType);
         if (coercedId is null) return null;
 
-        await using var session = _sessions.QuerySession();
+        var tenant = SagaTermination.TenantOf(tenantId);
+        await using var session = tenant == null ? _sessions.QuerySession() : _sessions.QuerySession(tenant);
 
         // The saga type is only known at runtime, so close the generic load over it. Every store overrides
         // IDocumentReadOperations.LoadAsync<T>(object) to resolve its own identity types — int, long and
@@ -107,7 +118,7 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
         // GH-5415: an event-sourced saga the application keeps Live has no snapshot to load, so aggregate its stream
         if (saga is null && entry.SagaType.CanBeCastTo<EventSourcedSaga>())
         {
-            saga = await aggregateAsync(entry.SagaType, identity, 0, null, ct).ConfigureAwait(false);
+            saga = await aggregateAsync(entry.SagaType, identity, 0, null, ct, tenant).ConfigureAwait(false);
         }
 
         return saga is null ? null : buildInstance(entry.SagaType, identity, saga);
@@ -207,10 +218,20 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
 
     [UnconditionalSuppressMessage("AOT", "IL3050",
         Justification = "Saga state types are classes rooted by handler discovery, and a generic method closed over a reference type shares canonical code.")]
-    public async Task<SagaTerminationResult> CompleteSagaAsync(string sagaTypeName, object identity, string reason,
+    public Task<SagaTerminationResult> CompleteSagaAsync(string sagaTypeName, object identity, string reason,
         CancellationToken ct)
+        => CompleteSagaAsync(sagaTypeName, identity, reason, null, ct);
+
+    // GH-6336. Every document store opens a session for a tenant, under conjoined and database-per-tenant tenancy alike
+    public bool SupportsSagaCompletion(string sagaTypeName, string? tenantId) => SupportsSagaCompletion(sagaTypeName);
+
+    [UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "Saga state types are classes rooted by handler discovery, and a generic method closed over a reference type shares canonical code.")]
+    public async Task<SagaTerminationResult> CompleteSagaAsync(string sagaTypeName, object identity, string reason,
+        string? tenantId, CancellationToken ct)
     {
         if (!SupportsSagaCompletion(sagaTypeName)) throw SagaTermination.NotSupported(sagaTypeName, _storeName);
+        var tenant = SagaTermination.TenantOf(tenantId);
         var entry = sagaIndex()[sagaTypeName];
 
         var coercedId = coerceIdentity(identity, entry.IdType);
@@ -226,14 +247,14 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
             task = (Task<SagaTerminationOutcome>)typeof(DocumentStoreSagaStoreDiagnostics)
                 .GetMethod(nameof(completeEventSourcedAsync), BindingFlags.Static | BindingFlags.NonPublic)!
                 .MakeGenericMethod(entry.SagaType)
-                .Invoke(null, [_sessions, EventSessionAccess.StreamIdentityOf(coercedId), reason, ct])!;
+                .Invoke(null, [_sessions, EventSessionAccess.StreamIdentityOf(coercedId), reason, tenant, ct])!;
         }
         else
         {
             task = (Task<SagaTerminationOutcome>)typeof(DocumentStoreSagaStoreDiagnostics)
                 .GetMethod(nameof(completeDocumentAsync), BindingFlags.Static | BindingFlags.NonPublic)!
                 .MakeGenericMethod(entry.SagaType)
-                .Invoke(null, [_sessions, coercedId, SagaTermination.IsRetained(entry.SagaType, _runtime.Options), ct])!;
+                .Invoke(null, [_sessions, coercedId, SagaTermination.IsRetained(entry.SagaType, _runtime.Options), tenant, ct])!;
         }
 
         var outcome = await task.ConfigureAwait(false);
@@ -241,7 +262,7 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
         // An archived stream ([ArchiveWhenCompleted]) is out of FetchForWriting's sight on some stores, though its
         // completed snapshot is still there to read
         if (outcome == SagaTerminationOutcome.NotFound && entry.SagaType.CanBeCastTo<EventSourcedSaga>() &&
-            await ReadSagaAsync(sagaTypeName, coercedId, ct).ConfigureAwait(false) is { IsCompleted: true })
+            await ReadSagaAsync(sagaTypeName, coercedId, tenant, ct).ConfigureAwait(false) is { IsCompleted: true })
         {
             outcome = SagaTerminationOutcome.AlreadyCompleted;
         }
@@ -250,9 +271,9 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
     }
 
     private static async Task<SagaTerminationOutcome> completeDocumentAsync<TSaga>(IDocumentSessionFactory sessions,
-        object id, bool retained, CancellationToken ct) where TSaga : Saga
+        object id, bool retained, string? tenant, CancellationToken ct) where TSaga : Saga
     {
-        await using var session = sessions.LightweightSession();
+        await using var session = tenant == null ? sessions.LightweightSession() : sessions.LightweightSession(tenant);
         var saga = await session.LoadAsync<TSaga>(id, ct).ConfigureAwait(false);
         if (saga is null) return SagaTerminationOutcome.NotFound;
         if (saga.IsCompleted()) return SagaTerminationOutcome.AlreadyCompleted;

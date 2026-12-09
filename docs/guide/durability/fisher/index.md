@@ -76,6 +76,11 @@ builder.Host.UseWolverine(opts =>
 * Make Fisher the active [saga storage](/guide/durability/sagas) for Wolverine
 * Add transactional middleware using Fisher to your Wolverine application
 
+<!-- Jeremy to review -->
+
+See [Fisher as Transactional Outbox](/guide/durability/fisher/outbox) for publishing messages through `IFisherOutbox`
+from handlers, MVC controllers, Minimal API endpoints, and sessions you open yourself.
+
 ## Prefixing native SQLite queue tables <Badge type="tip" text="6.50" />
 
 SQLite doesn't have schemas, so when you want separate sets of Wolverine tables living in the same Fisher

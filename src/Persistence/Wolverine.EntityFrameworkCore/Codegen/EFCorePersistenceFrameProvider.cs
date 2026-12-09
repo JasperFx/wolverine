@@ -45,7 +45,7 @@ namespace Wolverine.EntityFrameworkCore.Codegen;
     Justification = "EFCore codegen frame provider — MakeGenericMethod over EfCoreStorageActionApplier's helpers, closed at codegen time over entity / DbContext types mapped in a registered DbContext. See AOT guide.")]
 [UnconditionalSuppressMessage("AOT", "IL3050",
     Justification = "EFCore codegen frame provider — closed generics over runtime DbContext / entity types at codegen time. See AOT guide.")]
-internal class EFCorePersistenceFrameProvider : IPersistenceFrameProvider
+internal partial class EFCorePersistenceFrameProvider : IPersistenceFrameProvider, IActorPersistenceSupport
 {
     /// <summary>
     ///     GH-5572. Completed sagas can be retained, as long as the DbContext maps <see cref="Saga.CompletedAt" />:

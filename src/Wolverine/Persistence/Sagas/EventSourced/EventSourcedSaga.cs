@@ -85,7 +85,7 @@ public sealed record SagaCompleted
 {
     /// <summary>
     /// GH-5839. Why the saga was completed, when an operator completed it from outside its handlers
-    /// (<see cref="ISagaStoreDiagnostics.CompleteSagaAsync" />). Null when a handler completed it.
+    /// (<see cref="ISagaStoreDiagnostics.CompleteSagaAsync(string, object, string, CancellationToken)" />). Null when a handler completed it.
     /// </summary>
     public string? Reason { get; init; }
 }

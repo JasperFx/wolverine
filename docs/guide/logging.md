@@ -633,6 +633,17 @@ public const string TooManySenderFailures = "TooManySenderFailures";
 public const string SagaId = "wolverine.saga.id";
 
 /// <summary>
+/// GH-6343. Activity tag for the identity of the actor a message is for, <c>actor://{name}/{id}</c>. On spans only,
+/// never on a metric, so a trace can be found by actor
+/// </summary>
+public const string ActorId = "wolverine.actor.id";
+
+/// <summary>
+/// GH-6343. Activity tag for the alias of the actor type a message is for
+/// </summary>
+public const string ActorAlias = "wolverine.actor.alias";
+
+/// <summary>
 /// Activity tag set when an envelope being processed carries a
 /// <see cref="Envelope.ScheduledTime"/> — i.e. it was previously
 /// scheduled for delayed delivery (saga timeout, deferred command,
@@ -1216,6 +1227,13 @@ observability tooling (the rows above that say "only" list their complete tag se
 | `tenant.id`           | The tenant id (when the message is tenant-scoped)                                       |
 | `source`              | The Wolverine `ServiceName` of the application emitting the metric                      |
 | `schedule.name`       | The `opts.Schedules` recurring schedule that published the occurrence (occurrences only) |
+
+<!-- Jeremy to review -->
+When an [actor](/guide/durability/actors) handles the message, `wolverine.execution.time`, `wolverine.messages.succeeded`,
+`wolverine.execution.failure` and `wolverine.dead_letter_queue` also carry `wolverine.actor.alias` <Badge type="tip" text="7.0" />,
+so latency and failures can be read per actor type and message type. The actor's own id is never a metric tag; it's on
+the handling span as `wolverine.actor.id`. The actor runtime's own instruments are listed in the
+[actors guide](/guide/durability/actors#metrics-and-tracing).
 
 The `wolverine.execution.failure` instrument additionally carries an `exception.type` tag. You can attach your
 own per-message tags with [`Envelope.SetMetricsTag`](#additional-metrics-tags).

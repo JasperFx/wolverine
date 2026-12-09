@@ -7,6 +7,7 @@ using JasperFx.Documents;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Wolverine.Configuration.Capabilities;
+using Wolverine.EntityFrameworkCore.Internals;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime;
 
@@ -72,12 +73,18 @@ internal sealed class EFCoreSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
         return Task.FromResult<IReadOnlyList<SagaDescriptor>>(descriptors);
     }
 
-    public async Task<SagaInstanceState?> ReadSagaAsync(string sagaTypeName, object identity, CancellationToken ct)
+    public Task<SagaInstanceState?> ReadSagaAsync(string sagaTypeName, object identity, CancellationToken ct)
+        => ReadSagaAsync(sagaTypeName, identity, null, ct);
+
+    public async Task<SagaInstanceState?> ReadSagaAsync(string sagaTypeName, object identity, string? tenantId,
+        CancellationToken ct)
     {
         if (!sagaIndex().TryGetValue(sagaTypeName, out var pair)) return null;
 
         using var scope = _services.CreateScope();
-        var dbContext = (DbContext)scope.ServiceProvider.GetRequiredService(pair.dbContextType);
+        await using var tenanted = await TenantDbContext.ForAsync(scope, pair.dbContextType, tenantId, ct)
+            .ConfigureAwait(false);
+        var dbContext = tenanted.Context;
 
         // dbContext.Set<TSaga>() and Set<TSaga>().FindAsync(id, ct) are
         // both generic; reflection dispatch is the simplest way to
@@ -190,8 +197,16 @@ internal sealed class EFCoreSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
     public bool SupportsSagaCompletion(string sagaTypeName)
         => sagaIndex().TryGetValue(sagaTypeName, out var pair) && pair.sagaType.CanBeCastTo<global::Wolverine.Saga>();
 
-    public async Task<SagaTerminationResult> CompleteSagaAsync(string sagaTypeName, object identity, string reason,
+    public Task<SagaTerminationResult> CompleteSagaAsync(string sagaTypeName, object identity, string reason,
         CancellationToken ct)
+        => CompleteSagaAsync(sagaTypeName, identity, reason, null, ct);
+
+    // GH-6336. A tenant's saga is completed through the tenant's DbContext under Wolverine-managed multi-tenancy, and
+    // through the one DbContext otherwise, where every tenant's sagas are kept
+    public bool SupportsSagaCompletion(string sagaTypeName, string? tenantId) => SupportsSagaCompletion(sagaTypeName);
+
+    public async Task<SagaTerminationResult> CompleteSagaAsync(string sagaTypeName, object identity, string reason,
+        string? tenantId, CancellationToken ct)
     {
         if (!SupportsSagaCompletion(sagaTypeName))
         {
@@ -201,7 +216,9 @@ internal sealed class EFCoreSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
         var pair = sagaIndex()[sagaTypeName];
 
         using var scope = _services.CreateScope();
-        var dbContext = (DbContext)scope.ServiceProvider.GetRequiredService(pair.dbContextType);
+        await using var tenanted = await TenantDbContext.ForAsync(scope, pair.dbContextType, tenantId, ct)
+            .ConfigureAwait(false);
+        var dbContext = tenanted.Context;
 
         var id = coerceIdentity(identity, expectedIdType(dbContext, pair.sagaType));
         if (id is null)
@@ -482,4 +499,57 @@ internal sealed class EFCoreSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
             return index;
         }
     }
+}
+
+/// <summary>
+/// GH-6336. The DbContext that keeps a tenant's sagas: built for the tenant by Wolverine-managed multi-tenancy
+/// (<see cref="IDbContextBuilder{T}" />), or the DbContext the container resolves for no tenant, the default tenant, or
+/// a DbContext that is not multi-tenanted. A context built here belongs to this and is disposed with it.
+/// </summary>
+[UnconditionalSuppressMessage("Trimming", "IL2060",
+    Justification = "Closes a helper over the saga's DbContext type, which persistence registration roots.")]
+[UnconditionalSuppressMessage("AOT", "IL3050",
+    Justification = "Closes a helper over the saga's DbContext type, which persistence registration roots.")]
+internal sealed class TenantDbContext : IAsyncDisposable
+{
+    private readonly bool _owned;
+
+    private TenantDbContext(DbContext context, bool owned)
+    {
+        Context = context;
+        _owned = owned;
+    }
+
+    public DbContext Context { get; }
+
+    public static async ValueTask<TenantDbContext> ForAsync(IServiceScope scope, Type dbContextType, string? tenantId,
+        CancellationToken ct)
+    {
+        var tenant = SagaTermination.TenantOf(tenantId);
+        if (tenant != null)
+        {
+            var builderType = typeof(IDbContextBuilder<>).MakeGenericType(dbContextType);
+            if (scope.ServiceProvider.GetService(builderType) is { } builder)
+            {
+                var task = (Task<DbContext>)typeof(TenantDbContext)
+                    .GetMethod(nameof(buildAsync), BindingFlags.Static | BindingFlags.NonPublic)!
+                    .MakeGenericMethod(dbContextType)
+                    .Invoke(null, [builder, tenant, ct])!;
+                return new TenantDbContext(await task.ConfigureAwait(false), true);
+            }
+        }
+
+        var service = scope.ServiceProvider.GetRequiredService(dbContextType);
+        return service is IDbContextBuilder main
+            ? new TenantDbContext(main.BuildForMain(), true)
+            : new TenantDbContext((DbContext)service, false);
+    }
+
+    private static async Task<DbContext> buildAsync<T>(IDbContextBuilder<T> builder, string tenant,
+        CancellationToken ct) where T : DbContext
+    {
+        return await builder.BuildAsync(tenant, ct).ConfigureAwait(false);
+    }
+
+    public ValueTask DisposeAsync() => _owned ? Context.DisposeAsync() : ValueTask.CompletedTask;
 }
