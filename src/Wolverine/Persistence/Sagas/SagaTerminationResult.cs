@@ -1,9 +1,11 @@
+using JasperFx;
 using JasperFx.Core.Reflection;
+using JasperFx.Documents;
 
 namespace Wolverine.Persistence.Sagas;
 
 /// <summary>
-/// GH-5839. What <see cref="ISagaStoreDiagnostics.CompleteSagaAsync" /> did to one saga instance.
+/// GH-5839. What <see cref="ISagaStoreDiagnostics.CompleteSagaAsync(string, object, string, CancellationToken)" /> did to one saga instance.
 /// </summary>
 public enum SagaTerminationOutcome
 {
@@ -30,7 +32,7 @@ public enum SagaTerminationOutcome
 }
 
 /// <summary>
-/// GH-5839. The answer to <see cref="ISagaStoreDiagnostics.CompleteSagaAsync" />.
+/// GH-5839. The answer to <see cref="ISagaStoreDiagnostics.CompleteSagaAsync(string, object, string, CancellationToken)" />.
 /// </summary>
 /// <param name="SagaTypeName">The saga type's full name in code.</param>
 /// <param name="Identity">The saga identity as the caller gave it.</param>
@@ -66,6 +68,27 @@ public static class SagaTermination
         SagaRetention.MarkCompleted(saga);
         saga.LastModified = DateTimeOffset.UtcNow;
     }
+
+    /// <summary>
+    /// GH-6336. The tenant a tenant-aware completion or read should act on: null for no tenant, an empty one or the
+    /// default tenant (<c>*DEFAULT*</c>), the tenant id otherwise.
+    /// </summary>
+    public static string? TenantOf(string? tenantId)
+    {
+        var tenant = DocumentQueryOptions.NormalizeTenantId(tenantId);
+        if (tenant == null || tenant == StorageConstants.DefaultTenantId ||
+            tenant.Equals(Wolverine.Transports.TransportConstants.Default, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return tenant;
+    }
+
+    /// <summary>
+    /// GH-6336. Whether a tenant-aware completion or read names no tenant, or the default one.
+    /// </summary>
+    public static bool IsDefaultTenant(string? tenantId) => TenantOf(tenantId) == null;
 
     /// <summary>
     /// The refusal for a saga type that <paramref name="storage" /> does not keep, or cannot complete.

@@ -17,7 +17,14 @@ public enum ActorStatus
     /// <summary>
     ///     Finished. Only a declared actor keeps its row once it completes, so it is never started again
     /// </summary>
-    Completed
+    Completed,
+
+    /// <summary>
+    ///     GH-6339. Held still by <c>IActorRegistry.PauseAsync()</c>: its mailbox is not dispatched, its messages wait in
+    ///     order, and its reminders wait, until <c>IActorRegistry.ResumeAsync()</c>. Recorded on the registry row, so the
+    ///     slot's next owner holds it too
+    /// </summary>
+    Paused
 }
 
 /// <summary>
@@ -58,6 +65,11 @@ public sealed record ActorRecord
     ///     GH-5632. When a Completed row may be purged, or null to keep it. A declared actor's row is never purged
     /// </summary>
     public DateTimeOffset? KeepUntil { get; init; }
+
+    /// <summary>
+    ///     GH-6339. Why the actor was paused, while its <see cref="Status" /> is <see cref="ActorStatus.Paused" />
+    /// </summary>
+    public string? PausedReason { get; init; }
 }
 
 /// <summary>
@@ -150,6 +162,21 @@ public interface IActorStore
     ///     the reminders declared on an actor type, when an actor is created
     /// </summary>
     Task InsertRemindersIfAbsentAsync(IReadOnlyList<ActorReminder> reminders, CancellationToken token);
+
+    /// <summary>
+    ///     GH-6339. Mark a registered actor Paused, with why. False when no actor that has not completed is registered
+    ///     under <paramref name="uri" />. Default-implemented so a registry written before pausing existed still loads: the
+    ///     default throws <see cref="NotSupportedException" />
+    /// </summary>
+    Task<bool> PauseAsync(string uri, string reason, DateTimeOffset at, CancellationToken token) =>
+        throw new NotSupportedException($"{GetType().FullName} cannot pause actors");
+
+    /// <summary>
+    ///     GH-6339. Mark a Paused actor Active again. False when the actor is not paused. Default-implemented as
+    ///     <see cref="PauseAsync" /> is
+    /// </summary>
+    Task<bool> ResumeAsync(string uri, DateTimeOffset at, CancellationToken token) =>
+        throw new NotSupportedException($"{GetType().FullName} cannot resume actors");
 }
 
 /// <summary>
@@ -200,4 +227,9 @@ public sealed class NullActorStore : IActorStore
 
     public Task InsertRemindersIfAbsentAsync(IReadOnlyList<ActorReminder> reminders, CancellationToken token) =>
         Task.CompletedTask;
+
+    public Task<bool> PauseAsync(string uri, string reason, DateTimeOffset at, CancellationToken token) =>
+        Task.FromResult(false);
+
+    public Task<bool> ResumeAsync(string uri, DateTimeOffset at, CancellationToken token) => Task.FromResult(false);
 }

@@ -503,6 +503,31 @@ public abstract class MultiTenancyCompliance : IAsyncLifetime, IWolverineExtensi
 
     }
 
+    // GH-6336. A tenant's saga is read and completed from outside its handlers in the tenant's own database
+    [Fact]
+    public async Task complete_a_tenants_saga_from_outside_its_handlers()
+    {
+        var command = new StartOrder(Guid.NewGuid().ToString());
+
+        await theHost.Scenario(x =>
+        {
+            x.Post.Json(command).ToUrl("/orders/start").QueryString("tenant", "red");
+            x.StatusCodeShouldBe(204);
+        });
+
+        var sagas = theHost.GetRuntime().SagaStorage;
+        var sagaType = typeof(Order).FullName!;
+
+        sagas.SupportsSagaCompletion(sagaType, "red").ShouldBeTrue();
+        (await sagas.ReadSagaAsync(sagaType, command.Id, "red", TestContext.Current.CancellationToken)).ShouldNotBeNull();
+
+        var result = await sagas.CompleteSagaAsync(sagaType, command.Id, "An operator ended it", "red",
+            TestContext.Current.CancellationToken);
+        result.Terminated.ShouldBeTrue();
+
+        (await sagas.ReadSagaAsync(sagaType, command.Id, "red", TestContext.Current.CancellationToken)).ShouldBeNull();
+    }
+
     [Fact]
     public async Task use_db_context_outbox_end_to_end()
     {

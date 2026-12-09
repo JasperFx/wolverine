@@ -168,6 +168,17 @@ public static class WolverineTracing
     public const string SagaId = "wolverine.saga.id";
 
     /// <summary>
+    /// GH-6343. Activity tag for the identity of the actor a message is for, <c>actor://{name}/{id}</c>. On spans only,
+    /// never on a metric, so a trace can be found by actor
+    /// </summary>
+    public const string ActorId = "wolverine.actor.id";
+
+    /// <summary>
+    /// GH-6343. Activity tag for the alias of the actor type a message is for
+    /// </summary>
+    public const string ActorAlias = "wolverine.actor.alias";
+
+    /// <summary>
     /// Activity tag set when an envelope being processed carries a
     /// <see cref="Envelope.ScheduledTime"/> — i.e. it was previously
     /// scheduled for delayed delivery (saga timeout, deferred command,

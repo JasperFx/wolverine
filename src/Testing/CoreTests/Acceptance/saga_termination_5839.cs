@@ -9,7 +9,7 @@ using Xunit;
 namespace CoreTests.Acceptance;
 
 /// <summary>
-/// GH-5839. <see cref="ISagaStoreDiagnostics.CompleteSagaAsync" /> through <c>IWolverineRuntime.SagaStorage</c>: it
+/// GH-5839. <see cref="ISagaStoreDiagnostics.CompleteSagaAsync(string, object, string, CancellationToken)" /> through <c>IWolverineRuntime.SagaStorage</c>: it
 /// routes to the storage that owns the saga type, and a storage written before completion existed still loads and
 /// refuses it. Each storage's own behaviour is pinned by <c>SagaTerminationCompliance</c> in its test project.
 /// </summary>

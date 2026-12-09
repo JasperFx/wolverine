@@ -23,6 +23,12 @@ public class ActorDescriptor
     /// <summary>Whether this is an <c>EventSourcedActor</c>, whose state is its own event stream</summary>
     public bool IsEventSourced { get; set; }
 
+    /// <summary>
+    /// GH-6339. Whether actors of this type may be paused with <c>IActorRegistry.PauseAsync</c>:
+    /// <c>[Actor(..., Pausable = false)]</c> opts a type out
+    /// </summary>
+    public bool Pausable { get; set; } = true;
+
     /// <summary>How long an actor of this type may sit idle before it is passivated, or null to keep it in memory</summary>
     public TimeSpan? IdleTimeout { get; set; }
 
@@ -30,6 +36,13 @@ public class ActorDescriptor
     /// How long the registry row of a completed actor of this type is kept, or null when it is deleted right away
     /// </summary>
     public TimeSpan? KeepCompletedFor { get; set; }
+
+    /// <summary>
+    /// GH-6338. How long a long-running step of this actor type may go without reporting progress before a reader
+    /// should suspect it is stuck (<c>ActorTypeOptions.ExpectProgressWithin</c>, or <c>ActorOptions.ExpectProgressWithin</c>
+    /// for every actor type), or null when nothing is declared. A step can declare its own, which its progress carries
+    /// </summary>
+    public TimeSpan? ExpectProgressWithin { get; set; }
 
     /// <summary>The global partitioned topology the actors of this type are placed on</summary>
     public ActorTopologyDescriptor Topology { get; set; } = new();
@@ -73,6 +86,13 @@ public class ActorTopologyDescriptor
     /// already reads
     /// </summary>
     public List<string> SlotEndpoints { get; set; } = [];
+
+    /// <summary>
+    /// GH-6337. The agent Uri of each slot's exclusive listener, by slot number. A slot is an agent like any other, so
+    /// it can be pinned to a node or paused with <c>IAgentRuntime.ApplyRestrictionsAsync()</c>, which moves or holds
+    /// every actor in that slot
+    /// </summary>
+    public List<string> SlotAgents { get; set; } = [];
 }
 
 /// <summary>

@@ -329,7 +329,7 @@ public partial class WolverineScenario
     }
 
     /// <summary>
-    /// GH-5415. The saga explorer -- <see cref="ISagaStoreDiagnostics.ReadSagaAsync" />, which CritterWatch's Saga
+    /// GH-5415. The saga explorer -- <see cref="ISagaStoreDiagnostics.ReadSagaAsync(string, object, CancellationToken)" />, which CritterWatch's Saga
     /// Explorer calls -- opens the <typeparamref name="TSaga" /> saga with this identity, and it matches
     /// <paramref name="expected" />. Reads "the saga explorer shows the OrderFulfillment saga #OrderFulfillment with TotalAmount: 100".
     /// </summary>

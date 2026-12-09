@@ -93,6 +93,19 @@ internal sealed class ActorSlot : IActorSlot
     }
 
     /// <summary>
+    ///     GH-6339. Completes once the slot's paused actors have been marked paused after this node acquired it. A mailbox
+    ///     waits for it before it dispatches its first message, so a paused actor's messages are held after a handover
+    ///     even when they arrive before the slot's registry rows are read
+    /// </summary>
+    internal Task PausesLoaded
+    {
+        get
+        {
+            lock (_ownership) return _owner?.PausesLoaded ?? Task.CompletedTask;
+        }
+    }
+
+    /// <summary>
     ///     GH-6256. The slot's background work while this node owns it, or null
     /// </summary>
     internal ActorSlotOwnership? Ownership
@@ -165,6 +178,11 @@ internal sealed class ActorSlot : IActorSlot
     public ActorMailboxBlock? Mailbox { get; set; }
 
     /// <summary>
+    ///     GH-6343. The actor runtime's instruments, set when the actor runtime is built
+    /// </summary>
+    internal ActorMetrics? Metrics { get; set; }
+
+    /// <summary>
     ///     The activation for an actor, created on first use. Never one that has been dropped
     /// </summary>
     public ActorActivation Activate(string actorUri)
@@ -227,7 +245,7 @@ internal sealed class ActorSlot : IActorSlot
 internal sealed class ActorActivation : IActorActivation
 {
     private readonly object _locker = new();
-    private readonly Queue<Envelope> _mailbox = new();
+    private readonly Queue<(Envelope Envelope, long EnqueuedAt)> _mailbox = new();
     private Saga? _instance;
     private bool _running;
     private bool _dropped;
@@ -350,10 +368,12 @@ internal sealed class ActorActivation : IActorActivation
             dropped = _dropped;
             if (_dropped) return false;
 
-            _mailbox.Enqueue(envelope);
+            _mailbox.Enqueue((envelope, System.Diagnostics.Stopwatch.GetTimestamp()));
             Interlocked.Increment(ref _stamp);
             LastActivity = DateTimeOffset.UtcNow;
-            if (_running) return false;
+
+            // GH-6339. Held, in order, until the actor is resumed
+            if (_running || _paused) return false;
 
             _running = true;
             return true;
@@ -362,9 +382,106 @@ internal sealed class ActorActivation : IActorActivation
 
     public bool TryDequeue(out Envelope envelope)
     {
+        long enqueuedAt;
         lock (_locker)
         {
-            return _mailbox.TryDequeue(out envelope!);
+            if (!_mailbox.TryDequeue(out var queued))
+            {
+                envelope = null!;
+                return false;
+            }
+
+            envelope = queued.Envelope;
+            enqueuedAt = queued.EnqueuedAt;
+        }
+
+        // GH-6343. How long it waited behind this actor's other messages
+        Slot.Metrics?.WaitedInMailbox(Alias, enqueuedAt);
+        return true;
+    }
+
+    // GH-6339. Held still by IActorRegistry.PauseAsync()
+    private bool _paused;
+
+    /// <summary>
+    ///     GH-6339. Whether the actor is paused: its mailbox is not dispatched
+    /// </summary>
+    public bool IsPaused
+    {
+        get
+        {
+            lock (_locker) return _paused;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6339. Why the actor was paused, while it is
+    /// </summary>
+    public string? PausedReason { get; private set; }
+
+    /// <summary>
+    ///     GH-6339. Hold the mailbox still. A message already running carries on, and so does a long-running step
+    /// </summary>
+    public void Pause(string? reason)
+    {
+        lock (_locker)
+        {
+            _paused = true;
+            PausedReason = reason;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6339. Let the mailbox go again. True when messages were held and the caller must start the mailbox runner
+    /// </summary>
+    public bool Resume()
+    {
+        lock (_locker)
+        {
+            _paused = false;
+            PausedReason = null;
+            if (_dropped || _running || _mailbox.Count == 0) return false;
+
+            _running = true;
+            return true;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6339. The slot is stopping: forget the messages a paused actor was holding, which were never acknowledged, so
+    ///     the slot's next owner receives them again from the inbox. Returns how many there were
+    /// </summary>
+    public int AbandonHeld()
+    {
+        lock (_locker)
+        {
+            if (!_paused || _running) return 0;
+
+            var count = _mailbox.Count;
+            _mailbox.Clear();
+            return count;
+        }
+    }
+
+    // GH-6343. Whether the actor's state is in memory between messages, which Take() does not change: an activation is
+    // counted when this turns on
+    private bool _resident;
+
+    private void markResident()
+    {
+        if (_resident) return;
+        _resident = true;
+        Slot.Metrics?.Activated(Alias);
+    }
+
+    /// <summary>
+    ///     GH-6343. Whether the message running now runs a long-running step
+    /// </summary>
+    public bool HasRunningStep
+    {
+        get
+        {
+            lock (_locker) return _step != null;
         }
     }
 
@@ -376,7 +493,7 @@ internal sealed class ActorActivation : IActorActivation
     {
         lock (_locker)
         {
-            if (_mailbox.Count > 0) return true;
+            if (_mailbox.Count > 0 && !_paused) return true;
             _running = false;
             LastActivity = DateTimeOffset.UtcNow;
             return false;
@@ -436,6 +553,7 @@ internal sealed class ActorActivation : IActorActivation
             _instance = saga;
             _version = version;
             LastActivity = DateTimeOffset.UtcNow;
+            markResident();
             return true;
         }
     }
@@ -451,6 +569,7 @@ internal sealed class ActorActivation : IActorActivation
             if (_dropped || Generation != Slot.Generation) return;
             _instance = saga;
             LastActivity = DateTimeOffset.UtcNow;
+            markResident();
         }
     }
 
@@ -468,6 +587,7 @@ internal sealed class ActorActivation : IActorActivation
             if (Interlocked.Read(ref _stamp) != stamp) return false;
 
             _instance = saga;
+            markResident();
             return true;
         }
     }
@@ -494,6 +614,7 @@ internal sealed class ActorActivation : IActorActivation
         {
             _instance = null;
             _version = 0;
+            _resident = false;
         }
     }
 
@@ -503,6 +624,7 @@ internal sealed class ActorActivation : IActorActivation
         {
             _dropped = true;
             _instance = null;
+            _resident = false;
         }
     }
 
@@ -516,6 +638,7 @@ internal sealed class ActorActivation : IActorActivation
 
             _dropped = true;
             _instance = null;
+            _resident = false;
             return true;
         }
     }

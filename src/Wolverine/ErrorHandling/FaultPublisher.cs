@@ -105,7 +105,8 @@ internal sealed class FaultPublisher : IFaultPublisher
                     activity?.AddEvent(new ActivityEvent(WolverineTracing.FaultPublished));
 
                     // GH-5553: both the routes and the reply address, but only once to any one address
-                    if (replyTo is not null && outgoing.Any(x => sameDestination(x.Destination, replyTo)))
+                    // GH-6345: a fault routed to an actor already reaches the actor's own mailbox
+                    if (replyTo is not null && outgoing.Any(x => sameDestination(x.Destination, replyTo) || x.ActorId != null))
                     {
                         replyTo = null;
                     }

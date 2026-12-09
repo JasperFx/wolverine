@@ -73,9 +73,9 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaHistoryDi
     [UnconditionalSuppressMessage("AOT", "IL3050",
         Justification = "Saga state types are classes rooted by handler discovery, and a generic method closed over a reference type shares canonical code.")]
     private async Task<object?> aggregateAsync(Type sagaType, object identity, long version, DateTimeOffset? timestamp,
-        CancellationToken ct)
+        CancellationToken ct, string? tenant = null)
     {
-        await using var session = _sessions.QuerySession();
+        await using var session = tenant == null ? _sessions.QuerySession() : _sessions.QuerySession(tenant);
         var events = EventSessionAccess.QueryEventsOf(session);
 
         var task = (Task<object?>)typeof(DocumentStoreSagaStoreDiagnostics)
@@ -105,9 +105,9 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaHistoryDi
     // carrying the reason, and with the Archived event too for an [ArchiveWhenCompleted] saga. FetchForWriting makes the
     // append optimistic: a saga that gained an event since it was read is refused with the store's concurrency error
     private static async Task<SagaTerminationOutcome> completeEventSourcedAsync<TSaga>(IDocumentSessionFactory sessions,
-        object streamId, string reason, CancellationToken ct) where TSaga : EventSourcedSaga
+        object streamId, string reason, string? tenant, CancellationToken ct) where TSaga : EventSourcedSaga
     {
-        await using var session = sessions.LightweightSession();
+        await using var session = tenant == null ? sessions.LightweightSession() : sessions.LightweightSession(tenant);
         var events = EventSessionAccess.EventOperationsOf(session);
 
         var stream = streamId is Guid guid

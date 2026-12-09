@@ -11,7 +11,7 @@ namespace Wolverine.Persistence.Sagas;
 /// state for an event-store explorer: list the saga types this service
 /// knows about, fetch a single saga instance by type-name + identity,
 /// and list recent instances for a given saga type. Its one write,
-/// <see cref="CompleteSagaAsync" /> (GH-5839), ends a single saga instance.
+/// <see cref="CompleteSagaAsync(string, object, string, CancellationToken)" /> (GH-5839), ends a single saga instance.
 /// </summary>
 /// <remarks>
 /// One implementation per registered saga storage (Marten, EF Core,
@@ -91,7 +91,7 @@ public interface ISagaStoreDiagnostics
     /// GH-5572. <see cref="QuerySagasAsync(string, DocumentQueryOptions, CancellationToken)" />, choosing whether
     /// retained, completed sagas (<see cref="Saga.CompletedAt" />) are included. The overload without
     /// <paramref name="includeCompleted" /> leaves them out, as does <see cref="ListSagaInstancesAsync" />; a saga
-    /// type that is not retained has no completed instances to include. <see cref="ReadSagaAsync" /> reads a
+    /// type that is not retained has no completed instances to include. <see cref="ReadSagaAsync(string, object, CancellationToken)" /> reads a
     /// completed saga by its id either way.
     /// </summary>
     /// <remarks>
@@ -105,7 +105,7 @@ public interface ISagaStoreDiagnostics
             : QuerySagasAsync(sagaTypeName, options, ct);
 
     /// <summary>
-    /// GH-5839. Whether <see cref="CompleteSagaAsync" /> can complete instances of <paramref name="sagaTypeName" /> on
+    /// GH-5839. Whether <see cref="CompleteSagaAsync(string, object, string, CancellationToken)" /> can complete instances of <paramref name="sagaTypeName" /> on
     /// this storage, so a monitoring tool offers the action only where it works. The default says no, which is what a
     /// storage written before completion existed does.
     /// </summary>
@@ -120,7 +120,7 @@ public interface ISagaStoreDiagnostics
     /// cascading message is involved.
     /// </summary>
     /// <param name="sagaTypeName">The saga type's full name in code, or its short name.</param>
-    /// <param name="identity">The saga identity, coerced as <see cref="ReadSagaAsync" /> coerces it.</param>
+    /// <param name="identity">The saga identity, coerced as <see cref="ReadSagaAsync(string, object, CancellationToken)" /> coerces it.</param>
     /// <param name="reason">Why the saga is being ended. Required. Wolverine logs it, and an event-sourced saga keeps it.</param>
     /// <param name="ct">Token to cancel the call.</param>
     /// <returns>
@@ -134,10 +134,52 @@ public interface ISagaStoreDiagnostics
     /// </exception>
     /// <remarks>
     /// Default-implemented so that a storage built against an older Wolverine still loads: the default throws
-    /// <see cref="NotSupportedException" />. Like <see cref="ReadSagaAsync" />, it acts on the saga storage's default
+    /// <see cref="NotSupportedException" />. Like <see cref="ReadSagaAsync(string, object, CancellationToken)" />, it acts on the saga storage's default
     /// tenant or main database.
     /// </remarks>
     Task<SagaTerminationResult> CompleteSagaAsync(string sagaTypeName, object identity, string reason,
         CancellationToken ct)
         => throw new NotSupportedException($"{GetType().FullName} does not support completing saga instances.");
+
+    /// <summary>
+    /// GH-6336. Whether <see cref="CompleteSagaAsync(string, object, string, string?, CancellationToken)" /> can complete
+    /// instances of <paramref name="sagaTypeName" /> that belong to <paramref name="tenantId" />. A null (or default)
+    /// tenant asks the same as <see cref="SupportsSagaCompletion(string)" />. The default says no for any other tenant,
+    /// which is what a storage written before tenant-aware completion existed does.
+    /// </summary>
+    bool SupportsSagaCompletion(string sagaTypeName, string? tenantId)
+        => SagaTermination.IsDefaultTenant(tenantId) && SupportsSagaCompletion(sagaTypeName);
+
+    /// <summary>
+    /// GH-6336. <see cref="CompleteSagaAsync(string, object, string, CancellationToken)" /> for a saga instance that
+    /// belongs to a tenant: the storage completes it where that tenant's sagas are kept, such as a session or a
+    /// <c>DbContext</c> for the tenant. A null (or default) tenant completes it as the overload without a tenant does.
+    /// </summary>
+    /// <remarks>
+    /// Default-implemented so that a storage built against an older Wolverine still loads: for any tenant other than
+    /// the default, the default throws <see cref="NotSupportedException" />. Ask
+    /// <see cref="SupportsSagaCompletion(string, string?)" /> first.
+    /// </remarks>
+    Task<SagaTerminationResult> CompleteSagaAsync(string sagaTypeName, object identity, string reason,
+        string? tenantId, CancellationToken ct)
+        => SagaTermination.IsDefaultTenant(tenantId)
+            ? CompleteSagaAsync(sagaTypeName, identity, reason, ct)
+            : throw new NotSupportedException(
+                $"{GetType().FullName} does not support completing a saga instance of tenant '{tenantId}'.");
+
+    /// <summary>
+    /// GH-6336. <see cref="ReadSagaAsync(string, object, CancellationToken)" /> for a saga instance that belongs to a
+    /// tenant, read from where that tenant's sagas are kept. A null (or default) tenant reads as the overload without
+    /// a tenant does.
+    /// </summary>
+    /// <remarks>
+    /// Default-implemented so that a storage built against an older Wolverine still loads: for any tenant other than
+    /// the default, the default throws <see cref="NotSupportedException" />.
+    /// </remarks>
+    Task<SagaInstanceState?> ReadSagaAsync(string sagaTypeName, object identity, string? tenantId,
+        CancellationToken ct)
+        => SagaTermination.IsDefaultTenant(tenantId)
+            ? ReadSagaAsync(sagaTypeName, identity, ct)
+            : throw new NotSupportedException(
+                $"{GetType().FullName} does not support reading a saga instance of tenant '{tenantId}'.");
 }

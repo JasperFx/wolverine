@@ -48,7 +48,7 @@ public class RetainedTerminableSaga : Saga
 }
 
 /// <summary>
-/// GH-5839. What every saga storage must do for <see cref="ISagaStoreDiagnostics.CompleteSagaAsync" />, through
+/// GH-5839. What every saga storage must do for <see cref="ISagaStoreDiagnostics.CompleteSagaAsync(string, object, string, CancellationToken)" />, through
 /// <c>IWolverineRuntime.SagaStorage</c>, against a real host: an operator completes one saga instance from outside its
 /// handlers, and the saga is completed as <c>MarkCompleted()</c> would complete it.
 /// </summary>

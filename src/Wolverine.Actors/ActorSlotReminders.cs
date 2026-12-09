@@ -100,6 +100,48 @@ internal sealed class ActorSlotReminders
     }
 
     /// <summary>
+    ///     GH-6339. Put back a reminder taken as due without delivering it, because its actor is paused. It stays due, so
+    ///     it fires once when the actor is resumed
+    /// </summary>
+    public void Release(ActorReminder reminder)
+    {
+        lock (_locker)
+        {
+            if (_entries.TryGetValue((reminder.ActorUri, reminder.Name), out var entry) &&
+                ReferenceEquals(entry.Reminder, reminder))
+            {
+                entry.InFlight = false;
+            }
+        }
+    }
+
+    /// <summary>
+    ///     GH-6333. Whether a reminder delivered into a mailbox is still the one this slot holds. A reminder cancelled,
+    ///     replaced or purged while its tick waited in the mailbox is not run
+    /// </summary>
+    public bool IsCurrent(ActorReminder delivered)
+    {
+        lock (_locker)
+        {
+            return _entries.TryGetValue((delivered.ActorUri, delivered.Name), out var entry) &&
+                   ReferenceEquals(entry.Reminder, delivered);
+        }
+    }
+
+    /// <summary>
+    ///     GH-6333. Forget the reminders of every actor of one tenant, after the tenant was purged
+    /// </summary>
+    public int RemoveTenant(string tenantId)
+    {
+        lock (_locker)
+        {
+            var keys = _entries.Where(x => x.Value.Reminder.TenantId == tenantId).Select(x => x.Key).ToArray();
+            foreach (var key in keys) _entries.Remove(key);
+            return keys.Length;
+        }
+    }
+
+    /// <summary>
     ///     The reminders due now that are not already on their way to their actor, marked as on their way
     /// </summary>
     public IReadOnlyList<ActorReminder> TakeDue(DateTimeOffset now)

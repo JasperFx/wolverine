@@ -27,6 +27,7 @@ public sealed partial class ActorType
         var attribute = type.GetCustomAttribute<ActorAttribute>();
         Alias = (attribute?.Alias ?? type.Name).ToLowerInvariant();
         TenantPlacement = attribute?.TenantPlacement ?? false;
+        Pausable = attribute?.Pausable ?? true;
 
         if (!validAlias().IsMatch(Alias))
         {
@@ -61,6 +62,11 @@ public sealed partial class ActorType
     /// </summary>
     public bool TenantPlacement { get; }
 
+    /// <summary>
+    ///     GH-6339. Whether actors of this type may be paused with <c>IActorRegistry.PauseAsync()</c>
+    /// </summary>
+    public bool Pausable { get; }
+
     /// <summary>The actor's identity member</summary>
     public MemberInfo IdMember { get; }
 
@@ -78,6 +84,12 @@ public sealed partial class ActorType
     ///     GH-5632. How long the registry row of a completed actor of this type is kept, or null to delete it right away
     /// </summary>
     public TimeSpan? KeepCompletedFor { get; internal set; }
+
+    /// <summary>
+    ///     GH-6338. How long a long-running step of this actor type may go without reporting progress, unless the step
+    ///     declares its own, or null
+    /// </summary>
+    public TimeSpan? ExpectProgressWithin { get; internal set; }
 
     /// <summary>
     ///     The saga storage that keeps this actor type
