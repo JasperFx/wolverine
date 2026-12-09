@@ -27,6 +27,15 @@ To keep a saga's state as its own event stream in Marten, Polecat or Fisher, wit
 see [Event-Sourced Sagas](/guide/durability/event-sourced-sagas).
 :::
 
+::: tip
+<!-- Jeremy to review -->
+New to sagas, or coming from Temporal, Restate, Dapr Workflow or Durable Functions? Start with
+[Building Sagas: A Tutorial](/guide/durability/saga-tutorial) and
+[Sagas for Temporal and Durable Functions Users](/guide/durability/sagas-for-workflow-users). The
+[Saga Patterns](/guide/durability/saga-patterns) page covers undo stacks, loops, fan-in, polling and
+agent loops.
+:::
+
 ## Your First Saga
 
 *See the [OrderSagaSample](https://github.com/JasperFx/CritterStackSamples/tree/main/OrderSagaSample) project in GitHub for all the
@@ -2140,6 +2149,10 @@ strategy to prevent lost updates. Wolverine provides several approaches, and you
 
 For a deeper discussion of concurrency strategies in Wolverine, see the
 [Dealing with Concurrency](/tutorials/concurrency) tutorial.
+
+<!-- Jeremy to review -->
+For a saga that hears back from a lot of parallel work at once, an [actor](/guide/durability/actors) or partitioned
+replies are a better fit than optimistic concurrency retries. See [Fan-Out, Fan-In and Sizing](/guide/durability/saga-fan-in).
 
 ### Optimistic Concurrency with Revisioning
 
