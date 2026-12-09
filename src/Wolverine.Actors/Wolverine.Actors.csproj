@@ -22,5 +22,7 @@
 
     <ItemGroup>
         <InternalsVisibleTo Include="ActorTests"/>
+        <InternalsVisibleTo Include="PolecatTests"/>
+        <InternalsVisibleTo Include="FisherTests"/>
     </ItemGroup>
 </Project>
