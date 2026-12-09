@@ -292,6 +292,94 @@ Rabbit MQ / Azure Service Bus / AWS SQS queues (see [Stateful Resources](https:/
 dotnet run -- resources setup
 ```
 
+## Stored Messages With an Unknown Message Type <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+
+Wolverine stores a message with its message type name, which is the full name of the .NET type unless you give it an
+[alias](/guide/messages#message-type-name-or-alias). Rename that type while messages of the old name are still in a message
+store, and Wolverine can no longer handle them. The usual culprits are a scheduled saga timeout, a durable
+[actor reminder](/guide/durability/actors), a scheduled or incoming envelope, or a dead letter waiting to be replayed.
+Nothing tells you until those messages fail.
+
+Wolverine can check for that at startup. It's off by default, so turn it on:
+
+<!-- snippet: sample_warn_about_unknown_stored_message_types -->
+<a id='snippet-sample_warn_about_unknown_stored_message_types'></a>
+```cs
+using var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        opts.PersistMessagesWithPostgresql("some connection string");
+
+        // Off by default. After startup, look in every message store for
+        // stored messages whose message type name no handler or message
+        // type alias recognises any more, and log a warning about them
+        opts.Durability.WarnAboutUnknownStoredMessageTypes = true;
+
+        // How long the check waits for the message stores. The default is 30 seconds
+        opts.Durability.UnknownStoredMessageTypesTimeout = 10.Seconds();
+    }).StartAsync();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PersistenceTests/Samples/DocumentationSamples.cs#L303-L318' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_warn_about_unknown_stored_message_types' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+With that on, Wolverine logs one warning after it starts that names each unknown type, how many messages have it, and
+where they are:
+
+```text
+warn: Wolverine.Runtime.WolverineRuntime[0]
+      Wolverine found stored messages whose message type name no handler or message type alias recognises. These messages cannot be handled until a handler or a message type alias claims the name again. A renamed message type is the usual cause. See https://wolverinefx.net/guide/messages.html#message-type-name-or-alias
+        'Orders.OrderTimeout': 3 scheduled, 1 dead letter in store 'default' (wolverinedb://postgresql/localhost/postgres/orders)
+```
+
+A message type name counts as known when the receiving side would recognise it: the name of a message type the
+application handles, a message type alias, or one of Wolverine's own envelope types. The check looks at incoming and
+scheduled envelopes, dead letters that are not archived, and actor reminders. Handled envelopes and archived dead letters
+are left out. Outgoing envelopes are left out too, because the receiving application handles those, not this one.
+
+To fix a warning, give the renamed type its old name back as an alias, or add a handler for the old name. Once the old
+messages are gone, you can drop the alias again.
+
+The check costs one query per message store, and the database groups the rows, so only the distinct type names come back.
+With multi-tenancy, every tenant database is checked. The check runs in the background after startup, so a slow or
+unreachable database never holds up the application. A store that doesn't answer within the timeout gets a warning of its own.
+
+The `describe` command always shows the same report when the application has a message store, whether or not the startup
+warning is on:
+
+```bash
+dotnet run -- describe
+```
+
+You can also run the check yourself, from a test or an admin endpoint for example:
+
+<!-- snippet: sample_find_unknown_stored_message_types -->
+<a id='snippet-sample_find_unknown_stored_message_types'></a>
+```cs
+var report = await host.FindUnknownStoredMessageTypesAsync();
+
+foreach (var unknown in report.UnknownTypes)
+{
+    // The type name as it is stored, where the messages are (Incoming, Scheduled,
+    // DeadLetter or ActorReminder), how many there are, and which store holds them
+    Console.WriteLine(
+        $"{unknown.MessageType}: {unknown.Count} {unknown.Location} in {unknown.StoreUri}");
+}
+
+// Stores that could not be reached in time
+foreach (var failure in report.Failures)
+{
+    Console.WriteLine($"{failure.StoreUri}: {failure.Reason}");
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PersistenceTests/Samples/DocumentationSamples.cs#L323-L340' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_find_unknown_stored_message_types' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Every message store Wolverine ships supports the check: PostgreSQL, SQL Server, MySQL, Oracle and SQLite, and through
+them Marten, Polecat, Fisher and EF Core, plus RavenDB and Cosmos DB. A custom `IMessageStore` that doesn't implement
+`IMessageStoreAdmin.FetchStoredMessageTypesAsync()` is listed as not checked.
+
 ## Clearing Node Ownership
 
 ::: warning

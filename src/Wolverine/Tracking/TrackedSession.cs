@@ -420,7 +420,9 @@ internal partial class TrackedSession : ITrackedSession
     private IReadOnlyList<PendingScheduledMessage> _carried = [];
     private readonly HashSet<Guid> _played = [];
 
-    internal sealed record PendingScheduledMessage(Envelope Envelope, DateTimeOffset DueAt, long Sequence);
+    // GH-6347. Attempts is how many times a rescheduled retry has run already, so its replay keeps the retries it has
+    // left. Zero for any other scheduled message
+    internal sealed record PendingScheduledMessage(Envelope Envelope, DateTimeOffset DueAt, long Sequence, int Attempts = 0);
 
     public Task<ITrackedSession> PlayScheduledMessagesAsync(TimeSpan advanceBy, TimeSpan? timeout = null,
         bool playInline = false)
@@ -470,7 +472,7 @@ internal partial class TrackedSession : ITrackedSession
 
             // The handler runs at the instant its message was due
             clock.AdvanceTo(next.DueAt);
-            var inline = await replayAsync(context, next.Envelope, playInline);
+            var inline = await replayAsync(context, next.Envelope, playInline, next.Attempts);
 
             // A message delivered to a queue, local or not, is handled there, so let that settle -- its retries,
             // dead-lettering and compensation included -- before looking for what it scheduled within the window
@@ -488,12 +490,23 @@ internal partial class TrackedSession : ITrackedSession
     {
         var serviceName = _primaryLogger.Options.ServiceName;
 
-        var recorded = _envelopes
+        var records = _envelopes
             .ToArray()
             .SelectMany(x => x.Records)
             .Where(x => x.ServiceName == serviceName && x.Envelope != null)
             .Where(x => x.MessageEventType == MessageEventType.Scheduled || x.Envelope!.Status == EnvelopeStatus.Scheduled || x.WasScheduled)
-            .Select(x => new PendingScheduledMessage(x.Envelope!, x.DueAt ?? clock.Now, x.Sequence));
+            .ToArray();
+
+        // GH-6347. A rescheduled retry is due when its latest reschedule says, not when the records of the execution
+        // that failed were made
+        var retries = records.Where(x => x.IsScheduledRetry)
+            .GroupBy(x => x.Envelope!.Id)
+            .ToDictionary(x => x.Key, x => x.MaxBy(r => r.Sequence)!);
+
+        var recorded = records
+            .Where(x => !retries.TryGetValue(x.Envelope!.Id, out var retry) || ReferenceEquals(x, retry))
+            .Select(x => new PendingScheduledMessage(x.Envelope!, x.DueAt ?? clock.Now, x.Sequence,
+                x.IsScheduledRetry ? x.AttemptNumber : 0));
 
         return _carried
             .Concat(recorded)
@@ -519,14 +532,21 @@ internal partial class TrackedSession : ITrackedSession
 
         if ((envelope.ScheduledTime ?? inner?.ScheduledTime) is { } time)
         {
-            if (clock.SharedWithApplication) return time;
-
-            // A time already in the past (DateTimeOffset.MinValue is a common "right away") is due now
-            var remaining = time - DateTimeOffset.UtcNow;
-            return remaining <= TimeSpan.Zero ? now : addWithoutOverflow(now, remaining);
+            return dueAtOf(time);
         }
 
         return null;
+    }
+
+    // An absolute scheduled time, on the session's clock
+    private DateTimeOffset dueAtOf(DateTimeOffset time)
+    {
+        if (clock.SharedWithApplication) return time;
+
+        // A time already in the past (DateTimeOffset.MinValue is a common "right away") is due now
+        var now = clock.Now;
+        var remaining = time - DateTimeOffset.UtcNow;
+        return remaining <= TimeSpan.Zero ? now : addWithoutOverflow(now, remaining);
     }
 
     // Schedules at the edges (DateTimeOffset.MinValue / MaxValue, TimeSpan.MaxValue) must never throw from the session's
@@ -543,7 +563,10 @@ internal partial class TrackedSession : ITrackedSession
 
         foreach (var capturedEnvelope in envelopes)
         {
-            await replayAsync(context, capturedEnvelope, playInline);
+            // GH-6347. A rescheduled retry keeps the retries it has left
+            var attempts = records.LastOrDefault(x => x.IsScheduledRetry && ReferenceEquals(x.Envelope, capturedEnvelope))
+                ?.AttemptNumber ?? 0;
+            await replayAsync(context, capturedEnvelope, playInline, attempts);
         }
     }
 
@@ -558,7 +581,8 @@ internal partial class TrackedSession : ITrackedSession
     }
 
     // True when the message was handled inline, false when it was delivered to its queue
-    private async Task<bool> replayAsync(IMessageContext context, Envelope capturedEnvelope, bool playInline)
+    private async Task<bool> replayAsync(IMessageContext context, Envelope capturedEnvelope, bool playInline,
+        int attempts = 0)
     {
         var bus = context as MessageBus;
         // Captured records for scheduled sends to non-native-scheduling
@@ -634,6 +658,10 @@ internal partial class TrackedSession : ITrackedSession
 
             foreach (var envelope in routed)
             {
+                // GH-6347. A rescheduled retry runs as the attempt it was rescheduled for, so the error policy picks
+                // up where it left off: the next delay, and the dead letter queue once the retries run out
+                if (attempts > 0) envelope.Attempts = attempts;
+
                 if (envelope.Sender is IPlaysScheduledMessages queue)
                 {
                     await queue.PlayNowAsync(envelope);
@@ -936,6 +964,47 @@ internal partial class TrackedSession : ITrackedSession
 
             foreach (var condition in _conditions) condition.Record(autoFaultRecord);
         }
+
+        if (IsCompleted())
+        {
+            Status = TrackingStatus.Completed;
+        }
+    }
+
+    /// <summary>
+    /// GH-6347. The envelope's error policy rescheduled it to run again at <paramref name="scheduledTime" />. A retry that
+    /// comes due before this session would time out keeps the session waiting for it, as it always has. One that does
+    /// not is the message being scheduled: its execution is settled, <see cref="Scheduled" /> shows it, and
+    /// <see cref="PlayScheduledMessagesAsync(TimeSpan, TimeSpan?, bool)" /> plays it with the retries it has left
+    /// </summary>
+    internal void RecordScheduledRetry(Envelope envelope, DateTimeOffset scheduledTime, string? serviceName,
+        Guid uniqueNodeId)
+    {
+        if (isIgnored(envelope)) return;
+
+        // The application's scheduler waits this long, in real time, before it runs the retry
+        var dueAt = dueAtOf(scheduledTime);
+        if (dueAt - clock.Now < Timeout - _stopwatch.Elapsed) return;
+
+        var history = _envelopes[envelope.Id];
+        var record = new EnvelopeRecord(MessageEventType.Scheduled, envelope, _stopwatch.ElapsedMilliseconds, null)
+        {
+            ServiceName = serviceName,
+            UniqueNodeId = uniqueNodeId,
+            IsScheduledRetry = true,
+            DueAt = dueAt
+        };
+
+        if (AlwaysTrackExternalTransports || _otherHosts.Any())
+        {
+            history.RecordCrossApplication(record);
+        }
+        else
+        {
+            history.RecordLocally(record);
+        }
+
+        foreach (var condition in _conditions) condition.Record(record);
 
         if (IsCompleted())
         {

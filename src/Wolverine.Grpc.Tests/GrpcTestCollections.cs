@@ -15,3 +15,13 @@ public class GrpcSerialTestsCollection : ICollectionFixture<object>
 {
     public const string Name = "GrpcSerialTests";
 }
+
+/// <summary>
+///     GH-5831. The deduplication tests share <c>DedupEchoHandler.Received</c>, a static list each test clears and
+///     then asserts on, so the classes using it must not run in parallel with each other.
+/// </summary>
+[CollectionDefinition(Name)]
+public class GrpcDeduplicationTestsCollection
+{
+    public const string Name = "GrpcDeduplicationTests";
+}

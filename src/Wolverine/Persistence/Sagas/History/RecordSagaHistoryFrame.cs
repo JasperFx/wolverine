@@ -4,6 +4,7 @@ using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using Wolverine.Runtime;
+using Wolverine.Util;
 
 namespace Wolverine.Persistence.Sagas;
 
@@ -65,7 +66,7 @@ internal class RecordSagaHistoryFrame : AsyncFrame
         return "null";
     }
 
-    private string handlerLiteral => "\"" + _handler.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+    private string handlerLiteral => _handler.ToStringLiteral();
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {

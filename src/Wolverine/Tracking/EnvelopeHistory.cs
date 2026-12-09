@@ -124,6 +124,15 @@ internal class EnvelopeHistory
                     // Do nothing, just informative
                     break;
 
+                case MessageEventType.Scheduled:
+                    // GH-6347. Rescheduled for a retry the session would time out waiting for: this execution is
+                    // settled, and the message is scheduled, like any other scheduled message
+                    foreach (var envelopeRecord in _records) envelopeRecord.IsComplete = true;
+
+                    record.WasScheduled = true;
+                    record.IsComplete = true;
+                    break;
+
                 case MessageEventType.AutoFaultPublished:
                     // Informational marker derived from the outgoing Sent envelope; never blocks completion.
                     record.IsComplete = true;
@@ -196,6 +205,19 @@ internal class EnvelopeHistory
                     break;
 
                 case MessageEventType.Requeued:
+                    break;
+
+                case MessageEventType.Scheduled:
+                    // GH-6347. Rescheduled for a retry the session would time out waiting for: the execution on that
+                    // node is settled, and the message is scheduled
+                    for (var i = 0; i < _records.Count; i++)
+                    {
+                        if (_records[i].UniqueNodeId == record.UniqueNodeId)
+                            _records[i].IsComplete = true;
+                    }
+
+                    record.WasScheduled = true;
+                    record.IsComplete = true;
                     break;
 
                 case MessageEventType.AutoFaultPublished:

@@ -15,7 +15,7 @@ namespace Wolverine.Postgresql.Transport;
 
 internal record UnconfirmedPop(Guid[] Ids, int NodeNumber);
 
-internal class PostgresqlQueueListener : IListener, IReportReceiveLoopHealth
+internal class PostgresqlQueueListener : IListener, IReportReceiveLoopHealth, IFencedListener
 {
     private readonly CancellationTokenSource _cancellation = new();
     private readonly PostgresqlQueue _queue;
@@ -41,6 +41,21 @@ internal class PostgresqlQueueListener : IListener, IReportReceiveLoopHealth
 
     // GH-5015: a pop whose COMMIT outcome was unknown and whose release could not run yet
     private UnconfirmedPop? _unconfirmedPop;
+
+    // GH-6331: null unless this is an exclusive queue and DurabilitySettings.FenceExclusiveDatabaseQueueListeners
+    // is on. Every pop then runs through the connection that holds the queue's advisory lock.
+    private readonly PostgresqlQueueFence? _fence;
+
+    internal PostgresqlQueueFence? Fence => _fence;
+
+    /// <summary>
+    ///     GH-6331. Test seam: runs at the start of every poll, after the fence (if any) has been entered and
+    ///     before the pop, so a test can freeze a poll while the listener holds its lock.
+    /// </summary>
+    internal Func<CancellationToken, Task>? BeforePollForTesting { get; set; }
+
+    public ListenerFenceStatus FenceStatus => _fence?.Status ?? ListenerFenceStatus.NotFenced;
+    public string? FenceDescription => _fence?.Description;
 
     /// <summary>
     ///     The resolved interval between passes of the scheduled message loop
@@ -73,6 +88,11 @@ internal class PostgresqlQueueListener : IListener, IReportReceiveLoopHealth
 
         buildTryPopMessagesDirectlySql();
         _queueName = _queue.Name;
+
+        if (_settings.FenceExclusiveDatabaseQueueListeners && queue.ListenerScope != ListenerScope.CompetingConsumers)
+        {
+            _fence = new PostgresqlQueueFence(queue, dataSource, _logger, _settings.DrainTimeout);
+        }
     }
 
     // GH-5192: the configured value is only a first guess. StartAsync swaps in the layout this database's
@@ -128,6 +148,11 @@ SELECT message.{DatabaseConstants.Body} from message ORDER BY message.timestamp{
         }
 
         await stopScheduledWorkerAsync();
+
+        if (_fence != null)
+        {
+            await _fence.ReleaseAsync();
+        }
     }
 
     public Uri Address { get; }
@@ -143,6 +168,12 @@ SELECT message.{DatabaseConstants.Body} from message ORDER BY message.timestamp{
         }
 
         await stopScheduledWorkerAsync();
+
+        // GH-6331: only once the poll loop has stopped, so no pop is still running on the lock's connection
+        if (_fence != null)
+        {
+            await _fence.ReleaseAsync();
+        }
     }
 
     /// <summary>
@@ -323,9 +354,7 @@ SELECT count(*) FROM moved");
             await ReleaseUnconfirmedPopAsync(_logger, token);
         }
 
-        var messages = _queue.Mode == EndpointMode.Durable
-            ? await TryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, token)
-            : await TryPopAsync(_queue.MaximumMessagesToReceive, _logger, token);
+        var messages = await popAsync(token);
 
         if (!messages.Any())
         {
@@ -344,8 +373,52 @@ SELECT count(*) FROM moved");
         return true;
     }
 
-    public async Task<IReadOnlyList<Envelope>> TryPopDurablyAsync(int count, DurabilitySettings settings,
+    private async Task<IReadOnlyList<Envelope>> popAsync(CancellationToken token)
+    {
+        if (_fence == null)
+        {
+            if (BeforePollForTesting != null) await BeforePollForTesting(token);
+
+            return _queue.Mode == EndpointMode.Durable
+                ? await TryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, token)
+                : await TryPopAsync(_queue.MaximumMessagesToReceive, _logger, token);
+        }
+
+        // GH-6331. No lock, no poll: another session holds it, most likely the node that owned this listener
+        // before, and it may still be reading the queue. The loop's idle delay paces the next attempt.
+        var connection = await _fence.EnterAsync(token);
+        if (connection == null) return Array.Empty<Envelope>();
+
+        Exception? failure = null;
+        try
+        {
+            if (BeforePollForTesting != null) await BeforePollForTesting(token);
+
+            // Through the lock's own session: if that session has died, its lock has gone with it, and so has
+            // any chance of this pop running
+            return _queue.Mode == EndpointMode.Durable
+                ? await tryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, connection, token)
+                : await tryPopAsync(_queue.MaximumMessagesToReceive, _logger, connection, token);
+        }
+        catch (Exception e)
+        {
+            failure = e;
+            throw;
+        }
+        finally
+        {
+            await _fence.ExitAsync(failure);
+        }
+    }
+
+    public Task<IReadOnlyList<Envelope>> TryPopDurablyAsync(int count, DurabilitySettings settings,
         ILogger logger, CancellationToken cancellationToken)
+    {
+        return tryPopDurablyAsync(count, settings, logger, null, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<Envelope>> tryPopDurablyAsync(int count, DurabilitySettings settings,
+        ILogger logger, NpgsqlConnection? fencedConnection, CancellationToken cancellationToken)
     {
         var builder = new BatchBuilder();
 
@@ -409,7 +482,8 @@ ORDER BY popped.timestamp{queueOrderInResultOrderBy}");
         var list = new List<Envelope>();
         Exception? commitFailure = null;
 
-        var conn = await _dataSource.OpenConnectionAsync(cancellationToken);
+        // GH-6331: a fenced pop runs on the lock's connection, which outlives the pop
+        var conn = fencedConnection ?? await _dataSource.OpenConnectionAsync(cancellationToken);
         try
         {
             // Keep the queue delete and inbox insert uncommitted until the client has read and
@@ -472,7 +546,10 @@ ORDER BY popped.timestamp{queueOrderInResultOrderBy}");
             // the exception that explains it.
             try
             {
-                await conn.DisposeAsync();
+                if (fencedConnection == null)
+                {
+                    await conn.DisposeAsync();
+                }
             }
             catch (Exception e)
             {
@@ -576,10 +653,17 @@ WHERE {DatabaseConstants.Id} = ANY(?)
 
     internal bool HasUnconfirmedPop => _unconfirmedPop != null;
 
-    public async Task<IReadOnlyList<Envelope>> TryPopAsync(int count, ILogger logger,
+    public Task<IReadOnlyList<Envelope>> TryPopAsync(int count, ILogger logger,
         CancellationToken cancellationToken)
     {
-        await using var conn = await _dataSource.OpenConnectionAsync(cancellationToken);
+        return tryPopAsync(count, logger, null, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<Envelope>> tryPopAsync(int count, ILogger logger,
+        NpgsqlConnection? fencedConnection, CancellationToken cancellationToken)
+    {
+        // GH-6331: a fenced pop runs on the lock's connection, which outlives the pop
+        var conn = fencedConnection ?? await _dataSource.OpenConnectionAsync(cancellationToken);
 
         try
         {
@@ -601,7 +685,10 @@ WHERE {DatabaseConstants.Id} = ANY(?)
         }
         finally
         {
-            await conn.CloseAsync();
+            if (fencedConnection == null)
+            {
+                await conn.DisposeAsync();
+            }
         }
     }
 

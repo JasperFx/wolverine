@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Wolverine.Http.Runtime;
 using Wolverine.Persistence;
 using Wolverine.Runtime;
+using Wolverine.Util;
 
 namespace Wolverine.Http.CodeGen;
 
@@ -143,8 +144,7 @@ internal class CreateMessageContextWithMaybeTenantFrame : SyncFrame
     {
         if (_userNameClaimType == null) return string.Empty;
 
-        var escaped = _userNameClaimType.Replace("\\", "\\\\").Replace("\"", "\\\"");
-        return $", \"{escaped}\"";
+        return $", {_userNameClaimType.ToStringLiteral()}";
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)

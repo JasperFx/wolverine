@@ -16,6 +16,7 @@ namespace Wolverine.Grpc.Tests.Deduplication;
 ///     <c>WolverineGrpcExceptionInterceptor</c> already maps ordinary exceptions through.
 ///     </para>
 /// </summary>
+[Collection(GrpcDeduplicationTestsCollection.Name)]
 public class grpc_deduplication_tests
 {
     private static CallContext WithKey(string? key)

@@ -4,6 +4,7 @@ using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
+using Wolverine.Util;
 
 namespace Wolverine.Http.CodeGen;
 
@@ -50,13 +51,13 @@ internal class ReadClaimFrame : SyncFrame
     private void writeStringValue(ISourceWriter writer)
     {
         writer.Write(
-            $"var {Variable.Usage} = httpContext.User?.FindFirst(\"{_claimType}\")?.Value;");
+            $"var {Variable.Usage} = httpContext.User?.FindFirst({_claimType.ToStringLiteral()})?.Value;");
     }
 
     private void writeTypedValue(ISourceWriter writer)
     {
         writer.Write(
-            $"var {Variable.Usage}_raw = httpContext.User?.FindFirst(\"{_claimType}\")?.Value;");
+            $"var {Variable.Usage}_raw = httpContext.User?.FindFirst({_claimType.ToStringLiteral()})?.Value;");
         writer.Write($"{_valueType.FullNameInCode()} {Variable.Usage} = default;");
 
         writer.Write(

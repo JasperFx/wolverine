@@ -62,6 +62,12 @@ internal class LeaderPinnedListenerAgent : IAgent
             return Task.FromResult(HealthCheckResult.Healthy());
         }
 
+        // GH-6331: a fenced database queue listener without its lock is not polling, whatever its status says
+        if (listeningAgent.FenceHealth(_endpoint.EndpointName) is { } fenceHealth)
+        {
+            return Task.FromResult(fenceHealth);
+        }
+
         return Task.FromResult(listeningAgent.Status switch
         {
             ListeningStatus.TooBusy => HealthCheckResult.Degraded($"Listener {_endpoint.EndpointName} is too busy"),

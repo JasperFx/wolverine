@@ -6,6 +6,7 @@ using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using Wolverine.Logging;
 using Wolverine.Runtime;
+using Wolverine.Util;
 
 namespace Wolverine.Persistence.Sagas;
 
@@ -51,7 +52,7 @@ internal class SetSagaIdFromSagaFrame : SyncFrame
         writer.WriteLine($"{activity}?.{nameof(Activity.SetTag)}(\"{WolverineTracing.SagaId}\", {_message.Usage}.{_sagaIdMember.Name}.ToString());");
         if (_sagaType != null)
         {
-            writer.WriteLine($"{activity}?.{nameof(Activity.SetTag)}(\"{WolverineTracing.SagaType}\", \"{_sagaType.FullName}\");");
+            writer.WriteLine($"{activity}?.{nameof(Activity.SetTag)}(\"{WolverineTracing.SagaType}\", {_sagaType.FullName!.ToStringLiteral()});");
         }
         Next?.GenerateCode(method, writer);
     }
@@ -66,7 +67,7 @@ internal class SetSagaIdFromSagaFrame : SyncFrame
         writer.Write($"{current}.{nameof(Activity.SetTag)}(\"{WolverineTracing.SagaId}\", {member}.ToString()) |> ignore");
         if (_sagaType != null)
         {
-            writer.Write($"{current}.{nameof(Activity.SetTag)}(\"{WolverineTracing.SagaType}\", \"{_sagaType.FullName}\") |> ignore");
+            writer.Write($"{current}.{nameof(Activity.SetTag)}(\"{WolverineTracing.SagaType}\", {_sagaType.FullName!.ToStringLiteral()}) |> ignore");
         }
 
         writer.FinishBlock();

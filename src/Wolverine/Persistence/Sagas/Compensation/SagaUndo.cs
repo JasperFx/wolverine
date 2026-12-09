@@ -8,6 +8,7 @@ using JasperFx.Core.Reflection;
 using JasperFx.Events;
 using Microsoft.Extensions.Logging;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Handlers;
 using Wolverine.Util;
 
 namespace Wolverine.Persistence.Sagas;
@@ -44,7 +45,7 @@ public static class SagaUndo
     /// <summary>Before a saga's handler: the message is a step's reply, and confirms the undo entries pushed before it</summary>
     public static void BeforeHandling(CompensatingSaga? saga, MessageContext context)
     {
-        saga?.BeginHandling();
+        saga?.BeginHandling(context.Runtime);
 
         var envelope = context.Envelope;
         if (saga == null || envelope is not { HasHeaders: true } || envelope.Message == null) return;
@@ -140,12 +141,13 @@ public static class SagaUndo
     /// An undo message of a sequential unwind, sent asking for Wolverine's acknowledgement (or the business reply it was
     /// pushed with), and for its fault if it fails for good
     /// </summary>
-    internal static object SendForConfirmation(CompensatingSaga saga, UndoEntry entry, object message)
+    internal static object SendForConfirmation(CompensatingSaga saga, UndoEntry entry, object message,
+        HandlerGraph? messageTypes)
     {
         var options = new DeliveryOptions().ReturnFaultToSender();
         options.Headers[EntryHeader] = $"{saga.GetType().FullName}|{entry.Id}";
 
-        if (entry.ConfirmedByType() is { } reply)
+        if (entry.ConfirmedByType(messageTypes) is { } reply)
         {
             options.ResponseType = reply;
         }
@@ -213,7 +215,7 @@ public static class SagaUndo
 
     private static object? continueUnwind(CompensatingSaga saga, UndoReply reply, MessageContext context)
     {
-        saga.BeginHandling();
+        saga.BeginHandling(context.Runtime);
         var entry = saga.FindUndo(reply.UndoEntryId);
         if (entry is not { Undoing: true })
         {

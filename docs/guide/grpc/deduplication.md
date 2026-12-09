@@ -99,3 +99,24 @@ A gRPC service method is never enrolled in a Wolverine transaction of its own --
 bus, and any transaction belongs to the handler on the other side. So the claim is always already
 committed by the time the forward runs, and Wolverine always issues a compensating release when the
 call throws. A retry with the same key gets through.
+
+## Metrics and tracing <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+Each call to a `[Deduplicated]` method that carries an id is counted once on the
+`wolverine.grpc.deduplication.outcomes` counter, tagged by `wolverine.deduplication.outcome`, `rpc.service`,
+`rpc.method` and `source` (the service name):
+
+| Outcome | The call was |
+|---|---|
+| `claimed` | let through, and its claim on the id is kept |
+| `duplicate` | refused with `AlreadyExists`, because its id is already claimed |
+
+`rpc.service` and `rpc.method` are the names a client calls, such as `greet.Greeter` and `SayHello`, whichever flavour
+the service is written in. A call without an id isn't counted, and neither is one missing a required id, or one that
+fails and gives its claim back.
+
+The same outcome is added to the call's span as a `wolverine.deduplication.{outcome}` event. Message handlers count on
+`wolverine.deduplication.outcomes` and HTTP endpoints on `wolverine.http.deduplication.outcomes`, so a service that
+offers one operation over HTTP and gRPC reads both counters for its full duplicate rate. Services generated ahead of
+time with `codegen write` start counting once they're generated again.

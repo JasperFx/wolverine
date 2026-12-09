@@ -27,6 +27,15 @@ To keep a saga's state as its own event stream in Marten, Polecat or Fisher, wit
 see [Event-Sourced Sagas](/guide/durability/event-sourced-sagas).
 :::
 
+::: tip
+<!-- Jeremy to review -->
+New to sagas, or coming from Temporal, Restate, Dapr Workflow or Durable Functions? Start with
+[Building Sagas: A Tutorial](/guide/durability/saga-tutorial) and
+[Sagas for Temporal and Durable Functions Users](/guide/durability/sagas-for-workflow-users). The
+[Saga Patterns](/guide/durability/saga-patterns) page covers undo stacks, loops, fan-in, polling and
+agent loops.
+:::
+
 ## Your First Saga
 
 *See the [OrderSagaSample](https://github.com/JasperFx/CritterStackSamples/tree/main/OrderSagaSample) project in GitHub for all the
@@ -1003,9 +1012,20 @@ public class EventSourcedTrip : EventSourcedSaga
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/EventSourcedTrip.cs#L27-L77' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_compensate_returns_an_event_with_the_undo_sequence' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-**How undo messages are kept.** The stack is saved with the saga's state. Each undo message is stored as
-System.Text.Json and its .NET type name, and read back the same way when it is sent, so an undo message must round trip
-through System.Text.Json. An event-sourced saga keeps its stack as Wolverine's own events on its stream
+<!-- Jeremy to review -->
+**How undo messages are kept.** <Badge type="tip" text="7.0" /> The stack is saved with the saga's state. Each undo
+message is stored as System.Text.Json along with its Wolverine message type name, and when it is sent it's read back as
+whatever message type that name resolves to, just like the inbox and the scheduled message store read a message. So an
+undo message must round trip through System.Text.Json, and if you rename an undo message type (or the `confirmedBy`
+reply type), or move it to another namespace or assembly while sagas that pushed it are still running, register its old
+name as an alias and those sagas will still unwind:
+
+```cs
+opts.RegisterMessageType(typeof(ReleaseSeats), "Retired.Seating.FreeTheSeats");
+```
+
+Each entry keeps the .NET type name too, and Wolverine falls back to it for an entry whose message type name it doesn't
+know, including entries written before Wolverine 7.0. An event-sourced saga keeps its stack as Wolverine's own events on its stream
 (`wolverine_saga_undo_pushed`, `wolverine_saga_undo_sent` and so on), and its `Start` returns `PushedUndo(...)` among its
 events, since there is no saga yet to call `PushUndo()` on. With EF Core, `MapCompensatingSaga()` maps the stack as JSON
 too.
@@ -2140,6 +2160,10 @@ strategy to prevent lost updates. Wolverine provides several approaches, and you
 
 For a deeper discussion of concurrency strategies in Wolverine, see the
 [Dealing with Concurrency](/tutorials/concurrency) tutorial.
+
+<!-- Jeremy to review -->
+For a saga that hears back from a lot of parallel work at once, an [actor](/guide/durability/actors) or partitioned
+replies are a better fit than optimistic concurrency retries. See [Fan-Out, Fan-In and Sizing](/guide/durability/saga-fan-in).
 
 ### Optimistic Concurrency with Revisioning
 

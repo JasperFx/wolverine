@@ -478,6 +478,31 @@ type GET_fsharp_authed(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type GET_fsharp_tick_d_id(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.RoutePatternEndpoints").SetTag("http.route", "/fsharp/tick\u0060d/{id:regex(^\\d+$)}").SetTag("http.request.method", "GET") |> ignore
+
+            // Tenant Id detection
+            // 1. Tenant Id is request header 'x-tenant-id'
+            let! tenantId = this.TryDetectTenantId(httpContext)
+            let id = (httpContext.GetRouteValue("id") :?> string)
+            if isNull id then
+                httpContext.Response.StatusCode <- 404
+                ()
+            else
+                let routePatternEndpoints = Wolverine.Http.FSharpContracts.RoutePatternEndpoints()
+                
+                // The actual HTTP request handler execution
+                let result_of_Get = routePatternEndpoints.Get(id)
+
+                do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_Get, 404)
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
 type GET_fsharp_query_tags(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
     inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
     let _wolverineHttpOptions = wolverineHttpOptions
@@ -929,5 +954,5 @@ type GET_fsharp_names_collide(wolverineHttpOptions: Wolverine.Http.WolverineHttp
 type GeneratedHttpEndpointRegistry() =
     inherit Wolverine.Http.HttpEndpointRegistry()
     override this.EndpointTypes() : System.Type[] =
-        [| "Wolverine.Http.FSharpContracts.AuthedEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.BindingNameEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.QueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StrictQueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.ThingEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null" |] |> Array.choose (fun n -> System.Type.GetType(n) |> Option.ofObj)
+        [| "Wolverine.Http.FSharpContracts.AuthedEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.BindingNameEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.QueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.RoutePatternEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StrictQueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.ThingEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null" |] |> Array.choose (fun n -> System.Type.GetType(n) |> Option.ofObj)
 

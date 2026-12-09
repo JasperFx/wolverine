@@ -11,7 +11,7 @@ using Wolverine.Transports;
 
 namespace Wolverine.SqlServer.Transport;
 
-internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth
+internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFencedListener
 {
     private readonly CancellationTokenSource _cancellation = new();
     private readonly SqlServerQueue _queue;
@@ -38,6 +38,21 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth
 
     // GH-5893: lets a test see whether StopAsync waited for the scheduled-message worker
     internal Task? ScheduledWorker => _scheduledTask;
+
+    // GH-6331: null unless this is an exclusive queue and DurabilitySettings.FenceExclusiveDatabaseQueueListeners
+    // is on. Every pop then runs through the connection that holds the queue's application lock.
+    private readonly SqlServerQueueFence? _fence;
+
+    internal SqlServerQueueFence? Fence => _fence;
+
+    /// <summary>
+    ///     GH-6331. Test seam: runs at the start of every poll, after the fence (if any) has been entered and
+    ///     before the pop, so a test can freeze a poll while the listener holds its lock.
+    /// </summary>
+    internal Func<CancellationToken, Task>? BeforePollForTesting { get; set; }
+
+    public ListenerFenceStatus FenceStatus => _fence?.Status ?? ListenerFenceStatus.NotFenced;
+    public string? FenceDescription => _fence?.Description;
 
     public SqlServerQueueListener(SqlServerQueue queue, IWolverineRuntime runtime, IReceiver receiver)
         : this(queue, runtime, receiver, queue.Parent.Settings.ConnectionString!, null)
@@ -66,6 +81,11 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth
 
         _deleteExpiredSql =
             $"delete from {queueTableIdentifier} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= SYSDATETIMEOFFSET();delete from {scheduledTableIdentifier} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= SYSDATETIMEOFFSET()";
+
+        if (_settings.FenceExclusiveDatabaseQueueListeners && queue.ListenerScope != ListenerScope.CompetingConsumers)
+        {
+            _fence = new SqlServerQueueFence(queue, _connectionString, _logger, _settings.DrainTimeout);
+        }
     }
 
     // Ordering (seq under the high-throughput layout, else timestamp with the queue_order tie-breaker) and the
@@ -108,6 +128,11 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth
         }
 
         await stopScheduledWorkerAsync();
+
+        if (_fence != null)
+        {
+            await _fence.ReleaseAsync();
+        }
     }
 
     public Uri Address { get; }
@@ -121,6 +146,12 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth
         }
 
         await stopScheduledWorkerAsync();
+
+        // GH-6331: only once the poll loop has stopped, so no pop is still running on the lock's connection
+        if (_fence != null)
+        {
+            await _fence.ReleaseAsync();
+        }
     }
 
     /// <summary>
@@ -268,9 +299,7 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth
         // GH-5015: a pop whose COMMIT outcome was unknown, and whose envelopes could not be released then
         await _durablePop.ReleaseUnconfirmedPopAsync(token);
 
-        var messages = _queue.Mode == EndpointMode.Durable
-            ? await TryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, token)
-            : await TryPopAsync(_queue.MaximumMessagesToReceive, _logger, token);
+        var messages = await popAsync(token);
 
         if (!messages.Any())
         {
@@ -281,12 +310,78 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth
         return true;
     }
 
-    public async Task<IReadOnlyList<Envelope>> TryPopAsync(int count, ILogger logger,
+    private async Task<IReadOnlyList<Envelope>> popAsync(CancellationToken token)
+    {
+        if (_fence == null)
+        {
+            if (BeforePollForTesting != null) await BeforePollForTesting(token);
+
+            return _queue.Mode == EndpointMode.Durable
+                ? await TryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, token)
+                : await TryPopAsync(_queue.MaximumMessagesToReceive, _logger, token);
+        }
+
+        // GH-6331. No lock, no poll: another session holds it, most likely the node that owned this listener
+        // before, and it may still be reading the queue. The loop's idle delay paces the next attempt.
+        var connection = await _fence.EnterAsync(token);
+        if (connection == null) return Array.Empty<Envelope>();
+
+        Exception? failure = null;
+        try
+        {
+            if (BeforePollForTesting != null) await BeforePollForTesting(token);
+
+            // Through the lock's own session: if that session has died, its lock has gone with it, and so has
+            // any chance of this pop running
+            return _queue.Mode == EndpointMode.Durable
+                ? await _durablePop.TryPopAsync(_queue.MaximumMessagesToReceive, _settings.AssignedNodeNumber,
+                    _settings.MessageIdentity, _logger, connection, token)
+                : await tryPopAsync(_queue.MaximumMessagesToReceive, _logger, connection, token);
+        }
+        catch (Exception e)
+        {
+            failure = e;
+            throw;
+        }
+        finally
+        {
+            await _fence.ExitAsync(failure);
+        }
+    }
+
+    public Task<IReadOnlyList<Envelope>> TryPopAsync(int count, ILogger logger,
         CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(_connectionString);
-        await conn.OpenAsync(cancellationToken);
+        return tryPopAsync(count, logger, null, cancellationToken);
+    }
 
+    private async Task<IReadOnlyList<Envelope>> tryPopAsync(int count, ILogger logger,
+        SqlConnection? fencedConnection, CancellationToken cancellationToken)
+    {
+        // GH-6331: a fenced pop runs on the lock's connection, which outlives the pop
+        var conn = fencedConnection;
+        if (conn == null)
+        {
+            conn = new SqlConnection(_connectionString);
+            await conn.OpenAsync(cancellationToken);
+        }
+
+        try
+        {
+            return await fetchAsync(conn, count, logger, cancellationToken);
+        }
+        finally
+        {
+            if (fencedConnection == null)
+            {
+                await conn.DisposeAsync();
+            }
+        }
+    }
+
+    private async Task<IReadOnlyList<Envelope>> fetchAsync(SqlConnection conn, int count, ILogger logger,
+        CancellationToken cancellationToken)
+    {
         return await conn
             .CreateCommand(_tryPopMessagesDirectlySql)
             .With("count", count)

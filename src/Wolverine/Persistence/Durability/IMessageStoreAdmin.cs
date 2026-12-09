@@ -27,6 +27,14 @@ public interface IMessageStoreAdmin
     Task<PersistedCounts> FetchCountsAsync();
 
     /// <summary>
+    ///     GH-5671. Count the stored messages by message type name and where they sit: incoming and scheduled
+    ///     envelopes (not handled ones), dead letters that are not archived, and actor reminders. One cheap query that
+    ///     returns distinct type names with counts, never rows. Null, the default, means the store cannot tell
+    /// </summary>
+    Task<IReadOnlyList<StoredMessageTypeCount>?> FetchStoredMessageTypesAsync(CancellationToken token) =>
+        Task.FromResult<IReadOnlyList<StoredMessageTypeCount>?>(null);
+
+    /// <summary>
     ///     Fetch all persisted incoming envelopes
     /// </summary>
     /// <returns></returns>

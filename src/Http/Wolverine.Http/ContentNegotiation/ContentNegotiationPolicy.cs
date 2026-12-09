@@ -136,7 +136,7 @@ internal class ContentNegotiationWriteFrame : AsyncFrame
         foreach (var contentWriter in _writers)
         {
             writer.Write($"BLOCK:{(index == 0 ? "if" : "else if")} (writerIndex == {index++})");
-            writer.Write($"{_httpContext.Usage}.Response.ContentType = \"{contentWriter.ContentType}\";");
+            writer.Write($"{_httpContext.Usage}.Response.ContentType = {contentWriter.ContentType.ToStringLiteral()};");
             var call = BuildMethodCall(contentWriter);
             writer.Write(contentWriter.IsAsync ? $"await {call};" : $"{call};");
             writer.FinishBlock();
@@ -167,10 +167,10 @@ internal class ContentNegotiationWriteFrame : AsyncFrame
             var keyword = first ? "if" : "else if";
             first = false;
 
-            writer.Write($"BLOCK:{keyword} (acceptHeader.Contains(\"{contentWriter.ContentType}\"))");
+            writer.Write($"BLOCK:{keyword} (acceptHeader.Contains({contentWriter.ContentType.ToStringLiteral()}))");
 
             // Set content type
-            writer.Write($"{_httpContext.Usage}.Response.ContentType = \"{contentWriter.ContentType}\";");
+            writer.Write($"{_httpContext.Usage}.Response.ContentType = {contentWriter.ContentType.ToStringLiteral()};");
 
             // Call the WriteResponse method
             var call = BuildMethodCall(contentWriter);

@@ -146,6 +146,54 @@ internal partial class OracleMessageStore
         return counts;
     }
 
+    // GH-5671. Grouped in the database, so only distinct type names travel back. Oracle keeps no actor reminders
+    public async Task<IReadOnlyList<StoredMessageTypeCount>?> FetchStoredMessageTypesAsync(CancellationToken token)
+    {
+        var counts = new List<StoredMessageTypeCount>();
+
+        await using var conn = await _dataSource.OpenConnectionAsync(token);
+        try
+        {
+            await using (var incoming = conn.CreateCommand(
+                             $"SELECT {DatabaseConstants.MessageType}, {DatabaseConstants.Status}, COUNT(*) FROM {SchemaName}.{DatabaseConstants.IncomingTable} " +
+                             $"WHERE {DatabaseConstants.Status} <> '{EnvelopeStatus.Handled}' " +
+                             $"GROUP BY {DatabaseConstants.MessageType}, {DatabaseConstants.Status}"))
+            {
+                await using var reader = await incoming.ExecuteReaderAsync(token);
+                while (await reader.ReadAsync(token))
+                {
+                    if (await reader.IsDBNullAsync(0, token)) continue;
+
+                    var location = reader.GetString(1) == EnvelopeStatus.Scheduled.ToString()
+                        ? StoredMessageLocation.Scheduled
+                        : StoredMessageLocation.Incoming;
+                    counts.Add(new StoredMessageTypeCount(reader.GetString(0), location,
+                        Convert.ToInt64(reader.GetValue(2))));
+                }
+            }
+
+            await using (var deadLetters = conn.CreateCommand(
+                             $"SELECT {DatabaseConstants.MessageType}, COUNT(*) FROM {SchemaName}.{DatabaseConstants.DeadLetterTable} " +
+                             $"WHERE {DatabaseConstants.ArchivedAt} IS NULL GROUP BY {DatabaseConstants.MessageType}"))
+            {
+                await using var reader = await deadLetters.ExecuteReaderAsync(token);
+                while (await reader.ReadAsync(token))
+                {
+                    if (await reader.IsDBNullAsync(0, token)) continue;
+
+                    counts.Add(new StoredMessageTypeCount(reader.GetString(0), StoredMessageLocation.DeadLetter,
+                        Convert.ToInt64(reader.GetValue(1))));
+                }
+            }
+        }
+        finally
+        {
+            await conn.CloseAsync();
+        }
+
+        return counts;
+    }
+
     public async Task MigrateAsync()
     {
         await using var conn = await _dataSource.OpenConnectionAsync(_cancellation);

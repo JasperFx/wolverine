@@ -299,6 +299,13 @@ To prove that a failure is retried later (`ScheduleRetry()`, `Requeue()`) rather
 `WaitForMessageToBeRequeued<T>()`. The tracked session ends when the message is requeued, so it does not have to
 wait for the retry delay. Deferring or rescheduling a message also counts as a requeue.
 
+<!-- Jeremy to review -->
+<Badge type="tip" text="7.0" /> You don't strictly need it for a scheduled retry anymore, though. A `ScheduleRetry()`
+that comes due before the tracked session would time out is still waited for, just like always, but one that comes
+due later than that is treated as the message being scheduled: the session completes, `session.Scheduled` shows the
+retry, and `PlayScheduledMessagesAsync(advanceBy:)` can play it. See
+[scheduled retries](#scheduled-retries-are-scheduled-messages) below.
+
 ### Scoping a session by envelope
 
 `IgnoreMessageType<T>()` and `IgnoreMessagesMatchingType()` can only separate traffic by *message type*,
@@ -1154,6 +1161,69 @@ gaveUp.At.ShouldBe(_start.Add(1.Hours()));
 <!-- endSnippet -->
 
 With [WolverineFx.Bobcat](/guide/testing-with-bobcat#letting-time-pass), the same step is `await WhenTimePasses(1.Hours());`.
+
+<!-- Jeremy to review -->
+### Scheduled retries are scheduled messages <Badge type="tip" text="7.0" /> {#scheduled-retries-are-scheduled-messages}
+
+Sometimes the easiest way to poll for something is to not write a saga at all. Just let the handler fail while the
+thing isn't ready yet, and make the error policy the polling interval:
+
+<!-- snippet: sample_retry_until_done_polling_handler -->
+<a id='snippet-sample_retry_until_done_polling_handler'></a>
+```cs
+public static class FetchExportHandler
+{
+    // The error policy is the polling interval
+    public static void Configure(HandlerChain chain)
+    {
+        chain.OnException<ExportNotReadyException>()
+            .ScheduleRetry(1.Minutes(), 2.Minutes(), 4.Minutes(), 8.Minutes(), 15.Minutes());
+    }
+
+    public static ExportFetched Handle(FetchExport command, ExportArchive archive)
+    {
+        var attempts = archive.Attempts[command.ExportId] = archive.Attempts.GetValueOrDefault(command.ExportId) + 1;
+        if (attempts <= archive.NotReadyFor.GetValueOrDefault(command.ExportId))
+        {
+            throw new ExportNotReadyException(command.ExportId);
+        }
+
+        return new ExportFetched(command.ExportId);
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Tracking/a_scheduled_retry_settles_a_tracked_session_6347.cs#L138-L159' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_retry_until_done_polling_handler' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+When a failure is rescheduled for a retry that comes due *after* the tracked session would have timed out, the
+session sees the retry as the message being scheduled. The session completes, `session.Scheduled` shows the retry,
+and `PlayScheduledMessagesAsync(advanceBy:)` plays it when it comes due, through its queue, as the attempt it was
+rescheduled for. So the error policy keeps going where it left off: the next delay, and the dead letter queue once the
+retries run out. That lets you drive the polling loop to completion in a test:
+
+<!-- snippet: sample_playing_scheduled_retries -->
+<a id='snippet-sample_playing_scheduled_retries'></a>
+```cs
+// Not ready for the first two attempts
+_archive.NotReadyFor["e-2"] = 2;
+
+// The first attempt fails, and the error policy schedules a retry a minute out. The session sees the message
+// as scheduled, and completes
+var session = await _host.TrackActivity().DoNotAssertOnExceptionsDetected()
+    .SendMessageAndWaitAsync(new FetchExport("e-2"));
+
+// Plays the retry due at +1 minute, which fails again, then the one it scheduled at +3 minutes
+session = await session.PlayScheduledMessagesAsync(advanceBy: 10.Minutes());
+
+session.Executed.SingleMessage<ExportFetched>().ExportId.ShouldBe("e-2");
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Tracking/a_scheduled_retry_settles_a_tracked_session_6347.cs#L59-L72' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_playing_scheduled_retries' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+A retry that comes due *before* the session would time out, like a `ScheduleRetry(50.Milliseconds())`, works the
+way it always has: the session waits for the retry to actually run. The same goes for anything else that reschedules
+a message, like a rate limit's pause or a call to `ReScheduleAsync()`. Replaying a retry with the attempts it has
+left works for local queues. A message played to an external broker starts its attempts over.
 
 ## Extension Methods for Outgoing Messages
 

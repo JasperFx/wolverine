@@ -431,6 +431,15 @@ public sealed partial class WolverineRuntime : IMessageTracker
         }
     }
 
+    /// <summary>
+    ///     GH-6347. The envelope was rescheduled to run again at <paramref name="scheduledTime" />: a scheduled retry, a
+    ///     rate limit's pause, or <c>ReScheduleAsync</c>. Only a tracked session listens, to see it as a scheduled message
+    /// </summary>
+    internal void RescheduledForRetry(Envelope envelope, DateTimeOffset scheduledTime)
+    {
+        ActiveSession?.RecordScheduledRetry(envelope, scheduledTime, _serviceName, _uniqueNodeId);
+    }
+
     // GH-5661. Requeued runs on every requeue, scheduled retry and DeferAsync, so finding the level must never throw.
     // HandlerGraph.HandlerFor(Type) throws for a message type handled by more than one handler type (separated mode)
     private LogLevel requeueLogLevelFor(Envelope envelope)

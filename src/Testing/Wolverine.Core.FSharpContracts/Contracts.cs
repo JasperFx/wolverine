@@ -255,3 +255,36 @@ public class TallySaga : Saga
         return new TallyChanged(Id, Total);
     }
 }
+
+// -----------------------------------------------------------------------------
+// GH-6323: a generic saga's FullName holds a backtick, which SourceWriter rewrites
+// to a double quote. SetSagaIdFromSagaFrame (start) and SetSagaIdFrame (continue)
+// tag the saga type, so its F# has to embed the name as an escaped string literal.
+// -----------------------------------------------------------------------------
+
+/// <summary>Starts a <see cref="GenericCountingSaga{T}" />.</summary>
+public record StartGenericCount(string Id);
+
+/// <summary>Continues a <see cref="GenericCountingSaga{T}" />.</summary>
+public record IncrementGenericCount(string Id);
+
+/// <summary>A closed generic saga over the in-memory store.</summary>
+public class GenericCountingSaga<T> : Saga
+{
+    public string? Id { get; set; }
+    public int Count { get; set; }
+
+    public static GenericCountingSaga<T> Start(StartGenericCount command)
+    {
+        return new GenericCountingSaga<T> { Id = command.Id };
+    }
+
+    public void Handle(IncrementGenericCount command)
+    {
+        Count++;
+        if (Count >= 3)
+        {
+            MarkCompleted();
+        }
+    }
+}

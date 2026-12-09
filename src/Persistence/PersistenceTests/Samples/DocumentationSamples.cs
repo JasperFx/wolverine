@@ -297,4 +297,46 @@ public class DocumentationSamples
 
         #endregion
     }
+
+    public static async Task warn_about_unknown_stored_message_types()
+    {
+        #region sample_warn_about_unknown_stored_message_types
+        using var host = await Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                opts.PersistMessagesWithPostgresql("some connection string");
+
+                // Off by default. After startup, look in every message store for
+                // stored messages whose message type name no handler or message
+                // type alias recognises any more, and log a warning about them
+                opts.Durability.WarnAboutUnknownStoredMessageTypes = true;
+
+                // How long the check waits for the message stores. The default is 30 seconds
+                opts.Durability.UnknownStoredMessageTypesTimeout = 10.Seconds();
+            }).StartAsync();
+
+        #endregion
+    }
+
+    public static async Task find_unknown_stored_message_types(IHost host)
+    {
+        #region sample_find_unknown_stored_message_types
+        var report = await host.FindUnknownStoredMessageTypesAsync();
+
+        foreach (var unknown in report.UnknownTypes)
+        {
+            // The type name as it is stored, where the messages are (Incoming, Scheduled,
+            // DeadLetter or ActorReminder), how many there are, and which store holds them
+            Console.WriteLine(
+                $"{unknown.MessageType}: {unknown.Count} {unknown.Location} in {unknown.StoreUri}");
+        }
+
+        // Stores that could not be reached in time
+        foreach (var failure in report.Failures)
+        {
+            Console.WriteLine($"{failure.StoreUri}: {failure.Reason}");
+        }
+
+        #endregion
+    }
 }

@@ -1,6 +1,7 @@
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
 using Microsoft.AspNetCore.Http;
+using Wolverine.Util;
 
 namespace Wolverine.Http.CodeGen;
 
@@ -16,7 +17,7 @@ public class WriteContentType : SyncFrame
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.Write(
-            $"{HttpGraph.Context}.{nameof(HttpContext.Response)}.{nameof(HttpResponse.ContentType)} = \"{_contentType}\";");
+            $"{HttpGraph.Context}.{nameof(HttpContext.Response)}.{nameof(HttpResponse.ContentType)} = {_contentType.ToStringLiteral()};");
         Next?.GenerateCode(method, writer);
     }
 }
