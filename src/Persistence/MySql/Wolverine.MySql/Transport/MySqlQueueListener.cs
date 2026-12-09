@@ -13,8 +13,23 @@ namespace Wolverine.MySql.Transport;
 // The ids are kept as read back, whatever type the connector's GuidFormat maps CHAR(36) to
 internal record UnconfirmedPop(object[] Ids, int NodeNumber);
 
-internal class MySqlQueueListener : IListener
+internal class MySqlQueueListener : IListener, IFencedListener
 {
+    // GH-6340: null unless this is an exclusive queue and DurabilitySettings.FenceExclusiveDatabaseQueueListeners
+    // is on. Every pop then runs through the connection that holds the queue's session lock.
+    private readonly MySqlQueueFence? _fence;
+
+    internal MySqlQueueFence? Fence => _fence;
+
+    /// <summary>
+    ///     GH-6340. Test seam: runs at the start of every poll, after the fence (if any) has been entered and
+    ///     before the pop, so a test can freeze a poll while the listener holds its lock.
+    /// </summary>
+    internal Func<CancellationToken, Task>? BeforePollForTesting { get; set; }
+
+    public ListenerFenceStatus FenceStatus => _fence?.Status ?? ListenerFenceStatus.NotFenced;
+    public string? FenceDescription => _fence?.Description;
+
     private readonly CancellationTokenSource _cancellation = new();
     private readonly MySqlQueue _queue;
     private readonly IReceiver _receiver;
@@ -67,6 +82,11 @@ internal class MySqlQueueListener : IListener
         _scheduledTableName = _queue.ScheduledTableFor(dataSource).Identifier.QualifiedName;
         _schemaName = _queue.Parent.MessageStorageSchemaName;
         _queueName = _queue.Name;
+
+        if (_settings.FenceExclusiveDatabaseQueueListeners && queue.ListenerScope != ListenerScope.CompetingConsumers)
+        {
+            _fence = new MySqlQueueFence(queue, dataSource, _logger, _settings.DrainTimeout);
+        }
 
         // These temporary tables carry the ordering columns so the batch can be read back in order. They
         // have new names because a pooled connection keeps the temporary tables of an earlier session,
@@ -168,6 +188,12 @@ ORDER BY {_queueOrderBy} LIMIT @count FOR UPDATE SKIP LOCKED
         catch (Exception e)
         {
             _logger.LogError(e, "A polling worker for MySQL queue {Queue} terminated unexpectedly", _queueName);
+        }
+
+        // GH-6340: only once the polling workers have stopped, so no pop is still running on the lock's connection
+        if (_fence != null)
+        {
+            await _fence.ReleaseAsync();
         }
     }
 
@@ -318,6 +344,44 @@ WHERE id IN (SELECT id FROM {_tempMoveTable})");
         return count;
     }
 
+    private async Task<IReadOnlyList<Envelope>> popAsync(CancellationToken token)
+    {
+        if (_fence == null)
+        {
+            if (BeforePollForTesting != null) await BeforePollForTesting(token);
+
+            return _queue.Mode == EndpointMode.Durable
+                ? await TryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, token)
+                : await TryPopAsync(_queue.MaximumMessagesToReceive, _logger, token);
+        }
+
+        // GH-6340. No lock, no poll: another session holds it, most likely the node that owned this listener
+        // before, and it may still be reading the queue. The polling interval paces the next attempt.
+        var connection = await _fence.EnterAsync(token);
+        if (connection == null) return Array.Empty<Envelope>();
+
+        Exception? failure = null;
+        try
+        {
+            if (BeforePollForTesting != null) await BeforePollForTesting(token);
+
+            // Through the lock's own session: if that session has died, its lock has gone with it, and so has
+            // any chance of this pop running
+            return _queue.Mode == EndpointMode.Durable
+                ? await tryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, connection, token)
+                : await tryPopAsync(_queue.MaximumMessagesToReceive, _logger, connection, token);
+        }
+        catch (Exception e)
+        {
+            failure = e;
+            throw;
+        }
+        finally
+        {
+            await _fence.ExitAsync(failure);
+        }
+    }
+
     private async Task listenForMessagesAsync()
     {
         var failedCount = 0;
@@ -331,10 +395,7 @@ WHERE id IN (SELECT id FROM {_tempMoveTable})");
                     await ReleaseUnconfirmedPopAsync(_cancellation.Token);
                 }
 
-                var messages = _queue.Mode == EndpointMode.Durable
-                    ? await TryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger,
-                        _cancellation.Token)
-                    : await TryPopAsync(_queue.MaximumMessagesToReceive, _logger, _cancellation.Token);
+                var messages = await popAsync(_cancellation.Token);
 
                 failedCount = 0;
 
@@ -415,10 +476,17 @@ WHERE id IN (SELECT id FROM {_tempMoveTable})");
         await deleteCmd.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    public async Task<IReadOnlyList<Envelope>> TryPopDurablyAsync(int count, DurabilitySettings settings,
+    public Task<IReadOnlyList<Envelope>> TryPopDurablyAsync(int count, DurabilitySettings settings,
         ILogger logger, CancellationToken cancellationToken)
     {
-        await using var conn = await _dataSource.OpenConnectionAsync(cancellationToken);
+        return tryPopDurablyAsync(count, settings, logger, null, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<Envelope>> tryPopDurablyAsync(int count, DurabilitySettings settings,
+        ILogger logger, MySqlConnection? fencedConnection, CancellationToken cancellationToken)
+    {
+        // GH-6340: a fenced pop runs on the lock's connection, which outlives the pop
+        var conn = fencedConnection ?? await _dataSource.OpenConnectionAsync(cancellationToken);
 
         try
         {
@@ -532,7 +600,10 @@ FROM {_tempPopTable}");
         }
         finally
         {
-            await conn.CloseAsync();
+            if (fencedConnection == null)
+            {
+                await conn.DisposeAsync();
+            }
         }
     }
 
@@ -595,10 +666,17 @@ FROM {_tempPopTable}");
 
     internal bool HasUnconfirmedPop => _unconfirmedPop != null;
 
-    public async Task<IReadOnlyList<Envelope>> TryPopAsync(int count, ILogger logger,
+    public Task<IReadOnlyList<Envelope>> TryPopAsync(int count, ILogger logger,
         CancellationToken cancellationToken)
     {
-        await using var conn = await _dataSource.OpenConnectionAsync(cancellationToken);
+        return tryPopAsync(count, logger, null, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<Envelope>> tryPopAsync(int count, ILogger logger,
+        MySqlConnection? fencedConnection, CancellationToken cancellationToken)
+    {
+        // GH-6340: a fenced pop runs on the lock's connection, which outlives the pop
+        var conn = fencedConnection ?? await _dataSource.OpenConnectionAsync(cancellationToken);
 
         try
         {
@@ -662,7 +740,10 @@ FROM {_tempPopTable}");
         }
         finally
         {
-            await conn.CloseAsync();
+            if (fencedConnection == null)
+            {
+                await conn.DisposeAsync();
+            }
         }
     }
 
