@@ -40,6 +40,13 @@
         <Compile Include="..\..\Servers.cs">
             <Link>Servers.cs</Link>
         </Compile>
+        <!-- GH-6375: one run of this suite per server at a time (TestRunGuard) -->
+        <Compile Include="..\..\TestRunGuards\TestRunGuard.cs">
+            <Link>TestRunGuards\TestRunGuard.cs</Link>
+        </Compile>
+        <Compile Include="..\..\TestRunGuards\PostgresRunLock.cs">
+            <Link>TestRunGuards\PostgresRunLock.cs</Link>
+        </Compile>
     </ItemGroup>
 
   <!-- Marten bundles JasperFx.Events.SourceGenerator in its nupkg (analyzers/dotnet/cs/). Two copies
