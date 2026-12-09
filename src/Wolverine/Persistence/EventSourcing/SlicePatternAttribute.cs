@@ -24,11 +24,30 @@ namespace Wolverine.Persistence.EventSourcing;
 ///         exists to surface.
 ///     </para>
 ///     <para>
-///         <b>It fills a gap and never overrides a trigger.</b> An HTTP route, a gRPC RPC, a schedule and an
-///         inbound external system each derive the pattern from the trigger itself, and the attribute does
-///         not contradict them. On a plain message handler it does take precedence over the model-wide
-///         inference that promotes a slice to <see cref="SlicePattern.Automation" /> because another slice
-///         cascades its message: that inference is exactly the guess the declaration is there to settle.
+///         <b>How a message handler's pattern is decided</b> (GH-6373), first match wins:
+///     </para>
+///     <list type="number">
+///         <item>A <see cref="Wolverine.TimeoutMessage" /> or a cron-scheduled message: <see cref="SlicePattern.Automation" />, from the trigger.</item>
+///         <item>A listener on an endpoint named with <c>.ExternalSystem("...")</c>: <see cref="SlicePattern.Translation" />, from the trigger.</item>
+///         <item>This attribute, on the handler method, else on the handler type.</item>
+///         <item>Another message handler of this application produces the message -- returns it as an event or a
+///             cascaded, scheduled or delayed message, as a single value, a <c>Task</c> of one, a tuple member or a
+///             typed collection (<c>IEnumerable&lt;T&gt;</c>, <c>T[]</c>, <c>List&lt;T&gt;</c>, <c>IAsyncEnumerable&lt;T&gt;</c>):
+///             <see cref="SlicePattern.Automation" />.</item>
+///         <item>Otherwise none: the code cannot say.</item>
+///     </list>
+///     <para>
+///         A message sent imperatively through <c>IMessageBus</c>, put in <c>OutgoingMessages</c>, or returned from
+///         an HTTP endpoint or a gRPC service is not evidence for rule 4, because the derived source cannot see it,
+///         so a handler of such a message is promoted by nothing. When that is not the answer, declare it.
+///     </para>
+///     <para>
+///         <b>On an HTTP endpoint it overrides the route</b> (GH-6373). A route says how a request arrives, not why,
+///         so an endpoint standing in for a feed from outside is a <see cref="SlicePattern.Translation" /> and one a
+///         scheduler calls is an <see cref="SlicePattern.Automation" />. Without it, a route derives
+///         <see cref="SlicePattern.Command" />, or <see cref="SlicePattern.Query" /> for a <c>GET</c> that writes
+///         nothing. A gRPC RPC, a schedule and an inbound external system still derive the pattern from the
+///         trigger, and the attribute does not contradict them.
 ///     </para>
 ///     <para>
 ///         Put it on the handler method, or on the handler type when every method of it has the same

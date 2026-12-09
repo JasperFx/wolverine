@@ -81,8 +81,10 @@ public class slice_pattern_attribute_4395
     }
 
     [Fact]
-    public void a_declaration_does_not_override_an_http_route()
+    public void a_declaration_is_honoured_on_an_http_route()
     {
+        // GH-6373 reversed what this used to pin: a route says how a request arrives, not why, so an endpoint
+        // that declares its pattern gets it, whatever the verb
         var chain = chainFor<TicketAutomationHandler>(x => TicketAutomationHandler.Handle((TicketEscalated)null!));
 
         var query = EventModelRoles.Describe(chain,
@@ -90,11 +92,20 @@ public class slice_pattern_attribute_4395
             {
                 IsQuery = true
             });
-        query.Pattern.ShouldBe(SlicePattern.Query); // GH-4975
+        query.Pattern.ShouldBe(SlicePattern.Automation);
 
         var post = EventModelRoles.Describe(chain,
             new EventModelSliceSeed("POST /tickets", TriggerKind.Http, null, null, typeof(TicketAutomationHandler)));
-        post.Pattern.ShouldBe(SlicePattern.Command);
+        post.Pattern.ShouldBe(SlicePattern.Automation);
+
+        // Undeclared, the route still derives Command, or Query for a GET that writes nothing (GH-4975)
+        var undeclared = chainFor<CloseTicketHandler>(x => CloseTicketHandler.Handle(null!));
+        EventModelRoles.Describe(undeclared,
+                new EventModelSliceSeed("GET /tickets/closed", TriggerKind.Http, null, null, typeof(CloseTicketHandler)) { IsQuery = true })
+            .Pattern.ShouldBe(SlicePattern.Query);
+        EventModelRoles.Describe(undeclared,
+                new EventModelSliceSeed("POST /tickets/close", TriggerKind.Http, null, null, typeof(CloseTicketHandler)))
+            .Pattern.ShouldBe(SlicePattern.Command);
     }
 
     [Fact]
