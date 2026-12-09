@@ -79,12 +79,23 @@ internal class MartenEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTra
     public Task<bool> TryApplyActorReminderChangesAsync(IReadOnlyList<Wolverine.Actors.ActorReminderChange> changes,
         CancellationToken token)
     {
-        if (!Store.Actors.Enabled) return Task.FromResult(false);
+        if (!Store.Actors.Enabled || !sessionIsOnTheMainStore()) return Task.FromResult(false);
 
         Session.QueueOperation(new ApplyActorReminderChanges(Store, changes));
         return Task.FromResult(true);
     }
-    
+
+    // GH-6361: with a database per tenant, Store is the main store but the session may be on a tenant's database, which
+    // has no actor tables. Only a session on the main store's own data source can write the reminders in its
+    // transaction; anywhere else they are written right after the commit instead
+    private bool sessionIsOnTheMainStore()
+    {
+        if (_context.Storage is not MultiTenantedMessageStore) return true;
+
+        return Session.Database is Weasel.Postgresql.PostgresqlDatabase database
+               && ReferenceEquals(database.DataSource, Store.NpgsqlDataSource);
+    }
+
     public async Task<bool> TryMakeEagerIdempotencyCheckAsync(Envelope envelope, DurabilitySettings settings,
         CancellationToken cancellation)
     {
