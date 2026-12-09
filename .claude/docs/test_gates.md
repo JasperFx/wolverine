@@ -326,6 +326,11 @@ For Stoat's resource declarations (JasperFx/stoat#101):
   and fixtures drop and recreate them. Two suites that share a service collide, even from different
   worktrees, because they share the one container. Two suites whose service sets are disjoint can run
   at the same time.
+- **PolecatTests waits for itself** (GH-6363). Two runs from different sessions against one SQL Server shared
+  `master`'s hard-coded schemas, so two async daemons ran one shard: one run failed with
+  `ProgressionProgressOutOfOrderException` ("Expected floor 0 but it had already moved"), the other published
+  both runs' events. Each run now holds a server-wide application lock (`OneRunPerServer`), and a second run waits
+  for the first, saying so on stderr. Other database suites have no such guard, so the rule above still applies to them.
 - **The per-lane databases are shared too.** `CISqlServer` runs four workers against `wolverine_w0..3`
   on SQL Server (the Postgres equivalent, `postgresDatabasePerLane`, is not used by any target today),
   so two runs that use lanes collide on those names.
