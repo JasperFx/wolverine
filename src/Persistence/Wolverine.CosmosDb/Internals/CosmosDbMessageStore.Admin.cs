@@ -90,6 +90,70 @@ public partial class CosmosDbMessageStore : IMessageStoreAdmin
         return counts;
     }
 
+    // GH-5671. Grouped by Cosmos DB, so only distinct type names travel back
+    public async Task<IReadOnlyList<StoredMessageTypeCount>?> FetchStoredMessageTypesAsync(CancellationToken token)
+    {
+        var counts = new List<StoredMessageTypeCount>();
+
+        var incoming = new QueryDefinition(
+                "SELECT c.messageType AS messageType, c.status AS status, COUNT(1) AS total FROM c " +
+                "WHERE c.docType = @docType GROUP BY c.messageType, c.status")
+            .WithParameter("@docType", DocumentTypes.Incoming);
+
+        foreach (var row in await readStoredMessageTypesAsync(incoming, token))
+        {
+            if (row.Status == EnvelopeStatus.Handled || string.IsNullOrEmpty(row.MessageType)) continue;
+
+            counts.Add(new StoredMessageTypeCount(row.MessageType,
+                row.Status == EnvelopeStatus.Scheduled ? StoredMessageLocation.Scheduled : StoredMessageLocation.Incoming,
+                row.Total));
+        }
+
+        var deadLetters = new QueryDefinition(
+                "SELECT c.messageType AS messageType, COUNT(1) AS total FROM c " +
+                "WHERE c.docType = @docType AND (NOT IS_DEFINED(c.archivedAt) OR IS_NULL(c.archivedAt)) " +
+                "GROUP BY c.messageType")
+            .WithParameter("@docType", DocumentTypes.DeadLetter);
+
+        foreach (var row in await readStoredMessageTypesAsync(deadLetters, token))
+        {
+            if (string.IsNullOrEmpty(row.MessageType)) continue;
+
+            counts.Add(new StoredMessageTypeCount(row.MessageType, StoredMessageLocation.DeadLetter, row.Total));
+        }
+
+        return counts;
+    }
+
+    private async Task<List<StoredMessageTypeRow>> readStoredMessageTypesAsync(QueryDefinition query,
+        CancellationToken token)
+    {
+        var rows = new List<StoredMessageTypeRow>();
+        using var iterator = _container.GetItemQueryIterator<StoredMessageTypeRow>(query);
+        while (iterator.HasMoreResults)
+        {
+            var response = await iterator.ReadNextAsync(token);
+            rows.AddRange(response);
+        }
+
+        return rows;
+    }
+
+    internal class StoredMessageTypeRow
+    {
+        [Newtonsoft.Json.JsonProperty("messageType")]
+        [System.Text.Json.Serialization.JsonPropertyName("messageType")]
+        public string? MessageType { get; set; }
+
+        [Newtonsoft.Json.JsonProperty("status")]
+        [System.Text.Json.Serialization.JsonPropertyName("status")]
+        public EnvelopeStatus Status { get; set; }
+
+        [Newtonsoft.Json.JsonProperty("total")]
+        [System.Text.Json.Serialization.JsonPropertyName("total")]
+        public long Total { get; set; }
+    }
+
     public async Task<IReadOnlyList<Envelope>> AllIncomingAsync()
     {
         var queryText = "SELECT * FROM c WHERE c.docType = @docType";
