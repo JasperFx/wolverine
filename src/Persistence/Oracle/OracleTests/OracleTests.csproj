@@ -30,6 +30,16 @@
         <Compile Include="..\..\..\Servers.cs">
             <Link>Servers.cs</Link>
         </Compile>
+        <!-- GH-6375: one run of this suite per server at a time (TestRunGuard) -->
+        <Compile Include="..\..\..\TestRunGuards\TestRunGuard.cs">
+            <Link>TestRunGuards\TestRunGuard.cs</Link>
+        </Compile>
+        <Compile Include="..\..\..\TestRunGuards\OracleRunLock.cs">
+            <Link>TestRunGuards\OracleRunLock.cs</Link>
+        </Compile>
+        <Compile Include="..\..\..\TestRunGuards\TestRunGuardCompliance.cs">
+            <Link>TestRunGuards\TestRunGuardCompliance.cs</Link>
+        </Compile>
     </ItemGroup>
 
 </Project>

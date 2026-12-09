@@ -49,6 +49,13 @@
         <Compile Include="..\..\Servers.cs">
             <Link>Servers.cs</Link>
         </Compile>
+        <!-- GH-6375: one run of this suite per server at a time (TestRunGuard) -->
+        <Compile Include="..\..\TestRunGuards\TestRunGuard.cs">
+            <Link>TestRunGuards\TestRunGuard.cs</Link>
+        </Compile>
+        <Compile Include="..\..\TestRunGuards\SqlServerRunLock.cs">
+            <Link>TestRunGuards\SqlServerRunLock.cs</Link>
+        </Compile>
     </ItemGroup>
 
   <!-- JasperFx.Events.SourceGenerator is bundled inside the Polecat nupkg (analyzers/dotnet/cs/)
