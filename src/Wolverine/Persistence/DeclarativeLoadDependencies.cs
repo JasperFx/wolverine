@@ -2,6 +2,7 @@ using JasperFx;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using JasperFx.CodeGeneration.Frames;
+using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using Wolverine.Attributes;
 using Wolverine.Configuration;
@@ -10,8 +11,8 @@ using Wolverine.Middleware;
 namespace Wolverine.Persistence;
 
 /// <summary>
-/// GH-4717. The persistence a chain implies through its LOAD ATTRIBUTES, which
-/// <see cref="Chain.ServiceDependencies" /> structurally cannot see.
+/// GH-4717. The persistence a chain implies through its LOAD ATTRIBUTES, and since GH-6366 through the query plans
+/// its step methods return, which <see cref="Chain.ServiceDependencies" /> structurally cannot see.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -55,24 +56,67 @@ public static class DeclarativeLoadDependencies
         }
     }
 
+    /// <summary>
+    /// <see cref="DeclarativelyLoadedEntityTypes(IChain)" />, plus what any query plan a step method returns
+    /// produces when the plan is one of <paramref name="provider" />'s.
+    /// </summary>
+    /// <remarks>
+    /// GH-6366. A plan returned from <c>Load</c> carries no attribute, and its fetch frame is only added at codegen by
+    /// the provider's query specification policy. So it is recognised from the step's return values instead, by the
+    /// same <see cref="IPersistenceFrameProvider.TryBuildFetchSpecificationFrame" /> that
+    /// <c>[FromQuerySpecification]</c> dispatches to.
+    /// </remarks>
+    public static IEnumerable<Type> DeclarativelyLoadedEntityTypes(this IChain chain,
+        IPersistenceFrameProvider provider, IServiceContainer container)
+    {
+        return chain.DeclarativelyLoadedEntityTypes()
+            .Concat(provider.queryPlanResultTypes(stepReturnValues(chain), container));
+    }
+
+    private static IEnumerable<MethodInfo> methodsThatMayLoad(IChain chain)
+    {
+        return chain.HandlerCalls().Select(x => x.Method)
+            .Concat(stepCalls(chain).Select(x => x.Method))
+            .Distinct();
+    }
+
     // Step methods are also read off the handler type because inbox routing asks at startup, before a
     // [Transactional] message handler's step methods have been added to its middleware
     [UnconditionalSuppressMessage("Trimming", "IL2075",
         Justification = "Handler-type method walk for Before/Validate/Load methods at codegen time; handler types statically rooted via HandlerDiscovery. Same pattern as Chain.ApplyImpliedMiddlewareFromHandlers.")]
-    private static IEnumerable<MethodInfo> methodsThatMayLoad(IChain chain)
+    private static List<MethodCall> stepCalls(IChain chain)
     {
-        var handlerCalls = chain.HandlerCalls();
-        var methods = handlerCalls.Select(x => x.Method)
-            .Concat(chain.Middleware.OfType<MethodCall>().Select(x => x.Method))
-            .ToList();
+        var calls = chain.Middleware.OfType<MethodCall>().ToList();
 
-        foreach (var handlerType in handlerCalls.Select(x => x.HandlerType).Distinct())
+        foreach (var handlerType in chain.HandlerCalls().Select(x => x.HandlerType).Distinct())
         {
-            methods.AddRange(MiddlewarePolicy.FilterMethods<WolverineBeforeAttribute>(chain, handlerType.GetMethods(),
-                MiddlewarePolicy.BeforeMethodNames));
+            var methods = MiddlewarePolicy.FilterMethods<WolverineBeforeAttribute>(chain, handlerType.GetMethods(),
+                    MiddlewarePolicy.BeforeMethodNames)
+                .Where(method => calls.All(x => x.Method != method))
+                .ToArray();
+
+            calls.AddRange(methods.Select(method => new MethodCall(handlerType, method)));
         }
 
-        return methods.Distinct();
+        return calls;
+    }
+
+    // Not the handler's own return value: the handler has already run by the time anything it returns is fetched
+    private static Variable[] stepReturnValues(IChain chain)
+    {
+        return stepCalls(chain).SelectMany(x => x.Creates).ToArray();
+    }
+
+    private static IEnumerable<Type> queryPlanResultTypes(this IPersistenceFrameProvider provider,
+        IReadOnlyList<Variable> values, IServiceContainer container)
+    {
+        foreach (var value in values)
+        {
+            if (provider.TryBuildFetchSpecificationFrame(value, container, out _, out var result))
+            {
+                yield return candidateEntityType(result.VariableType);
+            }
+        }
     }
 
     // FromEfCoreAttribute derives from ExplicitEntityAttribute, which derives from EntityAttribute, so the
@@ -137,14 +181,17 @@ public static class DeclarativeLoadDependencies
         }
 
         var entityTypes = chain.DeclarativelyLoadedEntityTypes().Distinct().ToArray();
-        if (entityTypes.Length == 0)
+        var stepValues = stepReturnValues(chain);
+        if (entityTypes.Length == 0 && stepValues.Length == 0)
         {
             return claimants;
         }
 
+        // A returned plan only counts for the provider that runs it, unlike an attribute, which names no store
         bool persistsAny(IPersistenceFrameProvider provider)
         {
-            return entityTypes.Any(type => provider.CanPersist(type, container, out _));
+            return entityTypes.Concat(provider.queryPlanResultTypes(stepValues, container))
+                .Any(type => provider.CanPersist(type, container, out _));
         }
 
         var selective = ordered.Where(x => !x.IsCatchAll).Where(persistsAny).ToList();

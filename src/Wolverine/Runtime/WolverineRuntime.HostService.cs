@@ -1206,9 +1206,13 @@ public partial class WolverineRuntime
         {
             // Cheap pre-filter: no marker anywhere in the dependency graph means there is nothing to infer,
             // and the provider (which may build DbContexts to answer) never has to be consulted. A load
-            // attribute reaches its store without appearing in that graph.
+            // attribute or a query plan returned from a step reaches its store without appearing in that graph.
             var dependencies = chain.ServiceDependencies(_container, Type.EmptyTypes).ToArray();
-            if (!markerTypes.Any(dependencies.Contains) && !chain.DeclarativelyLoadedEntityTypes().Any()) return null;
+            if (!markerTypes.Any(dependencies.Contains) && !Options.CodeGeneration.OrderedPersistenceProviders()
+                    .Any(x => chain.DeclarativelyLoadedEntityTypes(x, _container).Any()))
+            {
+                return null;
+            }
 
             var owner = Options.CodeGeneration.GetPersistenceProviders(chain, _container)
                 .TryDetermineTransactionOwnerType(chain, _container);

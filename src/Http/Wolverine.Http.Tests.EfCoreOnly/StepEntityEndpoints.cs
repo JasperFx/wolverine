@@ -142,6 +142,22 @@ public static class StepEntityQueryPlanEndpoint
     }
 }
 
+// GH-6366. Nothing in this chain takes the DbContext
+[WolverineIgnore]
+public static class StepEntityQueryPlanRenameEndpoint
+{
+    public static StepEntityItemById Load(Guid id)
+    {
+        return new StepEntityItemById(id);
+    }
+
+    [WolverinePost("/step-entity/{id}/rename-from-plan")]
+    public static void Post([NotBody] StepEntityItem item)
+    {
+        item.Name = "renamed";
+    }
+}
+
 [WolverineIgnore]
 public static class StepEntityTwoPlansEndpoint
 {
