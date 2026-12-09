@@ -168,7 +168,7 @@ actually running (and `Accepting`) somewhere in the cluster. Nothing else will p
 <!-- Jeremy to review -->
 An exclusive listener runs on one node because the leader assigned it there. On a message broker, the broker
 backs that up: RabbitMQ's single active consumer or a Kafka consumer group keeps a second reader out. On a
-**database queue** (PostgreSQL or SQL Server) the leader's assignment is the only thing in the way, and a node
+**database queue** (PostgreSQL, SQL Server, MySQL or Oracle) the leader's assignment is the only thing in the way, and a node
 can lose track of it. A node that is hung (a long garbage collection, a starved thread pool, a paused VM), or
 cut off from the leader but not from the database, never hears that the leader moved its listener. When it
 wakes up, it goes on polling the queue beside the new owner, and for that window ordering within a group and
@@ -189,6 +189,11 @@ it holds it:
 * **PostgreSQL** takes a session-level advisory lock, keyed by the queue table, on a dedicated connection.
 * **SQL Server** takes an exclusive `sp_getapplock` owned by the session, named after the queue table, on a
   dedicated connection that is kept out of the connection pool.
+* **MySQL** takes a named lock with `GET_LOCK`, named after the queue table, on a dedicated connection.
+  <!-- Jeremy to review -->
+* **Oracle** takes an exclusive `DBMS_LOCK` lock with `release_on_commit => FALSE`, so it belongs to the session
+  and survives every pop's commit, on a dedicated connection that is kept out of the connection pool. This needs
+  a grant, see below. <!-- Jeremy to review -->
 * The listener **polls through that same connection**. If the session dies, its lock dies with it, and so does
   any chance of a pop running on it. There is no gap between "checked the lock" and "read the queue".
 * **A new owner that can't get the lock waits.** It keeps trying on the listener's polling interval and does
@@ -213,9 +218,22 @@ still handled on that node. The fence stops the next read, not work in progress.
 |------------|--------------------------------------------------------------------------|
 | PostgreSQL | Yes, a session-level advisory lock                                       |
 | SQL Server | Yes, a session-owned `sp_getapplock`                                     |
-| MySQL      | No. An exclusive MySQL queue relies on the leader's assignment alone     |
-| Oracle     | No. An exclusive Oracle queue relies on the leader's assignment alone    |
+| MySQL      | Yes, a session-scoped named lock (`GET_LOCK`)                            |
+| Oracle     | Yes, a session-scoped `DBMS_LOCK` lock. Needs `EXECUTE` on `SYS.DBMS_LOCK` |
 | SQLite     | No. A SQLite database file is not shared between machines to begin with |
+
+<!-- Jeremy to review -->
+On Oracle, `DBMS_LOCK` belongs to `SYS`, and `EXECUTE ANY PROCEDURE` does not reach it, so the application's
+database user needs its own grant before the fence can work:
+
+```sql
+GRANT EXECUTE ON SYS.DBMS_LOCK TO your_application_user;
+```
+
+Wolverine's Oracle leader election uses a row lock in its `wolverine_locks` table instead, which needs no grant,
+but a row lock cannot fence a queue: it lives in an open transaction, and the first pop to commit on the same
+connection would release it. Without the grant, a fenced Oracle listener never gets its lock and does not poll.
+It does not quietly run unfenced: its health check reports why, and the log names the missing grant.
 
 ::: warning
 A session-level advisory lock needs a real session. Behind PgBouncer in **transaction** pooling mode, the lock
@@ -224,7 +242,10 @@ application at PostgreSQL directly, or use session pooling, before you turn the 
 :::
 
 To see who holds a fence, look for the advisory lock in `pg_locks` (`locktype = 'advisory'`) on PostgreSQL; on
-SQL Server the application lock is named `wolverine-queue-fence:{schema}.{queue table}`.
+SQL Server the application lock is named `wolverine-queue-fence:{schema}.{queue table}`. On MySQL, ask
+`IS_USED_LOCK('wolverine_qf:{database}.{queue table}')` (names past 64 characters are hashed). On Oracle, the lock
+is allocated as `wolverine-queue-fence:{schema}.{queue table}` in `DBMS_LOCK_ALLOCATED`.
+<!-- Jeremy to review -->
 
 ### Local Queues
 

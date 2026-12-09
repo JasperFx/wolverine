@@ -430,6 +430,11 @@ and the default schema name for transport queues is `WOLVERINE_QUEUES`.
 Wolverine uses row-level locks (`SELECT ... FOR UPDATE NOWAIT`) against a `wolverine_locks` table for distributed locking
 to coordinate scheduled message processing across nodes. Each lock is keyed by an integer lock id.
 
+The one exception is the [database queue fence](/guide/messaging/exclusive-node-processing#fencing-exclusive-database-queues)
+<Badge type="tip" text="7.0" /> for exclusive queue listeners, which is opt-in. It holds a session-scoped `DBMS_LOCK`
+lock, because a row lock would be released by the first pop to commit, and so it needs
+`GRANT EXECUTE ON SYS.DBMS_LOCK` for the application's user. <!-- Jeremy to review -->
+
 ### Data Types
 
 The Oracle persistence uses the following data type mappings:

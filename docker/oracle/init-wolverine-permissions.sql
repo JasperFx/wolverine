@@ -35,6 +35,9 @@ GRANT SELECT ANY SEQUENCE TO wolverine;
 GRANT CREATE ANY PROCEDURE TO wolverine;
 GRANT DROP ANY PROCEDURE TO wolverine;
 GRANT EXECUTE ANY PROCEDURE TO wolverine;
+-- GH-6340: the database queue fence (DurabilitySettings.FenceExclusiveDatabaseQueueListeners) holds a session-scoped
+-- DBMS_LOCK lock. DBMS_LOCK belongs to SYS, which EXECUTE ANY PROCEDURE does not reach.
+GRANT EXECUTE ON SYS.DBMS_LOCK TO wolverine;
 
 -- Grant unlimited tablespace so wolverine can allocate space to schemas it creates
 GRANT UNLIMITED TABLESPACE TO wolverine WITH ADMIN OPTION;

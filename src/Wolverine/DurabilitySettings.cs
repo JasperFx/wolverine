@@ -531,13 +531,14 @@ public class DurabilitySettings : IDescribeMyself
     /// <summary>
     ///     GH-6331. When true, a listener on a database queue that runs on one node at a time (an exclusive listener,
     ///     a global partitioning slot, a sequential partition, or a listener pinned to the leader) only polls while it
-    ///     holds a lock the database enforces for that queue: a session-level advisory lock on PostgreSQL and a
-    ///     session-owned <c>sp_getapplock</c> on SQL Server, each held on a dedicated connection that the listener
-    ///     also polls through. A node that is hung or cut off from the leader then cannot go on reading the queue
+    ///     holds a lock the database enforces for that queue: a session-level advisory lock on PostgreSQL, a
+    ///     session-owned <c>sp_getapplock</c> on SQL Server, a named lock (<c>GET_LOCK</c>) on MySQL and a session-scoped
+    ///     <c>DBMS_LOCK</c> lock on Oracle (which needs <c>EXECUTE</c> on <c>SYS.DBMS_LOCK</c>), each held on a dedicated
+    ///     connection that the listener also polls through. A node that is hung or cut off from the leader then cannot go on reading the queue
     ///     beside the node the leader reassigned it to: the new owner waits for the lock instead.
     ///
     ///     The cost is one database connection per fenced queue on the node that owns it. The default is false.
-    ///     MySQL, Oracle and SQLite queues are not fenced.
+    ///     SQLite queues are not fenced.
     /// </summary>
     public bool FenceExclusiveDatabaseQueueListeners { get; set; }
 

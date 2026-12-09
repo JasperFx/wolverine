@@ -66,6 +66,11 @@ public abstract class DatabaseQueueFence<TConnection> : IAsyncDisposable where T
     protected abstract Task releaseAsync(TConnection connection, CancellationToken token);
 
     /// <summary>
+    /// The cheapest statement this database will run, used to tell a live session from a dead one.
+    /// </summary>
+    protected virtual string PingSql => "select 1";
+
+    /// <summary>
     /// Called when the lock could not be released on a connection that still looks open, before it is closed.
     /// A pooled connection keeps its session, and so the lock, until the pool reuses or discards it.
     /// </summary>
@@ -141,7 +146,7 @@ public abstract class DatabaseQueueFence<TConnection> : IAsyncDisposable where T
             // No cancellation token on purpose: the command timeout bounds the ping, and a cancelled ping would read
             // as a lost session (the same reasoning as GH-2602's lock keepalive)
             await using var cmd = connection.CreateCommand();
-            cmd.CommandText = "select 1";
+            cmd.CommandText = PingSql;
             cmd.CommandTimeout = 2;
             await cmd.ExecuteScalarAsync(CancellationToken.None);
             return true;
@@ -196,6 +201,10 @@ public abstract class DatabaseQueueFence<TConnection> : IAsyncDisposable where T
         catch (Exception e) when (e is not OperationCanceledException || !token.IsCancellationRequested)
         {
             if (connection != null) await closeQuietlyAsync(connection);
+
+            // Health checks show why the listener is not polling, which matters most for a failure that will not
+            // fix itself, such as a missing permission
+            Description = $"Exclusive queue {QueueName} could not take its database lock and is not polling: {e.Message}";
 
             _logger.LogWarning(e, "Unable to acquire the database lock for exclusive queue {Queue}. Not polling, retrying",
                 QueueName);
