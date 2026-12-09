@@ -1562,6 +1562,9 @@ public static class SliceScaffolder
 
                 // GH-4865: a DCB slice's Load body, the EventTagQuery its decision reads; null for a TODO
                 string? deciderLoad = null;
+
+                // GH-6369: the decider as Validate takes it -- null when no event matched the query yet
+                string? deciderParameter = null;
                 var isDecider = slice.AggregateDeclaration == AggregateDeclaration.DeciderModel && slice.DeciderModel is not null;
 
                 if (slice.StartsStream is { } stream)
@@ -1640,6 +1643,7 @@ public static class SliceScaffolder
                     file.Namespaces.Add("Wolverine.Persistence.EventSourcing");
                     var decider = file.Use(model);
                     parameters.Add($"[DcbModel] {decider} {argumentFor(decider)}");
+                    deciderParameter = $"{decider}? {argumentFor(decider)}";
                     stateType(model, slice, isView: false).Events.AddRange(slice.EmittedEvents);
 
                     if (emitted.Count == 1 && outgoing.Count == 0)
@@ -1738,6 +1742,28 @@ public static class SliceScaffolder
                     ? slice.RejectionReasons
                     : Array.Empty<string>();
 
+                // GH-6369: a DCB slice's Load comes first, and it is only the load step. The route attributes
+                // belong on the decide method: written above Load, they made Wolverine.HTTP compile Load as the
+                // endpoint AND as its own load step, and every request answered 500 with CS0128
+                if (isDecider)
+                {
+                    writer.Write($"BLOCK:public static EventTagQuery Load({triggerName} {triggerArgument})");
+                    if (deciderLoad is null)
+                    {
+                        writer.WriteLine("// The tags this decision reads -- a DCB tag is a strong-typed identifier:");
+                        writer.WriteLine("//     return EventTagQuery.For(command.SomeId).Or(command.OtherId);");
+                        writer.WriteLine($"throw new NotImplementedException(\"TODO: the tags {slice.Name} reads\");");
+                    }
+                    else
+                    {
+                        writer.WriteLine("// The tags this decision reads; narrow it to the events it needs with .AndEventsOfType<...>()");
+                        writer.WriteLine(deciderLoad);
+                    }
+
+                    writer.FinishBlock();
+                    writer.BlankLine();
+                }
+
                 if (http)
                 {
                     file.Namespaces.Add("Microsoft.AspNetCore.Mvc");
@@ -1746,6 +1772,9 @@ public static class SliceScaffolder
                     var validateParameters = aggregateArgument is null
                         ? new List<string> { $"{triggerName} {triggerArgument}" }
                         : new List<string> { $"{triggerName} {triggerArgument}", $"{aggregateName} {aggregateArgument}" };
+
+                    // GH-6369: a DCB endpoint's guards decide on the model its Load query folds
+                    if (deciderParameter is not null) validateParameters.Add(deciderParameter);
 
                     writer.Write(signature("public static ProblemDetails Validate", validateParameters));
                     if (refusals.Count > 0)
@@ -1772,25 +1801,6 @@ public static class SliceScaffolder
                     // A CreationResponse is the response; anything else returned is a side effect
                     if (returns.Count > 0 && !returns[0].StartsWith("CreationResponse", StringComparison.Ordinal))
                         writer.WriteLine("[EmptyResponse]");
-                }
-
-                if (isDecider)
-                {
-                    writer.Write($"BLOCK:public static EventTagQuery Load({triggerName} {triggerArgument})");
-                    if (deciderLoad is null)
-                    {
-                        writer.WriteLine("// The tags this decision reads -- a DCB tag is a strong-typed identifier:");
-                        writer.WriteLine("//     return EventTagQuery.For(command.SomeId).Or(command.OtherId);");
-                        writer.WriteLine($"throw new NotImplementedException(\"TODO: the tags {slice.Name} reads\");");
-                    }
-                    else
-                    {
-                        writer.WriteLine("// The tags this decision reads; narrow it to the events it needs with .AndEventsOfType<...>()");
-                        writer.WriteLine(deciderLoad);
-                    }
-
-                    writer.FinishBlock();
-                    writer.BlankLine();
                 }
 
                 writer.Write(signature($"public static {returnType} {(http ? "Post" : "Handle")}", parameters));
