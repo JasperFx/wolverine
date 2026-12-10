@@ -282,6 +282,13 @@ internal class MartenDeduplicatedResponseClaimFrame : AsyncFrame, IBatchableFram
             $"var {_batchQueryItem!.Usage} = {_batchQuery!.Usage}.{nameof(IBatchedQuery.AddItem)}({_responses!.Usage}.{nameof(IMartenDeduplicatedResponses.ClaimQuery)}({_session!.Usage}, {_deduplicationId.Usage}, {MartenDeduplicationRendering.MarkerUsage(_ancillaryStoreMarker)}));");
     }
 
+    /// <summary>GH-6404. The F# form of <see cref="WriteCodeToEnlistInBatchQuery" /></summary>
+    public void WriteFSharpCodeToEnlistInBatchQuery(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine(
+            $"let {_batchQueryItem!.Usage} = {_batchQuery!.FSharpUsage}.{nameof(IBatchedQuery.AddItem)}({_responses!.FSharpUsage}.{nameof(IMartenDeduplicatedResponses.ClaimQuery)}({_session!.FSharpUsage}, {_deduplicationId.FSharpUsage}, {MartenDeduplicationRendering.FSharpMarkerUsage(_ancillaryStoreMarker)}))");
+    }
+
     public void EnlistInBatchQuery(Variable batchQuery)
     {
         _batchQueryItem = new Variable(typeof(Task<DeduplicatedResponseClaim>), Variable.Usage + "_BatchItem", this);
@@ -312,8 +319,15 @@ internal class MartenDeduplicatedResponseClaimFrame : AsyncFrame, IBatchableFram
     {
         writer.WriteComment("GH-5160: has an earlier request already committed this key, and with what?");
 
-        // Batch enlistment has no F# emitter (WriteCodeToEnlistInBatchQuery is C#), so the F# form is always the
-        // standalone lookup, guarded as in C#
+        // GH-6404: in a batch, the batched lookup's result
+        if (_batchQueryItem != null)
+        {
+            writer.Write($"let! {Variable.Usage} = {_batchQueryItem.FSharpUsage}");
+            Next?.GenerateFSharpCode(method, writer);
+            return;
+        }
+
+        // Standalone, guarded as in C#
         writer.Write(
             $"let! {Variable.Usage} = if System.String.IsNullOrWhiteSpace({_deduplicationId.FSharpUsage}) then System.Threading.Tasks.Task.FromResult<{typeof(DeduplicatedResponseClaim).FSharpName()}>(null) else {_responses!.FSharpUsage}.{nameof(IMartenDeduplicatedResponses.FindClaimAsync)}({_session!.FSharpUsage}, {_deduplicationId.FSharpUsage}, {MartenDeduplicationRendering.FSharpMarkerUsage(_ancillaryStoreMarker)}, {_cancellation!.FSharpUsage})");
 

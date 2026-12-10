@@ -50,6 +50,13 @@ internal class LoadAggregateFrame : Wolverine.Persistence.EventSourcing.Codegen.
         }
     }
 
+    /// <summary>GH-6404. The F# form of <see cref="WriteCodeToEnlistInBatchQuery" /></summary>
+    public void WriteFSharpCodeToEnlistInBatchQuery(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_att.IsNaturalKey) writeFSharpNullKeyCheck(writer);
+        writer.WriteLine($"let {_batchQueryItem!.Usage} = {fsharpFetchForWriting(_batchQuery!.FSharpUsage)}");
+    }
+
     public void EnlistInBatchQuery(Variable batchQuery)
     {
         _batchQueryItem = new Variable(typeof(Task<>).MakeGenericType(_eventStreamType), Stream.Usage + "_BatchItem",
@@ -91,6 +98,18 @@ internal class LoadAggregateFrame : Wolverine.Persistence.EventSourcing.Codegen.
         BatchResolutionGenerated = true;
     }
 
+    /// <summary>GH-6404. The F# form of <see cref="GenerateCodeForBatchResolution" /></summary>
+    public void GenerateFSharpCodeForBatchResolution(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_batchQueryItem == null) return;
+
+        writer.WriteComment(Comment);
+        writer.WriteLine($"let! {Stream.Usage} = {_batchQueryItem.FSharpUsage}");
+        writeFSharpConsistency(writer);
+
+        BatchResolutionGenerated = true;
+    }
+
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         if (BatchResolutionGenerated)
@@ -110,5 +129,26 @@ internal class LoadAggregateFrame : Wolverine.Persistence.EventSourcing.Codegen.
         writeConsistency(writer);
 
         Next?.GenerateCode(method, writer);
+    }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (BatchResolutionGenerated)
+        {
+            Next?.GenerateFSharpCode(method, writer);
+            return;
+        }
+
+        if (_batchQueryItem == null)
+        {
+            base.GenerateFSharpCode(method, writer);
+            return;
+        }
+
+        writer.WriteComment(Comment);
+        writer.WriteLine($"let! {Stream.Usage} = {_batchQueryItem.FSharpUsage}");
+        writeFSharpConsistency(writer);
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 }

@@ -30,7 +30,7 @@ public static class MartenAggregateFSharpCodegenSample
 
     /// <summary>
     ///     The stream id load, then every natural key load: at a version, exclusive, and from a key that can be
-    ///     null, for a write and for a read.
+    ///     null, for a write and for a read. Then two handlers with two reads each, which share a batched query.
     /// </summary>
     private static readonly Type[] MessageTypes =
     [
@@ -39,7 +39,11 @@ public static class MartenAggregateFSharpCodegenSample
         typeof(DepositExclusively),
         typeof(DepositByOptionalCode),
         typeof(AuditLedger),
-        typeof(AuditLedgerByOptionalCode)
+        typeof(AuditLedgerByOptionalCode),
+
+        // GH-6404: two batchable reads in one handler, rendered as one F# batched query
+        typeof(DepositAndReadCounter),
+        typeof(AuditLedgerAndCounter)
     ];
 
     public static string GenerateCode()

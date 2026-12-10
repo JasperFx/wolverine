@@ -2,6 +2,7 @@ using JasperFx;
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
+using JasperFx.Core.Reflection;
 using Fisher;
 using Fisher.Batching;
 using Wolverine.Persistence;
@@ -12,6 +13,14 @@ internal interface IBatchableFrame
 {
     void WriteCodeToEnlistInBatchQuery(GeneratedMethod method, ISourceWriter writer);
     void EnlistInBatchQuery(Variable batchQuery);
+
+    /// <summary>
+    ///     GH-6404. The F# form of <see cref="WriteCodeToEnlistInBatchQuery" />: <c>let item = batch...</c>. A read
+    ///     with no F# rendering of its own has none here either, and says so the way JasperFx's frames do.
+    /// </summary>
+    void WriteFSharpCodeToEnlistInBatchQuery(GeneratedMethod method, ISourceWriter writer)
+        => throw new NotSupportedException(
+            $"F# code generation is not supported for the batched read '{GetType().FullNameInCode()}'.");
 }
 
 internal class FisherBatchingPolicy : IMethodPreCompilationPolicy
@@ -108,6 +117,38 @@ internal class FisherBatchFrame : AsyncFrame
         writer.BlankLine();
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>
+    ///     GH-6404. The same batch in F#: <c>let batchedQuery = ...</c>, each read's <c>let item = ...</c>,
+    ///     <c>do! batchedQuery.Execute(...)</c>, then each batched aggregate load's <c>let! stream = item</c>.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine($"let {BatchQuery.Usage} = {_session.FSharpUsage}.Events.CreateBatchQuery()");
+        foreach (var op in _operations)
+        {
+            writer.BlankLine();
+            op.WriteFSharpCodeToEnlistInBatchQuery(method, writer);
+        }
+
+        writer.BlankLine();
+
+        writer.WriteLine($"do! {BatchQuery.Usage}.{nameof(IBatchedQuery.Execute)}({_cancellation.FSharpUsage})");
+
+        writer.BlankLine();
+
+        foreach (var op in _operations)
+        {
+            if (op is LoadAggregateFrame loadFrame)
+            {
+                loadFrame.GenerateFSharpCodeForBatchResolution(method, writer);
+            }
+        }
+
+        writer.BlankLine();
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public Variable BatchQuery { get; }
