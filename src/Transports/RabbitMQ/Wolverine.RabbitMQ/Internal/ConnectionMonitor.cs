@@ -31,6 +31,10 @@ internal class ConnectionMonitor : IAsyncDisposable, IConnectionMonitor
     private readonly List<RabbitMqChannelAgent> _agents = [];
     private IConnection? _connection;
 
+    // GH-6395: refreshes the secret of the open connection when the credentials provider hands out expiring credentials
+    private RabbitMqCredentialRefresher? _credentialRefresher;
+    private DateTimeOffset? _lastShutdownAt;
+
     // Bumped on every successful recovery. A rebuild retry still running from an earlier recovery
     // compares against it so it can step aside once a later recovery has rebuilt everything anyway.
     private int _recoveryGeneration;
@@ -60,6 +64,8 @@ internal class ConnectionMonitor : IAsyncDisposable, IConnectionMonitor
     
     public async Task ConnectAsync()
     {
+        // No later than the handshake, so the first credential refresh is never scheduled late
+        var authenticatedAt = DateTimeOffset.UtcNow;
         var connection = await _transport.CreateConnectionAsync();
         _connection = connection;
         IsConnected = true;
@@ -72,6 +78,20 @@ internal class ConnectionMonitor : IAsyncDisposable, IConnectionMonitor
         connection.ConnectionBlockedAsync += connectionOnConnectionBlockedAsync;
         connection.CallbackExceptionAsync += connectionOnCallbackExceptionAsync;
         connection.RecoverySucceededAsync += connectionOnRecoverySucceededAsync;
+
+        startCredentialRefresh(connection, authenticatedAt);
+    }
+
+    /// <summary>
+    /// GH-6395. The credential refresh for this connection, or null when the transport has no credentials provider or
+    /// the refresh is switched off. Exposed for tests
+    /// </summary>
+    internal RabbitMqCredentialRefresher? CredentialRefresher => _credentialRefresher;
+
+    private void startCredentialRefresh(IConnection connection, DateTimeOffset authenticatedAt)
+    {
+        _credentialRefresher ??= _transport.BuildCredentialRefresher(Role);
+        _credentialRefresher?.Start(new ConnectionSecretRefreshTarget(connection), authenticatedAt);
     }
 
     /// <summary>
@@ -128,6 +148,8 @@ internal class ConnectionMonitor : IAsyncDisposable, IConnectionMonitor
             return;
         _connection = null;
 
+        _credentialRefresher?.Stop();
+
         try
         {
             connection.ConnectionShutdownAsync -= connectionOnConnectionShutdownAsync;
@@ -170,6 +192,13 @@ internal class ConnectionMonitor : IAsyncDisposable, IConnectionMonitor
     {
         IsConnected = true;
         _transport.RecordReconnection();
+
+        // GH-6395: the recovery authenticated afresh through the credentials provider; schedule the next refresh from
+        // when the connection was lost, which is no later than that handshake
+        if (_connection is { } recovered)
+        {
+            startCredentialRefresh(recovered, _lastShutdownAt ?? DateTimeOffset.UtcNow);
+        }
 
         var generation = Interlocked.Increment(ref _recoveryGeneration);
 
@@ -305,6 +334,8 @@ internal class ConnectionMonitor : IAsyncDisposable, IConnectionMonitor
     private Task connectionOnConnectionShutdownAsync(object? sender, ShutdownEventArgs e)
     {
         IsConnected = false;
+        _lastShutdownAt = DateTimeOffset.UtcNow;
+        _credentialRefresher?.Stop();
 
         // Capture the close reason for health snapshots (host-initiated shutdowns
         // included — they're informative if the probe is called mid-shutdown).

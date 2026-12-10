@@ -219,6 +219,50 @@ internal sealed class RabbitManagementProbe : IDisposable
     }
 
     /// <summary>
+    /// GH-6395. Create a broker user, or change its password, with full permissions on the given virtual host.
+    /// </summary>
+    public async Task SetUserAsync(string user, string password, string vhost = "/",
+        CancellationToken token = default)
+    {
+        using var userResponse = await _client.PutAsync($"api/users/{Uri.EscapeDataString(user)}",
+            JsonContent(new { password, tags = "" }), token);
+        userResponse.EnsureSuccessStatusCode();
+
+        using var permissions = await _client.PutAsync(
+            $"api/permissions/{Uri.EscapeDataString(vhost)}/{Uri.EscapeDataString(user)}",
+            JsonContent(new { configure = ".*", write = ".*", read = ".*" }), token);
+        permissions.EnsureSuccessStatusCode();
+    }
+
+    public async Task DeleteUserAsync(string user, CancellationToken token = default)
+    {
+        using var _ = await _client.DeleteAsync($"api/users/{Uri.EscapeDataString(user)}", token);
+    }
+
+    /// <summary>
+    /// GH-6395. The users that the connections with this client-provided name authenticated as.
+    /// </summary>
+    public async Task<string[]> GetConnectionUsersAsync(string clientName, CancellationToken token = default)
+    {
+        using var response = await _client.GetAsync("api/connections", token);
+        if (!response.IsSuccessStatusCode) return [];
+
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
+
+        return document.RootElement.EnumerateArray()
+            .Where(x => x.TryGetProperty("client_properties", out var properties)
+                        && properties.TryGetProperty("connection_name", out var name)
+                        && name.GetString() == clientName)
+            .Select(x => x.GetProperty("user").GetString()!)
+            .ToArray();
+    }
+
+    private static StringContent JsonContent(object body)
+    {
+        return new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+    }
+
+    /// <summary>
     /// Drop every connection whose client-provided name matches, and report how many were dropped.
     /// </summary>
     public async Task<int> ForceCloseConnectionsAsync(string clientName, CancellationToken token = default)

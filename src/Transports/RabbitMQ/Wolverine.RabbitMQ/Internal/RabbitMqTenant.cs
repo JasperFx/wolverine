@@ -64,6 +64,9 @@ internal class RabbitMqTenant
         // refusal is never seen by the durable sending agent.
         Transport.ChannelCreationOptions ??= parent.ChannelCreationOptions;
 
+        // GH-6395: likewise, refreshing expiring credentials is configured on the parent transport only
+        Transport.CredentialRefresh.CopyFrom(parent.CredentialRefresh);
+
         return Transport!;
     }
 
