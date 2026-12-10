@@ -1776,7 +1776,7 @@ public class KitchenTicket : Saga
 returned them. Without a declaration the message isn't drawn, and the legend says that messages sent through
 `IMessageBus` are shown only when they're declared.
 
-Both attributes are purely diagnostic, like [`[Emits]`](/guide/command-line#exporting-the-event-model). Dispatch and code
+Both attributes are purely diagnostic, like [`[Emits]`](/guide/command-line#naming-the-events-a-signature-cannot-carry). Dispatch and code
 generation never read them, so a wrong or stale declaration only makes a diagram disagree with the code. They go on any
 handler, saga or actor method, or on the handler type when every method of it sends the same messages. They're
 additive to what the signature already says, and they accumulate when repeated. The same declarations reach:
