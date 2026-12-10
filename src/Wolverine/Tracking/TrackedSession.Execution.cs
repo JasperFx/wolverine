@@ -20,6 +20,11 @@ internal partial class TrackedSession
         _applyHostRules = parent._applyHostRules;
         _source = new();
 
+        // GH-6376. A stage runs under the session's own limits: without these it kept the 5 second default
+        // Timeout and asserted on a timeout the session had opted out of with DoNotAssertOnTimeout()
+        Timeout = parent.Timeout;
+        AssertNoTimeout = parent.AssertNoTimeout;
+
         AssertAnyFailureAcknowledgements = parent.AssertAnyFailureAcknowledgements;
         AssertNoExceptions = false;
         AlwaysTrackExternalTransports = parent.AlwaysTrackExternalTransports;
