@@ -31,31 +31,27 @@ internal partial class FisherPersistenceFrameProvider : IEventSourcingFrameProvi
     public Type UnknownAggregateExceptionType => typeof(UnknownAggregateException);
 
     // Core never writes "session.Events.FetchForWriting<T>(...)" itself. Handing back a finished frame
-    // is what keeps that spelling on this side of the seam - and lets Fisher's frame stay a plain
-    // AsyncFrame where Marten's also implements IBatchableFrame.
+    // is what keeps that spelling on this side of the seam - and, since GH-6399, Fisher's batched-query
+    // enlistment (IBatchableFrame), as Marten's has.
     //
     // GH-5948: a load by natural key is the session's own FetchForWriting<T, TKey>, as on Marten and Polecat. Since
     // Fisher 2.0.0-rc.3 (fisher#695) a key no stream has gets a new, empty stream, so the not-found check stops the
     // handler (a 404 over HTTP), and the command's version is checked on load (fisher#688).
-    public Frame BuildLoadAggregateFrame(AggregateLoadRequest request)
-        => new Wolverine.Persistence.EventSourcing.Codegen.LoadAggregateFrame(request, typeof(IDocumentSession),
-            StoreName);
+    // GH-6399: batchable, so a load alongside the handler's other batchable reads joins their batched query.
+    public Frame BuildLoadAggregateFrame(AggregateLoadRequest request) => new LoadAggregateFrame(request);
 
-    // GH-3627. Fisher's spelling of the raw stream reads.
-    public Frame BuildFetchStreamStateFrame(Variable identity)
-        => new Wolverine.Persistence.EventSourcing.Codegen.FetchStreamStateFrame(identity, typeof(IDocumentSession));
+    // GH-3627. Fisher's spelling of the raw stream reads, batchable since GH-6399.
+    public Frame BuildFetchStreamStateFrame(Variable identity) => new FetchStreamStateFrame(identity);
 
-    public Frame BuildFetchStreamFrame(Variable identity)
-        => new Wolverine.Persistence.EventSourcing.Codegen.FetchStreamFrame(identity, typeof(IDocumentSession));
+    public Frame BuildFetchStreamFrame(Variable identity) => new FetchStreamFrame(identity);
 
     public Frame BuildFetchLatestFrame(Type aggregateType, Variable identity)
-        => new Wolverine.Persistence.EventSourcing.Codegen.FetchLatestAggregateFrame(aggregateType, identity, typeof(IDocumentSession));
+        => new FetchLatestAggregateFrame(aggregateType, identity, false);
 
     // GH-5901: Fisher's FetchLatest<T, TKey>(key, token) reads by natural key, through the same shared frame Marten
     // uses for its own.
     public Frame BuildFetchLatestByNaturalKeyFrame(Type aggregateType, Variable naturalKey)
-        => new Wolverine.Persistence.EventSourcing.Codegen.FetchLatestAggregateFrame(aggregateType, naturalKey,
-            typeof(IDocumentSession), true);
+        => new FetchLatestAggregateFrame(aggregateType, naturalKey, true);
 
     // GH-5901: the keys this aggregate maps from another projection's lookup ([MappedNaturalKey<T>]), which Fisher
     // 2.0.0-rc.2 serves through FetchLatest<T, TKey> and FetchForWriting<T, TKey>. Read off the registered projections,
