@@ -99,6 +99,80 @@ public class RabbitMqTransportExpression : BrokerExpression<RabbitMqTransport, R
     }
 
     /// <summary>
+    /// GH-6395. Authenticate with credentials from this provider, for example OAuth2 or IAM tokens that expire. The
+    /// provider is set as the <see cref="ConnectionFactory.CredentialsProvider"/>, so it is asked for credentials on
+    /// every handshake, including the client's automatic recovery, and Wolverine refreshes the secret of its open
+    /// connections before credentials with a <see cref="Credentials.ValidUntil"/> expire. Use
+    /// <see cref="RefreshCredentials"/> to tune when that happens
+    /// </summary>
+    /// <param name="provider">The source of the user name and secret</param>
+    /// <returns></returns>
+    /// <exception cref="ArgumentNullException"></exception>
+    public RabbitMqTransportExpression UseCredentialsProvider(ICredentialsProvider provider)
+    {
+        if (provider == null)
+        {
+            throw new ArgumentNullException(nameof(provider));
+        }
+
+        Transport.ConfiguredCredentialsProvider = provider;
+
+        // Applied again when the transport connects, which also covers a factory that is resolved from the container
+        if (Transport.ConnectionFactory != null)
+        {
+            Transport.ConnectionFactory.CredentialsProvider = provider;
+        }
+
+        return this;
+    }
+
+    /// <summary>
+    /// GH-6395. Authenticate with credentials from this callback, for example a function that fetches an OAuth2 or IAM
+    /// token. It is called on every handshake, including the client's automatic recovery, and whenever Wolverine
+    /// refreshes credentials with a <see cref="Credentials.ValidUntil"/> on its open connections before they expire
+    /// </summary>
+    /// <param name="name">A name for the provider, used in log messages</param>
+    /// <param name="source">Returns the user name, the secret and how long the secret is valid for</param>
+    /// <returns></returns>
+    /// <exception cref="ArgumentNullException"></exception>
+    public RabbitMqTransportExpression UseCredentialsProvider(string name,
+        Func<CancellationToken, Task<Credentials>> source)
+    {
+        if (name == null)
+        {
+            throw new ArgumentNullException(nameof(name));
+        }
+
+        if (source == null)
+        {
+            throw new ArgumentNullException(nameof(source));
+        }
+
+        return UseCredentialsProvider(new DelegateCredentialsProvider(name, source));
+    }
+
+    /// <summary>
+    /// GH-6395. Tune, or switch off, how Wolverine refreshes expiring credentials on its open connections. Refreshing
+    /// is on by default whenever the <see cref="ConnectionFactory.CredentialsProvider"/> hands out credentials with a
+    /// <see cref="Credentials.ValidUntil"/>, and does nothing for credentials that do not expire
+    /// </summary>
+    /// <param name="configure"></param>
+    /// <returns></returns>
+    /// <exception cref="ArgumentNullException"></exception>
+    public RabbitMqTransportExpression RefreshCredentials(Action<RabbitMqCredentialRefreshOptions> configure)
+    {
+        if (configure == null)
+        {
+            throw new ArgumentNullException(nameof(configure));
+        }
+
+        configure(Transport.CredentialRefresh);
+        Transport.CredentialRefresh.AssertValid();
+
+        return this;
+    }
+
+    /// <summary>
     /// Allows customization of the RabbitMQ client's channel creation behavior using the provided configuration options.
     /// </summary>
     /// <param name="configure">A delegate to configure <see cref="WolverineRabbitMqChannelOptions"/> for channel creation.</param>

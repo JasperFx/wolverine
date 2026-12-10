@@ -3,6 +3,7 @@ using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using RabbitMQ.Client;
 using Wolverine.ComplianceTests;
 using Wolverine.ComplianceTests.Compliance;
 using Wolverine.RabbitMQ.Internal;
@@ -143,6 +144,64 @@ public class Samples
                 });
             }).StartAsync();
 
+        #endregion
+    }
+
+    public static async Task rotating_tokens_from_a_callback(IBrokerTokenSource tokens)
+    {
+        #region sample_rabbit_mq_rotating_tokens_from_a_callback
+        using var host = await Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                opts.UseRabbitMq(f =>
+                    {
+                        f.HostName = "b-1234abcd.mq.us-east-1.amazonaws.com";
+                        f.Port = 5671;
+                        f.Ssl.Enabled = true;
+                        f.Ssl.ServerName = "b-1234abcd.mq.us-east-1.amazonaws.com";
+                    })
+
+                    // Asked for credentials on every handshake, including the client's
+                    // automatic recovery, and by Wolverine before the current ones expire
+                    .UseCredentialsProvider("broker-token", async cancellation =>
+                    {
+                        // Fetch an access token from the identity provider the broker trusts
+                        var token = await tokens.GetAccessTokenAsync(cancellation);
+
+                        // With OAuth2, the token is the password. ValidUntil is how much longer
+                        // the token is valid; Wolverine refreshes it 80% of the way through
+                        return new Credentials("broker-token", "", token.AccessToken, token.ExpiresIn);
+                    });
+            }).StartAsync();
+        #endregion
+    }
+
+    public static async Task rotating_tokens_from_a_credentials_provider(ICredentialsProvider provider)
+    {
+        #region sample_rabbit_mq_rotating_tokens_from_a_credentials_provider
+        using var host = await Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                opts.UseRabbitMq(new Uri("amqps://rabbit.internal"))
+
+                    // Any RabbitMQ.Client ICredentialsProvider whose credentials
+                    // carry a ValidUntil
+                    .UseCredentialsProvider(provider)
+
+                    // Optional. These are the defaults, except the refresh point
+                    .RefreshCredentials(refresh =>
+                    {
+                        // Refresh two thirds of the way through each token's lifetime
+                        refresh.RefreshAtFractionOfLifetime = 0.66;
+
+                        // Waits between attempts after a failed refresh. The last one
+                        // repeats for as long as the connection is open
+                        refresh.RetryDelays =
+                        [
+                            1.Seconds(), 2.Seconds(), 5.Seconds(), 10.Seconds(), 30.Seconds()
+                        ];
+                    });
+            }).StartAsync();
         #endregion
     }
 
@@ -778,3 +837,12 @@ public static class GlobalTopology
         #endregion
     }
 }
+/// <summary>
+/// GH-6395. Stands in for whatever an application uses to get access tokens from its identity provider
+/// </summary>
+public interface IBrokerTokenSource
+{
+    Task<BrokerAccessToken> GetAccessTokenAsync(CancellationToken cancellation);
+}
+
+public record BrokerAccessToken(string AccessToken, TimeSpan ExpiresIn);

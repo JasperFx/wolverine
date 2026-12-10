@@ -144,6 +144,28 @@ public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsy
     public ConnectionFactory? ConnectionFactory { get; private set; }
 
     /// <summary>
+    /// GH-6395. How Wolverine refreshes expiring credentials (OAuth2 or IAM tokens) from the
+    /// <see cref="RabbitMQ.Client.ConnectionFactory.CredentialsProvider"/> on its open connections
+    /// </summary>
+    [IgnoreDescription]
+    public RabbitMqCredentialRefreshOptions CredentialRefresh { get; } = new();
+
+    /// <summary>
+    /// GH-6395. A credentials provider given through
+    /// <see cref="RabbitMqTransportExpression.UseCredentialsProvider(ICredentialsProvider)"/>. Applied to the
+    /// connection factory when the transport connects, so it also reaches a factory resolved from the container
+    /// </summary>
+    internal ICredentialsProvider? ConfiguredCredentialsProvider { get; set; }
+
+    internal RabbitMqCredentialRefresher? BuildCredentialRefresher(ConnectionRole role)
+    {
+        var provider = ConnectionFactory?.CredentialsProvider;
+        if (provider is null || !CredentialRefresh.Enabled) return null;
+
+        return new RabbitMqCredentialRefresher(provider, CredentialRefresh, Logger, role);
+    }
+
+    /// <summary>
     ///     GH-5016. Under <see cref="DurabilityMode.ServerlessWithOutbox" /> an outbox row is deleted as soon as its
     ///     publish returns, so every channel is created with publisher confirms and confirmation tracking, and a
     ///     publish to a queue is mandatory, whatever <see cref="ChannelCreationOptions" /> says
@@ -256,6 +278,11 @@ public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsy
                               new ConnectionFactory { HostName = "localhost" };
         
         configureDefaults(ConnectionFactory);
+
+        if (ConfiguredCredentialsProvider is not null)
+        {
+            ConnectionFactory.CredentialsProvider = ConfiguredCredentialsProvider;
+        }
 
         try
         {
