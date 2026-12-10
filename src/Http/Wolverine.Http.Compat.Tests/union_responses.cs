@@ -108,7 +108,8 @@ public class union_responses : IAsyncLifetime
     {
         statusCodes("/union/ship/{kind}").ShouldBe([200, 404, 409]);
         statusCodes("/union/lookup/{found}").ShouldBe([200, 404]);
-        statusCodes("/union/create/{ok}").ShouldBe([201, 400]);
+        // GH-6402. No case of CreateOutcome is a 404, so the 404 that default(CreateOutcome) is answered with is listed
+        statusCodes("/union/create/{ok}").ShouldBe([201, 400, 404]);
 
         _host.Chain("/union/ship/{kind}").Endpoint!.Metadata.OfType<IProducesResponseTypeMetadata>()
             .Single(x => x.StatusCode == 409).Type.ShouldBe(typeof(AlreadyShipped));

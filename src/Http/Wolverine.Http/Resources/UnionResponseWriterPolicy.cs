@@ -143,7 +143,10 @@ internal static class UnionResponse
         {
             throw new InvalidOperationException(
                 $"The union {unionType.FullNameInCode()} cannot be used as an HTTP response: its cases {string.Join(", ", shared.Select(x => x.CaseType.FullNameInCode()))} " +
-                $"would all be written with status code {shared.Key}. Mark each case type with a different [ProducesResponseType] status code.");
+                $"would all be written with status code {shared.Key}, and the response metadata of an endpoint describes one body type per status code. " +
+                "Mark each case type with a different [ProducesResponseType] status code, or make them one case: a base type marked " +
+                $"[ProducesResponseType({shared.Key})] with a [JsonDerivedType] for each body, which is written as whichever body it holds. " +
+                "See https://wolverinefx.net/guide/http/endpoints#several-bodies-for-one-status-code");
         }
     }
 }

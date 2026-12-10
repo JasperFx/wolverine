@@ -173,6 +173,7 @@ public partial class HttpChain : IEndpointConventionBuilder
         }
 
         describeProblemDetailsContinuations(builder);
+        describeEmptyUnionResponse(builder);
 
         if (RouteName.IsNotEmpty())
         {
@@ -306,6 +307,7 @@ public partial class HttpChain : IEndpointConventionBuilder
         if (UnionResponse.TryRead(ResourceType, out var cases))
         {
             foreach (var @case in cases) establishUnionCaseMetadata(@case, builder);
+            _describesUnionCases = true;
             return;
         }
 
@@ -356,6 +358,21 @@ public partial class HttpChain : IEndpointConventionBuilder
         {
             Metadata.Produces(MissingResponseBodyStatusCode);
         }
+    }
+
+    private bool _describesUnionCases;
+
+    /// <summary>
+    ///     GH-6402. <c>default(TUnion)</c> holds no case, and the generated code answers it with an empty
+    ///     <see cref="MissingResponseBodyStatusCode" /> response (404 unless the endpoint opted into 204). List that
+    ///     response too, unless a case, an attribute or a convention already describes the status code. Done once
+    ///     every other piece of metadata is in place, so a typed description of the status is never shadowed.
+    /// </summary>
+    private void describeEmptyUnionResponse(RouteEndpointBuilder builder)
+    {
+        if (!_describesUnionCases || declaresStatus(builder, MissingResponseBodyStatusCode)) return;
+
+        builder.Metadata.Add(new EmptyResponseMetadata(MissingResponseBodyStatusCode));
     }
 
     // GH-6266: one documented response per case of a union resource type
@@ -421,6 +438,14 @@ public partial class HttpChain : IEndpointConventionBuilder
         public static EmptyServiceProvider Instance { get; } = new EmptyServiceProvider();
         public object? GetService(Type serviceType) => null;
     }
+}
+
+/// <summary>GH-6402. A response with a status code and no body</summary>
+internal class EmptyResponseMetadata(int statusCode) : IProducesResponseTypeMetadata
+{
+    public Type? Type => typeof(void);
+    public int StatusCode { get; } = statusCode;
+    public IEnumerable<string> ContentTypes => [];
 }
 
 internal class ProducesProblemDetailsResponseTypeMetadata : IProducesResponseTypeMetadata
