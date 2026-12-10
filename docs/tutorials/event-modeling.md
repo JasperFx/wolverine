@@ -449,7 +449,9 @@ dotnet run --project ./CritterCrush -- write-specs K9CRUSH.emlang.v3.yaml \
 
 A specification can name a member the board only gives in an example, so the command merges those members into the
 stubs the import wrote, the same additive way a re-import does. Running it again adds the specifications for the
-board's new examples and changes nothing else. The
+board's new examples and changes nothing else. Shelter staff confirm an appointment on a screen, so the slice is
+triggered by a person (`TriggerKind.Human`), and `write-specs` posts the command to the HTTP endpoint `scaffold` writes
+for it (see [What Each Example Becomes](#what-each-example-becomes) below). <!-- Jeremy to review --> The
 `AppointmentConfirmed` example from the board becomes this:
 
 ```csharp
@@ -457,7 +459,7 @@ namespace CritterCrush.Specs.BookingAppointments;
 
 [BobcatFeature("ConfirmAppointment")]
 [BobcatSlice(SliceType = typeof(ConfirmAppointment))]
-public class confirm_appointment(AppFixture app) : CritterCrushSpec(app)
+public class confirm_appointment(AppFixture app) : CritterCrushHttpSpec(app)
 {
     [Fact]
     public async Task appointment_confirmed()
@@ -465,7 +467,8 @@ public class confirm_appointment(AppFixture app) : CritterCrushSpec(app)
         var theAppointment = Guid.CreateVersion7();
         await GivenEvents<Appointment>(theAppointment, Specify<HomeCheckAppointmentProposed>());
 
-        await WhenReceived(Specify<ConfirmAppointment>().With(x => x.Id, theAppointment));
+        // The board gives ConfirmAppointment no apiEndpoint, so this is the route scaffold writes for it
+        await WhenPosted(Specify<ConfirmAppointment>().With(x => x.Id, theAppointment), "/api/confirm-appointment");
 
         ThenEvents(Specify<AppointmentConfirmed>());
     }
@@ -483,9 +486,10 @@ public async Task home_check_assignment_accepted()
     await GivenEvents<HomeCheck>(theHomeCheck, Specify<HomeCheckRequested>());
     await GivenEventsOn<VolunteerApplication>(theVolunteerApplication, Specify<VolunteerApproved>());
 
-    await WhenReceived(Specify<AcceptHomeCheckAssignment>()
+    // The board gives AcceptHomeCheckAssignment no apiEndpoint, so this is the route scaffold writes for it
+    await WhenPosted(Specify<AcceptHomeCheckAssignment>()
         .With(x => x.HomeCheckId, theHomeCheck)
-        .With(x => x.VolunteerApplicationId, theVolunteerApplication));
+        .With(x => x.VolunteerApplicationId, theVolunteerApplication), "/api/accept-home-check-assignment");
 
     ThenEventsOn<HomeCheck>(theHomeCheck, Specify<HomeCheckAssignmentAccepted>());
     ThenNoEventsOn<VolunteerApplication>(theVolunteerApplication);
@@ -531,30 +535,34 @@ to agree with the skeleton `scaffold` writes for the slice. The `--acts` flag se
 board's `apiEndpoint` when the command has one; otherwise a command a screen triggers is an HTTP endpoint at the route
 `scaffold` writes for it, and a command an automation triggers, or nothing triggers, is a message. `--acts http` makes
 every command an endpoint and `--acts message` makes every command a message, which is what `write-specs` wrote before
-7.0. The K9CRUSH board has no screens, so its specifications read the same either way; a board with screens writes its
-commands like this under the default:
+7.0. <!-- Jeremy to review --> The K9CRUSH commands above are triggered by a person on a screen
+(`TriggerKind.Human`), so under the default they're posted, at the route `scaffold` writes for each. Run `write-specs`
+with `--acts message` and the same example is received as a message instead:
 
 ```csharp
-[BobcatFeature("AddItemToOrder")]
-[BobcatSlice(SliceType = typeof(AddItemToOrder))]
-public class add_item_to_order(AppFixture app) : KitchenHttpSpec(app)
+[BobcatFeature("ConfirmAppointment")]
+[BobcatSlice(SliceType = typeof(ConfirmAppointment))]
+public class confirm_appointment(AppFixture app) : CritterCrushSpec(app)
 {
     [Fact]
-    public async Task add_to_an_existing_order()
+    public async Task appointment_confirmed()
     {
-        var theOrder = Guid.CreateVersion7(); // "order-123" in the model
-        await GivenEvents<Order>(theOrder, Specify<OrderStarted>().With(x => x.OrderId, theOrder));
+        var theAppointment = Guid.CreateVersion7();
+        await GivenEvents<Appointment>(theAppointment, Specify<HomeCheckAppointmentProposed>());
 
-        // The board gives AddItemToOrder no apiEndpoint, so this is the route scaffold writes for it
-        await WhenPosted(Specify<AddItemToOrder>().With(x => x.OrderId, theOrder).With(x => x.Item, "margherita"), "/api/add-item-to-order");
+        await WhenReceived(Specify<ConfirmAppointment>().With(x => x.Id, theAppointment));
 
-        ThenEvents(Specify<ItemAdded>().With(x => x.OrderId, theOrder).With(x => x.Item, "margherita"));
+        ThenEvents(Specify<AppointmentConfirmed>());
     }
 }
 ```
 
-`KitchenHttpSpec` is the second base class `TestSupport.cs` declares, over `WolverineHttpSpec` from
-`WolverineFx.Bobcat.Http`, which the generated spec project references alongside `WolverineFx.Bobcat`.
+`TestSupport.cs` declares both base classes: `CritterCrushSpec`, over `WolverineSpec`, for a command received as a
+message, and `CritterCrushHttpSpec`, over `WolverineHttpSpec` from `WolverineFx.Bobcat.Http`, for a command posted
+over HTTP or a read model fetched with a GET. The generated spec project references `WolverineFx.Bobcat.Http`
+alongside `WolverineFx.Bobcat`. Pick the `--acts` that matches how you'll implement the commands, since `scaffold`
+writes a Human-triggered command as an HTTP endpoint when the application maps Wolverine HTTP endpoints, and as a
+message handler when it doesn't.
 
 ### How a Specification Binds to Its Slice
 
