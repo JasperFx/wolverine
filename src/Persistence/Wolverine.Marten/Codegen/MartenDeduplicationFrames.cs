@@ -83,10 +83,38 @@ internal class MartenDeduplicationClaimExistsFrame : AsyncFrame, IBatchableFrame
             $"var {_batchQueryItem!.Usage} = {_batchQuery!.Usage}.{nameof(IBatchedQuery.AddItem)}({_deduplicator!.Usage}.{nameof(IMartenDeduplicator.ClaimExistsQuery)}({_deduplicationId.Usage}, {MartenDeduplicationRendering.MarkerUsage(_ancillaryStoreMarker)}));");
     }
 
+    /// <summary>GH-6414. The F# form of <see cref="WriteCodeToEnlistInBatchQuery" /></summary>
+    public void WriteFSharpCodeToEnlistInBatchQuery(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine(
+            $"let {_batchQueryItem!.Usage} = {_batchQuery!.FSharpUsage}.{nameof(IBatchedQuery.AddItem)}({_deduplicator!.FSharpUsage}.{nameof(IMartenDeduplicator.ClaimExistsQuery)}({_deduplicationId.FSharpUsage}, {MartenDeduplicationRendering.FSharpMarkerUsage(_ancillaryStoreMarker)}))");
+    }
+
     public void EnlistInBatchQuery(Variable batchQuery)
     {
         _batchQueryItem = new Variable(typeof(Task<bool>), Variable.Usage + "_BatchItem", this);
         _batchQuery = batchQuery;
+    }
+
+    /// <summary>
+    /// GH-6414. The F# form: the batched result, or the guarded standalone lookup as one expression, so an absent
+    /// optional id costs no round trip.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("GH-4505: has this logical deduplication id already been claimed?");
+
+        if (_batchQueryItem != null)
+        {
+            writer.Write($"let! {Variable.Usage} = {_batchQueryItem.FSharpUsage}");
+        }
+        else
+        {
+            writer.Write(
+                $"let! {Variable.Usage} = if System.String.IsNullOrWhiteSpace({_deduplicationId.FSharpUsage}) then System.Threading.Tasks.Task.FromResult(false) else {_deduplicator!.FSharpUsage}.{nameof(IMartenDeduplicator.HasClaimAsync)}({_session!.FSharpUsage}, {_deduplicationId.FSharpUsage}, {MartenDeduplicationRendering.FSharpMarkerUsage(_ancillaryStoreMarker)}, {_cancellation!.FSharpUsage})");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
@@ -175,6 +203,18 @@ internal class QueueMartenDeduplicationClaimFrame : SyncFrame, IDeduplicationCla
         writer.FinishBlock();
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6414. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("GH-4505: claim the logical deduplication id inside this Marten transaction");
+        writer.Write($"BLOCK:if not (System.String.IsNullOrWhiteSpace({_deduplicationId.FSharpUsage})) then");
+        writer.Write(
+            $"{_deduplicator!.FSharpUsage}.{nameof(IMartenDeduplicator.QueueClaim)}({_session!.FSharpUsage}, {_deduplicationId.FSharpUsage}, {DeduplicationWindowRendering.FSharpArgumentFor(_window)}{MartenDeduplicationRendering.FSharpMarkerUsage(_ancillaryStoreMarker)})");
+        writer.FinishBlock();
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
@@ -453,6 +493,78 @@ internal class RefuseDuplicateMartenClaimAtCommitFrame : Frame
         _refusal[0].GenerateCode(method, writer);
     }
 
+    /// <summary>
+    /// GH-6414. The F# form. An F# <c>with</c> handler is an expression, so each rule binds <see cref="LostTheRace" /> to
+    /// <c>true</c> and runs the refusal itself, rather than setting a flag that a refusal after the <c>try</c> reads.
+    /// A failed commit that no concurrent caller won is rethrown through <c>ExceptionDispatchInfo</c>, as
+    /// <c>reraise()</c> is illegal inside a computation expression; a failure neither rule matches is rethrown
+    /// unaltered. The claim-kept record is synchronous, so it stays in a <c>finally</c> around the whole.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_refusal.Length == 0)
+        {
+            Next?.GenerateFSharpCode(method, writer);
+            return;
+        }
+
+        writer.WriteComment("GH-5166: tells a failed commit apart from a failure before or after it");
+        writer.Write(
+            $"let {CommitMarker.Usage} = {typeof(DatabaseCommitMarker).FSharpName()}.{nameof(DatabaseCommitMarker.Enlist)}({_session!.FSharpUsage})");
+
+        if (_recordClaimKept != null)
+        {
+            writer.Write("BLOCK:try");
+        }
+
+        writer.Write("BLOCK:try");
+        if (Next != null)
+        {
+            Next.GenerateFSharpCode(method, writer);
+        }
+        else
+        {
+            writer.Write("()");
+        }
+
+        writer.FinishBlock();
+
+        // Two rules, so each starts its own line under a bare `with`
+        writer.Write("with");
+        writer.Write(
+            $"BLOCK:| {ExceptionName} when {typeof(MartenDeduplicationFailures).FSharpName()}.{nameof(MartenDeduplicationFailures.IsDuplicateDeduplicationClaim)}({ExceptionName}) ->");
+        writer.WriteComment("GH-4505: a concurrent caller committed this logical id first");
+        writer.Write($"let {LostTheRace.Usage} = true");
+        RefuseDuplicateClaimAtCommitFrame.WriteFSharpRefusal(_refusal, method, writer);
+        writer.FinishBlock();
+
+        writer.Write(
+            $"BLOCK:| {ExceptionName} when {CommitMarker.Usage}.{nameof(DatabaseCommitMarker.CommitStarted)} && not {CommitMarker.Usage}.{nameof(DatabaseCommitMarker.Committed)} ->");
+        writer.WriteComment("GH-5166: the commit failed on something else first, such as a stream version; did a concurrent caller with this id win?");
+        writer.Write(
+            $"let! duplicateClaimWonElsewhere = {typeof(MartenDeduplicationFailures).FSharpName()}.{nameof(MartenDeduplicationFailures.IsClaimedAfterFailedCommitAsync)}({_deduplicator!.FSharpUsage}, {_session.FSharpUsage}, {_deduplicationId.FSharpUsage}, {MartenDeduplicationRendering.FSharpMarkerUsage(_ancillaryStoreMarker)})");
+        writer.Write("BLOCK:if not duplicateClaimWonElsewhere then");
+        writer.Write(
+            $"{typeof(System.Runtime.ExceptionServices.ExceptionDispatchInfo).FSharpName()}.Capture({ExceptionName}).Throw()");
+        writer.FinishBlock();
+        writer.Write("BLOCK:else");
+        writer.Write($"let {LostTheRace.Usage} = true");
+        RefuseDuplicateClaimAtCommitFrame.WriteFSharpRefusal(_refusal, method, writer);
+        writer.FinishBlock();
+        writer.FinishBlock();
+
+        if (_recordClaimKept != null)
+        {
+            writer.FinishBlock();
+            writer.Write("BLOCK:finally");
+            writer.Write(
+                $"BLOCK:if {CommitMarker.Usage}.{nameof(DatabaseCommitMarker.Committed)} && not (System.String.IsNullOrWhiteSpace({_deduplicationId.FSharpUsage})) then");
+            _recordClaimKept.GenerateFSharpEmbedded(method, writer);
+            writer.FinishBlock();
+            writer.FinishBlock();
+        }
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         yield return _deduplicationId;
@@ -508,6 +620,15 @@ internal class EnlistDatabaseCommitHookFrame : SyncFrame
         writer.Write(
             $"{typeof(DatabaseCommitMarker).FullNameInCode()}.{nameof(DatabaseCommitMarker.Enlist)}({_session!.Usage}, () => {_onCommitted.DeclaringType!.FullNameInCode()}.{_onCommitted.Name}({_argument!.Usage}));");
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6414. The F# form: an F# lambda converts to the <c>Action</c>, and the marker it returns is ignored</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("GH-5165: hear that the database committed before anything else in the commit call can still throw");
+        writer.Write(
+            $"{typeof(DatabaseCommitMarker).FSharpName()}.{nameof(DatabaseCommitMarker.Enlist)}({_session!.FSharpUsage}, (fun () -> {_onCommitted.DeclaringType!.FSharpName()}.{_onCommitted.Name}({_argument!.FSharpUsage}))) |> ignore");
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)

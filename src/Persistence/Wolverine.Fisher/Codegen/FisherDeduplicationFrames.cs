@@ -16,6 +16,10 @@ internal static class FisherDeduplicationRendering
 {
     public static string MarkerUsage(Type? ancillaryStoreMarker)
         => ancillaryStoreMarker == null ? "null" : $"typeof({ancillaryStoreMarker.FullNameInCode()})";
+
+    /// <summary>GH-6414. F#'s <c>typeof&lt;T&gt;</c> rather than C#'s <c>typeof(T)</c>.</summary>
+    public static string FSharpMarkerUsage(Type? ancillaryStoreMarker)
+        => DeduplicationWindowRendering.FSharpMarker(ancillaryStoreMarker);
 }
 
 /// <summary>
@@ -65,6 +69,16 @@ internal class FisherDeduplicationClaimExistsFrame : AsyncFrame
         writer.FinishBlock();
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6414. The F# form: the guarded lookup as one expression, so an absent optional id costs no round trip</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("GH-4571: has this logical deduplication id already been claimed?");
+        writer.Write(
+            $"let! {Variable.Usage} = if System.String.IsNullOrWhiteSpace({_deduplicationId.FSharpUsage}) then System.Threading.Tasks.Task.FromResult(false) else {_deduplicator!.FSharpUsage}.{nameof(IFisherDeduplicator.HasClaimAsync)}({_session!.FSharpUsage}, {_deduplicationId.FSharpUsage}, {FisherDeduplicationRendering.FSharpMarkerUsage(_ancillaryStoreMarker)}, {_cancellation!.FSharpUsage})");
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
@@ -141,6 +155,31 @@ internal class QueueFisherDeduplicationClaimFrame : SyncFrame, IDeduplicationCla
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>
+    /// GH-6414. The F# form. The claim-kept record is written into a local function, so the participant's
+    /// <c>Action</c> is a one-line F# lambda.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("GH-4571: claim the logical deduplication id inside this Fisher transaction");
+        writer.Write($"BLOCK:if not (System.String.IsNullOrWhiteSpace({_deduplicationId.FSharpUsage})) then");
+        writer.Write(
+            $"{_deduplicator!.FSharpUsage}.{nameof(IFisherDeduplicator.QueueClaim)}({_session!.FSharpUsage}, {_deduplicationId.FSharpUsage}, {DeduplicationWindowRendering.FSharpArgumentFor(_window)}{FisherDeduplicationRendering.FSharpMarkerUsage(_ancillaryStoreMarker)})");
+
+        if (_recordClaimKept != null)
+        {
+            writer.Write("BLOCK:let deduplicationClaimKept () =");
+            _recordClaimKept.GenerateFSharpEmbedded(method, writer);
+            writer.FinishBlock();
+            writer.Write(
+                $"{_session.FSharpUsage}.{nameof(IDocumentSession.AddTransactionParticipant)}({typeof(DeduplicationClaimCommitted).FSharpName()}(fun () -> deduplicationClaimKept ()))");
+        }
+
+        writer.FinishBlock();
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         yield return _deduplicationId;
@@ -188,6 +227,15 @@ internal class EnlistFisherDatabaseCommitHookFrame : SyncFrame
         writer.Write(
             $"{_session!.Usage}.{nameof(IDocumentSession.AddTransactionParticipant)}(new {typeof(DeduplicationClaimCommitted).FullNameInCode()}(() => {_onCommitted.DeclaringType!.FullNameInCode()}.{_onCommitted.Name}({_argument!.Usage})));");
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6414. The F# form: an F# lambda converts to the participant's <c>Action</c></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("GH-5835: hear that the database committed before anything else in the commit call can still throw");
+        writer.Write(
+            $"{_session!.FSharpUsage}.{nameof(IDocumentSession.AddTransactionParticipant)}({typeof(DeduplicationClaimCommitted).FSharpName()}(fun () -> {_onCommitted.DeclaringType!.FSharpName()}.{_onCommitted.Name}({_argument!.FSharpUsage})))");
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)

@@ -1,6 +1,7 @@
 namespace WolverineFSharpSample
 
 open System
+open Wolverine
 open Wolverine.Attributes
 
 /// An EF Core transactional message handler written in F#. Mirrors the C# EFCoreSample handler:
@@ -15,3 +16,14 @@ type CreateItemHandler =
         db.Items.Add(item) |> ignore
         { Id = item.Id }
 // end-snippet
+
+/// GH-6414: the command for a [Deduplicated] EF Core handler
+type CreateItemOnceCommand = { RequestId: string; Name: string }
+
+/// GH-6414: a [Deduplicated] EF Core handler, whose claim rides the EF Core transaction. The F# compile gate
+/// (src/Testing/Wolverine.EfCore.FSharpTests) renders it to F# and builds it.
+type CreateItemOnceHandler =
+    [<Transactional>]
+    [<Deduplicated(ValueSource.InputMember, "RequestId", WindowInSeconds = 600)>]
+    static member Handle(command: CreateItemOnceCommand, db: ItemsDbContext) : unit =
+        db.Items.Add({ Id = Guid.NewGuid(); Name = command.Name }) |> ignore

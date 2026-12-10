@@ -38,6 +38,8 @@ public static class EfCoreFSharpCodegenSample
 
                     opts.Discovery.DisableConventionalDiscovery();
                     opts.Discovery.IncludeType<CreateItemHandler>();
+                    // GH-6414: a [Deduplicated] handler, claimed inside the EF Core transaction
+                    opts.Discovery.IncludeType<CreateItemOnceHandler>();
                 })
                 .Build();
 
@@ -48,9 +50,13 @@ public static class EfCoreFSharpCodegenSample
             var chain = handlerGraph.ChainFor(typeof(CreateItemCommand))
                         ?? throw new InvalidOperationException("No handler chain was built for CreateItemCommand.");
 
+            var onceChain = handlerGraph.ChainFor(typeof(CreateItemOnceCommand))
+                            ?? throw new InvalidOperationException("No handler chain was built for CreateItemOnceCommand.");
+
             var serviceVariableSource = host.Services.GetService<IServiceVariableSource>();
             var generatedAssembly = handlerGraph.StartAssembly(handlerGraph.Rules);
             ((ICodeFile)chain).AssembleTypes(generatedAssembly);
+            ((ICodeFile)onceChain).AssembleTypes(generatedAssembly);
 
             return generatedAssembly.GenerateFSharpCode(serviceVariableSource);
         }

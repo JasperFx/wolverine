@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Wolverine;
+using Wolverine.Attributes;
 
 namespace Wolverine.Http.FSharpContracts;
 
@@ -131,11 +132,10 @@ public class ThingEndpoints
     // in the scope so the frame's tenant-id dependency is emitted too, and WindowInSeconds is non-zero so
     // the TimeSpan literal is emitted rather than the null window.
     //
-    // Required is FALSE deliberately: a required key also weaves DeduplicationIdMissingFrame and
-    // DeduplicationProblemDetailsFrame, which have no F# emitter yet and are still in the
-    // FSharpCoverageRatchet baseline. Turn this on once they do.
+    // Required is on, so DeduplicationIdMissingFrame and DeduplicationProblemDetailsFrame's 400 for a missing key
+    // are woven in too (they render F# since GH-6414).
     [DeduplicatedWithResponse(DeduplicationScope.Tenant | DeduplicationScope.User | DeduplicationScope.Endpoint,
-        Required = false, WindowInSeconds = 60)]
+        Required = true, WindowInSeconds = 60)]
     [WolverinePost("/fsharp/deduplicated")]
     public ThingCreated Deduplicated(CreateThing command)
     {
@@ -148,6 +148,24 @@ public class ThingEndpoints
         Required = false, WindowInSeconds = 60, StoreBody = false)]
     [WolverinePost("/fsharp/deduplicated-without-body")]
     public ThingCreated DeduplicatedWithoutBody(CreateThing command)
+    {
+        return new ThingCreated(command.Name);
+    }
+
+    // GH-6414. [Deduplicated] with no transaction for the claim to ride: the 400 for a missing key, the claim, the
+    // 409 refusal with its outcome record, and the try/with that gives the claim back on a failure or an error status.
+    // WindowInSeconds is non-zero so the TimeSpan literal is emitted.
+    [Deduplicated(WindowInSeconds = 60)]
+    [WolverinePost("/fsharp/once")]
+    public ThingCreated Once(CreateThing command)
+    {
+        return new ThingCreated(command.Name);
+    }
+
+    // GH-6414. A replayed request answered with a bare 200 rather than a problem document
+    [Deduplicated(DuplicateStatusCode = 200, Required = false)]
+    [WolverinePost("/fsharp/once-quietly")]
+    public ThingCreated OnceQuietly(CreateThing command)
     {
         return new ThingCreated(command.Name);
     }
