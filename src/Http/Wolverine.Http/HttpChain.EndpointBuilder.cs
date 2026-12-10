@@ -304,7 +304,7 @@ public partial class HttpChain : IEndpointConventionBuilder
 
         if (tryApplyAsEndpointMetadataProvider(ResourceType, builder)) return;
 
-        if (UnionResponse.TryRead(ResourceType, out var cases))
+        if (UnionResponse.TryRead(ResourceType, UnionSharedStatusCodesRefusedBy, out var cases))
         {
             foreach (var @case in cases) establishUnionCaseMetadata(@case, builder);
             _describesUnionCases = true;

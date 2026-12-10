@@ -48,7 +48,7 @@ public union SelfWritingOutcome(Ok<CompatDto>, NotFound) : IResult
     public Task ExecuteAsync(HttpContext httpContext) => ((IResult)Value!).ExecuteAsync(httpContext);
 }
 
-// Never returned from an endpoint: each is refused when it is read
+// Never returned from an endpoint: each is refused when it is read, the first only while Swashbuckle or NSwag is registered (GH-6406)
 public union TwoCasesWithOneStatusCode(Shipped, CompatDto, OrderMissing);
 public union NestedOutcome(ShipOutcome, OrderMissing);
 

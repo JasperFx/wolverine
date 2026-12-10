@@ -203,10 +203,13 @@ public class union_responses : IAsyncLifetime
     }
 
     [Fact]
-    public void two_plain_cases_with_one_status_code_are_refused()
+    public void two_plain_cases_with_one_status_code_are_refused_with_swashbuckle()
     {
+        // GH-6406. Allowed, and described as oneOf, unless Swashbuckle or NSwag is registered
+        UnionResponse.TryRead(typeof(TwoCasesWithOneStatusCode), out _).ShouldBeTrue();
+
         var ex = Should.Throw<InvalidOperationException>(() =>
-            UnionResponse.TryRead(typeof(TwoCasesWithOneStatusCode), out _));
+            UnionResponse.TryRead(typeof(TwoCasesWithOneStatusCode), "Swashbuckle", out _));
 
         ex.Message.ShouldContain(nameof(Shipped));
         ex.Message.ShouldContain(nameof(CompatDto));

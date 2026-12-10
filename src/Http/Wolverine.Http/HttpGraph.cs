@@ -103,6 +103,13 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
     internal bool RejectNullRequestBodies { get; set; }
 
     /// <summary>
+    ///     GH-6406. The OpenAPI generators registered in this application that cannot describe several union cases on
+    ///     one status code (Swashbuckle, NSwag), or null when there are none. A union with such cases is refused while
+    ///     one of them is registered. Set by <c>MapWolverineEndpoints()</c>
+    /// </summary>
+    internal string? UnionSharedStatusCodesRefusedBy { get; set; }
+
+    /// <summary>
     /// GH-6275. Mirrors <see cref="WolverineHttpOptions.MissingResourceBody"/>, transferred before endpoint
     /// discovery like <see cref="RejectUnparseableQueryValues"/>, because entity loads decide their stop frames
     /// while the chain is being built
