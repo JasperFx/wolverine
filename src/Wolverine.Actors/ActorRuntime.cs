@@ -285,30 +285,41 @@ internal sealed class ActorRuntime : IActorsRuntime
 
     /// <summary>
     ///     GH-6339. Hold one actor still on this node, when this node owns its slot. A slot this node does not own reads
-    ///     the pause from the registry row when it starts here
+    ///     the pause from the registry row when it starts here. GH-6405: true when this node owns the slot, so the pause
+    ///     is in effect here
     /// </summary>
-    public void PauseLocally(string identity, string? reason)
+    public bool PauseLocally(string identity, string? reason)
     {
-        if (!TryResolve(identity, out var type, out _, out var tenant)) return;
+        if (!TryResolve(identity, out var type, out _, out var tenant)) return false;
 
         var slot = SlotFor(type, identity, tenant);
-        if (!slot.IsOwned) return;
+        if (!slot.IsOwned) return false;
 
-        slot.Activate(identity).Pause(reason);
+        slot.Pause(identity, reason);
+        return true;
     }
 
     /// <summary>
-    ///     GH-6339. Let one actor's mailbox go again on this node, and run what it held
+    ///     GH-6339. Let one actor's mailbox go again on this node, and run what it held. GH-6405: true when this node owns
+    ///     the slot, so the actor runs here again
     /// </summary>
-    public void ResumeLocally(string identity)
+    public async ValueTask<bool> ResumeLocallyAsync(string identity, CancellationToken token)
     {
-        if (!TryResolve(identity, out var type, out _, out var tenant)) return;
+        if (!TryResolve(identity, out var type, out _, out var tenant)) return false;
 
         var slot = SlotFor(type, identity, tenant);
-        if (!slot.TryFind(identity, out var activation)) return;
 
-        // An owned slot always has its mailbox block
-        if (activation.Resume()) slot.Mailbox?.RunResumed(activation);
+        // GH-6405. A slot that just started here may still be marking its paused actors from rows it read before the
+        // actor was resumed; resuming first would let that mark the actor paused again afterwards
+        if (slot.IsOwned) await slot.PausesLoaded.WaitAsync(token).ConfigureAwait(false);
+
+        if (slot.TryFind(identity, out var activation))
+        {
+            // An owned slot always has its mailbox block
+            if (activation.Resume()) slot.Mailbox?.RunResumed(activation);
+        }
+
+        return slot.IsOwned;
     }
 
     /// <summary>
@@ -449,7 +460,7 @@ internal sealed class ActorRuntime : IActorsRuntime
 
                     // One still busy with a message stays until it finishes, and registers again if it goes on
                     activation.IsRegistered = false;
-                    slot.TryRemoveIdle(activation, true);
+                    slot.TryRemoveIdle(activation, true, evenIfPaused: true);
                     evicted++;
                 }
             }
