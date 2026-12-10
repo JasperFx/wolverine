@@ -31,6 +31,13 @@ public class LoadEntityFrameBlock : Frame
     {
         // Seems goofy, but adds it to the creates
         new Variable(variable.VariableType, variable.Usage, this);
+
+        // GH-6401: the caller has also put the creator in the chain as a frame of its own (the aggregate workflow's
+        // load, the DCB boundary load), so this block renders only its guards, which read that frame's variable. Say
+        // so, or the topological sort is free to place the guards -- and a Validate method that takes the mirrored
+        // aggregate -- ahead of the load that declares the variable (CS0841). A batched query used to hide this by
+        // declaring the variable at the top of the method.
+        uses.Add(variable);
     }
 
     public Frame Creator { get; }
