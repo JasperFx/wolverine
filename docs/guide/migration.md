@@ -2,11 +2,6 @@
 
 ## Key Changes in 7.0
 
-::: warning
-7.0 is in development. Items below describe the changes made so far, and the released 7.0 may add to or refine this
-list.
-:::
-
 ### At a glance: settings & APIs that changed in 7.0
 
 | Setting / API | 6.x | 7.0 | Migration action |
