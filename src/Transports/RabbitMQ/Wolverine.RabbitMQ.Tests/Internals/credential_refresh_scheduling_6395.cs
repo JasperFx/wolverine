@@ -280,6 +280,24 @@ public class credential_refresh_scheduling_6395
     }
 
     [Fact]
+    public async Task stopping_straight_after_starting_never_faults_the_loop()
+    {
+        // GH-6396 found this in the MQTT copy of the refresher: the loop read the cancellation token inside
+        // Task.Run, so a Stop() before the task started made it throw ObjectDisposedException
+        var provider = new FakeProvider(call => token(call, 10.Minutes()));
+        var refresher = new RabbitMqCredentialRefresher(provider, _options, NullLogger.Instance,
+            ConnectionRole.Listening, _clock, (time, token) => Task.Delay(Timeout.InfiniteTimeSpan, token));
+
+        for (var i = 0; i < 50; i++)
+        {
+            refresher.Start(_target, Start);
+            refresher.Stop();
+
+            await refresher.Current.WaitAsync(5.Seconds(), TestContext.Current.CancellationToken);
+        }
+    }
+
+    [Fact]
     public async Task starting_again_replaces_the_running_loop()
     {
         var provider = new FakeProvider(call => token(call, 10.Minutes()));

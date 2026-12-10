@@ -3,7 +3,9 @@ namespace Wolverine.MQTT;
 /// <summary>
 /// Configures MQTT v5 enhanced authentication with a bearer token. Wolverine sends the token from
 /// <paramref name="GetTokenCallBack"/> as the <c>AuthenticationData</c> of the CONNECT packet, then re-authenticates
-/// with a freshly fetched token every <paramref name="RefreshPeriod"/> while the client is connected.
+/// with a freshly fetched token every <paramref name="RefreshPeriod"/> while the client is connected. Every reconnect
+/// asks the callback for a new token too, and a failed refresh is logged and retried rather than ending the refresh
+/// (GH-6396).
 /// </summary>
 /// <param name="GetTokenCallBack">Returns the raw token bytes. Use UTF-8 encoding if your token is a string.</param>
 /// <param name="RefreshPeriod">How often a new token is fetched and sent to the broker as a re-authentication.</param>

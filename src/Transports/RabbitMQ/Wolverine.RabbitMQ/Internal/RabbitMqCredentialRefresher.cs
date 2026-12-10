@@ -121,7 +121,9 @@ internal sealed class RabbitMqCredentialRefresher
             cancelCurrent();
             var cancellation = new CancellationTokenSource();
             _cancellation = cancellation;
-            Current = Task.Run(() => RunAsync(target, authenticatedAt, cancellation.Token));
+            // Read the token now: a Stop() before the task starts disposes the source
+            var token = cancellation.Token;
+            Current = Task.Run(() => RunAsync(target, authenticatedAt, token));
         }
     }
 
