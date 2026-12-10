@@ -74,24 +74,97 @@ dotnet run -- help
 
 and you *should* get this hopefully helpful rundown of available command options:
 
+<!-- Jeremy to review: the real 7.0 listing for an application with WolverineFx and WolverineFx.Http, like Quickstart -->
 ```bash
 The available commands are:
-                                                                                                    
-  Alias       Description                                                                           
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  check-env   Execute all environment checks against the application                                
-  codegen     Utilities for working with JasperFx.CodeGeneration and JasperFx.RuntimeCompiler       
-  describe    Writes out a description of your running application to either the console or a file  
-  help        List all the available commands                                                       
-  resources   Check, setup, or teardown stateful resources of this system                           
-  run         Start and run this .Net application                                                   
-  storage                Administer the Wolverine message storage
-  wolverine-diagnostics  Wolverine diagnostics tools for inspecting generated code and runtime behavior
 
+  Alias                   Description
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  capabilities            Write the Wolverine capabilities of this application
+                          as JSON, to wolverine.json by default
+  check-env               Execute all environment checks against the
+                          application
+  clear-handled           Clear out all persisted inbox messages marked as
+                          `Handled`
+  codegen                 Utilities for working with JasperFx.CodeGeneration
+                          and JasperFx.RuntimeCompiler
+  describe                Writes out a description of your running application
+                          to either the console or a file
+  describe-event-model    Describe the application's Event Model -- every
+                          slice by domain and chapter, with its trigger,
+                          aggregate, events, code, specifications and hotspots
+  event-model             Write the application's Event Model — the roles
+                          every handler, HTTP and gRPC chain derives about
+                          itself, plus any registered overlay — as JSON,
+                          without a running fleet
+  event-query             Query events across all streams with filters,
+                          ordered by sequence ascending, paged
+  help                    List all the available commands
+  openapi                 Generate the OpenAPI document for this
+                          Wolverine.HTTP application without starting the
+                          host, so no database or message broker connectivity
+                          is required
+  projection-run          Replay a projection over a stream, stream slice, or
+                          tag query and show the per-event before/after state
+  projections             Asynchronous projection and projection rebuilds
+  resources               Check, setup, or teardown stateful resources of this
+                          system
+  run                     Start and run this .Net application
+  saga-flow               Draw each saga's flow -- messages in, the methods
+                          that handle them, what they send, schedule and
+                          append, NotFound and Compensate -- as a Mermaid
+                          diagram
+  scaffold                Write implementation skeletons for the Event Model
+                          slices that are declared but have no code yet
+  storage                 Administer the Wolverine message storage
+  stream-query            Query event stream metadata (version, aggregate
+                          type, compaction watermark, archive flag) with
+                          filters and paging
+  wolverine-diagnostics   Wolverine diagnostics tools for inspecting generated
+                          code and runtime behavior
 
-Use dotnet run -- ? [command name] or dotnet run -- help [command name] to see usage help about a specific command
-
+Use dotnet run -- ? [command name] or dotnet run -- help [command name] to see
+usage help about a specific command
 ```
+
+<!-- Jeremy to review -->
+The exact list depends on what the application references. `event-query`, `stream-query`, `projections` and
+`projection-run` come from JasperFx.Events and work against an event store (Marten, Polecat or Fisher). Other packages
+add commands of their own: `write-specs` from `WolverineFx.Bobcat.EventModel`, `kafka-replay` from `WolverineFx.Kafka`,
+Weasel's `db-*` commands with a database-backed message store, and `marten` from Marten. See
+[Other Highlights](#other-highlights) for where each one is documented.
+
+## Running the Commands Outside Development <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+A plain `dotnet run` in a project with no `Properties/launchSettings.json` runs in the `Production` environment, and
+since 7.0 a Wolverine application in the Production profile loads pre-generated code (`TypeLoadMode.Static`) instead of
+compiling it at runtime. Until that code has been generated with `codegen write` and compiled in, a command that needs
+it stops with a [`MissingPreBuiltTypesException`](/errors/missing-pre-built-types-exception) before it prints anything:
+
+* `describe`, `saga-flow` and `capabilities` start Wolverine, so in Production they always need the generated code.
+* `codegen`, the `wolverine-diagnostics` sub-commands, `event-model`, `describe-event-model` and `scaffold` don't need
+  it, in an application with no HTTP endpoints.
+* With Wolverine.HTTP, `MapWolverineEndpoints()` looks for the generated endpoint types in `Program.cs`, before the
+  command runs, so every command except `codegen` stops there, `help` included
+  ([GH-6419](https://github.com/JasperFx/wolverine/issues/6419)).
+
+For the diagnostic commands, the easy way out is the `Development` environment, where Wolverine compiles the code at
+runtime as long as the application references `WolverineFx.RuntimeCompilation`. A `launchSettings.json` with a
+Development profile, like the one `dotnet new web` writes, does that for every `dotnet run`. Otherwise name the
+environment yourself:
+
+```bash
+# For any command
+ASPNETCORE_ENVIRONMENT=Development dotnet run -- saga-flow
+
+# The flag every command that builds the host takes (help doesn't)
+dotnet run -- saga-flow --environment Development
+```
+
+Or generate the code with `dotnet run -- codegen write` and build again, or choose the Production profile's code mode
+yourself; see [Working with Code Generation](/guide/codegen) and
+[MissingPreBuiltTypesException](/errors/missing-pre-built-types-exception).
 
 ## Describe a Wolverine Application
 
@@ -108,15 +181,33 @@ Wolverine team be able to remotely support folks using Wolverine -- you have thi
 dotnet run -- describe
 ```
 
-At this time, a Wolverine application will spit out command line reports about its configuration that
-will describe:
+After JasperFx's own sections (the application, its configuration, its referenced assemblies and the JasperFx options),
+the "Wolverine" section of the report describes:
 
-* "Wolverine Options" - the basics properties as configured, including what Wolverine thinks is the application assembly and any registered extensions
-* "Wolverine Listeners" - a tabular list of all the configured listening endpoints, including local queues, within the system and information about how they are configured
-* "Wolverine Message Routing" - a tabular list of all the message routing for *known* messages published within the system
-* "Wolverine Sending Endpoints" - a tabular list of all *known*, configured endpoints that send messages externally
-* "Wolverine Error Handling" - a preview of the active message failure policies active within the system
-* "Wolverine Http Endpoints" - shows all Wolverine HTTP endpoints. This is only active if WolverineFx.HTTP is used within the system
+<!-- Jeremy to review: the list as 7.0 prints it -->
+* "Named Connection Strings" - every connection string the application resolves by name, what needs it, and whether
+  configuration has it. Only the names are printed, never the values, and only when something resolves one by name
+* "Wolverine Options" - the basic properties as configured, including the code generation mode, what Wolverine thinks
+  is the application assembly, any registered extensions and the serializers. With WolverineFx.HTTP, the HTTP endpoints
+  follow it, each with its route, endpoint method and HTTP methods
+* "Handler Discovery Rules" and "Message Handlers" - the assemblies Wolverine scanned, the type and method rules it
+  applied, and a table of every message type and the handler that handles it
+* "Message Routing" - a tabular list of all the message routing for *known* messages published within the system
+* "Recurring Messages" - the messages scheduled with `opts.Schedules`, when there are any
+* "Senders" - a tabular list of all *known*, configured endpoints that send messages externally
+* "Listeners" - a tabular list of all the configured listening endpoints, including local queues, within the system and
+  information about how they are configured
+* "Error Handling" - a preview of the active message failure policies active within the system
+* "Saga Flows" <Badge type="tip" text="7.0" /> - each saga's flow, actors included, as a Mermaid diagram, the same
+  Markdown [`saga-flow`](#drawing-saga-flows) writes. Only when the application has sagas
+* "Stored Messages With Unknown Message Types" <Badge type="tip" text="7.0" /> - stored messages whose type no handler
+  or alias recognizes, in every message store. See
+  [Stored Messages With an Unknown Message Type](/guide/durability/managing#stored-messages-with-an-unknown-message-type)
+
+`describe` starts Wolverine in its lightweight mode, without listeners, durability agents or broker connections. The
+last section reads the message stores, so without a database it prints a line saying it could not check them instead.
+In the Production profile `describe` needs the pre-generated code, see
+[Running the Commands Outside Development](#running-the-commands-outside-development).
 
 The `describe` command itself comes from JasperFx. See [Describe Command](https://shared-libs.jasperfx.net/cli/describe)
 in the JasperFx documentation for how to add your own sections to the report with a custom `ISystemPart`.
@@ -126,12 +217,19 @@ in the JasperFx documentation for how to add your own sections to the report wit
 This command:
 
 ```bash
-dotnet run -- capabilities wolverine.json
+dotnet run -- capabilities
 ```
 
 Will write a JSON file to "wolverine.json" that will completely describe all the configured settings, message types, message store,
 messaging endpoints, and even event stores configured to this application. The Wolverine team may ask you for this file 
 to help you troubleshoot issues in the future.
+
+<!-- Jeremy to review -->
+<!-- JEREMY: `capabilities <file>` is refused as invalid usage in 7.0 (GH-6420), so the example no longer names the
+file. Put `dotnet run -- capabilities wolverine.json` back once that is fixed. -->
+Unlike `describe`, `capabilities` starts the whole application to read it, so it needs the database and the message
+brokers to be reachable, and in the Production profile the pre-generated code (see
+[Running the Commands Outside Development](#running-the-commands-outside-development)).
 
 This functionality was originally built for consumption in the "CritterWatch" add on tool, but was requested by a [JasperFx Software](https://jasperfx.net)
 client to provide a mechanism to detect any unintentional changes to Wolverine application configuration.
@@ -142,6 +240,9 @@ client to provide a mechanism to detect any unintentional changes to Wolverine a
 This applies to `codegen write`, `codegen preview`, `describe`, and OpenAPI generation tools such as
 `GetDocument.Insider` (Microsoft.Extensions.ApiDescription.Server). You do **not** need a running
 database or message broker for these commands to succeed.
+<!-- Jeremy to review --> The same goes for Wolverine's own diagnostics: the `wolverine-diagnostics` sub-commands,
+`saga-flow`, `event-model`, `describe-event-model` and `scaffold`, plus Wolverine.HTTP's `openapi` command.
+`capabilities` is the exception, because it starts the whole application.
 :::
 
 Wolverine automatically detects when it is running in a metadata-only CLI mode and suppresses
@@ -152,7 +253,8 @@ developer machines that do not have external infrastructure available.
 Detection is based on two signals:
 
 1. **`DynamicCodeBuilder.WithinCodegenCommand`** -- set by JasperFx when the `codegen` command is
-   used, either via `dotnet run -- codegen ...` or the `--start` flag.
+   used, either via `dotnet run -- codegen ...` or the `--start` flag. <!-- Jeremy to review --> Wolverine's
+   `wolverine-diagnostics`, `event-model`, `describe-event-model` and `scaffold` commands set it too while they run.
 2. **`ASPNETCORE_HOSTINGSTARTUPASSEMBLIES` environment variable** -- contains `"GetDocument"` when
    OpenAPI generation tools like `GetDocument.Insider` start the host.
 
@@ -161,6 +263,14 @@ external transports are stubbed out, durability agents are disabled, and the dur
 mode is set to `MediatorOnly`. Recurring messages registered with `opts.Schedules` do not stop
 these commands: no recurring agent runs, and the startup refusal of schedules in `MediatorOnly`
 mode is skipped.
+
+<!-- Jeremy to review -->
+`describe` and `saga-flow` get the same lightweight mode by starting Wolverine with `StartLightweightAsync()` rather
+than through either signal, and `event-model`, `describe-event-model`, `scaffold` and
+`wolverine-diagnostics describe-handlers` don't start Wolverine at all; they only compile the handler graph.
+
+Working without connectivity is not the same as working without the generated code. In the Production profile most
+of these commands still need it; see [Running the Commands Outside Development](#running-the-commands-outside-development).
 
 If you need to explicitly disable persistence initialization for other tooling (e.g., your own
 OpenAPI generation pipeline), you can use the `DisableAllWolverineMessagePersistence()` extension:
@@ -173,11 +283,22 @@ builder.Services.DisableAllWolverineMessagePersistence();
 ## Wolverine Diagnostics Commands <Badge type="tip" text="5.14" />
 
 The `wolverine-diagnostics` command is an extensible parent command for deeper Wolverine-specific
-inspection tools.
+inspection tools. The first argument names the sub-command:
+
+<!-- Jeremy to review -->
+| Sub-command | What it does |
+| --- | --- |
+| [`codegen-preview`](#codegen-preview) | The generated code of one message handler (`--handler`), HTTP endpoint (`--route`) or gRPC service (`--grpc`) |
+| [`describe-routing`](#describe-routing) | Where one message type routes, and why (`--explain`, `--json`), or the whole routing topology (`--all`) |
+| [`describe-handlers`](#describe-handlers) | Why a type is, or is not, discovered as a message handler |
+| `fsharp-coverage` | Which code generation frames can render F# yet (GH-2969), a tally the Wolverine team keeps for the F# support |
+
+<!-- JEREMY: fsharp-coverage has been in the sub-command list since 6.3 but was never documented. Keep the row, or
+leave it out as a team-only tool? -->
 
 ::: tip
-Both `codegen-preview` and `describe-routing` work without database or message-broker connectivity.
-Wolverine automatically detects CLI codegen mode and stubs out persistence and transports.
+`codegen-preview`, `describe-routing` and `describe-handlers` all work without database or message-broker
+connectivity. Wolverine automatically detects CLI codegen mode and stubs out persistence and transports.
 :::
 
 ### codegen-preview
@@ -310,8 +431,9 @@ a fuzzy "contains" match. If the term matches **more than one** type, Wolverine 
 include/exclude rules HIT or MISS, and -- for each method -- whether it satisfies the handler naming and
 signature conventions.
 
-Like the other diagnostics commands, this builds the host and compiles the handler graph but does **not**
-start it, so no database or message-broker connections are opened.
+<!-- Jeremy to review --> `codegen-preview` and `describe-routing` start Wolverine in its lightweight mode, while this
+one only builds the host and compiles the handler graph without starting it. Either way, no database or message-broker
+connections are opened.
 
 ## Other Highlights
 
@@ -324,6 +446,15 @@ start it, so no database or message-broker connections are opened.
   commands appear too, for migrating or scripting the storage schema on its own
 * `check-env` runs JasperFx [environment checks](https://shared-libs.jasperfx.net/cli/environment-checks.html), and every stateful resource
   contributes one, so it confirms the database and the brokers are reachable and provisioned before the application takes traffic
+<!-- Jeremy to review -->
+* `clear-handled` purges the inbox rows already marked `Handled`. See [Managing Message Storage](./durability/managing#command-line-management)
+* `openapi` comes with WolverineFx.Http and writes the OpenAPI document without starting the host. See
+  [Generating the OpenAPI Document at the Command Line](/guide/http/metadata#generating-the-openapi-document-at-the-command-line)
+* `kafka-replay` comes with WolverineFx.Kafka and replays a window of a topic through the handlers. See
+  [Replaying a Topic](/guide/messaging/transports/kafka#replaying-a-topic)
+* `event-query`, `stream-query`, `projections` and `projection-run` come from JasperFx.Events and work against the
+  application's event store, Marten, Polecat or Fisher, and are documented with each store
+* `saga-flow`, `event-model`, `describe-event-model`, `scaffold` and `write-specs` have sections of their own below
 
 ## Drawing Saga Flows <Badge type="tip" text="7.0" />
 
@@ -338,11 +469,34 @@ dotnet run -- saga-flow OrderSaga --mermaid-only
 `describe` prints the same diagrams in its "Saga Flows" section. See
 [Drawing a Saga's Flow](/guide/durability/sagas#drawing-a-sagas-flow) for what the diagram shows.
 
-## Exporting the Event Model
+<!-- Jeremy to review -->
+| Argument or flag | What it does |
+| --- | --- |
+| `[SagaName]` | The saga to draw, by its class name or full name, ignoring case. Every saga when it's left out |
+| `-f`, `--file <file>` | Write the Markdown to this file instead of the console |
+| `--mermaid-only` | Write only the Mermaid source, without the Markdown heading and code fence. It draws one saga, so name it when the application has more than one |
+
+The command fails, with a non-zero exit code, when the application has no sagas or none by that name, and the message
+lists the sagas it does have.
+
+An [actor](/guide/durability/actors) is a saga, so `saga-flow` and `describe` draw actors too, with the recurring
+reminders declared by `[ActorReminder]` on the actor type. A message a method sends or schedules through `IMessageBus`,
+or a reminder it schedules with `ScheduleReminder()`, is drawn only when the method declares it with `[Sends]` or
+`[Schedules]`. See [Declaring what a method sends or schedules](/guide/durability/sagas#declaring-what-a-method-sends-or-schedules)
+and [Actors and their reminders](/guide/durability/sagas#actors-and-their-reminders).
+
+`saga-flow` starts Wolverine in its lightweight mode to read the sagas, so in the Production profile it needs the
+pre-generated code; see [Running the Commands Outside Development](#running-the-commands-outside-development).
+
+## Exporting the Event Model <Badge type="tip" text="6.30" />
+
+<!-- Jeremy to review: the badges on this section and on "Scaffolding Declared Slices" name the 6.x release that first
+shipped each command (event-model 6.30, scaffold 6.47, describe-event-model 6.49). Say if they should read 7.0. -->
 
 ::: tip
-Added with GH-3988 / GH-3990. The design-time Event Modeling viewer that renders this file is the
-Bobcat viewer; CritterWatch renders the same descriptor live from a running service.
+Added with GH-3988 / GH-3990. The design-time Event Modeling viewer that renders this file is
+<!-- Jeremy to review -->Bobcat's `bobcat ui`, or [critterstack](https://github.com/JasperFx/critterstack) on the same
+port; CritterWatch renders the same descriptor live from a running service.
 :::
 
 Every Wolverine message handler chain, HTTP endpoint chain and gRPC-forwarded RPC *derives* its own
@@ -358,7 +512,28 @@ The `event-model` command writes that whole picture -- Wolverine's derived slice
 [overlay](https://shared-libs.jasperfx.net/event-modeling/overlay) the application registered with
 `services.AddEventModel(...)` -- as one JSON `EventModelDescriptor`, **without a running fleet**:
 
-To read the model rather than export it, `describe-event-model` (GH-4917) prints it by domain and chapter: each
+```bash
+dotnet run -- event-model                       # writes event-model.json in the working directory
+dotnet run -- event-model --json ./docs/orders.json
+dotnet run -- event-model --json ./out.json --name Orders
+```
+
+<!-- Jeremy to review -->
+| Flag | What it does |
+| --- | --- |
+| `-j`, `--json <file>` | The JSON file to write; `event-model.json` unless `--url` is given |
+| `-n`, `--name <model>` | Which of the application's Event Models to export, when it hosts more than one. Without it, several models are folded into one, with a `ModelCollapse` hotspot and a line saying so |
+| `--format json\|mermaid\|emspec` | The descriptor (the default), a [Mermaid diagram](#drawing-the-model-as-a-mermaid-diagram) or [EM Spec JSON](#writing-the-model-as-em-spec-json) |
+| `-o`, `--output <file>` | The file to write, whatever the format; `event-model.json`, `event-model.mmd` or `event-model.emspec.json` by default |
+| `-u`, `--url <url>` | [Publish](#publishing-to-a-monitor) the descriptor to a monitor with an HTTP PUT, instead of or as well as writing it |
+| `--specs <dll> [<dll> ...]` | [Link slices to their specifications](#linking-slices-to-their-specifications) from built spec assemblies |
+
+Every `EventModelDefinition` subclass in the application's assemblies is registered for you (GH-4916), from the
+manifest JasperFx's source generator writes at compile time, so one definition per chapter needs no
+`AddEventModel<T>()` each. Definitions with no `Name` join the application's model. A definition you register
+yourself is not registered twice, and `opts.AutoRegisterEventModelDefinitions = false` turns the discovery off.
+
+To read the model rather than export it, `describe-event-model` (GH-4917) <Badge type="tip" text="6.49" /> prints it by domain and chapter: each
 slice's trigger, command, aggregate (and whether it came from a `ForAggregate` default, `NoAggregate()` or a DCB
 decider), the events it emits, what it publishes, reads and produces, the code behind it, its specifications and
 its hotspots, with a summary per chapter. In a terminal it is a tree; redirected, it is plain text to paste into
@@ -369,6 +544,21 @@ dotnet run -- describe-event-model
 dotnet run -- describe-event-model --chapter BookingAppointments
 dotnet run -- describe-event-model --hotspots-only > open-questions.txt
 ```
+
+<!-- Jeremy to review -->
+| Flag | What it does |
+| --- | --- |
+| `--model <name>` | Which of the application's Event Models to describe, when it hosts more than one |
+| `--chapter <chapter>` | Only the slices in this chapter |
+| `--domain <domain>` | Only the slices in this domain |
+| `--hotspots-only` | Only the slices with an open question (a hotspot) on them |
+| `--specs <dll> [<dll> ...]` | [Link slices to their specifications](#linking-slices-to-their-specifications) from built spec assemblies |
+| `--mermaid` | Write the model as a [Mermaid diagram](#drawing-the-model-as-a-mermaid-diagram) instead of the report |
+| `--emspec` | Write the model as [EM Spec JSON](#writing-the-model-as-em-spec-json) instead of the report |
+| `--out <file>` | Write the diagram, the JSON or the plain-text report to this file instead of standard output (see [The export alone on standard output](#the-export-alone-on-standard-output)) |
+
+Neither command starts the host: both compile the handler graph and read the model off it, so no transport is opened
+and no database is touched (more under [Publishing to a monitor](#publishing-to-a-monitor)).
 
 See [Hotspots](https://shared-libs.jasperfx.net/event-modeling/hotspots) in the JasperFx documentation for what each
 kind of hotspot means.
@@ -476,17 +666,6 @@ are, and the body of a projection is never read. A projection builds a view's re
 
 Otherwise, say it on the view: `model.View<RoomAvailability>().Projects<RoomAvailabilityProjection>()`. A view
 with neither is still `handled by: nothing yet`.
-
-Every `EventModelDefinition` subclass in the application's assemblies is registered for you (GH-4916), from the
-manifest JasperFx's source generator writes at compile time, so one definition per chapter needs no
-`AddEventModel<T>()` each. Definitions with no `Name` join the application's model. A definition you register
-yourself is not registered twice, and `opts.AutoRegisterEventModelDefinitions = false` turns the discovery off.
-
-```bash
-dotnet run -- event-model                       # writes event-model.json in the working directory
-dotnet run -- event-model --json ./docs/orders.json
-dotnet run -- event-model --json ./out.json --name Orders
-```
 
 ### Linking slices to their specifications
 
@@ -866,8 +1045,9 @@ becoming a decision on the way back in.
 `--url` PUTs the assembled descriptor to a monitor instead of writing it to a file, which collapses the
 design-time loop to a single command. The examples here publish to Bobcat's free
 [`bobcat ui`](https://bobcat.jasperfx.net/bobcat-ui#the-event-model-canvas), which draws the model at
-`http://localhost:5525/event-model`. [critterstack](https://github.com/JasperFx/critterstack), coming with the .NET 11
-release train, serves the same canvas on the same port, and `bobcat ui` stands aside for it when it is running.
+`http://localhost:5525/event-model`. <!-- Jeremy to review -->[critterstack](https://github.com/JasperFx/critterstack),
+a free command line tool in preview on NuGet (`dotnet tool install -g critterstack --prerelease`, on the .NET 11
+runtime), serves the same canvas on the same port, and `bobcat ui` stands aside for it when it is running.
 
 ```bash
 dotnet watch run -- event-model --url http://localhost:5525/api/event-model
@@ -1133,14 +1313,11 @@ side, every slice whose published messages or emitted events the named endpoint 
 its far end (a pure relay becomes a `Translation` slice; a command slice that also notifies Stripe stays a command
 slice).
 
-## Scaffolding Declared Slices
+## Scaffolding Declared Slices <Badge type="tip" text="6.47" />
 
 Once a model is declared over stub types, the `scaffold` command writes an implementation skeleton for every slice
 that is declared but has **no code behind it yet** -- something only the running application can tell, because it
 takes the declared model and the derived chains assembled together:
-
-See [Declaring the Model in Code](https://shared-libs.jasperfx.net/event-modeling/declaring) in the JasperFx
-documentation for how to write the stub model this command needs.
 
 ```bash
 dotnet run -- scaffold                         # write into the current directory
@@ -1149,6 +1326,24 @@ dotnet run -- scaffold --dry-run               # report only
 dotnet run -- scaffold --json                  # the plan as JSON, every notice with a stable code
 dotnet run -- scaffold --strong-typed-ids      # a strong-typed id for every aggregate
 ```
+
+See [Declaring the Model in Code](https://shared-libs.jasperfx.net/event-modeling/declaring) in the JasperFx
+documentation for how to write the stub model this command needs.
+
+<!-- Jeremy to review -->
+| Flag | What it does |
+| --- | --- |
+| `-o`, `--output <dir>` | The directory the skeletons are written under, in `Features/{Chapter}/`; the current directory by default |
+| `-n`, `--namespace <ns>` | The root namespace of the scaffolded code; the application assembly's name by default. A slice with a chapter goes in `{root}.{Chapter}` |
+| `--name <model>` | Which of the application's Event Models to scaffold, when it hosts more than one. It has no short form: `-n` is `--namespace` (GH-6421) |
+| `-d`, `--dry-run` | Report what would be written without writing anything |
+| `--json` | Write the plan to standard output as JSON, every file and every notice with a stable code, instead of the text report |
+| `-s`, `--strong-typed-ids` | Give every aggregate a strong-typed identity, unless the model declares one with `IdentifiedBy<TId>()` or the aggregate class already has one |
+| `--pending-specs` | Also write a pending specification per declared-only slice and per declared refusal. See [Pending specifications for declared slices](#pending-specifications-for-declared-slices) |
+| `--specs-out <dir>` | With `--pending-specs`, where the specification files go |
+| `--specs-namespace <ns>` | With `--pending-specs`, the specifications' root namespace |
+
+Like `event-model`, `scaffold` builds the host without starting it.
 
 Each slice is written to its own file, in a folder and namespace per chapter:
 `Features/Scheduling/ConfirmAppointment.cs` in `MyApp.Scheduling`, or `Features/` and the root namespace for a slice
@@ -1344,6 +1539,30 @@ dotnet run -- write-specs board.json --acts http        # every command is an HT
 dotnet run -- write-specs board.json --acts message     # every command is a message received
 dotnet run -- write-specs board.json --json             # the run as JSON, every callout with a stable code
 ```
+
+<!-- Jeremy to review -->
+| Argument or flag | What it does |
+| --- | --- |
+| `<filepath>` | The board: an eventmodelers.ai export (a board backup or `config.json`), an emlang model, a dcb.events Playground model or an ESDM document |
+| `--acts board\|http\|message` | How a command example's act is written. See [Which act a command gets](#which-act-a-command-gets-acts) |
+| `-m`, `--model <name>` | The model name, the merge key with the code-derived sources; the file name by default |
+| `-n`, `--namespace <ns>` | The namespace of the stubs and definitions `critterstack import-event-model` wrote; the model name by default |
+| `-o`, `--out <dir>` | The application project's directory, where the stubs and definitions are. The members the specifications need are merged into those stubs. Beside the input by default |
+| `--specs-out <dir>` | Where the specification files go; a sibling of `--out` named for the spec namespace by default |
+| `--specs-namespace <ns>` | The specifications' root namespace, which should be the spec project's name; `{namespace}.Specs` by default |
+| `--app-project <csproj>` | The application's `.csproj`, which the spec project references; the one `.csproj` in `--out` by default |
+| `--store marten\|polecat\|fisher` | The application's event store, which decides how the generated test host runs its async daemon |
+| `--wolverine-version <v>`, `--bobcat-version <v>` | The package versions for a spec project this writes; the ones this package was built with by default |
+| `--single-definition` | The stubs carry one `EventModelDefinition` for the whole model rather than one per chapter |
+| `--strong-typed-ids` | The stubs give each aggregate a strong-typed identifier, so the specifications use those types |
+| `--aggregate Slice=Type ...` | The aggregate a slice decides against, overriding the inference; the same overrides the import was given |
+| `--starts-stream Slice=Type ...` | The aggregate whose stream a slice starts, overriding the inference |
+| `--chapter A B ...` | Write specifications for only these chapters |
+| `--json` | Write the run to standard output as JSON, every callout with its stable code, instead of the text report |
+| `-f`, `--force` | Overwrite specification and stub files that already exist, rather than merge into them. The spec project's own files are never overwritten |
+
+`write-specs` doesn't build the application's host. It reads the board and the `EventModelDefinition`s compiled into
+the application, so it takes none of the host flags such as `--environment`.
 
 The [Event Modeling tutorial](/tutorials/event-modeling#generated-specifications) walks through the whole loop. This
 section is about what each example on the board becomes, which the command reads from Bobcat's scenario model of the
