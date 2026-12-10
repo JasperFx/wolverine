@@ -146,11 +146,12 @@ it stops with a [`MissingPreBuiltTypesException`](/errors/missing-pre-built-type
 * `describe`, `saga-flow` and `capabilities` start Wolverine, so in Production they always need the generated code,
   with or without Wolverine.HTTP.
 * `help`, `codegen`, the `wolverine-diagnostics` sub-commands, `event-model`, `describe-event-model`, `scaffold` and
-  Wolverine.HTTP's `openapi` don't need it, with or without HTTP endpoints. `MapWolverineEndpoints()` doesn't look for
-  the generated endpoint types while `Program.cs` maps them: Wolverine checks them when it starts, alongside the
-  generated handler types ([GH-6419](https://github.com/JasperFx/wolverine/issues/6419)).
+  Wolverine.HTTP's `openapi` don't need it, with or without HTTP endpoints or gRPC services. `MapWolverineEndpoints()`
+  and `MapWolverineGrpcServices()` don't look for the generated types while `Program.cs` maps them: Wolverine checks
+  them when it starts, alongside the generated handler types
+  ([GH-6419](https://github.com/JasperFx/wolverine/issues/6419), [GH-6422](https://github.com/JasperFx/wolverine/issues/6422)).
 * Running the application itself (a plain `dotnet run`, or the `run` command) still stops with the exception, naming
-  every handler or HTTP route whose generated type is missing.
+  every handler, HTTP route or gRPC service whose generated type is missing.
 
 For the diagnostic commands, the easy way out is the `Development` environment, where Wolverine compiles the code at
 runtime as long as the application references `WolverineFx.RuntimeCompilation`. A `launchSettings.json` with a

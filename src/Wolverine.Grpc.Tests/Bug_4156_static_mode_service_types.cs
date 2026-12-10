@@ -22,11 +22,16 @@ namespace Wolverine.Grpc.Tests;
 public class Bug_4156_static_mode_service_types
 {
     [Fact]
-    public void static_mode_without_pre_built_service_types_fails_discovery()
+    public void static_mode_without_pre_built_service_types_fails_the_startup_check()
     {
         var graph = buildGraph(TypeLoadMode.Static);
 
-        var ex = Should.Throw<MissingPreBuiltTypesException>(() => graph.DiscoverServices(new WolverineGrpcOptions()));
+        // GH-6422. Discovery no longer asserts: MapWolverineGrpcServices() runs before the command line picks a
+        // command, and most commands never need the generated code. The check is handed to Wolverine's startup
+        // instead (a real start is covered in Bug_6422_cli_commands_in_production_with_grpc).
+        graph.DiscoverServices(new WolverineGrpcOptions());
+
+        var ex = Should.Throw<MissingPreBuiltTypesException>(() => graph.AssertPreBuiltTypesExist());
 
         // Name the assembly that was searched, because "the types are missing" and "the types are in the
         // other assembly" call for different fixes.
@@ -43,7 +48,8 @@ public class Bug_4156_static_mode_service_types
         // nothing else. Auto generates what it cannot load, so the very same graph is fine.
         var graph = buildGraph(TypeLoadMode.Auto);
 
-        Should.NotThrow(() => graph.DiscoverServices(new WolverineGrpcOptions()));
+        graph.DiscoverServices(new WolverineGrpcOptions());
+        Should.NotThrow(() => graph.AssertPreBuiltTypesExist());
     }
 
     // Same minimal codegen harness as grpc_direct_mapped_manifest.

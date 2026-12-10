@@ -15,30 +15,65 @@ public partial class GrpcGraph
     ///     and in <see cref="TypeLoadMode.Static" /> there is no fallback when that lookup misses. Without this
     ///     the miss surfaces on the first RPC to that service, with the host reporting healthy in between.
     /// </summary>
+    /// <remarks>
+    ///     GH-6422. Run when Wolverine starts (<see cref="Wolverine.Runtime.WolverineRuntime.AssertPreBuiltTypesOnStartup" />),
+    ///     not from <see cref="DiscoverServices" />: <c>MapWolverineGrpcServices()</c> runs in <c>Program.cs</c>, before
+    ///     <c>RunJasperFxCommands()</c> hands over to the command, and <c>help</c>, <c>describe-routing</c> and the other
+    ///     commands that never serve an RPC do not need the generated code.
+    /// </remarks>
     internal void AssertPreBuiltTypesExist()
     {
-        if (Rules.TypeLoadMode != TypeLoadMode.Static)
+        var missing = FindMissingPreBuiltTypes();
+        if (missing.Count == 0)
         {
             return;
+        }
+
+        throw new MissingPreBuiltTypesException(describeMissingServiceTypes(Rules.ApplicationAssembly!, missing));
+    }
+
+    private bool _preBuiltTypesCheckHandedToStartup;
+
+    /// <summary>
+    ///     GH-6422. Hand <see cref="AssertPreBuiltTypesExist" /> to Wolverine's startup, once.
+    /// </summary>
+    internal void AssertPreBuiltTypesOnStartup(Wolverine.Runtime.WolverineRuntime runtime)
+    {
+        if (_preBuiltTypesCheckHandedToStartup) return;
+        _preBuiltTypesCheckHandedToStartup = true;
+
+        runtime.AssertPreBuiltTypesOnStartup(AssertPreBuiltTypesExist);
+    }
+
+    /// <summary>
+    ///     The chains whose pre-built type is missing in <see cref="TypeLoadMode.Static" />, attaching every type that
+    ///     is there on the way. Empty outside Static mode and under <see cref="DynamicCodeBuilder.WithinCodegenCommand" />.
+    /// </summary>
+    internal List<ICodeFile> FindMissingPreBuiltTypes()
+    {
+        var missing = new List<ICodeFile>();
+
+        if (Rules.TypeLoadMode != TypeLoadMode.Static)
+        {
+            return missing;
         }
 
         // `codegen write` runs against an application whose generated types do not exist yet -- that is the
         // point of running it. Same guard as the registry fast path in DiscoverServices.
         if (DynamicCodeBuilder.WithinCodegenCommand)
         {
-            return;
+            return missing;
         }
 
         var applicationAssembly = Rules.ApplicationAssembly;
         if (applicationAssembly == null)
         {
-            return;
+            return missing;
         }
 
         var collection = (ICodeFileCollection)this;
         var containingNamespace = collection.ToNamespace(Rules);
 
-        var missing = new List<ICodeFile>();
         foreach (var file in collection.BuildFiles())
         {
             // The pre-generated GrpcServiceRegistry is deliberately not fatal, for the same reason the
@@ -55,12 +90,7 @@ public partial class GrpcGraph
             }
         }
 
-        if (missing.Count == 0)
-        {
-            return;
-        }
-
-        throw new MissingPreBuiltTypesException(describeMissingServiceTypes(applicationAssembly, missing));
+        return missing;
     }
 
     private string describeMissingServiceTypes(Assembly applicationAssembly, List<ICodeFile> missing)

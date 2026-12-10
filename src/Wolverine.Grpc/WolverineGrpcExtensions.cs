@@ -195,8 +195,21 @@ public static class WolverineGrpcExtensions
             supplemental.Collections.Add(graph);
         }
 
+        // GH-6422. In TypeLoadMode.Static, the pre-built service types are asserted when Wolverine starts, not here:
+        // this runs in Program.cs before RunJasperFxCommands() has chosen a command, and help, describe-routing and
+        // the other commands that never serve an RPC do not need them. Handed over before anything is mapped, so that
+        // an application mapping after Wolverine started (which runs the check right away) fails before mapping.
+        graph.AssertPreBuiltTypesOnStartup(runtime);
+
+        // A service whose pre-built type is missing cannot be mapped -- MapGrpcService<T>() needs the type itself --
+        // and could never serve an RPC. Leave it out: a command that never starts the host does not care, and a
+        // real start fails on the check above before anything is served.
+        var missing = graph.FindMissingPreBuiltTypes();
+
         foreach (var chain in graph.Chains)
         {
+            if (missing.Contains(chain)) continue;
+
             chain.As<ICodeFile>().InitializeSynchronously(graph.Rules, graph, services);
 
             if (chain.GeneratedType == null)
@@ -211,6 +224,8 @@ public static class WolverineGrpcExtensions
 
         foreach (var chain in graph.CodeFirstChains)
         {
+            if (missing.Contains(chain)) continue;
+
             chain.As<ICodeFile>().InitializeSynchronously(graph.Rules, graph, services);
 
             if (chain.GeneratedType == null)
@@ -225,6 +240,8 @@ public static class WolverineGrpcExtensions
 
         foreach (var chain in graph.HandWrittenChains)
         {
+            if (missing.Contains(chain)) continue;
+
             chain.As<ICodeFile>().InitializeSynchronously(graph.Rules, graph, services);
 
             if (chain.GeneratedType == null)
