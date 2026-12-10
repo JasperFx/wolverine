@@ -306,6 +306,14 @@ public sealed class SliceScaffoldOptions
     ///     <c>wolverine scaffold --strong-typed-ids</c>.
     /// </summary>
     public bool StrongTypedIds { get; set; }
+
+    /// <summary>
+    ///     GH-6379. The consistency tag types the application's event store registers already, which
+    ///     <c>wolverine scaffold</c> reads from the host's event stores. A DCB slice's <c>register-dcb-tags</c> notice
+    ///     leaves these out. Null when the registrations are not known, and the notice then lists every tag type the
+    ///     slice reads, to register if they are not registered already.
+    /// </summary>
+    public IReadOnlyCollection<Type>? RegisteredTagTypes { get; set; }
 }
 
 /// <summary>
@@ -1376,6 +1384,41 @@ public static class SliceScaffolder
                 ? type
                 : null;
 
+        /// <summary>
+        ///     GH-6379. The events a DCB slice's boundary reads into its decider model, from what the model declares: for
+        ///     each tag the slice reads the decider by (<c>.Decides&lt;T&gt;().ByTag&lt;TTag&gt;(...)</c>), the events its
+        ///     boundary query selects by that tag (<see cref="EventModelBoundaryQueries.For" />) and every event a slice
+        ///     of the model tags with it, whichever slice appends it. Nothing is read out of a method body.
+        /// </summary>
+        private IReadOnlyList<TypeDescriptor> boundaryEventsOf(EventModelSliceDescriptor slice, TypeDescriptor decider)
+        {
+            var tags = slice.Reads
+                .Where(x => x.Kind == BoundaryReadKind.Model && EventModelSliceDescriptor.SameType(x.Type, decider))
+                .Select(x => x.Tag)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            if (tags.Count == 0) return Array.Empty<TypeDescriptor>();
+
+            var found = new List<TypeDescriptor>();
+            void take(TypeDescriptor type)
+            {
+                if (!found.Any(x => EventModelSliceDescriptor.SameType(x, type))) found.Add(type);
+            }
+
+            foreach (var term in EventModelBoundaryQueries.For(_model, slice).Terms.Where(x => tags.Contains(x.Tag, StringComparer.Ordinal)))
+            {
+                foreach (var e in term.EventTypes) take(e);
+            }
+
+            foreach (var tagged in EventModelBoundaryQueries.KnownEventTags(_model)
+                         .Where(x => x.Tags.Any(t => tags.Contains(t, StringComparer.Ordinal))))
+            {
+                take(tagged.Event);
+            }
+
+            return found;
+        }
+
         // GH-6370: a read bound by convention takes its value from the command member named like the tag --
         // roomNumber is RoomNumber
         private static string memberNameFor(string tag)
@@ -1387,12 +1430,12 @@ public static class SliceScaffolder
         ///     it is the tag, or the tag built around it when it is the plain value the tag wraps. Null when the slice
         ///     declares no read by tag, or one the scaffold cannot bind to a member, so the caller falls back.
         /// </summary>
-        private IReadOnlyList<(string Expression, string Type)>? declaredTagTermsOf(EventModelSliceDescriptor slice,
+        private IReadOnlyList<(string Expression, string Type, Type? Clr)>? declaredTagTermsOf(EventModelSliceDescriptor slice,
             TypeDescriptor command, Type? commandType, string argument, SliceFile file)
         {
             if (slice.Reads.Count == 0) return null;
 
-            var terms = new List<(string Expression, string Type)>();
+            var terms = new List<(string Expression, string Type, Type? Clr)>();
             foreach (var read in slice.Reads)
             {
                 if (tagTypeOf(read) is not { } tag) return null;
@@ -1404,8 +1447,9 @@ public static class SliceScaffolder
                     : tagExpression(commandType, member, tag, argument, file);
                 if (expression is null) return null;
 
-                var tagName = _options.ResolveType(tag)?.ShortNameInCode() ?? tag.Name;
-                if (terms.All(x => x.Expression != expression)) terms.Add((expression, tagName));
+                var tagType = _options.ResolveType(tag);
+                var tagName = tagType?.ShortNameInCode() ?? tag.Name;
+                if (terms.All(x => x.Expression != expression)) terms.Add((expression, tagName, tagType));
             }
 
             return terms;
@@ -1868,9 +1912,17 @@ public static class SliceScaffolder
                     file.Namespaces.Add("JasperFx.Events.Tags");
                     file.Namespaces.Add("Wolverine.Persistence.EventSourcing");
                     var decider = file.Use(model);
-                    parameters.Add($"[DcbModel] {decider} {argumentFor(decider)}");
+
+                    // GH-6379: [DcbModel] is not Required, so Wolverine passes null until an event matches the query;
+                    // the skeleton says so, as the Validate method's parameter already did (GH-6369)
+                    parameters.Add($"[DcbModel] {decider}? {argumentFor(decider)}");
                     deciderParameter = $"{decider}? {argumentFor(decider)}";
-                    stateType(model, slice, isView: false).Events.AddRange(slice.EmittedEvents);
+
+                    // The decider folds what the slice emits and, GH-6379, what its boundary reads: the events the
+                    // tags it is declared to read by -- .Decides<T>().ByTag<TTag>(...) -- cover in the model
+                    var deciderState = stateType(model, slice, isView: false);
+                    deciderState.Events.AddRange(slice.EmittedEvents);
+                    deciderState.Events.AddRange(boundaryEventsOf(slice, model));
 
                     if (emitted.Count == 1 && outgoing.Count == 0)
                     {
@@ -1889,11 +1941,12 @@ public static class SliceScaffolder
                     var commandType = _options.ResolveType(triggerTypeFor(slice, trigger));
                     var tags = declaredTagTermsOf(slice, triggerTypeFor(slice, trigger), commandType, triggerArgument, file)
                                ?? (commandType is not null
-                                   ? strongTypedIdMembers(commandType).Select(x => ($"{triggerArgument}.{x.Member}", x.Type)).ToList()
-                                   // GH-4883: a stub command carries the decider model's tag as its Id
+                                   ? strongTypedIdMembers(commandType).Select(x => ($"{triggerArgument}.{x.Member}", x.Type.Name, (Type?)x.Type)).ToList()
+                                   // GH-4883: a stub command carries the decider model's tag as its Id, a type the
+                                   // scaffold writes, so no store has registered it yet
                                    : _dcbTags.TryGetValue(slice.Name, out var tag) && stubHasMember(triggerTypeFor(slice, trigger).Name, "Id")
-                                       ? [($"{triggerArgument}.Id", tag.TypeName)]
-                                       : (IReadOnlyList<(string Expression, string Type)>)[]);
+                                       ? [($"{triggerArgument}.Id", tag.TypeName, null)]
+                                       : (IReadOnlyList<(string Expression, string Type, Type? Clr)>)[]);
                     deciderLoad = tags.Count == 0
                         ? null
                         : $"return EventTagQuery.For({tags[0].Expression})" +
@@ -1914,12 +1967,36 @@ public static class SliceScaffolder
                         ? $". {decider} is a [BoundaryAggregate], folded by the evolver the source generator writes, so it needs no registration of its own."
                         : $", and {decider} as a live single-stream aggregation, so [DcbModel] can fetch it by tags.";
 
-                    Notices.Add(notice(ScaffoldNoticeCodes.RegisterDcbTags, ScaffoldNoticeKind.Edit, slice.Name,
-                        $"register each tag type{(tags.Count == 0 ? "" : $" ({string.Join(", ", tags.Select(x => x.Type).Distinct())})")} with the event store" +
-                        registerDecider +
-                        // GH-4883: the registration itself, the same call on Marten, Polecat and Fisher
-                        (tags.Count == 0 ? "" : " In the store's configuration: " +
-                            string.Join(" ", tags.Select(x => x.Type).Distinct().Select(x => $"opts.Events.RegisterTagType<{x}>();")))));
+                    // GH-6379: only the tag types the store does not register already, when the scaffold can see the
+                    // store's registrations (run against a host); otherwise every one, "if you haven't already"
+                    var registered = _options.RegisteredTagTypes;
+                    bool isRegistered((string Expression, string Type, Type? Clr) tag)
+                        => registered is not null && tag.Clr is not null && registered.Contains(tag.Clr);
+
+                    var toRegister = tags.Where(x => !isRegistered(x)).Select(x => x.Type).Distinct().ToList();
+                    var alreadyRegistered = tags.Where(isRegistered).Select(x => x.Type).Distinct().ToList();
+
+                    if (tags.Count > 0 && toRegister.Count == 0)
+                    {
+                        // Every tag the decision reads is registered: the decider is all that may be left to say
+                        if (!boundaryAggregate)
+                        {
+                            Notices.Add(notice(ScaffoldNoticeCodes.RegisterDcbTags, ScaffoldNoticeKind.Edit, slice.Name,
+                                $"the event store registers the tag type(s) the decision reads ({string.Join(", ", alreadyRegistered)}) already; " +
+                                $"register {decider} as a live single-stream aggregation, so [DcbModel] can fetch it by tags."));
+                        }
+                    }
+                    else
+                    {
+                        Notices.Add(notice(ScaffoldNoticeCodes.RegisterDcbTags, ScaffoldNoticeKind.Edit, slice.Name,
+                            $"register each tag type{(toRegister.Count == 0 ? "" : $" ({string.Join(", ", toRegister)})")} with the event store" +
+                            (registered is null ? " if you haven't already" : "") +
+                            registerDecider +
+                            // GH-4883: the registration itself, the same call on Marten, Polecat and Fisher
+                            (toRegister.Count == 0 ? "" : " In the store's configuration: " +
+                                string.Join(" ", toRegister.Select(x => $"opts.Events.RegisterTagType<{x}>();"))) +
+                            (alreadyRegistered.Count == 0 ? "" : $" The store registers {string.Join(", ", alreadyRegistered)} already.")));
+                    }
                 }
                 else if (slice.AggregateDeclaration == AggregateDeclaration.DeciderModel)
                 {
@@ -2100,11 +2177,17 @@ public static class SliceScaffolder
         }
 
         /// <summary>
-        ///     The source file the slice's handler is appended to: the one declaring the slice's command
-        ///     (for an automation, the command it issues), when that type exists and its file is found.
+        ///     The source file the slice's handler is appended to: the one declaring the command it handles, when
+        ///     that type exists and its file is found. Never the file declaring an event: GH-6379, an automation that
+        ///     reacts to an event is a slice of its own, and the event's file may be in another chapter or module, so
+        ///     its handler goes where any slice of its chapter goes, <c>Features/{Chapter}/{Slice}.cs</c>.
         /// </summary>
         private string? appendTargetFor(EventModelSliceDescriptor slice, TypeDescriptor trigger)
         {
+            var reactsToEvent = slice.ConsumedEvents.Any(x => EventModelSliceDescriptor.SameType(x, trigger)) &&
+                                !(slice.CommandType is { } command && EventModelSliceDescriptor.SameType(command, trigger));
+            if (reactsToEvent) return null;
+
             if (_options.ResolveType(triggerTypeFor(slice, trigger)) is not { } type) return null;
             return _options.FindSourceFile(type);
         }
@@ -2268,10 +2351,10 @@ public static class SliceScaffolder
         // string or an integer, the shape a DCB tag takes -- in declaration order
         [UnconditionalSuppressMessage("Trimming", "IL2070",
             Justification = "CLI scaffold path, run against a built-but-not-started host; never dispatch.")]
-        private static IReadOnlyList<(string Member, string Type)> strongTypedIdMembers(Type command)
+        private static IReadOnlyList<(string Member, Type Type)> strongTypedIdMembers(Type command)
             => command.GetProperties(BindingFlags.Public | BindingFlags.Instance)
                 .Where(x => isStrongTypedId(x.PropertyType))
-                .Select(x => (x.Name, x.PropertyType.Name))
+                .Select(x => (x.Name, x.PropertyType))
                 .ToList();
 
         [UnconditionalSuppressMessage("Trimming", "IL2070",

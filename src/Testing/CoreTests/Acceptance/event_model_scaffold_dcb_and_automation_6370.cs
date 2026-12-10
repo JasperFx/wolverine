@@ -25,14 +25,18 @@ public class event_model_scaffold_dcb_and_automation_6370
             .FirstOrDefault(x => x.Namespace == typeof(event_model_scaffold_dcb_and_automation_6370).Namespace &&
                                  x.Name == descriptor.Name);
 
-    private static ScaffoldPlan plan(EventModelDescriptor model)
-        => SliceScaffolder.Plan(model, new SliceScaffoldOptions
+    private static ScaffoldPlan plan(EventModelDescriptor model, Action<SliceScaffoldOptions>? configure = null)
+    {
+        var options = new SliceScaffoldOptions
         {
             RootNamespace = "Hotel",
             ResolveType = resolve,
             // The handlers: this project does not reference Wolverine.Http
             WolverineHttp = false
-        });
+        };
+        configure?.Invoke(options);
+        return SliceScaffolder.Plan(model, options);
+    }
 
     private static string handlerOf(ScaffoldPlan plan, string slice)
         => plan.Files.Single(x => x.RelativePath == Path.Combine("Features", slice + ".cs")).Code.ReplaceLineEndings("\n");
@@ -159,6 +163,139 @@ public class event_model_scaffold_dcb_and_automation_6370
 
         result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.RegisterViewProjection);
         result.Notices.ShouldContain(x => x.Code == ScaffoldNoticeCodes.WriteMultiStreamProjection && x.Subject == "BookingWindowView (view)");
+    }
+
+    // GH-6379: the follow-ups to the above from the HotelManagement sample
+
+    private static EventModelDescriptor rooms() => declared(m =>
+    {
+        m.Command<RollRoom>().TriggeredBy(TriggerKind.MessageHandler)
+            .Decides<RollRoomDecision>().ByTag<RoomNumber>(nameof(RollRoom.Number))
+            .Emits<RoomRolled>().TaggedBy<RoomNumber>();
+
+        // Reads the room by the same tag, so its boundary reads RoomRolled, which only RollRoom appends
+        m.Command("ReadyRoom").TriggeredBy(TriggerKind.MessageHandler)
+            .Decides("ReadyRoomDecision").ByTag<RoomNumber>("RoomNumber")
+            .Emits("RoomReadied").TaggedBy<RoomNumber>();
+    });
+
+    [Fact]
+    public void a_decider_gets_Apply_methods_for_the_events_its_boundary_reads_as_well_as_the_ones_it_emits()
+    {
+        var result = plan(rooms());
+
+        // A decider the scaffold writes folds what its slice emits and what the tag it reads by covers
+        var decider = result.Files.Single(x => x.RelativePath == Path.Combine("Features", "ReadyRoomDecision.cs")).Code;
+        decider.ShouldContain("public void Apply(RoomReadied e)");
+        decider.ShouldContain("public void Apply(RoomRolled e)");
+
+        // An existing decider is told the read event it is missing, not the one it already applies
+        var byHand = result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.ApplyMethodsByHand &&
+                                                x.Subject.Contains(nameof(RollRoomDecision))).Message;
+        byHand.ShouldContain("public void Apply(RoomReadied e)");
+        byHand.ShouldNotContain("Apply(RoomRolled e)");
+
+        ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void a_decider_reading_nothing_by_tag_folds_only_what_it_emits()
+    {
+        var result = plan(declared(m =>
+        {
+            m.Command<RollRoom>().TriggeredBy(TriggerKind.MessageHandler)
+                .Emits<RoomRolled>().TaggedBy<RoomNumber>();
+            m.Command("ReadyRoom").TriggeredBy(TriggerKind.MessageHandler)
+                .DeciderModel("ReadyRoomDecision").Emits("RoomReadied");
+        }));
+
+        var decider = result.Files.Single(x => x.RelativePath == Path.Combine("Features", "ReadyRoomDecision.cs")).Code;
+        decider.ShouldContain("public void Apply(RoomReadied e)");
+        decider.ShouldNotContain("Apply(RoomRolled e)");
+    }
+
+    [Fact]
+    public void the_decide_methods_decider_parameter_is_nullable()
+    {
+        // [DcbModel] is not Required: Wolverine passes null until an event matches the query
+        handlerOf(plan(rooms()), "RollRoom")
+            .ShouldContain("public static RoomRolled Handle(RollRoom command, [DcbModel] RollRoomDecision? rollRoomDecision)");
+    }
+
+    [Fact]
+    public void an_automation_is_written_to_its_own_slice_file_not_appended_to_its_trigger_events_file()
+    {
+        // RoomRolled is declared in another chapter's file; the automation belongs to its own chapter
+        var result = plan(declared(m => m.Automation("Room Roller").InChapter("Availability").On<RoomRolled>()
+                .Publishes<RollRoom>()),
+            options => options.FindSourceFile = type => type == typeof(RoomRolled) ? "Features/Rooms/RollRoom.cs" : null);
+
+        result.Files.ShouldNotContain(x => x.AppendClass != null);
+        result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.HandlerAppended);
+
+        var handler = result.Files.Single(x => x.RelativePath == Path.Combine("Features", "Availability", "RoomRoller.cs")).Code;
+        handler.ShouldContain("namespace Hotel.Availability;");
+        handler.ShouldContain("public static class RoomRollerHandler");
+        handler.ShouldContain("public static OutgoingMessages Handle(RoomRolled roomRolled)");
+
+        ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void a_command_handler_is_still_appended_to_the_file_that_declares_its_command()
+    {
+        var result = plan(declared(m => m.Command<RollRoom>().TriggeredBy(TriggerKind.MessageHandler)
+                .Decides<RollRoomDecision>().ByTag<RoomNumber>(nameof(RollRoom.Number)).Emits<RoomRolled>()),
+            options => options.FindSourceFile = type => type == typeof(RollRoom) ? "Features/Rooms/RollRoom.cs" : null);
+
+        result.Files.Single(x => x.AppendClass == "RollRoomHandler").RelativePath.ShouldBe("Features/Rooms/RollRoom.cs");
+    }
+
+    [Fact]
+    public void without_the_stores_registrations_the_tag_notice_says_to_register_them_if_not_already()
+    {
+        var register = plan(rooms()).Notices
+            .Single(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags && x.Subject == nameof(RollRoom)).Message;
+
+        register.ShouldContain("with the event store if you haven't already");
+        register.ShouldContain("opts.Events.RegisterTagType<RoomNumber>();");
+    }
+
+    [Fact]
+    public void the_tag_notice_leaves_out_the_tag_types_the_store_registers()
+    {
+        var result = plan(declared(m => m.Command<ExtendWindow>().TriggeredBy(TriggerKind.MessageHandler)
+                .Decides<WindowDecision>().ByTag<BookingWeek>().Emits<WindowExtended>()),
+            options => options.RegisteredTagTypes = [typeof(BookingWeek)]);
+
+        // WindowDecision is no [BoundaryAggregate], so only its own registration is left to say
+        var register = result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags).Message;
+        register.ShouldNotContain("RegisterTagType");
+        register.ShouldNotContain("if you haven't already");
+        register.ShouldContain("registers the tag type(s) the decision reads (BookingWeek) already");
+        register.ShouldContain("register WindowDecision as a live single-stream aggregation");
+    }
+
+    [Fact]
+    public void a_boundary_aggregate_reading_only_registered_tags_needs_no_tag_notice()
+    {
+        var result = plan(declared(m => m.Command<RollRoom>().TriggeredBy(TriggerKind.MessageHandler)
+                .Decides<RollRoomDecision>().ByTag<RoomNumber>(nameof(RollRoom.Number)).Emits<RoomRolled>()),
+            options => options.RegisteredTagTypes = [typeof(RoomNumber)]);
+
+        result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags);
+    }
+
+    [Fact]
+    public void the_tag_notice_lists_only_the_unregistered_tag_types_when_the_store_registers_others()
+    {
+        var result = plan(declared(m => m.Command<RollRoom>().TriggeredBy(TriggerKind.MessageHandler)
+                .Decides<RollRoomDecision>().ByTag<RoomNumber>(nameof(RollRoom.Number)).Emits<RoomRolled>()),
+            options => options.RegisteredTagTypes = [typeof(BookingWeek)]);
+
+        var register = result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags).Message;
+        register.ShouldContain("opts.Events.RegisterTagType<RoomNumber>();");
+        register.ShouldNotContain("if you haven't already");
     }
 }
 

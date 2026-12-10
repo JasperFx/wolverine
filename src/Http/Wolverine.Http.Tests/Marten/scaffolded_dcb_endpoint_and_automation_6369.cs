@@ -2,6 +2,7 @@ using System.Reflection;
 using Alba;
 using IntegrationTests;
 using JasperFx.Descriptors;
+using JasperFx.Events;
 using JasperFx.Events.EventModeling;
 using JasperFx.Events.Tags;
 using JasperFx.Resources;
@@ -38,8 +39,15 @@ public static class ScaffoldedHotel
             .Emits<ScaffoldRoomAdded>().TaggedBy<ScaffoldRoomNumber>()
             .Refuses("A room with that number already exists");
 
-        // Nothing on ScaffoldRoomAdded identifies the booking window: the todo list is a query
-        model.Automation("Scaffold Maintainer").On<ScaffoldRoomAdded>()
+        // GH-6379: a decider the scaffold writes, reading the room by the tag ScaffoldAddRoom appends
+        // ScaffoldRoomAdded under, so it folds that event as well as the one it emits
+        model.Command<ScaffoldBookRoom>().TriggeredBy("The Guest books a room", TriggerKind.Http)
+            .Decides("ScaffoldBookingDecision").ByTag<ScaffoldRoomNumber>(nameof(ScaffoldBookRoom.RoomNumber))
+            .Emits<ScaffoldRoomBooked>().TaggedBy<ScaffoldRoomNumber>();
+
+        // Nothing on ScaffoldRoomAdded identifies the booking window: the todo list is a query. GH-6379: in a
+        // chapter of its own, though ScaffoldRoomAdded is declared in the Rooms chapter's file
+        model.Automation("Scaffold Maintainer").InChapter("Availability").On<ScaffoldRoomAdded>()
             .Reads<ScaffoldBookingWindow>().Publishes<ScaffoldRollRoom>();
 
         // ScaffoldGuestMoved carries ScaffoldBookingWindowId, so [Entity] can load it
@@ -51,12 +59,17 @@ public static class ScaffoldedHotel
         return model.Build("Hotel").WithProvenance(EventModelProvenance.Declared);
     }
 
-    public static ScaffoldPlan Plan()
+    /// <summary>The file each automation's trigger event is declared in: another chapter's (GH-6379).</summary>
+    public const string RoomsFile = "Features/Rooms/ScaffoldAddRoom.cs";
+
+    public static ScaffoldPlan Plan(IReadOnlyCollection<Type>? registeredTagTypes = null)
         => SliceScaffolder.Plan(Model(), new SliceScaffoldOptions
         {
             RootNamespace = "ScaffoldedHotel",
             ResolveType = descriptor => typeof(ScaffoldedHotel).Assembly.GetTypes()
-                .FirstOrDefault(x => x.Namespace == typeof(ScaffoldedHotel).Namespace && x.Name == descriptor.Name)
+                .FirstOrDefault(x => x.Namespace == typeof(ScaffoldedHotel).Namespace && x.Name == descriptor.Name),
+            FindSourceFile = type => type == typeof(ScaffoldRoomAdded) || type == typeof(ScaffoldGuestMoved) ? RoomsFile : null,
+            RegisteredTagTypes = registeredTagTypes
         });
 
     public static string CodeFor(ScaffoldPlan plan, string file)
@@ -86,10 +99,10 @@ public static class ScaffoldedHotel
             .Where(x => !x.IsDynamic && !string.IsNullOrEmpty(x.Location))
             .Select(x => MetadataReference.CreateFromFile(x.Location));
 
-        var compilation = CSharpCompilation.Create($"ScaffoldedHotel{Guid.NewGuid():N}",
+        var compilation = withEventSourceGenerator(CSharpCompilation.Create($"ScaffoldedHotel{Guid.NewGuid():N}",
             plan.Files.Select(x => CSharpSyntaxTree.ParseText(x.Code, path: x.RelativePath)),
             references,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable)));
 
         var path = Path.Combine(Path.GetTempPath(), compilation.AssemblyName + ".dll");
         var emitted = compilation.Emit(path);
@@ -97,6 +110,30 @@ public static class ScaffoldedHotel
             emitted.Diagnostics.Where(x => x.Severity == DiagnosticSeverity.Error)));
 
         return Assembly.LoadFrom(path);
+    }
+
+    // GH-6379: an application's build runs JasperFx.Events.SourceGenerator over the scaffolded files, and a decider the
+    // scaffold writes is folded by the dispatcher it generates, with no runtime fallback. So the harness runs it too,
+    // the version the store packages bring in, from the NuGet packages folder
+    private static CSharpCompilation withEventSourceGenerator(CSharpCompilation compilation)
+    {
+        var version = typeof(IEvent).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
+            .InformationalVersion.Split('+')[0];
+        var packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES") is { Length: > 0 } configured
+            ? configured
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+        var path = Path.Combine(packages, "jasperfx.events.sourcegenerator", version, "analyzers", "dotnet", "cs",
+            "JasperFx.Events.SourceGenerator.dll");
+        File.Exists(path).ShouldBeTrue($"JasperFx.Events.SourceGenerator {version} is not at {path}");
+
+        var generators = Assembly.LoadFrom(path).GetTypes()
+            .Where(x => !x.IsAbstract && typeof(IIncrementalGenerator).IsAssignableFrom(x) && x.IsDefined(typeof(GeneratorAttribute)))
+            .Select(x => ((IIncrementalGenerator)Activator.CreateInstance(x)!).AsSourceGenerator())
+            .ToArray();
+        generators.ShouldNotBeEmpty();
+
+        CSharpGeneratorDriver.Create(generators).RunGeneratorsAndUpdateCompilation(compilation, out var generated, out _);
+        return (CSharpCompilation)generated;
     }
 }
 
@@ -115,12 +152,13 @@ public class scaffolded_dcb_endpoint_and_automation_shapes_6369
                                    return EventTagQuery.For(new ScaffoldRoomNumber(command.RoomNumber));
                                }
                            """.ReplaceLineEndings("\n"));
+        // GH-6379: the model is null until an event matches the query, and [DcbModel] is not Required
         code.ShouldContain("""
                                [WolverinePost("/api/scaffold-add-room")]
                                [EmptyResponse]
                                public static ScaffoldRoomAdded Post(
                                    ScaffoldAddRoom command,
-                                   [DcbModel] ScaffoldAddRoomDecision scaffoldAddRoomDecision)
+                                   [DcbModel] ScaffoldAddRoomDecision? scaffoldAddRoomDecision)
                            """.ReplaceLineEndings("\n"));
         code.IndexOf("[WolverinePost", StringComparison.Ordinal)
             .ShouldBeGreaterThan(code.IndexOf("public static EventTagQuery Load", StringComparison.Ordinal));
@@ -148,6 +186,44 @@ public class scaffolded_dcb_endpoint_and_automation_shapes_6369
     {
         ScaffoldedHotel.Assembly.GetType("ScaffoldedHotel.ScaffoldAddRoomEndpoint").ShouldNotBeNull();
     }
+
+    [Fact]
+    public void a_decider_the_scaffold_writes_folds_the_events_its_boundary_reads()
+    {
+        // GH-6379: ScaffoldRoomAdded is read through the ScaffoldRoomNumber tag, though only ScaffoldAddRoom appends it
+        var decider = ScaffoldedHotel.CodeFor(ScaffoldedHotel.Plan(), "ScaffoldBookingDecision.cs");
+        decider.ShouldContain("public void Apply(ScaffoldRoomBooked e)");
+        decider.ShouldContain("public void Apply(ScaffoldRoomAdded e)");
+
+        ScaffoldedHotel.Assembly.GetType("ScaffoldedHotel.ScaffoldBookingDecision", true)!
+            .GetMethod("Apply", [typeof(ScaffoldRoomAdded)]).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public void an_automation_is_written_to_its_own_chapters_file_not_to_its_trigger_events()
+    {
+        // GH-6379: ScaffoldRoomAdded is declared in the Rooms chapter's file; the automation is in Availability
+        var plan = ScaffoldedHotel.Plan();
+        plan.Files.ShouldNotContain(x => x.RelativePath == ScaffoldedHotel.RoomsFile);
+        plan.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.HandlerAppended);
+
+        var code = ScaffoldedHotel.CodeFor(plan, Path.Combine("Availability", "ScaffoldMaintainer.cs"));
+        code.ShouldContain("namespace ScaffoldedHotel.Availability;");
+        code.ShouldContain("public static class ScaffoldMaintainerHandler");
+
+        // An automation with no chapter goes where a slice with no chapter does
+        ScaffoldedHotel.CodeFor(plan, "ScaffoldRescheduler.cs").ShouldContain("public static class ScaffoldReschedulerHandler");
+    }
+
+    [Fact]
+    public void without_the_stores_registrations_the_tag_notice_says_to_register_them_if_not_already()
+    {
+        var register = ScaffoldedHotel.Plan().Notices
+            .Single(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags && x.Subject == nameof(ScaffoldAddRoom)).Message;
+
+        register.ShouldContain("with the event store if you haven't already");
+        register.ShouldContain("opts.Events.RegisterTagType<ScaffoldRoomNumber>();");
+    }
 }
 
 public class scaffolded_dcb_endpoint_and_automation_run_6369 : IAsyncLifetime
@@ -167,7 +243,7 @@ public class scaffolded_dcb_endpoint_and_automation_run_6369 : IAsyncLifetime
             // Only what the scaffold wrote
             opts.Discovery.DisableConventionalDiscovery();
             opts.Discovery.IncludeAssembly(scaffolded);
-            opts.Discovery.IncludeType(scaffolded.GetType("ScaffoldedHotel.ScaffoldMaintainerHandler", true)!);
+            opts.Discovery.IncludeType(scaffolded.GetType("ScaffoldedHotel.Availability.ScaffoldMaintainerHandler", true)!);
             opts.Discovery.IncludeType(scaffolded.GetType("ScaffoldedHotel.ScaffoldReschedulerHandler", true)!);
         });
 
@@ -215,6 +291,48 @@ public class scaffolded_dcb_endpoint_and_automation_run_6369 : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_dcb_endpoint_whose_decider_the_scaffold_wrote_folds_the_events_its_boundary_reads()
+    {
+        // GH-6379: a room added under the tag, which the scaffolded decider now has an Apply for
+        await using (var session = theHost.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            var added = session.Events.BuildEvent(new ScaffoldRoomAdded(202));
+            added.WithTag(new ScaffoldRoomNumber(202));
+            session.Events.Append(Guid.CreateVersion7(), added);
+            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        // Load's query is fetched and folded, Validate passes, and the request reaches the skeleton's own throw
+        var exception = await Should.ThrowAsync<Exception>(() => theHost.Scenario(x =>
+        {
+            x.Post.Json(new ScaffoldBookRoom(202)).ToUrl("/api/scaffold-book-room");
+        }));
+
+        exception.ToString().ShouldContain("TODO: ScaffoldBookRoom");
+        exception.ToString().ShouldNotContain("TODO: the tags");
+    }
+
+    [Fact]
+    public void scaffolded_against_this_host_the_tag_notice_leaves_out_the_registered_tag_types()
+    {
+        // GH-6379: what `wolverine scaffold` reads from the host's event store
+        var registered = ScaffoldCommand.RegisteredTagTypesOf(theHost.Services);
+        registered.ShouldNotBeNull();
+        registered.ShouldContain(typeof(ScaffoldRoomNumber));
+
+        var plan = ScaffoldedHotel.Plan(registered);
+
+        // ScaffoldAddRoomDecision is a [BoundaryAggregate] reading a registered tag: nothing left to register
+        plan.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags && x.Subject == nameof(ScaffoldAddRoom));
+
+        // The decider the scaffold writes is no [BoundaryAggregate], so only its own registration is left to say
+        var register = plan.Notices
+            .Single(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags && x.Subject == nameof(ScaffoldBookRoom)).Message;
+        register.ShouldNotContain("RegisterTagType");
+        register.ShouldContain("(ScaffoldRoomNumber) already");
+    }
+
+    [Fact]
     public async Task an_automation_with_a_todo_list_its_trigger_does_not_identify_runs_its_handler()
     {
         // GH-6370: an [Entity] ScaffoldBookingWindow with no id was refused with InvalidEntityLoadUsageException
@@ -255,7 +373,16 @@ public partial class ScaffoldAddRoomDecision
     public bool Exists { get; private set; }
 
     public void Apply(ScaffoldRoomAdded e) => Exists = true;
+
+    // GH-6379: ScaffoldBookRoom appends it under the tag this decision reads by, so the scaffold says to fold it
+    public void Apply(ScaffoldRoomBooked e)
+    {
+    }
 }
+
+public record ScaffoldBookRoom(int RoomNumber);
+
+public record ScaffoldRoomBooked(int RoomNumber);
 
 public class ScaffoldBookingWindow
 {

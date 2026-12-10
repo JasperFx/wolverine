@@ -151,7 +151,8 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                 FindSourceFile = SourceFiles.Finder(Directory.GetCurrentDirectory()),
                 MultiStreamProjectionBase = multiStreamProjectionBaseOf(host.Services),
                 WolverineHttp = wolverineHttp,
-                StrongTypedIds = input.StrongTypedIdsFlag
+                StrongTypedIds = input.StrongTypedIdsFlag,
+                RegisteredTagTypes = RegisteredTagTypesOf(host.Services)
             });
 
             // What only writing the files finds out, reported like any other notice
@@ -460,6 +461,13 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
             "Fisher" => "fisher",
             _ => null
         };
+
+    // GH-6379: the tag types the host's event stores register already, so the register-dcb-tags notice leaves them
+    // out. Null when the host has no event store that exposes its registry, and the notice then lists every tag type
+    internal static IReadOnlyCollection<Type>? RegisteredTagTypesOf(IServiceProvider services)
+        => EventTagRegistries.RegistriesIn(services) is { Count: > 0 } registries
+            ? registries.SelectMany(x => x.TagTypes).Select(x => x.TagType).Distinct().ToList()
+            : null;
 
     // wolverine#4865: the store's own multi-stream projection base, found from the event store the host
     // registers -- the scaffold never references a store package
