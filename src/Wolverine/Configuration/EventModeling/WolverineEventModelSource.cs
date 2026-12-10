@@ -615,8 +615,9 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
     ///         <c>IAsyncEnumerable&lt;T&gt;</c>). The collection used to be read as an untyped event collection, so a
     ///         handler whose commands arrived as a sequence was left unclaimed while an otherwise identical one fed a
     ///         single command was promoted. What is still invisible is a message sent through <c>IMessageBus</c>, put
-    ///         in <c>OutgoingMessages</c>, or returned from an HTTP endpoint or gRPC service (another source); the
-    ///         whole rule, with the triggers and the declaration ahead of it, is on <c>SlicePatternAttribute</c>.
+    ///         in <c>OutgoingMessages</c>, or returned from an HTTP endpoint or gRPC service (another source), unless
+    ///         the sending handler declares it with <c>[Sends]</c> or <c>[Schedules]</c> (GH-6409); the whole rule, with
+    ///         the triggers and the declaration ahead of it, is on <c>SlicePatternAttribute</c>.
     ///     </para>
     ///     <para>
     ///         <b>An emitted event and a cascaded message count the same.</b> The distinction the pattern

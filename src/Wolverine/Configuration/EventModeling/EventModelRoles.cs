@@ -7,6 +7,7 @@ using JasperFx.Descriptors;
 using JasperFx.Events;
 using JasperFx.Events.EventModeling;
 using JasperFx.Events.Tags;
+using Wolverine.Attributes;
 using Wolverine.Persistence;
 using Wolverine.Persistence.EventSourcing;
 using Wolverine.Runtime.Handlers;
@@ -626,7 +627,7 @@ public static class EventModelRoles
         Justification = "Handler, message and return types come from handler discovery, which already roots them; Closes() only reads interfaces. Diagnostic surface only.")]
     private static void readSignature(IChain chain, MethodCall call, RoleSet roles)
     {
-        // GH-4386. [Emits] is the one *declaration* this reader honours, and only because the fact it
+        // GH-4386. [Emits] is a *declaration* this reader honours (GH-6409: with [Sends] and [Schedules]), because the fact it
         // carries cannot be read any other way: the events a handler returns through EventsToAppend,
         // the store's Events collection or StartStream are constructed in the method body, so the
         // element types are erased before reflection ever sees them. Additive — the signature still
@@ -637,6 +638,29 @@ public static class EventModelRoles
             foreach (var eventType in emits.EventTypes)
             {
                 if (eventType != null) roles.EmittedEvents.Add(eventType);
+            }
+        }
+
+        // GH-6409. [Sends] and [Schedules]: the messages a handler sends or schedules through IMessageBus, or an
+        // actor's ScheduleReminder(), which no signature can carry. Declarations like [Emits], additive, read from the
+        // method and the handler type alike. A scheduled message is published too, as a returned ScheduledMessage<T> is
+        foreach (var sends in call.Method.GetCustomAttributes<SendsAttribute>(true)
+                     .Concat(call.HandlerType.GetCustomAttributes<SendsAttribute>(true)))
+        {
+            foreach (var messageType in sends.MessageTypes)
+            {
+                if (messageType != null) roles.PublishedMessages.Add(messageType);
+            }
+        }
+
+        foreach (var schedules in call.Method.GetCustomAttributes<SchedulesAttribute>(true)
+                     .Concat(call.HandlerType.GetCustomAttributes<SchedulesAttribute>(true)))
+        {
+            foreach (var messageType in schedules.MessageTypes)
+            {
+                if (messageType == null) continue;
+                roles.PublishedMessages.Add(messageType);
+                roles.ScheduledMessages.Add(messageType);
             }
         }
 

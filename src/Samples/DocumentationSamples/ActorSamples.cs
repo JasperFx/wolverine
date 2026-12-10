@@ -113,6 +113,8 @@ public class DeviceActor : Actor
 
     public static DeviceActor Start(RegisterDevice command) => new() { Id = command.DeviceId };
 
+    // Declares the reminder this method schedules, so saga-flow and describe-event-model can see it
+    [Schedules(typeof(DeviceWentQuiet), Reminder = "went-quiet")]
     public void Handle(DeviceReading reading)
     {
         LastReading = reading.Value;

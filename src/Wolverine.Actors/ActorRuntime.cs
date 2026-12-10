@@ -137,6 +137,7 @@ internal sealed class ActorRuntime : IActorsRuntime
         foreach (var type in types.Values)
         {
             type.AssertDeclaredRemindersAreValid();
+            ActorScheduledReminders.AssertValid(type); // GH-6409
         }
 
         var duplicates = types.Values.GroupBy(x => x.Alias).Where(x => x.Count() > 1).ToArray();

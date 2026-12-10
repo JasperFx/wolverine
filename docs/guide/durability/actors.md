@@ -144,6 +144,8 @@ public class DeviceActor : Actor
 
     public static DeviceActor Start(RegisterDevice command) => new() { Id = command.DeviceId };
 
+    // Declares the reminder this method schedules, so saga-flow and describe-event-model can see it
+    [Schedules(typeof(DeviceWentQuiet), Reminder = "went-quiet")]
     public void Handle(DeviceReading reading)
     {
         LastReading = reading.Value;
@@ -175,7 +177,7 @@ public class DeviceWentQuiet;
 
 public class CheckDeviceHealth;
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L103-L147' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_device_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L103-L149' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_device_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Everything else is the [saga](/guide/durability/sagas) you already know: the actor's identity comes from the message
@@ -417,8 +419,12 @@ a reminder under a name that's already used replaces it, which is exactly what "
 back another 15 minutes" needs. `IActorRegistry.RemindersAsync(actor)` lists an actor's reminders.
 
 `dotnet run -- saga-flow DeviceActor` <Badge type="tip" text="7.0" /> draws the reminders declared with `[ActorReminder]`
-as scheduled messages, with how often each one repeats. It doesn't draw the ones a handler schedules with
-`ScheduleReminder()`, and its legend says so. See [Actors and their reminders](/guide/durability/sagas#actors-and-their-reminders).
+as scheduled messages, with how often each one repeats. A reminder a handler schedules with `ScheduleReminder()` is
+set in the method body, so `Handle(DeviceReading)` declares it with
+`[Schedules(typeof(DeviceWentQuiet), Reminder = "went-quiet")]`. The declaration is purely diagnostic and doesn't
+change how the reminder runs. It lets `saga-flow`, `describe-event-model` and CritterWatch show the reminder, and the
+host refuses to start when a declared reminder's message isn't one the actor handles. A reminder scheduled without a
+declaration isn't drawn, and the legend says so. See [Actors and their reminders](/guide/durability/sagas#actors-and-their-reminders).
 <!-- Jeremy to review -->
 
 <!-- Jeremy to review -->
@@ -533,7 +539,7 @@ public record PauseImport(Guid Id);
 
 public record ResumeImport(Guid Id);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L150-L204' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stepped_import_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L152-L206' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stepped_import_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 **A long-running step.** Sometimes one handler call has to run for a long time with checkpoints of its own, like the
@@ -571,7 +577,7 @@ public record StartBackfill(string Id);
 
 public record RunBackfill(string Id, int Pages);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L207-L237' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_long_running_step' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L209-L239' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_long_running_step' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 `IActorRegistry.CancelStepAsync(actor)` cancels the running step right away, because a "please stop" message would just
