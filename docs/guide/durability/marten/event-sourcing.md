@@ -1681,8 +1681,9 @@ off.
 
 ### What Each Store Supports
 
-Natural keys work the same way across the three stores, with one gap that is on the store side. This is as of
-Marten 10.0.0-rc.3, Polecat 6.0.0-rc.3 and Fisher 2.0.0-rc.3:
+<!-- Jeremy to review -->
+Natural keys work the same way across the three stores, with one gap that is on Wolverine's side. This is as of
+Marten 10.0.0, Polecat 6.0.0 and Fisher 2.0.0:
 
 | | Marten | Polecat | Fisher |
 |---|---|---|---|
@@ -1695,8 +1696,14 @@ Marten 10.0.0-rc.3, Polecat 6.0.0-rc.3 and Fisher 2.0.0-rc.3:
 | Version check on load | Yes | Yes | Yes |
 | Exclusive load locks the stream | Yes | Yes | Yes, with a lock on the whole SQLite file |
 | Mapped natural keys | Yes | Yes | Yes |
-| Natural key loads in a batched query | Yes | No | No |
+| Wolverine batches a natural key load with the handler's other loads | Yes | No | No |
 | `JFXEVT016` / `JFXEVT017` at build time | Yes | Yes | Yes |
+
+<!-- Jeremy to review -->
+Polecat 6.0 and Fisher 2.0 can both fetch by natural key inside their own batched queries. On those two stores, though,
+Wolverine doesn't put aggregate loads into a batched query at all, by stream id or by key, so each aggregate a handler
+loads is its own round trip. On Marten, an aggregate load by natural key goes into the same batched query as the
+handler's other batchable loads.
 
 For more details on how natural keys work at the Marten level, see the [Marten natural keys documentation](https://martendb.io/events/natural-keys).
 

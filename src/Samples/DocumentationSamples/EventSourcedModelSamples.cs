@@ -33,7 +33,7 @@ public static class ShipOrderHandler
 {
     // [WriteModel] loads the Order's event stream with concurrency protection, hands you
     // the current state, and appends whatever events you return back to that same stream.
-    // Nothing here names an event store -- the same handler is valid on Marten or Polecat.
+    // Nothing here names an event store -- the same handler is valid on Marten, Polecat or Fisher.
     public static OrderShipped Handle(ShipOrder command, [WriteModel] Order order)
     {
         return new OrderShipped(DateTimeOffset.UtcNow);
