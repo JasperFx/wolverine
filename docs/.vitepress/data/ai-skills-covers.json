@@ -316,6 +316,19 @@
   "Polecat.Exceptions.SessionTransactionUnusableException": [
     "critterstack-troubleshooting-concurrency"
   ],
+  "WOLV0001": [
+    "wolverine-handlers-fundamentals",
+    "wolverine-troubleshooting-message-routing"
+  ],
+  "WOLV0002": [
+    "wolverine-handlers-sagas"
+  ],
+  "WOLV0003": [
+    "wolverine-handlers-fundamentals"
+  ],
+  "WOLV0004": [
+    "wolverine-testing-integration"
+  ],
   "Weasel.CommandLine.DatabaseApplyException": [
     "critterstack-troubleshooting-schema-and-migrations"
   ],
@@ -336,6 +349,9 @@
   ],
   "Weasel.Postgresql.PostgresqlIdentifierTooLongException": [
     "critterstack-troubleshooting-schema-and-migrations"
+  ],
+  "Wolverine.Actors.InvalidActorException": [
+    "wolverine-handlers-actors"
   ],
   "Wolverine.AmazonSns.WolverineSnsTransportException": [
     "wolverine-troubleshooting-transports"
@@ -394,6 +410,9 @@
     "wolverine-handlers-sagas"
   ],
   "Wolverine.Persistence.Sagas.InvalidSagaException": [
+    "wolverine-handlers-sagas"
+  ],
+  "Wolverine.Persistence.Sagas.LightweightSagaStorageException": [
     "wolverine-handlers-sagas"
   ],
   "Wolverine.Persistence.Sagas.UnknownSagaException": [
