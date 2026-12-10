@@ -142,12 +142,15 @@ since 7.0 a Wolverine application in the Production profile loads pre-generated 
 compiling it at runtime. Until that code has been generated with `codegen write` and compiled in, a command that needs
 it stops with a [`MissingPreBuiltTypesException`](/errors/missing-pre-built-types-exception) before it prints anything:
 
-* `describe`, `saga-flow` and `capabilities` start Wolverine, so in Production they always need the generated code.
-* `codegen`, the `wolverine-diagnostics` sub-commands, `event-model`, `describe-event-model` and `scaffold` don't need
-  it, in an application with no HTTP endpoints.
-* With Wolverine.HTTP, `MapWolverineEndpoints()` looks for the generated endpoint types in `Program.cs`, before the
-  command runs, so every command except `codegen` stops there, `help` included
-  ([GH-6419](https://github.com/JasperFx/wolverine/issues/6419)).
+<!-- Jeremy to review: GH-6419 -->
+* `describe`, `saga-flow` and `capabilities` start Wolverine, so in Production they always need the generated code,
+  with or without Wolverine.HTTP.
+* `help`, `codegen`, the `wolverine-diagnostics` sub-commands, `event-model`, `describe-event-model`, `scaffold` and
+  Wolverine.HTTP's `openapi` don't need it, with or without HTTP endpoints. `MapWolverineEndpoints()` doesn't look for
+  the generated endpoint types while `Program.cs` maps them: Wolverine checks them when it starts, alongside the
+  generated handler types ([GH-6419](https://github.com/JasperFx/wolverine/issues/6419)).
+* Running the application itself (a plain `dotnet run`, or the `run` command) still stops with the exception, naming
+  every handler or HTTP route whose generated type is missing.
 
 For the diagnostic commands, the easy way out is the `Development` environment, where Wolverine compiles the code at
 runtime as long as the application references `WolverineFx.RuntimeCompilation`. A `launchSettings.json` with a
