@@ -41,7 +41,11 @@ public class InvalidActorException : Exception
 {
     public InvalidActorException(string message) : base(message)
     {
+        HelpLink = WolverineErrorReference.For("invalid-actor-exception");
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }
 
 /// <summary>
@@ -78,6 +82,24 @@ internal interface IActorsRuntime
     Task DeclareWellKnownActorsAsync(CancellationToken token);
 
     Task<int> PurgeTenantAsync(string tenantId, CancellationToken token);
+
+    /// <summary>
+    ///     GH-6410. Testing support: when the earliest reminder held on the slots this node owns comes due on the
+    ///     application's clock, leaving out reminders already on their way and those of paused actors. Null for none.
+    ///     A tracked session plays reminders through this and <see cref="FireDueReminders" /> as time passes
+    /// </summary>
+    DateTimeOffset? NextReminderDue();
+
+    /// <summary>
+    ///     GH-6410. Deliver every reminder due now on the application's clock on the slots this node owns, as the slots'
+    ///     own polls would, and return how many were delivered
+    /// </summary>
+    int FireDueReminders();
+
+    /// <summary>
+    ///     GH-6410. Whether a delivered reminder's message is still running on this node
+    /// </summary>
+    bool HasRemindersInFlight();
 }
 
 /// <summary>

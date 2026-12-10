@@ -29,6 +29,7 @@ Wolverine's own exceptions link to a page here. Each one sets `Exception.HelpLin
 ## Sagas
 
 - [IndeterminateSagaStateIdException](./indeterminate-saga-state-id-exception)
+- [InvalidActorException](./invalid-actor-exception)
 - [InvalidSagaException](./invalid-saga-exception)
 - [LightweightSagaStorageException](./lightweight-saga-storage-exception)
 - [SagaConcurrencyException](./saga-concurrency-exception)

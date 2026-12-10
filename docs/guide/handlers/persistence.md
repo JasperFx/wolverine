@@ -416,6 +416,11 @@ That generates one `CreateBatchQuery()`, enlists both reads, executes once, and 
 instead of two separate round trips. `[All]` batches alongside the other batchable operations too, so an
 `[All]` next to an `[Entity]` load or a query specification joins the same batch.
 
+<!-- Jeremy to review -->
+The event-sourced reads join it as well: the aggregate loads behind `[WriteAggregate]`, `[ReadAggregate]`,
+`[WriteModel]` and `[ReadModel]`, by stream id or by natural key, and `[StreamState]` / `[StreamEvents]`. Marten
+already batched these, and Polecat and Fisher do from 7.0 <Badge type="tip" text="7.0" />.
+
 A **single** read is deliberately left alone: the batch machinery buys nothing for one query, so a lone
 `[All]` still emits the plain `Query<T>().ToListAsync()`.
 
@@ -520,7 +525,7 @@ public static class ShipOrderHandler
 {
     // [WriteModel] loads the Order's event stream with concurrency protection, hands you
     // the current state, and appends whatever events you return back to that same stream.
-    // Nothing here names an event store -- the same handler is valid on Marten or Polecat.
+    // Nothing here names an event store -- the same handler is valid on Marten, Polecat or Fisher.
     public static OrderShipped Handle(ShipOrder command, [WriteModel] Order order)
     {
         return new OrderShipped(DateTimeOffset.UtcNow);

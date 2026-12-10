@@ -70,10 +70,18 @@ internal sealed class ActorSlotReminders
         }
     }
 
-    public void Apply(IEnumerable<ActorReminderChange> changes)
+    public void Apply(IEnumerable<ActorReminderChange> changes) => Apply(changes, null);
+
+    /// <summary>
+    ///     GH-6412. Apply the changes unless <paramref name="stillApplies" />, asked under the same lock a tenant purge
+    ///     forgets reminders under, says no. False when it did
+    /// </summary>
+    public bool Apply(IEnumerable<ActorReminderChange> changes, Func<bool>? stillApplies)
     {
         lock (_locker)
         {
+            if (stillApplies != null && !stillApplies()) return false;
+
             foreach (var change in changes)
             {
                 if (change.Upsert is { } reminder)
@@ -85,6 +93,8 @@ internal sealed class ActorSlotReminders
                     _entries.Remove((change.ActorUri, change.Name));
                 }
             }
+
+            return true;
         }
     }
 
@@ -170,6 +180,36 @@ internal sealed class ActorSlotReminders
             entry.RetryAt = retryAt;
         }
     }
+
+    /// <summary>
+    ///     GH-6410. When the earliest reminder not already on its way comes due, skipping the reminders of the actors
+    ///     <paramref name="isHeld" /> says are held still (paused). Null for none
+    /// </summary>
+    public DateTimeOffset? NextDue(Func<string, bool> isHeld)
+    {
+        lock (_locker)
+        {
+            DateTimeOffset? next = null;
+            foreach (var entry in _entries.Values)
+            {
+                if (entry.InFlight || isHeld(entry.Reminder.ActorUri)) continue;
+                if (next == null || entry.DueAt < next) next = entry.DueAt;
+            }
+
+            return next;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6410. Whether a delivered reminder's message has not finished yet
+    /// </summary>
+    public bool AnyInFlight
+    {
+        get
+        {
+            lock (_locker) return _entries.Values.Any(x => x.InFlight);
+        }
+    }
 }
 
 /// <summary>
@@ -195,7 +235,7 @@ internal static class ActorReminderTicks
             Destination = slot.Companion.Uri,
             Serializer = runtime.Options.DefaultSerializer,
             ContentType = runtime.Options.DefaultSerializer.ContentType,
-            SentAt = DateTimeOffset.UtcNow,
+            SentAt = actors.Clock.GetUtcNow(),
             ActorReminderTick = reminder
         };
 

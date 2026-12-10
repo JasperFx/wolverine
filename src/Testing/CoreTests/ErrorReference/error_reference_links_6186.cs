@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using JasperFx;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Wolverine.Actors;
 using Wolverine.Analyzers;
 using Wolverine.Configuration;
 using Wolverine.Persistence;
@@ -46,7 +47,9 @@ public class error_reference_links_6186
         { "saga-concurrency-exception", new SagaConcurrencyException("stale saga") },
         { "message-too-large-exception", new MessageTooLargeException(new Envelope { MessageType = "big" }, 10) },
         { "send-rejected-exception", new SendRejectedException("rejected") },
-        { "unknown-broker-tenant-exception", new UnknownBrokerTenantException("tenant1", "PlaceOrder", new Uri("rabbitmq://queue/one")) }
+        { "unknown-broker-tenant-exception", new UnknownBrokerTenantException("tenant1", "PlaceOrder", new Uri("rabbitmq://queue/one")) },
+        // GH-6392
+        { "invalid-actor-exception", new InvalidActorException("bad actor") }
     };
 
     private static void loads([Entity] string order)

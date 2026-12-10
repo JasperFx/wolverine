@@ -425,6 +425,14 @@ First off, your guide for understanding the scheduled message delivery mechanics
   exits.
 * In lieu of any other support, Wolverine has an in memory option that can do scheduled delivery or execution
 
+<!-- Jeremy to review -->
+::: info 7.0
+A buffered local queue schedules in memory only when there is no message store. With a message store, Wolverine 7.0
+stores a message scheduled to a buffered local queue in the durable inbox, where it survives a restart. Set
+`opts.Durability.AlwaysMakeScheduledMessagesDurable = false` or call `opts.RestoreV6Defaults()` to keep 6.x's in-memory
+scheduling. See the [migration guide](/guide/migration#scheduled-messages-dead-letter-expiration-and-stale-times-in-7-0).
+:::
+
 To schedule message delivery (scheduled execution really just means scheduling message publishing to a local queue), you
 actually have a couple different syntactical options. First, if you're directly using the `IMessageBus` interface, you
 can schedule a message with a delay using this extension method:

@@ -48,6 +48,16 @@ type AuditLedger = { Code: LedgerCode }
 /// A key that can be null reads nothing
 type AuditLedgerByOptionalCode = { Code: Nullable<LedgerCode> }
 
+/// GH-6404: two batchable reads in one handler, the ledger by key and the counter by stream id, share one
+/// batched query
+type DepositAndReadCounter = { Code: LedgerCode; Version: int64; CounterId: Guid; Amount: int }
+
+/// GH-6404: two batched reads, one of them by a key that can be null
+type AuditLedgerAndCounter = { Code: Nullable<LedgerCode>; CounterId: Guid }
+
+/// GH-6411: an aggregate load beside an [<All>] read, in one batched query
+type DepositBesideEveryLedger = { Code: LedgerCode; Amount: int }
+
 /// Every way the aggregate handler workflow loads by natural key. F# cannot apply a generic attribute, so
 /// each names the key type with NaturalKey = typeof<LedgerCode>. Each load is Required = false because a
 /// required [WriteAggregate] or [ReadAggregate] parameter adds a missing-aggregate guard that has no F# form.
@@ -71,3 +81,24 @@ type LedgerHandler =
     static member Handle(_command: AuditLedgerByOptionalCode,
                          [<ReadAggregate(NaturalKey = typeof<LedgerCode>, Required = false)>] ledger: Ledger) : unit =
         ignore ledger
+
+    // GH-6404: an aggregate load by natural key at a version, batched with a read by stream id
+    static member Handle(command: DepositAndReadCounter,
+                         [<WriteAggregate(NaturalKey = typeof<LedgerCode>, Required = false)>] ledger: Ledger,
+                         [<ReadAggregate(Required = false)>] counter: Counter) : Deposited =
+        ignore counter
+        { Amount = command.Amount }
+
+    // GH-6404: two batched reads, the first by a key that can be null
+    static member Handle(_command: AuditLedgerAndCounter,
+                         [<ReadAggregate(NaturalKey = typeof<LedgerCode>, Required = false)>] ledger: Ledger,
+                         [<ReadAggregate(Required = false)>] counter: Counter) : unit =
+        ignore ledger
+        ignore counter
+
+    // GH-6411: the aggregate load and [<All>] share one batched query
+    static member Handle(command: DepositBesideEveryLedger,
+                         [<WriteAggregate(NaturalKey = typeof<LedgerCode>, Required = false)>] ledger: Ledger,
+                         [<Wolverine.Persistence.All>] ledgers: System.Collections.Generic.IReadOnlyList<Ledger>) : Deposited =
+        ignore ledgers
+        { Amount = command.Amount }

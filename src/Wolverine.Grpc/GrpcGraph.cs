@@ -99,7 +99,7 @@ public partial class GrpcGraph : ICodeFileCollectionWithServices, IDescribeMysel
 
             DisambiguateCollidingTypeNames(_chains);
 
-            // A registration the pre-generated code does not know about fails AssertPreBuiltTypesExist below.
+            // A registration the pre-generated code does not know about fails AssertPreBuiltTypesExist at startup.
             foreach (var contract in registry.CodeFirstContractTypes().Union(grpcOptions.CodeFirstContracts))
             {
                 _codeFirstChains.Add(new CodeFirstGrpcServiceChain(contract)
@@ -177,9 +177,9 @@ public partial class GrpcGraph : ICodeFileCollectionWithServices, IDescribeMysel
             policy.Apply(_chains, _codeFirstChains, _handWrittenChains, Rules, Container);
         }
 
-        // GH-4156. Last of the chain-shaping steps, so every chain that will ever exist is checked. In
-        // TypeLoadMode.Static a missing pre-built type used to surface on the first RPC to that service.
-        AssertPreBuiltTypesExist();
+        // GH-4156 / GH-6422. The pre-built types are NOT asserted here: this runs from MapWolverineGrpcServices() in
+        // Program.cs, before RunJasperFxCommands() hands over to the command, and most commands never need the
+        // generated code. MapWolverineGrpcServices() hands AssertPreBuiltTypesExist() to Wolverine's startup instead.
     }
 
     // Wolverine generates the implementation of a contract that is attributed or registered.

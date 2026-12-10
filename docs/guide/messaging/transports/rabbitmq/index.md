@@ -83,7 +83,7 @@ using var host = await Host.CreateDefaultBuilder()
         });
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Samples.cs#L97-L119' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_only_use_listener_connection_with_rabbitmq' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Samples.cs#L98-L120' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_only_use_listener_connection_with_rabbitmq' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 To only send Rabbit MQ messages, but never receive them:
@@ -112,7 +112,7 @@ using var host = await Host.CreateDefaultBuilder()
         });
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Samples.cs#L124-L146' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_only_use_sending_connection_with_rabbitmq' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Samples.cs#L125-L147' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_only_use_sending_connection_with_rabbitmq' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Connecting to a RabbitMQ cluster
@@ -144,7 +144,7 @@ using var host = await Host.CreateDefaultBuilder()
             .AddClusterNode("rabbit-3.local");
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Samples.cs#L151-L170' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_rabbit_mq_cluster_nodes' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Samples.cs#L210-L229' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_rabbit_mq_cluster_nodes' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 `AddClusterNode(host, port)` copies the TLS settings configured on the
@@ -174,6 +174,115 @@ virtual-host tenants share the same broker and therefore the same cluster
 topology; URI- and Action-based tenants are explicitly pointed at a
 different broker, so inheriting cluster nodes from the parent would be
 wrong.
+
+## Rotating Credentials: OAuth2 and IAM Tokens <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+
+Some brokers authenticate with short-lived tokens instead of a fixed password: RabbitMQ with its OAuth 2.0
+plugin, or Amazon MQ for RabbitMQ with an OAuth 2.0 identity provider. The token is passed as the password,
+and once it expires the broker stops accepting work on the connection that authenticated with it. A
+connection doesn't log in again by itself, so the client has to send a new token over the open connection
+before the old one runs out. In the RabbitMQ .NET client that's `IConnection.UpdateSecretAsync()`.
+
+Wolverine keeps two long-lived connections per broker, one for listening and one for sending, and it
+refreshes the secret on both for you. Give the transport a credentials provider whose credentials carry a
+`ValidUntil`. Wolverine uses it for the first handshake, for every automatic recovery, and to refresh the
+secret of each open connection before it expires. The simplest way is a callback that fetches a token:
+
+<!-- snippet: sample_rabbit_mq_rotating_tokens_from_a_callback -->
+<a id='snippet-sample_rabbit_mq_rotating_tokens_from_a_callback'></a>
+```cs
+using var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        opts.UseRabbitMq(f =>
+            {
+                f.HostName = "b-1234abcd.mq.us-east-1.amazonaws.com";
+                f.Port = 5671;
+                f.Ssl.Enabled = true;
+                f.Ssl.ServerName = "b-1234abcd.mq.us-east-1.amazonaws.com";
+            })
+
+            // Asked for credentials on every handshake, including the client's
+            // automatic recovery, and by Wolverine before the current ones expire
+            .UseCredentialsProvider("broker-token", async cancellation =>
+            {
+                // Fetch an access token from the identity provider the broker trusts
+                var token = await tokens.GetAccessTokenAsync(cancellation);
+
+                // With OAuth2, the token is the password. ValidUntil is how much longer
+                // the token is valid; Wolverine refreshes it 80% of the way through
+                return new Credentials("broker-token", "", token.AccessToken, token.ExpiresIn);
+            });
+    }).StartAsync();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Samples.cs#L152-L176' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_rabbit_mq_rotating_tokens_from_a_callback' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`UseCredentialsProvider()` also takes any RabbitMQ.Client `ICredentialsProvider`, such as a token provider
+from the identity platform you already use. Setting `ConnectionFactory.CredentialsProvider` yourself, in
+`UseRabbitMq(factory => ...)` or `ConfigureConnection()`, works the same way.
+`RefreshCredentials()` tunes the refresh or switches it off:
+
+<!-- snippet: sample_rabbit_mq_rotating_tokens_from_a_credentials_provider -->
+<a id='snippet-sample_rabbit_mq_rotating_tokens_from_a_credentials_provider'></a>
+```cs
+using var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        opts.UseRabbitMq(new Uri("amqps://rabbit.internal"))
+
+            // Any RabbitMQ.Client ICredentialsProvider whose credentials
+            // carry a ValidUntil
+            .UseCredentialsProvider(provider)
+
+            // Optional. These are the defaults, except the refresh point
+            .RefreshCredentials(refresh =>
+            {
+                // Refresh two thirds of the way through each token's lifetime
+                refresh.RefreshAtFractionOfLifetime = 0.66;
+
+                // Waits between attempts after a failed refresh. The last one
+                // repeats for as long as the connection is open
+                refresh.RetryDelays =
+                [
+                    1.Seconds(), 2.Seconds(), 5.Seconds(), 10.Seconds(), 30.Seconds()
+                ];
+            });
+    }).StartAsync();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Samples.cs#L181-L205' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_rabbit_mq_rotating_tokens_from_a_credentials_provider' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+How the refresh behaves:
+
+* It only runs when the provider's credentials have a `ValidUntil`. A plain user name and password, or a
+  provider whose credentials do not expire, start nothing, so existing applications are unaffected.
+* `ValidUntil` is read as how much longer the credentials are valid from when the provider returns them.
+  By default Wolverine refreshes 80% of the way through that lifetime. A one hour token is replaced after
+  48 minutes, which leaves 12 minutes to retry a refresh that fails.
+* A refresh asks the provider for credentials and passes the new secret to the broker. If the provider
+  returns the token the connection already has, which a provider that caches its token until expiry does,
+  Wolverine doesn't send it again. Re-sending a token doesn't extend its expiry, so Wolverine asks again
+  after half the remaining time and passes the new token on as soon as the provider renews it.
+* A failed refresh, whether the provider threw or the broker refused the update, is logged and retried on
+  `RetryDelays`. Once those run out, Wolverine logs an error and keeps retrying at the last delay while the
+  connection is open.
+* If the connection closes, as a broker does when it refuses a token or the old token expires, Wolverine
+  hands over to the normal connection recovery. The client's automatic recovery reconnects with fresh
+  credentials from the same provider, Wolverine rebuilds its listeners and senders as after any recovery,
+  and refreshing starts again on the recovered connection.
+* Virtual host tenants share the parent's connection factory, so they use the same credentials provider.
+  Every tenant, and every broker added with `AddNamedRabbitMqBroker()`, refreshes its own connections with
+  the settings from `RefreshCredentials()`.
+
+::: tip
+Most token providers cache a token and only fetch a new one when it is close to expiring. That works with
+Wolverine's refresh as described above. Make sure the provider renews the token *before* it expires,
+though. A provider that only renews after expiry leaves a short gap in which the connection's token is
+no longer valid.
+:::
 
 ## Aspire Integration
 
@@ -264,7 +373,7 @@ using var host = await Host.CreateDefaultBuilder()
             .EnableWolverineControlQueues();
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Samples.cs#L80-L92' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_rabbit_mq_control_queues' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Samples.cs#L81-L93' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_rabbit_mq_control_queues' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 
@@ -305,7 +414,7 @@ using var host = await Host.CreateDefaultBuilder()
         });
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Samples.cs#L52-L75' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_disable_rabbit_mq_system_queue' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Samples.cs#L53-L76' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_disable_rabbit_mq_system_queue' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ::: warning
@@ -373,7 +482,7 @@ using var host = await Host.CreateDefaultBuilder()
             });
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Samples.cs#L752-L778' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_global_partitioned_with_rabbit_mq' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/Samples.cs#L811-L837' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_global_partitioned_with_rabbit_mq' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 This creates RabbitMQ queues named `sequenced1` through `sequenced5` with companion local queues `global-sequenced1` through `global-sequenced5`. Messages are routed to the correct shard based on their group id, and Wolverine handles the coordination between nodes automatically.

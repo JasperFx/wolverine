@@ -552,11 +552,80 @@ A few rules:
   `IEndpointMetadataProvider` (which `IHttpAware` is), a `ProblemDetails`, or it is marked with
   `[ProducesResponseType]`. A union of plain types is written as JSON, like any other resource.
 * A union that is itself an `IResult` or an `IEndpointMetadataProvider` is treated as that, and not taken apart.
-* `default(TUnion)` holds no case at all, and is answered like a null resource: an empty `404`.
-* Two plain case types with the same status code are refused when the application starts, and so is a case type
-  that is a union itself.
+* `default(TUnion)` holds no case at all, and is answered like a null resource: an empty `404`, or an empty `204`
+  with `[NoContentIfMissing]`. <Badge type="tip" text="7.0" /> <!-- Jeremy to review --> That response is listed in the endpoint's metadata
+  and OpenAPI too, unless a case already describes the status code.
+* Several case types written as JSON can share a status code (see [below](#several-bodies-for-one-status-code)).
+  A case type that is a union itself is refused when the application starts.
 * The cases are written with System.Text.Json. A union response is refused with Newtonsoft.Json, with
   [`[DeduplicatedWithResponse]`](/guide/http/deduplication) and with F# code generation.
+
+### Several bodies for one status code <Badge type="tip" text="7.0" /> {#several-bodies-for-one-status-code}
+
+<!-- Jeremy to review -->
+A status code can have more than one possible body, such as a `409` that is sometimes "held by someone else" and
+sometimes "invalid". Give each body its own case type with the same status code:
+
+<!-- snippet: sample_union_response_cases_sharing_a_status_code -->
+<a id='snippet-sample_union_response_cases_sharing_a_status_code'></a>
+```cs
+public record SeatTaken(string SeatId);
+
+// Two bodies for the 409, each written as it is
+[ProducesResponseType(409)]
+public record SeatHeld(string HeldBy, DateTimeOffset HeldUntil);
+
+[ProducesResponseType(409)]
+public record SeatInvalid(string[] Errors);
+
+public union SeatOutcome(SeatTaken, SeatHeld, SeatInvalid);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Compat.Tests/UnionEndpoints6406.cs#L8-L19' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_union_response_cases_sharing_a_status_code' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Each case is written as it is, with no `$type` or other marker added. The endpoint's metadata lists every case type
+on the status code. Microsoft.AspNetCore.OpenApi (`AddOpenApi()`) describes the `409` as `oneOf` the case types,
+each a schema of its own under `components`, through an operation transformer that Wolverine.Http registers for you.
+Only cases written as JSON can share a status code; a `string` or a `ProblemDetails` case on the same status code as
+another case is refused when the application starts.
+
+::: warning Swashbuckle and NSwag
+Swashbuckle and NSwag can't describe several bodies for one status code yet. Each would document only one of them,
+so while `AddSwaggerGen()`, `AddOpenApiDocument()` or `AddSwaggerDocument()` is registered, Wolverine refuses such a
+union when the application starts. Support for them is tracked for 7.1 in
+[GH-6413](https://github.com/JasperFx/wolverine/issues/6413). Until then, use the polymorphic case below.
+:::
+
+#### One polymorphic case
+
+The alternative works with every OpenAPI generator. Make the bodies one case: a base type with the status code and a
+`[JsonDerivedType]` for each body.
+
+<!-- snippet: sample_union_response_several_bodies_for_one_status -->
+<a id='snippet-sample_union_response_several_bodies_for_one_status'></a>
+```cs
+// One case for the 409, written as whichever shape it holds, with a "$type" naming the shape
+[ProducesResponseType(409)]
+[JsonDerivedType(typeof(ClaimHeld), "held")]
+[JsonDerivedType(typeof(ClaimInvalid), "invalid")]
+public abstract record ClaimConflict;
+
+public record ClaimHeld(string HeldBy, DateTimeOffset HeldUntil) : ClaimConflict;
+
+public record ClaimInvalid(string[] Errors) : ClaimConflict;
+
+public record ClaimGranted(string ClaimId);
+
+public union ClaimAttemptOutcome(ClaimGranted, ClaimConflict);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Compat.Tests/UnionEndpoints6402.cs#L12-L26' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_union_response_several_bodies_for_one_status' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The case is written as whichever body it holds, with a `$type` property naming it, and Microsoft.AspNetCore.OpenApi
+describes the `409` as `anyOf` the bodies, with `$type` as the discriminator. The discriminator names are optional
+in System.Text.Json, and leaving them out keeps each body exactly as the record writes it. However, the OpenAPI
+document still names `$type` as the discriminator, so a client generated from it may not be able to read the
+response.
 
 ## Using IoC Services
 

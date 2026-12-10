@@ -17,9 +17,6 @@ namespace Wolverine.Persistence.Codegen;
 /// consume it natively (SQS/SNS FIFO and GCP Pub/Sub).
 /// </para>
 /// </summary>
-[FSharpEmit(Skip = true,
-    Reason = "Emits a null-conditional read into a C# local. Logical deduplication is opt-in per chain " +
-             "and unreachable in an F# handler chain that has not opted in.")]
 internal class DeduplicationIdFromEnvelopeFrame : SyncFrame
 {
     public DeduplicationIdFromEnvelopeFrame()
@@ -36,6 +33,14 @@ internal class DeduplicationIdFromEnvelopeFrame : SyncFrame
         // NullReferenceException here would be a very confusing way to learn that.
         writer.Write($"var {Variable.Usage} = context.Envelope?.{nameof(Envelope.DeduplicationId)};");
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6414. The F# form: F# has no null-conditional, so the null test is spelled out</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write(
+            $"let {Variable.Usage} = if isNull context.Envelope then null else context.Envelope.{nameof(Envelope.DeduplicationId)}");
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)

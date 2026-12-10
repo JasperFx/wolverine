@@ -127,8 +127,14 @@ public enum SagaHistoryKind
 /// What the method does with the saga. <see cref="SagaRole.NotFound" /> runs when no saga matches the message, or the
 /// saga has already completed.
 /// </param>
-/// <param name="Messages">Messages it sends right away.</param>
-/// <param name="Scheduled">Messages it schedules for later: a <see cref="TimeoutMessage" /> or a <c>ScheduledMessage&lt;T&gt;</c>.</param>
+/// <param name="Messages">
+/// Messages it sends right away. GH-6409: and the ones it declares with <c>[Sends]</c>, which it sends through
+/// <c>IMessageBus</c>.
+/// </param>
+/// <param name="Scheduled">
+/// Messages it schedules for later: a <see cref="TimeoutMessage" /> or a <c>ScheduledMessage&lt;T&gt;</c>. GH-6409: and
+/// the ones it declares with <c>[Schedules]</c>, including an actor's reminders (<see cref="SagaMethodDescriptor.Reminders" />).
+/// </param>
 /// <param name="Events">For an event-sourced saga, the events it appends to the saga's stream.</param>
 public record SagaMethodDescriptor(
     string Name,
@@ -143,7 +149,21 @@ public record SagaMethodDescriptor(
     /// signature doesn't name.
     /// </summary>
     public bool ReturnsMoreAtRunTime { get; init; }
+
+    /// <summary>
+    /// GH-6409. The actor reminders the method declares it schedules with <c>[Schedules(..., Reminder = "...")]</c>: the
+    /// reminder's name and its message. Each message is in <see cref="Scheduled" /> too. Empty for a method that declares
+    /// none, and for a descriptor from a service older than 7.0
+    /// </summary>
+    public SagaMethodReminderDescriptor[] Reminders { get; init; } = [];
 }
+
+/// <summary>
+/// GH-6409. One actor reminder a saga method declares it schedules with <c>[Schedules(..., Reminder = "...")]</c>
+/// </summary>
+/// <param name="Name">The reminder's name, as the method passes it to <c>ScheduleReminder()</c>.</param>
+/// <param name="MessageType">The message the reminder delivers to the actor.</param>
+public record SagaMethodReminderDescriptor(string Name, TypeDescriptor MessageType);
 
 /// <summary>
 /// GH-5670. One <c>Compensate</c> method of a saga: it runs when <paramref name="FailedMessageType" /> fails with

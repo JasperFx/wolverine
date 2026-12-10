@@ -108,7 +108,8 @@ public class union_responses : IAsyncLifetime
     {
         statusCodes("/union/ship/{kind}").ShouldBe([200, 404, 409]);
         statusCodes("/union/lookup/{found}").ShouldBe([200, 404]);
-        statusCodes("/union/create/{ok}").ShouldBe([201, 400]);
+        // GH-6402. No case of CreateOutcome is a 404, so the 404 that default(CreateOutcome) is answered with is listed
+        statusCodes("/union/create/{ok}").ShouldBe([201, 400, 404]);
 
         _host.Chain("/union/ship/{kind}").Endpoint!.Metadata.OfType<IProducesResponseTypeMetadata>()
             .Single(x => x.StatusCode == 409).Type.ShouldBe(typeof(AlreadyShipped));
@@ -202,10 +203,13 @@ public class union_responses : IAsyncLifetime
     }
 
     [Fact]
-    public void two_plain_cases_with_one_status_code_are_refused()
+    public void two_plain_cases_with_one_status_code_are_refused_with_swashbuckle()
     {
+        // GH-6406. Allowed, and described as oneOf, unless Swashbuckle or NSwag is registered
+        UnionResponse.TryRead(typeof(TwoCasesWithOneStatusCode), out _).ShouldBeTrue();
+
         var ex = Should.Throw<InvalidOperationException>(() =>
-            UnionResponse.TryRead(typeof(TwoCasesWithOneStatusCode), out _));
+            UnionResponse.TryRead(typeof(TwoCasesWithOneStatusCode), "Swashbuckle", out _));
 
         ex.Message.ShouldContain(nameof(Shipped));
         ex.Message.ShouldContain(nameof(CompatDto));

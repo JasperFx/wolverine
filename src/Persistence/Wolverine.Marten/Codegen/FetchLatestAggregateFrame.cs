@@ -39,6 +39,18 @@ internal class FetchLatestAggregateFrame : Wolverine.Persistence.EventSourcing.C
             : $"var {_batchQueryItem.Usage} = {fetch};");
     }
 
+    /// <summary>GH-6404. The F# form of <see cref="WriteCodeToEnlistInBatchQuery" /></summary>
+    public void WriteFSharpCodeToEnlistInBatchQuery(GeneratedMethod method, ISourceWriter writer)
+    {
+        var fetch = $"{_batchQuery!.FSharpUsage}.Events.FetchLatest<{fsharpTypeArguments}>({fsharpArgumentUsage})";
+
+        // An aggregate defined in F# has no null literal, so the null key's result is Unchecked.defaultof
+        var aggregateType = Aggregate.VariableType.FSharpName();
+        writer.WriteLine(_naturalKey is { CanBeNull: true }
+            ? $"let {_batchQueryItem!.Usage} = if {_naturalKey.FSharpIsNullCheck} then System.Threading.Tasks.Task.FromResult<{aggregateType}>(Unchecked.defaultof<{aggregateType}>) else {fetch}"
+            : $"let {_batchQueryItem!.Usage} = {fetch}");
+    }
+
     public void EnlistInBatchQuery(Variable batchQuery)
     {
         _batchQueryItem = new Variable(typeof(Task<>).MakeGenericType(Aggregate.VariableType), Aggregate.Usage + "_BatchItem",

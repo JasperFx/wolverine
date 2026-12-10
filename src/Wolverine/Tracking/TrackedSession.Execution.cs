@@ -20,6 +20,11 @@ internal partial class TrackedSession
         _applyHostRules = parent._applyHostRules;
         _source = new();
 
+        // GH-6376. A stage runs under the session's own limits: without these it kept the 5 second default
+        // Timeout and asserted on a timeout the session had opted out of with DoNotAssertOnTimeout()
+        Timeout = parent.Timeout;
+        AssertNoTimeout = parent.AssertNoTimeout;
+
         AssertAnyFailureAcknowledgements = parent.AssertAnyFailureAcknowledgements;
         AssertNoExceptions = false;
         AlwaysTrackExternalTransports = parent.AlwaysTrackExternalTransports;
@@ -158,6 +163,19 @@ internal partial class TrackedSession
             foreach (var envelopeHistory in child._envelopes)
             {
                 _parent._envelopes[envelopeHistory.EnvelopeId] = envelopeHistory;
+            }
+
+            // GH-6386. The child never asserts on exceptions itself. Hand what it recorded to the parent, whose own
+            // assertion (and DoNotAssertOnExceptionsDetected()) governs them exactly as it does the main action's.
+            // The child applied the parent's ignore rules while recording, so an ignored envelope's exception is
+            // not here. IgnoreExceptionsInStages() restores the 6.x behaviour of dropping them.
+            if (_parent.AssertNoExceptionsInStages)
+            {
+                var exceptions = child.exceptionsSnapshot();
+                lock (_parent._exceptions)
+                {
+                    foreach (var exception in exceptions) _parent._exceptions.Add(exception);
+                }
             }
         }
     }

@@ -9,6 +9,7 @@ using Wolverine.ErrorHandling;
 using Wolverine.Persistence;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Agents;
 using Wolverine.Runtime.Handlers;
 
 namespace Wolverine.Actors;
@@ -44,8 +45,22 @@ internal sealed class ActorRuntime : IActorsRuntime
 
         // GH-6343
         Metrics = new ActorMetrics(this, runtime.Meter, runtime.Options.ServiceName);
-        foreach (var slot in AllSlots()) slot.Metrics = Metrics;
+
+        // GH-6410. Reminders come due on the application's clock, as scheduled messages do (GH-6174)
+        Clock = runtime.DurabilitySettings.Clock;
+        foreach (var slot in AllSlots())
+        {
+            slot.Metrics = Metrics;
+            slot.Clock = Clock;
+        }
     }
+
+    /// <summary>
+    ///     GH-6410. The application's clock (<see cref="DurabilitySettings.Clock" />): the registered
+    ///     <see cref="TimeProvider" />, or the system clock. Every reminder due time is computed and judged on it.
+    ///     Housekeeping (idle passivation, the completed-actor purge, registry timestamps) stays on the real clock
+    /// </summary>
+    public TimeProvider Clock { get; }
 
     /// <summary>
     ///     GH-6343. The actor runtime's instruments
@@ -137,6 +152,7 @@ internal sealed class ActorRuntime : IActorsRuntime
         foreach (var type in types.Values)
         {
             type.AssertDeclaredRemindersAreValid();
+            ActorScheduledReminders.AssertValid(type); // GH-6409
         }
 
         var duplicates = types.Values.GroupBy(x => x.Alias).Where(x => x.Count() > 1).ToArray();
@@ -285,30 +301,51 @@ internal sealed class ActorRuntime : IActorsRuntime
 
     /// <summary>
     ///     GH-6339. Hold one actor still on this node, when this node owns its slot. A slot this node does not own reads
-    ///     the pause from the registry row when it starts here
+    ///     the pause from the registry row when it starts here. GH-6405: true when this node owns the slot, so the pause
+    ///     is in effect here
     /// </summary>
-    public void PauseLocally(string identity, string? reason)
+    public bool PauseLocally(string identity, string? reason)
     {
-        if (!TryResolve(identity, out var type, out _, out var tenant)) return;
+        if (!TryResolve(identity, out var type, out _, out var tenant)) return false;
 
         var slot = SlotFor(type, identity, tenant);
-        if (!slot.IsOwned) return;
+        if (!slot.IsOwned) return false;
 
-        slot.Activate(identity).Pause(reason);
+        slot.Pause(identity, reason);
+        return true;
     }
 
     /// <summary>
-    ///     GH-6339. Let one actor's mailbox go again on this node, and run what it held
+    ///     GH-6339. Let one actor's mailbox go again on this node, and run what it held. GH-6405: true when this node owns
+    ///     the slot, so the actor runs here again
     /// </summary>
-    public void ResumeLocally(string identity)
+    public async ValueTask<bool> ResumeLocallyAsync(string identity, CancellationToken token)
     {
-        if (!TryResolve(identity, out var type, out _, out var tenant)) return;
+        if (!TryResolve(identity, out var type, out _, out var tenant)) return false;
 
         var slot = SlotFor(type, identity, tenant);
-        if (!slot.TryFind(identity, out var activation)) return;
 
-        // An owned slot always has its mailbox block
-        if (activation.Resume()) slot.Mailbox?.RunResumed(activation);
+        // GH-6405. A slot that just started here may still be marking its paused actors from rows it read before the
+        // actor was resumed; resuming first would let that mark the actor paused again afterwards
+        if (slot.IsOwned) await slot.PausesLoaded.WaitAsync(token).ConfigureAwait(false);
+
+        if (slot.TryFind(identity, out var activation))
+        {
+            // An owned slot always has its mailbox block
+            if (activation.Resume()) slot.Mailbox?.RunResumed(activation);
+        }
+
+        return slot.IsOwned;
+    }
+
+    /// <summary>
+    ///     GH-6259 / GH-6412. Cancel an actor's running long-running step, when it runs on this node. True when it did
+    /// </summary>
+    public bool CancelStepLocally(string identity)
+    {
+        if (!TryResolve(identity, out var type, out _, out var tenant)) return false;
+
+        return SlotFor(type, identity, tenant).TryFind(identity, out var activation) && activation.CancelStep();
     }
 
     /// <summary>
@@ -319,6 +356,30 @@ internal sealed class ActorRuntime : IActorsRuntime
         if (!TryResolve(identity, out var type, out _, out var tenant)) return null;
         return SlotFor(type, identity, tenant).TryFind(identity, out var activation) ? activation.Progress : null;
     }
+
+    /// <inheritdoc />
+    public DateTimeOffset? NextReminderDue()
+    {
+        DateTimeOffset? next = null;
+        foreach (var slot in AllSlots().Where(x => x.IsOwned))
+        {
+            // GH-6339. A paused actor's reminder waits for the actor to be resumed
+            var due = slot.Reminders.NextDue(uri => slot.TryFind(uri, out var activation) && activation.IsPaused);
+            if (due.HasValue && (next == null || due < next)) next = due;
+        }
+
+        return next;
+    }
+
+    /// <inheritdoc />
+    public int FireDueReminders()
+    {
+        var now = Clock.GetUtcNow();
+        return AllSlots().Select(x => x.Ownership).OfType<ActorSlotOwnership>().Sum(x => x.FireDueReminders(now));
+    }
+
+    /// <inheritdoc />
+    public bool HasRemindersInFlight() => AllSlots().Any(x => x.Reminders.AnyInFlight);
 
     /// <summary>
     ///     GH-6256. Record an actor in the registry after its first successful commit on this node. Never throws: the
@@ -332,6 +393,25 @@ internal sealed class ActorRuntime : IActorsRuntime
         if (await RegisterAsync(activation.ActorUri, type, id, tenantId, token).ConfigureAwait(false))
         {
             activation.IsRegistered = true;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6416. Take back the registration a message wrote after its actor's tenant was purged. Never throws
+    /// </summary>
+    internal async ValueTask ForgetRegistrationAsync(ActorActivation activation, CancellationToken token)
+    {
+        activation.IsRegistered = false;
+        if (!Store.Enabled) return;
+
+        try
+        {
+            await Store.DeleteAsync(activation.ActorUri, token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            Runtime.Logger.LogWarning(e, "Could not take back the registration of actor {Actor}, whose tenant was purged",
+                activation.ActorUri);
         }
     }
 
@@ -415,16 +495,71 @@ internal sealed class ActorRuntime : IActorsRuntime
     }
 
     /// <summary>
-    ///     GH-6256. Forget every actor of a tenant: its registry rows here, and its copies and reminders on this node
+    ///     GH-6256. Forget every actor of a tenant: its copies and reminders on every live node, then its registry and
+    ///     reminder rows. Run by <see cref="IActorRegistry.PurgeTenantAsync" /> and by a tenant deregistration (GH-5840),
+    ///     which an operator tool runs on each node in turn
     /// </summary>
     public async Task<int> PurgeTenantAsync(string tenantId, CancellationToken token)
     {
         var tenant = ActorIdentity.NormalizeTenant(tenantId);
         if (tenant == null) return 0;
 
+        // GH-6333 / GH-6412 / GH-6416. Every node drops its own copies and their in-memory reminders, and marks the
+        // messages it is still running for them, before the rows go. A message that commits after the rows are deleted
+        // then takes its reminders back itself. Each node of a deregistration does all of it, so the first one to run
+        // already covers the others
         EvictTenantLocally(tenant);
 
+        var answers = await AskEveryPeerAsync<ActorTenantPurgeApplied>(new ApplyActorTenantPurge(tenant),
+            $"drop the actors of purged tenant {tenant}", token).ConfigureAwait(false);
+        if (UnreachedIn(answers) is { } unreached)
+        {
+            Runtime.Logger.LogWarning(
+                "Purging actor tenant {TenantId}, but node(s) {Nodes} could not be reached and may still hold its actors and reminders in memory until their slots next start",
+                tenant, unreached);
+        }
+
         return Store.Enabled ? await Store.DeleteTenantAsync(tenant, token).ConfigureAwait(false) : 0;
+    }
+
+    /// <summary>
+    ///     GH-6405 / GH-6412. Ask every other live node, all at once, and wait for each one's acknowledgement. Empty outside
+    ///     Balanced mode, where this node is the only one. A node that cannot be reached answers null
+    /// </summary>
+    internal async Task<(WolverineNode Node, TAnswer? Answer)[]> AskEveryPeerAsync<TAnswer>(IAgentCommand command,
+        string what, CancellationToken token) where TAnswer : class
+    {
+        if (Runtime.NodeController == null || Runtime.Options.Durability.Mode != DurabilityMode.Balanced) return [];
+
+        var nodes = await Runtime.Storage.Nodes.LoadAllNodesAsync(token).ConfigureAwait(false);
+        var staleTime = DateTimeOffset.UtcNow.Subtract(Runtime.Options.Durability.StaleNodeTimeout);
+        var peers = nodes
+            .Where(x => x.NodeId != Runtime.Options.UniqueNodeId && x.ControlUri != null && x.LastHealthCheck >= staleTime)
+            .ToArray();
+
+        return await Task.WhenAll(peers.Select(async node =>
+        {
+            try
+            {
+                var answer = await Runtime.Agents.InvokeAsync<TAnswer>(new NodeDestination(node.NodeId, node.ControlUri!),
+                    command, 10.Seconds()).WaitAsync(token).ConfigureAwait(false);
+                return (node, answer);
+            }
+            catch (Exception e) when (!token.IsCancellationRequested)
+            {
+                Runtime.Logger.LogWarning(e, "Could not ask node {Node} to {What}", node.AssignedNodeNumber, what);
+                return (node, (TAnswer?)null);
+            }
+        })).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    ///     GH-6405. The assigned numbers of the nodes that could not be reached, or null when every node answered
+    /// </summary>
+    internal static string? UnreachedIn<TAnswer>((WolverineNode Node, TAnswer? Answer)[] answers) where TAnswer : class
+    {
+        var unreached = answers.Where(x => x.Answer == null).Select(x => x.Node.AssignedNodeNumber.ToString()).ToArray();
+        return unreached.Length == 0 ? null : unreached.Join(", ");
     }
 
     /// <summary>
@@ -439,19 +574,25 @@ internal sealed class ActorRuntime : IActorsRuntime
         var evicted = 0;
         foreach (var slot in AllSlots())
         {
+            var activations = slot.Activations
+                .Where(x => TryResolve(x.ActorUri, out _, out _, out var actorTenant) && actorTenant == tenant)
+                .ToArray();
+
+            // GH-6412. Before the reminders are forgotten: a message already running for one of them may still commit,
+            // and must not put its reminders back afterwards
+            foreach (var activation in activations) activation.MarkPurged();
+
             slot.Reminders.RemoveTenant(tenant);
 
-            foreach (var activation in slot.Activations.ToArray())
+            foreach (var activation in activations)
             {
-                if (TryResolve(activation.ActorUri, out _, out _, out var actorTenant) && actorTenant == tenant)
-                {
-                    activation.Evict();
+                activation.Evict();
 
-                    // One still busy with a message stays until it finishes, and registers again if it goes on
-                    activation.IsRegistered = false;
-                    slot.TryRemoveIdle(activation, true);
-                    evicted++;
-                }
+                // One still busy with a message stays until it finishes. Marked above, that message neither keeps the
+                // actor in memory nor registers it again (GH-6416)
+                activation.IsRegistered = false;
+                slot.TryRemoveIdle(activation, true, evenIfPaused: true);
+                evicted++;
             }
         }
 

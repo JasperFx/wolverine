@@ -20,6 +20,23 @@ internal static class DeduplicationWindowRendering
         => window.HasValue
             ? $"{typeof(TimeSpan).FullNameInCode()}.{nameof(TimeSpan.FromTicks)}({window.Value.Ticks}), "
             : string.Empty;
+
+    /// <summary>
+    /// GH-6414. The F# form of <see cref="ArgumentFor" />: an explicit <c>Nullable&lt;TimeSpan&gt;</c>, so F# picks
+    /// the overload that takes the window, and an <c>L</c> on the ticks.
+    /// </summary>
+    public static string FSharpArgumentFor(TimeSpan? window)
+        => window.HasValue ? $"{FSharpWindow(window)}, " : string.Empty;
+
+    /// <summary>GH-6414. The window as an F# <c>Nullable&lt;TimeSpan&gt;</c> expression, empty when there is none</summary>
+    public static string FSharpWindow(TimeSpan? window)
+        => window.HasValue
+            ? $"System.Nullable<System.TimeSpan>(System.TimeSpan.{nameof(TimeSpan.FromTicks)}({window.Value.Ticks}L))"
+            : "System.Nullable<System.TimeSpan>()";
+
+    /// <summary>GH-6414. F#'s <c>typeof&lt;T&gt;</c> for an ancillary store marker, or <c>null</c></summary>
+    public static string FSharpMarker(Type? ancillaryStoreMarker)
+        => ancillaryStoreMarker == null ? "null" : $"typeof<{ancillaryStoreMarker.FSharpName()}>";
 }
 
 internal static class EmbeddedDeduplicationOutcomeFrame
@@ -32,6 +49,13 @@ internal static class EmbeddedDeduplicationOutcomeFrame
 
     public static IEnumerable<Variable> FindEmbeddedVariables(this Frame? frame, IMethodVariables chain)
         => frame?.FindVariables(chain) ?? [];
+
+    /// <summary>GH-6414. The F# form of <see cref="GenerateEmbedded" /></summary>
+    public static void GenerateFSharpEmbedded(this Frame frame, GeneratedMethod method, ISourceWriter writer)
+    {
+        frame.Next = null;
+        frame.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>
@@ -60,6 +84,13 @@ internal class DeduplicationIdMissingFrame : SyncFrame
         writer.Write(
             $"var {Variable.Usage} = string.IsNullOrWhiteSpace({_deduplicationId.Usage});");
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6414. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write($"let {Variable.Usage} = System.String.IsNullOrWhiteSpace({_deduplicationId.FSharpUsage})");
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
@@ -168,6 +199,27 @@ internal class ClaimDeduplicationIdFrame : AsyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>
+    /// GH-6414. The F# form: the claim is one expression, so an absent optional id answers "claimed" without a round
+    /// trip, and the duplicate flag is its negation.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var marker = DeduplicationWindowRendering.FSharpMarker(_ancillaryStoreMarker);
+        var deduplicator = _deduplicatorUsage ?? _deduplicator!.FSharpUsage;
+        var cancellation = _cancellationUsage ?? _cancellation!.FSharpUsage;
+
+        var claim = ClaimForEnvelope
+            ? $"{typeof(MessageDeduplicatorExtensions).FSharpName()}.{nameof(MessageDeduplicatorExtensions.TryClaimForEnvelopeAsync)}({deduplicator}, {_deduplicationId.FSharpUsage}, {_envelope!.FSharpUsage}, {DeduplicationWindowRendering.FSharpWindow(_window)}, {marker}, {cancellation})"
+            : $"{deduplicator}.{nameof(IMessageDeduplicator.TryClaimAsync)}({_deduplicationId.FSharpUsage}, {DeduplicationWindowRendering.FSharpArgumentFor(_window)}{marker}, {cancellation})";
+
+        writer.Write(
+            $"let! {Variable.Usage}Claimed = if System.String.IsNullOrWhiteSpace({_deduplicationId.FSharpUsage}) then System.Threading.Tasks.ValueTask<bool>(true) else {claim}");
+        writer.Write($"let {Variable.Usage} = not {Variable.Usage}Claimed");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         yield return _deduplicationId;
@@ -247,6 +299,24 @@ internal class ReleaseDeduplicationIdOnFailureFrame : AsyncFrame
         ? "null"
         : $"typeof({_ancillaryStoreMarker.FullNameInCode()})";
 
+    /// <summary>GH-6414. F# usage of the <see cref="IMessageDeduplicator" />.</summary>
+    protected string FSharpDeduplicatorUsage => _deduplicatorUsage ?? _deduplicator!.FSharpUsage;
+
+    /// <summary>GH-6414. F#'s <c>typeof&lt;...&gt;</c> for the ancillary store, or <c>null</c>.</summary>
+    protected string FSharpAncillaryStoreMarkerUsage => DeduplicationWindowRendering.FSharpMarker(_ancillaryStoreMarker);
+
+    /// <summary>GH-6414. The F# form of <see cref="writeBeforeTry" /></summary>
+    protected virtual void writeFSharpBeforeTry(ISourceWriter writer)
+    {
+    }
+
+    /// <summary>
+    /// GH-6414. The F# release condition on a path that did NOT throw, or null when only a throw releases the claim.
+    /// The thrown path releases in the <c>with</c> handler, so the throw flag of <see cref="BuildReleaseCondition" /> has
+    /// no F# counterpart.
+    /// </summary>
+    protected virtual string? BuildFSharpReleaseConditionWithoutThrow() => null;
+
     /// <summary>
     /// GH-4547. Hook for a chain type whose failure response is FLUSHED before this frame's finally can
     /// run, and which therefore has to arrange the compensating release earlier. Emitted immediately
@@ -261,6 +331,9 @@ internal class ReleaseDeduplicationIdOnFailureFrame : AsyncFrame
     /// without throwing widen the release test around it — see <see cref="BuildReleaseCondition" />.
     /// </summary>
     protected const string ThrewFlag = "deduplicatedExecutionThrew";
+
+    /// <summary>GH-6414. Name of the exception the F# <c>with</c> handler catches, in place of <see cref="ThrewFlag" />.</summary>
+    protected const string FSharpExceptionName = "deduplicatedExecutionException";
 
     /// <summary>
     /// The condition under which the claim is given back. A throw is the only failure a message handler
@@ -309,6 +382,65 @@ internal class ReleaseDeduplicationIdOnFailureFrame : AsyncFrame
             writer.FinishBlock();
         }
 
+        writer.FinishBlock();
+    }
+
+    /// <summary>
+    /// GH-6414. The F# form. A computation expression's <c>try ... finally</c> cannot <c>do!</c> (FS0793), so C#'s
+    /// finally is split into the two paths it covers, as <c>ReleaseUnansweredDeduplicatedResponseFrame</c> does:
+    /// the normal path, every early exit included, ends the <c>try</c> body with the release guard (an aborting frame
+    /// renders the rest of the chain in its own <c>else</c>, so execution falls through to it), and the throwing path
+    /// releases in a <c>with</c> handler that rethrows through <c>ExceptionDispatchInfo</c>, since <c>reraise()</c> is
+    /// illegal inside a computation expression (FS0413).
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var id = _deduplicationId.FSharpUsage;
+        var cancellation = _cancellationUsage ?? _cancellation!.FSharpUsage;
+        var release =
+            $"do! {FSharpDeduplicatorUsage}.{nameof(IMessageDeduplicator.ReleaseAsync)}({id}, {FSharpAncillaryStoreMarkerUsage}, {cancellation})";
+
+        writeFSharpBeforeTry(writer);
+
+        writer.Write("BLOCK:try");
+        if (Next != null)
+        {
+            Next.GenerateFSharpCode(method, writer);
+        }
+        else
+        {
+            writer.Write("()");
+        }
+
+        var condition = BuildFSharpReleaseConditionWithoutThrow();
+        if (condition != null)
+        {
+            writer.Write($"BLOCK:if {condition} && not (System.String.IsNullOrWhiteSpace({id})) then");
+            writer.Write(release);
+            writer.FinishBlock();
+
+            if (RecordClaimKept != null)
+            {
+                writer.Write($"BLOCK:elif not (System.String.IsNullOrWhiteSpace({id})) then");
+                RecordClaimKept.GenerateFSharpEmbedded(method, writer);
+                writer.FinishBlock();
+            }
+        }
+        else if (RecordClaimKept != null)
+        {
+            writer.Write($"BLOCK:if not (System.String.IsNullOrWhiteSpace({id})) then");
+            RecordClaimKept.GenerateFSharpEmbedded(method, writer);
+            writer.FinishBlock();
+        }
+
+        writer.FinishBlock();
+
+        writer.Write($"BLOCK:with {FSharpExceptionName} ->");
+        writer.Write($"BLOCK:if not (System.String.IsNullOrWhiteSpace({id})) then");
+        writer.Write(release);
+        writer.FinishBlock();
+        writer.Write(
+            $"{typeof(System.Runtime.ExceptionServices.ExceptionDispatchInfo).FSharpName()}.Capture({FSharpExceptionName}).Throw()");
         writer.FinishBlock();
     }
 

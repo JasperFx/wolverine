@@ -38,7 +38,7 @@ public class MqttTransportJwtRefreshTests
 
         await InvokeOnClientConnected(transport, SuccessConnectResult());
 
-        GetRefreshCts(transport).ShouldBeNull();
+        transport.JwtRefresher.ShouldBeNull();
     }
 
     [Fact]
@@ -48,9 +48,7 @@ public class MqttTransportJwtRefreshTests
 
         await InvokeOnClientConnected(_transport, SuccessConnectResult());
 
-        var cts = GetRefreshCts(_transport);
-        cts.ShouldNotBeNull();
-        cts.IsCancellationRequested.ShouldBeFalse();
+        _transport.JwtRefresher.ShouldNotBeNull().IsRunning.ShouldBeTrue();
     }
 
     [Fact]
@@ -62,7 +60,7 @@ public class MqttTransportJwtRefreshTests
         var args = ConnectResult(MqttClientConnectResultCode.NotAuthorized);
         await InvokeOnClientConnected(_transport, args);
 
-        GetRefreshCts(_transport).ShouldBeNull();
+        (_transport.JwtRefresher?.IsRunning ?? false).ShouldBeFalse();
     }
 
     [Fact]
@@ -72,20 +70,16 @@ public class MqttTransportJwtRefreshTests
 
         // First connect
         await InvokeOnClientConnected(_transport, SuccessConnectResult());
-        var firstCts = GetRefreshCts(_transport);
-        firstCts.ShouldNotBeNull();
-        firstCts.IsCancellationRequested.ShouldBeFalse();
+        var refresher = _transport.JwtRefresher.ShouldNotBeNull();
+        var firstLoop = refresher.Current;
 
         // Second connect without a disconnect in between
         await InvokeOnClientConnected(_transport, SuccessConnectResult());
-        var secondCts = GetRefreshCts(_transport);
 
-        firstCts.IsCancellationRequested.ShouldBeTrue(
-            "Old CTS should be cancelled on reconnect");
-        secondCts.ShouldNotBeNull();
-        secondCts.ShouldNotBeSameAs(firstCts,
-            "A new CTS should be created on reconnect");
-        secondCts.IsCancellationRequested.ShouldBeFalse();
+        // The old loop is cancelled and a new one runs
+        await firstLoop.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        refresher.Current.ShouldNotBeSameAs(firstLoop);
+        refresher.IsRunning.ShouldBeTrue();
     }
 
     [Fact]
@@ -95,14 +89,14 @@ public class MqttTransportJwtRefreshTests
 
         // Connect first
         await InvokeOnClientConnected(_transport, SuccessConnectResult());
-        var cts = GetRefreshCts(_transport);
-        cts.ShouldNotBeNull();
+        var refresher = _transport.JwtRefresher.ShouldNotBeNull();
+        var loop = refresher.Current;
 
         // Disconnect
         await InvokeOnClientDisconnected(_transport);
 
-        cts.IsCancellationRequested.ShouldBeTrue();
-        GetRefreshCts(_transport).ShouldBeNull();
+        refresher.IsRunning.ShouldBeFalse();
+        await loop.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -110,7 +104,7 @@ public class MqttTransportJwtRefreshTests
     {
         await InvokeOnClientDisconnected(_transport);
 
-        GetRefreshCts(_transport).ShouldBeNull();
+        _transport.JwtRefresher.ShouldBeNull();
     }
 
     [Fact]
@@ -119,12 +113,12 @@ public class MqttTransportJwtRefreshTests
         _transport.JwtAuthenticationOptions = _jwtOptions;
 
         await InvokeOnClientConnected(_transport, SuccessConnectResult());
-        var cts = GetRefreshCts(_transport);
-        cts.ShouldNotBeNull();
+        var refresher = _transport.JwtRefresher.ShouldNotBeNull();
+        refresher.IsRunning.ShouldBeTrue();
 
         await _transport.DisposeAsync();
 
-        cts.IsCancellationRequested.ShouldBeTrue();
+        refresher.IsRunning.ShouldBeFalse();
     }
 
     [Fact]
@@ -132,7 +126,7 @@ public class MqttTransportJwtRefreshTests
     {
         await _transport.DisposeAsync();
 
-        GetRefreshCts(_transport).ShouldBeNull();
+        _transport.JwtRefresher.ShouldBeNull();
     }
 
     private static MqttClientConnectedEventArgs SuccessConnectResult()
@@ -149,13 +143,6 @@ public class MqttTransportJwtRefreshTests
             BindingFlags.NonPublic | BindingFlags.Instance);
         field!.SetValue(result, code);
         return new MqttClientConnectedEventArgs(result);
-    }
-
-    private static CancellationTokenSource? GetRefreshCts(MqttTransport transport)
-    {
-        var field = typeof(MqttTransport).GetField("_refreshCts",
-            BindingFlags.NonPublic | BindingFlags.Instance);
-        return field?.GetValue(transport) as CancellationTokenSource;
     }
 
     private static async Task InvokeOnClientConnected(MqttTransport transport,

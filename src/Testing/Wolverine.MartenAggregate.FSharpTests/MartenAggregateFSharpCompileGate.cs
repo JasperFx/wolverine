@@ -43,6 +43,26 @@ public class MartenAggregateFSharpCompileGate
         exitCode.ShouldBe(0);
     }
 
+    // GH-6404: a handler with two batchable reads renders one F# batched query, and each read awaits its batch item
+    [Fact]
+    public void two_reads_in_one_handler_render_one_fsharp_batched_query()
+    {
+        var code = MartenAggregateFSharpCodegenSample.GenerateCode();
+
+        // DepositAndReadCounter, AuditLedgerAndCounter and DepositBesideEveryLedger (GH-6411) batch their two reads;
+        // every other chain has one
+        code.Split("let batchedQuery = documentSession.CreateBatchQuery()").Length.ShouldBe(4);
+        code.Split("do! batchedQuery.Execute(cancellation)").Length.ShouldBe(4);
+        code.ShouldContain("let ledgers_BatchItem = batchedQuery.Query<WolverineMartenAggregateFSharpSample.Ledger>().ToList()");
+        code.ShouldContain("let! ledgers = ledgers_BatchItem");
+
+        code.ShouldContain("let stream_ledger_BatchItem = batchedQuery.Events.FetchForWriting<WolverineMartenAggregateFSharpSample.Ledger, WolverineMartenAggregateFSharpSample.LedgerCode>(");
+        code.ShouldContain("let! stream_ledger = stream_ledger_BatchItem");
+        code.ShouldContain("let counter_BatchItem = batchedQuery.Events.FetchLatest<WolverineMartenAggregateFSharpSample.Counter>(");
+        code.ShouldContain("let! counter = counter_BatchItem");
+        code.ShouldContain("then System.Threading.Tasks.Task.FromResult<WolverineMartenAggregateFSharpSample.Ledger>(Unchecked.defaultof<WolverineMartenAggregateFSharpSample.Ledger>) else batchedQuery.Events.FetchLatest<");
+    }
+
     private static async Task<(int ExitCode, string Output)> RunDotnetAsync(string arguments)
     {
         var info = new ProcessStartInfo("dotnet", arguments)

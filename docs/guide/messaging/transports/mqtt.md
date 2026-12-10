@@ -601,6 +601,31 @@ opts.UseMqtt(mqtt => mqtt.WithClientOptions(client => client.WithTcpServer("shar
             MqttJwtAuthenticationOptions.CustomJwt));
 ```
 
+### Token Refresh, Reconnects and Failures <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+
+Wolverine asks your token callback for a new token in two places:
+
+* **On the refresh period, while connected.** The new token is sent to the broker as an MQTT v5 re-authentication on
+  the open connection.
+* **Before every connection attempt.** This covers the first connection and every automatic reconnect after a network
+  blip or broker restart. A reconnect presents a current token, never the one the application started with, so it
+  isn't refused once that token has expired.
+
+Failures don't stop the refresh:
+
+* If the callback throws or the broker refuses a re-authentication, Wolverine logs it and retries after 1, 2, 5, 10
+  and then every 30 seconds, never waiting longer than the refresh period. Once a refresh succeeds it goes back to the
+  refresh period.
+* If the callback fails before a reconnect, Wolverine logs a warning and tries the connection with the last token it
+  has. The managed client keeps retrying the connection.
+* A failure to get the very first token at startup still fails the application's startup.
+
+The callback is called once per connection attempt, so a client that keeps reconnecting during a broker outage asks
+for a token on each attempt. Most token sources cache a token until it is close to expiring, which keeps that cheap.
+All of this applies to named brokers and to each broker-per-tenant connection as well.
+
 ## Broker per Tenant
 
 Named brokers (above) are a *static* topology: you pin specific endpoints to a specific broker by name at

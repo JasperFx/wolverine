@@ -6,7 +6,9 @@ open Microsoft.Extensions.Logging
 open System
 open System.Threading
 open System.Threading.Tasks
+open Wolverine.Marten
 open Wolverine.Marten.Publishing
+open Wolverine.Persistence
 open Wolverine.Runtime
 open Wolverine.Runtime.Handlers
 
@@ -60,8 +62,8 @@ type RenameProductCommandHandler878548494(loggerForMessage: Microsoft.Extensions
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.RenameProductHandler") |> ignore
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.RenameProductHandler") |> ignore
             // Verify that WolverineMartenFSharpSample.Product exists
-            let! docExists1 = documentSession.CheckExistsAsync<WolverineMartenFSharpSample.Product>((context.Envelope.Message :?> WolverineMartenFSharpSample.RenameProductCommand).ProductId, cancellation)
-            if not docExists1 then
+            let! docExists2 = documentSession.CheckExistsAsync<WolverineMartenFSharpSample.Product>((context.Envelope.Message :?> WolverineMartenFSharpSample.RenameProductCommand).ProductId, cancellation)
+            if not docExists2 then
                 Microsoft.Extensions.Logging.LoggerExtensions.LogWarning((_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "Marten data requirement failure: {Message}", [| box "No Product with the specified identity exists" |])
                 raise (Wolverine.Persistence.RequiredDataMissingException("No Product with the specified identity exists"))
             
@@ -76,5 +78,721 @@ type RenameProductCommandHandler878548494(loggerForMessage: Microsoft.Extensions
             // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
             do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
 
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type CountProductsHandler135186409(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let countProducts = context.Envelope.Message :?> WolverineMartenFSharpSample.CountProducts
+
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.CountProductsHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.CountProductsHandler") |> ignore
+            // Read every Product in the database
+            let! products = Marten.QueryableExtensions.ToListAsync((documentSession :> Marten.IQuerySession).Query<WolverineMartenFSharpSample.Product>(), cancellation)
+            
+            // The actual message execution
+            WolverineMartenFSharpSample.CountProductsHandler.Handle(countProducts, products)
+
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type CountCatalogHandler1032775878(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let countCatalog = context.Envelope.Message :?> WolverineMartenFSharpSample.CountCatalog
+
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.CountCatalogHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.CountCatalogHandler") |> ignore
+            let batchedQuery = documentSession.CreateBatchQuery()
+
+            let products_BatchItem = batchedQuery.Query<WolverineMartenFSharpSample.Product>().ToList()
+
+            let suppliers_BatchItem = batchedQuery.Query<WolverineMartenFSharpSample.Supplier>().ToList()
+
+            do! batchedQuery.Execute(cancellation)
+
+
+            // Every Product, from the batched query
+            let! products = products_BatchItem
+            // Every Supplier, from the batched query
+            let! suppliers = suppliers_BatchItem
+            
+            // The actual message execution
+            WolverineMartenFSharpSample.CountCatalogHandler.Handle(countCatalog, products, suppliers)
+
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type ListAllProductsHandler812010839(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let listAllProducts = context.Envelope.Message :?> WolverineMartenFSharpSample.ListAllProducts
+
+            let allProductsPlan = WolverineMartenFSharpSample.ListAllProductsHandler.Load(listAllProducts)
+            let! allProductsPlan_result = (documentSession :> Marten.IQuerySession).QueryByPlanAsync<System.Collections.Generic.IReadOnlyList<WolverineMartenFSharpSample.Product>>(allProductsPlan, cancellation)
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.ListAllProductsHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.ListAllProductsHandler") |> ignore
+            
+            // The actual message execution
+            WolverineMartenFSharpSample.ListAllProductsHandler.Handle(listAllProducts, allProductsPlan_result)
+
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type ListProductsAndSuppliersHandler843475538(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let listProductsAndSuppliers = context.Envelope.Message :?> WolverineMartenFSharpSample.ListProductsAndSuppliers
+
+            let allProductsPlan = WolverineMartenFSharpSample.ListProductsAndSuppliersHandler.Load(listProductsAndSuppliers)
+            let batchedQuery = documentSession.CreateBatchQuery()
+
+            let allProductsPlan_BatchItem = batchedQuery.QueryByPlan<System.Collections.Generic.IReadOnlyList<WolverineMartenFSharpSample.Product>>((allProductsPlan :> Marten.IBatchQueryPlan<System.Collections.Generic.IReadOnlyList<WolverineMartenFSharpSample.Product>>))
+
+            let suppliers_BatchItem = batchedQuery.Query<WolverineMartenFSharpSample.Supplier>().ToList()
+
+            do! batchedQuery.Execute(cancellation)
+
+
+            let! allProductsPlan_result = allProductsPlan_BatchItem
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.ListProductsAndSuppliersHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.ListProductsAndSuppliersHandler") |> ignore
+            // Every Supplier, from the batched query
+            let! suppliers = suppliers_BatchItem
+            
+            // The actual message execution
+            WolverineMartenFSharpSample.ListProductsAndSuppliersHandler.Handle(listProductsAndSuppliers, allProductsPlan_result, suppliers)
+
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type FindProductsNamedHandler1279109356(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let findProductsNamed = context.Envelope.Message :?> WolverineMartenFSharpSample.FindProductsNamed
+
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.FindProductsNamedHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.FindProductsNamedHandler") |> ignore
+            let products_spec = new WolverineMartenFSharpSample.ProductsNamedPlan()
+            products_spec.Name <- (context.Envelope.Message :?> WolverineMartenFSharpSample.FindProductsNamed).Name
+            let! products = (documentSession :> Marten.IQuerySession).QueryByPlanAsync<System.Collections.Generic.IReadOnlyList<WolverineMartenFSharpSample.Product>>(products_spec, cancellation)
+            
+            // The actual message execution
+            WolverineMartenFSharpSample.FindProductsNamedHandler.Handle(findProductsNamed, products)
+
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type RequireProductHandler1136560450(loggerForMessage: Microsoft.Extensions.Logging.ILogger<WolverineMartenFSharpSample.RequireProduct>, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _loggerForMessage = loggerForMessage
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let requireProduct = context.Envelope.Message :?> WolverineMartenFSharpSample.RequireProduct
+
+            let martenDataRequirement = WolverineMartenFSharpSample.RequireProductHandler.Before(requireProduct)
+            // Evaluate Marten data requirement(s)
+            do! martenDataRequirement.CheckAsync(documentSession, (_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), cancellation)
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.RequireProductHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.RequireProductHandler") |> ignore
+            
+            // The actual message execution
+            WolverineMartenFSharpSample.RequireProductHandler.Handle(requireProduct)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type RequireProductBesideSuppliersHandler521612609(loggerForMessage: Microsoft.Extensions.Logging.ILogger<WolverineMartenFSharpSample.RequireProductBesideSuppliers>, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _loggerForMessage = loggerForMessage
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let requireProductBesideSuppliers = context.Envelope.Message :?> WolverineMartenFSharpSample.RequireProductBesideSuppliers
+
+            let martenDataRequirement = WolverineMartenFSharpSample.RequireProductBesideSuppliersHandler.Before(requireProductBesideSuppliers)
+            let batchedQuery = documentSession.CreateBatchQuery()
+
+            martenDataRequirement.RegisterInBatch(batchedQuery)
+
+            let suppliers_BatchItem = batchedQuery.Query<WolverineMartenFSharpSample.Supplier>().ToList()
+
+            do! batchedQuery.Execute(cancellation)
+
+
+            // Evaluate Marten data requirement(s)
+            do! martenDataRequirement.CheckFromBatch((_loggerForMessage :> Microsoft.Extensions.Logging.ILogger))
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.RequireProductBesideSuppliersHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.RequireProductBesideSuppliersHandler") |> ignore
+            // Every Supplier, from the batched query
+            let! suppliers = suppliers_BatchItem
+            
+            // The actual message execution
+            WolverineMartenFSharpSample.RequireProductBesideSuppliersHandler.Handle(requireProductBesideSuppliers, suppliers)
+
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type RequireProductsBesideSuppliersHandler1403440886(loggerForMessage: Microsoft.Extensions.Logging.ILogger<WolverineMartenFSharpSample.RequireProductsBesideSuppliers>, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _loggerForMessage = loggerForMessage
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let requireProductsBesideSuppliers = context.Envelope.Message :?> WolverineMartenFSharpSample.RequireProductsBesideSuppliers
+
+            let martenDataRequirementIEnumerable = WolverineMartenFSharpSample.RequireProductsBesideSuppliersHandler.Before(requireProductsBesideSuppliers)
+            let batchedQuery = documentSession.CreateBatchQuery()
+
+            let materializedDataReqs4 = System.Collections.Generic.List<Wolverine.Marten.Requirements.IMartenDataRequirement>()
+            for dataReq4 in martenDataRequirementIEnumerable do
+                dataReq4.RegisterInBatch(batchedQuery)
+                materializedDataReqs4.Add(dataReq4)
+
+            let suppliers_BatchItem = batchedQuery.Query<WolverineMartenFSharpSample.Supplier>().ToList()
+
+            do! batchedQuery.Execute(cancellation)
+
+
+            // Evaluate Marten data requirement(s)
+            for dataReqCheck4 in materializedDataReqs4 do
+                do! dataReqCheck4.CheckFromBatch((_loggerForMessage :> Microsoft.Extensions.Logging.ILogger))
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.RequireProductsBesideSuppliersHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.RequireProductsBesideSuppliersHandler") |> ignore
+            // Every Supplier, from the batched query
+            let! suppliers = suppliers_BatchItem
+            
+            // The actual message execution
+            WolverineMartenFSharpSample.RequireProductsBesideSuppliersHandler.Handle(requireProductsBesideSuppliers, suppliers)
+
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type StartShipmentHandler1178198926(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let startShipment = context.Envelope.Message :?> WolverineMartenFSharpSample.StartShipment
+
+            // Application-specific Open Telemetry auditing
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("ShipmentSagaId", startShipment.ShipmentSagaId) |> ignore
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.ShipmentSaga") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.ShipmentSaga") |> ignore
+            
+            // The actual message execution
+            let outgoing1 = WolverineMartenFSharpSample.ShipmentSaga.Start(startShipment)
+
+            context.SetSagaId(startShipment.ShipmentSagaId)
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", startShipment.ShipmentSagaId.ToString()) |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "WolverineMartenFSharpSample.ShipmentSaga") |> ignore
+            if not (outgoing1.IsCompleted()) then
+                (outgoing1 :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                
+                // Register the document operation with the current session
+                documentSession.Insert<WolverineMartenFSharpSample.ShipmentSaga>(outgoing1)
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type ShipShipmentHandler439051440(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let shipShipment = context.Envelope.Message :?> WolverineMartenFSharpSample.ShipShipment
+
+            // Application-specific Open Telemetry auditing
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("ShipmentSagaId", shipShipment.ShipmentSagaId) |> ignore
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.ShipmentSaga") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.ShipmentSaga") |> ignore
+            let mutable sagaId = shipShipment.ShipmentSagaId
+            if sagaId = Unchecked.defaultof<System.Guid> then
+                match System.Guid.TryParse(context.Envelope.SagaId) with
+                    | true, parsed -> sagaId <- parsed
+                    | _ -> sagaId <- shipShipment.ShipmentSagaId
+            if sagaId = Unchecked.defaultof<System.Guid> then
+                raise (Wolverine.Persistence.Sagas.IndeterminateSagaStateIdException(context.Envelope, typeof<WolverineMartenFSharpSample.ShipmentSaga>, "ShipmentSagaId"))
+            
+            // Try to load the existing saga document
+            let! shipmentSaga_sagaId = documentSession.LoadAsync<WolverineMartenFSharpSample.ShipmentSaga>(sagaId, cancellation)
+            // WolverineMartenFSharpSample.ShipmentSaga implements JasperFx.IRevisioned, so Wolverine will try to update based on the revision as a concurrency protection
+            let expectedSagaRevision = if isNull (box shipmentSaga_sagaId) then 0L else int64 shipmentSaga_sagaId.Version + 1L
+            if isNull (box shipmentSaga_sagaId) then
+                raise (Wolverine.Persistence.Sagas.UnknownSagaException(typeof<WolverineMartenFSharpSample.ShipmentSaga>, sagaId))
+            else
+                context.SetSagaId(sagaId)
+                if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                    (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", sagaId.ToString()) |> ignore
+                    (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "WolverineMartenFSharpSample.ShipmentSaga") |> ignore
+                
+                // The actual message execution
+                shipmentSaga_sagaId.Handle(shipShipment)
+
+                // Delete the saga if completed, otherwise update it
+                if shipmentSaga_sagaId.IsCompleted() then
+                    
+                    // Register the document operation with the current session
+                    documentSession.Delete<WolverineMartenFSharpSample.ShipmentSaga>(shipmentSaga_sagaId)
+                else
+                    (shipmentSaga_sagaId :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                    
+                    // Register the document operation with the current session against the expected *final* revision
+                    documentSession.UpdateRevision(shipmentSaga_sagaId, expectedSagaRevision)
+                
+                // Save all pending changes to this Marten session
+                do! documentSession.SaveChangesAsync(cancellation)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type AuditShipmentHandler890834557(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let auditShipment = context.Envelope.Message :?> WolverineMartenFSharpSample.AuditShipment
+
+            // Application-specific Open Telemetry auditing
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("ShipmentSagaId", auditShipment.ShipmentSagaId) |> ignore
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.ShipmentSaga") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.ShipmentSaga") |> ignore
+            // Read every Supplier in the database
+            let! suppliers = Marten.QueryableExtensions.ToListAsync((documentSession :> Marten.IQuerySession).Query<WolverineMartenFSharpSample.Supplier>(), cancellation)
+            let mutable sagaId = auditShipment.ShipmentSagaId
+            if sagaId = Unchecked.defaultof<System.Guid> then
+                match System.Guid.TryParse(context.Envelope.SagaId) with
+                    | true, parsed -> sagaId <- parsed
+                    | _ -> sagaId <- auditShipment.ShipmentSagaId
+            if sagaId = Unchecked.defaultof<System.Guid> then
+                raise (Wolverine.Persistence.Sagas.IndeterminateSagaStateIdException(context.Envelope, typeof<WolverineMartenFSharpSample.ShipmentSaga>, "ShipmentSagaId"))
+            
+            // Try to load the existing saga document
+            let! shipmentSaga_sagaId = documentSession.LoadAsync<WolverineMartenFSharpSample.ShipmentSaga>(sagaId, cancellation)
+            // WolverineMartenFSharpSample.ShipmentSaga implements JasperFx.IRevisioned, so Wolverine will try to update based on the revision as a concurrency protection
+            let expectedSagaRevision = if isNull (box shipmentSaga_sagaId) then 0L else int64 shipmentSaga_sagaId.Version + 1L
+            if isNull (box shipmentSaga_sagaId) then
+                raise (Wolverine.Persistence.Sagas.UnknownSagaException(typeof<WolverineMartenFSharpSample.ShipmentSaga>, sagaId))
+            else
+                context.SetSagaId(sagaId)
+                if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                    (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", sagaId.ToString()) |> ignore
+                    (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "WolverineMartenFSharpSample.ShipmentSaga") |> ignore
+                
+                // The actual message execution
+                shipmentSaga_sagaId.Handle(auditShipment, suppliers)
+
+                // Delete the saga if completed, otherwise update it
+                if shipmentSaga_sagaId.IsCompleted() then
+                    
+                    // Register the document operation with the current session
+                    documentSession.Delete<WolverineMartenFSharpSample.ShipmentSaga>(shipmentSaga_sagaId)
+                else
+                    (shipmentSaga_sagaId :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                    
+                    // Register the document operation with the current session against the expected *final* revision
+                    documentSession.UpdateRevision(shipmentSaga_sagaId, expectedSagaRevision)
+                
+                // Save all pending changes to this Marten session
+                do! documentSession.SaveChangesAsync(cancellation)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type ReserveSeatHandler552274925(martenDeduplicator: Wolverine.Marten.IMartenDeduplicator, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _martenDeduplicator = martenDeduplicator
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let reserveSeat = context.Envelope.Message :?> WolverineMartenFSharpSample.ReserveSeat
+
+            let missingDeduplicationId = System.String.IsNullOrWhiteSpace((context.Envelope.Message :?> WolverineMartenFSharpSample.ReserveSeat).RequestId)
+            if missingDeduplicationId then
+                raise (Wolverine.Persistence.MissingDeduplicationIdException("Message Handler for WolverineMartenFSharpSample.ReserveSeat"))
+            // GH-4505: has this logical deduplication id already been claimed?
+            let! isDuplicateMessage = if System.String.IsNullOrWhiteSpace((context.Envelope.Message :?> WolverineMartenFSharpSample.ReserveSeat).RequestId) then System.Threading.Tasks.Task.FromResult(false) else _martenDeduplicator.HasClaimAsync(documentSession, (context.Envelope.Message :?> WolverineMartenFSharpSample.ReserveSeat).RequestId, null, cancellation)
+            // GH-4180: this logical deduplication id has already been handled, so discard this message
+            if isDuplicateMessage then
+                Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Duplicate, "WolverineMartenFSharpSample.ReserveSeatHandler")
+                ()
+            else
+                // GH-4505: claim the logical deduplication id inside this Marten transaction
+                if not (System.String.IsNullOrWhiteSpace((context.Envelope.Message :?> WolverineMartenFSharpSample.ReserveSeat).RequestId)) then
+                    _martenDeduplicator.QueueClaim(documentSession, (context.Envelope.Message :?> WolverineMartenFSharpSample.ReserveSeat).RequestId, System.Nullable<System.TimeSpan>(System.TimeSpan.FromTicks(6000000000L)), null)
+                // GH-5166: tells a failed commit apart from a failure before or after it
+                let deduplicationCommit = Wolverine.Marten.DatabaseCommitMarker.Enlist(documentSession)
+                try
+                    try
+                        if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.ReserveSeatHandler") |> ignore
+                            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.ReserveSeatHandler") |> ignore
+                        
+                        // The actual message execution
+                        WolverineMartenFSharpSample.ReserveSeatHandler.Handle(reserveSeat, documentSession)
+
+                        
+                        // Save all pending changes to this Marten session
+                        do! documentSession.SaveChangesAsync(cancellation)
+
+                        
+                        // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+                        do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+                    with
+                    | duplicateClaimException when Wolverine.Marten.MartenDeduplicationFailures.IsDuplicateDeduplicationClaim(duplicateClaimException) ->
+                        // GH-4505: a concurrent caller committed this logical id first
+                        let duplicateClaimLostTheRace = true
+                        // GH-4180: this logical deduplication id has already been handled, so discard this message
+                        if duplicateClaimLostTheRace then
+                            Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Duplicate, "WolverineMartenFSharpSample.ReserveSeatHandler")
+                            ()
+                        else
+                            ()
+                    | duplicateClaimException when deduplicationCommit.CommitStarted && not deduplicationCommit.Committed ->
+                        // GH-5166: the commit failed on something else first, such as a stream version; did a concurrent caller with this id win?
+                        let! duplicateClaimWonElsewhere = Wolverine.Marten.MartenDeduplicationFailures.IsClaimedAfterFailedCommitAsync(_martenDeduplicator, documentSession, (context.Envelope.Message :?> WolverineMartenFSharpSample.ReserveSeat).RequestId, null)
+                        if not duplicateClaimWonElsewhere then
+                            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(duplicateClaimException).Throw()
+                        else
+                            let duplicateClaimLostTheRace = true
+                            // GH-4180: this logical deduplication id has already been handled, so discard this message
+                            if duplicateClaimLostTheRace then
+                                Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Duplicate, "WolverineMartenFSharpSample.ReserveSeatHandler")
+                                ()
+                            else
+                                ()
+                finally
+                    if deduplicationCommit.Committed && not (System.String.IsNullOrWhiteSpace((context.Envelope.Message :?> WolverineMartenFSharpSample.ReserveSeat).RequestId)) then
+                        Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Claimed, "WolverineMartenFSharpSample.ReserveSeatHandler")
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type ReserveSeatBesideSuppliersHandler959777148(martenDeduplicator: Wolverine.Marten.IMartenDeduplicator, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _martenDeduplicator = martenDeduplicator
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let reserveSeatBesideSuppliers = context.Envelope.Message :?> WolverineMartenFSharpSample.ReserveSeatBesideSuppliers
+
+            let missingDeduplicationId = System.String.IsNullOrWhiteSpace((context.Envelope.Message :?> WolverineMartenFSharpSample.ReserveSeatBesideSuppliers).RequestId)
+            if missingDeduplicationId then
+                raise (Wolverine.Persistence.MissingDeduplicationIdException("Message Handler for WolverineMartenFSharpSample.ReserveSeatBesideSuppliers"))
+            let batchedQuery = documentSession.CreateBatchQuery()
+
+            let isDuplicateMessage_BatchItem = batchedQuery.AddItem(_martenDeduplicator.ClaimExistsQuery((context.Envelope.Message :?> WolverineMartenFSharpSample.ReserveSeatBesideSuppliers).RequestId, null))
+
+            let suppliers_BatchItem = batchedQuery.Query<WolverineMartenFSharpSample.Supplier>().ToList()
+
+            do! batchedQuery.Execute(cancellation)
+
+
+            // GH-4505: has this logical deduplication id already been claimed?
+            let! isDuplicateMessage = isDuplicateMessage_BatchItem
+            // GH-4180: this logical deduplication id has already been handled, so discard this message
+            if isDuplicateMessage then
+                Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Duplicate, "WolverineMartenFSharpSample.ReserveSeatBesideSuppliersHandler")
+                ()
+            else
+                // GH-4505: claim the logical deduplication id inside this Marten transaction
+                if not (System.String.IsNullOrWhiteSpace((context.Envelope.Message :?> WolverineMartenFSharpSample.ReserveSeatBesideSuppliers).RequestId)) then
+                    _martenDeduplicator.QueueClaim(documentSession, (context.Envelope.Message :?> WolverineMartenFSharpSample.ReserveSeatBesideSuppliers).RequestId, null)
+                // GH-5166: tells a failed commit apart from a failure before or after it
+                let deduplicationCommit = Wolverine.Marten.DatabaseCommitMarker.Enlist(documentSession)
+                try
+                    try
+                        if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.ReserveSeatBesideSuppliersHandler") |> ignore
+                            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.ReserveSeatBesideSuppliersHandler") |> ignore
+                        // Every Supplier, from the batched query
+                        let! suppliers = suppliers_BatchItem
+                        
+                        // The actual message execution
+                        WolverineMartenFSharpSample.ReserveSeatBesideSuppliersHandler.Handle(reserveSeatBesideSuppliers, documentSession, suppliers)
+
+                        
+                        // Save all pending changes to this Marten session
+                        do! documentSession.SaveChangesAsync(cancellation)
+
+                        
+                        // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+                        do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+                    with
+                    | duplicateClaimException when Wolverine.Marten.MartenDeduplicationFailures.IsDuplicateDeduplicationClaim(duplicateClaimException) ->
+                        // GH-4505: a concurrent caller committed this logical id first
+                        let duplicateClaimLostTheRace = true
+                        // GH-4180: this logical deduplication id has already been handled, so discard this message
+                        if duplicateClaimLostTheRace then
+                            Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Duplicate, "WolverineMartenFSharpSample.ReserveSeatBesideSuppliersHandler")
+                            ()
+                        else
+                            ()
+                    | duplicateClaimException when deduplicationCommit.CommitStarted && not deduplicationCommit.Committed ->
+                        // GH-5166: the commit failed on something else first, such as a stream version; did a concurrent caller with this id win?
+                        let! duplicateClaimWonElsewhere = Wolverine.Marten.MartenDeduplicationFailures.IsClaimedAfterFailedCommitAsync(_martenDeduplicator, documentSession, (context.Envelope.Message :?> WolverineMartenFSharpSample.ReserveSeatBesideSuppliers).RequestId, null)
+                        if not duplicateClaimWonElsewhere then
+                            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(duplicateClaimException).Throw()
+                        else
+                            let duplicateClaimLostTheRace = true
+                            // GH-4180: this logical deduplication id has already been handled, so discard this message
+                            if duplicateClaimLostTheRace then
+                                Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Duplicate, "WolverineMartenFSharpSample.ReserveSeatBesideSuppliersHandler")
+                                ()
+                            else
+                                ()
+                finally
+                    if deduplicationCommit.Committed && not (System.String.IsNullOrWhiteSpace((context.Envelope.Message :?> WolverineMartenFSharpSample.ReserveSeatBesideSuppliers).RequestId)) then
+                        Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Claimed, "WolverineMartenFSharpSample.ReserveSeatBesideSuppliersHandler")
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type LogVisitHandler1130075(messageDeduplicator: Wolverine.Persistence.IMessageDeduplicator) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _messageDeduplicator = messageDeduplicator
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // The actual message body
+            let logVisit = context.Envelope.Message :?> WolverineMartenFSharpSample.LogVisit
+
+            let! isDuplicateMessageClaimed = if System.String.IsNullOrWhiteSpace((context.Envelope.Message :?> WolverineMartenFSharpSample.LogVisit).RequestId) then System.Threading.Tasks.ValueTask<bool>(true) else Wolverine.Persistence.MessageDeduplicatorExtensions.TryClaimForEnvelopeAsync(_messageDeduplicator, (context.Envelope.Message :?> WolverineMartenFSharpSample.LogVisit).RequestId, context.Envelope, System.Nullable<System.TimeSpan>(), null, cancellation)
+            let isDuplicateMessage = not isDuplicateMessageClaimed
+            // GH-4180: this logical deduplication id has already been handled, so discard this message
+            if isDuplicateMessage then
+                Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Duplicate, "WolverineMartenFSharpSample.LogVisitHandler")
+                ()
+            else
+                try
+                    if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                        (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.LogVisitHandler") |> ignore
+                        (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.LogVisitHandler") |> ignore
+                    
+                    // The actual message execution
+                    WolverineMartenFSharpSample.LogVisitHandler.Handle(logVisit)
+
+                    if not (System.String.IsNullOrWhiteSpace((context.Envelope.Message :?> WolverineMartenFSharpSample.LogVisit).RequestId)) then
+                        Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Claimed, "WolverineMartenFSharpSample.LogVisitHandler")
+                with deduplicatedExecutionException ->
+                    if not (System.String.IsNullOrWhiteSpace((context.Envelope.Message :?> WolverineMartenFSharpSample.LogVisit).RequestId)) then
+                        do! _messageDeduplicator.ReleaseAsync((context.Envelope.Message :?> WolverineMartenFSharpSample.LogVisit).RequestId, null, cancellation)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(deduplicatedExecutionException).Throw()
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type LogVisitFromEnvelopeHandlerHandler1671335889(messageDeduplicator: Wolverine.Persistence.IMessageDeduplicator) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _messageDeduplicator = messageDeduplicator
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            let deduplicationId = if isNull context.Envelope then null else context.Envelope.DeduplicationId
+            // GH-5133: this message type has more than one handler chain, so the deduplication id is scoped to this one
+            let chainDeduplicationId = if System.String.IsNullOrWhiteSpace(deduplicationId) then deduplicationId else deduplicationId + "|h:6e637e0e"
+            // The actual message body
+            let logVisitFromEnvelope = context.Envelope.Message :?> WolverineMartenFSharpSample.LogVisitFromEnvelope
+
+            let missingDeduplicationId = System.String.IsNullOrWhiteSpace(chainDeduplicationId)
+            if missingDeduplicationId then
+                raise (Wolverine.Persistence.MissingDeduplicationIdException("Message Handler for WolverineMartenFSharpSample.LogVisitFromEnvelope using WolverineMartenFSharpSample.LogVisitFromEnvelopeHandler"))
+            let! isDuplicateMessageClaimed = if System.String.IsNullOrWhiteSpace(chainDeduplicationId) then System.Threading.Tasks.ValueTask<bool>(true) else Wolverine.Persistence.MessageDeduplicatorExtensions.TryClaimForEnvelopeAsync(_messageDeduplicator, chainDeduplicationId, context.Envelope, System.Nullable<System.TimeSpan>(), null, cancellation)
+            let isDuplicateMessage = not isDuplicateMessageClaimed
+            // GH-4180: this logical deduplication id has already been handled, so discard this message
+            if isDuplicateMessage then
+                Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Duplicate, "WolverineMartenFSharpSample.LogVisitFromEnvelopeHandler")
+                ()
+            else
+                try
+                    if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                        (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.LogVisitFromEnvelopeHandler") |> ignore
+                        (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.LogVisitFromEnvelopeHandler") |> ignore
+                    
+                    // The actual message execution
+                    WolverineMartenFSharpSample.LogVisitFromEnvelopeHandler.Handle(logVisitFromEnvelope)
+
+                    if not (System.String.IsNullOrWhiteSpace(chainDeduplicationId)) then
+                        Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Claimed, "WolverineMartenFSharpSample.LogVisitFromEnvelopeHandler")
+                with deduplicatedExecutionException ->
+                    if not (System.String.IsNullOrWhiteSpace(chainDeduplicationId)) then
+                        do! _messageDeduplicator.ReleaseAsync(chainDeduplicationId, null, cancellation)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(deduplicatedExecutionException).Throw()
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type CountVisitFromEnvelopeHandlerHandler1866554902(messageDeduplicator: Wolverine.Persistence.IMessageDeduplicator) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _messageDeduplicator = messageDeduplicator
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            let deduplicationId = if isNull context.Envelope then null else context.Envelope.DeduplicationId
+            // GH-5133: this message type has more than one handler chain, so the deduplication id is scoped to this one
+            let chainDeduplicationId = if System.String.IsNullOrWhiteSpace(deduplicationId) then deduplicationId else deduplicationId + "|h:f31c9b83"
+            // The actual message body
+            let logVisitFromEnvelope = context.Envelope.Message :?> WolverineMartenFSharpSample.LogVisitFromEnvelope
+
+            let missingDeduplicationId = System.String.IsNullOrWhiteSpace(chainDeduplicationId)
+            if missingDeduplicationId then
+                raise (Wolverine.Persistence.MissingDeduplicationIdException("Message Handler for WolverineMartenFSharpSample.LogVisitFromEnvelope using WolverineMartenFSharpSample.CountVisitFromEnvelopeHandler"))
+            let! isDuplicateMessageClaimed = if System.String.IsNullOrWhiteSpace(chainDeduplicationId) then System.Threading.Tasks.ValueTask<bool>(true) else Wolverine.Persistence.MessageDeduplicatorExtensions.TryClaimForEnvelopeAsync(_messageDeduplicator, chainDeduplicationId, context.Envelope, System.Nullable<System.TimeSpan>(), null, cancellation)
+            let isDuplicateMessage = not isDuplicateMessageClaimed
+            // GH-4180: this logical deduplication id has already been handled, so discard this message
+            if isDuplicateMessage then
+                Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Duplicate, "WolverineMartenFSharpSample.CountVisitFromEnvelopeHandler")
+                ()
+            else
+                try
+                    if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                        (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.CountVisitFromEnvelopeHandler") |> ignore
+                        (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.CountVisitFromEnvelopeHandler") |> ignore
+                    
+                    // The actual message execution
+                    WolverineMartenFSharpSample.CountVisitFromEnvelopeHandler.Handle(logVisitFromEnvelope)
+
+                    if not (System.String.IsNullOrWhiteSpace(chainDeduplicationId)) then
+                        Wolverine.Runtime.MessageDeduplicationOutcomes.Record(context, Wolverine.Persistence.DeduplicatedExecutionOutcome.Claimed, "WolverineMartenFSharpSample.CountVisitFromEnvelopeHandler")
+                with deduplicatedExecutionException ->
+                    if not (System.String.IsNullOrWhiteSpace(chainDeduplicationId)) then
+                        do! _messageDeduplicator.ReleaseAsync(chainDeduplicationId, null, cancellation)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(deduplicatedExecutionException).Throw()
         }
 

@@ -12,7 +12,7 @@ namespace Wolverine.Configuration.EventModeling.Scaffolding;
 
 public class ScaffoldInput : NetCoreInput
 {
-    [Description("Directory the skeletons are written under, in Features/<Chapter>/ as bobcat import-event-model lays them out; defaults to the current directory")]
+    [Description("Directory the skeletons are written under, in Features/<Chapter>/ as critterstack import-event-model lays them out; defaults to the current directory")]
     [FlagAlias("output", 'o')]
     public string? OutputFlag { get; set; }
 
@@ -20,14 +20,16 @@ public class ScaffoldInput : NetCoreInput
     [FlagAlias("namespace", 'n')]
     public string? NamespaceFlag { get; set; }
 
+    // GH-6421. Long form only: -n is --namespace
     [Description("Which of the application's Event Models to scaffold, when it hosts more than one")]
+    [FlagAlias("name", true)]
     public string? NameFlag { get; set; }
 
     [Description("Report what would be written without writing anything")]
     [FlagAlias("dry-run", 'd')]
     public bool DryRunFlag { get; set; }
 
-    [Description("Write the plan to stdout as JSON -- every file, and every notice with a stable code -- for tooling such as Stoat, instead of the text report")]
+    [Description("Write the plan to stdout as JSON -- every file, and every notice with a stable code -- for tooling such as critterstack, instead of the text report")]
     [FlagAlias("json")]
     public bool JsonFlag { get; set; }
 

@@ -1702,7 +1702,7 @@ flowchart TD
     msg_ReportExportReady --> Handle_ReportExportReady
     Handle_ReportExportReady -.-> runtime
     subgraph legend["Legend"]
-        legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>A timeout that finds no saga, or a completed one, is dropped<br/>Messages a method sends through IMessageBus, rather than returns, are not shown"]
+        legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>A timeout that finds no saga, or a completed one, is dropped<br/>Messages a method sends through IMessageBus, rather than returns, are shown only when it declares them with [Sends] or [Schedules]"]
     end
     classDef message fill:#e8f1fb,stroke:#3b78c2,color:#10243e
     classDef timeout fill:#fff4dd,stroke:#c98a00,color:#3d2a00
@@ -1725,14 +1725,106 @@ What the diagram shows:
   only says that more is decided at run time.
 - A **dashed "no saga, or completed" arrow** leads to `NotFound`, which handles a message that finds no saga, or one
   that has already completed. A timeout for a missing saga is dropped.
+- A message the saga [drops when it is missing](#dropping-late-messages), through `[DiscardIfSagaMissing]`,
+  `[SagaMissing(SagaMissingBehavior.Discard)]` or `opts.Policies.WhenSagaIsMissing(SagaMissingBehavior.Discard)`, has
+  a dashed "no saga, or completed" arrow to a **"logged and dropped"** box instead. A message that starts the saga never
+  gets one, since it can't find the saga missing, and neither does a message the saga has a `NotFound` method for.
+  <!-- Jeremy to review -->
+- A timeout that [replaces earlier ones](#replacing-earlier-timeouts), through `[ReplacesEarlierTimeouts]` or its own
+  `TimeoutKey`, says **"replaces earlier ones"** under its name, and the legend adds that the superseded timeout is
+  dropped. <!-- Jeremy to review -->
 - A **`Compensate` method** hangs off the message whose failure it compensates, with a dashed "fails" arrow, and
   points at the undo messages it returns. See [Compensating Failed Steps](#compensating-failed-steps).
 - For an [event-sourced saga](/guide/durability/event-sourced-sagas), the slanted boxes are the **events** each method
   appends to the saga's own stream.
 
 Only what the methods' signatures say can be drawn. A message a handler sends through `IMessageBus` or
-`IMessageContext`, rather than returning it, doesn't appear, and the diagram's legend says so. Prefer returning
-messages if you want them in the picture.
+`IMessageContext`, rather than returning it, is in the method body, and Wolverine never reads a method body. Prefer
+returning messages if you want them in the picture.
+
+### Declaring what a method sends or schedules <Badge type="tip" text="7.0" />
+
+When a method has to send or schedule through the bus, declare it with `[Sends]` or `[Schedules]` from
+`Wolverine.Attributes`:
+
+<!-- snippet: sample_declaring_sends_and_schedules -->
+<a id='snippet-sample_declaring_sends_and_schedules'></a>
+```cs
+public class KitchenTicket : Saga
+{
+    public Guid Id { get; set; }
+
+    public static KitchenTicket Start(OpenKitchenTicket command) => new() { Id = command.KitchenTicketId };
+
+    // Sent through the bus rather than returned, so the signature can't say it
+    [Sends(typeof(KitchenTicketCooked))]
+    public async Task Handle(CookKitchenTicket command, IMessageBus bus)
+        => await bus.PublishAsync(new KitchenTicketCooked(Id));
+
+    [Schedules(typeof(KitchenTicketOverdue))]
+    public async Task Handle(FireKitchenTicket command, IMessageBus bus)
+        => await bus.ScheduleAsync(new KitchenTicketOverdue(Id), TimeSpan.FromMinutes(20));
+
+    public void Handle(KitchenTicketOverdue overdue) => MarkCompleted();
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Acceptance/declaring_sends_and_schedules_6409.cs#L154-L174' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_declaring_sends_and_schedules' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`saga-flow` then draws a solid arrow from `Handle(CookKitchenTicket)` to `KitchenTicketCooked`, and a dashed
+"schedules" arrow from `Handle(FireKitchenTicket)` to a `KitchenTicketOverdue` hexagon, exactly as if the methods had
+returned them. Without a declaration the message isn't drawn, and the legend says that messages sent through
+`IMessageBus` are shown only when they're declared.
+
+Both attributes are purely diagnostic, like [`[Emits]`](/guide/command-line#naming-the-events-a-signature-cannot-carry). Dispatch and code
+generation never read them, so a wrong or stale declaration only makes a diagram disagree with the code. They go on any
+handler, saga or actor method, or on the handler type when every method of it sends the same messages. They're
+additive to what the signature already says, and they accumulate when repeated. The same declarations reach:
+
+- `SagaMethodDescriptor.Messages` and `SagaMethodDescriptor.Scheduled`, so CritterWatch's saga view draws them too.
+- The derived Event Model (`describe-event-model`). A declared message is one of the slice's published messages, and
+  the slice that handles a scheduled one is recorded as "scheduled by" the declaring slice, just like a returned
+  `ScheduledMessage<T>`. A declared message also counts as evidence that its handler is an `Automation`.
+<!-- Jeremy to review -->
+
+### Actors and their reminders <Badge type="tip" text="7.0" />
+
+An [actor](/guide/durability/actors) is drawn like any other saga, and its recurring reminders declared with
+`[ActorReminder]` on the actor type are drawn too. Each one is a **hexagon** for the reminder's message, with the
+reminder's name and how often it repeats under the message name. A dashed **"schedules"** arrow runs to it from each
+method that starts the actor, because every actor gets its declared reminders when it's created. For the `DeviceActor`
+in the [actors guide](/guide/durability/actors#reminders), with
+`[ActorReminder("health-check", typeof(CheckDeviceHealth), IntervalSeconds = 60)]`, that part of the diagram is:
+
+```mermaid
+flowchart TD
+    msg_RegisterDevice(["RegisterDevice"])
+    msg_CheckDeviceHealth{{"CheckDeviceHealth<br/>reminder health-check, every minute"}}
+    subgraph saga_DeviceActor["DeviceActor"]
+        Start_RegisterDevice["Start(RegisterDevice)"]
+        Handle_CheckDeviceHealth["Handle(CheckDeviceHealth)"]
+    end
+    msg_RegisterDevice --> Start_RegisterDevice
+    msg_CheckDeviceHealth --> Handle_CheckDeviceHealth
+    Start_RegisterDevice -.->|"schedules"| msg_CheckDeviceHealth
+```
+
+A reminder on a cron schedule says `cron` and its expression instead of `every`.
+
+A reminder a handler schedules with `ScheduleReminder()`, like `DeviceActor`'s "went-quiet" reminder, is set inside the
+method body. Declare it with `[Schedules]`, using the same reminder name:
+
+```cs
+[Schedules(typeof(DeviceWentQuiet), Reminder = "went-quiet")]
+public void Handle(DeviceReading reading)
+```
+
+The method then gets a dashed "schedules" arrow to a `DeviceWentQuiet` hexagon labelled `reminder went-quiet`, and the
+reminder is listed in `SagaMethodDescriptor.Reminders`. A reminder delivers its message to the actor itself, so the
+host refuses to start when an actor declares a reminder whose message the actor doesn't handle, or names more than one
+message for one reminder, just as it checks `[ActorReminder]`. Without a declaration the reminder isn't drawn, and for
+an actor the legend says reminders are shown only when they're declared.
+<!-- Jeremy to review -->
 
 The diagram is built from the same `SagaDescriptor` metadata that CritterWatch draws its saga view from, so the two
 pictures agree. Each `SagaMessageRole` lists the saga's `Methods` with what each returns, and `SagaDescriptor`

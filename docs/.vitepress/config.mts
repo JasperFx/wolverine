@@ -159,6 +159,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                                 {text: 'HandlerInvocationException', link: '/errors/handler-invocation-exception'},
                                 {text: 'IndeterminateRoutesException', link: '/errors/indeterminate-routes-exception'},
                                 {text: 'IndeterminateSagaStateIdException', link: '/errors/indeterminate-saga-state-id-exception'},
+                                {text: 'InvalidActorException', link: '/errors/invalid-actor-exception'},
                                 {text: 'InvalidEntityLoadUsageException', link: '/errors/invalid-entity-load-usage-exception'},
                                 {text: 'InvalidHandlerException', link: '/errors/invalid-handler-exception'},
                                 {text: 'InvalidListenerConfigurationException', link: '/errors/invalid-listener-configuration-exception'},

@@ -224,3 +224,136 @@ type AuditLedgerByOptionalCodeHandler1937762059(outboxedSessionFactory: Wolverin
 
         }
 
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type DepositAndReadCounterHandler1073413742(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let depositAndReadCounter = context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.DepositAndReadCounter
+
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenAggregateFSharpSample.LedgerHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenAggregateFSharpSample.LedgerHandler") |> ignore
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.stream.natural_key", box (context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.DepositAndReadCounter).Code) |> ignore
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.stream.type", "WolverineMartenAggregateFSharpSample.Ledger") |> ignore
+            let batchedQuery = documentSession.CreateBatchQuery()
+
+            let stream_ledger_BatchItem = batchedQuery.Events.FetchForWriting<WolverineMartenAggregateFSharpSample.Ledger, WolverineMartenAggregateFSharpSample.LedgerCode>((context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.DepositAndReadCounter).Code, (context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.DepositAndReadCounter).Version)
+
+            let counter_BatchItem = batchedQuery.Events.FetchLatest<WolverineMartenAggregateFSharpSample.Counter>((context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.DepositAndReadCounter).CounterId)
+
+            do! batchedQuery.Execute(cancellation)
+
+            // Loading Marten aggregate as part of the aggregate handler workflow
+            let! stream_ledger = stream_ledger_BatchItem
+
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) && not (isNull (box stream_ledger.Aggregate)) then (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.stream.id", stream_ledger.Id.ToString()) |> ignore
+            let! counter = counter_BatchItem
+            
+            // The actual message execution
+            let outgoing1 = WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(depositAndReadCounter, stream_ledger.Aggregate, counter)
+
+            if not (isNull (box outgoing1)) then
+                stream_ledger.AppendOne(outgoing1)
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type AuditLedgerAndCounterHandler141694690(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let auditLedgerAndCounter = context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.AuditLedgerAndCounter
+
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenAggregateFSharpSample.LedgerHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenAggregateFSharpSample.LedgerHandler") |> ignore
+            let batchedQuery = documentSession.CreateBatchQuery()
+
+            let ledger_BatchItem = if isNull (box (context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.AuditLedgerAndCounter).Code) then System.Threading.Tasks.Task.FromResult<WolverineMartenAggregateFSharpSample.Ledger>(Unchecked.defaultof<WolverineMartenAggregateFSharpSample.Ledger>) else batchedQuery.Events.FetchLatest<WolverineMartenAggregateFSharpSample.Ledger, WolverineMartenAggregateFSharpSample.LedgerCode>((context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.AuditLedgerAndCounter).Code.Value)
+
+            let counter_BatchItem = batchedQuery.Events.FetchLatest<WolverineMartenAggregateFSharpSample.Counter>((context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.AuditLedgerAndCounter).CounterId)
+
+            do! batchedQuery.Execute(cancellation)
+
+
+            let! ledger = ledger_BatchItem
+            let! counter = counter_BatchItem
+            
+            // The actual message execution
+            WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(auditLedgerAndCounter, ledger, counter)
+
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type DepositBesideEveryLedgerHandler1174363187(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let depositBesideEveryLedger = context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.DepositBesideEveryLedger
+
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenAggregateFSharpSample.LedgerHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenAggregateFSharpSample.LedgerHandler") |> ignore
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.stream.natural_key", box (context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.DepositBesideEveryLedger).Code) |> ignore
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.stream.type", "WolverineMartenAggregateFSharpSample.Ledger") |> ignore
+            let batchedQuery = documentSession.CreateBatchQuery()
+
+            let stream_ledger_BatchItem = batchedQuery.Events.FetchForWriting<WolverineMartenAggregateFSharpSample.Ledger, WolverineMartenAggregateFSharpSample.LedgerCode>((context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.DepositBesideEveryLedger).Code)
+
+            let ledgers_BatchItem = batchedQuery.Query<WolverineMartenAggregateFSharpSample.Ledger>().ToList()
+
+            do! batchedQuery.Execute(cancellation)
+
+            // Loading Marten aggregate as part of the aggregate handler workflow
+            let! stream_ledger = stream_ledger_BatchItem
+
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) && not (isNull (box stream_ledger.Aggregate)) then (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.stream.id", stream_ledger.Id.ToString()) |> ignore
+            // Every Ledger, from the batched query
+            let! ledgers = ledgers_BatchItem
+            
+            // The actual message execution
+            let outgoing1 = WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(depositBesideEveryLedger, stream_ledger.Aggregate, ledgers)
+
+            if not (isNull (box outgoing1)) then
+                stream_ledger.AppendOne(outgoing1)
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+

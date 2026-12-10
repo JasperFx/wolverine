@@ -15,9 +15,6 @@ namespace Wolverine.Persistence.Codegen;
 /// relational deduplication tables hold the id in a <c>varchar(250)</c>. A message type with a single chain never
 /// gets this frame, so its ids are stored exactly as they always were.
 /// </remarks>
-[FSharpEmit(Skip = true,
-    Reason = "Paired with DeduplicationIdFromEnvelopeFrame, which emits C# only. Logical deduplication is opt-in " +
-             "per chain and unreachable in an F# handler chain that has not opted in.")]
 internal class ScopeHandlerDeduplicationIdFrame : SyncFrame
 {
     private readonly Variable _deduplicationId;
@@ -38,6 +35,15 @@ internal class ScopeHandlerDeduplicationIdFrame : SyncFrame
         writer.Write(
             $"var {Variable.Usage} = string.IsNullOrWhiteSpace({_deduplicationId.Usage}) ? {_deduplicationId.Usage} : {_deduplicationId.Usage} + \"{_scope}\";");
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6414. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("GH-5133: this message type has more than one handler chain, so the deduplication id is scoped to this one");
+        writer.Write(
+            $"let {Variable.Usage} = if System.String.IsNullOrWhiteSpace({_deduplicationId.FSharpUsage}) then {_deduplicationId.FSharpUsage} else {_deduplicationId.FSharpUsage} + \"{_scope}\"");
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)

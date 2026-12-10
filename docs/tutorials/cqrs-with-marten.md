@@ -591,14 +591,8 @@ public sealed class POST_api_incidents_incidentId_category : HttpHandler
             // Reading the request body via JSON deserialization
             var (command, jsonContinue) = await ReadJsonAsync<CategoriseIncident>(httpContext);
             if (jsonContinue == HandlerContinuation.Stop) return;
-            var batchedQuery = documentSession.CreateBatchQuery();
-
-            var stream_incident_BatchItem = batchedQuery.Events.FetchForWriting<Incident>(incidentId, command.Version);
-
-            await batchedQuery.Execute(httpContext.RequestAborted);
-
             // Loading Marten aggregate as part of the aggregate handler workflow
-            var stream_incident = await stream_incident_BatchItem.ConfigureAwait(false);
+            var stream_incident = await documentSession.Events.FetchForWriting<Incident>(incidentId, command.Version, httpContext.RequestAborted);
 
             // (Open Telemetry tagging omitted)
             // 404 if this required object is null

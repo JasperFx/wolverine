@@ -434,6 +434,31 @@ await host.TrackActivity().Timeout(30.Seconds())
     .InvokeMessageAndWaitAsync(command);
 ```
 
+### Exceptions in a stage fail the session <Badge type="tip" text="7.0" /> {#exceptions-in-a-stage-fail-the-session}
+
+<!-- Jeremy to review -->
+A stage added with `AddStage()`, which is how `PauseThenCatchUpOnMartenDaemonActivity()` and the other catch-up
+stages work, runs after the main action and is tracked as part of the same session. From 7.0, an exception a handler
+throws while a stage runs fails the session in the same way as one thrown during the main action: the session throws
+an `AggregateException` holding every exception it recorded, and `AllExceptions()` lists them.
+
+The rules you already use for the main action cover stages as well. `DoNotAssertOnExceptionsDetected()` stops the
+session asserting on exceptions from either, and an exception from a message or envelope the session ignores
+(`IgnoreMessageType<T>()`, `IgnoreEnvelopes()` and the host-wide rules) is ignored in a stage too.
+
+In 6.x a stage's exceptions were dropped, so a projection or a handler that failed during catch-up left the test
+green. To keep that behaviour, for instance while you fix tests that this change turns red, opt out for the session:
+
+```csharp
+await host.TrackActivity()
+    .PauseThenCatchUpOnMartenDaemonActivity()
+    // Exceptions recorded during the catch-up stage don't fail the session
+    .IgnoreExceptionsInStages()
+    .InvokeMessageAndWaitAsync(command);
+```
+
+A stage whose own action throws, or that times out, still fails the session whatever you set here.
+
 ### First-use handler compilation counts against the timeout
 
 With `TypeLoadMode.Dynamic`, the usual setting in development and tests, Wolverine generates and compiles
@@ -1077,6 +1102,29 @@ scheduled message or scheduled retry waits until the test moves the clock past i
 stay on the real clock. Recurring schedules compute their occurrences from the registered `TimeProvider` as well, and
 their agents wait on it, so under a frozen clock the next occurrence fires once the test moves the clock past it
 (GH-6185).
+:::
+
+<!-- Jeremy to review -->
+::: tip Actor reminders play in the window too <Badge type="tip" text="7.0" />
+[Actor reminders](/guide/durability/actors#reminders) come due on the registered `TimeProvider` as well (GH-6410). They
+are held in their slot's memory rather than scheduled as messages, but when the session's clock is the one the
+application reads, `PlayScheduledMessagesAsync(advanceBy:)` plays them with the scheduled messages, in the order they
+come due: the clock moves to each reminder's due time, the reminder goes into its actor's mailbox, and the session
+waits for it and whatever it caused before it looks for the next one. So an actor with a heartbeat every five minutes
+and a deadline twenty minutes out can be walked through both:
+
+```cs
+session = await session.PlayScheduledMessagesAsync(advanceBy: 19.Minutes());
+session.Executed.MessagesOf<Heartbeat>().Count().ShouldBe(3);
+session.Executed.MessagesOf<DeadlineReached>().ShouldBeEmpty();
+
+session = await session.PlayScheduledMessagesAsync(advanceBy: 1.Minutes());
+session.Executed.MessagesOf<DeadlineReached>().Count().ShouldBe(1);
+```
+
+Only the reminders of the slots the initial host owns are played. With a session clock the application doesn't read
+(the third case above), the session can't bring a reminder due; moving a registered `FakeTimeProvider` yourself still
+does, at the slot's next `ReminderPollingTime` poll.
 :::
 
 Here's a saga that polls every five minutes under an overall deadline of an hour:

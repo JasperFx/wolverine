@@ -57,6 +57,13 @@ internal static class UnionResponse
     ///     another case type derives from goes after it, or its arm would swallow the more specific one.
     /// </remarks>
     public static bool TryRead(Type? resourceType, out IReadOnlyList<UnionCase> cases)
+        => TryRead(resourceType, null, out cases);
+
+    /// <param name="sharedStatusCodesRefusedBy">
+    ///     GH-6406. The OpenAPI generators in the application that cannot describe several cases on one status
+    ///     code, or null when there are none. See <see cref="OpenApiGeneratorDetection" />
+    /// </param>
+    public static bool TryRead(Type? resourceType, string? sharedStatusCodesRefusedBy, out IReadOnlyList<UnionCase> cases)
     {
         cases = [];
         if (resourceType == null || !resourceType.IsUnion()) return false;
@@ -71,7 +78,7 @@ internal static class UnionResponse
         if (!list.Any(hasHttpMeaning)) return false;
 
         assertNoCaseIsItselfAUnion(resourceType, list);
-        assertNoStatusCodeIsSharedBetweenCases(resourceType, list);
+        assertSharedStatusCodesCanBeDescribed(resourceType, list, sharedStatusCodesRefusedBy);
 
         cases = list
             .OrderBy(x => list.Count(other => other != x && x.CaseType.IsAssignableFrom(other.CaseType)))
@@ -131,19 +138,47 @@ internal static class UnionResponse
         }
     }
 
-    private static void assertNoStatusCodeIsSharedBetweenCases(Type unionType, IReadOnlyList<UnionCase> cases)
+    /// <summary>
+    ///     GH-6406. The cases whose status code is known from their type, grouped by status code, where more than one
+    ///     case shares it. Each case is written as it is, and Microsoft.AspNetCore.OpenApi describes the group as
+    ///     <c>oneOf</c> (<c>UnionSharedStatusResponseTransformer</c>)
+    /// </summary>
+    public static IEnumerable<IGrouping<int, UnionCase>> SharedStatusCodes(IEnumerable<UnionCase> cases)
     {
         // The status of an IResult, IHttpAware or int case is its own business and is not known from its type
-        var shared = cases
+        return cases
             .Where(x => x.HasStaticStatusCode)
             .GroupBy(x => x.StatusCode)
-            .FirstOrDefault(x => x.Count() > 1);
+            .Where(x => x.Count() > 1);
+    }
 
-        if (shared != null)
+    private static void assertSharedStatusCodesCanBeDescribed(Type unionType, IReadOnlyList<UnionCase> cases,
+        string? refusedBy)
+    {
+        var shared = SharedStatusCodes(cases).FirstOrDefault();
+        if (shared == null) return;
+
+        var caseNames = string.Join(", ", shared.Select(x => x.CaseType.FullNameInCode()));
+
+        // Only plain cases written as JSON share a status code: one content type, and a schema per case type
+        if (shared.Any(x => x.Kind != UnionCaseKind.Json))
         {
             throw new InvalidOperationException(
-                $"The union {unionType.FullNameInCode()} cannot be used as an HTTP response: its cases {string.Join(", ", shared.Select(x => x.CaseType.FullNameInCode()))} " +
-                $"would all be written with status code {shared.Key}. Mark each case type with a different [ProducesResponseType] status code.");
+                $"The union {unionType.FullNameInCode()} cannot be used as an HTTP response: its cases {caseNames} " +
+                $"would all be written with status code {shared.Key}, and only cases written as JSON can share a status code, " +
+                "not a string or a ProblemDetails. Mark the case types with different [ProducesResponseType] status codes.");
+        }
+
+        if (refusedBy != null)
+        {
+            throw new InvalidOperationException(
+                $"The union {unionType.FullNameInCode()} cannot be used as an HTTP response in this application: its cases {caseNames} " +
+                $"would all be written with status code {shared.Key}, and {refusedBy} cannot describe several bodies for one status code. " +
+                "Only Microsoft.AspNetCore.OpenApi (AddOpenApi()) describes them, as oneOf; support for Swashbuckle and NSwag is " +
+                "https://github.com/JasperFx/wolverine/issues/6413. Until then, mark each case type with a different [ProducesResponseType] " +
+                $"status code, or make them one case: a base type marked [ProducesResponseType({shared.Key})] with a [JsonDerivedType] " +
+                "for each body, which is written as whichever body it holds. " +
+                "See https://wolverinefx.net/guide/http/endpoints#several-bodies-for-one-status-code");
         }
     }
 }
@@ -155,7 +190,7 @@ internal class UnionResponseWriterPolicy : IResourceWriterPolicy
 
     public bool TryApply(HttpChain chain)
     {
-        if (!UnionResponse.TryRead(chain.ResourceType, out var cases)) return false;
+        if (!UnionResponse.TryRead(chain.ResourceType, chain.UnionSharedStatusCodesRefusedBy, out var cases)) return false;
 
         if (UsesNewtonsoft && cases.Any(x => x.Kind is UnionCaseKind.Json or UnionCaseKind.HttpAware))
         {

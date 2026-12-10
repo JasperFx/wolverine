@@ -7,7 +7,9 @@ returned from a message handler or an HTTP endpoint, wherever Wolverine is holdi
 
 * In the message store (the database backed [durable inbox](/guide/durability/)), including ancillary stores and the
   tenant's own database when you use a database per tenant
-* In Wolverine's in-memory scheduler, which is what you get with buffered local queues or with no message store at all
+* In Wolverine's in-memory scheduler, which is what you get with no message store at all. With a message store, a
+  message scheduled to a buffered local queue is kept in the message store in 7.0, unless you turn
+  `AlwaysMakeScheduledMessagesDurable` off or call `RestoreV6Defaults()` <!-- Jeremy to review -->
 * In the durable outbox, for a message bound for a broker that schedules natively but that hasn't been sent to the
   broker yet. See [Messages still in the outbox](#messages-still-in-the-outbox) below.
 * In a message broker that scheduled the message natively. Azure Service Bus can cancel and reschedule those if you

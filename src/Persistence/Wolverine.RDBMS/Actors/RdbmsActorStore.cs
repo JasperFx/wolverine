@@ -250,6 +250,15 @@ internal sealed partial class RdbmsActorStore : IActorStore
         return new ActorPage(actors, total, pageNumber, pageSize);
     }
 
+    public async Task DeleteAsync(string uri, CancellationToken token)
+    {
+        await using var conn = await _dataSource.OpenConnectionAsync(token).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"delete from {_table} where {DatabaseConstants.ActorUri} = @uri";
+        cmd.With("uri", uri);
+        await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+    }
+
     public async Task<int> DeleteTenantAsync(string tenantId, CancellationToken token)
     {
         await using var conn = await _dataSource.OpenConnectionAsync(token).ConfigureAwait(false);

@@ -183,6 +183,12 @@ internal sealed class ActorSlot : IActorSlot
     internal ActorMetrics? Metrics { get; set; }
 
     /// <summary>
+    ///     GH-6410. The application's clock (<see cref="DurabilitySettings.Clock" />), set when the actor runtime is
+    ///     built. The slot's reminders come due on it
+    /// </summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
+
+    /// <summary>
     ///     The activation for an actor, created on first use. Never one that has been dropped
     /// </summary>
     public ActorActivation Activate(string actorUri)
@@ -194,6 +200,19 @@ internal sealed class ActorSlot : IActorSlot
 
             // Lost a race with its removal; the removal takes it out of the dictionary right after marking it
             _activations.TryRemove(new KeyValuePair<string, ActorActivation>(actorUri, activation));
+        }
+    }
+
+    /// <summary>
+    ///     GH-6405. Hold one actor still, activating it if it is not in memory. Never pauses an activation that was dropped
+    ///     meanwhile, which the next message would not find
+    /// </summary>
+    public ActorActivation Pause(string actorUri, string? reason)
+    {
+        while (true)
+        {
+            var activation = Activate(actorUri);
+            if (activation.Pause(reason)) return activation;
         }
     }
 
@@ -225,11 +244,12 @@ internal sealed class ActorSlot : IActorSlot
 
     /// <summary>
     ///     Forget one actor if it is idle: nothing queued, not running and, unless <paramref name="evenIfLoaded" />,
-    ///     nothing in memory
+    ///     nothing in memory. A paused actor is kept unless <paramref name="evenIfPaused" />, because its pause lives on
+    ///     its activation
     /// </summary>
-    public bool TryRemoveIdle(ActorActivation activation, bool evenIfLoaded)
+    public bool TryRemoveIdle(ActorActivation activation, bool evenIfLoaded, bool evenIfPaused = false)
     {
-        if (!activation.TryDropIfIdle(evenIfLoaded)) return false;
+        if (!activation.TryDropIfIdle(evenIfLoaded, evenIfPaused)) return false;
 
         _activations.TryRemove(new KeyValuePair<string, ActorActivation>(activation.ActorUri, activation));
         return true;
@@ -301,6 +321,17 @@ internal sealed class ActorActivation : IActorActivation
         if (step == null) return false;
         step.Cancel();
         return true;
+    }
+
+    /// <summary>
+    ///     GH-6412. Whether the running long-running step, if any, has been asked to stop
+    /// </summary>
+    public bool IsStepCancellationRequested
+    {
+        get
+        {
+            lock (_locker) return _step?.IsCancellationRequested ?? false;
+        }
     }
 
     /// <summary>
@@ -393,6 +424,9 @@ internal sealed class ActorActivation : IActorActivation
 
             envelope = queued.Envelope;
             enqueuedAt = queued.EnqueuedAt;
+
+            // GH-6412. A message taken after a tenant purge is a new message for the actor, not one the purge caught
+            _purgedWhileRunning = false;
         }
 
         // GH-6343. How long it waited behind this actor's other messages
@@ -402,6 +436,29 @@ internal sealed class ActorActivation : IActorActivation
 
     // GH-6339. Held still by IActorRegistry.PauseAsync()
     private bool _paused;
+
+    // GH-6412. Set when the actor's tenant is purged, cleared when the next message is taken from the mailbox
+    private bool _purgedWhileRunning;
+
+    /// <summary>
+    ///     GH-6412. The actor's tenant was purged after the message running now was taken from the mailbox. That message
+    ///     may still commit, but it must not bring back the reminders the purge forgot
+    /// </summary>
+    public bool PurgedWhileRunning
+    {
+        get
+        {
+            lock (_locker) return _purgedWhileRunning;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6412. Called by a tenant purge before it forgets the slot's reminders for the tenant
+    /// </summary>
+    public void MarkPurged()
+    {
+        lock (_locker) _purgedWhileRunning = true;
+    }
 
     /// <summary>
     ///     GH-6339. Whether the actor is paused: its mailbox is not dispatched
@@ -420,14 +477,18 @@ internal sealed class ActorActivation : IActorActivation
     public string? PausedReason { get; private set; }
 
     /// <summary>
-    ///     GH-6339. Hold the mailbox still. A message already running carries on, and so does a long-running step
+    ///     GH-6339. Hold the mailbox still. A message already running carries on, and so does a long-running step. False
+    ///     when this activation was dropped, and the actor's next message would get a new one (GH-6405)
     /// </summary>
-    public void Pause(string? reason)
+    public bool Pause(string? reason)
     {
         lock (_locker)
         {
+            if (_dropped) return false;
+
             _paused = true;
             PausedReason = reason;
+            return true;
         }
     }
 
@@ -547,7 +608,8 @@ internal sealed class ActorActivation : IActorActivation
     {
         lock (_locker)
         {
-            if (_dropped || Generation != Slot.Generation || version <= 0) return false;
+            // GH-6416. Nor one whose tenant was purged while this message ran
+            if (_dropped || _purgedWhileRunning || Generation != Slot.Generation || version <= 0) return false;
             if (_instance != null && _version > version) return false;
 
             _instance = saga;
@@ -565,8 +627,9 @@ internal sealed class ActorActivation : IActorActivation
     {
         lock (_locker)
         {
-            // An activation from an earlier ownership of the slot, or one dropped since, must never be fed again
-            if (_dropped || Generation != Slot.Generation) return;
+            // An activation from an earlier ownership of the slot, or one dropped since, must never be fed again. GH-6416:
+            // nor one whose tenant was purged while this message ran
+            if (_dropped || _purgedWhileRunning || Generation != Slot.Generation) return;
             _instance = saga;
             LastActivity = DateTimeOffset.UtcNow;
             markResident();
@@ -628,12 +691,16 @@ internal sealed class ActorActivation : IActorActivation
         }
     }
 
-    public bool TryDropIfIdle(bool evenIfLoaded)
+    public bool TryDropIfIdle(bool evenIfLoaded, bool evenIfPaused = false)
     {
         lock (_locker)
         {
             if (_dropped) return true;
             if (_running || _mailbox.Count > 0) return false;
+
+            // GH-6405. Checked under the lock: the passivation loop may have read the actor as not paused just before
+            // the pause landed
+            if (_paused && !evenIfPaused) return false;
             if (_instance != null && !evenIfLoaded) return false;
 
             _dropped = true;

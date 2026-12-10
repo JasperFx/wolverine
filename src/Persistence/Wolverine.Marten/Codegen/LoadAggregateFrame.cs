@@ -48,6 +48,13 @@ internal class LoadAggregateFrame : Wolverine.Persistence.EventSourcing.Codegen.
         }
     }
 
+    /// <summary>GH-6404. The F# form of <see cref="WriteCodeToEnlistInBatchQuery" /></summary>
+    public void WriteFSharpCodeToEnlistInBatchQuery(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_att.IsNaturalKey) writeFSharpNullKeyCheck(writer);
+        writer.WriteLine($"let {_batchQueryItem!.Usage} = {fsharpFetchForWriting(_batchQuery!.FSharpUsage)}");
+    }
+
     public void EnlistInBatchQuery(Variable batchQuery)
     {
         _batchQueryItem = new Variable(typeof(Task<>).MakeGenericType(_eventStreamType), Stream.Usage + "_BatchItem",
@@ -89,6 +96,18 @@ internal class LoadAggregateFrame : Wolverine.Persistence.EventSourcing.Codegen.
             $"var {Stream.Usage} = await {_batchQueryItem.Usage}.ConfigureAwait(false);");
 
         writeConsistency(writer);
+
+        BatchResolutionGenerated = true;
+    }
+
+    /// <summary>GH-6404. The F# form of <see cref="GenerateCodeForBatchResolution" /></summary>
+    public void GenerateFSharpCodeForBatchResolution(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_batchQueryItem == null) return;
+
+        writer.WriteComment(Comment);
+        writer.WriteLine($"let! {Stream.Usage} = {_batchQueryItem.FSharpUsage}");
+        writeFSharpConsistency(writer);
 
         BatchResolutionGenerated = true;
     }

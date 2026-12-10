@@ -100,6 +100,51 @@ public class RefuseDuplicateClaimAtCommitFrame : Frame
         _refusal[0].GenerateCode(method, writer);
     }
 
+    /// <summary>
+    /// GH-6414. The F# form. An F# <c>with</c> handler is an expression, so the refusal renders inside it rather than
+    /// after the <c>try</c> on a flag: the handler binds <see cref="LostTheRace" /> to <c>true</c> and runs the refusal.
+    /// The guard is a pattern guard, so an unrelated failure matches no rule and is rethrown unaltered, as C#'s
+    /// exception filter leaves it.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_refusal.Length == 0)
+        {
+            Next?.GenerateFSharpCode(method, writer);
+            return;
+        }
+
+        writer.Write("BLOCK:try");
+        if (Next != null)
+        {
+            Next.GenerateFSharpCode(method, writer);
+        }
+        else
+        {
+            writer.Write("()");
+        }
+
+        writer.FinishBlock();
+
+        writer.Write($"BLOCK:with {ExceptionName} when {_classifierUsage}({ExceptionName}) ->");
+        writer.WriteComment("GH-4505: a concurrent caller committed this logical id first");
+        writer.Write($"let {LostTheRace.Usage} = true");
+        WriteFSharpRefusal(_refusal, method, writer);
+        writer.FinishBlock();
+    }
+
+    /// <summary>GH-6414. Renders a refusal chain in F#, ending with no continuation</summary>
+    internal static void WriteFSharpRefusal(Frame[] refusal, GeneratedMethod method, ISourceWriter writer)
+    {
+        for (var i = 0; i < refusal.Length - 1; i++)
+        {
+            refusal[i].Next = refusal[i + 1];
+        }
+
+        refusal[^1].Next = null;
+        refusal[0].GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         foreach (var frame in _refusal)

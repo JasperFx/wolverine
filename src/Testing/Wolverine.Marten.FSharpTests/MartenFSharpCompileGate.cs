@@ -43,6 +43,67 @@ public class MartenFSharpCompileGate
         exitCode.ShouldBe(0);
     }
 
+    // GH-6411: [All], query plans, data requirements and a revisioned saga render as F#, alone and batched
+    [Fact]
+    public void the_reads_render_as_fsharp_alone_and_batched()
+    {
+        var code = MartenFSharpCodegenSample.GenerateCode();
+
+        // [All] alone, and two of them in one batch
+        code.ShouldContain("let! products = Marten.QueryableExtensions.ToListAsync(");
+        code.ShouldContain("let products_BatchItem = batchedQuery.Query<WolverineMartenFSharpSample.Product>().ToList()");
+        code.ShouldContain("let! suppliers = suppliers_BatchItem");
+
+        // A query plan from Load, alone and batched; one built by [FromQuerySpecification]
+        code.ShouldContain(".QueryByPlanAsync<System.Collections.Generic.IReadOnlyList<WolverineMartenFSharpSample.Product>>(allProductsPlan, cancellation)");
+        code.ShouldContain("batchedQuery.QueryByPlan<System.Collections.Generic.IReadOnlyList<WolverineMartenFSharpSample.Product>>((allProductsPlan :> Marten.IBatchQueryPlan<");
+        code.ShouldContain("let products_spec = new WolverineMartenFSharpSample.ProductsNamedPlan()");
+        code.ShouldContain("products_spec.Name <- ");
+
+        // Data requirements alone, batched, and several of them batched
+        code.ShouldContain("do! martenDataRequirement.CheckAsync(documentSession, ");
+        code.ShouldContain("martenDataRequirement.RegisterInBatch(batchedQuery)");
+        code.ShouldContain("do! martenDataRequirement.CheckFromBatch(");
+        code.ShouldMatch(@"for dataReqCheck\d+ in materializedDataReqs\d+ do");
+
+        // A revisioned saga: loaded, inserted, deleted when completed, otherwise updated at the next revision
+        code.ShouldContain("documentSession.LoadAsync<WolverineMartenFSharpSample.ShipmentSaga>(sagaId, cancellation)");
+        code.ShouldContain("documentSession.Insert<WolverineMartenFSharpSample.ShipmentSaga>(");
+        code.ShouldContain("documentSession.Delete<WolverineMartenFSharpSample.ShipmentSaga>(");
+        code.ShouldContain("documentSession.UpdateRevision(shipmentSaga_sagaId, expectedSagaRevision)");
+    }
+
+    // GH-6414: [Deduplicated] chains render as F#: claimed in the Marten transaction (alone and batched), or claimed up
+    // front and released by a try/with, with the id from a message member or from the envelope
+    [Fact]
+    public void deduplicated_chains_render_as_fsharp()
+    {
+        var code = MartenFSharpCodegenSample.GenerateCode();
+
+        // The transactional path: the check, the refusal, the claim queued with its window, the commit race
+        code.ShouldContain("let! isDuplicateMessage = if System.String.IsNullOrWhiteSpace(");
+        code.ShouldContain(".HasClaimAsync(documentSession, ");
+        code.ShouldContain(".QueueClaim(documentSession, ");
+        code.ShouldContain("System.Nullable<System.TimeSpan>(System.TimeSpan.FromTicks(6000000000L))");
+        code.ShouldContain("let deduplicationCommit = Wolverine.Marten.DatabaseCommitMarker.Enlist(documentSession)");
+        code.ShouldContain("| duplicateClaimException when Wolverine.Marten.MartenDeduplicationFailures.IsDuplicateDeduplicationClaim(duplicateClaimException) ->");
+        code.ShouldContain("let! duplicateClaimWonElsewhere = Wolverine.Marten.MartenDeduplicationFailures.IsClaimedAfterFailedCommitAsync(");
+
+        // The check batched with an [All] read
+        code.ShouldContain("let isDuplicateMessage_BatchItem = batchedQuery.AddItem(");
+        code.ShouldContain("let! isDuplicateMessage = isDuplicateMessage_BatchItem");
+
+        // The claim-and-release path, with the id required and missing, and released when the handler throws
+        code.ShouldContain("Wolverine.Persistence.MessageDeduplicatorExtensions.TryClaimForEnvelopeAsync(");
+        code.ShouldContain("with deduplicatedExecutionException ->");
+        code.ShouldContain(".ReleaseAsync(");
+        code.ShouldContain("raise (Wolverine.Persistence.MissingDeduplicationIdException(");
+
+        // The envelope's id, scoped to each of the message type's two chains
+        code.ShouldContain("let deduplicationId = if isNull context.Envelope then null else context.Envelope.DeduplicationId");
+        code.ShouldContain("let chainDeduplicationId = if System.String.IsNullOrWhiteSpace(deduplicationId) then deduplicationId else deduplicationId + \"|h:");
+    }
+
     private static async Task<(int ExitCode, string Output)> RunDotnetAsync(string arguments)
     {
         var info = new ProcessStartInfo("dotnet", arguments)

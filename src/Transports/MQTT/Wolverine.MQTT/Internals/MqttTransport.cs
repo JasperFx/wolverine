@@ -26,7 +26,9 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
     // tenant connection must resolve to that tenant's (tenant-id stamping) listener, not the default one.
     private readonly Dictionary<IManagedMqttClient, ClientListenerGroup> _clientGroups = new();
     private ILogger<MqttTransport> _logger = null!;
-    private CancellationTokenSource? _refreshCts;
+
+    // GH-6396: refreshes the default connection's JWT, both on the period and before every reconnect
+    private MqttJwtRefresher? _jwtRefresher;
 
     // GH-4802: a persistent session (CleanSession = false) means the broker still holds this client's
     // subscriptions, so it starts flushing their backlog the moment the connection comes up -- which is
@@ -34,9 +36,8 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
     // ApplicationStarted callback and read on MQTTnet's receive thread.
     private volatile bool _listenersAreUp;
 
-    // Broker-per-tenant (GH-3307): CancellationTokenSources for each tenant client's JWT re-auth loop, so they
-    // can be cancelled on shutdown.
-    private readonly List<CancellationTokenSource> _tenantRefreshCts = new();
+    // Broker-per-tenant (GH-3307): each tenant client's JWT refresher, so they can be stopped on shutdown.
+    private readonly List<MqttJwtRefresher> _tenantJwtRefreshers = new();
 
     public static string TopicForUri(Uri uri)
     {
@@ -170,7 +171,8 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
         Options.ClientOptions.ProtocolVersion = MqttProtocolVersion.V500;
         if (JwtAuthenticationOptions is not null)
         {
-            await ApplyJwtAuthenticationAsync(Options.ClientOptions, JwtAuthenticationOptions);
+            // A failure to get the first token still fails startup
+            await jwtRefresher()!.ApplyStartupTokenAsync();
         }
 
         Client.ConnectedAsync += onClientConnected;
@@ -219,8 +221,29 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
 
         if (tenant.Jwt is not null)
         {
-            await ApplyJwtAuthenticationAsync(options.ClientOptions, tenant.Jwt);
-            client.ConnectedAsync += buildTenantJwtRefreshHandler(client, tenant.Jwt);
+            var refresher = buildJwtRefresher(client, options.ClientOptions, tenant.Jwt, "tenant " + tenant.TenantId);
+            lock (_tenantJwtRefreshers)
+            {
+                _tenantJwtRefreshers.Add(refresher);
+            }
+
+            await refresher.ApplyStartupTokenAsync();
+
+            client.ConnectedAsync += arg =>
+            {
+                if (arg.ConnectResult.ResultCode == MqttClientConnectResultCode.Success)
+                {
+                    refresher.Start();
+                }
+
+                return Task.CompletedTask;
+            };
+
+            client.DisconnectedAsync += _ =>
+            {
+                refresher.Stop();
+                return Task.CompletedTask;
+            };
         }
 
         // GH-4802: as for the default connection, the receive handler has to be attached before the
@@ -242,58 +265,34 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
         clientOptions.AuthenticationData = await jwt.GetTokenCallBack();
     }
 
-    // Broker-per-tenant JWT re-authentication loop, scoped to a single tenant client. Mirrors the default
-    // client's onClientConnected refresh, but keyed to the tenant's own connection and token callback.
-    private Func<MqttClientConnectedEventArgs, Task> buildTenantJwtRefreshHandler(IManagedMqttClient client,
-        MqttJwtAuthenticationOptions jwt)
+    // GH-6396: one refresher per connection. It re-authenticates on the period with retries, and the managed client
+    // asks it for a new token before every connection attempt, so a reconnect never presents the startup token.
+    private MqttJwtRefresher buildJwtRefresher(IManagedMqttClient client, MqttClientOptions clientOptions,
+        MqttJwtAuthenticationOptions jwt, string connectionName)
     {
-        CancellationTokenSource? refreshCts = null;
-        return async arg =>
+        var refresher = new MqttJwtRefresher(jwt, clientOptions, new ManagedClientReauthenticationTarget(client),
+            _logger ?? (ILogger)Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, connectionName);
+
+        if (client is ManagedMqttClient managed)
         {
-            if (arg.ConnectResult.ResultCode != MqttClientConnectResultCode.Success)
-            {
-                return;
-            }
+            managed.BeforeConnectAsync = refresher.PrepareConnectAsync;
+        }
 
-            if (refreshCts is not null)
-            {
-                await refreshCts.CancelAsync();
-                refreshCts.Dispose();
-            }
-
-            refreshCts = new CancellationTokenSource();
-            lock (_tenantRefreshCts)
-            {
-                _tenantRefreshCts.Add(refreshCts);
-            }
-
-            var ct = refreshCts.Token;
-            _ = Task.Run(async () =>
-            {
-                using var periodicTimer = new PeriodicTimer(jwt.RefreshPeriod);
-                try
-                {
-                    while (await periodicTimer.WaitForNextTickAsync(ct).ConfigureAwait(false))
-                    {
-                        if (!client.IsConnected) continue;
-
-                        await client.InternalClient
-                            .SendEnhancedAuthenticationExchangeDataAsync(
-                                new MqttEnhancedAuthenticationExchangeData
-                                {
-                                    AuthenticationData = await jwt.GetTokenCallBack(),
-                                    ReasonCode = MQTTnet.Protocol.MqttAuthenticateReasonCode.ReAuthenticate
-                                }, ct)
-                            .ConfigureAwait(false);
-                    }
-                }
-                catch (OperationCanceledException)
-                {
-                    // Shutdown requested
-                }
-            }, ct);
-        };
+        return refresher;
     }
+
+    // The default connection's refresher, built on first use
+    private MqttJwtRefresher? jwtRefresher()
+    {
+        if (JwtAuthenticationOptions is null) return null;
+
+        return _jwtRefresher ??= buildJwtRefresher(Client, Options.ClientOptions, JwtAuthenticationOptions, "default");
+    }
+
+    /// <summary>
+    /// GH-6396. The default connection's JWT refresher, or null without JWT authentication. For tests
+    /// </summary>
+    internal MqttJwtRefresher? JwtRefresher => _jwtRefresher;
 
     public override WolverineTransportHealthCheck BuildHealthCheck(IWolverineRuntime runtime)
     {
@@ -458,56 +457,21 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
         return Task.CompletedTask;
     }
 
-    private async Task onClientConnected(MqttClientConnectedEventArgs arg)
+    private Task onClientConnected(MqttClientConnectedEventArgs arg)
     {
-        if (arg.ConnectResult.ResultCode != MqttClientConnectResultCode.Success
-            || JwtAuthenticationOptions == null)
+        if (arg.ConnectResult.ResultCode != MqttClientConnectResultCode.Success)
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        if (_refreshCts is not null)
-        {
-            await _refreshCts.CancelAsync();
-            _refreshCts.Dispose();
-        }
-
-        _refreshCts = new CancellationTokenSource();
-        var ct = _refreshCts.Token;
-        _ = Task.Run(async () =>
-        {
-            using var periodicTimer = new PeriodicTimer(JwtAuthenticationOptions.RefreshPeriod);
-            try
-            {
-                while (await periodicTimer.WaitForNextTickAsync(ct).ConfigureAwait(false))
-                {
-                    if (!Client.IsConnected) continue;
-
-                    await Client.InternalClient
-                        .SendEnhancedAuthenticationExchangeDataAsync(
-                            new MqttEnhancedAuthenticationExchangeData
-                            {
-                                AuthenticationData = await JwtAuthenticationOptions.GetTokenCallBack(),
-                                ReasonCode = MQTTnet.Protocol.MqttAuthenticateReasonCode.ReAuthenticate
-                            }, ct)
-                        .ConfigureAwait(false);
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                // Shutdown requested
-            }
-        }, ct);
+        jwtRefresher()?.Start();
+        return Task.CompletedTask;
     }
 
-    private async Task onClientDisconnected(MqttClientDisconnectedEventArgs arg)
+    private Task onClientDisconnected(MqttClientDisconnectedEventArgs arg)
     {
-        if (_refreshCts is not null)
-        {
-            await _refreshCts.CancelAsync();
-            _refreshCts.Dispose();
-            _refreshCts = null;
-        }
+        _jwtRefresher?.Stop();
+        return Task.CompletedTask;
     }
 
     internal bool tryFindListener(IManagedMqttClient client, string topicName, out MqttListener listener)
@@ -567,29 +531,18 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
     {
         try
         {
-            if (_refreshCts is not null)
+            _jwtRefresher?.Stop();
+
+            MqttJwtRefresher[] tenantRefreshers;
+            lock (_tenantJwtRefreshers)
             {
-                await _refreshCts.CancelAsync();
-                _refreshCts.Dispose();
+                tenantRefreshers = _tenantJwtRefreshers.ToArray();
+                _tenantJwtRefreshers.Clear();
             }
 
-            CancellationTokenSource[] tenantCts;
-            lock (_tenantRefreshCts)
+            foreach (var refresher in tenantRefreshers)
             {
-                tenantCts = _tenantRefreshCts.ToArray();
-                _tenantRefreshCts.Clear();
-            }
-
-            foreach (var cts in tenantCts)
-            {
-                try
-                {
-                    await cts.CancelAsync();
-                    cts.Dispose();
-                }
-                catch (ObjectDisposedException)
-                {
-                }
+                refresher.Stop();
             }
 
             if (Client is not null)

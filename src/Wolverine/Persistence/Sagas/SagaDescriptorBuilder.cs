@@ -1,6 +1,8 @@
 using System.Reflection;
 using JasperFx.Core.Reflection;
+using JasperFx.Core;
 using JasperFx.Descriptors;
+using Wolverine.Attributes;
 using Wolverine.Configuration;
 using Wolverine.Configuration.Capabilities;
 using Wolverine.Runtime;
@@ -199,14 +201,38 @@ internal static class SagaDescriptorBuilder
             }
         }
 
+        // GH-6409: what the method declares it sends or schedules through IMessageBus or ScheduleReminder(), which its
+        // signature can't say. Diagnostic only: read from the method and the saga type, never from the method body
+        var reminders = new List<SagaMethodReminderDescriptor>();
+        foreach (var sends in declared<SendsAttribute>(method, sagaType))
+        {
+            messages.AddRange(sends.MessageTypes.Where(x => x != null));
+        }
+
+        foreach (var schedules in declared<SchedulesAttribute>(method, sagaType))
+        {
+            foreach (var type in schedules.MessageTypes.Where(x => x != null))
+            {
+                scheduled.Add(type);
+                if (schedules.Reminder.IsNotEmpty())
+                {
+                    reminders.Add(new SagaMethodReminderDescriptor(schedules.Reminder!, TypeDescriptor.For(type)));
+                }
+            }
+        }
+
         return new SagaMethodDescriptor(method.Name, role,
             messages.Distinct().Select(TypeDescriptor.For).ToArray(),
             scheduled.Distinct().Select(TypeDescriptor.For).ToArray(),
             events.Distinct().Select(TypeDescriptor.For).ToArray())
         {
-            ReturnsMoreAtRunTime = dynamic
+            ReturnsMoreAtRunTime = dynamic,
+            Reminders = reminders.Distinct().ToArray()
         };
     }
+
+    private static IEnumerable<T> declared<T>(MethodInfo method, Type sagaType) where T : Attribute
+        => method.GetCustomAttributes<T>(true).Concat(sagaType.GetCustomAttributes<T>(true));
 
     // The types a method returns: Task<T> and ValueTask<T> unwrapped, and each member of a returned tuple
     private static IEnumerable<Type> returnedTypes(Type returnType)

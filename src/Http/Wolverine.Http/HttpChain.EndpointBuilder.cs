@@ -119,6 +119,18 @@ public partial class HttpChain : IEndpointConventionBuilder
         return handler;
     }
 
+    private HttpHandler? _staticHandler;
+
+    /// <summary>
+    ///     GH-6419. The <see cref="TypeLoadMode.Static" /> handler build that <see cref="BuildEndpoint" /> used to do
+    ///     while the endpoints were mapped, now done when Wolverine starts, so a handler that cannot be built still
+    ///     fails the start rather than the first request.
+    /// </summary>
+    internal void BuildStaticHandler()
+    {
+        _staticHandler ??= buildHandler();
+    }
+
     public RouteEndpoint BuildEndpoint(RouteWarmup warmup)
     {
         if (Endpoint != null) return Endpoint;
@@ -126,8 +138,11 @@ public partial class HttpChain : IEndpointConventionBuilder
         RequestDelegate? requestDelegate = null;
         if (_parent.Rules.TypeLoadMode == TypeLoadMode.Static && !DynamicCodeBuilder.WithinCodegenCommand)
         {
-            var handler = buildHandler();
-            requestDelegate = handler.Handle;
+            // GH-6419. Built when Wolverine starts, by HttpGraph.AssertPreBuiltTypesAndBuildHandlers(), and not
+            // here: this runs from MapWolverineEndpoints() in Program.cs, before the command line has decided
+            // whether this process will serve requests at all. The fallback only covers an endpoint built outside
+            // of that, which then builds on its first request
+            requestDelegate = c => (_staticHandler ??= buildHandler()).Handle(c);
         }
         else
         {
@@ -173,6 +188,7 @@ public partial class HttpChain : IEndpointConventionBuilder
         }
 
         describeProblemDetailsContinuations(builder);
+        describeEmptyUnionResponse(builder);
 
         if (RouteName.IsNotEmpty())
         {
@@ -303,9 +319,10 @@ public partial class HttpChain : IEndpointConventionBuilder
 
         if (tryApplyAsEndpointMetadataProvider(ResourceType, builder)) return;
 
-        if (UnionResponse.TryRead(ResourceType, out var cases))
+        if (UnionResponse.TryRead(ResourceType, UnionSharedStatusCodesRefusedBy, out var cases))
         {
             foreach (var @case in cases) establishUnionCaseMetadata(@case, builder);
+            _describesUnionCases = true;
             return;
         }
 
@@ -356,6 +373,21 @@ public partial class HttpChain : IEndpointConventionBuilder
         {
             Metadata.Produces(MissingResponseBodyStatusCode);
         }
+    }
+
+    private bool _describesUnionCases;
+
+    /// <summary>
+    ///     GH-6402. <c>default(TUnion)</c> holds no case, and the generated code answers it with an empty
+    ///     <see cref="MissingResponseBodyStatusCode" /> response (404 unless the endpoint opted into 204). List that
+    ///     response too, unless a case, an attribute or a convention already describes the status code. Done once
+    ///     every other piece of metadata is in place, so a typed description of the status is never shadowed.
+    /// </summary>
+    private void describeEmptyUnionResponse(RouteEndpointBuilder builder)
+    {
+        if (!_describesUnionCases || declaresStatus(builder, MissingResponseBodyStatusCode)) return;
+
+        builder.Metadata.Add(new EmptyResponseMetadata(MissingResponseBodyStatusCode));
     }
 
     // GH-6266: one documented response per case of a union resource type
@@ -421,6 +453,14 @@ public partial class HttpChain : IEndpointConventionBuilder
         public static EmptyServiceProvider Instance { get; } = new EmptyServiceProvider();
         public object? GetService(Type serviceType) => null;
     }
+}
+
+/// <summary>GH-6402. A response with a status code and no body</summary>
+internal class EmptyResponseMetadata(int statusCode) : IProducesResponseTypeMetadata
+{
+    public Type? Type => typeof(void);
+    public int StatusCode { get; } = statusCode;
+    public IEnumerable<string> ContentTypes => [];
 }
 
 internal class ProducesProblemDetailsResponseTypeMetadata : IProducesResponseTypeMetadata

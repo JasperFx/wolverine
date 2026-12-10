@@ -117,8 +117,9 @@ public interface IActorRegistry
 
     /// <summary>
     ///     GH-6259. Cancel the actor's running long-running step (<see cref="ActorStep.Cancellation" />), outside its
-    ///     mailbox, because a message would queue behind the step it is trying to stop. Asks every node when the actor's
-    ///     slot is not owned by this one
+    ///     mailbox, because a message would queue behind the step it is trying to stop. Asks every node when the step does
+    ///     not run on this one, and answers once the node that runs it has cancelled it (GH-6412): Refused when no node
+    ///     runs a step for the actor
     /// </summary>
     Task<ActorControlResult> CancelStepAsync(Uri actor, CancellationToken token = default);
 
@@ -170,7 +171,8 @@ public interface IActorRegistry
     ///     wait and fire once on resume, and a message or long-running step already running is not interrupted
     ///     (<see cref="CancelStepAsync" /> stops a step). Recorded on the actor's registry row as
     ///     <see cref="ActorStatus.Paused" />, so the slot's next owner holds it too after a handover or a restart. Refused
-    ///     for an actor type declared with <c>[Actor(..., Pausable = false)]</c>
+    ///     for an actor type declared with <c>[Actor(..., Pausable = false)]</c>. GH-6405: in effect on the node that owns
+    ///     the actor's slot before it answers, so a message sent after it is held
     /// </summary>
     Task<ActorControlResult> PauseAsync(Uri actor, string reason, CancellationToken token = default) =>
         Task.FromResult(new ActorControlResult(actor, ActorControlOutcome.Refused,
@@ -178,7 +180,8 @@ public interface IActorRegistry
 
     /// <summary>
     ///     GH-6339. Let a paused actor go again: it handles the messages it held, in order, and any reminder that came
-    ///     due while it was paused fires once
+    ///     due while it was paused fires once. Like <see cref="PauseAsync" />, in effect on the node that owns the actor's
+    ///     slot before it answers
     /// </summary>
     Task<ActorControlResult> ResumeAsync(Uri actor, CancellationToken token = default) =>
         Task.FromResult(new ActorControlResult(actor, ActorControlOutcome.Refused,
@@ -186,15 +189,49 @@ public interface IActorRegistry
 }
 
 /// <summary>
-///     GH-6339. Sent to every node by <see cref="IActorRegistry.PauseAsync" /> after the pause is recorded on the actor's
-///     registry row, so the node that owns the actor's slot holds it at once
+///     GH-6339. Was sent to every node by <see cref="IActorRegistry.PauseAsync" /> without waiting for it to be applied.
+///     Since GH-6405 the pause goes to the owning node as <see cref="ApplyActorPause" /> instead; this is still handled,
+///     for a node on an earlier 7.0 release candidate
 /// </summary>
 public record PauseActor(string ActorUri, string Reason);
 
 /// <summary>
-///     GH-6339. Sent to every node by <see cref="IActorRegistry.ResumeAsync" />
+///     GH-6339. Was sent to every node by <see cref="IActorRegistry.ResumeAsync" />. Since GH-6405 see
+///     <see cref="ApplyActorPause" />; this is still handled, for a node on an earlier 7.0 release candidate
 /// </summary>
 public record ResumeActor(string ActorUri);
+
+/// <summary>
+///     GH-6405. Asks another node to pause or resume an actor if it owns the actor's slot, and answers with
+///     <see cref="ActorPauseApplied" /> once it has, so <see cref="IActorRegistry.PauseAsync" /> and
+///     <see cref="IActorRegistry.ResumeAsync" /> answer only after the pause or resume took effect. Not meant to be
+///     used directly
+/// </summary>
+public record ApplyActorPause(string ActorUri, bool Paused, string? Reason) : IAgentCommand
+{
+    public async Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken)
+    {
+        var owned = false;
+        if (runtime is WolverineRuntime { Actors: ActorRuntime actors })
+        {
+            owned = Paused
+                ? actors.PauseLocally(ActorUri, Reason)
+                : await actors.ResumeLocallyAsync(ActorUri, cancellationToken).ConfigureAwait(false);
+        }
+
+        return [new ActorPauseApplied(ActorUri, Paused, owned)];
+    }
+}
+
+/// <summary>
+///     GH-6405. The answer to <see cref="ApplyActorPause" />: whether the answering node owns the actor's slot, and so
+///     applied it
+/// </summary>
+public record ActorPauseApplied(string ActorUri, bool Paused, bool OwnsSlot) : IAgentCommand
+{
+    public Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken) =>
+        Task.FromResult(AgentCommands.Empty);
+}
 
 /// <summary>
 ///     GH-6348. What <see cref="ControlActorReminder" /> does to a reminder
@@ -223,15 +260,67 @@ public record StopActor(string ActorUri);
 public record PassivateActor(string ActorUri);
 
 /// <summary>
-///     GH-6259. Sent to every node by <see cref="IActorRegistry.CancelStepAsync" /> when the actor's slot is elsewhere
+///     GH-6259. Was sent to every node by <see cref="IActorRegistry.CancelStepAsync" /> when the actor's slot is elsewhere,
+///     without waiting for it to be applied. Since GH-6412 see <see cref="ApplyActorStepCancel" />; this is still
+///     handled, for a node on an earlier 7.0 release candidate
 /// </summary>
 public record CancelActorStep(string ActorUri);
 
 /// <summary>
-///     GH-6333. Sent to every node by <see cref="IActorRegistry.PurgeTenantAsync" />, so each node drops its own copies of
-///     the tenant's actors and their in-memory reminders
+///     GH-6333. Was sent to every node by <see cref="IActorRegistry.PurgeTenantAsync" /> without waiting for it to be
+///     applied. Since GH-6412 see <see cref="ApplyActorTenantPurge" />; this is still handled, for a node on an earlier
+///     7.0 release candidate
 /// </summary>
 public record PurgeActorTenant(string TenantId);
+
+/// <summary>
+///     GH-6412. Asks another node to cancel an actor's running long-running step if it runs there, and answers with
+///     <see cref="ActorStepCancelApplied" /> once it has, so <see cref="IActorRegistry.CancelStepAsync" /> answers only
+///     after the step's cancellation was requested. Not meant to be used directly
+/// </summary>
+public record ApplyActorStepCancel(string ActorUri) : IAgentCommand
+{
+    public Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken)
+    {
+        var cancelled = runtime is WolverineRuntime { Actors: ActorRuntime actors } && actors.CancelStepLocally(ActorUri);
+        return Task.FromResult<AgentCommands>([new ActorStepCancelApplied(ActorUri, cancelled)]);
+    }
+}
+
+/// <summary>
+///     GH-6412. The answer to <see cref="ApplyActorStepCancel" />: whether the answering node was running the step, and
+///     so cancelled it
+/// </summary>
+public record ActorStepCancelApplied(string ActorUri, bool Cancelled) : IAgentCommand
+{
+    public Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken) =>
+        Task.FromResult(AgentCommands.Empty);
+}
+
+/// <summary>
+///     GH-6412. Asks another node to drop its copies of a purged tenant's actors and the reminders its slots hold in
+///     memory for them, and answers with <see cref="ActorTenantPurgeApplied" /> once it has, so
+///     <see cref="IActorRegistry.PurgeTenantAsync" /> answers only after no node can deliver the tenant's reminders any
+///     more. Not meant to be used directly
+/// </summary>
+public record ApplyActorTenantPurge(string TenantId) : IAgentCommand
+{
+    public Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken)
+    {
+        var evicted = runtime is WolverineRuntime { Actors: ActorRuntime actors } ? actors.EvictTenantLocally(TenantId) : 0;
+        return Task.FromResult<AgentCommands>([new ActorTenantPurgeApplied(TenantId, evicted)]);
+    }
+}
+
+/// <summary>
+///     GH-6412. The answer to <see cref="ApplyActorTenantPurge" />: how many of the tenant's actors the answering node
+///     dropped from memory
+/// </summary>
+public record ActorTenantPurgeApplied(string TenantId, int Evicted) : IAgentCommand
+{
+    public Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken) =>
+        Task.FromResult(AgentCommands.Empty);
+}
 
 internal sealed class ActorRegistry : IActorRegistry
 {
@@ -377,22 +466,9 @@ internal sealed class ActorRegistry : IActorRegistry
             $"Asked actor {identity} to {verb}, behind the messages already in its mailbox");
     }
 
-    public async Task<int> PurgeTenantAsync(string tenantId, CancellationToken token = default)
-    {
-        var purged = await actors.PurgeTenantAsync(tenantId, token);
-
-        // GH-6333. A tenant's actors are spread over every node's slots, so every node drops its own copies and their
-        // in-memory reminders, as CancelStepAsync reaches every node
-        var tenant = ActorIdentity.NormalizeTenant(tenantId);
-        if (tenant != null && _runtime is WolverineRuntime { NodeController: not null } wolverine &&
-            wolverine.Options.Durability.Mode == DurabilityMode.Balanced)
-        {
-            await ((IBroadcastToAllNodes)new MessageBus(_runtime)).BroadcastToAllNodesAsync(new PurgeActorTenant(tenant),
-                null);
-        }
-
-        return purged;
-    }
+    // GH-6333 / GH-6412 / GH-6416. The same purge a tenant deregistration runs on each node
+    public Task<int> PurgeTenantAsync(string tenantId, CancellationToken token = default) =>
+        actors.PurgeTenantAsync(tenantId, token);
 
     public Task<IReadOnlyList<ActorReminder>> RemindersAsync(Uri actor, CancellationToken token = default)
     {
@@ -435,10 +511,10 @@ internal sealed class ActorRegistry : IActorRegistry
             return new ActorControlResult(actor, ActorControlOutcome.NotFound, $"No actor {identity} is registered");
         }
 
-        await applyEverywhereAsync(new PauseActor(identity, reason), () => actors.PauseLocally(identity, reason));
+        var unreached = await applyOnOwnerAsync(identity, true, reason, token);
 
         _runtime.Logger.LogInformation("Paused actor {Actor}: {Reason}", identity, reason);
-        return new ActorControlResult(actor, ActorControlOutcome.Accepted, $"Paused actor {identity}");
+        return new ActorControlResult(actor, ActorControlOutcome.Accepted, $"Paused actor {identity}{unreached}");
     }
 
     public async Task<ActorControlResult> ResumeAsync(Uri actor, CancellationToken token = default)
@@ -464,23 +540,34 @@ internal sealed class ActorRegistry : IActorRegistry
         }
 
         await actors.Store.ResumeAsync(identity, DateTimeOffset.UtcNow, token);
-        await applyEverywhereAsync(new ResumeActor(identity), () => actors.ResumeLocally(identity));
+        var unreached = await applyOnOwnerAsync(identity, false, null, token);
 
         _runtime.Logger.LogInformation("Resumed actor {Actor}", identity);
-        return new ActorControlResult(actor, ActorControlOutcome.Accepted, $"Resumed actor {identity}");
+        return new ActorControlResult(actor, ActorControlOutcome.Accepted, $"Resumed actor {identity}{unreached}");
     }
 
-    // GH-6339. Outside the mailbox, which a pause holds still: every node in Balanced mode, this node otherwise
-    private async Task applyEverywhereAsync(object message, Action local)
+    // GH-6339 / GH-6405. Outside the mailbox, which a pause holds still, and in effect before the control answers: right
+    // here when this node owns the actor's slot, and otherwise on whichever live node owns it, which acknowledges it.
+    // A slot that no node owns right now reads the registry row, written first, when it starts. Returns a note for the
+    // answer when a node that might own the slot could not be reached
+    private async Task<string?> applyOnOwnerAsync(string identity, bool paused, string? reason, CancellationToken token)
     {
-        if (_runtime is WolverineRuntime { NodeController: not null } wolverine &&
-            wolverine.Options.Durability.Mode == DurabilityMode.Balanced)
-        {
-            await ((IBroadcastToAllNodes)new MessageBus(_runtime)).BroadcastToAllNodesAsync(message, null);
-            return;
-        }
+        var applied = paused
+            ? actors.PauseLocally(identity, reason)
+            : await actors.ResumeLocallyAsync(identity, token);
 
-        local();
+        if (applied) return null;
+
+        // Every live node rather than the owner the persisted assignments name, which lag behind a handover: only the
+        // node whose slot listener runs right now applies it
+        var answers = await actors.AskEveryPeerAsync<ActorPauseApplied>(new ApplyActorPause(identity, paused, reason),
+            $"{(paused ? "pause" : "resume")} actor {identity}", token);
+        if (answers.Any(x => x.Answer?.OwnsSlot == true)) return null;
+
+        var unreached = ActorRuntime.UnreachedIn(answers);
+        return unreached == null
+            ? null
+            : $". Node(s) {unreached} could not be reached; if one of them owns the actor's slot, it applies this when the slot next starts";
     }
 
     public Task<ActorControlResult> CancelReminderAsync(Uri actor, string name, CancellationToken token = default) =>
@@ -530,24 +617,27 @@ internal sealed class ActorRegistry : IActorRegistry
                 $"{identity} does not name an actor type of this application");
         }
 
-        var slot = actors.SlotFor(type, identity, tenant);
-        if (slot.TryFind(identity, out var activation) && activation.CancelStep())
+        if (actors.CancelStepLocally(identity))
         {
             return new ActorControlResult(actor, ActorControlOutcome.Accepted,
                 $"Cancelled the running step of actor {identity}");
         }
 
-        // Not running here. The node that owns the slot cancels it, if a step is running there
-        if (_runtime is WolverineRuntime { NodeController: not null } wolverine &&
-            wolverine.Options.Durability.Mode == DurabilityMode.Balanced)
+        // GH-6412. Not running here. The node that runs it cancels it, and this answers once it has
+        var answers = await actors.AskEveryPeerAsync<ActorStepCancelApplied>(new ApplyActorStepCancel(identity),
+            $"cancel the running step of actor {identity}", token);
+
+        var running = answers.FirstOrDefault(x => x.Answer?.Cancelled == true);
+        if (running.Answer != null)
         {
-            await ((IBroadcastToAllNodes)new MessageBus(_runtime)).BroadcastToAllNodesAsync(new CancelActorStep(identity), null);
             return new ActorControlResult(actor, ActorControlOutcome.Accepted,
-                $"Asked every node to cancel the running step of actor {identity}");
+                $"Cancelled the running step of actor {identity} on node {running.Node.AssignedNodeNumber}");
         }
 
-        return new ActorControlResult(actor, ActorControlOutcome.Refused,
-            $"Actor {identity} is not running a step on this node");
+        var unreached = ActorRuntime.UnreachedIn(answers);
+        return new ActorControlResult(actor, ActorControlOutcome.Refused, unreached == null
+            ? $"Actor {identity} is not running a step on any node"
+            : $"Actor {identity} is not running a step on any node that answered. Node(s) {unreached} could not be reached");
     }
 
     public ActorProgress? ProgressOf(Uri actor) => actors.LocalProgressOf(actor.ToString());
@@ -603,12 +693,9 @@ public static class ActorControlHandler
 
     public static void Handle(CancelActorStep command, MessageContext context)
     {
-        if (context.Runtime is not WolverineRuntime { Actors: ActorRuntime actors }) return;
-        if (!actors.TryResolve(command.ActorUri, out var type, out _, out var tenant)) return;
-
-        if (actors.SlotFor(type, command.ActorUri, tenant).TryFind(command.ActorUri, out var activation))
+        if (context.Runtime is WolverineRuntime { Actors: ActorRuntime actors })
         {
-            activation.CancelStep();
+            actors.CancelStepLocally(command.ActorUri);
         }
     }
 
@@ -636,14 +723,16 @@ public static class ActorControlHandler
             return;
         }
 
+        // GH-6410. "Now" is the application's clock, which the slot judges the reminder by
+        var now = actors.Clock.GetUtcNow();
         var change = command.Control switch
         {
             ActorReminderControl.Cancel => ActorReminderChange.Delete(command.ActorUri, command.Name),
             ActorReminderControl.Reschedule => ActorReminderChange.Replace(current with
             {
-                NextDue = command.NextDue ?? DateTimeOffset.UtcNow
+                NextDue = command.NextDue ?? now
             }),
-            _ => ActorReminderChange.Replace(current with { NextDue = DateTimeOffset.UtcNow })
+            _ => ActorReminderChange.Replace(current with { NextDue = now })
         };
 
         if (actors.Store.Enabled)
@@ -665,11 +754,11 @@ public static class ActorControlHandler
         }
     }
 
-    public static void Handle(ResumeActor command, MessageContext context)
+    public static async Task Handle(ResumeActor command, MessageContext context, CancellationToken cancellation)
     {
         if (context.Runtime is WolverineRuntime { Actors: ActorRuntime actors })
         {
-            actors.ResumeLocally(command.ActorUri);
+            await actors.ResumeLocallyAsync(command.ActorUri, cancellation);
         }
     }
 

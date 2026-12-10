@@ -274,7 +274,7 @@ public class drawing_saga_flows_5670 : IAsyncLifetime
             msg_CourierArrived -.->|"no saga, or completed"| dropped
             msg_CourierArrived --> Handle_CourierArrived
             subgraph legend["Legend"]
-                legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>Messages a method sends through IMessageBus, rather than returns, are not shown"]
+                legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>Messages a method sends through IMessageBus, rather than returns, are shown only when it declares them with [Sends] or [Schedules]"]
             end
             classDef message fill:#e8f1fb,stroke:#3b78c2,color:#10243e
             classDef timeout fill:#fff4dd,stroke:#c98a00,color:#3d2a00
@@ -308,7 +308,7 @@ public class drawing_saga_flows_5670 : IAsyncLifetime
             msg_PickItems -.->|"fails"| Compensate_IWarehouseStep_1
             Compensate_IWarehouseStep_1 --> msg_ReturnItemsToShelf
             subgraph legend["Legend"]
-                legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>Messages a method sends through IMessageBus, rather than returns, are not shown"]
+                legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>Messages a method sends through IMessageBus, rather than returns, are shown only when it declares them with [Sends] or [Schedules]"]
             end
             classDef message fill:#e8f1fb,stroke:#3b78c2,color:#10243e
             classDef timeout fill:#fff4dd,stroke:#c98a00,color:#3d2a00
@@ -348,7 +348,7 @@ public class drawing_saga_flows_5670 : IAsyncLifetime
             msg_WrapGift -.->|"fails"| Compensate_Object_1
             Compensate_Object_1 --> msg_CancelGiftOrder
             subgraph legend["Legend"]
-                legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>Messages a method sends through IMessageBus, rather than returns, are not shown"]
+                legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>Messages a method sends through IMessageBus, rather than returns, are shown only when it declares them with [Sends] or [Schedules]"]
             end
             classDef message fill:#e8f1fb,stroke:#3b78c2,color:#10243e
             classDef timeout fill:#fff4dd,stroke:#c98a00,color:#3d2a00
@@ -376,7 +376,7 @@ public class drawing_saga_flows_5670 : IAsyncLifetime
             Start_BeginOld --> msg_OldStarted
             msg_Fault_1 --> Handle_Fault_1
             subgraph legend["Legend"]
-                legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>Messages a method sends through IMessageBus, rather than returns, are not shown"]
+                legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>Messages a method sends through IMessageBus, rather than returns, are shown only when it declares them with [Sends] or [Schedules]"]
             end
             classDef message fill:#e8f1fb,stroke:#3b78c2,color:#10243e
             classDef timeout fill:#fff4dd,stroke:#c98a00,color:#3d2a00
@@ -421,7 +421,7 @@ public class drawing_saga_flows_5670 : IAsyncLifetime
             msg_ReportExportReady --> Handle_ReportExportReady
             Handle_ReportExportReady -.-> runtime
             subgraph legend["Legend"]
-                legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>A timeout that finds no saga, or a completed one, is dropped<br/>Messages a method sends through IMessageBus, rather than returns, are not shown"]
+                legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>A timeout that finds no saga, or a completed one, is dropped<br/>Messages a method sends through IMessageBus, rather than returns, are shown only when it declares them with [Sends] or [Schedules]"]
             end
             classDef message fill:#e8f1fb,stroke:#3b78c2,color:#10243e
             classDef timeout fill:#fff4dd,stroke:#c98a00,color:#3d2a00
@@ -461,7 +461,7 @@ public class drawing_saga_flows_5670 : IAsyncLifetime
             msg_ReserveFreightSpace -.->|"fails"| Compensate_ReserveFreightSpace_2
             Compensate_ReserveFreightSpace_2 --> msg_ReleaseFreightSpace
             subgraph legend["Legend"]
-                legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>Messages a method sends through IMessageBus, rather than returns, are not shown"]
+                legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>Messages a method sends through IMessageBus, rather than returns, are shown only when it declares them with [Sends] or [Schedules]"]
             end
             classDef message fill:#e8f1fb,stroke:#3b78c2,color:#10243e
             classDef timeout fill:#fff4dd,stroke:#c98a00,color:#3d2a00
@@ -513,7 +513,7 @@ public class drawing_saga_flows_5670 : IAsyncLifetime
             Compensate_ParcelScanned_1 -->|"appends"| event_ScanVoided
             Compensate_ParcelScanned_1 -.-> runtime
             subgraph legend["Legend"]
-                legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Slanted: an event appended to the saga's own stream<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>A timeout that finds no saga, or a completed one, is dropped<br/>Messages a method sends through IMessageBus, rather than returns, are not shown"]
+                legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Slanted: an event appended to the saga's own stream<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>A timeout that finds no saga, or a completed one, is dropped<br/>Messages a method sends through IMessageBus, rather than returns, are shown only when it declares them with [Sends] or [Schedules]"]
             end
             classDef message fill:#e8f1fb,stroke:#3b78c2,color:#10243e
             classDef timeout fill:#fff4dd,stroke:#c98a00,color:#3d2a00

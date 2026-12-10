@@ -144,6 +144,8 @@ public class DeviceActor : Actor
 
     public static DeviceActor Start(RegisterDevice command) => new() { Id = command.DeviceId };
 
+    // Declares the reminder this method schedules, so saga-flow and describe-event-model can see it
+    [Schedules(typeof(DeviceWentQuiet), Reminder = "went-quiet")]
     public void Handle(DeviceReading reading)
     {
         LastReading = reading.Value;
@@ -175,7 +177,7 @@ public class DeviceWentQuiet;
 
 public class CheckDeviceHealth;
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L103-L147' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_device_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L103-L149' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_device_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Everything else is the [saga](/guide/durability/sagas) you already know: the actor's identity comes from the message
@@ -371,6 +373,10 @@ While an actor is paused:
 * Its registry row has the `Paused` status and the reason you gave, so `QueryAsync()` can find paused actors and
   `FindAsync()` says why
 
+`PauseAsync()` and `ResumeAsync()` take effect on the node that owns the actor's slot before they answer, whichever node
+you call them on, so a message sent after `PauseAsync()` returns is held. When you call them on a node that doesn't own
+the slot, it asks the other nodes and waits for the owner to confirm.
+
 The pause is recorded on the actor's registry row, not just in memory, so it survives a slot handover or a restart. When
 the slot moves, the messages the paused actor was holding go back to the inbox unacknowledged, and the slot's next owner
 reads the pause from the registry before it dispatches anything, so it holds the actor too.
@@ -393,7 +399,9 @@ firing, and its next message loads it again.
 <!-- Jeremy to review -->
 `PurgeTenantAsync(tenantId)` forgets every actor of one tenant <Badge type="tip" text="7.0" />: their registry rows and
 reminders are deleted, and every node in the cluster drops its own in-memory copies of them, along with the reminders
-its slots were holding in memory, so a purged actor's reminder never comes due again. The actors' state is left alone in
+its slots were holding in memory, so a purged actor's reminder never comes due again. It returns once every live node
+has done that. A message that was already running for one of the tenant's actors still finishes, but it doesn't keep the
+actor in memory or register it again, and the reminders it scheduled or moved on are dropped with the rest. The actors' state is left alone in
 the tenant's own storage. Purging isn't a tombstone: a message that reaches a purged actor later loads it from that
 storage like any other message would, and registers it again.
 
@@ -415,6 +423,15 @@ actor of that type gets it when it's created. Inside a handler, `ScheduleReminde
 reminder that repeats at an interval, or one on a cron schedule, and `CancelReminder()` cancels one by name. Scheduling
 a reminder under a name that's already used replaces it, which is exactly what "push this device's 'went quiet' check
 back another 15 minutes" needs. `IActorRegistry.RemindersAsync(actor)` lists an actor's reminders.
+
+`dotnet run -- saga-flow DeviceActor` <Badge type="tip" text="7.0" /> draws the reminders declared with `[ActorReminder]`
+as scheduled messages, with how often each one repeats. A reminder a handler schedules with `ScheduleReminder()` is
+set in the method body, so `Handle(DeviceReading)` declares it with
+`[Schedules(typeof(DeviceWentQuiet), Reminder = "went-quiet")]`. The declaration is purely diagnostic and doesn't
+change how the reminder runs. It lets `saga-flow`, `describe-event-model` and CritterWatch show the reminder, and the
+host refuses to start when a declared reminder's message isn't one the actor handles. A reminder scheduled without a
+declaration isn't drawn, and the legend says so. See [Actors and their reminders](/guide/durability/sagas#actors-and-their-reminders).
+<!-- Jeremy to review -->
 
 <!-- Jeremy to review -->
 An operator, or any code that isn't the actor, can change one of an actor's reminders through `IActorRegistry`
@@ -447,6 +464,29 @@ If your whole cluster was down when a reminder came due, it fires once when its 
 every occurrence it missed. A reminder whose message fails is tried again after `ReminderRetryDelay`, and completing an
 actor deletes its reminders. Plain scheduled messages and saga `TimeoutMessage`s work for actors exactly as they do for
 any saga.
+
+<!-- Jeremy to review -->
+### Reminders follow the application's clock <Badge type="tip" text="7.0" />
+
+Reminders run on the same clock as scheduled messages: the `TimeProvider` registered in the container, or the system
+clock when there isn't one. A declared reminder's first occurrence, the next occurrence of a recurring reminder, an
+interval or cron reminder from `ScheduleReminder()`, the retry after `ReminderRetryDelay`, and "now" for
+`FireReminderNowAsync()` are all timed from that clock, and a slot decides from it whether a reminder has come due. When
+a handler computes a one-time reminder's due time itself, take it from the injected `TimeProvider` too, so both sides
+agree:
+
+```cs
+public void Handle(WatchDevice command, TimeProvider time)
+{
+    ScheduleReminder("went-quiet", new CheckIn(), time.GetUtcNow().AddMinutes(15));
+}
+```
+
+A slot still looks for due reminders every `ReminderPollingTime` of real time, so when a test moves a `FakeTimeProvider`
+forward, a reminder that has come due fires at the slot's next poll. A tracked session can also walk an actor through
+its reminders with `PlayScheduledMessagesAsync(advanceBy:)`, see
+[letting time pass](/guide/testing#letting-time-pass). Actor housekeeping stays on the real clock: idle passivation,
+purging completed actors, and the registry's own timestamps.
 
 ## Event-Sourced Actors
 
@@ -528,7 +568,7 @@ public record PauseImport(Guid Id);
 
 public record ResumeImport(Guid Id);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L150-L204' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stepped_import_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L152-L206' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stepped_import_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 **A long-running step.** Sometimes one handler call has to run for a long time with checkpoints of its own, like the
@@ -566,11 +606,12 @@ public record StartBackfill(string Id);
 
 public record RunBackfill(string Id, int Pages);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L207-L237' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_long_running_step' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L209-L239' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_long_running_step' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 `IActorRegistry.CancelStepAsync(actor)` cancels the running step right away, because a "please stop" message would just
-wait in the mailbox behind the step it's trying to stop. `IActorRegistry.ProgressOf(actor)` gives you the latest
+wait in the mailbox behind the step it's trying to stop. Called on a node that isn't running the step, it asks the other
+nodes and answers once the node running it has cancelled it, or `Refused` when no node is running a step for that actor. `IActorRegistry.ProgressOf(actor)` gives you the latest
 `ActorProgress` when this node owns the actor's slot, and `ProgressAsync(actor)` <Badge type="tip" text="7.0" /> answers from
 any node by asking the node that owns the slot. Any `IActorProgressObserver` you register in the container is told when a step starts, makes
 progress, completes, fails or is cancelled.

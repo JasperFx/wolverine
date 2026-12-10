@@ -9,6 +9,7 @@ open System.Linq
 open System.Threading.Tasks
 open Wolverine.Http
 open Wolverine.Http.Runtime
+open Wolverine.Persistence
 open Wolverine.Runtime
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
@@ -309,43 +310,48 @@ type POST_fsharp_deduplicated(wolverineHttpOptions: Wolverine.Http.WolverineHttp
             // GH-4742: buffer the body so the deduplication fingerprint can read it after binding
             Microsoft.AspNetCore.Http.HttpRequestRewindExtensions.EnableBuffering(httpContext.Request)
             let Idempotency_Key = Wolverine.Http.HttpHandler.ReadSingleHeaderValue(httpContext, "Idempotency-Key")
-
-            // Tenant Id detection
-            // 1. Tenant Id is request header 'x-tenant-id'
-            let! tenantId = this.TryDetectTenantId(httpContext)
-            // GH-4742: the deduplication key is unique within Tenant, User, Endpoint
-            let scopedDeduplicationId = Wolverine.Http.HttpHandler.ScopeDeduplicationId(httpContext, Idempotency_Key, enum<Wolverine.Http.DeduplicationScope>(7), tenantId)
-            // GH-4742: what a repeat must match to be answered with the stored response
-            let! deduplicationFingerprint = Wolverine.Http.HttpHandler.ComputeDeduplicationFingerprintAsync(httpContext, scopedDeduplicationId)
-            // GH-4742: claim the key, or answer from the claim this request lost to
-            let deduplicationClaimToken = System.Guid.NewGuid().ToString()
-            let! deduplicatedResponseClaim = _deduplicatedResponses.TryClaimAsync(scopedDeduplicationId, deduplicationFingerprint, deduplicationClaimToken, System.Nullable<System.TimeSpan>(System.TimeSpan.FromTicks(600000000L)), null)
-            if not (isNull deduplicatedResponseClaim) then
-                do! this.AnswerDeduplicatedRepeatAsync(httpContext, deduplicatedResponseClaim, deduplicationFingerprint, "Idempotency-Key")
+            let missingDeduplicationId = System.String.IsNullOrWhiteSpace(Idempotency_Key)
+            // GH-4180: 400 for a failed logical deduplication check
+            if missingDeduplicationId then
+                do! this.WriteProblems(400, "This endpoint requires a 'Idempotency-Key' idempotency key", httpContext, null)
             else
-                // GH-4742: give the claim back unless the work was done, before a response is flushed
-                Wolverine.Http.HttpHandler.ReleaseDeduplicatedResponseBeforeFailureResponse(httpContext, _deduplicatedResponses, scopedDeduplicationId, deduplicationClaimToken, null)
-                try
-                    // Reading the request body via JSON deserialization
-                    let! struct (command, jsonContinue) = this.ReadJsonAsync<Wolverine.Http.FSharpContracts.CreateThing>(httpContext)
-                    if jsonContinue = Wolverine.HandlerContinuation.Stop then
-                        ()
-                    else
-                        let thingEndpoints = Wolverine.Http.FSharpContracts.ThingEndpoints()
-                        
-                        // The actual HTTP request handler execution
-                        let thingCreated_response = thingEndpoints.Deduplicated(command)
 
-                        // GH-4742: the work is done; record the response, so a repeat is answered with it
-                        do! _deduplicatedResponses.RecordResponseAsync(scopedDeduplicationId, deduplicationClaimToken, this.CompleteDeduplicatedRequest<Wolverine.Http.FSharpContracts.ThingCreated>(httpContext, scopedDeduplicationId, thingCreated_response, 404), null)
-                        // Writing the response body to JSON because this was the first 'return variable' in the method signature
-                        do! this.WriteJsonAsync(httpContext, thingCreated_response, 404)
-                    if not (Wolverine.Http.HttpHandler.IsDeduplicatedWorkDone(httpContext)) then
-                        do! _deduplicatedResponses.ReleaseUnansweredAsync(scopedDeduplicationId, deduplicationClaimToken, null)
-                with ex ->
-                    if not (Wolverine.Http.HttpHandler.IsDeduplicatedWorkDone(httpContext)) then
-                        do! _deduplicatedResponses.ReleaseUnansweredAsync(scopedDeduplicationId, deduplicationClaimToken, null)
-                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex).Throw()
+                // Tenant Id detection
+                // 1. Tenant Id is request header 'x-tenant-id'
+                let! tenantId = this.TryDetectTenantId(httpContext)
+                // GH-4742: the deduplication key is unique within Tenant, User, Endpoint
+                let scopedDeduplicationId = Wolverine.Http.HttpHandler.ScopeDeduplicationId(httpContext, Idempotency_Key, enum<Wolverine.Http.DeduplicationScope>(7), tenantId)
+                // GH-4742: what a repeat must match to be answered with the stored response
+                let! deduplicationFingerprint = Wolverine.Http.HttpHandler.ComputeDeduplicationFingerprintAsync(httpContext, scopedDeduplicationId)
+                // GH-4742: claim the key, or answer from the claim this request lost to
+                let deduplicationClaimToken = System.Guid.NewGuid().ToString()
+                let! deduplicatedResponseClaim = _deduplicatedResponses.TryClaimAsync(scopedDeduplicationId, deduplicationFingerprint, deduplicationClaimToken, System.Nullable<System.TimeSpan>(System.TimeSpan.FromTicks(600000000L)), null)
+                if not (isNull deduplicatedResponseClaim) then
+                    do! this.AnswerDeduplicatedRepeatAsync(httpContext, deduplicatedResponseClaim, deduplicationFingerprint, "Idempotency-Key")
+                else
+                    // GH-4742: give the claim back unless the work was done, before a response is flushed
+                    Wolverine.Http.HttpHandler.ReleaseDeduplicatedResponseBeforeFailureResponse(httpContext, _deduplicatedResponses, scopedDeduplicationId, deduplicationClaimToken, null)
+                    try
+                        // Reading the request body via JSON deserialization
+                        let! struct (command, jsonContinue) = this.ReadJsonAsync<Wolverine.Http.FSharpContracts.CreateThing>(httpContext)
+                        if jsonContinue = Wolverine.HandlerContinuation.Stop then
+                            ()
+                        else
+                            let thingEndpoints = Wolverine.Http.FSharpContracts.ThingEndpoints()
+                            
+                            // The actual HTTP request handler execution
+                            let thingCreated_response = thingEndpoints.Deduplicated(command)
+
+                            // GH-4742: the work is done; record the response, so a repeat is answered with it
+                            do! _deduplicatedResponses.RecordResponseAsync(scopedDeduplicationId, deduplicationClaimToken, this.CompleteDeduplicatedRequest<Wolverine.Http.FSharpContracts.ThingCreated>(httpContext, scopedDeduplicationId, thingCreated_response, 404), null)
+                            // Writing the response body to JSON because this was the first 'return variable' in the method signature
+                            do! this.WriteJsonAsync(httpContext, thingCreated_response, 404)
+                        if not (Wolverine.Http.HttpHandler.IsDeduplicatedWorkDone(httpContext)) then
+                            do! _deduplicatedResponses.ReleaseUnansweredAsync(scopedDeduplicationId, deduplicationClaimToken, null)
+                    with ex ->
+                        if not (Wolverine.Http.HttpHandler.IsDeduplicatedWorkDone(httpContext)) then
+                            do! _deduplicatedResponses.ReleaseUnansweredAsync(scopedDeduplicationId, deduplicationClaimToken, null)
+                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex).Throw()
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
@@ -397,6 +403,106 @@ type POST_fsharp_deduplicated_without_body(wolverineHttpOptions: Wolverine.Http.
                     if not (Wolverine.Http.HttpHandler.IsDeduplicatedWorkDone(httpContext)) then
                         do! _deduplicatedResponses.ReleaseUnansweredAsync(scopedDeduplicationId, deduplicationClaimToken, null)
                     System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex).Throw()
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type POST_fsharp_once(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions, messageDeduplicator: Wolverine.Persistence.IMessageDeduplicator) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+    let _messageDeduplicator = messageDeduplicator
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.ThingEndpoints").SetTag("http.route", "/fsharp/once").SetTag("http.request.method", "POST") |> ignore
+            let Idempotency_Key = Wolverine.Http.HttpHandler.ReadSingleHeaderValue(httpContext, "Idempotency-Key")
+            let missingDeduplicationId = System.String.IsNullOrWhiteSpace(Idempotency_Key)
+            // GH-4180: 400 for a failed logical deduplication check
+            if missingDeduplicationId then
+                do! this.WriteProblems(400, "This endpoint requires a logical deduplication id in the 'Idempotency-Key' header", httpContext, null)
+            else
+                let! isDuplicateMessageClaimed = if System.String.IsNullOrWhiteSpace(Idempotency_Key) then System.Threading.Tasks.ValueTask<bool>(true) else _messageDeduplicator.TryClaimAsync(Idempotency_Key, System.Nullable<System.TimeSpan>(System.TimeSpan.FromTicks(600000000L)), null, httpContext.RequestAborted)
+                let isDuplicateMessage = not isDuplicateMessageClaimed
+                // GH-4180: 409 for a failed logical deduplication check
+                if isDuplicateMessage then
+                    Wolverine.Http.HttpHandler.RecordDeduplicationOutcome(httpContext, Wolverine.Persistence.DeduplicatedExecutionOutcome.Duplicate)
+                    do! this.WriteProblems(409, "A request with this 'Idempotency-Key' has already been handled", httpContext, null)
+                else
+                    // GH-4547: release the claim BEFORE a failure response is flushed to the caller
+                    Wolverine.Http.HttpHandler.ReleaseDeduplicationClaimBeforeFailureResponse(httpContext, _messageDeduplicator, Idempotency_Key, null)
+                    try
+
+                        // Tenant Id detection
+                        // 1. Tenant Id is request header 'x-tenant-id'
+                        let! tenantId = this.TryDetectTenantId(httpContext)
+                        // Reading the request body via JSON deserialization
+                        let! struct (command, jsonContinue) = this.ReadJsonAsync<Wolverine.Http.FSharpContracts.CreateThing>(httpContext)
+                        if jsonContinue = Wolverine.HandlerContinuation.Stop then
+                            ()
+                        else
+                            let thingEndpoints = Wolverine.Http.FSharpContracts.ThingEndpoints()
+                            
+                            // The actual HTTP request handler execution
+                            let thingCreated_response = thingEndpoints.Once(command)
+
+                            Wolverine.Http.HttpHandler.MarkDeduplicatedEndpointRan(httpContext)
+                            // Writing the response body to JSON because this was the first 'return variable' in the method signature
+                            do! this.WriteJsonAsync(httpContext, thingCreated_response, 404)
+                        if (httpContext.Response.StatusCode >= 400 || not (Wolverine.Http.HttpHandler.DeduplicatedEndpointRan(httpContext))) && not (System.String.IsNullOrWhiteSpace(Idempotency_Key)) then
+                            do! _messageDeduplicator.ReleaseAsync(Idempotency_Key, null, System.Threading.CancellationToken.None)
+                        elif not (System.String.IsNullOrWhiteSpace(Idempotency_Key)) then
+                            Wolverine.Http.HttpHandler.RecordDeduplicationOutcome(httpContext, Wolverine.Persistence.DeduplicatedExecutionOutcome.Claimed)
+                    with deduplicatedExecutionException ->
+                        if not (System.String.IsNullOrWhiteSpace(Idempotency_Key)) then
+                            do! _messageDeduplicator.ReleaseAsync(Idempotency_Key, null, System.Threading.CancellationToken.None)
+                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(deduplicatedExecutionException).Throw()
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type POST_fsharp_once_quietly(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions, messageDeduplicator: Wolverine.Persistence.IMessageDeduplicator) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+    let _messageDeduplicator = messageDeduplicator
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.ThingEndpoints").SetTag("http.route", "/fsharp/once-quietly").SetTag("http.request.method", "POST") |> ignore
+            let Idempotency_Key = Wolverine.Http.HttpHandler.ReadSingleHeaderValue(httpContext, "Idempotency-Key")
+            let! isDuplicateMessageClaimed = if System.String.IsNullOrWhiteSpace(Idempotency_Key) then System.Threading.Tasks.ValueTask<bool>(true) else _messageDeduplicator.TryClaimAsync(Idempotency_Key, null, httpContext.RequestAborted)
+            let isDuplicateMessage = not isDuplicateMessageClaimed
+            // GH-4180: 200 for an already-handled logical deduplication id
+            if isDuplicateMessage then
+                Wolverine.Http.HttpHandler.RecordDeduplicationOutcome(httpContext, Wolverine.Persistence.DeduplicatedExecutionOutcome.Duplicate)
+                httpContext.Response.StatusCode <- 200
+                ()
+            else
+                // GH-4547: release the claim BEFORE a failure response is flushed to the caller
+                Wolverine.Http.HttpHandler.ReleaseDeduplicationClaimBeforeFailureResponse(httpContext, _messageDeduplicator, Idempotency_Key, null)
+                try
+
+                    // Tenant Id detection
+                    // 1. Tenant Id is request header 'x-tenant-id'
+                    let! tenantId = this.TryDetectTenantId(httpContext)
+                    // Reading the request body via JSON deserialization
+                    let! struct (command, jsonContinue) = this.ReadJsonAsync<Wolverine.Http.FSharpContracts.CreateThing>(httpContext)
+                    if jsonContinue = Wolverine.HandlerContinuation.Stop then
+                        ()
+                    else
+                        let thingEndpoints = Wolverine.Http.FSharpContracts.ThingEndpoints()
+                        
+                        // The actual HTTP request handler execution
+                        let thingCreated_response = thingEndpoints.OnceQuietly(command)
+
+                        Wolverine.Http.HttpHandler.MarkDeduplicatedEndpointRan(httpContext)
+                        // Writing the response body to JSON because this was the first 'return variable' in the method signature
+                        do! this.WriteJsonAsync(httpContext, thingCreated_response, 404)
+                    if (httpContext.Response.StatusCode >= 400 || not (Wolverine.Http.HttpHandler.DeduplicatedEndpointRan(httpContext))) && not (System.String.IsNullOrWhiteSpace(Idempotency_Key)) then
+                        do! _messageDeduplicator.ReleaseAsync(Idempotency_Key, null, System.Threading.CancellationToken.None)
+                    elif not (System.String.IsNullOrWhiteSpace(Idempotency_Key)) then
+                        Wolverine.Http.HttpHandler.RecordDeduplicationOutcome(httpContext, Wolverine.Persistence.DeduplicatedExecutionOutcome.Claimed)
+                with deduplicatedExecutionException ->
+                    if not (System.String.IsNullOrWhiteSpace(Idempotency_Key)) then
+                        do! _messageDeduplicator.ReleaseAsync(Idempotency_Key, null, System.Threading.CancellationToken.None)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(deduplicatedExecutionException).Throw()
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]

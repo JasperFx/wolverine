@@ -32,6 +32,16 @@ internal class DocumentSessionOperationFrame : SyncFrame
         writer.Write($"{_session!.Usage}.{_methodName}({_saga.Usage});");
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6411. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("");
+        writer.WriteComment("Register the document operation with the current session");
+        // An explicit type argument, as on Marten, so F# never has to choose between a document and an id overload
+        writer.WriteLine($"{_session!.FSharpUsage}.{_methodName}<{_saga.VariableType.FSharpName()}>({_saga.FSharpUsage})");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>
@@ -63,5 +73,14 @@ internal class UpdateEntityRevisionFrame : SyncFrame
         writer.WriteComment($"{_entity.VariableType.FullNameInCode()} implements {typeof(IRevisioned).FullNameInCode()}, so update against the revision after the one the document carries");
         writer.Write($"{_session.Usage}.{nameof(IDocumentOperations.UpdateRevision)}({_entity.Usage}, {_entity.Usage}.{nameof(IRevisioned.Version)} + 1);");
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6411. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("");
+        writer.WriteComment($"{_entity.VariableType.FSharpName()} implements {typeof(IRevisioned).FSharpName()}, so update against the revision after the one the document carries");
+        writer.WriteLine($"{_session.FSharpUsage}.{nameof(IDocumentOperations.UpdateRevision)}({_entity.FSharpUsage}, {_entity.FSharpUsage}.{nameof(IRevisioned.Version)} + 1)");
+        Next?.GenerateFSharpCode(method, writer);
     }
 }

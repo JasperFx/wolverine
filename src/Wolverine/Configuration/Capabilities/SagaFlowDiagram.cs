@@ -11,8 +11,12 @@ namespace Wolverine.Configuration.Capabilities;
 /// the two pictures agree.
 /// </summary>
 /// <remarks>
-/// Only what the methods' signatures say can be drawn. A message a handler sends through <c>IMessageBus</c>, rather
-/// than returning it, can't be seen, and the diagram's legend says so.
+/// Only what the methods' signatures, and their declarations, say can be drawn. A message a handler sends through
+/// <c>IMessageBus</c>, rather than returning it, is in the method body, so it's drawn only when the method declares it
+/// with <c>[Sends]</c> or <c>[Schedules]</c> (GH-6409), and the diagram's legend says so. GH-6408: an actor's recurring
+/// reminders declared with <c>[ActorReminder]</c> are drawn from <see cref="SagaDescriptor.Actor" />, scheduled by the
+/// methods that start the actor. GH-6409: a reminder a method schedules with <c>ScheduleReminder()</c> is drawn when the
+/// method declares it with <c>[Schedules(..., Reminder = "...")]</c>.
 /// </remarks>
 public static class SagaFlowDiagram
 {
@@ -58,6 +62,10 @@ public static class SagaFlowDiagram
         private bool _usesRunTime;
         private bool _usesDropped;
         private readonly HashSet<string> _replacing = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<string>> _reminders = new(StringComparer.Ordinal);
+        private readonly List<string> _startingMethods = [];
+        private string? _sagaId;
+        private bool _hasDeclaredReminders;
 
         public Drawing(SagaDescriptor saga)
         {
@@ -80,6 +88,22 @@ public static class SagaFlowDiagram
             foreach (var method in ordered.SelectMany(x => x.Methods).Concat(_saga.Compensations.Select(x => x.Method)))
             {
                 foreach (var scheduled in method.Scheduled) _scheduled.Add(scheduled.FullName);
+
+                // GH-6409: a reminder a method declares with [Schedules(..., Reminder = "...")]
+                foreach (var reminder in method.Reminders)
+                {
+                    _scheduled.Add(reminder.MessageType.FullName);
+                    addReminder(reminder.MessageType.FullName, $"reminder {reminder.Name}");
+                }
+            }
+
+            // GH-6408: an actor's reminders declared with [ActorReminder] are scheduled messages too
+            var declaredReminders = _saga.Actor?.Reminders ?? [];
+            foreach (var reminder in declaredReminders)
+            {
+                _scheduled.Add(reminder.MessageType.FullName);
+                addReminder(reminder.MessageType.FullName, describeReminder(reminder));
+                _hasDeclaredReminders = true;
             }
 
             // Every message first, in the order a reader meets them, so the ids are stable
@@ -107,6 +131,7 @@ public static class SagaFlowDiagram
                     var id = uniqueId($"{method.Name}_{safe(role.MessageType.Name)}");
                     sagaBody.Add($"{id}[\"{label($"{method.Name}({displayName(role.MessageType)})")}\"]");
                     _methods.Add(id);
+                    if (method.Role is SagaRole.Start or SagaRole.StartOrHandle) _startingMethods.Add(id);
 
                     _edges.Add(method.Role == SagaRole.NotFound
                         ? $"{incoming} -.->|\"no saga, or completed\"| {id}"
@@ -137,6 +162,15 @@ public static class SagaFlowDiagram
                 drawOutput(id, compensation.Method, sagaBody);
             }
 
+            // GH-6408: every actor gets its declared reminders when it is created, so the methods that start it schedule
+            // them. An actor with no starting method in the picture schedules them from the actor itself
+            foreach (var reminder in declaredReminders.DistinctBy(x => x.MessageType.FullName))
+            {
+                var target = messageId(reminder.MessageType);
+                var sources = _startingMethods.Count > 0 ? _startingMethods : [sagaId()];
+                foreach (var source in sources) _edges.Add($"{source} -.->|\"schedules\"| {target}");
+            }
+
             _lines.Append("flowchart TD").Append('\n');
             line($"%% The flow of {sagaName}, drawn by Wolverine from its saga metadata");
 
@@ -148,6 +182,13 @@ public static class SagaFlowDiagram
                 {
                     // GH-5674: a timeout that replaces the earlier ones says so
                     if (_replacing.Contains(message.Key)) name += "<br/>replaces earlier ones";
+
+                    // GH-6408: a reminder declared on the actor type, with how often it repeats
+                    if (_reminders.TryGetValue(message.Key, out var reminders))
+                    {
+                        foreach (var reminder in reminders) name += "<br/>" + label(reminder);
+                    }
+
                     line($"{id}{{{{\"{name}\"}}}}");
                     _timeouts.Add(id);
                 }
@@ -158,7 +199,7 @@ public static class SagaFlowDiagram
                 }
             }
 
-            line($"subgraph {uniqueId("saga_" + safe(sagaName))}[\"{label(sagaName)}\"]");
+            line($"subgraph {sagaId()}[\"{label(sagaName)}\"]");
             foreach (var node in sagaBody) line("    " + node);
             line("end");
 
@@ -190,6 +231,19 @@ public static class SagaFlowDiagram
 
             return _lines.ToString();
         }
+
+        private void addReminder(string messageType, string description)
+        {
+            if (!_reminders.TryGetValue(messageType, out var descriptions))
+            {
+                descriptions = [];
+                _reminders[messageType] = descriptions;
+            }
+
+            if (!descriptions.Contains(description)) descriptions.Add(description);
+        }
+
+        private string sagaId() => _sagaId ??= uniqueId("saga_" + safe(_saga.StateType.Name));
 
         private IEnumerable<SagaMethodDescriptor> methodsOf(SagaMessageRole role)
         {
@@ -235,10 +289,13 @@ public static class SagaFlowDiagram
 
         private void drawLegend()
         {
+            var isActor = _saga.Actor is not null;
             var entries = new List<string>
             {
                 "Rounded: a message",
-                "Hexagon: a message scheduled for later, such as a timeout",
+                isActor
+                    ? "Hexagon: a message scheduled for later, such as a timeout or a reminder"
+                    : "Hexagon: a message scheduled for later, such as a timeout",
                 "Rectangle: a method of the saga"
             };
 
@@ -247,7 +304,12 @@ public static class SagaFlowDiagram
             entries.Add("Dashed: scheduled, a failure, or a message that finds no saga or a completed one");
             if (_saga.Messages.Any(x => x.IsTimeout)) entries.Add("A timeout that finds no saga, or a completed one, is dropped");
             if (_replacing.Count > 0) entries.Add("A timeout that replaces earlier ones drops the superseded one");
-            entries.Add("Messages a method sends through IMessageBus, rather than returns, are not shown");
+            // GH-6409: what a method sends or schedules in its body is drawn only when the method declares it
+            entries.Add("Messages a method sends through IMessageBus, rather than returns, are shown only when it declares them with [Sends] or [Schedules]");
+
+            // GH-6408
+            if (_hasDeclaredReminders) entries.Add("A reminder declared with [ActorReminder] is scheduled when the actor is created");
+            if (isActor) entries.Add("Reminders a method schedules with ScheduleReminder() are shown only when it declares them with [Schedules]");
 
             line("subgraph legend[\"Legend\"]");
             line($"    legend_text[\"{string.Join("<br/>", entries.Select(label))}\"]");
@@ -286,6 +348,29 @@ public static class SagaFlowDiagram
         }
 
         private void line(string text) => _lines.Append("    ").Append(text).Append('\n');
+    }
+
+    // GH-6408: "reminder health-check, every minute" or "reminder nightly, cron 0 2 * * *"
+    private static string describeReminder(ActorReminderDescriptor reminder)
+    {
+        if (reminder.Interval is { } interval) return $"reminder {reminder.Name}, every {describeInterval(interval)}";
+        if (reminder.Cron is { Length: > 0 } cron) return $"reminder {reminder.Name}, cron {cron}";
+        return $"reminder {reminder.Name}";
+    }
+
+    // 60 seconds reads as "minute", 90 seconds as "1 minute 30 seconds", 2 hours as "2 hours"
+    private static string describeInterval(TimeSpan interval)
+    {
+        var parts = new List<(int Value, string Unit)>();
+        if (interval.Days > 0) parts.Add((interval.Days, "day"));
+        if (interval.Hours > 0) parts.Add((interval.Hours, "hour"));
+        if (interval.Minutes > 0) parts.Add((interval.Minutes, "minute"));
+        if (interval.Seconds > 0) parts.Add((interval.Seconds, "second"));
+        if (interval.Milliseconds > 0 || parts.Count == 0) parts.Add((interval.Milliseconds, "millisecond"));
+
+        if (parts.Count == 1 && parts[0].Value == 1) return parts[0].Unit;
+
+        return string.Join(" ", parts.Select(x => x.Value == 1 ? $"1 {x.Unit}" : $"{x.Value} {x.Unit}s"));
     }
 
     // Fault`1 in a type descriptor reads as Fault<ReserveStock>, taken from the full name
