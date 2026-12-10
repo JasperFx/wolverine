@@ -36,4 +36,11 @@
         <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
     </ItemGroup>
 
+    <!-- GHSA-jhxf-6qff-p2jg / CVE-2026-128145: Microsoft.Extensions.AI.Abstractions floors System.Text.Json
+         at a vulnerable 10.0.11, which package pruning keeps on net9.0. net9.0 only: on net10.0 it is a
+         pruned framework package. See the note in Directory.Packages.props. -->
+    <ItemGroup Condition=" '$(TargetFramework)' == 'net9.0' ">
+        <PackageReference Include="System.Text.Json" />
+    </ItemGroup>
+
 </Project>
