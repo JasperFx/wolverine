@@ -173,11 +173,11 @@ dotnet run -- clear-handled
 <Badge type="tip" text="5.8" />
 
 ```bash
-dotnet run -- capabilities
+dotnet run -- capabilities                  # writes wolverine.json
+dotnet run -- capabilities my-service.json  # or name the file
 ```
 
-<!-- JEREMY: `capabilities <file>` is refused as invalid usage in 7.0 (GH-6420); put the file name back once it's fixed. -->
-Writes `wolverine.json`, a complete JSON description of the application -- settings, message types, message store, messaging
+Writes `wolverine.json` (or the file you name), a complete JSON description of the application -- settings, message types, message store, messaging
 endpoints, even configured event stores. It's useful for support, for feeding external tooling, and for
 detecting unintended configuration drift between deployments.
 
@@ -205,7 +205,7 @@ dotnet run -- openapi --route "GET /orders/{id}"
 | `resources setup / check / teardown` | Provision or inspect stateful resources |
 | `storage counts / clear / rebuild / release / replay` | Inbox/outbox state and recovery |
 | `clear-handled` | Purge handled inbox rows |
-| `capabilities` | Full machine-readable app snapshot, in `wolverine.json` |
+| `capabilities [<file>.json]` | Full machine-readable app snapshot, in `wolverine.json` by default |
 | `openapi` | Generate OpenAPI docs offline (Wolverine.Http) |
 
 ## Where to Go Next

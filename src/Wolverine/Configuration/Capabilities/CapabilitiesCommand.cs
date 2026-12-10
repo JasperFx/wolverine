@@ -18,10 +18,11 @@ public class CapabilitiesCommand : JasperFxAsyncCommand<CapabilitiesInput>
     public CapabilitiesCommand()
     {
         Usage("Write the Wolverine capabilities to wolverine.json");
-        Usage("Write the Wolverine capabilities to the designated file name");
+        // GH-6420. Without the argument this usage could never match, so `capabilities x.json` was refused
+        Usage("Write the Wolverine capabilities to the designated file name").Arguments(x => x.FileName);
     }
 
-    // CapabilitiesCommand is a CLI tool (dotnet run -- describe) — not on the
+    // CapabilitiesCommand is a CLI tool (dotnet run -- capabilities) — not on the
     // dispatch hot path. The JsonSerializer.SerializeAsync<TValue> overload is
     // reflection-based; the ServiceCapabilities type tree is bounded but
     // sufficiently large that a JsonSerializerContext upgrade is a separate
@@ -39,6 +40,10 @@ public class CapabilitiesCommand : JasperFxAsyncCommand<CapabilitiesInput>
             return false;
         }
         
+        // GH-6420. A full start, unlike describe's lightweight one: the snapshot reports what the running application
+        // would report to CritterWatch, and a lightweight start changes that. It stubs the external transports, so
+        // endpoints a routing convention adds as the transports start are missing and the brokers lose their
+        // connection details, and it reports the durability mode as MediatorOnly with the durability agent off
         using var host = input.BuildHost();
         await host.StartAsync();
 
@@ -53,6 +58,10 @@ public class CapabilitiesCommand : JasperFxAsyncCommand<CapabilitiesInput>
         await stream.FlushAsync();
         
         Console.WriteLine("Wrote Wolverine ServiceCapabilities to " + input.FileName.ToFullPath());
+
+        // Stop before the host is disposed, so this node removes itself from node persistence and the durable
+        // receivers release their inbox rows while the database is still there to talk to
+        await host.StopAsync();
 
         return true;
     }

@@ -24,10 +24,10 @@ public class WriteSpecsInput
     [FlagAlias("model", 'm')]
     public string? ModelFlag { get; set; }
 
-    [Description("Namespace of the stubs and definition, as bobcat import-event-model wrote them; defaults to the model name")]
+    [Description("Namespace of the stubs and definition, as critterstack import-event-model wrote them; defaults to the model name")]
     public string? NamespaceFlag { get; set; }
 
-    [Description("The application project's directory, where bobcat import-event-model wrote the stubs (Features/{Chapter}/{Slice}.cs) and the definitions. The members the specifications need are merged into those stubs. Defaults beside the input")]
+    [Description("The application project's directory, where critterstack import-event-model wrote the stubs (Features/{Chapter}/{Slice}.cs) and the definitions. The members the specifications need are merged into those stubs. Defaults beside the input")]
     [FlagAlias("out", 'o')]
     public string? OutFlag { get; set; }
 
@@ -55,19 +55,19 @@ public class WriteSpecsInput
     [FlagAlias("store", true)]
     public string? StoreFlag { get; set; }
 
-    [Description("The stubs carry one EventModelDefinition for the whole model instead of one per chapter (as bobcat import-event-model --single-definition wrote them)")]
+    [Description("The stubs carry one EventModelDefinition for the whole model instead of one per chapter (as critterstack import-event-model --single-definition wrote them)")]
     [FlagAlias("single-definition", true)]
     public bool SingleDefinitionFlag { get; set; }
 
-    [Description("The stubs give each aggregate a strong-typed identifier (as bobcat import-event-model --strong-typed-ids wrote them), so the specifications declare identities as those types")]
+    [Description("The stubs give each aggregate a strong-typed identifier (as critterstack import-event-model --strong-typed-ids wrote them), so the specifications declare identities as those types")]
     [FlagAlias("strong-typed-ids", true)]
     public bool StrongTypedIdsFlag { get; set; }
 
-    [Description("The aggregate a slice decides against, as Slice=Type, which wins over the one inferred from the examples. The same overrides bobcat import-event-model was given")]
+    [Description("The aggregate a slice decides against, as Slice=Type, which wins over the one inferred from the examples. The same overrides critterstack import-event-model was given")]
     [FlagAlias("aggregate", true)]
     public List<string> AggregateFlag { get; set; } = [];
 
-    [Description("The aggregate whose stream a slice STARTS, as Slice=Type, which wins over the inference. The same overrides bobcat import-event-model was given")]
+    [Description("The aggregate whose stream a slice STARTS, as Slice=Type, which wins over the inference. The same overrides critterstack import-event-model was given")]
     [FlagAlias("starts-stream", true)]
     public List<string> StartsStreamFlag { get; set; } = [];
 
@@ -75,7 +75,7 @@ public class WriteSpecsInput
     [FlagAlias("chapter", true)]
     public List<string> ChapterFlag { get; set; } = [];
 
-    [Description("Write the run to stdout as JSON -- every callout with its stable code, the report, and every file -- for tooling such as Stoat, instead of the text report")]
+    [Description("Write the run to stdout as JSON -- every callout with its stable code, the report, and every file -- for tooling such as critterstack, instead of the text report")]
     [FlagAlias("json", true)]
     public bool JsonFlag { get; set; }
 
@@ -91,7 +91,7 @@ public class WriteSpecsInput
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>The workflow:</b> <c>bobcat import-event-model board.json --out App</c> writes the stubs and the
+/// <b>The workflow:</b> <c>critterstack import-event-model board.json --out App</c> writes the stubs and the
 /// <c>EventModelDefinition</c>s; then this command, run with the same board and the same import flags, writes the
 /// specifications. A generated specification can name a member the board gives only in an example, so the stubs
 /// gain those members here, through the same additive merge the import uses: nothing in them is changed or removed,
@@ -213,7 +213,7 @@ public class WriteSpecsCommand : JasperFxAsyncCommand<WriteSpecsInput>
 
         if (input.AggregateFlag.Count + input.StartsStreamFlag.Count > 0)
         {
-            run.Out.WriteLine("⚠ --aggregate and --starts-stream apply when bobcat import-event-model reads this model; write-specs reads it as the reader lowered it.");
+            run.Out.WriteLine("⚠ --aggregate and --starts-stream apply when critterstack import-event-model reads this model; write-specs reads it as the reader lowered it.");
         }
 
         if (input.ChapterFlag.Count > 0)
