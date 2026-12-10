@@ -66,18 +66,8 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
     public Task<IReadOnlyList<SagaDescriptor>> GetRegisteredSagasAsync(CancellationToken ct)
     {
         var descriptors = sagaIndex().Values.Select(x => x.SagaType).Distinct()
-            .Select(x =>
-            {
-                var descriptor = SagaDescriptorBuilder.Build(_runtime.Options.HandlerGraph, x, _storeName);
-
-                // GH-5415: an event-sourced saga's history is its stream
-                if (x.CanBeCastTo<EventSourcedSaga>())
-                {
-                    descriptor.SupportsHistory = true;
-                    descriptor.HistoryKind = SagaHistoryKind.EventStream;
-                }
-                return descriptor;
-            })
+            // GH-6424: SagaDescriptorBuilder marks an event-sourced saga's stream as its history
+            .Select(x => SagaDescriptorBuilder.Build(_runtime.Options.HandlerGraph, x, _storeName))
             .ToArray();
 
         return Task.FromResult<IReadOnlyList<SagaDescriptor>>(descriptors);

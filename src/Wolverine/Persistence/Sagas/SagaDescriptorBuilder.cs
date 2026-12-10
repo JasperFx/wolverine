@@ -43,6 +43,15 @@ internal static class SagaDescriptorBuilder
             IsEventSourced = eventSourced
         };
 
+        // GH-5415, GH-6424: an event-sourced saga's history is its stream. Marked here, where every descriptor of a saga
+        // is built, so the capabilities a service sends and its saga storage's own listing agree. Only Marten, Polecat
+        // and Fisher keep an event-sourced saga, and each reads that stream back as its history
+        if (eventSourced)
+        {
+            descriptor.SupportsHistory = true;
+            descriptor.HistoryKind = SagaHistoryKind.EventStream;
+        }
+
         var chainsForSaga = CollectSagaChains(graph)
             .Where(c => c.SagaType == sagaType && c.SagaHandlerCalls().Length != 0)
             .OrderBy(c => c.MessageType.FullNameInCode())
