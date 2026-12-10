@@ -221,6 +221,19 @@
          directly, and neither driver depends on a patched Pkcs yet. -->
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.13" Condition="'$(TargetFramework)' == 'net10.0'" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="11.0.0" Condition="'$(TargetFramework)' == 'net11.0'" />
+    <!-- GHSA-jhxf-6qff-p2jg / CVE-2026-128145 (HIGH, NU1903: .NET denial of service) covers
+         System.Text.Json, Microsoft.Bcl.Cryptography and System.Formats.Cbor 10.0.0-10.0.15 (patched in
+         10.0.16) and 11.0.0 (patched in 11.0.1). On this branch only Microsoft.Bcl.Cryptography reaches a
+         restore graph at a vulnerable version: on net11.0, Alba 9.0.0 brings
+         Microsoft.AspNetCore.Authentication.JwtBearer 11.0.0 -> Microsoft.IdentityModel.Tokens 8.19.2 ->
+         Microsoft.Bcl.Cryptography 10.0.2. Package pruning does not drop it on either framework, so the
+         four net10.0;net11.0 projects that reference Alba directly (MartenTests, Wolverine.Http.Compat.Tests,
+         OrdersApi.Tests, DocumentationSamples) reference it directly, each TFM on its own patched line.
+         Transitive pinning stays off (see the top of this file).
+         System.Text.Json and System.Formats.Cbor need nothing here: both are pruned as framework packages on
+         net10.0 and net11.0, so the patched shared framework (runtime 10.0.16 / 11.0.1) is what runs. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" Condition="'$(TargetFramework)' == 'net10.0'" />
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
     <!-- Testcontainers pulls SSH.NET [2025.1.0, ); everything through 2025.1.0 carries
          GHSA-q939-rpr3-3284. The test projects that use Testcontainers reference this directly so
          the patched version wins. -->
