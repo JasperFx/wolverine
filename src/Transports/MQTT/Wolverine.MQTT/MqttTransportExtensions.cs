@@ -31,6 +31,7 @@ public static class MqttTransportExtensions
     /// <param name="jwtAuthenticationOptions">Sets AuthenticationMethod to OAUTH2-JWT -- or whatever
     /// <see cref="MqttJwtAuthenticationOptions.AuthenticationMethod"/> is set to -- and uses the callback to fetch a token.
     /// When the configured period elapses, a new token is fetched and a ExtendedAuthenticationExchangeData with ReasonCode ReAuth is sent with the new token.
+    /// Every reconnect presents a newly fetched token as well, and a failed refresh is retried.
     /// <returns></returns>
     public static MqttTransportExpression UseMqtt(this WolverineOptions options,
         Action<ManagedMqttClientOptionsBuilder> configure,
@@ -54,6 +55,7 @@ public static class MqttTransportExtensions
     /// <param name="jwtAuthenticationOptions">Sets AuthenticationMethod to OAUTH2-JWT -- or whatever
     /// <see cref="MqttJwtAuthenticationOptions.AuthenticationMethod"/> is set to -- and uses the callback to fetch a token.
     /// When the configured period elapses, a new token is fetched and a ExtendedAuthenticationExchangeData with ReasonCode ReAuth is sent with the new token.
+    /// Every reconnect presents a newly fetched token as well, and a failed refresh is retried.
     /// <returns></returns>
     public static MqttTransportExpression UseMqtt(this WolverineOptions options, ManagedMqttClientOptions mqttOptions,
         MqttJwtAuthenticationOptions? jwtAuthenticationOptions = null)

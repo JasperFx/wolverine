@@ -129,6 +129,12 @@ internal class ManagedMqttClient : IManagedMqttClient
     public bool IsConnected => _client.IsConnected;
     public IMqttClient InternalClient => _client;
 
+    /// <summary>
+    /// GH-6396. Runs before every connection attempt, the first one and each reconnect, so the CONNECT options can be
+    /// refreshed; Wolverine uses it to put a current JWT into them
+    /// </summary>
+    internal Func<MqttClientOptions, CancellationToken, Task>? BeforeConnectAsync { get; set; }
+
     public int PendingApplicationMessagesCount
     {
         get
@@ -263,6 +269,11 @@ internal class ManagedMqttClient : IManagedMqttClient
         {
             if (!_client.IsConnected)
             {
+                if (BeforeConnectAsync is { } prepare)
+                {
+                    await prepare(_options.ClientOptions, cancellationToken);
+                }
+
                 await _client.ConnectAsync(_options.ClientOptions, cancellationToken);
             }
 
