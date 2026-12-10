@@ -488,7 +488,7 @@ public class event_model_scaffold_4832
                                    return EventTagQuery.For(command.Screening).Or(command.Customer);
                                }
                            """.ReplaceLineEndings("\n"));
-        code.ShouldContain("public static SeatReserved Handle(ReserveSeat command, [DcbModel] SeatAvailability seatAvailability)");
+        code.ShouldContain("public static SeatReserved Handle(ReserveSeat command, [DcbModel] SeatAvailability? seatAvailability)");
         code.ShouldContain("return new SeatReserved(...);   // appended through the SeatAvailability boundary");
         code.ShouldNotContain("[WriteModel]");
 
@@ -583,7 +583,7 @@ public class event_model_scaffold_4832
         var code = result.Files.Single(x => x.InsertInto is null).Code;
 
         code.ShouldContain("throw new NotImplementedException(\"TODO: the tags ConfirmAppointmentRequest reads\");");
-        code.ShouldContain("[DcbModel] Appointment appointment");
+        code.ShouldContain("[DcbModel] Appointment? appointment");
 
         var warning = result.Notices.Single(x => x.Kind == ScaffoldNoticeKind.Warning);
         warning.Message.ShouldContain("GH-4883");
