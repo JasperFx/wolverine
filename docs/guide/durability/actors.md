@@ -399,7 +399,8 @@ firing, and its next message loads it again.
 <!-- Jeremy to review -->
 `PurgeTenantAsync(tenantId)` forgets every actor of one tenant <Badge type="tip" text="7.0" />: their registry rows and
 reminders are deleted, and every node in the cluster drops its own in-memory copies of them, along with the reminders
-its slots were holding in memory, so a purged actor's reminder never comes due again. The actors' state is left alone in
+its slots were holding in memory, so a purged actor's reminder never comes due again. It returns once every live node
+has done that. The actors' state is left alone in
 the tenant's own storage. Purging isn't a tombstone: a message that reaches a purged actor later loads it from that
 storage like any other message would, and registers it again.
 
@@ -608,7 +609,8 @@ public record RunBackfill(string Id, int Pages);
 <!-- endSnippet -->
 
 `IActorRegistry.CancelStepAsync(actor)` cancels the running step right away, because a "please stop" message would just
-wait in the mailbox behind the step it's trying to stop. `IActorRegistry.ProgressOf(actor)` gives you the latest
+wait in the mailbox behind the step it's trying to stop. Called on a node that isn't running the step, it asks the other
+nodes and answers once the node running it has cancelled it, or `Refused` when no node is running a step for that actor. `IActorRegistry.ProgressOf(actor)` gives you the latest
 `ActorProgress` when this node owns the actor's slot, and `ProgressAsync(actor)` <Badge type="tip" text="7.0" /> answers from
 any node by asking the node that owns the slot. Any `IActorProgressObserver` you register in the container is told when a step starts, makes
 progress, completes, fails or is cancelled.

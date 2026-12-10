@@ -338,6 +338,16 @@ internal sealed class ActorRuntime : IActorsRuntime
     }
 
     /// <summary>
+    ///     GH-6259 / GH-6412. Cancel an actor's running long-running step, when it runs on this node. True when it did
+    /// </summary>
+    public bool CancelStepLocally(string identity)
+    {
+        if (!TryResolve(identity, out var type, out _, out var tenant)) return false;
+
+        return SlotFor(type, identity, tenant).TryFind(identity, out var activation) && activation.CancelStep();
+    }
+
+    /// <summary>
     ///     GH-6259 / GH-6337. The latest progress of an actor's long-running step on this node, or null
     /// </summary>
     public ActorProgress? LocalProgressOf(string identity)

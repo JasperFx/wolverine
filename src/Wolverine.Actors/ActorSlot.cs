@@ -324,6 +324,17 @@ internal sealed class ActorActivation : IActorActivation
     }
 
     /// <summary>
+    ///     GH-6412. Whether the running long-running step, if any, has been asked to stop
+    /// </summary>
+    public bool IsStepCancellationRequested
+    {
+        get
+        {
+            lock (_locker) return _step?.IsCancellationRequested ?? false;
+        }
+    }
+
+    /// <summary>
     ///     GH-6259. The message that may have run a long-running step finished
     /// </summary>
     public void EndMessage()
