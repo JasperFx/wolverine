@@ -218,15 +218,16 @@ This command:
 
 ```bash
 dotnet run -- capabilities
+
+# or name the file
+dotnet run -- capabilities my-service.json
 ```
 
-Will write a JSON file to "wolverine.json" that will completely describe all the configured settings, message types, message store,
+Will write a JSON file to "wolverine.json", or to the file you name, that will completely describe all the configured settings, message types, message store,
 messaging endpoints, and even event stores configured to this application. The Wolverine team may ask you for this file 
 to help you troubleshoot issues in the future.
 
 <!-- Jeremy to review -->
-<!-- JEREMY: `capabilities <file>` is refused as invalid usage in 7.0 (GH-6420), so the example no longer names the
-file. Put `dotnet run -- capabilities wolverine.json` back once that is fixed. -->
 Unlike `describe`, `capabilities` starts the whole application to read it, so it needs the database and the message
 brokers to be reachable, and in the Production profile the pre-generated code (see
 [Running the Commands Outside Development](#running-the-commands-outside-development)).
