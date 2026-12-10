@@ -12,6 +12,8 @@
         <PackageReference Include="Microsoft.NET.Test.Sdk" />
         <PackageReference Include="GitHubActionsTestLogger" PrivateAssets="All" />
         <PackageReference Include="Shouldly" />
+        <!-- GH-6410. Reminders on the application's clock -->
+        <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
         <PackageReference Include="xunit.v3"/>
         <!-- GH-6355. Actors stored through EF Core, see EfCore/ -->
         <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer"/>

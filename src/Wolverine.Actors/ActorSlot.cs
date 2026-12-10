@@ -183,6 +183,12 @@ internal sealed class ActorSlot : IActorSlot
     internal ActorMetrics? Metrics { get; set; }
 
     /// <summary>
+    ///     GH-6410. The application's clock (<see cref="DurabilitySettings.Clock" />), set when the actor runtime is
+    ///     built. The slot's reminders come due on it
+    /// </summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
+
+    /// <summary>
     ///     The activation for an actor, created on first use. Never one that has been dropped
     /// </summary>
     public ActorActivation Activate(string actorUri)

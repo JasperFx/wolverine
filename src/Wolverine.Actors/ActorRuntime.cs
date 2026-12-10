@@ -44,8 +44,22 @@ internal sealed class ActorRuntime : IActorsRuntime
 
         // GH-6343
         Metrics = new ActorMetrics(this, runtime.Meter, runtime.Options.ServiceName);
-        foreach (var slot in AllSlots()) slot.Metrics = Metrics;
+
+        // GH-6410. Reminders come due on the application's clock, as scheduled messages do (GH-6174)
+        Clock = runtime.DurabilitySettings.Clock;
+        foreach (var slot in AllSlots())
+        {
+            slot.Metrics = Metrics;
+            slot.Clock = Clock;
+        }
     }
+
+    /// <summary>
+    ///     GH-6410. The application's clock (<see cref="DurabilitySettings.Clock" />): the registered
+    ///     <see cref="TimeProvider" />, or the system clock. Every reminder due time is computed and judged on it.
+    ///     Housekeeping (idle passivation, the completed-actor purge, registry timestamps) stays on the real clock
+    /// </summary>
+    public TimeProvider Clock { get; }
 
     /// <summary>
     ///     GH-6343. The actor runtime's instruments
@@ -330,6 +344,30 @@ internal sealed class ActorRuntime : IActorsRuntime
         if (!TryResolve(identity, out var type, out _, out var tenant)) return null;
         return SlotFor(type, identity, tenant).TryFind(identity, out var activation) ? activation.Progress : null;
     }
+
+    /// <inheritdoc />
+    public DateTimeOffset? NextReminderDue()
+    {
+        DateTimeOffset? next = null;
+        foreach (var slot in AllSlots().Where(x => x.IsOwned))
+        {
+            // GH-6339. A paused actor's reminder waits for the actor to be resumed
+            var due = slot.Reminders.NextDue(uri => slot.TryFind(uri, out var activation) && activation.IsPaused);
+            if (due.HasValue && (next == null || due < next)) next = due;
+        }
+
+        return next;
+    }
+
+    /// <inheritdoc />
+    public int FireDueReminders()
+    {
+        var now = Clock.GetUtcNow();
+        return AllSlots().Select(x => x.Ownership).OfType<ActorSlotOwnership>().Sum(x => x.FireDueReminders(now));
+    }
+
+    /// <inheritdoc />
+    public bool HasRemindersInFlight() => AllSlots().Any(x => x.Reminders.AnyInFlight);
 
     /// <summary>
     ///     GH-6256. Record an actor in the registry after its first successful commit on this node. Never throws: the

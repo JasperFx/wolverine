@@ -186,7 +186,8 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
         }
         finally
         {
-            _slot.Reminders.Finished(reminder, DateTimeOffset.UtcNow.Add(_reminderRetryDelay));
+            // GH-6410. On the application's clock, which the slot judges the retry by
+            _slot.Reminders.Finished(reminder, _slot.Clock.GetUtcNow().Add(_reminderRetryDelay));
         }
     }
 

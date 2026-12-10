@@ -457,6 +457,29 @@ every occurrence it missed. A reminder whose message fails is tried again after 
 actor deletes its reminders. Plain scheduled messages and saga `TimeoutMessage`s work for actors exactly as they do for
 any saga.
 
+<!-- Jeremy to review -->
+### Reminders follow the application's clock <Badge type="tip" text="7.0" />
+
+Reminders run on the same clock as scheduled messages: the `TimeProvider` registered in the container, or the system
+clock when there isn't one. A declared reminder's first occurrence, the next occurrence of a recurring reminder, an
+interval or cron reminder from `ScheduleReminder()`, the retry after `ReminderRetryDelay`, and "now" for
+`FireReminderNowAsync()` are all timed from that clock, and a slot decides from it whether a reminder has come due. When
+a handler computes a one-time reminder's due time itself, take it from the injected `TimeProvider` too, so both sides
+agree:
+
+```cs
+public void Handle(WatchDevice command, TimeProvider time)
+{
+    ScheduleReminder("went-quiet", new CheckIn(), time.GetUtcNow().AddMinutes(15));
+}
+```
+
+A slot still looks for due reminders every `ReminderPollingTime` of real time, so when a test moves a `FakeTimeProvider`
+forward, a reminder that has come due fires at the slot's next poll. A tracked session can also walk an actor through
+its reminders with `PlayScheduledMessagesAsync(advanceBy:)`, see
+[letting time pass](/guide/testing#letting-time-pass). Actor housekeeping stays on the real clock: idle passivation,
+purging completed actors, and the registry's own timestamps.
+
 ## Event-Sourced Actors
 
 Derive from `EventSourcedActor` instead to keep the actor's state as its own event stream in Marten, Polecat or Fisher.

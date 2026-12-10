@@ -207,6 +207,8 @@ public interface ITrackedSession
     /// scheduled by the initial IHost that come due within that window, in due order. That includes a message scheduled
     /// while the window plays, such as a saga's next poll, when it is due before the window ends. Everything due later
     /// stays scheduled, and calling this again on the session it returns continues from where this one stopped.
+    /// GH-6410. When the application reads the session's clock, the reminders of the initial IHost's actors that come
+    /// due within the window are played too, in due order with the scheduled messages.
     /// </summary>
     /// <remarks>
     /// The clock is the application's own <see cref="TimeProvider" /> when the host registers one the session can move
