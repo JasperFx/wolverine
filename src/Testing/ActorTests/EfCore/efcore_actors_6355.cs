@@ -206,10 +206,11 @@ public abstract class efcore_actors_6355<TBackend> : IAsyncLifetime where TBacke
         var before = (await registry.RemindersAsync(actor, TestContext.Current.CancellationToken)).Single();
 
         await Poll.UntilAsync(() => EfBeaconActor.Counts.GetValueOrDefault(id) >= 2, 20.Seconds());
-        await Task.Delay(300, TestContext.Current.CancellationToken);
 
-        var beacon = await readAsync(db => db.Beacons.SingleAsync(x => x.Id == id));
-        beacon.Pulses.ShouldBeGreaterThanOrEqualTo(2);
+        // The handler counts before its transaction commits, so wait for the second pulse to be stored rather than a
+        // fixed time, which a loaded machine can outrun
+        await Poll.UntilAsync(async () => (await readAsync(db => db.Beacons.SingleAsync(x => x.Id == id))).Pulses >= 2,
+            20.Seconds());
 
         var after = (await registry.RemindersAsync(actor, TestContext.Current.CancellationToken)).Single();
         after.NextDue.ShouldBeGreaterThan(before.NextDue);
