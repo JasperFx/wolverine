@@ -16,6 +16,12 @@ namespace Wolverine.Actors;
 public static class ActorExecution
 {
     /// <summary>
+    ///     GH-6416. A test seam: awaited with the actor's identity after a message's reminder changes were applied, which
+    ///     is the last thing an actor message does before its transaction commits
+    /// </summary>
+    internal static Func<string, Task>? AfterRemindersAppliedForTesting;
+
+    /// <summary>
     ///     Keep the actor in memory after its message succeeded, or forget it if the message completed it
     /// </summary>
     public static ValueTask RetainAsync(MessageContext context, Saga? actor, CancellationToken cancellation)
@@ -128,10 +134,18 @@ public static class ActorExecution
         }
 
         await applyPendingRemindersAsync(context, actors, slot, cancellation).ConfigureAwait(false);
+        if (AfterRemindersAppliedForTesting is { } seam) await seam(identity).ConfigureAwait(false);
 
         if (ours)
         {
-            await actors.RegisterAsync(activation!, type, id, context.TenantId, cancellation).ConfigureAwait(false);
+            // GH-6416. A message running when the actor's tenant was purged does not register the actor again. A purge
+            // that marks it after the look below deletes the row itself, after this write, unless it marked it before
+            // the second look, which then deletes the row the write brought back
+            if (activation!.PurgedWhileRunning) return;
+
+            await actors.RegisterAsync(activation, type, id, context.TenantId, cancellation).ConfigureAwait(false);
+
+            if (activation.PurgedWhileRunning) await actors.ForgetRegistrationAsync(activation, cancellation).ConfigureAwait(false);
             return;
         }
 
@@ -147,11 +161,20 @@ public static class ActorExecution
         context.PendingActorReminders = null;
         if (pending == null) return;
 
+        // GH-6412. The actor's tenant was purged after this message wrote its reminder changes into its transaction
+        if (purgedWhileRunning(context, pending.ActorUri))
+        {
+            await takeBackAsync(context, actors, pending, false, cancellation).ConfigureAwait(false);
+            return;
+        }
+
+        var writtenHere = false;
         if (!pending.Written && actors.Store.Enabled)
         {
             try
             {
                 await actors.Store.ApplyReminderChangesAsync(pending.Changes, cancellation).ConfigureAwait(false);
+                writtenHere = true;
             }
             catch (Exception e) when (!cancellation.IsCancellationRequested)
             {
@@ -162,7 +185,76 @@ public static class ActorExecution
             }
         }
 
-        slot.Reminders.Apply(pending.Changes);
+        // Asked under the lock the purge forgets reminders under, so a purge never lands between the check and the change
+        if (!slot.Reminders.Apply(pending.Changes, () => !purgedWhileRunning(context, pending.ActorUri)))
+        {
+            await takeBackAsync(context, actors, pending, writtenHere, cancellation).ConfigureAwait(false);
+            return;
+        }
+
+        // GH-6416. This was the last look before the commit. A purge that lands from here until the commit deletes the
+        // tenant's rows before this message's new reminders are visible to it, so look once more after the commit: either
+        // the purge marked this message by then and its reminders are deleted here, or it marks it later and its own
+        // delete, which waits for every node's mark, runs after the commit and sees them
+        if (pending.Written && actors.Store.Enabled &&
+            context.Envelope?.ActorActivation is ActorActivation activation && activation.ActorUri == pending.ActorUri &&
+            pending.Changes.Any(x => x.Upsert != null))
+        {
+            context.ApplyScheduledChangeAfterCommit(token => takeBackAfterCommitAsync(activation, actors, pending, token));
+        }
+    }
+
+    private static async Task takeBackAfterCommitAsync(ActorActivation activation, ActorRuntime actors,
+        PendingActorReminders pending, CancellationToken cancellation)
+    {
+        if (!activation.PurgedWhileRunning) return;
+
+        var deletes = pending.Changes.Where(x => x.Upsert != null)
+            .Select(x => ActorReminderChange.Delete(x.ActorUri, x.Name))
+            .ToArray();
+
+        try
+        {
+            await actors.Store.ApplyReminderChangesAsync(deletes, cancellation).ConfigureAwait(false);
+        }
+        catch (Exception e) when (!cancellation.IsCancellationRequested)
+        {
+            actors.Runtime.Logger.LogError(e,
+                "Could not delete the reminders actor {Actor} committed after its tenant was purged", pending.ActorUri);
+        }
+    }
+
+    // GH-6412. Whether the actor's tenant was purged after the message running now was taken from its mailbox
+    private static bool purgedWhileRunning(MessageContext context, string identity) =>
+        context.Envelope?.ActorActivation is ActorActivation activation && activation.ActorUri == identity &&
+        activation.PurgedWhileRunning;
+
+    // GH-6412. Delete the reminders a message wrote after its actor's tenant was purged: in the message's own transaction,
+    // which has not committed yet, or straight in the store when they were written there outside it
+    private static async ValueTask takeBackAsync(MessageContext context, ActorRuntime actors,
+        PendingActorReminders pending, bool writtenHere, CancellationToken cancellation)
+    {
+        var deletes = pending.Changes.Where(x => x.Upsert != null)
+            .Select(x => ActorReminderChange.Delete(x.ActorUri, x.Name))
+            .ToArray();
+        if (deletes.Length == 0) return;
+
+        try
+        {
+            if (pending.Written && context.Transaction is IActorReminderTransaction transaction)
+            {
+                await transaction.TryApplyActorReminderChangesAsync(deletes, cancellation).ConfigureAwait(false);
+            }
+            else if (writtenHere)
+            {
+                await actors.Store.ApplyReminderChangesAsync(deletes, cancellation).ConfigureAwait(false);
+            }
+        }
+        catch (Exception e) when (!cancellation.IsCancellationRequested)
+        {
+            actors.Runtime.Logger.LogError(e,
+                "Could not delete the reminders actor {Actor} wrote after its tenant was purged", pending.ActorUri);
+        }
     }
 
     /// <summary>
@@ -208,6 +300,9 @@ public static class ActorExecution
         List<ActorReminderRequest>? requests, bool isNew, CancellationToken cancellation)
     {
         var identity = type.IdentityFor(id, context.TenantId);
+
+        // GH-6412. The actor's tenant was purged while this message ran: nothing it changes about reminders is kept
+        if (purgedWhileRunning(context, identity)) return;
 
         // GH-6410. Declared reminders, a delivered reminder's next occurrence and an interval or cron reminder the actor
         // asked for are all timed from the application's clock, which the slot judges them by

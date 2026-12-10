@@ -177,6 +177,13 @@ public interface IActorStore
     /// </summary>
     Task<bool> ResumeAsync(string uri, DateTimeOffset at, CancellationToken token) =>
         throw new NotSupportedException($"{GetType().FullName} cannot resume actors");
+
+    /// <summary>
+    ///     GH-6416. Delete one actor's row, whatever its status: a message that was running when the actor's tenant was
+    ///     purged takes back the registration it wrote. Default-implemented as <see cref="PauseAsync" /> is
+    /// </summary>
+    Task DeleteAsync(string uri, CancellationToken token) =>
+        throw new NotSupportedException($"{GetType().FullName} cannot delete one actor");
 }
 
 /// <summary>
@@ -232,4 +239,6 @@ public sealed class NullActorStore : IActorStore
         Task.FromResult(false);
 
     public Task<bool> ResumeAsync(string uri, DateTimeOffset at, CancellationToken token) => Task.FromResult(false);
+
+    public Task DeleteAsync(string uri, CancellationToken token) => Task.CompletedTask;
 }

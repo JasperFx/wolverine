@@ -118,8 +118,13 @@ public abstract class purging_a_tenant_6333<TBackend> : IAsyncLifetime where TBa
 
         await Poll.UntilAsync(() => isLoadedOn(one, identityOnOne) && isLoadedOn(two, identityOnTwo), 30.Seconds());
 
-        // Purged from node one, which does not own the slot of the second actor
+        // GH-6415. An actor is in memory before its registry row is written after its first commit
         var registry = one.Services.GetRequiredService<IActorRegistry>();
+        await Poll.UntilAsync(async () =>
+            await registry.FindAsync(new Uri(identityOnOne), TestContext.Current.CancellationToken) != null &&
+            await registry.FindAsync(new Uri(identityOnTwo), TestContext.Current.CancellationToken) != null, 30.Seconds());
+
+        // Purged from node one, which does not own the slot of the second actor
         (await registry.PurgeTenantAsync("acme", TestContext.Current.CancellationToken)).ShouldBe(2);
 
         await Poll.UntilAsync(() => !isLoadedOn(one, identityOnOne) && !isLoadedOn(two, identityOnTwo), 30.Seconds());

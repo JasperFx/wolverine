@@ -79,12 +79,15 @@ public abstract class marten_actor_reminders_6257<TBackend> : IAsyncLifetime whe
             await Task.Delay(100, TestContext.Current.CancellationToken);
         }
 
-        await Task.Delay(300, TestContext.Current.CancellationToken);
-
+        // The handler counts before its transaction commits, so wait for the second pulse to be stored rather than a
+        // fixed time, which a loaded machine can outrun
         var store = _host.Services.GetRequiredService<IDocumentStore>();
-        await using var session = store.QuerySession();
-        var beacon = await session.LoadAsync<BeaconActor>(id, TestContext.Current.CancellationToken);
-        beacon!.Pulses.ShouldBeGreaterThanOrEqualTo(2);
+        await Poll.UntilAsync(async () =>
+        {
+            await using var session = store.QuerySession();
+            var beacon = await session.LoadAsync<BeaconActor>(id, TestContext.Current.CancellationToken);
+            return beacon?.Pulses >= 2;
+        }, 20.Seconds());
 
         var after = (await registry.RemindersAsync(new Uri($"actor://beacon/{id}"), TestContext.Current.CancellationToken))
             .Single();

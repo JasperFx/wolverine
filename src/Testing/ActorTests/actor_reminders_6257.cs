@@ -86,10 +86,11 @@ public abstract class actor_reminders_6257<TBackend> : IAsyncLifetime where TBac
 
         await Poll.UntilAsync(() => AlarmActor.Heartbeats.GetValueOrDefault(id) >= 2, 20.Seconds());
 
-        // Advanced in the database along with the actor
+        // Advanced in the database along with the actor. GH-6415: the handler counts before its transaction commits, so
+        // wait for the second beat to be stored rather than reading it once
+        await Poll.UntilAsync(async () => await readBeatsAsync(id) >= 2, 20.Seconds());
         var reminder = (await remindersOf(id)).Single();
         reminder.NextDue.ShouldBeGreaterThan(DateTimeOffset.UtcNow.AddSeconds(-1));
-        (await readBeatsAsync(id)).ShouldBeGreaterThanOrEqualTo(2);
     }
 
     [Fact]

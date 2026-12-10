@@ -55,6 +55,12 @@ public static class WolverineActorsExtensions
             options.RegisterMessageType(typeof(ApplyActorPause));
             options.RegisterMessageType(typeof(ActorPauseApplied));
 
+            // GH-6412. Cancelling a step and purging a tenant on the other nodes, acknowledged
+            options.RegisterMessageType(typeof(ApplyActorStepCancel));
+            options.RegisterMessageType(typeof(ActorStepCancelApplied));
+            options.RegisterMessageType(typeof(ApplyActorTenantPurge));
+            options.RegisterMessageType(typeof(ActorTenantPurgeApplied));
+
             // Ahead of every other route source: a message for an actor goes to its slot and nowhere else
             options.InternalRouteSources.Insert(0, new ActorRouteSource());
         }

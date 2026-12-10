@@ -324,6 +324,17 @@ internal sealed class ActorActivation : IActorActivation
     }
 
     /// <summary>
+    ///     GH-6412. Whether the running long-running step, if any, has been asked to stop
+    /// </summary>
+    public bool IsStepCancellationRequested
+    {
+        get
+        {
+            lock (_locker) return _step?.IsCancellationRequested ?? false;
+        }
+    }
+
+    /// <summary>
     ///     GH-6259. The message that may have run a long-running step finished
     /// </summary>
     public void EndMessage()
@@ -413,6 +424,9 @@ internal sealed class ActorActivation : IActorActivation
 
             envelope = queued.Envelope;
             enqueuedAt = queued.EnqueuedAt;
+
+            // GH-6412. A message taken after a tenant purge is a new message for the actor, not one the purge caught
+            _purgedWhileRunning = false;
         }
 
         // GH-6343. How long it waited behind this actor's other messages
@@ -422,6 +436,29 @@ internal sealed class ActorActivation : IActorActivation
 
     // GH-6339. Held still by IActorRegistry.PauseAsync()
     private bool _paused;
+
+    // GH-6412. Set when the actor's tenant is purged, cleared when the next message is taken from the mailbox
+    private bool _purgedWhileRunning;
+
+    /// <summary>
+    ///     GH-6412. The actor's tenant was purged after the message running now was taken from the mailbox. That message
+    ///     may still commit, but it must not bring back the reminders the purge forgot
+    /// </summary>
+    public bool PurgedWhileRunning
+    {
+        get
+        {
+            lock (_locker) return _purgedWhileRunning;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6412. Called by a tenant purge before it forgets the slot's reminders for the tenant
+    /// </summary>
+    public void MarkPurged()
+    {
+        lock (_locker) _purgedWhileRunning = true;
+    }
 
     /// <summary>
     ///     GH-6339. Whether the actor is paused: its mailbox is not dispatched
@@ -571,7 +608,8 @@ internal sealed class ActorActivation : IActorActivation
     {
         lock (_locker)
         {
-            if (_dropped || Generation != Slot.Generation || version <= 0) return false;
+            // GH-6416. Nor one whose tenant was purged while this message ran
+            if (_dropped || _purgedWhileRunning || Generation != Slot.Generation || version <= 0) return false;
             if (_instance != null && _version > version) return false;
 
             _instance = saga;
@@ -589,8 +627,9 @@ internal sealed class ActorActivation : IActorActivation
     {
         lock (_locker)
         {
-            // An activation from an earlier ownership of the slot, or one dropped since, must never be fed again
-            if (_dropped || Generation != Slot.Generation) return;
+            // An activation from an earlier ownership of the slot, or one dropped since, must never be fed again. GH-6416:
+            // nor one whose tenant was purged while this message ran
+            if (_dropped || _purgedWhileRunning || Generation != Slot.Generation) return;
             _instance = saga;
             LastActivity = DateTimeOffset.UtcNow;
             markResident();
