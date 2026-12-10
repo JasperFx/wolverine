@@ -30,6 +30,38 @@ public static class MartenFSharpCodegenSample
     private const string ConnectionString =
         "Host=localhost;Port=5433;Database=postgres;Username=postgres;password=postgres";
 
+    /// <summary>
+    ///     GH-6411. Handlers for <c>[All]</c>, query plans (returned from <c>Load</c> and built by
+    ///     <c>[FromQuerySpecification]</c>), data requirements and a Marten saga, each alone and in a batched query
+    /// </summary>
+    private static readonly Type[] ReadHandlerTypes =
+    [
+        typeof(CountProductsHandler),
+        typeof(CountCatalogHandler),
+        typeof(ListAllProductsHandler),
+        typeof(ListProductsAndSuppliersHandler),
+        typeof(FindProductsNamedHandler),
+        typeof(RequireProductHandler),
+        typeof(RequireProductBesideSuppliersHandler),
+        typeof(RequireProductsBesideSuppliersHandler),
+        typeof(ShipmentSaga)
+    ];
+
+    private static readonly Type[] ReadMessageTypes =
+    [
+        typeof(CountProducts),
+        typeof(CountCatalog),
+        typeof(ListAllProducts),
+        typeof(ListProductsAndSuppliers),
+        typeof(FindProductsNamed),
+        typeof(RequireProduct),
+        typeof(RequireProductBesideSuppliers),
+        typeof(RequireProductsBesideSuppliers),
+        typeof(StartShipment),
+        typeof(ShipShipment),
+        typeof(AuditShipment)
+    ];
+
     public static string GenerateCode()
     {
         DynamicCodeBuilder.WithinCodegenCommand = true;
@@ -46,6 +78,9 @@ public static class MartenFSharpCodegenSample
                     opts.Discovery.IncludeType<CreateProductHandler>();
                     opts.Discovery.IncludeType<RenameProductHandler>();
 
+                    // GH-6411: the reads that had no F# rendering, alone and batched
+                    foreach (var handlerType in ReadHandlerTypes) opts.Discovery.IncludeType(handlerType);
+
                     opts.Policies.Add(new RequireProductToExist());
                 })
                 .Build();
@@ -57,7 +92,7 @@ public static class MartenFSharpCodegenSample
             var serviceVariableSource = host.Services.GetService<IServiceVariableSource>();
             var generatedAssembly = handlerGraph.StartAssembly(handlerGraph.Rules);
 
-            foreach (var messageType in new[] { typeof(CreateProductCommand), typeof(RenameProductCommand) })
+            foreach (var messageType in new[] { typeof(CreateProductCommand), typeof(RenameProductCommand) }.Concat(ReadMessageTypes))
             {
                 var chain = handlerGraph.ChainFor(messageType)
                             ?? throw new InvalidOperationException($"No handler chain was built for {messageType.Name}.");

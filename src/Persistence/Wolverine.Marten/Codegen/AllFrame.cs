@@ -77,6 +77,33 @@ internal class AllFrame : AsyncFrame, IBatchableFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>GH-6411. The F# form of <see cref="WriteCodeToEnlistInBatchQuery" /></summary>
+    public void WriteFSharpCodeToEnlistInBatchQuery(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_batchItem == null || _batchQuery == null) return;
+
+        writer.WriteLine(
+            $"let {_batchItem.Usage} = {_batchQuery.FSharpUsage}.{nameof(IBatchedQuery.Query)}<{_entityType.FSharpName()}>().ToList()");
+    }
+
+    /// <summary>GH-6411. The F# form: <c>let! all = ...ToListAsync(session.Query&lt;T&gt;(), token)</c></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_batchItem != null)
+        {
+            writer.WriteComment($"Every {_entityType.NameInCode()}, from the batched query");
+            writer.WriteLine($"let! {Result.Usage} = {_batchItem.FSharpUsage}");
+        }
+        else
+        {
+            writer.WriteComment($"Read every {_entityType.NameInCode()} in the database");
+            writer.WriteLine(
+                $"let! {Result.Usage} = {typeof(QueryableExtensions).FSharpName()}.{nameof(QueryableExtensions.ToListAsync)}({_session!.FSharpUsage}.{nameof(IQuerySession.Query)}<{_entityType.FSharpName()}>(), {_cancellation!.FSharpUsage})");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         if (_batchQuery != null)

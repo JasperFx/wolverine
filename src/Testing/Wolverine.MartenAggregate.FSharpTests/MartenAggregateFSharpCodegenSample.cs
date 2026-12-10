@@ -43,7 +43,10 @@ public static class MartenAggregateFSharpCodegenSample
 
         // GH-6404: two batchable reads in one handler, rendered as one F# batched query
         typeof(DepositAndReadCounter),
-        typeof(AuditLedgerAndCounter)
+        typeof(AuditLedgerAndCounter),
+
+        // GH-6411: an aggregate load beside an [All] read
+        typeof(DepositBesideEveryLedger)
     ];
 
     public static string GenerateCode()

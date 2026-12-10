@@ -70,7 +70,6 @@ public class FSharpCoverageRatchet
         "Wolverine.Persistence.Codegen.MissingDeduplicationIdFrame",
         "Wolverine.Persistence.Codegen.RefuseDuplicateClaimAtCommitFrame",
         "Wolverine.Persistence.Codegen.ReleaseDeduplicationIdOnFailureFrame",
-        "Wolverine.Persistence.ConstructSpecificationFrame",
         "Wolverine.Persistence.EventSourcing.ApplyBoundaryEventsFromAsyncEnumerableFrame",
         "Wolverine.Persistence.EventSourcing.ApplyEventsFromAsyncEnumerableFrame",
         "Wolverine.Persistence.ForEachStorageActionFrame",
