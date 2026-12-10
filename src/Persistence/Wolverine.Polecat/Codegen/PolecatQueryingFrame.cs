@@ -38,8 +38,11 @@ internal class PolecatBatchingPolicy : IMethodPreCompilationPolicy
         for (int i = 0; i < method.Frames.Count; i++)
         {
             var frame = method.Frames[i];
+            // GH-6399: an aggregate load is both a LoadEntityFrameBlock's creator and a frame of its own, so count it
+            // once, or a lone aggregate load would make a batch of one
             if (frame is LoadEntityFrameBlock block && block.Creator is IBatchableFrame b)
             {
+                if (list.Contains(b)) continue;
                 list.Add(b);
                 if (index == -1)
                 {
@@ -48,6 +51,7 @@ internal class PolecatBatchingPolicy : IMethodPreCompilationPolicy
             }
             else if (frame is IBatchableFrame batchable)
             {
+                if (list.Contains(batchable)) continue;
                 list.Add(batchable);
                 if (index == -1)
                 {
@@ -86,6 +90,18 @@ internal class PolecatBatchFrame : AsyncFrame
 
         writer.WriteLine(
             $"await {BatchQuery.Usage}.{nameof(IBatchedQuery.Execute)}({_cancellation.Usage});");
+
+        writer.BlankLine();
+
+        // GH-6399: declare each batched aggregate load's stream right after the batch executes, before any guard
+        // frame between the batch and the load refers to it, as Marten's batch frame does
+        foreach (var op in _operations)
+        {
+            if (op is LoadAggregateFrame loadFrame)
+            {
+                loadFrame.GenerateCodeForBatchResolution(method, writer);
+            }
+        }
 
         writer.BlankLine();
 

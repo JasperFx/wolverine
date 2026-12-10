@@ -30,26 +30,23 @@ internal partial class PolecatPersistenceFrameProvider : IEventSourcingFrameProv
     public Type UnknownAggregateExceptionType => typeof(UnknownAggregateException);
 
     // Core never writes "session.Events.FetchForWriting<T>(...)" itself. Handing back a finished frame
-    // is what keeps that spelling on this side of the seam - and lets Polecat's frame stay a plain
-    // AsyncFrame where Marten's also implements IBatchableFrame.
-    public Frame BuildLoadAggregateFrame(AggregateLoadRequest request)
-        => new Wolverine.Persistence.EventSourcing.Codegen.LoadAggregateFrame(request, typeof(IDocumentSession), StoreName);
+    // is what keeps that spelling on this side of the seam - and, since GH-6399, Polecat's batched-query
+    // enlistment (IBatchableFrame), as Marten's has.
+    // GH-6399: batchable, so a load alongside the handler's other batchable reads joins their batched query.
+    public Frame BuildLoadAggregateFrame(AggregateLoadRequest request) => new LoadAggregateFrame(request);
 
-    // GH-3627. Polecat's spelling of the raw stream reads.
-    public Frame BuildFetchStreamStateFrame(Variable identity)
-        => new Wolverine.Persistence.EventSourcing.Codegen.FetchStreamStateFrame(identity, typeof(IDocumentSession));
+    // GH-3627. Polecat's spelling of the raw stream reads, batchable since GH-6399.
+    public Frame BuildFetchStreamStateFrame(Variable identity) => new FetchStreamStateFrame(identity);
 
-    public Frame BuildFetchStreamFrame(Variable identity)
-        => new Wolverine.Persistence.EventSourcing.Codegen.FetchStreamFrame(identity, typeof(IDocumentSession));
+    public Frame BuildFetchStreamFrame(Variable identity) => new FetchStreamFrame(identity);
 
     public Frame BuildFetchLatestFrame(Type aggregateType, Variable identity)
-        => new Wolverine.Persistence.EventSourcing.Codegen.FetchLatestAggregateFrame(aggregateType, identity, typeof(IDocumentSession));
+        => new FetchLatestAggregateFrame(aggregateType, identity, false);
 
     // GH-5901: Polecat's FetchLatest<T, TKey>(key, token) reads by natural key, through the same shared frame Marten
     // uses for its own.
     public Frame BuildFetchLatestByNaturalKeyFrame(Type aggregateType, Variable naturalKey)
-        => new Wolverine.Persistence.EventSourcing.Codegen.FetchLatestAggregateFrame(aggregateType, naturalKey,
-            typeof(IDocumentSession), true);
+        => new FetchLatestAggregateFrame(aggregateType, naturalKey, true);
 
     // GH-5901: the aggregate's mapped natural keys, which Polecat 6.0.0-rc.3 serves (polecat#1150) through
     // FetchLatest<T, TKey> and FetchForWriting<T, TKey>. Read off the registered projections as Fisher's twin does; the

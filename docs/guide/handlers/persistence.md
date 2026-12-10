@@ -416,6 +416,11 @@ That generates one `CreateBatchQuery()`, enlists both reads, executes once, and 
 instead of two separate round trips. `[All]` batches alongside the other batchable operations too, so an
 `[All]` next to an `[Entity]` load or a query specification joins the same batch.
 
+<!-- Jeremy to review -->
+The event-sourced reads join it as well: the aggregate loads behind `[WriteAggregate]`, `[ReadAggregate]`,
+`[WriteModel]` and `[ReadModel]`, by stream id or by natural key, and `[StreamState]` / `[StreamEvents]`. Marten
+already batched these, and Polecat and Fisher do from 7.0 <Badge type="tip" text="7.0" />.
+
 A **single** read is deliberately left alone: the batch machinery buys nothing for one query, so a lone
 `[All]` still emits the plain `Query<T>().ToListAsync()`.
 
