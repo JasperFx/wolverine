@@ -197,6 +197,19 @@ internal sealed class ActorSlot : IActorSlot
         }
     }
 
+    /// <summary>
+    ///     GH-6405. Hold one actor still, activating it if it is not in memory. Never pauses an activation that was dropped
+    ///     meanwhile, which the next message would not find
+    /// </summary>
+    public ActorActivation Pause(string actorUri, string? reason)
+    {
+        while (true)
+        {
+            var activation = Activate(actorUri);
+            if (activation.Pause(reason)) return activation;
+        }
+    }
+
     public bool TryFind(string actorUri, out ActorActivation activation)
     {
         return _activations.TryGetValue(actorUri, out activation!);
@@ -225,11 +238,12 @@ internal sealed class ActorSlot : IActorSlot
 
     /// <summary>
     ///     Forget one actor if it is idle: nothing queued, not running and, unless <paramref name="evenIfLoaded" />,
-    ///     nothing in memory
+    ///     nothing in memory. A paused actor is kept unless <paramref name="evenIfPaused" />, because its pause lives on
+    ///     its activation
     /// </summary>
-    public bool TryRemoveIdle(ActorActivation activation, bool evenIfLoaded)
+    public bool TryRemoveIdle(ActorActivation activation, bool evenIfLoaded, bool evenIfPaused = false)
     {
-        if (!activation.TryDropIfIdle(evenIfLoaded)) return false;
+        if (!activation.TryDropIfIdle(evenIfLoaded, evenIfPaused)) return false;
 
         _activations.TryRemove(new KeyValuePair<string, ActorActivation>(activation.ActorUri, activation));
         return true;
@@ -420,14 +434,18 @@ internal sealed class ActorActivation : IActorActivation
     public string? PausedReason { get; private set; }
 
     /// <summary>
-    ///     GH-6339. Hold the mailbox still. A message already running carries on, and so does a long-running step
+    ///     GH-6339. Hold the mailbox still. A message already running carries on, and so does a long-running step. False
+    ///     when this activation was dropped, and the actor's next message would get a new one (GH-6405)
     /// </summary>
-    public void Pause(string? reason)
+    public bool Pause(string? reason)
     {
         lock (_locker)
         {
+            if (_dropped) return false;
+
             _paused = true;
             PausedReason = reason;
+            return true;
         }
     }
 
@@ -628,12 +646,16 @@ internal sealed class ActorActivation : IActorActivation
         }
     }
 
-    public bool TryDropIfIdle(bool evenIfLoaded)
+    public bool TryDropIfIdle(bool evenIfLoaded, bool evenIfPaused = false)
     {
         lock (_locker)
         {
             if (_dropped) return true;
             if (_running || _mailbox.Count > 0) return false;
+
+            // GH-6405. Checked under the lock: the passivation loop may have read the actor as not paused just before
+            // the pause landed
+            if (_paused && !evenIfPaused) return false;
             if (_instance != null && !evenIfLoaded) return false;
 
             _dropped = true;

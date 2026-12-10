@@ -371,6 +371,10 @@ While an actor is paused:
 * Its registry row has the `Paused` status and the reason you gave, so `QueryAsync()` can find paused actors and
   `FindAsync()` says why
 
+`PauseAsync()` and `ResumeAsync()` take effect on the node that owns the actor's slot before they answer, whichever node
+you call them on, so a message sent after `PauseAsync()` returns is held. When you call them on a node that doesn't own
+the slot, it asks the other nodes and waits for the owner to confirm.
+
 The pause is recorded on the actor's registry row, not just in memory, so it survives a slot handover or a restart. When
 the slot moves, the messages the paused actor was holding go back to the inbox unacknowledged, and the slot's next owner
 reads the pause from the registry before it dispatches anything, so it holds the actor too.

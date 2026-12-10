@@ -75,9 +75,8 @@ internal sealed class ActorSlotOwnership
 
             foreach (var row in rows)
             {
-                var activation = _slot.Activate(row.Uri);
+                var activation = _slot.Pause(row.Uri, row.PausedReason);
                 activation.IsRegistered = true;
-                activation.Pause(row.PausedReason);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)

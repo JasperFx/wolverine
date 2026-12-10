@@ -51,6 +51,10 @@ public static class WolverineActorsExtensions
             options.RegisterMessageType(typeof(QueryActorProgress));
             options.RegisterMessageType(typeof(ActorProgressReport));
 
+            // GH-6405. Pausing or resuming an actor on the node that owns its slot, acknowledged
+            options.RegisterMessageType(typeof(ApplyActorPause));
+            options.RegisterMessageType(typeof(ActorPauseApplied));
+
             // Ahead of every other route source: a message for an actor goes to its slot and nowhere else
             options.InternalRouteSources.Insert(0, new ActorRouteSource());
         }
