@@ -143,7 +143,14 @@ public class union_responses_6406_with_swashbuckle
         var ex = await Should.ThrowAsync<Exception>(async () =>
         {
             await using var host = await CompatHost.For(
-                configureServices: services => services.AddSwaggerGen(),
+                // Registered as an application registers Swashbuckle for minimal endpoints. AddSwaggerGen() alone fails
+                // the container's validation in Development (as on CI, where ASPNETCORE_ENVIRONMENT=Development), since
+                // Swashbuckle's generator needs ApiExplorer, and the host would never reach MapWolverineEndpoints()
+                configureServices: services =>
+                {
+                    services.AddEndpointsApiExplorer();
+                    services.AddSwaggerGen();
+                },
                 configureWolverine: opts => opts.Discovery.IncludeType(typeof(ShipOrderHandler)));
         });
 
