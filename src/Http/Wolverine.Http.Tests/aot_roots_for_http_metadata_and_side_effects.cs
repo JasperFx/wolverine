@@ -117,7 +117,7 @@ public class aot_roots_for_http_metadata_and_side_effects
     public void static_attach_still_enumerates_the_files_before_the_endpoints_are_built()
     {
         // The negative control for the guard above. AssertPreBuiltTypesExist walks BuildFiles during
-        // TypeLoadMode.Static attach, which DiscoverEndpoints runs BEFORE BuildEndpoint -- and that path
+        // TypeLoadMode.Static attach (at Wolverine's startup since GH-6419, before BuildEndpoint until then) -- and that path
         // emits no rooting block, so it has nothing to be short of. A guard that fired there would turn
         // every Static-mode HTTP application into a startup failure.
         var graph = new HttpGraph(new WolverineOptions(), ServiceContainer.Empty());

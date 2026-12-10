@@ -328,6 +328,12 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
         options.Endpoints.OpenApiNaming = options.OpenApiNaming;
         options.Endpoints.UnionSharedStatusCodesRefusedBy = Resources.OpenApiGeneratorDetection.WithoutUnionOneOf(serviceProvider);
         options.Endpoints.DiscoverEndpoints(options);
+
+        // GH-6419. In TypeLoadMode.Static, the pre-built endpoint types are asserted (and the handlers built) when
+        // Wolverine starts, not here: this runs before RunJasperFxCommands() has chosen a command, and help,
+        // describe-routing, openapi and the other commands that never serve a request do not need them
+        runtime.AssertPreBuiltTypesOnStartup(options.Endpoints.AssertPreBuiltTypesAndBuildHandlers);
+
         runtime.Options.Parts.Add(options.Endpoints);
 
         serviceProvider.GetRequiredService<WolverineSupplementalCodeFiles>().Collections.Add(options.Endpoints);

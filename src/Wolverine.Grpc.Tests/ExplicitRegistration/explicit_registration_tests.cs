@@ -239,7 +239,7 @@ public class explicit_registration_unit_tests
 public class explicit_registration_static_mode_tests
 {
     [Fact]
-    public void a_registration_missing_from_the_pre_generated_registry_fails_discovery()
+    public void a_registration_missing_from_the_pre_generated_registry_fails_the_startup_check()
     {
         // An application assembly whose pre-generated registry predates the registration.
         var codegen = buildGraph(GetType().Assembly, TypeLoadMode.Auto);
@@ -248,8 +248,10 @@ public class explicit_registration_static_mode_tests
 
         var graph = buildGraph(registryFile.RegistryType!.Assembly, TypeLoadMode.Static);
 
-        Should.Throw<MissingPreBuiltTypesException>(() =>
-            graph.DiscoverServices(new WolverineGrpcOptions().IncludeCodeFirstContract<IExplicitlyRegisteredService>()));
+        // GH-6422: asserted when Wolverine starts, not while discovering
+        graph.DiscoverServices(new WolverineGrpcOptions().IncludeCodeFirstContract<IExplicitlyRegisteredService>());
+
+        Should.Throw<MissingPreBuiltTypesException>(() => graph.AssertPreBuiltTypesExist());
 
         graph.CodeFirstChains.ShouldContain(c => c.ServiceContractType == typeof(IExplicitlyRegisteredService));
     }

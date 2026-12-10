@@ -9,6 +9,37 @@ namespace Wolverine.Http;
 public partial class HttpGraph
 {
     /// <summary>
+    ///     GH-6419. What <c>MapWolverineEndpoints()</c> hands to Wolverine's startup
+    ///     (<see cref="Wolverine.Runtime.WolverineRuntime.AssertPreBuiltTypesOnStartup" />) rather than doing while
+    ///     the endpoints are mapped: assert every pre-built endpoint type, then build each endpoint's handler, as
+    ///     <see cref="HttpChain.BuildEndpoint" /> used to while mapping. Mapping happens in <c>Program.cs</c>, before
+    ///     <c>RunJasperFxCommands()</c> hands over to the command, so asserting there stopped every command but
+    ///     <c>codegen</c> -- <c>help</c> included -- in an application in the Production profile without its
+    ///     generated code, although none of them needs it. At startup, as for
+    ///     <see cref="HandlerGraph.AssertPreBuiltTypesExist" />, a command that does not need the generated code has
+    ///     already set <see cref="DynamicCodeBuilder.WithinCodegenCommand" />, and one that never starts the host never
+    ///     asks.
+    /// </summary>
+    internal void AssertPreBuiltTypesAndBuildHandlers()
+    {
+        // Asserted first, deliberately (GH-4156): building the handlers would also fail on a missing type, but with
+        // JasperFx's ExpectedTypeMissingException for the FIRST chain it reaches, naming one generated code file and
+        // nothing else -- not the count, not the routes, not that the types may be sitting in the entry assembly
+        // instead. The assertion reports the whole picture at once.
+        AssertPreBuiltTypesExist();
+
+        if (Rules.TypeLoadMode != TypeLoadMode.Static || DynamicCodeBuilder.WithinCodegenCommand)
+        {
+            return;
+        }
+
+        foreach (var chain in _chains)
+        {
+            chain.BuildStaticHandler();
+        }
+    }
+
+    /// <summary>
     ///     GH-4156. The Wolverine.Http counterpart to <see cref="HandlerGraph.AssertPreBuiltTypesExist" />.
     ///     Endpoint chains are a separate <see cref="JasperFx.CodeGeneration.ICodeFileCollection" /> and were
     ///     deliberately left out of the GH-4151 fix, but they have the identical exposure: in
