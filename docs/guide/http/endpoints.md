@@ -552,11 +552,49 @@ A few rules:
   `IEndpointMetadataProvider` (which `IHttpAware` is), a `ProblemDetails`, or it is marked with
   `[ProducesResponseType]`. A union of plain types is written as JSON, like any other resource.
 * A union that is itself an `IResult` or an `IEndpointMetadataProvider` is treated as that, and not taken apart.
-* `default(TUnion)` holds no case at all, and is answered like a null resource: an empty `404`.
-* Two plain case types with the same status code are refused when the application starts, and so is a case type
-  that is a union itself.
+* `default(TUnion)` holds no case at all, and is answered like a null resource: an empty `404`, or an empty `204`
+  with `[NoContentIfMissing]`. <Badge type="tip" text="7.0" /> <!-- Jeremy to review --> That response is listed in the endpoint's metadata
+  and OpenAPI too, unless a case already describes the status code.
+* Two plain case types with the same status code are refused when the application starts (see
+  [below](#several-bodies-for-one-status-code)), and so is a case type that is a union itself.
 * The cases are written with System.Text.Json. A union response is refused with Newtonsoft.Json, with
   [`[DeduplicatedWithResponse]`](/guide/http/deduplication) and with F# code generation.
+
+### Several bodies for one status code <Badge type="tip" text="7.0" /> {#several-bodies-for-one-status-code}
+
+<!-- Jeremy to review -->
+Endpoint metadata, and so the OpenAPI document, describes one body type per status code. Two plain cases on the
+same status code would lose one of them from the description, so Wolverine refuses such a union when the
+application starts. When a status code has several possible bodies, such as a `409` that is sometimes "held by
+someone else" and sometimes "invalid", make them one case: a base type with the status code and a
+`[JsonDerivedType]` for each body.
+
+<!-- snippet: sample_union_response_several_bodies_for_one_status -->
+<a id='snippet-sample_union_response_several_bodies_for_one_status'></a>
+```cs
+// One case for the 409, written as whichever shape it holds, with a "$type" naming the shape
+[ProducesResponseType(409)]
+[JsonDerivedType(typeof(ClaimHeld), "held")]
+[JsonDerivedType(typeof(ClaimInvalid), "invalid")]
+public abstract record ClaimConflict;
+
+public record ClaimHeld(string HeldBy, DateTimeOffset HeldUntil) : ClaimConflict;
+
+public record ClaimInvalid(string[] Errors) : ClaimConflict;
+
+public record ClaimGranted(string ClaimId);
+
+public union ClaimAttemptOutcome(ClaimGranted, ClaimConflict);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Compat.Tests/UnionEndpoints6402.cs#L12-L26' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_union_response_several_bodies_for_one_status' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The case is written as whichever body it holds, with a `$type` property naming it, and Microsoft.AspNetCore.OpenApi
+describes the `409` as `anyOf` the bodies, with `$type` as the discriminator. The discriminator names are optional
+in System.Text.Json, and leaving them out keeps each body exactly as the record writes it. However, the OpenAPI
+document still names `$type` as the discriminator, so a client generated from it may not be able to read the
+response. Describing several plain cases on one status code as `oneOf` is tracked for 7.1 in
+[GH-6406](https://github.com/JasperFx/wolverine/issues/6406).
 
 ## Using IoC Services
 
