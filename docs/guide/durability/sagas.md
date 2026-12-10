@@ -1742,6 +1742,33 @@ Only what the methods' signatures say can be drawn. A message a handler sends th
 `IMessageContext`, rather than returning it, doesn't appear, and the diagram's legend says so. Prefer returning
 messages if you want them in the picture.
 
+### Actors and their reminders <Badge type="tip" text="7.0" />
+
+An [actor](/guide/durability/actors) is drawn like any other saga, and its recurring reminders declared with
+`[ActorReminder]` on the actor type are drawn too. Each one is a **hexagon** for the reminder's message, with the
+reminder's name and how often it repeats under the message name. A dashed **"schedules"** arrow runs to it from each
+method that starts the actor, because every actor gets its declared reminders when it's created. For the `DeviceActor`
+in the [actors guide](/guide/durability/actors#reminders), with
+`[ActorReminder("health-check", typeof(CheckDeviceHealth), IntervalSeconds = 60)]`, that part of the diagram is:
+
+```mermaid
+flowchart TD
+    msg_RegisterDevice(["RegisterDevice"])
+    msg_CheckDeviceHealth{{"CheckDeviceHealth<br/>reminder health-check, every minute"}}
+    subgraph saga_DeviceActor["DeviceActor"]
+        Start_RegisterDevice["Start(RegisterDevice)"]
+        Handle_CheckDeviceHealth["Handle(CheckDeviceHealth)"]
+    end
+    msg_RegisterDevice --> Start_RegisterDevice
+    msg_CheckDeviceHealth --> Handle_CheckDeviceHealth
+    Start_RegisterDevice -.->|"schedules"| msg_CheckDeviceHealth
+```
+
+A reminder on a cron schedule says `cron` and its expression instead of `every`. A reminder a handler schedules with
+`ScheduleReminder()`, like `DeviceActor`'s "went-quiet" reminder, is set inside the method body, so the diagram can't
+see it, just as it can't see a message sent through `IMessageBus`. For an actor, the legend says so.
+<!-- Jeremy to review -->
+
 The diagram is built from the same `SagaDescriptor` metadata that CritterWatch draws its saga view from, so the two
 pictures agree. Each `SagaMessageRole` lists the saga's `Methods` with what each returns, and `SagaDescriptor`
 carries `IsEventSourced` and the `Compensations`.

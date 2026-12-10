@@ -416,6 +416,11 @@ reminder that repeats at an interval, or one on a cron schedule, and `CancelRemi
 a reminder under a name that's already used replaces it, which is exactly what "push this device's 'went quiet' check
 back another 15 minutes" needs. `IActorRegistry.RemindersAsync(actor)` lists an actor's reminders.
 
+`dotnet run -- saga-flow DeviceActor` <Badge type="tip" text="7.0" /> draws the reminders declared with `[ActorReminder]`
+as scheduled messages, with how often each one repeats. It doesn't draw the ones a handler schedules with
+`ScheduleReminder()`, and its legend says so. See [Actors and their reminders](/guide/durability/sagas#actors-and-their-reminders).
+<!-- Jeremy to review -->
+
 <!-- Jeremy to review -->
 An operator, or any code that isn't the actor, can change one of an actor's reminders through `IActorRegistry`
 <Badge type="tip" text="7.0" />, without stopping the actor or touching its other reminders:
