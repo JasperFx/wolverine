@@ -53,6 +53,8 @@ public static class HttpFSharpCodegenSample
         // GH-4742: [DeduplicatedWithResponse] resolves DeduplicatedResponses as an injected dependency of
         // the generated handler, so the container has to know the type. Same placeholder reasoning.
         registry.AddSingleton<DeduplicatedResponses>(_ => null!);
+        // GH-6414: [Deduplicated] resolves the IMessageDeduplicator the same way.
+        registry.AddSingleton<Wolverine.Persistence.IMessageDeduplicator>(_ => null!);
 
         var container = new ServiceContainer(registry, registry.BuildServiceProvider());
         // GH-4741: exercise the F# emit of the user relay.
@@ -96,6 +98,11 @@ public static class HttpFSharpCodegenSample
         // The same frames with StoreBody off, which adds the storeBody argument to the record of the response
         var dedupWithoutBodyChain =
             HttpChain.ChainFor<ThingEndpoints>(x => x.DeduplicatedWithoutBody(null!), httpGraph);
+
+        // GH-6414: [Deduplicated] without a transaction for the claim to ride -- the missing-key 400, the claim,
+        // the 409 refusal and the try/with that releases the claim -- and with a bare 200 for a duplicate
+        var onceChain        = HttpChain.ChainFor<ThingEndpoints>(x => x.Once(null!), httpGraph);
+        var onceQuietlyChain = HttpChain.ChainFor<ThingEndpoints>(x => x.OnceQuietly(null!), httpGraph);
 
         // GH-4978: a single-value wrapper (record struct ThingId(Guid Value)) bound from a route value and
         // one around a string (ThingCode) bound from the query string
@@ -162,7 +169,8 @@ public static class HttpFSharpCodegenSample
         {
             helloChain, createChain, getByIdChain, searchChain, getItemsChain,
             pagedChain, resultChain, deleteChain, publishChain, filterChain, uploadChain, dedupChain,
-            dedupWithoutBodyChain, thingIdChain, thingCodeChain, authedChain, routePatternChain
+            dedupWithoutBodyChain, onceChain, onceQuietlyChain, thingIdChain, thingCodeChain, authedChain,
+            routePatternChain
         }.Concat(queryCollectionChains).Concat(strictQueryCollectionChains).Concat(bindingNameChains).ToArray();
 
         // TagHttpHandlerFrame.GenerateFSharpCode — applied to all chains via TagHttpHandlerPolicy.

@@ -44,7 +44,14 @@ public static class MartenFSharpCodegenSample
         typeof(RequireProductHandler),
         typeof(RequireProductBesideSuppliersHandler),
         typeof(RequireProductsBesideSuppliersHandler),
-        typeof(ShipmentSaga)
+        typeof(ShipmentSaga),
+
+        // GH-6414: [Deduplicated] chains, on the transactional path (alone and batched) and the claim-and-release one
+        typeof(ReserveSeatHandler),
+        typeof(ReserveSeatBesideSuppliersHandler),
+        typeof(LogVisitHandler),
+        typeof(LogVisitFromEnvelopeHandler),
+        typeof(CountVisitFromEnvelopeHandler)
     ];
 
     private static readonly Type[] ReadMessageTypes =
@@ -59,7 +66,11 @@ public static class MartenFSharpCodegenSample
         typeof(RequireProductsBesideSuppliers),
         typeof(StartShipment),
         typeof(ShipShipment),
-        typeof(AuditShipment)
+        typeof(AuditShipment),
+        typeof(ReserveSeat),
+        typeof(ReserveSeatBesideSuppliers),
+        typeof(LogVisit),
+        typeof(LogVisitFromEnvelope)
     ];
 
     public static string GenerateCode()
@@ -94,9 +105,17 @@ public static class MartenFSharpCodegenSample
 
             foreach (var messageType in new[] { typeof(CreateProductCommand), typeof(RenameProductCommand) }.Concat(ReadMessageTypes))
             {
-                var chain = handlerGraph.ChainFor(messageType)
-                            ?? throw new InvalidOperationException($"No handler chain was built for {messageType.Name}.");
-                ((ICodeFile)chain).AssembleTypes(generatedAssembly);
+                // Every chain of the message type: GH-6414's LogVisitFromEnvelope has one per handler type
+                var chains = handlerGraph.ChainsFor(messageType);
+                if (chains.Count == 0)
+                {
+                    throw new InvalidOperationException($"No handler chain was built for {messageType.Name}.");
+                }
+
+                foreach (var chain in chains)
+                {
+                    ((ICodeFile)chain).AssembleTypes(generatedAssembly);
+                }
             }
 
             return generatedAssembly.GenerateFSharpCode(serviceVariableSource);

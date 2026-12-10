@@ -66,6 +66,31 @@ internal class DeduplicationProblemDetailsFrame : AsyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>
+    ///     GH-6414. The F# form. F# has no early return, so the rest of the chain renders in the <c>else</c> branch.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment(_comment ?? $"GH-4180: {_statusCode} for a failed logical deduplication check");
+        writer.Write($"BLOCK:if {_condition.FSharpUsage} then");
+        _recordDuplicate?.GenerateFSharpEmbedded(method, writer);
+        writer.Write(
+            $"do! this.{nameof(HttpHandler.WriteProblems)}({_statusCode}, {_message.ToStringLiteral()}, {_httpContext!.FSharpUsage}, null)");
+        writer.FinishBlock();
+
+        writer.Write("BLOCK:else");
+        if (Next != null)
+        {
+            Next.GenerateFSharpCode(method, writer);
+        }
+        else
+        {
+            writer.Write("()");
+        }
+
+        writer.FinishBlock();
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _httpContext = chain.FindVariable(typeof(HttpContext));
@@ -131,6 +156,21 @@ internal class ReleaseDeduplicationIdOnHttpFailureFrame : ReleaseDeduplicationId
             $"{typeof(HttpHandler).FullNameInCode()}.{nameof(HttpHandler.ReleaseDeduplicationClaimBeforeFailureResponse)}({_httpContext!.Usage}, {DeduplicatorUsage}, {DeduplicationId.Usage}, {AncillaryStoreMarkerUsage});");
     }
 
+    /// <summary>GH-6414. The F# release condition on a path that did not throw: an error status, or the endpoint never ran</summary>
+    protected override string BuildFSharpReleaseConditionWithoutThrow()
+    {
+        var ran = $"{typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.DeduplicatedEndpointRan)}({_httpContext!.FSharpUsage})";
+        return $"({_httpResponse!.FSharpUsage}.{nameof(HttpResponse.StatusCode)} >= 400 || not ({ran}))";
+    }
+
+    /// <summary>GH-6414. The F# form of <see cref="writeBeforeTry" /></summary>
+    protected override void writeFSharpBeforeTry(ISourceWriter writer)
+    {
+        writer.WriteComment("GH-4547: release the claim BEFORE a failure response is flushed to the caller");
+        writer.Write(
+            $"{typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.ReleaseDeduplicationClaimBeforeFailureResponse)}({_httpContext!.FSharpUsage}, {FSharpDeduplicatorUsage}, {DeduplicationId.FSharpUsage}, {FSharpAncillaryStoreMarkerUsage})");
+    }
+
     protected override IEnumerable<Variable> FindAdditionalVariables(IMethodVariables chain)
     {
         _httpResponse = chain.FindVariable(typeof(HttpResponse));
@@ -181,6 +221,33 @@ internal class DeduplicationStatusCodeFrame : SyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>
+    ///     GH-6414. The F# form. F# has no early return, so the rest of the chain renders in the <c>else</c> branch.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var abort = Wolverine.Configuration.FSharpEmitHelpers.AbortExpression(method);
+
+        writer.WriteComment($"GH-4180: {_statusCode} for an already-handled logical deduplication id");
+        writer.Write($"BLOCK:if {_condition.FSharpUsage} then");
+        _recordDuplicate?.GenerateFSharpEmbedded(method, writer);
+        writer.Write($"{_httpResponse!.FSharpUsage}.{nameof(HttpResponse.StatusCode)} <- {_statusCode}");
+        writer.Write(abort);
+        writer.FinishBlock();
+
+        writer.Write("BLOCK:else");
+        if (Next != null)
+        {
+            Next.GenerateFSharpCode(method, writer);
+        }
+        else
+        {
+            writer.Write(abort);
+        }
+
+        writer.FinishBlock();
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _httpResponse = chain.FindVariable(typeof(HttpResponse));
@@ -193,9 +260,6 @@ internal class DeduplicationStatusCodeFrame : SyncFrame
     }
 }
 
-[FSharpEmit(Skip = true,
-    Reason = "Never placed in a chain: it is written only inside the C# of the deduplication frame that embeds " +
-             "it, none of which emit F#. Its F# belongs with the first of those frames that gets an emitter.")]
 internal class RecordHttpDeduplicationOutcomeFrame : SyncFrame
 {
     private readonly DeduplicatedExecutionOutcome _outcome;
@@ -212,6 +276,15 @@ internal class RecordHttpDeduplicationOutcomeFrame : SyncFrame
             $"{typeof(HttpHandler).FullNameInCode()}.{nameof(HttpHandler.RecordDeduplicationOutcome)}({_httpContext!.Usage}, {typeof(DeduplicatedExecutionOutcome).FullNameInCode()}.{_outcome});");
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6414. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write(
+            $"{typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.RecordDeduplicationOutcome)}({_httpContext!.FSharpUsage}, {typeof(DeduplicatedExecutionOutcome).FSharpName()}.{_outcome})");
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)

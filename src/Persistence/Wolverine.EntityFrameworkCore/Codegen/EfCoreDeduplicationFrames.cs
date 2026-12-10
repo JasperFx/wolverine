@@ -57,6 +57,17 @@ internal class ClaimDeduplicationIdInEfCoreTransactionFrame : AsyncFrame, IDedup
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>GH-6414. The F# form: the guarded claim as one expression, and the duplicate flag its negation</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("GH-5108: claim the logical deduplication id inside this EF Core transaction");
+        writer.Write(
+            $"let! {Variable.Usage}Claimed = if System.String.IsNullOrWhiteSpace({_deduplicationId.FSharpUsage}) then System.Threading.Tasks.Task.FromResult(true) else {_envelopeTransaction!.FSharpUsage}.{nameof(EfCoreEnvelopeTransaction.TryClaimDeduplicationIdAsync)}({_deduplicationId.FSharpUsage}, {DeduplicationWindowRendering.FSharpWindow(_window)}, {_cancellation!.FSharpUsage})");
+        writer.Write($"let {Variable.Usage} = not {Variable.Usage}Claimed");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         yield return _deduplicationId;
@@ -105,6 +116,29 @@ internal class EfCoreDeduplicationClaimHeldFrame : SyncFrame
         }
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>
+    /// GH-6414. The F# form. The claim-kept record is written into a local function, so the callback is a one-line
+    /// F# lambda.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment(
+            "GH-5108: the claim is held by the EF Core transaction, so it commits or rolls back with this work and needs no release");
+
+        if (_recordClaimKept != null)
+        {
+            writer.Write($"BLOCK:if not (System.String.IsNullOrWhiteSpace({_deduplicationId.FSharpUsage})) then");
+            writer.Write("BLOCK:let deduplicationClaimKept () =");
+            _recordClaimKept.GenerateFSharpEmbedded(method, writer);
+            writer.FinishBlock();
+            writer.Write(
+                $"{_envelopeTransaction!.FSharpUsage}.{nameof(EfCoreEnvelopeTransaction.OnDeduplicationClaimCommitted)}(fun () -> deduplicationClaimKept ())");
+            writer.FinishBlock();
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)

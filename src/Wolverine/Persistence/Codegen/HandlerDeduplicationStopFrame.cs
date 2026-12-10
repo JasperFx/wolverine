@@ -68,13 +68,39 @@ internal class HandlerDeduplicationStopFrame : SyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>
+    /// GH-6414. The F# form. F# has no early return, so the rest of the chain renders in the <c>else</c> branch, as
+    /// <see cref="Wolverine.Configuration.FSharpEmitHelpers.WriteAbortGuard" /> does.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment(
+            "GH-4180: this logical deduplication id has already been handled, so discard this message");
+
+        var abort = Wolverine.Configuration.FSharpEmitHelpers.AbortExpression(method);
+
+        writer.Write($"BLOCK:if {_condition.FSharpUsage} then");
+        _recordDuplicate?.GenerateFSharpEmbedded(method, writer);
+        writer.Write(abort);
+        writer.FinishBlock();
+
+        writer.Write("BLOCK:else");
+        if (Next != null)
+        {
+            Next.GenerateFSharpCode(method, writer);
+        }
+        else
+        {
+            writer.Write(abort);
+        }
+
+        writer.FinishBlock();
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
         => _recordDuplicate.FindEmbeddedVariables(chain);
 }
 
-[FSharpEmit(Skip = true,
-    Reason = "Never placed in a chain: it is written only inside the C# of the deduplication frame that embeds " +
-             "it, none of which emit F#. Its F# belongs with the first of those frames that gets an emitter.")]
 internal class RecordHandlerDeduplicationOutcomeFrame : SyncFrame
 {
     private readonly DeduplicatedExecutionOutcome _outcome;
@@ -93,6 +119,15 @@ internal class RecordHandlerDeduplicationOutcomeFrame : SyncFrame
             $"{typeof(MessageDeduplicationOutcomes).FullNameInCode()}.{nameof(MessageDeduplicationOutcomes.Record)}({_context!.Usage}, {typeof(DeduplicatedExecutionOutcome).FullNameInCode()}.{_outcome}, {_handlerType.ToStringLiteral()});");
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6414. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write(
+            $"{typeof(MessageDeduplicationOutcomes).FSharpName()}.{nameof(MessageDeduplicationOutcomes.Record)}({_context!.FSharpUsage}, {typeof(DeduplicatedExecutionOutcome).FSharpName()}.{_outcome}, {_handlerType.ToStringLiteral()})");
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
@@ -133,5 +168,16 @@ internal class MissingDeduplicationIdFrame : SyncFrame
         writer.FinishBlock();
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6414. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write($"BLOCK:if {_condition.FSharpUsage} then");
+        writer.Write(
+            $"raise ({typeof(MissingDeduplicationIdException).FSharpName()}({_description.ToStringLiteral()}))");
+        writer.FinishBlock();
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 }
