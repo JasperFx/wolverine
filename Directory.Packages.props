@@ -114,17 +114,17 @@
     <PackageVersion Include="JasperFx.RuntimeCompiler" Version="6.0.0" />
     <PackageVersion Include="JasperFx.SourceGenerator" Version="3.24.0" />
     <PackageVersion Include="Lamar.Microsoft.DependencyInjection" Version="16.0.0" />
-    <PackageVersion Include="Marten" Version="10.0.0-rc.6" />
+    <PackageVersion Include="Marten" Version="10.0.0" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.1" />
     <!-- Polecat 6.0.0-rc.3 serves mapped natural keys and starts a new stream for an unknown natural key on
          FetchForWriting (polecat#1150), as Marten does. Wolverine.Polecat reads the mapped keys (GH-5901). -->
-    <PackageVersion Include="Polecat" Version="6.0.0-rc.6" />
+    <PackageVersion Include="Polecat" Version="6.0.0" />
     <!-- Fisher 2.0.0-rc.3 starts a new stream for an unknown natural key on FetchForWriting (fisher#695), as Marten
          and Polecat do, so Wolverine.Fisher no longer catches UnknownNaturalKeyException (GH-5948). -->
-    <PackageVersion Include="Fisher" Version="2.0.0-rc.6" />
+    <PackageVersion Include="Fisher" Version="2.0.0" />
     <PackageVersion Include="Microsoft.Azure.Cosmos" Version="3.63.2" />
-    <PackageVersion Include="Marten.AspNetCore" Version="10.0.0-rc.6" />
-    <PackageVersion Include="Marten.Newtonsoft" Version="10.0.0-rc.6" />
+    <PackageVersion Include="Marten.AspNetCore" Version="10.0.0" />
+    <PackageVersion Include="Marten.Newtonsoft" Version="10.0.0" />
     <PackageVersion Include="MemoryPack" Version="1.21.3" />
     <PackageVersion Include="MessagePack" Version="3.1.12" />
     <PackageVersion Include="Meziantou.Extensions.Logging.Xunit" Version="1.0.15" />
