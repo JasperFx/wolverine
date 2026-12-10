@@ -215,6 +215,21 @@
          directly, and neither driver depends on a patched Pkcs yet. -->
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="9.0.21" Condition="'$(TargetFramework)' != 'net10.0'" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.13" Condition="'$(TargetFramework)' == 'net10.0'" />
+    <!-- GHSA-jhxf-6qff-p2jg / CVE-2026-128145 (HIGH, NU1903: .NET denial of service) covers
+         System.Text.Json, Microsoft.Bcl.Cryptography and System.Formats.Cbor 10.0.0-10.0.15 (patched in
+         10.0.16) and 11.0.0 (patched in 11.0.1). On this branch only System.Text.Json reaches a restore graph
+         at a vulnerable version, and only on net9.0, where package pruning does not drop a 10.0.x
+         System.Text.Json (on net10.0 it is pruned as a framework package):
+           Wolverine.AI: Microsoft.Extensions.AI.Abstractions 10.9.0 -> System.Text.Json 10.0.11
+           the two Aspire sample AppHosts: Aspire.Hosting 13.6.5 -> Microsoft.Extensions.Hosting 10.0.14
+             -> System.Text.Json 10.0.14
+         Wolverine.AI references it directly on net9.0 only (a direct reference on net10.0 would be pruned
+         and trip NU1510), which also puts the patched floor into the published WolverineFx.AI net9.0
+         dependency group; its test, AOT smoke and documentation projects inherit it over the
+         ProjectReference. The AppHosts are single-TFM net9.0 and reference it directly.
+         Microsoft.Bcl.Cryptography resolves 9.0.x everywhere here and System.Formats.Cbor nowhere, so
+         neither needs a pin. Transitive pinning stays off (see the top of this file). -->
+    <PackageVersion Include="System.Text.Json" Version="10.0.16" />
     <!-- Testcontainers pulls SSH.NET [2025.1.0, ); everything through 2025.1.0 carries
          GHSA-q939-rpr3-3284. The test projects that use Testcontainers reference this directly so
          the patched version wins. -->
