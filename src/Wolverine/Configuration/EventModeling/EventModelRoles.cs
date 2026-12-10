@@ -221,10 +221,13 @@ public static class EventModelRoles
         // commands was promoted to Automation or not depending only on the shape its producer returned them in. The
         // chain's signature (an aggregate, a [DcbModel], a stream) still decides whether the elements are events or
         // cascaded messages, as it does for a single return value.
+        //
+        // No tuple of (returned, element) here on purpose: a ValueTuple field carries no trim annotation, so the type
+        // read back out of one fails Closes()'s DynamicallyAccessedMembers(Interfaces) requirement (IL2077 on net11.0).
+        // typedElementOf() is called where the type is used instead, which is the return-value flow (IL2072) this
+        // method already suppresses for return types that come from handler discovery.
         var eventSourcedBySignature = roles.IsEventSourced;
-        var returnTypes = returnedTypes(chain, seed)
-            .Select(type => (Type: type, Element: typedElementOf(type)))
-            .ToArray();
+        var returnTypes = returnedTypes(chain, seed).ToArray();
 
         // A return value that is a collection-of-events — the store's Events, EventsToAppend, any
         // IEnumerable<object> — says "this handler appends events" even though the element types
@@ -232,7 +235,7 @@ public static class EventModelRoles
         // are read as events rather than as cascaded messages. A typed collection says so only on a chain
         // its signature already makes event sourced: anywhere else Wolverine cascades its elements as messages.
         var returnsEventCollection = returnTypes.Any(x =>
-            x.Element is null ? isUntypedEventCollection(x.Type) : eventSourcedBySignature);
+            typedElementOf(x) is null ? isUntypedEventCollection(x) : eventSourcedBySignature);
         if (returnsEventCollection)
         {
             roles.IsEventSourced = true;
@@ -243,15 +246,16 @@ public static class EventModelRoles
         // Kept apart from IsEventSourced on purpose: this says nothing about how the chain's OTHER
         // return values should read, and folding it in would flip a cascaded message of a handler
         // that only starts a stream into an emitted event of it.
-        if (returnTypes.Any(x => isEventAppendingSideEffect(x.Type)))
+        if (returnTypes.Any(isEventAppendingSideEffect))
         {
             roles.AppendsThroughSideEffect = true;
         }
 
-        foreach (var (returned, element) in returnTypes)
+        foreach (var returned in returnTypes)
         {
+            var element = typedElementOf(returned);
+            if (element is null && isUntypedEventCollection(returned)) continue;
             var type = element ?? returned;
-            if (element is null && isUntypedEventCollection(type)) continue;
 
             if (type.Closes(typeof(IStorageAction<>)))
             {
