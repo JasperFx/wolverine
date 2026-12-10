@@ -81,10 +81,60 @@ public sealed record ActorQuery
     public string? TenantId { get; init; }
     public ActorStatus? Status { get; init; }
 
+    /// <summary>
+    ///     GH-6427. Only the actors whose id (<see cref="ActorRecord.Id" />, not the whole identity) starts with this
+    ///     text. Matched literally: <c>%</c> and <c>_</c> are not wildcards. Whether the match is case sensitive is up to
+    ///     the database's collation
+    /// </summary>
+    public string? IdPrefix { get; init; }
+
+    /// <summary>
+    ///     GH-6427. The order of the page. <see cref="ActorQueryOrder.Uri" /> by default
+    /// </summary>
+    public ActorQueryOrder OrderBy { get; init; } = ActorQueryOrder.Uri;
+
     /// <summary>One-based</summary>
     public int PageNumber { get; init; } = 1;
 
     public int PageSize { get; init; } = 100;
+}
+
+/// <summary>
+///     GH-6427. The order an <see cref="ActorQuery" /> reads registry rows in. Rows with the same
+///     <see cref="ActorRecord.LastActivity" /> are ordered by their identity, so paging is stable
+/// </summary>
+public enum ActorQueryOrder
+{
+    /// <summary>By the actor's identity. The default</summary>
+    Uri,
+
+    /// <summary>Least recently active first: the list to look at for stuck actors</summary>
+    LastActivityAscending,
+
+    /// <summary>Most recently active first: what is busy now</summary>
+    LastActivityDescending
+}
+
+/// <summary>
+///     GH-6427. How many registered actors of one actor type have one status
+/// </summary>
+public sealed record ActorCount(string Alias, ActorStatus Status, long Count);
+
+/// <summary>
+///     GH-6427. How many registered actors of one actor type, with one status, are placed in one slot. The store reads
+///     <see cref="Alias" />, <see cref="Slot" />, <see cref="Status" /> and <see cref="Count" />; the registry adds
+///     the slot's topology and the node that owns the slot
+/// </summary>
+public sealed record ActorSlotCount(string Alias, int Slot, ActorStatus Status, long Count)
+{
+    /// <summary>The name of the actor topology the slot belongs to</summary>
+    public string? Topology { get; init; }
+
+    /// <summary>
+    ///     The assigned node number of the node that owns the slot, as on <c>ActorSnapshot.OwningNodeNumber</c>. Null
+    ///     while the slot is not assigned to any node, or outside <see cref="DurabilityMode.Balanced" /> mode
+    /// </summary>
+    public int? OwningNodeNumber { get; init; }
 }
 
 /// <summary>
@@ -184,6 +234,24 @@ public interface IActorStore
     /// </summary>
     Task DeleteAsync(string uri, CancellationToken token) =>
         throw new NotSupportedException($"{GetType().FullName} cannot delete one actor");
+
+    /// <summary>
+    ///     GH-6427. How many registered actors there are of each actor type and status, for one tenant or, with a null
+    ///     <paramref name="tenantId" />, for every tenant summed. Combinations with no actors are left out.
+    ///     Default-implemented as <see cref="PauseAsync" /> is
+    /// </summary>
+    Task<IReadOnlyList<ActorCount>> CountAsync(string? tenantId, CancellationToken token) =>
+        throw new NotSupportedException($"{GetType().FullName} cannot count actors");
+
+    /// <summary>
+    ///     GH-6427. How many registered actors of the given aliases, all placed on one topology of
+    ///     <paramref name="slotCount" /> slots, there are in each slot, by actor type and status. For one tenant or, with a
+    ///     null <paramref name="tenantId" />, for every tenant summed. Slots with no actors are left out.
+    ///     Default-implemented as <see cref="PauseAsync" /> is
+    /// </summary>
+    Task<IReadOnlyList<ActorSlotCount>> CountBySlotAsync(IReadOnlyList<string> aliases, int slotCount, string? tenantId,
+        CancellationToken token) =>
+        throw new NotSupportedException($"{GetType().FullName} cannot count actors by slot");
 }
 
 /// <summary>
@@ -241,4 +309,11 @@ public sealed class NullActorStore : IActorStore
     public Task<bool> ResumeAsync(string uri, DateTimeOffset at, CancellationToken token) => Task.FromResult(false);
 
     public Task DeleteAsync(string uri, CancellationToken token) => Task.CompletedTask;
+
+    public Task<IReadOnlyList<ActorCount>> CountAsync(string? tenantId, CancellationToken token) =>
+        Task.FromResult<IReadOnlyList<ActorCount>>([]);
+
+    public Task<IReadOnlyList<ActorSlotCount>> CountBySlotAsync(IReadOnlyList<string> aliases, int slotCount,
+        string? tenantId, CancellationToken token) =>
+        Task.FromResult<IReadOnlyList<ActorSlotCount>>([]);
 }
