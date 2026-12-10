@@ -434,6 +434,31 @@ await host.TrackActivity().Timeout(30.Seconds())
     .InvokeMessageAndWaitAsync(command);
 ```
 
+### Exceptions in a stage fail the session <Badge type="tip" text="7.0" /> {#exceptions-in-a-stage-fail-the-session}
+
+<!-- Jeremy to review -->
+A stage added with `AddStage()`, which is how `PauseThenCatchUpOnMartenDaemonActivity()` and the other catch-up
+stages work, runs after the main action and is tracked as part of the same session. From 7.0, an exception a handler
+throws while a stage runs fails the session in the same way as one thrown during the main action: the session throws
+an `AggregateException` holding every exception it recorded, and `AllExceptions()` lists them.
+
+The rules you already use for the main action cover stages as well. `DoNotAssertOnExceptionsDetected()` stops the
+session asserting on exceptions from either, and an exception from a message or envelope the session ignores
+(`IgnoreMessageType<T>()`, `IgnoreEnvelopes()` and the host-wide rules) is ignored in a stage too.
+
+In 6.x a stage's exceptions were dropped, so a projection or a handler that failed during catch-up left the test
+green. To keep that behaviour, for instance while you fix tests that this change turns red, opt out for the session:
+
+```csharp
+await host.TrackActivity()
+    .PauseThenCatchUpOnMartenDaemonActivity()
+    // Exceptions recorded during the catch-up stage don't fail the session
+    .IgnoreExceptionsInStages()
+    .InvokeMessageAndWaitAsync(command);
+```
+
+A stage whose own action throws, or that times out, still fails the session whatever you set here.
+
 ### First-use handler compilation counts against the timeout
 
 With `TypeLoadMode.Dynamic`, the usual setting in development and tests, Wolverine generates and compiles
