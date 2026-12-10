@@ -207,8 +207,12 @@
          The projects that reference Microsoft.AspNetCore.OpenApi get the Microsoft.OpenApi pin directly
          from Directory.Build.targets; Swashbuckle-only projects resolve its floor transitively. -->
     <PackageVersion Include="System.ComponentModel" Version="4.3.0" />
-    <!-- 10.0.7 carries a known HIGH severity advisory (NU1903). -->
-    <PackageVersion Include="System.Security.Cryptography.Xml" Version="10.0.12" />
+    <!-- Referenced only by build/build.csproj. 10.0.7 carried a HIGH advisory, and 10.0.0-10.0.12 carry
+         three more (GHSA-r955-8q5j-3h83, GHSA-7hqp-7c5m-4vq6, GHSA-c399-9853-6jmj; patched in 10.0.13).
+         10.0.16 is the current 10.0 servicing release. The build project does not import the root
+         Directory.Build.props, so these surface there only as warnings; keep the floor patched anyway
+         (GH-6400). -->
+    <PackageVersion Include="System.Security.Cryptography.Xml" Version="10.0.16" />
     <!-- GHSA-846f-f764-76mx / CVE-2026-84008 (HIGH, NU1903: .NET denial of service) covers
          System.Security.Cryptography.Pkcs 8.0.0-8.0.1, 9.0.0-9.0.20 and 10.0.0-10.0.12. It arrives
          transitively through Microsoft.Data.SqlClient, Oracle.ManagedDataAccess.Core and Polecat
