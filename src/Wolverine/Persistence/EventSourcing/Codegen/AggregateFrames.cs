@@ -126,29 +126,43 @@ internal class LoadAggregateFrame : AsyncFrame
     // `var x = await ...` -> F# `let! x = ...` inside the task { } computation expression
     protected void writeFSharpFetch(ISourceWriter writer)
     {
+        if (_att.IsNaturalKey) writeFSharpNullKeyCheck(writer);
+        writer.WriteLine($"let! {Stream.Usage} = {fsharpFetchForWriting(_session!.FSharpUsage, _token!.FSharpUsage)}");
+    }
+
+    /// <summary>
+    /// GH-6404. The F# load expression, on a session (with the cancellation token) or on a batch query (without one):
+    /// by natural key, exclusive, or optimistic with or without a version. A natural key that can be null is checked
+    /// first, see <see cref="writeFSharpNullKeyCheck"/>.
+    /// </summary>
+    protected string fsharpFetchForWriting(string targetUsage, string? cancellationTokenUsage = null)
+    {
         var aggregateType = _att.AggregateType.FSharpName();
+        var token = cancellationTokenUsage != null ? $", {cancellationTokenUsage}" : "";
+
         if (_att.IsNaturalKey)
         {
-            if (_naturalKey!.CanBeNull)
-            {
-                writer.WriteLine(_naturalKey.FSharpThrowIfNull(_att.AggregateType));
-            }
-
-            var nkType = _naturalKey.KeyType.FSharpName();
+            var nkType = _naturalKey!.KeyType.FSharpName();
             var version = _version != null ? $", {_version.FSharpUsage}" : "";
-            writer.WriteLine($"let! {Stream.Usage} = {_session!.FSharpUsage}.Events.{naturalKeyFetchMethod}<{aggregateType}, {nkType}>({_naturalKey.FSharpUsage}{version}, {_token!.FSharpUsage})");
+            return $"{targetUsage}.Events.{naturalKeyFetchMethod}<{aggregateType}, {nkType}>({_naturalKey.FSharpUsage}{version}{token})";
         }
-        else if (_att.LoadStyle == ModelConcurrencyStyle.Exclusive)
+
+        if (_att.LoadStyle == ModelConcurrencyStyle.Exclusive)
         {
-            writer.WriteLine($"let! {Stream.Usage} = {_session!.FSharpUsage}.Events.FetchForExclusiveWriting<{aggregateType}>({_rawIdentity.FSharpUsage}, {_token!.FSharpUsage})");
+            return $"{targetUsage}.Events.FetchForExclusiveWriting<{aggregateType}>({_rawIdentity.FSharpUsage}{token})";
         }
-        else if (_version == null)
+
+        return _version == null
+            ? $"{targetUsage}.Events.FetchForWriting<{aggregateType}>({_rawIdentity.FSharpUsage}{token})"
+            : $"{targetUsage}.Events.FetchForWriting<{aggregateType}>({_rawIdentity.FSharpUsage}, {_version.FSharpUsage}{token})";
+    }
+
+    /// <summary>The F# form of <see cref="writeNullKeyCheck"/></summary>
+    protected void writeFSharpNullKeyCheck(ISourceWriter writer)
+    {
+        if (_naturalKey!.CanBeNull)
         {
-            writer.WriteLine($"let! {Stream.Usage} = {_session!.FSharpUsage}.Events.FetchForWriting<{aggregateType}>({_rawIdentity.FSharpUsage}, {_token!.FSharpUsage})");
-        }
-        else
-        {
-            writer.WriteLine($"let! {Stream.Usage} = {_session!.FSharpUsage}.Events.FetchForWriting<{aggregateType}>({_rawIdentity.FSharpUsage}, {_version.FSharpUsage}, {_token!.FSharpUsage})");
+            writer.WriteLine(_naturalKey.FSharpThrowIfNull(_att.AggregateType));
         }
     }
 
@@ -283,12 +297,17 @@ internal class FetchLatestAggregateFrame : AsyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>GH-6404. The F# type arguments of the <c>FetchLatest</c> call</summary>
+    protected string fsharpTypeArguments => _naturalKey == null
+        ? Aggregate.VariableType.FSharpName()
+        : $"{Aggregate.VariableType.FSharpName()}, {_naturalKey.KeyType.FSharpName()}";
+
+    /// <summary>GH-6404. The F# argument of the <c>FetchLatest</c> call</summary>
+    protected string fsharpArgumentUsage => _naturalKey?.FSharpUsage ?? _identity.FSharpUsage;
+
     public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
     {
-        var typeArguments = _naturalKey == null
-            ? Aggregate.VariableType.FSharpName()
-            : $"{Aggregate.VariableType.FSharpName()}, {_naturalKey.KeyType.FSharpName()}";
-        var fetch = $"{_session.FSharpUsage}.Events.{nameof(IEventStoreOperations.FetchLatest)}<{typeArguments}>({_naturalKey?.FSharpUsage ?? _identity.FSharpUsage}, {_token.FSharpUsage})";
+        var fetch = $"{_session.FSharpUsage}.Events.{nameof(IEventStoreOperations.FetchLatest)}<{fsharpTypeArguments}>({fsharpArgumentUsage}, {_token.FSharpUsage})";
 
         // Both branches of an F# if are the fetch's ValueTask, and an aggregate defined in F# has no null
         // literal, so the null key reads Unchecked.defaultof, which is null for any class

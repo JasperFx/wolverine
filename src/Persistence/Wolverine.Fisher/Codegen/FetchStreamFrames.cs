@@ -31,6 +31,15 @@ internal abstract class FetchStreamFrameBase : Wolverine.Persistence.EventSourci
         writer.Write($"var {_batchQueryItem.Usage} = {_batchQuery!.Usage}.Events.{BatchCall}({_identity.Usage});");
     }
 
+    /// <summary>GH-6404. The F# form of <see cref="WriteCodeToEnlistInBatchQuery" /></summary>
+    public void WriteFSharpCodeToEnlistInBatchQuery(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_batchQueryItem == null)
+            throw new InvalidOperationException("This frame has not been enlisted in a batch query");
+
+        writer.WriteLine($"let {_batchQueryItem.Usage} = {_batchQuery!.FSharpUsage}.Events.{BatchCall}({_identity.FSharpUsage})");
+    }
+
     public void EnlistInBatchQuery(Variable batchQuery)
     {
         _batchQueryItem = new Variable(typeof(Task<>).MakeGenericType(Read.VariableType),
