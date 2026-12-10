@@ -208,7 +208,7 @@ public class EventModelInput : NetCoreInput
     [FlagAlias("json", 'j')]
     public string? JsonFlag { get; set; }
 
-    [Description("Optional name for the assembled model; defaults to the Wolverine service name")]
+    [Description("Which of the application's Event Models to export, when it hosts more than one. Without it, several models are folded into one with a ModelCollapse hotspot")]
     public string? NameFlag { get; set; }
 
     /// <summary>
