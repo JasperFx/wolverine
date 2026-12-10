@@ -121,6 +121,10 @@ public class tenant_purge_windows_6416 : IAsyncLifetime
     {
         slotOf(two, identity).Reminders.Find(identity, "later").ShouldBeNull();
         (await registry.RemindersAsync(new Uri(identity), TestContext.Current.CancellationToken)).ShouldBeEmpty();
+
+        // Nor does the message keep the purged actor in memory or register it again
+        (slotOf(two, identity).TryFind(identity, out var activation) && activation.IsLoaded).ShouldBeFalse();
+        (await registry.FindAsync(new Uri(identity), TestContext.Current.CancellationToken)).ShouldBeNull();
     }
 
     [Fact]

@@ -396,6 +396,25 @@ internal sealed class ActorRuntime : IActorsRuntime
         }
     }
 
+    /// <summary>
+    ///     GH-6416. Take back the registration a message wrote after its actor's tenant was purged. Never throws
+    /// </summary>
+    internal async ValueTask ForgetRegistrationAsync(ActorActivation activation, CancellationToken token)
+    {
+        activation.IsRegistered = false;
+        if (!Store.Enabled) return;
+
+        try
+        {
+            await Store.DeleteAsync(activation.ActorUri, token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            Runtime.Logger.LogWarning(e, "Could not take back the registration of actor {Actor}, whose tenant was purged",
+                activation.ActorUri);
+        }
+    }
+
     internal async ValueTask<bool> RegisterAsync(string identity, ActorType type, string id, string? tenantId,
         CancellationToken token)
     {
@@ -569,7 +588,8 @@ internal sealed class ActorRuntime : IActorsRuntime
             {
                 activation.Evict();
 
-                // One still busy with a message stays until it finishes, and registers again if it goes on
+                // One still busy with a message stays until it finishes. Marked above, that message neither keeps the
+                // actor in memory nor registers it again (GH-6416)
                 activation.IsRegistered = false;
                 slot.TryRemoveIdle(activation, true, evenIfPaused: true);
                 evicted++;

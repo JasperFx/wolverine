@@ -608,7 +608,8 @@ internal sealed class ActorActivation : IActorActivation
     {
         lock (_locker)
         {
-            if (_dropped || Generation != Slot.Generation || version <= 0) return false;
+            // GH-6416. Nor one whose tenant was purged while this message ran
+            if (_dropped || _purgedWhileRunning || Generation != Slot.Generation || version <= 0) return false;
             if (_instance != null && _version > version) return false;
 
             _instance = saga;
@@ -626,8 +627,9 @@ internal sealed class ActorActivation : IActorActivation
     {
         lock (_locker)
         {
-            // An activation from an earlier ownership of the slot, or one dropped since, must never be fed again
-            if (_dropped || Generation != Slot.Generation) return;
+            // An activation from an earlier ownership of the slot, or one dropped since, must never be fed again. GH-6416:
+            // nor one whose tenant was purged while this message ran
+            if (_dropped || _purgedWhileRunning || Generation != Slot.Generation) return;
             _instance = saga;
             LastActivity = DateTimeOffset.UtcNow;
             markResident();

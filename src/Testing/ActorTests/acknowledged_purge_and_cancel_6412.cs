@@ -174,6 +174,10 @@ public abstract class acknowledged_purge_and_cancel_6412<TBackend> : IAsyncLifet
         // The reminder it scheduled was purged with the rest of the tenant
         slot.Reminders.Find(identity, "later").ShouldBeNull();
         (await registry.RemindersAsync(new Uri(identity), TestContext.Current.CancellationToken)).ShouldBeEmpty();
+
+        // GH-6416. Nor does it keep the purged actor in memory or register it again
+        (slot.TryFind(identity, out var activation) && activation.IsLoaded).ShouldBeFalse();
+        (await registry.FindAsync(new Uri(identity), TestContext.Current.CancellationToken)).ShouldBeNull();
     }
 
     [Fact]

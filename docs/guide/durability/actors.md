@@ -400,8 +400,8 @@ firing, and its next message loads it again.
 `PurgeTenantAsync(tenantId)` forgets every actor of one tenant <Badge type="tip" text="7.0" />: their registry rows and
 reminders are deleted, and every node in the cluster drops its own in-memory copies of them, along with the reminders
 its slots were holding in memory, so a purged actor's reminder never comes due again. It returns once every live node
-has done that. A message that was already running for one of the tenant's actors still finishes, but the reminders it
-scheduled or moved on are dropped with the rest. The actors' state is left alone in
+has done that. A message that was already running for one of the tenant's actors still finishes, but it doesn't keep the
+actor in memory or register it again, and the reminders it scheduled or moved on are dropped with the rest. The actors' state is left alone in
 the tenant's own storage. Purging isn't a tombstone: a message that reaches a purged actor later loads it from that
 storage like any other message would, and registers it again.
 

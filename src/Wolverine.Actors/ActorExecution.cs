@@ -138,7 +138,14 @@ public static class ActorExecution
 
         if (ours)
         {
-            await actors.RegisterAsync(activation!, type, id, context.TenantId, cancellation).ConfigureAwait(false);
+            // GH-6416. A message running when the actor's tenant was purged does not register the actor again. A purge
+            // that marks it after the look below deletes the row itself, after this write, unless it marked it before
+            // the second look, which then deletes the row the write brought back
+            if (activation!.PurgedWhileRunning) return;
+
+            await actors.RegisterAsync(activation, type, id, context.TenantId, cancellation).ConfigureAwait(false);
+
+            if (activation.PurgedWhileRunning) await actors.ForgetRegistrationAsync(activation, cancellation).ConfigureAwait(false);
             return;
         }
 
