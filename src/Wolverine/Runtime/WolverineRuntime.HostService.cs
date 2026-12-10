@@ -349,6 +349,10 @@ public partial class WolverineRuntime
             // listener starts.
             Handlers.AssertPreBuiltTypesExist(Options);
 
+            // GH-6419. And the same check for the chain collections Wolverine.Http and friends map outside of
+            // this method, at the same point, for the same reason
+            runPreBuiltTypeChecks();
+
             // GH-4527: missing named connection strings were already reported by ApplyNamedConnectionStrings()
             // at the top of startup, before the message store initialized.
 
@@ -1578,6 +1582,60 @@ public partial class WolverineRuntime
         catch (Exception e)
         {
             Logger.LogWarning(e, "The check for stored messages whose message type name no handler or alias recognises failed");
+        }
+    }
+
+    private readonly List<Action> _preBuiltTypeChecks = new();
+    private bool _preBuiltTypeChecksHaveRun;
+
+    /// <summary>
+    ///     GH-6419. Run <paramref name="check" /> when Wolverine starts, next to
+    ///     <see cref="HandlerGraph.AssertPreBuiltTypesExist" />, or right away if Wolverine has already got that far.
+    ///     For a chain collection that is mapped in <c>Program.cs</c>, such as Wolverine.Http's endpoints: mapping
+    ///     happens before <c>RunJasperFxCommands</c> hands over to the command, so a check made while mapping cannot
+    ///     know whether the command needs the generated code at all (<c>help</c>, <c>describe-routing</c>,
+    ///     <c>openapi</c> and the rest do not). By the time Wolverine starts, a command that does not need it has
+    ///     already said so with <see cref="DynamicCodeBuilder.WithinCodegenCommand" />, and a command that never
+    ///     starts the host never gets here.
+    /// </summary>
+    internal void AssertPreBuiltTypesOnStartup(Action check)
+    {
+        lock (_preBuiltTypeChecks)
+        {
+            if (!_preBuiltTypeChecksHaveRun)
+            {
+                _preBuiltTypeChecks.Add(check);
+                return;
+            }
+        }
+
+        // Mapped after Wolverine started, as an application composing its endpoints in a Startup.Configure()
+        // that runs after Wolverine's own hosted service can. Nothing will call this later, so check now.
+        check();
+    }
+
+    private void runPreBuiltTypeChecks()
+    {
+        Action[] checks;
+        lock (_preBuiltTypeChecks)
+        {
+            _preBuiltTypeChecksHaveRun = true;
+            checks = _preBuiltTypeChecks.ToArray();
+        }
+
+        try
+        {
+            foreach (var check in checks) check();
+        }
+        catch (Exception)
+        {
+            // A start that failed here must fail the same way if it is attempted again, not find the checks spent
+            lock (_preBuiltTypeChecks)
+            {
+                _preBuiltTypeChecksHaveRun = false;
+            }
+
+            throw;
         }
     }
 

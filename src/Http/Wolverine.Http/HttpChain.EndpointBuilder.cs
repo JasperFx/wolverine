@@ -119,6 +119,18 @@ public partial class HttpChain : IEndpointConventionBuilder
         return handler;
     }
 
+    private HttpHandler? _staticHandler;
+
+    /// <summary>
+    ///     GH-6419. The <see cref="TypeLoadMode.Static" /> handler build that <see cref="BuildEndpoint" /> used to do
+    ///     while the endpoints were mapped, now done when Wolverine starts, so a handler that cannot be built still
+    ///     fails the start rather than the first request.
+    /// </summary>
+    internal void BuildStaticHandler()
+    {
+        _staticHandler ??= buildHandler();
+    }
+
     public RouteEndpoint BuildEndpoint(RouteWarmup warmup)
     {
         if (Endpoint != null) return Endpoint;
@@ -126,8 +138,11 @@ public partial class HttpChain : IEndpointConventionBuilder
         RequestDelegate? requestDelegate = null;
         if (_parent.Rules.TypeLoadMode == TypeLoadMode.Static && !DynamicCodeBuilder.WithinCodegenCommand)
         {
-            var handler = buildHandler();
-            requestDelegate = handler.Handle;
+            // GH-6419. Built when Wolverine starts, by HttpGraph.AssertPreBuiltTypesAndBuildHandlers(), and not
+            // here: this runs from MapWolverineEndpoints() in Program.cs, before the command line has decided
+            // whether this process will serve requests at all. The fallback only covers an endpoint built outside
+            // of that, which then builds on its first request
+            requestDelegate = c => (_staticHandler ??= buildHandler()).Handle(c);
         }
         else
         {

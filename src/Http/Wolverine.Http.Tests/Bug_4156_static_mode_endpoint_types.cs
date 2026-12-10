@@ -25,13 +25,19 @@ namespace Wolverine.Http.Tests;
 public class Bug_4156_static_mode_endpoint_types
 {
     [Fact]
-    public async Task static_mode_without_pre_built_endpoint_types_fails_the_mapping()
+    public async Task static_mode_without_pre_built_endpoint_types_fails_the_startup_check()
     {
         await using var app = buildHost(TypeLoadMode.Static);
 
+        // GH-6419. Mapping no longer asserts: it runs before the command line picks a command, and most commands
+        // never need the generated code. The check is handed to Wolverine's startup instead (a real start is
+        // covered in Bug_6419_cli_commands_in_production_with_http, which needs no database).
+        app.MapWolverineEndpoints();
+        var graph = app.Services.GetRequiredService<WolverineHttpOptions>().Endpoints!;
+
         // No pre-built types were ever generated into DifferentAssembly, which is exactly the state the
         // entry-project-vs-library split leaves a Static mode app in.
-        var ex = Should.Throw<MissingPreBuiltTypesException>(() => app.MapWolverineEndpoints());
+        var ex = Should.Throw<MissingPreBuiltTypesException>(() => graph.AssertPreBuiltTypesAndBuildHandlers());
 
         // Name the assembly that was searched, because "the types are missing" and "the types are in the
         // other assembly" call for different fixes.

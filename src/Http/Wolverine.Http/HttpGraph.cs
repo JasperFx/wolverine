@@ -282,7 +282,8 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
     /// <remarks>
     ///     Only under <see cref="DynamicCodeBuilder.WithinCodegenCommand" />: <see cref="BuildFiles" /> is
     ///     also enumerated by <c>AssertPreBuiltTypesExist</c> during <see cref="TypeLoadMode.Static" />
-    ///     attach, which runs BEFORE the endpoints are built and emits nothing.
+    ///     attach, which emits nothing. (That attach ran before the endpoints were built until GH-6419 moved it
+    ///     to Wolverine's startup.)
     /// </remarks>
     private void assertEveryEndpointWasBuiltBeforeCodegen()
     {
@@ -407,14 +408,11 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
 
         foreach (var policy in wolverineHttpOptions.Policies) policy.Apply(_chains, Rules, Container);
 
-        // GH-4156. BEFORE BuildEndpoint, deliberately. In TypeLoadMode.Static BuildEndpoint already forces
-        // the handler build for every chain -- regardless of RouteWarmup -- so a missing pre-built type does
-        // already fail the mapping rather than the first request. What it fails with is the problem: JasperFx
-        // throws ExpectedTypeMissingException on the FIRST chain it reaches, naming one generated code file
-        // and the assembly it looked in, and nothing else. That leaves the operator without the count, the
-        // routes in a form they recognize, or the one fact that actually resolves this -- that the types are
-        // sitting in the entry assembly instead. Assert here so the whole picture is reported at once.
-        AssertPreBuiltTypesExist();
+        // GH-4156 / GH-6419. The pre-built types are NOT asserted here: MapWolverineEndpoints() runs in Program.cs,
+        // before RunJasperFxCommands() hands over to the command, and most commands (help, describe-routing,
+        // openapi, ...) never need the generated code. MapWolverineEndpoints() hands
+        // AssertPreBuiltTypesAndBuildHandlers() to Wolverine's startup instead, and BuildEndpoint below leaves the
+        // TypeLoadMode.Static handler build to it.
 
         // GH-4742. A requirement a policy set is validated here, at startup, and its refusal codes described.
         foreach (var chain in _chains) chain.FinalizeDeduplicatedWithResponse();
