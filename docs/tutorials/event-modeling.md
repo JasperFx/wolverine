@@ -282,10 +282,11 @@ The full builder API, including hotspots, external systems, explicit specificati
 
 You can certainly write those definitions by hand, but if your model already lives on a board somewhere, Bobcat will
 write them for you with critterstack's `import-event-model` command, which is built on Bobcat's `Bobcat.EventModel`
-library. Install the tool:
+library. Install the tool. critterstack is a preview, so `dotnet tool` needs `--prerelease` to find it, and it runs on
+the .NET 11 runtime:
 
 ```bash
-dotnet tool install -g critterstack
+dotnet tool install -g critterstack --prerelease
 ```
 
 Then point it at the board export and the application project. For CritterCrush, we only want two of the board's
