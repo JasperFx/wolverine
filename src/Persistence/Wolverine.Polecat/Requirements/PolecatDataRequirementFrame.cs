@@ -59,6 +59,26 @@ internal class PolecatDataRequirementFrame : AsyncFrame, IBatchableFrame
         }
     }
 
+    /// <summary>GH-6411. The F# form of <see cref="WriteCodeToEnlistInBatchQuery" /></summary>
+    public void WriteFSharpCodeToEnlistInBatchQuery(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_isEnumerable)
+        {
+            writer.WriteLine(
+                $"let {MaterializedVarName} = {typeof(List<IPolecatDataRequirement>).FSharpName()}()");
+            writer.Write($"BLOCK:for dataReq{_id} in {_requirementVariable.FSharpUsage} do");
+            writer.WriteLine(
+                $"dataReq{_id}.{nameof(IPolecatDataRequirement.RegisterInBatch)}({_batchQuery!.FSharpUsage})");
+            writer.WriteLine($"{MaterializedVarName}.Add(dataReq{_id})");
+            writer.FinishBlock();
+        }
+        else
+        {
+            writer.WriteLine(
+                $"{_requirementVariable.FSharpUsage}.{nameof(IPolecatDataRequirement.RegisterInBatch)}({_batchQuery!.FSharpUsage})");
+        }
+    }
+
     public void EnlistInBatchQuery(Variable batchQuery)
     {
         _batchQuery = batchQuery;
@@ -79,6 +99,42 @@ internal class PolecatDataRequirementFrame : AsyncFrame, IBatchableFrame
         {
             yield return _batchQuery;
         }
+    }
+
+    /// <summary>GH-6411. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Evaluate Polecat data requirement(s)");
+
+        if (_batchQuery != null)
+        {
+            if (_isEnumerable)
+            {
+                writer.Write($"BLOCK:for dataReqCheck{_id} in {MaterializedVarName} do");
+                writer.WriteLine(
+                    $"do! dataReqCheck{_id}.{nameof(IPolecatDataRequirement.CheckFromBatch)}({_logger!.FSharpUsage})");
+                writer.FinishBlock();
+            }
+            else
+            {
+                writer.WriteLine(
+                    $"do! {_requirementVariable.FSharpUsage}.{nameof(IPolecatDataRequirement.CheckFromBatch)}({_logger!.FSharpUsage})");
+            }
+        }
+        else if (_isEnumerable)
+        {
+            writer.Write($"BLOCK:for dataReq{_id} in {_requirementVariable.FSharpUsage} do");
+            writer.WriteLine(
+                $"do! dataReq{_id}.{nameof(IPolecatDataRequirement.CheckAsync)}({_session!.FSharpUsage}, {_logger!.FSharpUsage}, {_cancellation!.FSharpUsage})");
+            writer.FinishBlock();
+        }
+        else
+        {
+            writer.WriteLine(
+                $"do! {_requirementVariable.FSharpUsage}.{nameof(IPolecatDataRequirement.CheckAsync)}({_session!.FSharpUsage}, {_logger!.FSharpUsage}, {_cancellation!.FSharpUsage})");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)

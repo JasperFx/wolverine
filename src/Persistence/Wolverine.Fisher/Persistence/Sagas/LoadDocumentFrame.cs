@@ -97,6 +97,44 @@ internal class LoadDocumentFrame : AsyncFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>
+    ///     GH-6411. The F# form of <see cref="GenerateCode" />. F# has no null-coalescing operator and no reassignment of
+    ///     a plain binding, so the in-memory copy and the expected revision are each one expression.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("");
+        writer.WriteComment("Try to load the existing saga document");
+
+        var idExpression = _valuePropertyName != null
+            ? $"{_sagaId.FSharpUsage}.{_valuePropertyName}"
+            : _sagaId.FSharpUsage;
+        var sagaType = Saga.VariableType.FSharpName();
+        var load = $"{_session!.FSharpUsage}.LoadAsync<{sagaType}>({idExpression}, {_cancellation!.FSharpUsage})";
+
+        if (InMemoryActor)
+        {
+            var inMemory = $"{Saga.Usage}_inMemory";
+            writer.WriteLine(
+                $"let {inMemory} = {typeof(Wolverine.Actors.ActorMemory).FSharpName()}.{nameof(Wolverine.Actors.ActorMemory.TakeInMemory)}<{sagaType}>({_context!.FSharpUsage})");
+            writer.WriteLine(
+                $"let! {Saga.Usage} = if isNull (box {inMemory}) then {load} else System.Threading.Tasks.Task.FromResult<{sagaType}>({inMemory})");
+        }
+        else
+        {
+            writer.WriteLine($"let! {Saga.Usage} = {load}");
+        }
+
+        if (Saga.VariableType.CanBeCastTo<IRevisioned>() && Saga.VariableType.CanBeCastTo<Saga>())
+        {
+            writer.WriteComment($"{sagaType} implements {typeof(IRevisioned).FSharpName()}, so Wolverine will try to update based on the revision as a concurrency protection");
+            writer.WriteLine(
+                $"let {ExpectedSagaRevision} = if isNull (box {Saga.Usage}) then 0 else {Saga.Usage}.{nameof(IRevisioned.Version)} + 1");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>
@@ -125,5 +163,14 @@ internal class UpdateSagaRevisionFrame : SyncFrame
         writer.WriteComment("Register the document operation with the current session against the expected *final* revision");
         writer.Write($"{_session!.Usage}.{nameof(IDocumentOperations.UpdateRevision)}({Saga.Usage}, {LoadDocumentFrame.ExpectedSagaRevision});");
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6411. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("");
+        writer.WriteComment("Register the document operation with the current session against the expected *final* revision");
+        writer.WriteLine($"{_session!.FSharpUsage}.{nameof(IDocumentOperations.UpdateRevision)}({Saga.FSharpUsage}, {LoadDocumentFrame.ExpectedSagaRevision})");
+        Next?.GenerateFSharpCode(method, writer);
     }
 }

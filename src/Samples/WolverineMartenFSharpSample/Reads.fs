@@ -1,0 +1,122 @@
+namespace WolverineMartenFSharpSample
+
+open System
+open System.Collections.Generic
+open System.Linq
+open Marten
+open Wolverine
+open Wolverine.Marten
+open Wolverine.Marten.Requirements
+open Wolverine.Persistence
+
+// GH-6411: the reads that had no F# rendering, each alone and in a batched query with another read. The F# compile
+// gate (src/Testing/Wolverine.Marten.FSharpTests) renders these chains to F# and builds them.
+
+/// A second document, so two reads of different documents can share a batch
+[<CLIMutable>]
+type Supplier = { Id: Guid; Name: string }
+
+/// A Marten query plan written in F#. QueryListPlan is an IQueryPlan and an IBatchQueryPlan, so it can batch.
+type AllProductsPlan() =
+    inherit QueryListPlan<Product>()
+    override _.Query(session: IQuerySession) = session.Query<Product>() :> IQueryable<Product>
+
+/// A plan with a settable property, which [<FromQuerySpecification>] fills from the message
+type ProductsNamedPlan() =
+    inherit QueryListPlan<Product>()
+    member val Name = "" with get, set
+
+    override this.Query(session: IQuerySession) =
+        let name = this.Name
+        session.Query<Product>().Where(fun p -> p.Name = name)
+
+type CountProducts = { Marker: int }
+type CountCatalog = { Marker: int }
+type ListAllProducts = { Marker: int }
+type ListProductsAndSuppliers = { Marker: int }
+type FindProductsNamed = { Name: string }
+type RequireProduct = { ProductId: Guid }
+type RequireProductBesideSuppliers = { ProductId: Guid }
+type RequireProductsBesideSuppliers = { ProductId: Guid; SupplierId: Guid }
+
+/// [<All>] alone, then beside a second [<All>]
+type CountProductsHandler =
+    static member Handle(_command: CountProducts, [<All>] products: IReadOnlyList<Product>) : unit =
+        ignore products
+
+type CountCatalogHandler =
+    static member Handle(_command: CountCatalog, [<All>] products: IReadOnlyList<Product>,
+                         [<All>] suppliers: IReadOnlyList<Supplier>) : unit =
+        ignore products
+        ignore suppliers
+
+/// A query plan returned from Load, alone and beside an [<All>]
+type ListAllProductsHandler =
+    static member Load(_command: ListAllProducts) : AllProductsPlan = AllProductsPlan()
+
+    static member Handle(_command: ListAllProducts, products: IReadOnlyList<Product>) : unit =
+        ignore products
+
+type ListProductsAndSuppliersHandler =
+    static member Load(_command: ListProductsAndSuppliers) : AllProductsPlan = AllProductsPlan()
+
+    static member Handle(_command: ListProductsAndSuppliers, products: IReadOnlyList<Product>,
+                         [<All>] suppliers: IReadOnlyList<Supplier>) : unit =
+        ignore products
+        ignore suppliers
+
+/// A query plan constructed from the message by [<FromQuerySpecification>]
+type FindProductsNamedHandler =
+    static member Handle(_command: FindProductsNamed,
+                         [<FromQuerySpecification(typeof<ProductsNamedPlan>)>] products: IReadOnlyList<Product>) : unit =
+        ignore products
+
+/// A data requirement alone, beside an [<All>], and several of them beside an [<All>]
+type RequireProductHandler =
+    static member Before(command: RequireProduct) : IMartenDataRequirement =
+        MartenOps.Document<Product>().MustExist(command.ProductId)
+
+    static member Handle(_command: RequireProduct) : unit = ()
+
+type RequireProductBesideSuppliersHandler =
+    static member Before(command: RequireProductBesideSuppliers) : IMartenDataRequirement =
+        MartenOps.Document<Product>().MustExist(command.ProductId)
+
+    static member Handle(_command: RequireProductBesideSuppliers, [<All>] suppliers: IReadOnlyList<Supplier>) : unit =
+        ignore suppliers
+
+type RequireProductsBesideSuppliersHandler =
+    static member Before(command: RequireProductsBesideSuppliers) : IEnumerable<IMartenDataRequirement> =
+        [ MartenOps.Document<Product>().MustExist(command.ProductId)
+          MartenOps.Document<Supplier>().MustNotExist(command.SupplierId) ]
+        :> IEnumerable<IMartenDataRequirement>
+
+    static member Handle(_command: RequireProductsBesideSuppliers, [<All>] suppliers: IReadOnlyList<Supplier>) : unit =
+        ignore suppliers
+
+type StartShipment = { ShipmentSagaId: Guid }
+type ShipShipment = { ShipmentSagaId: Guid }
+
+/// The saga's load beside an [<All>] read. The saga is loaded inside the saga workflow, outside the batch
+type AuditShipment = { ShipmentSagaId: Guid }
+
+/// A saga kept as a Marten document. It implements IRevisioned over Saga's own Version, so Wolverine updates it at the
+/// revision after the one it was loaded with.
+type ShipmentSaga() =
+    inherit Saga()
+    member val Id = Guid.Empty with get, set
+    member val Shipped = false with get, set
+
+    static member Start(command: StartShipment) : ShipmentSaga = ShipmentSaga(Id = command.ShipmentSagaId)
+
+    member this.Handle(_command: ShipShipment) : unit =
+        this.Shipped <- true
+        this.MarkCompleted()
+
+    member this.Handle(_command: AuditShipment, [<All>] suppliers: IReadOnlyList<Supplier>) : unit =
+        ignore suppliers
+
+    interface JasperFx.IRevisioned with
+        member this.Version
+            with get () = (this :> Saga).Version
+            and set value = (this :> Saga).Version <- value

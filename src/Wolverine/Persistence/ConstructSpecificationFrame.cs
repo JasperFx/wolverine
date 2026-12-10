@@ -54,6 +54,23 @@ public class ConstructSpecificationFrame : SyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>
+    /// GH-6411. The F# form: <c>let spec = new T(args)</c>, then <c>spec.Property &lt;- source</c> for each injected
+    /// property. <c>new</c> keeps F# quiet about a specification that happens to be disposable.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var args = string.Join(", ", _ctorArgs.Select(a => a.FSharpUsage));
+        writer.WriteLine($"let {Spec.Usage} = new {Spec.VariableType.FSharpName()}({args})");
+
+        foreach (var (propertyName, source) in _propertyAssignments)
+        {
+            writer.WriteLine($"{Spec.Usage}.{propertyName} <- {source.FSharpUsage}");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         foreach (var a in _ctorArgs) yield return a;

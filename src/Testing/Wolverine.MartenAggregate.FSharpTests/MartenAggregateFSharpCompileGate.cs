@@ -49,9 +49,12 @@ public class MartenAggregateFSharpCompileGate
     {
         var code = MartenAggregateFSharpCodegenSample.GenerateCode();
 
-        // DepositAndReadCounter and AuditLedgerAndCounter batch their two reads; every other chain has one
-        code.Split("let batchedQuery = documentSession.CreateBatchQuery()").Length.ShouldBe(3);
-        code.Split("do! batchedQuery.Execute(cancellation)").Length.ShouldBe(3);
+        // DepositAndReadCounter, AuditLedgerAndCounter and DepositBesideEveryLedger (GH-6411) batch their two reads;
+        // every other chain has one
+        code.Split("let batchedQuery = documentSession.CreateBatchQuery()").Length.ShouldBe(4);
+        code.Split("do! batchedQuery.Execute(cancellation)").Length.ShouldBe(4);
+        code.ShouldContain("let ledgers_BatchItem = batchedQuery.Query<WolverineMartenAggregateFSharpSample.Ledger>().ToList()");
+        code.ShouldContain("let! ledgers = ledgers_BatchItem");
 
         code.ShouldContain("let stream_ledger_BatchItem = batchedQuery.Events.FetchForWriting<WolverineMartenAggregateFSharpSample.Ledger, WolverineMartenAggregateFSharpSample.LedgerCode>(");
         code.ShouldContain("let! stream_ledger = stream_ledger_BatchItem");

@@ -55,6 +55,16 @@ internal class LoadDocumentFrame : AsyncFrame, IBatchableFrame
 
     }
 
+    /// <summary>GH-6411. The F# form of <see cref="WriteCodeToEnlistInBatchQuery" /></summary>
+    public void WriteFSharpCodeToEnlistInBatchQuery(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_batchQueryItem == null)
+            throw new InvalidOperationException("This frame has not been enlisted in a MartenBatchFrame");
+
+        writer.WriteLine(
+            $"let {_batchQueryItem.Usage} = {_batchQuery!.FSharpUsage}.Load<{Saga.VariableType.FSharpName()}>({_sagaId.FSharpUsage})");
+    }
+
     public void EnlistInBatchQuery(Variable batchQuery)
     {
         _batchQuery = batchQuery;
@@ -129,6 +139,46 @@ internal class LoadDocumentFrame : AsyncFrame, IBatchableFrame
         
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>
+    ///     GH-6411. The F# form of <see cref="GenerateCode" />. F# has no null-coalescing operator and no reassignment of
+    ///     a plain binding, so the in-memory copy and the expected revision are each one expression.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var sagaType = Saga.VariableType.FSharpName();
+        var load = $"{_session!.FSharpUsage}.LoadAsync<{sagaType}>({_sagaId.FSharpUsage}, {_cancellation!.FSharpUsage})";
+
+        writer.WriteLine("");
+        if (InMemoryActor)
+        {
+            var inMemory = $"{Saga.Usage}_inMemory";
+            writer.WriteComment("The actor's copy kept in memory by its slot, or else the stored document");
+            writer.WriteLine(
+                $"let {inMemory} = {typeof(Wolverine.Actors.ActorMemory).FSharpName()}.{nameof(Wolverine.Actors.ActorMemory.TakeInMemory)}<{sagaType}>({_context!.FSharpUsage})");
+            writer.WriteLine(
+                $"let! {Saga.Usage} = if isNull (box {inMemory}) then {load} else System.Threading.Tasks.Task.FromResult<{sagaType}>({inMemory})");
+        }
+        else if (_batchQueryItem == null)
+        {
+            writer.WriteComment("Try to load the existing saga document");
+            writer.WriteLine($"let! {Saga.Usage} = {load}");
+        }
+        else
+        {
+            writer.WriteLine($"let! {Saga.Usage} = {_batchQueryItem.FSharpUsage}");
+        }
+
+        if (Saga.VariableType.CanBeCastTo<IRevisioned>() && Saga.VariableType.CanBeCastTo<Saga>())
+        {
+            writer.WriteComment($"{sagaType} implements {typeof(IRevisioned).FSharpName()}, so Wolverine will try to update based on the revision as a concurrency protection");
+            // A long, because IDocumentOperations.UpdateRevision(entity, long revision) takes one
+            writer.WriteLine(
+                $"let {ExpectedSagaRevision} = if isNull (box {Saga.Usage}) then 0L else int64 {Saga.Usage}.{nameof(IRevisioned.Version)} + 1L");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 internal class UpdateSagaRevisionFrame : SyncFrame
@@ -153,6 +203,15 @@ internal class UpdateSagaRevisionFrame : SyncFrame
         writer.WriteComment("Register the document operation with the current session against the expected *final* revision");
         writer.Write($"{_session!.Usage}.{nameof(IDocumentOperations.UpdateRevision)}({Saga.Usage}, {LoadDocumentFrame.ExpectedSagaRevision});");
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6411. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("");
+        writer.WriteComment("Register the document operation with the current session against the expected *final* revision");
+        writer.WriteLine($"{_session!.FSharpUsage}.{nameof(IDocumentOperations.UpdateRevision)}({Saga.FSharpUsage}, {LoadDocumentFrame.ExpectedSagaRevision})");
+        Next?.GenerateFSharpCode(method, writer);
     }
 }
 
@@ -185,5 +244,14 @@ internal class UpdateEntityRevisionFrame : SyncFrame
         writer.WriteComment($"{_entity.VariableType.FullNameInCode()} implements {typeof(IRevisioned).FullNameInCode()}, so update against the revision after the one the document carries");
         writer.Write($"{_session.Usage}.{nameof(IDocumentOperations.UpdateRevision)}({_entity.Usage}, {_entity.Usage}.{nameof(IRevisioned.Version)} + 1);");
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6411. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("");
+        writer.WriteComment($"{_entity.VariableType.FSharpName()} implements {typeof(IRevisioned).FSharpName()}, so update against the revision after the one the document carries");
+        writer.WriteLine($"{_session.FSharpUsage}.{nameof(IDocumentOperations.UpdateRevision)}({_entity.FSharpUsage}, int64 {_entity.FSharpUsage}.{nameof(IRevisioned.Version)} + 1L)");
+        Next?.GenerateFSharpCode(method, writer);
     }
 }

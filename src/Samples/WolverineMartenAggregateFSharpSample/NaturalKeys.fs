@@ -55,6 +55,9 @@ type DepositAndReadCounter = { Code: LedgerCode; Version: int64; CounterId: Guid
 /// GH-6404: two batched reads, one of them by a key that can be null
 type AuditLedgerAndCounter = { Code: Nullable<LedgerCode>; CounterId: Guid }
 
+/// GH-6411: an aggregate load beside an [<All>] read, in one batched query
+type DepositBesideEveryLedger = { Code: LedgerCode; Amount: int }
+
 /// Every way the aggregate handler workflow loads by natural key. F# cannot apply a generic attribute, so
 /// each names the key type with NaturalKey = typeof<LedgerCode>. Each load is Required = false because a
 /// required [WriteAggregate] or [ReadAggregate] parameter adds a missing-aggregate guard that has no F# form.
@@ -92,3 +95,10 @@ type LedgerHandler =
                          [<ReadAggregate(Required = false)>] counter: Counter) : unit =
         ignore ledger
         ignore counter
+
+    // GH-6411: the aggregate load and [<All>] share one batched query
+    static member Handle(command: DepositBesideEveryLedger,
+                         [<WriteAggregate(NaturalKey = typeof<LedgerCode>, Required = false)>] ledger: Ledger,
+                         [<Wolverine.Persistence.All>] ledgers: System.Collections.Generic.IReadOnlyList<Ledger>) : Deposited =
+        ignore ledgers
+        { Amount = command.Amount }
