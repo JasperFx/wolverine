@@ -54,8 +54,11 @@ internal class MartenBatchingPolicy : IMethodPreCompilationPolicy
         for (int i = 0; i < method.Frames.Count; i++)
         {
             var frame = method.Frames[i];
+            // GH-6401: an aggregate load is both a LoadEntityFrameBlock's creator and a frame of its own, so count it
+            // once, or a lone aggregate load would make a batch of one
             if (frame is LoadEntityFrameBlock block && block.Creator is IBatchableFrame b && IsBatchable(b))
             {
+                if (list.Contains(b)) continue;
                 list.Add(b);
                 if (index == -1)
                 {
@@ -64,6 +67,7 @@ internal class MartenBatchingPolicy : IMethodPreCompilationPolicy
             }
             else if (frame is IBatchableFrame batchable && IsBatchable(batchable))
             {
+                if (list.Contains(batchable)) continue;
                 list.Add(batchable);
                 if (index == -1)
                 {
