@@ -175,6 +175,8 @@ public class DeviceActor : Actor
 
     public static DeviceActor Start(RegisterDevice command) => new() { Id = command.DeviceId };
 
+    // Declares the reminder this method schedules, so saga-flow and describe-event-model can see it
+    [Schedules(typeof(DeviceWentQuiet), Reminder = "went-quiet")]
     public void Handle(DeviceReading reading)
     {
         LastReading = reading.Value;
@@ -206,7 +208,7 @@ public class DeviceWentQuiet;
 
 public class CheckDeviceHealth;
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L103-L147' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_device_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L103-L149' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_device_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Every message for one device goes to the one node that owns it and waits in that device's own mailbox, so a slow

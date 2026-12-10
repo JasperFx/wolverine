@@ -941,6 +941,14 @@ It is additive -- everything the signature and the generator already say still h
 diagnostic: nothing about dispatch, codegen or persistence reads it. Without it, or the generator, `emittedEvents`
 on those slices is empty, which is indistinguishable from a slice that emits nothing at all.
 
+The messages a handler sends or schedules through `IMessageBus` are in the same position, and
+`[Sends(typeof(...))]` and `[Schedules(typeof(...))]` <Badge type="tip" text="7.0" /> declare them the same way. A
+declared message is one of the slice's published messages, and the slice that handles a scheduled one is recorded as
+"scheduled by" the declaring slice, just as if the handler had returned a `ScheduledMessage<T>`. Like `[Emits]`, both
+attributes are additive and purely diagnostic. `saga-flow` draws them too, see
+[Declaring what a method sends or schedules](/guide/durability/sagas#declaring-what-a-method-sends-or-schedules).
+<!-- Jeremy to review -->
+
 ::: tip
 `[Emits]` is worth reaching for precisely when a declared model says a slice emits an event. An empty derived
 list cannot *contradict* a declaration, so drift goes unseen; a declared one can, and the merge raises it.
@@ -974,9 +982,11 @@ For a message handler, the first of these that applies decides the pattern:
    `IAsyncEnumerable<T>`).
 5. Otherwise, no pattern. The code can't say.
 
-Rule 4 only sees what a handler's signature returns. A message sent through `IMessageBus`, put in
-`OutgoingMessages`, or returned from an HTTP endpoint or a gRPC service isn't evidence, so its handler isn't
-promoted. Before 7.0, a producer returning `IEnumerable<T>` wasn't evidence either, so a command an automation
+Rule 4 only sees what a handler's signature returns, and what it declares. A message sent through `IMessageBus`, put
+in `OutgoingMessages`, or returned from an HTTP endpoint or a gRPC service isn't evidence, so its handler isn't
+promoted, unless the sending handler declares it with `[Sends]` or `[Schedules]` <Badge type="tip" text="7.0" /> (see
+[Declaring what a method sends or schedules](/guide/durability/sagas#declaring-what-a-method-sends-or-schedules)).
+<!-- Jeremy to review --> Before 7.0, a producer returning `IEnumerable<T>` wasn't evidence either, so a command an automation
 issued one at a time came out an `Automation` while the same command issued as a sequence came out with no
 pattern at all.
 

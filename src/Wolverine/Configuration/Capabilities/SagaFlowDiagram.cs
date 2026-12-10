@@ -11,11 +11,12 @@ namespace Wolverine.Configuration.Capabilities;
 /// the two pictures agree.
 /// </summary>
 /// <remarks>
-/// Only what the methods' signatures say can be drawn. A message a handler sends through <c>IMessageBus</c>, rather
-/// than returning it, can't be seen, and the diagram's legend says so. GH-6408: an actor's recurring reminders declared
-/// with <c>[ActorReminder]</c> are drawn from <see cref="SagaDescriptor.Actor" />, scheduled by the methods that start
-/// the actor; a reminder a handler schedules with <c>ScheduleReminder()</c> is in the method body, so it is not drawn,
-/// and the legend says that too.
+/// Only what the methods' signatures, and their declarations, say can be drawn. A message a handler sends through
+/// <c>IMessageBus</c>, rather than returning it, is in the method body, so it's drawn only when the method declares it
+/// with <c>[Sends]</c> or <c>[Schedules]</c> (GH-6409), and the diagram's legend says so. GH-6408: an actor's recurring
+/// reminders declared with <c>[ActorReminder]</c> are drawn from <see cref="SagaDescriptor.Actor" />, scheduled by the
+/// methods that start the actor. GH-6409: a reminder a method schedules with <c>ScheduleReminder()</c> is drawn when the
+/// method declares it with <c>[Schedules(..., Reminder = "...")]</c>.
 /// </remarks>
 public static class SagaFlowDiagram
 {
@@ -64,6 +65,7 @@ public static class SagaFlowDiagram
         private readonly Dictionary<string, List<string>> _reminders = new(StringComparer.Ordinal);
         private readonly List<string> _startingMethods = [];
         private string? _sagaId;
+        private bool _hasDeclaredReminders;
 
         public Drawing(SagaDescriptor saga)
         {
@@ -86,6 +88,13 @@ public static class SagaFlowDiagram
             foreach (var method in ordered.SelectMany(x => x.Methods).Concat(_saga.Compensations.Select(x => x.Method)))
             {
                 foreach (var scheduled in method.Scheduled) _scheduled.Add(scheduled.FullName);
+
+                // GH-6409: a reminder a method declares with [Schedules(..., Reminder = "...")]
+                foreach (var reminder in method.Reminders)
+                {
+                    _scheduled.Add(reminder.MessageType.FullName);
+                    addReminder(reminder.MessageType.FullName, $"reminder {reminder.Name}");
+                }
             }
 
             // GH-6408: an actor's reminders declared with [ActorReminder] are scheduled messages too
@@ -93,13 +102,8 @@ public static class SagaFlowDiagram
             foreach (var reminder in declaredReminders)
             {
                 _scheduled.Add(reminder.MessageType.FullName);
-                if (!_reminders.TryGetValue(reminder.MessageType.FullName, out var descriptions))
-                {
-                    descriptions = [];
-                    _reminders[reminder.MessageType.FullName] = descriptions;
-                }
-
-                descriptions.Add(describeReminder(reminder));
+                addReminder(reminder.MessageType.FullName, describeReminder(reminder));
+                _hasDeclaredReminders = true;
             }
 
             // Every message first, in the order a reader meets them, so the ids are stable
@@ -228,6 +232,17 @@ public static class SagaFlowDiagram
             return _lines.ToString();
         }
 
+        private void addReminder(string messageType, string description)
+        {
+            if (!_reminders.TryGetValue(messageType, out var descriptions))
+            {
+                descriptions = [];
+                _reminders[messageType] = descriptions;
+            }
+
+            if (!descriptions.Contains(description)) descriptions.Add(description);
+        }
+
         private string sagaId() => _sagaId ??= uniqueId("saga_" + safe(_saga.StateType.Name));
 
         private IEnumerable<SagaMethodDescriptor> methodsOf(SagaMessageRole role)
@@ -289,11 +304,12 @@ public static class SagaFlowDiagram
             entries.Add("Dashed: scheduled, a failure, or a message that finds no saga or a completed one");
             if (_saga.Messages.Any(x => x.IsTimeout)) entries.Add("A timeout that finds no saga, or a completed one, is dropped");
             if (_replacing.Count > 0) entries.Add("A timeout that replaces earlier ones drops the superseded one");
-            entries.Add("Messages a method sends through IMessageBus, rather than returns, are not shown");
+            // GH-6409: what a method sends or schedules in its body is drawn only when the method declares it
+            entries.Add("Messages a method sends through IMessageBus, rather than returns, are shown only when it declares them with [Sends] or [Schedules]");
 
             // GH-6408
-            if (_reminders.Count > 0) entries.Add("A reminder declared with [ActorReminder] is scheduled when the actor is created");
-            if (isActor) entries.Add("Reminders a method schedules with ScheduleReminder() are not shown");
+            if (_hasDeclaredReminders) entries.Add("A reminder declared with [ActorReminder] is scheduled when the actor is created");
+            if (isActor) entries.Add("Reminders a method schedules with ScheduleReminder() are shown only when it declares them with [Schedules]");
 
             line("subgraph legend[\"Legend\"]");
             line($"    legend_text[\"{string.Join("<br/>", entries.Select(label))}\"]");

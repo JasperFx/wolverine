@@ -101,7 +101,7 @@ public class drawing_actor_reminders_6408 : IAsyncLifetime
             msg_DrawnDeviceWentQuiet --> Handle_DrawnDeviceWentQuiet
             Start_DrawnRegisterDevice -.->|"schedules"| msg_DrawnCheckDeviceHealth
             subgraph legend["Legend"]
-                legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout or a reminder<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>Messages a method sends through IMessageBus, rather than returns, are not shown<br/>A reminder declared with [ActorReminder] is scheduled when the actor is created<br/>Reminders a method schedules with ScheduleReminder() are not shown"]
+                legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout or a reminder<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>Messages a method sends through IMessageBus, rather than returns, are shown only when it declares them with [Sends] or [Schedules]<br/>A reminder declared with [ActorReminder] is scheduled when the actor is created<br/>Reminders a method schedules with ScheduleReminder() are shown only when it declares them with [Schedules]"]
             end
             classDef message fill:#e8f1fb,stroke:#3b78c2,color:#10243e
             classDef timeout fill:#fff4dd,stroke:#c98a00,color:#3d2a00

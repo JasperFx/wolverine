@@ -39,7 +39,8 @@ namespace Wolverine.Persistence.EventSourcing;
 ///     <para>
 ///         A message sent imperatively through <c>IMessageBus</c>, put in <c>OutgoingMessages</c>, or returned from
 ///         an HTTP endpoint or a gRPC service is not evidence for rule 4, because the derived source cannot see it,
-///         so a handler of such a message is promoted by nothing. When that is not the answer, declare it.
+///         so a handler of such a message is promoted by nothing. When that is not the answer, declare it. GH-6409: a
+///         message the sending handler declares with <c>[Sends]</c> or <c>[Schedules]</c> is evidence, as a returned one is.
 ///     </para>
 ///     <para>
 ///         <b>On an HTTP endpoint it overrides the route</b> (GH-6373). A route says how a request arrives, not why,
