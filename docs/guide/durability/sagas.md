@@ -1725,6 +1725,14 @@ What the diagram shows:
   only says that more is decided at run time.
 - A **dashed "no saga, or completed" arrow** leads to `NotFound`, which handles a message that finds no saga, or one
   that has already completed. A timeout for a missing saga is dropped.
+- A message the saga [drops when it is missing](#dropping-late-messages), through `[DiscardIfSagaMissing]`,
+  `[SagaMissing(SagaMissingBehavior.Discard)]` or `opts.Policies.WhenSagaIsMissing(SagaMissingBehavior.Discard)`, has
+  a dashed "no saga, or completed" arrow to a **"logged and dropped"** box instead. A message that starts the saga never
+  gets one, since it can't find the saga missing, and neither does a message the saga has a `NotFound` method for.
+  <!-- Jeremy to review -->
+- A timeout that [replaces earlier ones](#replacing-earlier-timeouts), through `[ReplacesEarlierTimeouts]` or its own
+  `TimeoutKey`, says **"replaces earlier ones"** under its name, and the legend adds that the superseded timeout is
+  dropped. <!-- Jeremy to review -->
 - A **`Compensate` method** hangs off the message whose failure it compensates, with a dashed "fails" arrow, and
   points at the undo messages it returns. See [Compensating Failed Steps](#compensating-failed-steps).
 - For an [event-sourced saga](/guide/durability/event-sourced-sagas), the slanted boxes are the **events** each method
