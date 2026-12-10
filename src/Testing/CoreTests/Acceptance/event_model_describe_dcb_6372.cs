@@ -88,15 +88,21 @@ public class describe_event_model_dcb_6372
     }
 
     [Fact]
-    public void the_upstream_query_folds_every_applied_event_onto_every_tag()
+    public void the_upstream_query_narrows_each_tag_the_same_way()
     {
-        // What EventModelDescriptor.BoundaryQueryFor computes before the narrowing above. Before GH-6372 the
-        // model was the IEventBoundary<T> interface, which applies nothing, so the guest's term came out empty
+        // Since JasperFx 3.24.0 (jasperfx#1382) EventModelDescriptor.BoundaryQueryFor keeps on each tag only the
+        // folded events that carry it, the same rule as the narrowing above. Before GH-6372 the model was the
+        // IEventBoundary<T> interface, which applies nothing, so the guest's term came out empty
         var m = model();
         var query = m.BoundaryQueryFor(slice(m, nameof(BookRoom)));
 
         query.Terms.Single(x => x.Tag == "guestKey").EventTypes.Select(x => x.Name)
-            .ShouldBe([nameof(RoomAdded), nameof(GuestRegistered), nameof(RoomBooked), nameof(CheckedOut)]);
+            .ShouldBe([nameof(GuestRegistered), nameof(CheckedOut)]);
+
+        string render(BoundaryQueryDescriptor q) => string.Join("; ", q.Terms
+            .Select(x => $"{x.Tag}: {string.Join(", ", x.EventTypes.Select(t => t.Name).Order())}"));
+
+        render(query).ShouldBe(render(EventModelBoundaryQueries.For(m, slice(m, nameof(BookRoom)))));
     }
 
     [Fact]
