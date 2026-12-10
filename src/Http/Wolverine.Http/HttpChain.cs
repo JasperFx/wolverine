@@ -111,6 +111,9 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
     /// </summary>
     internal bool UsesBindAsyncForParameters => _parent.UseBindAsyncForParameters;
 
+    /// <summary>GH-6406. See <see cref="HttpGraph.UnionSharedStatusCodesRefusedBy" /></summary>
+    internal string? UnionSharedStatusCodesRefusedBy => _parent.UnionSharedStatusCodesRefusedBy;
+
     /// <summary>
     ///     GH-6278. True when this endpoint negotiates media types per RFC 9110:
     ///     <see cref="NegotiateMediaTypesAttribute" /> on the method or class, or

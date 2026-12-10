@@ -148,10 +148,11 @@ public class union_responses_6402 : IAsyncLifetime
     public void two_plain_cases_with_one_status_code_are_refused_with_the_way_out()
     {
         var ex = Should.Throw<InvalidOperationException>(() =>
-            UnionResponse.TryRead(typeof(TwoCasesWithOneStatusCode), out _));
+            UnionResponse.TryRead(typeof(TwoCasesWithOneStatusCode), "Swashbuckle", out _));
 
+        // GH-6406. Only while Swashbuckle or NSwag is registered
         ex.Message.ShouldContain("[JsonDerivedType]");
-        ex.Message.ShouldContain("one body type per status code");
+        ex.Message.ShouldContain("cannot describe several bodies for one status code");
     }
 }
 #endif
