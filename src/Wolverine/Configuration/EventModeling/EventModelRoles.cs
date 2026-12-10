@@ -214,13 +214,28 @@ public static class EventModelRoles
             readSignature(chain, call, roles);
         }
 
+        // GH-6373. A collection whose element type is one concrete message or event -- IEnumerable<RollAvailability>,
+        // RollAvailability[], List<T>, IAsyncEnumerable<T> -- names that type as plainly as a single return value does,
+        // so it is read as one. It used to count as an untyped event collection: the element type was lost, and a
+        // handler cascading its commands as a sequence produced nothing the model could link, so the handler of those
+        // commands was promoted to Automation or not depending only on the shape its producer returned them in. The
+        // chain's signature (an aggregate, a [DcbModel], a stream) still decides whether the elements are events or
+        // cascaded messages, as it does for a single return value.
+        //
+        // No tuple of (returned, element) here on purpose: a ValueTuple field carries no trim annotation, so the type
+        // read back out of one fails Closes()'s DynamicallyAccessedMembers(Interfaces) requirement (IL2077 on net11.0).
+        // typedElementOf() is called where the type is used instead, which is the return-value flow (IL2072) this
+        // method already suppresses for return types that come from handler discovery.
+        var eventSourcedBySignature = roles.IsEventSourced;
         var returnTypes = returnedTypes(chain, seed).ToArray();
 
         // A return value that is a collection-of-events — the store's Events, EventsToAppend, any
         // IEnumerable<object> — says "this handler appends events" even though the element types
         // cannot be read off it. That is enough to classify the chain, so the other return values
-        // are read as events rather than as cascaded messages.
-        var returnsEventCollection = returnTypes.Any(isUntypedEventCollection);
+        // are read as events rather than as cascaded messages. A typed collection says so only on a chain
+        // its signature already makes event sourced: anywhere else Wolverine cascades its elements as messages.
+        var returnsEventCollection = returnTypes.Any(x =>
+            typedElementOf(x) is null ? isUntypedEventCollection(x) : eventSourcedBySignature);
         if (returnsEventCollection)
         {
             roles.IsEventSourced = true;
@@ -236,9 +251,11 @@ public static class EventModelRoles
             roles.AppendsThroughSideEffect = true;
         }
 
-        foreach (var type in returnTypes)
+        foreach (var returned in returnTypes)
         {
-            if (isUntypedEventCollection(type)) continue;
+            var element = typedElementOf(returned);
+            if (element is null && isUntypedEventCollection(returned)) continue;
+            var type = element ?? returned;
 
             if (type.Closes(typeof(IStorageAction<>)))
             {
@@ -336,6 +353,16 @@ public static class EventModelRoles
                 foreach (var reply in roles.PublishedMessages) roles.ReadsFrom.Add(readModelOf(reply));
                 roles.PublishedMessages.Clear();
             }
+        }
+
+        // GH-6373. An HTTP endpoint honours [SlicePattern] on its method, else its endpoint type, as a message
+        // handler does. A route says how a request arrives, not why: an endpoint standing in for a feed from
+        // outside (a clock, a device, a partner system) is a Translation, and one a scheduler calls is an
+        // Automation, though both are POSTs. Without a declaration the route still derives Command, or Query for a
+        // GET that writes nothing.
+        if (seed.TriggerKind == TriggerKind.Http && declaredPattern(chain) is { } declaredForRoute)
+        {
+            pattern = declaredForRoute;
         }
 
         // GH-4181. TriggerLabel is deliberately NOT claimed here. Every structural fact a derived
@@ -649,7 +676,11 @@ public static class EventModelRoles
             }
             else if (parameter.HasAttribute<DcbModelAttribute>())
             {
-                roles.AddBoundary(parameterType);
+                // GH-6372. [DcbModel] IEventBoundary<T> folds T exactly as [DcbModel] T does (DcbModelAttribute
+                // unwraps it the same way), so the model is T, whose Apply methods are the events the boundary
+                // reads. Reported as the interface, the model applied no events, and the boundary query fell back
+                // to the slice's own emitted events.
+                roles.AddBoundary(boundaryModelOf(parameterType));
             }
             else if (parameter.HasAttribute<ReadModelAttribute>())
             {
@@ -664,6 +695,71 @@ public static class EventModelRoles
             }
         }
     }
+
+    /// <summary>
+    ///     GH-6372. The model a <c>[DcbModel]</c> parameter folds: <c>T</c> for an <see cref="IEventBoundary{T}" />,
+    ///     else the parameter's own type, as <see cref="DcbModelAttribute" /> resolves it.
+    /// </summary>
+    private static Type boundaryModelOf(Type parameterType)
+    {
+        var type = Nullable.GetUnderlyingType(parameterType) ?? parameterType;
+        return type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IEventBoundary<>)
+            ? type.GetGenericArguments()[0]
+            : type;
+    }
+
+    /// <summary>
+    ///     GH-6373. The element type of a returned collection that names one concrete message or event type --
+    ///     <c>IEnumerable&lt;T&gt;</c>, <c>T[]</c>, <c>List&lt;T&gt;</c>, <c>IAsyncEnumerable&lt;T&gt;</c> -- else null. An
+    ///     element of <c>object</c>, an interface or an abstract type says nothing about what is in the collection, so
+    ///     the store's <c>Events</c>, <c>EventsToAppend</c> and <c>IEnumerable&lt;object&gt;</c> stay untyped.
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Return types come from handler discovery, which already roots them; only the interface list is read. Diagnostic surface only.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2067",
+        Justification = "Return types come from handler discovery, which already roots them; Closes() only reads interfaces. Diagnostic surface only.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2072",
+        Justification = "Return types come from handler discovery, which already roots them; Closes() only reads interfaces. Diagnostic surface only.")]
+    private static Type? typedElementOf(Type type)
+    {
+        if (type == typeof(string) || type.CanBeCastTo<OutgoingMessages>()) return null;
+        if (type.Closes(typeof(IDictionary<,>)) || type.Closes(typeof(IReadOnlyDictionary<,>))) return null;
+
+        Type? element = null;
+        if (type.IsArray)
+        {
+            element = type.GetElementType();
+        }
+        else if (type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(IEnumerable<>) ||
+                                        type.GetGenericTypeDefinition() == typeof(IAsyncEnumerable<>)))
+        {
+            element = type.GetGenericArguments()[0];
+        }
+        else
+        {
+            // Exactly one closed IEnumerable<T> or IAsyncEnumerable<T>, or nothing
+            var closed = type.GetInterfaces()
+                .Where(x => x.IsGenericType && (x.GetGenericTypeDefinition() == typeof(IEnumerable<>) ||
+                                                x.GetGenericTypeDefinition() == typeof(IAsyncEnumerable<>)))
+                .Select(x => x.GetGenericArguments()[0])
+                .Distinct()
+                .ToArray();
+            if (closed.Length == 1) element = closed[0];
+        }
+
+        if (element is null || element == typeof(object) || element.IsInterface || element.IsAbstract ||
+            element.IsGenericParameter || isScalar(element))
+        {
+            return null;
+        }
+
+        return isEventOrMessageCandidate(element) ? element : null;
+    }
+
+    private static bool isScalar(Type type)
+        => type.IsPrimitive || type.IsEnum || type == typeof(string) || type == typeof(decimal) || type == typeof(Guid) ||
+           type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(TimeSpan) ||
+           type == typeof(DateOnly) || type == typeof(TimeOnly);
 
     // Per handler assembly, read once: diagnostic surface only, never per message
     private static readonly ConcurrentDictionary<Assembly, ILookup<(Type HandlerType, string MethodName), EmittedEventsAttribute>> _emittedFromSource = new();
