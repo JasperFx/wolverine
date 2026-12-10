@@ -468,25 +468,25 @@ internal sealed class ActorRegistry : IActorRegistry
 
     public async Task<int> PurgeTenantAsync(string tenantId, CancellationToken token = default)
     {
-        var purged = await actors.PurgeTenantAsync(tenantId, token);
+        var tenant = ActorIdentity.NormalizeTenant(tenantId);
+        if (tenant == null) return 0;
 
         // GH-6333 / GH-6412. A tenant's actors are spread over every node's slots, so every node drops its own copies and
-        // their in-memory reminders, and this answers only once every live node has
-        var tenant = ActorIdentity.NormalizeTenant(tenantId);
-        if (tenant != null)
+        // their in-memory reminders, and marks the messages it is still running for them, before the rows go. A message
+        // that commits after the rows are deleted then takes its reminders back itself
+        actors.EvictTenantLocally(tenant);
+
+        var answers = await askEveryPeerAsync<ActorTenantPurgeApplied>(new ApplyActorTenantPurge(tenant),
+            $"drop the actors of purged tenant {tenant}", token);
+        var unreached = unreachedIn(answers);
+        if (unreached != null)
         {
-            var answers = await askEveryPeerAsync<ActorTenantPurgeApplied>(new ApplyActorTenantPurge(tenant),
-                $"drop the actors of purged tenant {tenant}", token);
-            var unreached = unreachedIn(answers);
-            if (unreached != null)
-            {
-                _runtime.Logger.LogWarning(
-                    "Purged actor tenant {TenantId}, but node(s) {Nodes} could not be reached and may still hold its actors and reminders in memory until their slots next start",
-                    tenant, unreached);
-            }
+            _runtime.Logger.LogWarning(
+                "Purging actor tenant {TenantId}, but node(s) {Nodes} could not be reached and may still hold its actors and reminders in memory until their slots next start",
+                tenant, unreached);
         }
 
-        return purged;
+        return actors.Store.Enabled ? await actors.Store.DeleteTenantAsync(tenant, token) : 0;
     }
 
     public Task<IReadOnlyList<ActorReminder>> RemindersAsync(Uri actor, CancellationToken token = default)

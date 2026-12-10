@@ -424,6 +424,9 @@ internal sealed class ActorActivation : IActorActivation
 
             envelope = queued.Envelope;
             enqueuedAt = queued.EnqueuedAt;
+
+            // GH-6412. A message taken after a tenant purge is a new message for the actor, not one the purge caught
+            _purgedWhileRunning = false;
         }
 
         // GH-6343. How long it waited behind this actor's other messages
@@ -433,6 +436,29 @@ internal sealed class ActorActivation : IActorActivation
 
     // GH-6339. Held still by IActorRegistry.PauseAsync()
     private bool _paused;
+
+    // GH-6412. Set when the actor's tenant is purged, cleared when the next message is taken from the mailbox
+    private bool _purgedWhileRunning;
+
+    /// <summary>
+    ///     GH-6412. The actor's tenant was purged after the message running now was taken from the mailbox. That message
+    ///     may still commit, but it must not bring back the reminders the purge forgot
+    /// </summary>
+    public bool PurgedWhileRunning
+    {
+        get
+        {
+            lock (_locker) return _purgedWhileRunning;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6412. Called by a tenant purge before it forgets the slot's reminders for the tenant
+    /// </summary>
+    public void MarkPurged()
+    {
+        lock (_locker) _purgedWhileRunning = true;
+    }
 
     /// <summary>
     ///     GH-6339. Whether the actor is paused: its mailbox is not dispatched

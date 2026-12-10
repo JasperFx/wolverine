@@ -29,11 +29,14 @@ public abstract class acknowledged_purge_and_cancel_6412<TBackend> : IAsyncLifet
     {
         PurgeableActor.Reset();
         BackfillActor.Reset();
+        GatedReminderActor.Reset();
         await Backend.DropSchemasAsync(Schema, $"{Schema}_queues");
     }
 
     public async ValueTask DisposeAsync()
     {
+        GatedReminderActor.Gate.TrySetResult();
+
         _hosts.Reverse();
         foreach (var host in _hosts.ToArray())
         {
@@ -57,11 +60,13 @@ public abstract class acknowledged_purge_and_cancel_6412<TBackend> : IAsyncLifet
 
                 opts.Discovery.DisableConventionalDiscovery()
                     .IncludeType<PurgeableActor>()
-                    .IncludeType<BackfillActor>();
+                    .IncludeType<BackfillActor>()
+                    .IncludeType<GatedReminderActor>();
 
                 Backend.PersistMessages(opts, Schema, autoPurgeQueues: false);
                 opts.AddSagaType<PurgeableActor>();
                 opts.AddSagaType<BackfillActor>();
+                opts.AddSagaType<GatedReminderActor>();
 
                 opts.UseActors(actors =>
                 {
@@ -134,6 +139,41 @@ public abstract class acknowledged_purge_and_cancel_6412<TBackend> : IAsyncLifet
         var ticks = PurgeableActor.Ticks[id];
         await Task.Delay(1500, TestContext.Current.CancellationToken);
         PurgeableActor.Ticks[id].ShouldBe(ticks);
+
+        // Nor is it left in the reminder table for the slot's next owner to load
+        (await registry.RemindersAsync(new Uri(identity), TestContext.Current.CancellationToken)).ShouldBeEmpty();
+        slot.Reminders.Find(identity, "tick").ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task a_message_running_when_its_tenant_is_purged_does_not_bring_its_reminders_back()
+    {
+        var (one, two) = await startTwoNodesAsync();
+
+        var id = idOnSlotOf(two, "gated", "acme");
+        var identity = $"actor://gated/acme/{id}";
+        var registry = one.Services.GetRequiredService<IActorRegistry>();
+        var acme = new DeliveryOptions { TenantId = "acme" };
+
+        await one.MessageBus().SendAsync(new StartGated(id), acme);
+        await Poll.UntilAsync(async () =>
+            await registry.FindAsync(new Uri(identity), TestContext.Current.CancellationToken) != null, 60.Seconds());
+
+        // A message that schedules a reminder is running on node two when the tenant is purged
+        await one.MessageBus().SendAsync(new ScheduleWhileGated(id), acme);
+        await GatedReminderActor.Entered.Task.WaitAsync(60.Seconds(), TestContext.Current.CancellationToken);
+
+        (await registry.PurgeTenantAsync("acme", TestContext.Current.CancellationToken)).ShouldBe(1);
+
+        // It finishes and commits after the purge
+        GatedReminderActor.Gate.TrySetResult();
+        var slot = slotOf(two, identity);
+        await Poll.UntilAsync(() => GatedReminderActor.Finished.Task.IsCompleted &&
+                                    !(slot.TryFind(identity, out var running) && running.IsRunning), 30.Seconds());
+
+        // The reminder it scheduled was purged with the rest of the tenant
+        slot.Reminders.Find(identity, "later").ShouldBeNull();
+        (await registry.RemindersAsync(new Uri(identity), TestContext.Current.CancellationToken)).ShouldBeEmpty();
     }
 
     [Fact]
@@ -182,6 +222,47 @@ public abstract class acknowledged_purge_and_cancel_6412<TBackend> : IAsyncLifet
         result.Message.ShouldContain("is not running a step on any node");
     }
 }
+
+// Ignored by conventional discovery so the other hosts in this assembly, which do not use actors, start
+[Wolverine.Attributes.WolverineIgnore]
+[Actor("gated")]
+public class GatedReminderActor : Actor
+{
+    public static TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public static TaskCompletionSource Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public static TaskCompletionSource Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public static void Reset()
+    {
+        Gate.TrySetResult();
+        Entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    public Guid Id { get; set; }
+
+    public static GatedReminderActor Start(StartGated command) => new() { Id = command.Id };
+
+    public async Task Handle(ScheduleWhileGated command)
+    {
+        Entered.TrySetResult();
+        await Gate.Task;
+        ScheduleReminder("later", new GatedTick(), 1.Hours());
+        Finished.TrySetResult();
+    }
+
+    public void Handle(GatedTick tick)
+    {
+    }
+}
+
+public record StartGated(Guid Id);
+
+public record ScheduleWhileGated(Guid Id);
+
+// A reminder's message is always for the actor whose reminder it is
+public class GatedTick;
 
 // The backends this specification runs on
 public class acknowledged_purge_and_cancel_6412_on_postgresql : acknowledged_purge_and_cancel_6412<PostgresqlActors>;

@@ -499,19 +499,24 @@ internal sealed class ActorRuntime : IActorsRuntime
         var evicted = 0;
         foreach (var slot in AllSlots())
         {
+            var activations = slot.Activations
+                .Where(x => TryResolve(x.ActorUri, out _, out _, out var actorTenant) && actorTenant == tenant)
+                .ToArray();
+
+            // GH-6412. Before the reminders are forgotten: a message already running for one of them may still commit,
+            // and must not put its reminders back afterwards
+            foreach (var activation in activations) activation.MarkPurged();
+
             slot.Reminders.RemoveTenant(tenant);
 
-            foreach (var activation in slot.Activations.ToArray())
+            foreach (var activation in activations)
             {
-                if (TryResolve(activation.ActorUri, out _, out _, out var actorTenant) && actorTenant == tenant)
-                {
-                    activation.Evict();
+                activation.Evict();
 
-                    // One still busy with a message stays until it finishes, and registers again if it goes on
-                    activation.IsRegistered = false;
-                    slot.TryRemoveIdle(activation, true, evenIfPaused: true);
-                    evicted++;
-                }
+                // One still busy with a message stays until it finishes, and registers again if it goes on
+                activation.IsRegistered = false;
+                slot.TryRemoveIdle(activation, true, evenIfPaused: true);
+                evicted++;
             }
         }
 

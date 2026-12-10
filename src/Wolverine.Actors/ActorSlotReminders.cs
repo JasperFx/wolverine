@@ -70,10 +70,18 @@ internal sealed class ActorSlotReminders
         }
     }
 
-    public void Apply(IEnumerable<ActorReminderChange> changes)
+    public void Apply(IEnumerable<ActorReminderChange> changes) => Apply(changes, null);
+
+    /// <summary>
+    ///     GH-6412. Apply the changes unless <paramref name="stillApplies" />, asked under the same lock a tenant purge
+    ///     forgets reminders under, says no. False when it did
+    /// </summary>
+    public bool Apply(IEnumerable<ActorReminderChange> changes, Func<bool>? stillApplies)
     {
         lock (_locker)
         {
+            if (stillApplies != null && !stillApplies()) return false;
+
             foreach (var change in changes)
             {
                 if (change.Upsert is { } reminder)
@@ -85,6 +93,8 @@ internal sealed class ActorSlotReminders
                     _entries.Remove((change.ActorUri, change.Name));
                 }
             }
+
+            return true;
         }
     }
 
