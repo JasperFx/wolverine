@@ -43,6 +43,7 @@
 | `IMessageStore.ScheduledMessages` without a message store | `CancelAsync()` and `RescheduleAsync()` silently did nothing while the in-memory scheduler still ran the message | they cancel and reschedule the messages waiting in the in-memory scheduler | None. See [cancelling and rescheduling scheduled messages](#cancelling-and-rescheduling-scheduled-messages) |
 | A scheduled send held in Wolverine's store for an endpoint without native scheduling | stored as a wrapper envelope with a new random id | the wrapper's id is derived from the scheduled envelope's id, so cancelling by that id finds it | None |
 | A message sent with a `ScheduledTime` already in the past (such as `DateTimeOffset.MinValue`) or a zero `ScheduleDelay` | marked `Scheduled`: a durable local queue left it for the next scheduled-job poll, and a tracked session recorded it as scheduled and could play it a second time | sent right away like any other message | None |
+| Exceptions recorded during a tracked session stage (`AddStage()`, `PauseThenCatchUpOnMartenDaemonActivity()`) <!-- Jeremy to review --> | dropped: a handler that threw during a stage left the session green | fail the session like exceptions in the main action; `DoNotAssertOnExceptionsDetected()` and the session's ignore rules cover them *(BREAKING for tests whose stages throw)* | Fix the failure, or call `IgnoreExceptionsInStages()` on the session to keep the 6.x behaviour. See [exceptions in tracked session stages](#exceptions-in-tracked-session-stages-fail-the-session) |
 | Roslyn analyzers | none | **`WolverineFx.Analyzers`**, a dependency of `WolverineFx`: rules `WOLV0001`-`WOLV0004`, all warnings, on by default | Fix what they report, or lower a rule's severity in `.editorconfig` (`dotnet_diagnostic.WOLV0004.severity = none`). Builds that treat warnings as errors fail on them; see [Wolverine's analyzers](#wolverine-s-analyzers-are-on-by-default) |
 | Code generation in the `Production` profile (Wolverine hosts) | `TypeLoadMode.Dynamic`: compiled at runtime | `TypeLoadMode.Static` with `AssertAllPreGeneratedTypesExist`: pre-generated code is required *(BREAKING for applications that deploy without `codegen write`)* | Run `dotnet run -- codegen write` in the build, or call `RestoreV6Defaults()`. See [deploying 7.0 to production](#deploying-7-0-to-production) |
 | Transport timestamp headers (`sent-at`, `time-to-send`, `deliver-by`) | written as `yyyy-MM-dd HH:mm:ss:ffffff Z` | written in round-trip ISO 8601 (`"o"`, UTC); both formats are still read | 5.x nodes running beside 7.0 nodes need WolverineFx 5.41.1 or later; 6.x already reads both. See [transport timestamp headers](#transport-timestamp-headers-are-written-in-round-trip-iso-8601) |
@@ -1476,6 +1477,25 @@ a host starts with, so a process that set it still started an exclusive, leader-
 queue listener whenever it was given one, or gave itself one as the leader. It now refuses them, and the refusal is
 logged as a failed agent start (GH-6242). In Balanced mode, a process that should take no part in the cluster's work
 should also call `Durability.RunAsHttpOnlyNode()`.
+
+### Exceptions in tracked session stages fail the session
+
+<!-- Jeremy to review -->
+A tracked session's secondary stages, added with `AddStage()` and used by `PauseThenCatchUpOnMartenDaemonActivity()`,
+`PauseThenCatchUpOnAllMartenDaemonActivity()` and the Polecat and Fisher equivalents, used to drop any exception a
+handler threw while the stage ran: only the stage's message history reached the session. In 7.0 those exceptions count
+against the session like the main action's do, so a test whose catch-up stage hits a failing handler now fails with an
+`AggregateException` (GH-6386). `DoNotAssertOnExceptionsDetected()` and the session's ignore rules apply to them as
+they do to everything else. To keep the 6.x behaviour for a session, call `IgnoreExceptionsInStages()`:
+
+```csharp
+await host.TrackActivity()
+    .PauseThenCatchUpOnMartenDaemonActivity()
+    .IgnoreExceptionsInStages()
+    .InvokeMessageAndWaitAsync(command);
+```
+
+See [exceptions in a stage fail the session](/guide/testing#exceptions-in-a-stage-fail-the-session).
 
 ### Changed during 6.x without a flag
 

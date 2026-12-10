@@ -164,6 +164,19 @@ internal partial class TrackedSession
             {
                 _parent._envelopes[envelopeHistory.EnvelopeId] = envelopeHistory;
             }
+
+            // GH-6386. The child never asserts on exceptions itself. Hand what it recorded to the parent, whose own
+            // assertion (and DoNotAssertOnExceptionsDetected()) governs them exactly as it does the main action's.
+            // The child applied the parent's ignore rules while recording, so an ignored envelope's exception is
+            // not here. IgnoreExceptionsInStages() restores the 6.x behaviour of dropping them.
+            if (_parent.AssertNoExceptionsInStages)
+            {
+                var exceptions = child.exceptionsSnapshot();
+                lock (_parent._exceptions)
+                {
+                    foreach (var exception in exceptions) _parent._exceptions.Add(exception);
+                }
+            }
         }
     }
 }

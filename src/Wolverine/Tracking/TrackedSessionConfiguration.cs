@@ -250,6 +250,20 @@ public class TrackedSessionConfiguration
     }
 
     /// <summary>
+    ///     Do not fail the session over exceptions recorded while a secondary stage runs (<see cref="AddStage" />,
+    ///     and so <c>PauseThenCatchUpOnMartenDaemonActivity()</c>). This restores the Wolverine 6.x behaviour. By
+    ///     default an exception in a stage fails the session exactly as one in the main action does, and
+    ///     <see cref="DoNotAssertOnExceptionsDetected" /> already covers both. A stage action that throws, or a stage
+    ///     that times out, still fails the session. See GH-6386.
+    /// </summary>
+    /// <returns></returns>
+    public TrackedSessionConfiguration IgnoreExceptionsInStages()
+    {
+        Session.AssertNoExceptionsInStages = false;
+        return this;
+    }
+
+    /// <summary>
     ///     Do not assert or fail if this session times out before all tracked activity completes.
     ///     Use this ONLY where the activity is expected not to happen -- asserting that a message was
     ///     filtered out and never arrived, or that a listener was paused before its envelope could

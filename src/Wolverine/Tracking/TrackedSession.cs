@@ -228,6 +228,13 @@ internal partial class TrackedSession : ITrackedSession
 
     public bool AssertAnyFailureAcknowledgements { get; set; } = true;
 
+    /// <summary>
+    /// GH-6386. Whether exceptions recorded while a secondary stage (<see cref="TrackedSessionConfiguration.AddStage" />)
+    /// runs count against this session's <see cref="AssertNoExceptions" />, as exceptions in the main action do.
+    /// True by default in 7.0; false restores the 6.x behaviour, where they were ignored.
+    /// </summary>
+    public bool AssertNoExceptionsInStages { get; set; } = true;
+
     public Func<IMessageContext, Task> Execution { get; set; } = _ => Task.CompletedTask;
 
     public bool AlwaysTrackExternalTransports { get; set; }
