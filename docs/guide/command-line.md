@@ -397,7 +397,7 @@ comes from a registration, an attribute, a signature, a return type or an XML do
 | --- | --- |
 | The tag catalogue (`Tags`) | the event store's registered tag types -- `opts.Events.RegisterTagType<CourseId>()` -- named `courseId` for `CourseId`, with the primitive inside each |
 | The tags an event carries (`EventTags`) | the registered tag types the event has exactly one public property of, which is the rule the store applies when it writes the event |
-| What a command reads (`Reads`) and the boundary query | for a handler with a `Load()` / `Before()` method returning an `EventTagQuery`: the `[DcbModel]` model (else the aggregate a `[DeciderFunction]` folds), read by every tag the command carries as a member, plus every registry tag bound to the model with `ForAggregate<T>()`. The query is computed from the reads and the event tags; the body of `Load()` is never read. A host described without its store reads by the command's strong-typed identifiers instead |
+| What a command reads (`Reads`) and the boundary query | for a handler with a `Load()` / `Before()` method returning an `EventTagQuery`: the `[DcbModel]` model (`T` for a `[DcbModel] IEventBoundary<T>` parameter, else the aggregate a `[DeciderFunction]` folds), read by every tag the command carries as a member, plus every registry tag bound to the model with `ForAggregate<T>()`. The query is computed from the reads and the event tags; the body of `Load()` is never read. A host described without its store reads by the command's strong-typed identifiers instead |
 | Rejection reasons | **never derived.** Which guard refuses with what message is in the method body; the Specified rung (Bobcat) and the declaration fill it |
 | `Schedule` | `opts.Schedules.ScheduleRecurring<T>(cron)` makes `T`'s slice a cron schedule; a slice whose command another slice returns as a `ScheduledMessage<T>` or a `TimeoutMessage` is `scheduled by` that producer |
 | `Actor` | the roles an HTTP endpoint requires through `[Authorize(Roles = "...")]`, on the method or its class; an `[AllowAnonymous]` endpoint requires none. The derived actor is named by its roles, and takes the name a declaration gave the same slice before the two merge, so agreeing roles raise no finding and differing roles do |
@@ -433,6 +433,49 @@ ChangeCourseCapacity  [Command]  <- Human via Http "Registrar changes the capaci
 event and the system it comes from; `untagged:` lists the projections a declaration marked as read without a tag.
 The boundary query folds in the events each read model applies (`Apply` methods), so it is the query the store
 would run, not only the slice's own append condition.
+
+<!-- Jeremy to review -->
+#### What the boundary query lists for each tag <Badge type="tip" text="7.0" />
+
+The boundary query names, for each tag the command reads by, the events the store selects through that tag: the
+ones the slice itself appends, and the ones the model applies that carry the tag. A `Load()` like the
+HotelManagement sample's Book Room narrows each tag to its own events:
+
+```cs
+public static EventTagQuery Load(BookRoom command)
+    => EventTagQuery.For(new RoomNumber(command.RoomNumber)).AndEventsOfType<RoomAdded, RoomBooked, CheckedOut>()
+        .Or(new GuestEmail(command.Email)).AndEventsOfType<Registered>();
+```
+
+Wolverine doesn't read that body. It reads the `Apply` methods of the model, `[DcbModel] BookingDecision` or
+`[DcbModel] IEventBoundary<BookingDecision>` alike, and the tags each event carries, from its `[DcbTag]` members,
+the typed tag rules (`TagWith<TEvent, TTag>`), its members of a registered tag type and a declaration's
+`TaggedBy<T>()`. So `describe-event-model` prints:
+
+```
+  boundary query: roomNumber: RoomBooked, RoomAdded, CheckedOut; guestEmail: Registered, CheckedOut
+```
+
+That can be wider than the `Load()`: `CheckedOut` carries the guest's email, so the model can't rule out reading it
+by the guest, though this `Load()` doesn't. An event whose tags nothing in the model reports, because nothing
+emits it or because only an untyped tag rule (`TagWith<TEvent>`) tags it, is listed under every tag.
+
+Before 7.0, a `[DcbModel] IEventBoundary<T>` parameter was reported as the boundary rather than the model `T`, so
+the query listed only the slice's own events, and a tag the command appends nothing by showed `(no event types)`.
+
+#### Views and their projections <Badge type="tip" text="7.0" />
+
+A `View` slice is `handled by:` the projections that build its read model, for example
+`handled by: BookingLookupProjection (projection)`. The store's registration decides which projections those
+are, and the body of a projection is never read. A projection builds a view's read model when:
+
+* its aggregate type is the read model, for a single-stream or multi-stream projection;
+* it declares the read model among the documents it publishes, as an event projection that creates or stores them does;
+* it names nothing it writes, like a batch `IProjection`, and it's registered under the read model's name:
+  `opts.Projections.Add(new RoomAvailabilityProjection(), ProjectionLifecycle.Inline, "RoomAvailability")`.
+
+Otherwise, say it on the view: `model.View<RoomAvailability>().Projects<RoomAvailabilityProjection>()`. A view
+with neither is still `handled by: nothing yet`.
 
 Every `EventModelDefinition` subclass in the application's assemblies is registered for you (GH-4916), from the
 manifest JasperFx's source generator writes at compile time, so one definition per chapter needs no
@@ -912,10 +955,34 @@ Two roles are deliberately left unclaimed rather than guessed at, so a declarati
 | `TriggerLabel` | A trigger label is a naming concern ("Customer at the ATM"). The structural facts already ride on `TriggerOrigin`. |
 | `Pattern`, for a message handler | An inbound message that appends events is a `Command` or an `Automation` depending on *why* it arrived -- a person asked, or the system reacted. A handler signature cannot tell the two apart. |
 
-`Pattern` is still claimed wherever the code genuinely answers it: an HTTP `GET` is a `View`, a `TimeoutMessage`
-or a cron-scheduled message is an `Automation`, a gRPC RPC is a `Command`, an inbound external system makes the
-slice a `Translation`, and a slice whose command is an event another slice emits is promoted to `Automation`
-because the assembled model says so.
+`Pattern` is still claimed wherever the code genuinely answers it: an HTTP `GET` that writes nothing is a `Query`
+and any other route a `Command`, a `TimeoutMessage` or a cron-scheduled message is an `Automation`, a gRPC RPC is
+a `Command`, an inbound external system makes the slice a `Translation`, and a slice whose command another
+message handler produces is promoted to `Automation` because the assembled model says so.
+
+<!-- Jeremy to review -->
+#### How a message handler's pattern is decided <Badge type="tip" text="7.0" />
+
+For a message handler, the first of these that applies decides the pattern:
+
+1. A `TimeoutMessage` or a cron-scheduled message (`opts.Schedules.ScheduleRecurring<T>()`) is an `Automation`.
+2. A listener on an endpoint named with `.ExternalSystem("...")` makes the slice a `Translation`.
+3. `[SlicePattern]` on the handler method, else on the handler type.
+4. Another message handler in the application produces the message, by emitting it as an event or cascading,
+   scheduling or delaying it: `Automation`. It doesn't matter how the producer returns it, as a single value, a
+   nullable, a `Task` of one, a tuple member or a typed collection (`IEnumerable<T>`, `T[]`, `List<T>`,
+   `IAsyncEnumerable<T>`).
+5. Otherwise, no pattern. The code can't say.
+
+Rule 4 only sees what a handler's signature returns. A message sent through `IMessageBus`, put in
+`OutgoingMessages`, or returned from an HTTP endpoint or a gRPC service isn't evidence, so its handler isn't
+promoted. Before 7.0, a producer returning `IEnumerable<T>` wasn't evidence either, so a command an automation
+issued one at a time came out an `Automation` while the same command issued as a sequence came out with no
+pattern at all.
+
+Rule 4 is also the one most worth overriding. When an automation is a separate handler that issues a command,
+and the command's own handler decides and appends events, the board usually draws that command as a `Command`
+slice. Say so with `[SlicePattern(SlicePattern.Command)]` on the command's handler.
 
 ### Declaring the pattern of a message handler
 
@@ -936,13 +1003,29 @@ Put it on the handler method, or on the handler type when every method of it has
 on the method wins over one on the type.
 
 ::: tip
-`[SlicePattern]` only fills a gap. An HTTP route, a gRPC RPC, a schedule and an inbound external system all
-derive the pattern from the trigger itself, and the attribute won't override any of them. On a plain message
-handler it *does* take precedence over the `Automation` promotion for a message another slice cascades, because
-a cascaded message can also arrive from outside the model, and that's precisely the question you're answering.
-Like `[Emits]`, it's purely diagnostic, and a stale declaration shows up as a disagreement with a declared model
-rather than going unnoticed.
+A gRPC RPC, a schedule and an inbound external system all derive the pattern from the trigger itself, and
+`[SlicePattern]` won't override any of them. On a plain message handler it *does* take precedence over the
+`Automation` promotion for a message another slice cascades, because a cascaded message can also arrive from
+outside the model, and that's precisely the question you're answering. Like `[Emits]`, it's purely diagnostic,
+and a stale declaration shows up as a disagreement with a declared model rather than going unnoticed.
 :::
+
+<!-- Jeremy to review -->
+#### On an HTTP endpoint <Badge type="tip" text="7.0" />
+
+`[SlicePattern]` works on a Wolverine.HTTP endpoint method, or its endpoint type, too, and there it overrides the
+route. A route says how a request arrives, not why. An endpoint standing in for a feed from outside, like the
+HotelManagement sample's weekly clock, is a `Translation`, though it's a `POST`:
+
+```cs
+[WolverinePost("/api/outside/week-elapsed")]
+[EmptyResponse]
+[SlicePattern(SlicePattern.Translation)]
+public static WeekElapsed TickTheWeeklyClock(WeekElapsed tick) => tick;
+```
+
+Without it, a route is a `Command`, or a `Query` for a `GET` that writes nothing. Before 7.0 the attribute was
+ignored on an endpoint.
 
 ### Meeting a declared model
 
@@ -1068,18 +1151,19 @@ style, so the same code runs on the in-memory prototyping store, Marten, Polecat
 | `Command` triggered by `TriggerKind.Http` | a Wolverine.HTTP endpoint with an empty `Validate` and a `[WolverinePost]` method |
 | `Command` triggered by `TriggerKind.MessageHandler` | a message handler |
 | `Automation` with `On<T>()` | a message handler for `T`, returning the command it issues as `OutgoingMessages` |
-| `Query<T>()` triggered by `TriggerKind.Http` | a `[WolverineGet]` endpoint returning `T`, read with `[ReadModel]` for an aggregate or `[Entity]` for a document, at the slice's route (and route name) or `/api/{t}/{id}` |
+| `Query<T>()` triggered by `TriggerKind.Http` | a `[WolverineGet]` endpoint returning `T`, read with `[ReadModel]` for an aggregate or `[Entity]` for a document, at the slice's route (and route name) or `/api/{t}/{id}`. A slice named for its route, `Query<T>("GET /api/availability")`, gets that route <Badge type="tip" text="7.0" />, and when nothing in the route identifies `T` the endpoint takes no `[Entity]` but a TODO to query it, with a `read-without-identity` notice <!-- Jeremy to review --> |
 | `Query<T>()` triggered by `TriggerKind.MessageHandler` or gRPC | a query handler returning `T`, for the declared query message or a stub that carries the id |
 | `.Against<T>()` | a non-nullable `[WriteModel] T` parameter |
 | `.StartsStream<T>()` | a `StartStream` return built with `Storage.StartStream<T>(...)` |
 | `model.ForAggregate<T>()` default | the same as `.Against<T>()` on every command that declares no aggregate of its own |
 | `.NoAggregate()` | a `StartStream` return built with `Storage.StartStream(id, ...)`, a stream with no aggregate type, and no warning |
 | `.DeciderModel<T>()` | a `[DcbModel] T` parameter fetched by a `Load` method returning an `EventTagQuery` over the command's strong-typed id members (a TODO when it has none), `T` getting `Apply` methods for what the slice emits, and a notice with the `opts.Events.RegisterTagType<TTag>()` lines to add |
+| `.Decides<T>().ByTag<TTag>(nameof(Command.Member))` <Badge type="tip" text="7.0" /> | the same, with `Load` written from the declared reads: `EventTagQuery.For(command.Member)` when the member is the tag, or `EventTagQuery.For(new TTag(command.Member))` when it is the plain value the tag wraps; `ByTag<TTag>()` with no member reads the member named like the tag. Over HTTP, `Load` comes first, `Validate` takes the model as `T?`, and the route attributes sit on `Post`. A `T` marked `[BoundaryAggregate]` is not advised to be registered as a live aggregation <!-- Jeremy to review --> |
 | `.Emits<T>()` | a `T?` return when it is the slice's only event, else an `EventsToAppend` return; no `[Emits]`, because the source generator reads the events from the body |
-| `.Reads<T>()` / `.Produces<T>()` | an `[Entity] T` parameter / an `IStorageAction<T>` return |
+| `.Reads<T>()` / `.Produces<T>()` | an `[Entity] T` parameter / an `IStorageAction<T>` return. `[Entity]` is written only when the message carries a `{T}Id` (or a lone `Id`) to load it by, and a command declared by name is given one; an automation whose event identifies nothing gets a TODO to query its todo list instead, with a `read-without-identity` notice <Badge type="tip" text="7.0" /> <!-- Jeremy to review --> |
 | an aggregate or view declared **by name** | a class with an `Apply` method per event it folds |
 | an aggregate or view that **already exists** | the `Apply` methods it is missing, added to the end of its class |
-| a single-stream `View` <Badge type="tip" text="7.0" /> | an `EDIT` notice (`register-view-projection`) to register the view with the event store, `opts.Projections.Snapshot<T>(SnapshotLifecycle.Async)`; the slice stays declared-only until a projection of the view is registered, so the notice comes back on every run until then |
+| a single-stream `View` <Badge type="tip" text="7.0" /> | an `EDIT` notice (`register-view-projection`) to register the view with the event store, `opts.Projections.Snapshot<T>(SnapshotLifecycle.Async)`; the slice stays declared-only until a projection of the view is registered, so the notice comes back on every run until then. A `View` that declares neither and folds only events DCB slices append is a multi-stream view instead, with an `IdentityFromTag<TTag>()` hint <!-- Jeremy to review --> |
 | any other role declared **by name** | a `public record` stub to give fields |
 | `--strong-typed-ids`, or `model.Aggregate<T>().IdentifiedBy<TId>()` | a `public readonly record struct TId(Guid Value) : IParsable<TId>` with a `System.Text.Json` converter that writes the bare Guid, threaded through the aggregate's `Id`, its commands, stream starts and queries; a declared identity wins over the flag, an aggregate class that already exists keeps its own `Id` (with a notice), and a `string` identity is a natural key the command carries |
 | a command or event declared **by name** | a command stub carries the stream it identifies as `Id`, or `{Aggregate}Id` each when it identifies several; an event carries ids only in a multi-stream or DCB slice |

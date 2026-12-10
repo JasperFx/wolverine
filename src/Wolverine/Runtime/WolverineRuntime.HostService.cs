@@ -507,6 +507,12 @@ public partial class WolverineRuntime
                 await Actors.DeclareWellKnownActorsAsync(Cancellation);
             }
 
+            // GH-5671. Opt-in, and in the background so a slow or unreachable store never delays startup
+            if (Options.Durability.WarnAboutUnknownStoredMessageTypes && !Options.LightweightMode)
+            {
+                UnknownStoredMessageTypeCheck = Task.Run(warnAboutUnknownStoredMessageTypesAsync, Cancellation);
+            }
+
             // GH-5723: created after everything the startup built, so the container disposes it before any of them
             _container.Services.GetService(typeof(StopWolverineBeforeItsServicesAreDisposed));
 
@@ -1200,9 +1206,13 @@ public partial class WolverineRuntime
         {
             // Cheap pre-filter: no marker anywhere in the dependency graph means there is nothing to infer,
             // and the provider (which may build DbContexts to answer) never has to be consulted. A load
-            // attribute reaches its store without appearing in that graph.
+            // attribute or a query plan returned from a step reaches its store without appearing in that graph.
             var dependencies = chain.ServiceDependencies(_container, Type.EmptyTypes).ToArray();
-            if (!markerTypes.Any(dependencies.Contains) && !chain.DeclarativelyLoadedEntityTypes().Any()) return null;
+            if (!markerTypes.Any(dependencies.Contains) && !Options.CodeGeneration.OrderedPersistenceProviders()
+                    .Any(x => chain.DeclarativelyLoadedEntityTypes(x, _container).Any()))
+            {
+                return null;
+            }
 
             var owner = Options.CodeGeneration.GetPersistenceProviders(chain, _container)
                 .TryDetermineTransactionOwnerType(chain, _container);
@@ -1527,6 +1537,47 @@ public partial class WolverineRuntime
                 "topologies (https://github.com/JasperFx/wolverine/issues/5695)",
                 messageType.FullNameInCode(), ((IPartitionedTopology)topology).Name,
                 MessageHandlerGroup.Describe(chains));
+        }
+    }
+
+    /// <summary>
+    ///     GH-5671. The background check started by <see cref="DurabilitySettings.WarnAboutUnknownStoredMessageTypes" />,
+    ///     or null when it is off
+    /// </summary>
+    internal Task? UnknownStoredMessageTypeCheck { get; private set; }
+
+    private async Task warnAboutUnknownStoredMessageTypesAsync()
+    {
+        try
+        {
+            var report = await UnknownStoredMessageTypes.FindAsync(this, token: Cancellation).ConfigureAwait(false);
+
+            if (report.HasUnknownTypes)
+            {
+                Logger.LogWarning("{UnknownStoredMessageTypes}", report.ToWarningMessage());
+            }
+
+            foreach (var failure in report.Failures)
+            {
+                Logger.LogWarning(
+                    "Could not check message store '{StoreName}' ({StoreUri}) for stored messages whose message type name no handler or alias recognises: {Reason}",
+                    failure.StoreName, failure.StoreUri, failure.Reason);
+            }
+
+            foreach (var uri in report.UncheckedStores)
+            {
+                Logger.LogInformation(
+                    "Message store {StoreUri} cannot count its stored messages by message type, so it was not checked for unknown message types",
+                    uri);
+            }
+        }
+        catch (OperationCanceledException) when (Cancellation.IsCancellationRequested)
+        {
+            // Shutting down
+        }
+        catch (Exception e)
+        {
+            Logger.LogWarning(e, "The check for stored messages whose message type name no handler or alias recognises failed");
         }
     }
 

@@ -780,6 +780,13 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
             yield return new NativeScheduledTable(SchemaName);
         }
 
+        // GH-6359. The actor registry and reminders -- Main store only, and only under opts.UseActors(). See the
+        // PostgreSQL twin
+        if (Durability.EnableActors && Role == MessageStoreRole.Main)
+        {
+            foreach (var table in ActorTables.For(SchemaName)) yield return table;
+        }
+
         foreach (var table in _externalTables)
         {
             yield return table;
@@ -930,6 +937,12 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
 
     // GH-3475. This provider creates the wolverine_native_scheduled table
     protected override bool NativeScheduledSupported => true;
+
+    // GH-6359. This provider creates the actor tables, so Fisher actors get a registry and durable reminders
+    protected override bool ActorsSupported => true;
+
+    // GH-6359. SQLite has no "offset ... fetch next" clause
+    protected override bool ActorQueriesPageWithLimit => true;
 
     protected override void writeMessageIdArrayQueryList(DbCommandBuilder builder, Guid[] messageIds)
     {

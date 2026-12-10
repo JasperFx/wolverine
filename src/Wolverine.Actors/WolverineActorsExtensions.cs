@@ -47,6 +47,10 @@ public static class WolverineActorsExtensions
             // GH-6256. Runs IActorRegistry's stop and passivate controls inside the actor's own mailbox
             options.Discovery.IncludeType(typeof(ActorControlHandler));
 
+            // GH-6337. Asking the node that owns an actor's slot for its step progress
+            options.RegisterMessageType(typeof(QueryActorProgress));
+            options.RegisterMessageType(typeof(ActorProgressReport));
+
             // Ahead of every other route source: a message for an actor goes to its slot and nowhere else
             options.InternalRouteSources.Insert(0, new ActorRouteSource());
         }

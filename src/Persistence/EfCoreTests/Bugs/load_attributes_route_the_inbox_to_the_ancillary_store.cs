@@ -32,6 +32,8 @@ public record LoadSpecificationInBeforeMessage3870(Guid Id);
 
 public record LoadQueryableInLoadMessage3870(Guid Id);
 
+public record LoadPlanFromLoadMessage3870(Guid Id);
+
 [Transactional(typeof(Module3870DbContext))]
 public record LoadInBeforeDesignatedOnMessage3870(Guid Id);
 
@@ -118,6 +120,17 @@ public static class LoadQueryableInLoadMessage3870Handler
     }
 }
 
+// GH-6366
+[WolverineIgnore]
+public static class LoadPlanFromLoadMessage3870Handler
+{
+    public static AllModels3870 Load(LoadPlanFromLoadMessage3870 message) => new();
+
+    public static void Handle(LoadPlanFromLoadMessage3870 message, IReadOnlyList<ModelInModule3870> models)
+    {
+    }
+}
+
 [WolverineIgnore]
 public static class LoadInBeforeDesignatedOnMessage3870Handler
 {
@@ -151,6 +164,7 @@ public class load_attributes_route_the_inbox_to_the_ancillary_store : IAsyncLife
                     .IncludeType(typeof(LoadInBeforeDesignatedMessage3870Handler))
                     .IncludeType(typeof(LoadSpecificationInBeforeMessage3870Handler))
                     .IncludeType(typeof(LoadQueryableInLoadMessage3870Handler))
+                    .IncludeType(typeof(LoadPlanFromLoadMessage3870Handler))
                     .IncludeType(typeof(LoadInBeforeDesignatedOnMessage3870Handler));
 
                 opts.UseRabbitMq().AutoProvision().AutoPurgeOnStartup();
@@ -194,6 +208,7 @@ public class load_attributes_route_the_inbox_to_the_ancillary_store : IAsyncLife
         new(typeof(LoadInBeforeDesignatedMessage3870)),
         new(typeof(LoadSpecificationInBeforeMessage3870)),
         new(typeof(LoadQueryableInLoadMessage3870)),
+        new(typeof(LoadPlanFromLoadMessage3870)),
         new(typeof(LoadInBeforeDesignatedOnMessage3870))
     ];
 

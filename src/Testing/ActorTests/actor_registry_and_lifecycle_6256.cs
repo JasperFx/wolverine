@@ -105,6 +105,9 @@ public abstract class actor_registry_and_lifecycle_6256<TBackend> : IAsyncLifeti
         snapshot.Record.Status.ShouldBe(ActorStatus.Active);
         snapshot.Record.PlacementHash.ShouldBe(ActorIdentity.PlacementHash($"actor://counter/{id}"));
         snapshot.LoadedOnThisNode.ShouldBeTrue();
+
+        // GH-6337. Only a Balanced host knows which node owns a slot
+        snapshot.OwningNodeNumber.ShouldBeNull();
     }
 
     [Fact]
@@ -231,6 +234,26 @@ public abstract class actor_registry_and_lifecycle_6256<TBackend> : IAsyncLifeti
 
         (await theRegistry.StopAsync(identity, TestContext.Current.CancellationToken)).Outcome
             .ShouldBe(ActorControlOutcome.NotFound);
+    }
+
+    // GH-6336. A tenant's actor is stopped from outside like any other: completed where its tenant's sagas are kept
+    // (here the main database, since the message store is not multi-tenanted) and gone from the registry
+    [Fact]
+    public async Task stopping_a_tenants_actor_completes_it_and_drops_it_from_the_registry()
+    {
+        var id = Guid.NewGuid();
+        var identity = new Uri($"actor://counter/stoppable/{id}");
+        await _host.TrackActivity().IncludeExternalTransports().Timeout(30.Seconds())
+            .ExecuteAndWaitAsync(c => c.SendAsync(new StartCounter(id), new DeliveryOptions { TenantId = "stoppable" }).AsTask());
+
+        (await theRegistry.FindAsync(identity, TestContext.Current.CancellationToken)).ShouldNotBeNull();
+        (await counterRowExistsAsync(id)).ShouldBeTrue();
+
+        var result = await theRegistry.StopAsync(identity, TestContext.Current.CancellationToken);
+        result.Outcome.ShouldBe(ActorControlOutcome.Accepted);
+
+        await Poll.UntilAsync(async () => await theRegistry.FindAsync(identity) == null);
+        await Poll.UntilAsync(async () => !await counterRowExistsAsync(id));
     }
 
     [Fact]

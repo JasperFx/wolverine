@@ -34,6 +34,10 @@ public class EnvelopeRecord
     // scheduler clears the envelope's ScheduledTime as soon as it takes the envelope
     internal DateTimeOffset? DueAt { get; set; }
 
+    // GH-6347. The envelope's error policy rescheduled it for a retry the session would have timed out waiting for. The
+    // replay keeps its AttemptNumber, so the retries it has left still apply
+    internal bool IsScheduledRetry { get; init; }
+
     public object? Message => Envelope?.Message;
 
     /// <summary>

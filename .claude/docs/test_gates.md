@@ -326,6 +326,22 @@ For Stoat's resource declarations (JasperFx/stoat#101):
   and fixtures drop and recreate them. Two suites that share a service collide, even from different
   worktrees, because they share the one container. Two suites whose service sets are disjoint can run
   at the same time.
+- **PolecatTests waits for itself** (GH-6363). Two runs from different sessions against one SQL Server shared
+  `master`'s hard-coded schemas, so two async daemons ran one shard: one run failed with
+  `ProgressionProgressOutOfOrderException` ("Expected floor 0 but it had already moved"), the other published
+  both runs' events. Each run now holds a server-wide application lock (`OneRunPerServer`), and a second run waits
+  for the first, saying so on stderr.
+- **The database suites wait for themselves** (GH-6375). The same guard, `TestRunGuard` in `src/TestRunGuards/`
+  (linked into each suite like `Servers.cs`), is an assembly fixture in PolecatTests, PostgresqlTests, MartenTests,
+  MartenSubscriptionTests, PersistenceTests, EfCoreTests, EfCoreTests.MultiTenancy, ActorTests, SqlServerTests,
+  MySqlTests and OracleTests. Each run holds a lock named `wolverine-tests:<suite>` on every server it works, on a
+  session of its own (Postgres advisory lock in `postgres`, `sp_getapplock` in `master`, MySQL `GET_LOCK`, Oracle
+  `DBMS_LOCK`), so a second run of the **same suite** against the same server waits for the first (up to an hour,
+  then fails) and says so on stderr. SqlServerTests locks per catalog instead (`wolverine-tests:SqlServerTests:<catalog>`),
+  because its lanes share one server. LocalGate and CI never wait on it: their lanes and units already get a server
+  or database of their own. It does **not** keep two *different* suites apart, so the rule above still applies across
+  suites, and to every suite not in that list (the transport suites, the claim-check and leader-election suites,
+  Wolverine.Http.Tests, CIBobcat).
 - **The per-lane databases are shared too.** `CISqlServer` runs four workers against `wolverine_w0..3`
   on SQL Server (the Postgres equivalent, `postgresDatabasePerLane`, is not used by any target today),
   so two runs that use lanes collide on those names.

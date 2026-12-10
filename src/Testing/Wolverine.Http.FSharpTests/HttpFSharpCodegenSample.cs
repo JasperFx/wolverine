@@ -155,11 +155,14 @@ public static class HttpFSharpCodegenSample
             HttpChain.ChainFor<BindingNameEndpoints>(x => x.Collide(null, null), httpGraph)
         };
 
+        // GH-6323: a route pattern holding a backtick and a regex constraint's backslash
+        var routePatternChain = HttpChain.ChainFor<RoutePatternEndpoints>(x => x.Get(null!), httpGraph);
+
         var chains = new[]
         {
             helloChain, createChain, getByIdChain, searchChain, getItemsChain,
             pagedChain, resultChain, deleteChain, publishChain, filterChain, uploadChain, dedupChain,
-            dedupWithoutBodyChain, thingIdChain, thingCodeChain, authedChain
+            dedupWithoutBodyChain, thingIdChain, thingCodeChain, authedChain, routePatternChain
         }.Concat(queryCollectionChains).Concat(strictQueryCollectionChains).Concat(bindingNameChains).ToArray();
 
         // TagHttpHandlerFrame.GenerateFSharpCode — applied to all chains via TagHttpHandlerPolicy.
@@ -192,7 +195,7 @@ public static class HttpFSharpCodegenSample
         var allEndpointTypes = new[]
         {
             typeof(ThingEndpoints), typeof(AuthedEndpoints), typeof(QueryCollectionEndpoints),
-            typeof(StrictQueryCollectionEndpoints), typeof(BindingNameEndpoints)
+            typeof(StrictQueryCollectionEndpoints), typeof(BindingNameEndpoints), typeof(RoutePatternEndpoints)
         };
         var registryFile = new HttpEndpointRegistryCodeFile(allEndpointTypes,
             generatedEndpointTypeNames: chains.Select(x => ((ICodeFile)x).FileName))

@@ -45,7 +45,7 @@ namespace Wolverine.EntityFrameworkCore.Codegen;
     Justification = "EFCore codegen frame provider — MakeGenericMethod over EfCoreStorageActionApplier's helpers, closed at codegen time over entity / DbContext types mapped in a registered DbContext. See AOT guide.")]
 [UnconditionalSuppressMessage("AOT", "IL3050",
     Justification = "EFCore codegen frame provider — closed generics over runtime DbContext / entity types at codegen time. See AOT guide.")]
-internal class EFCorePersistenceFrameProvider : IPersistenceFrameProvider
+internal partial class EFCorePersistenceFrameProvider : IPersistenceFrameProvider, IActorPersistenceSupport
 {
     /// <summary>
     ///     GH-5572. Completed sagas can be retained, as long as the DbContext maps <see cref="Saga.CompletedAt" />:
@@ -1028,17 +1028,18 @@ internal class EFCorePersistenceFrameProvider : IPersistenceFrameProvider
     }
 
     /// <summary>
-    /// GH-4712. The DbContext types implied by this chain's load attributes, which are invisible to
-    /// <c>ServiceDependencies</c>. Deliberately keyed off the ATTRIBUTES rather than the frames they
-    /// inject, so it works on both orderings -- HTTP matches parameters during chain construction, message
-    /// handlers not until codegen, long after this is asked.
+    /// GH-4712. The DbContext types implied by this chain's load attributes, and since GH-6366 by any query plan
+    /// a step method returns, which are invisible to <c>ServiceDependencies</c>. Deliberately keyed off the
+    /// ATTRIBUTES and the step signatures rather than the frames they lead to, so it works on both orderings --
+    /// HTTP matches parameters during chain construction, message handlers not until codegen, long after this
+    /// is asked.
     ///
-    /// Must read the same set that <see cref="DeclarativeLoadDependencies.DeclarativelyLoadedEntityTypes" /> uses
+    /// Must read the same set that <see cref="DeclarativeLoadDependencies.ProvidersClaiming" /> uses
     /// to claim the chain, or a claimed chain cannot name its context.
     /// </summary>
     internal IEnumerable<Type> DbContextTypesFromLoadAttributes(IChain chain, IServiceContainer container)
     {
-        foreach (var entityType in chain.DeclarativelyLoadedEntityTypes())
+        foreach (var entityType in chain.DeclarativelyLoadedEntityTypes(this, container))
         {
             // Resolving the entity's own DbContext is what keeps this from claiming a Marten or Polecat
             // [Entity] chain in an application that registers more than one kind of store.

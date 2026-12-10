@@ -221,10 +221,15 @@ public partial class CodeFirstGrpcServiceChain : Chain<CodeFirstGrpcServiceChain
 
         // GH-4180. Declared once for the type, consumed per method; only when this chain opted in.
         InjectedField? deduplicatorField = null;
+        InjectedField? deduplicationOutcomesField = null;
         if (GrpcDeduplication.AnyRequires(this, ServiceContractType, SupportedMethods.Select(x => x.Method)))
         {
             deduplicatorField = new InjectedField(typeof(IMessageDeduplicator), "deduplicator");
             _generatedType.AllInjectedFields.Add(deduplicatorField);
+
+            // GH-5831. Counts how each deduplicated call ended
+            deduplicationOutcomesField = new InjectedField(typeof(GrpcDeduplicationOutcomes), "deduplicationOutcomes");
+            _generatedType.AllInjectedFields.Add(deduplicationOutcomesField);
         }
 
         foreach (var rpc in SupportedMethods)
@@ -283,7 +288,7 @@ public partial class CodeFirstGrpcServiceChain : Chain<CodeFirstGrpcServiceChain
                 generatedMethod.AsyncMode = AsyncMode.AsyncTask;
 
                 foreach (var frame in GrpcDeduplication.BuildFrames(this, deduplication,
-                             $"{contextArg.Usage}.{nameof(CallContext.ServerCallContext)}", deduplicatorField!))
+                             $"{contextArg.Usage}.{nameof(CallContext.ServerCallContext)}", deduplicatorField!, deduplicationOutcomesField!))
                 {
                     generatedMethod.Frames.Add(frame);
                 }

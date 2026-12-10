@@ -43,7 +43,8 @@ public class otel_naming_5128
             MetricsConstants.LeaseCeilingReached, MetricsConstants.DuplicatesSuppressed,
             MetricsConstants.IdempotencyEarlyRotation, MetricsConstants.MessagesReceived,
             MetricsConstants.MessagesFailed, MetricsConstants.RecurringOccurrencesSkipped,
-            MetricsConstants.DeduplicationOutcomes, MetricsConstants.MessageDeduplicationOutcomes
+            MetricsConstants.DeduplicationOutcomes, MetricsConstants.MessageDeduplicationOutcomes,
+            MetricsConstants.GrpcDeduplicationOutcomes
         };
 
         foreach (var name in names)

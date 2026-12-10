@@ -163,6 +163,13 @@ public static class ScaffoldNoticeCodes
     public const string SpecProjectCheck = "spec-project-check";
 
     /// <summary>
+    ///     GH-6370. A slice reads a read model (<c>.Reads&lt;T&gt;()</c>) that nothing the handler receives identifies --
+    ///     no <c>{ReadModel}Id</c> member, nor a lone <c>Id</c> -- so it is not an <c>[Entity]</c> parameter, which
+    ///     Wolverine would refuse at startup. An automation's todo list is a query; the handler says where to write it.
+    /// </summary>
+    public const string ReadWithoutIdentity = "read-without-identity";
+
+    /// <summary>
     ///     GH-6047 (jasperfx#1308). The slice decides against an aggregate its definition marks <c>.Inferred()</c>; it
     ///     was scaffolded as declared. The import's code for the same guess.
     /// </summary>
@@ -660,6 +667,16 @@ public static class SliceScaffolder
         return builder.ToString();
     }
 
+    /// <summary>
+    ///     GH-6370. The route a slice's name declares, when the name is a GET and a route -- <c>Query&lt;T&gt;("GET /api/availability")</c>,
+    ///     the name Wolverine gives the slice an HTTP endpoint derives -- else null.
+    /// </summary>
+    public static string? RouteNamedBy(string sliceName)
+    {
+        var match = Regex.Match(sliceName ?? string.Empty, @"^\s*GET\s+(/\S*)\s*$", RegexOptions.IgnoreCase);
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
     private static string[] Split(this string text, Func<char, bool> separator)
     {
         var words = new List<string>();
@@ -920,23 +937,25 @@ public static class SliceScaffolder
             var parameters = new List<string>();
             if (query is not null) parameters.Add($"{file.Use(query)} query");
 
-            // The slice's own route when one is declared, else the one a scaffolded stream start's Location
-            // points at -- /api/{read-model}/{id} -- so a 201 can be followed straight to this GET
+            // The slice's own route when one is declared -- on its trigger, or as its name, "GET /api/availability",
+            // the name Wolverine gives the slice an endpoint derives (GH-6370) -- else the one a scaffolded stream
+            // start's Location points at, /api/{read-model}/{id}, so a 201 can be followed straight to this GET
             var route = !http ? null
                 : slice.TriggerOrigin?.HttpRoute is { Length: > 0 } declaredRoute ? declaredRoute
-                : RouteFor(IdentifierFor(reads[0].Name)) + "/{id}";
+                : RouteNamedBy(slice.Name) ?? RouteFor(IdentifierFor(reads[0].Name)) + "/{id}";
             var routeParameters = route is null
                 ? new List<string>()
                 : Regex.Matches(route, @"\{\*{0,2}([A-Za-z_]\w*)").Select(x => x.Groups[1].Value).ToList();
 
             string? response = null;
             string? responseArgument = null;
+            var unidentified = new List<(string Name, string Attribute)>();
             foreach (var read in reads)
             {
                 var name = file.Use(read);
                 var argument = argumentFor(name);
                 var aggregate = isAggregate(read);
-                file.Namespaces.Add(aggregate ? "Wolverine.Persistence.EventSourcing" : "Wolverine.Persistence");
+                response ??= name;
 
                 // An aggregate is fetched by its events ([ReadModel], no lock); anything else is a document
                 // loaded by id ([Entity]). Both find "{Type}Id" or "Id" by themselves; any other route
@@ -946,7 +965,17 @@ public static class SliceScaffolder
                 {
                     var parameter = routeParameters.FirstOrDefault(x => x.Equals(read.Name + "Id", StringComparison.OrdinalIgnoreCase))
                                     ?? (reads.Count == 1 && routeParameters.Count == 1 ? routeParameters[0] : null);
-                    if (parameter is not null && !parameter.Equals("id", StringComparison.OrdinalIgnoreCase) &&
+
+                    // GH-6370: a declared route with nothing in it to load the read model by -- GET /api/availability,
+                    // a list or a search -- can't take it as [Entity] or [ReadModel], which Wolverine would refuse at
+                    // startup (InvalidEntityLoadUsageException). The endpoint says to query it instead
+                    if (parameter is null)
+                    {
+                        unidentified.Add((name, aggregate ? "ReadModel" : "Entity"));
+                        continue;
+                    }
+
+                    if (!parameter.Equals("id", StringComparison.OrdinalIgnoreCase) &&
                         !parameter.Equals(read.Name + "Id", StringComparison.Ordinal))
                     {
                         source = $"\"{parameter}\"";
@@ -957,10 +986,12 @@ public static class SliceScaffolder
                     source = $"\"{read.Name}Id\"";
                 }
 
+                file.Namespaces.Add(aggregate ? "Wolverine.Persistence.EventSourcing" : "Wolverine.Persistence");
                 var attribute = aggregate ? "ReadModel" : "Entity";
                 parameters.Add(source is null ? $"[{attribute}] {name} {argument}" : $"[{attribute}({source})] {name} {argument}");
-                response ??= name;
-                responseArgument ??= argument;
+
+                // The response is the first thing read; when that one is queried by hand, so is the response
+                if (response == name) responseArgument ??= argument;
             }
 
             writer.WriteLine($"// Scaffolded by `wolverine scaffold` from the declared Event Model slice '{slice.Name}'.");
@@ -976,10 +1007,33 @@ public static class SliceScaffolder
             }
 
             writer.Write(signature($"public static {response} {(http ? "Get" : "Handle")}", parameters));
-            writer.WriteLine("// A query changes no state. Shape the response here if it is not what was read");
-            writer.WriteLine($"return {responseArgument};");
+            foreach (var (name, attribute) in unidentified)
+            {
+                writer.WriteLine($"// TODO: nothing in the route {route} identifies the {name} to read, so it is not loaded by id.");
+                writer.WriteLine("// Query it in a Load/LoadAsync method on this class and take what it returns here, or give the");
+                writer.WriteLine($"// route a {{{argumentFor(name)}Id}} and take [{attribute}] {name} {argumentFor(name)}.");
+            }
+
+            if (responseArgument is null)
+            {
+                writer.WriteLine("// A query changes no state");
+                writer.WriteLine($"throw new NotImplementedException(\"TODO: {slice.Name}\");");
+            }
+            else
+            {
+                writer.WriteLine("// A query changes no state. Shape the response here if it is not what was read");
+                writer.WriteLine($"return {responseArgument};");
+            }
             writer.FinishBlock();
             writer.FinishBlock();
+
+            if (unidentified.Count > 0)
+            {
+                Notices.Add(notice(ScaffoldNoticeCodes.ReadWithoutIdentity, ScaffoldNoticeKind.Warning, slice.Name,
+                    $"nothing in the route {route} identifies the {string.Join(", ", unidentified.Select(x => x.Name))} the query reads, so it is not loaded " +
+                    "by id ([Entity] or [ReadModel] would be refused at startup with InvalidEntityLoadUsageException). The endpoint says where to query it.",
+                    appendTo ?? path));
+            }
 
             if (appendTo is not null)
             {
@@ -1033,8 +1087,9 @@ public static class SliceScaffolder
                 var state = stateType(view, slice, isView: true);
                 state.Events.AddRange(slice.ConsumedEvents);
 
-                // Undeclared is the default, a single-stream view
-                switch (slice.ViewProjection ?? ViewProjection.SingleStream)
+                // Undeclared is the default, a single-stream view -- unless every event it folds is appended through
+                // a DCB boundary, so belongs to no stream of its own and a single-stream snapshot of it can't be (GH-6370)
+                switch (slice.ViewProjection ?? (foldsOnlyBoundaryEvents(slice) ? ViewProjection.MultiStream : ViewProjection.SingleStream))
                 {
                     case ViewProjection.MultiStream:
                         state.MultiStream = true;
@@ -1054,6 +1109,20 @@ public static class SliceScaffolder
                 Notices.Add(notice(ScaffoldNoticeCodes.ViewWithoutEvents, ScaffoldNoticeKind.Skipped, slice.Name,
                     "the View slice declares no events it folds, so its view gets no Apply methods. Declare them with .From<T>()."));
             }
+        }
+
+        // GH-6370: the view folds only events the model's slices append through a DCB boundary -- slices that decide
+        // through a decider model, and work against no aggregate stream -- so the events belong to no one stream
+        private bool foldsOnlyBoundaryEvents(EventModelSliceDescriptor view)
+        {
+            if (view.ConsumedEvents.Count == 0) return false;
+
+            return view.ConsumedEvents.All(e =>
+            {
+                var emitters = _model.Slices.Where(s => s.EmittedEvents.Any(x => EventModelSliceDescriptor.SameType(x, e))).ToList();
+                return emitters.Count > 0 && emitters.All(s =>
+                    s.AggregateDeclaration == AggregateDeclaration.DeciderModel && s.AggregateTypes.Count == 0 && s.StartsStream is null);
+            });
         }
 
         // wolverine#4865: a view declared AsMultiStream() is one read model per identity that many streams'
@@ -1092,6 +1161,13 @@ public static class SliceScaffolder
             foreach (var e in slice.ConsumedEvents)
             {
                 writer.WriteLine($"//     Identity<{file.Use(e)}>(e => e.{viewName}Id);");
+            }
+
+            // GH-6370: events appended through a DCB boundary carry tags, and a view keyed by one needs no rule per event
+            if (slice.ViewProjection is null && foldsOnlyBoundaryEvents(slice))
+            {
+                writer.WriteLine("// or, keyed by a DCB tag the events carry, one rule for them all:");
+                writer.WriteLine("//     IdentityFromTag<TTag>();");
             }
 
             writer.FinishBlock();
@@ -1247,6 +1323,31 @@ public static class SliceScaffolder
                 }
             }
 
+            // GH-6370: a stub command carries the id of each read model it reads, so [Entity] can load it. Only a
+            // command: an automation reacts to an event, and its todo list is a query, not a load by id. A Query
+            // slice's message is stubbed by the query itself
+            if (slice.Pattern != SlicePattern.Query && slice.CommandType is { } command && carrier is not null &&
+                EventModelSliceDescriptor.SameType(command, carrier) && _options.ResolveType(carrier) is null)
+            {
+                foreach (var read in slice.ReadsFrom) stubMember(carrier.Name, readIdentity(read), read.Name + "Id");
+            }
+
+            // GH-6370: a stub command carries each tag its declared reads select by -- .Decides<T>().ByTag<TTag>(member)
+            // -- as the member the declaration names, typed as the tag, so Load can return the query as declared
+            if (slice.AggregateDeclaration == AggregateDeclaration.DeciderModel && slice.DeciderModel is not null &&
+                carrier is not null && _options.ResolveType(carrier) is null && slice.Reads.Count > 0 &&
+                slice.Reads.All(x => tagTypeOf(x) is { } tag && _options.ResolveType(tag) is not null))
+            {
+                foreach (var read in slice.Reads)
+                {
+                    var tagType = _options.ResolveType(tagTypeOf(read)!)!;
+                    stubMember(carrier.Name, new Identity(tagType.ShortNameInCode(), tagType.Namespace, Strong: true, Minted: false),
+                        read.Member ?? memberNameFor(read.Tag));
+                }
+
+                return;
+            }
+
             // A DCB tag is a strong-typed id: the decider model's, declared with IdentifiedBy<TId>() or from the flag.
             // Only for a stub command; a real one names its own tag members
             if (slice.AggregateDeclaration == AggregateDeclaration.DeciderModel && slice.DeciderModel is { } model &&
@@ -1267,6 +1368,112 @@ public static class SliceScaffolder
 
         /// <summary>GH-4883. The member a stub names an identifier by: <c>Id</c> when it carries one, else <c>{Aggregate}Id</c>.</summary>
         private static string IdMemberFor(int identifiers, TypeDescriptor aggregate) => identifiers == 1 ? "Id" : aggregate.Name + "Id";
+
+        // GH-6370: the tag type a declared read selects by, from the model's tag catalogue; null for a tag declared
+        // by name only, which no type answers to
+        private TypeDescriptor? tagTypeOf(BoundaryReadDescriptor read)
+            => _model.Tags.FirstOrDefault(x => string.Equals(x.Name, read.Tag, StringComparison.Ordinal))?.Type is { Name.Length: > 0 } type
+                ? type
+                : null;
+
+        // GH-6370: a read bound by convention takes its value from the command member named like the tag --
+        // roomNumber is RoomNumber
+        private static string memberNameFor(string tag)
+            => tag.Length == 0 ? tag : char.ToUpperInvariant(tag[0]) + tag[1..];
+
+        /// <summary>
+        ///     GH-6370. The terms of a DCB slice's <c>EventTagQuery</c>, written from the reads it declares --
+        ///     <c>.Decides&lt;T&gt;().ByTag&lt;TTag&gt;(nameof(Command.Member))</c> -- one per tag: the member itself when
+        ///     it is the tag, or the tag built around it when it is the plain value the tag wraps. Null when the slice
+        ///     declares no read by tag, or one the scaffold cannot bind to a member, so the caller falls back.
+        /// </summary>
+        private IReadOnlyList<(string Expression, string Type)>? declaredTagTermsOf(EventModelSliceDescriptor slice,
+            TypeDescriptor command, Type? commandType, string argument, SliceFile file)
+        {
+            if (slice.Reads.Count == 0) return null;
+
+            var terms = new List<(string Expression, string Type)>();
+            foreach (var read in slice.Reads)
+            {
+                if (tagTypeOf(read) is not { } tag) return null;
+                var member = read.Member ?? memberNameFor(read.Tag);
+
+                // A stub command was given the member, typed as the tag, when the identities were planned
+                var expression = commandType is null
+                    ? stubHasMember(command.Name, member) ? $"{argument}.{member}" : null
+                    : tagExpression(commandType, member, tag, argument, file);
+                if (expression is null) return null;
+
+                var tagName = _options.ResolveType(tag)?.ShortNameInCode() ?? tag.Name;
+                if (terms.All(x => x.Expression != expression)) terms.Add((expression, tagName));
+            }
+
+            return terms;
+        }
+
+        [UnconditionalSuppressMessage("Trimming", "IL2070",
+            Justification = "CLI scaffold path; never dispatch. The command and tag types are the application's own, loaded to write code against them.")]
+        [UnconditionalSuppressMessage("Trimming", "IL2072",
+            Justification = "CLI scaffold path; never dispatch. The command and tag types are the application's own, loaded to write code against them.")]
+        [UnconditionalSuppressMessage("Trimming", "IL2075",
+            Justification = "CLI scaffold path; never dispatch. The command and tag types are the application's own, loaded to write code against them.")]
+        private string? tagExpression(Type commandType, string member, TypeDescriptor tag, string argument, SliceFile file)
+        {
+            // The member the declaration names, or for a read bound by convention the one named like the tag
+            var found = (MemberInfo?)commandType.GetProperty(member, BindingFlags.Public | BindingFlags.Instance)
+                        ?? (MemberInfo?)commandType.GetField(member, BindingFlags.Public | BindingFlags.Instance)
+                        ?? commandType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                            .FirstOrDefault(x => x.Name.Equals(member, StringComparison.OrdinalIgnoreCase));
+            var memberType = found switch
+            {
+                PropertyInfo property => property.PropertyType,
+                FieldInfo field => field.FieldType,
+                _ => null
+            };
+            if (found is null || memberType is null) return null;
+
+            memberType = Nullable.GetUnderlyingType(memberType) ?? memberType;
+            var value = $"{argument}.{found.Name}";
+
+            var tagType = _options.ResolveType(tag);
+            if (tagType is null) return memberType.Name == tag.Name ? value : null;
+            if (memberType == tagType) return value;
+
+            // The plain value the tag wraps -- an int RoomNumber member for a RoomNumber(int Value) tag
+            return tagType.GetConstructors().Any(x => x.GetParameters() is [var parameter] && parameter.ParameterType.IsAssignableFrom(memberType))
+                ? $"new {file.Use(tag)}({value})"
+                : null;
+        }
+
+        // GH-6370: the DCB guidance registers no live aggregation for a [BoundaryAggregate], which the source
+        // generator writes an evolver for
+        private static bool isBoundaryAggregate(Type type)
+            => type.IsDefined(typeof(JasperFx.Events.Aggregation.BoundaryAggregateAttribute), true);
+
+        // GH-6370: does the message a handler receives carry the id [Entity] loads this read model by --
+        // {ReadModel}Id, or a lone Id when nothing else the slice works against could own it?
+        [UnconditionalSuppressMessage("Trimming", "IL2070",
+            Justification = "CLI scaffold path; never dispatch. The message type is the application's own, loaded to write code against it.")]
+        [UnconditionalSuppressMessage("Trimming", "IL2075",
+            Justification = "CLI scaffold path; never dispatch. The message type is the application's own, loaded to write code against it.")]
+        private bool identifiesRead(EventModelSliceDescriptor slice, TypeDescriptor trigger, TypeDescriptor read)
+        {
+            var message = _options.ResolveType(trigger);
+            var idType = _options.ResolveType(read) is { } document ? idPropertyOf(document) : null;
+
+            bool carries(string member)
+            {
+                if (message is null) return stubHasMember(trigger.Name, member);
+
+                var type = message.GetProperty(member)?.PropertyType ?? message.GetField(member)?.FieldType;
+                return type is not null && (idType is null || type == idType);
+            }
+
+            if (carries(read.Name + "Id")) return true;
+
+            return slice.ReadsFrom.Count == 1 && slice.AggregateTypes.Count == 0 && slice.StartsStream is null &&
+                   slice.DeciderModel is null && carries("Id");
+        }
 
         /// <summary>The strong-typed ids the scaffolded code names and nothing declares yet (GH-4883).</summary>
         public void ScaffoldIdentityTypes()
@@ -1481,6 +1688,9 @@ public static class SliceScaffolder
             writer.WriteLine("// It is yours now: the scaffold never writes to this class again.");
             writer.Write($"BLOCK:public static class {className}");
             var firstMethod = true;
+
+            // GH-6370: the reads no trigger identifies, so the handler queries them rather than loading them by id
+            var unidentifiedReads = new SortedSet<string>(StringComparer.Ordinal);
             foreach (var trigger in triggers)
             {
                 if (!firstMethod) writer.BlankLine();
@@ -1495,6 +1705,9 @@ public static class SliceScaffolder
 
                 var parameters = new List<string> { $"{triggerName} {triggerArgument}" };
                 var shape = new List<string>();
+
+                // GH-6370: the read models the handler queries rather than loads, said above the shape
+                var readTodos = new List<string>();
 
                 string? aggregateName = null;
                 string? aggregateArgument = null;
@@ -1535,11 +1748,24 @@ public static class SliceScaffolder
                     }
                 }
 
+                // GH-6370: [Entity] loads a document by an id the message carries -- {ReadModel}Id, or a lone Id -- and
+                // Wolverine refuses a handler whose message carries neither (InvalidEntityLoadUsageException) the moment
+                // it compiles it. An automation's todo list is a query over a read model rather than a load by id, so
+                // a read the trigger does not identify is not a parameter: the handler says how to read it instead
                 foreach (var read in slice.ReadsFrom)
                 {
-                    file.Namespaces.Add("Wolverine.Persistence");
                     var name = file.Use(read);
-                    parameters.Add($"[Entity] {name} {argumentFor(name)}");
+                    if (identifiesRead(slice, trigger, read))
+                    {
+                        file.Namespaces.Add("Wolverine.Persistence");
+                        parameters.Add($"[Entity] {name} {argumentFor(name)}");
+                        continue;
+                    }
+
+                    readTodos.Add($"// TODO: nothing on {triggerName} identifies the {name} to read, and [Entity] loads by a {read.Name}Id");
+                    readTodos.Add("// member, so it is not a parameter. Query it in a Load/LoadAsync method on this class and take");
+                    readTodos.Add($"// what it returns here, or give {triggerName} a {read.Name}Id and take [Entity] {name} {argumentFor(name)}.");
+                    unidentifiedReads.Add(name);
                 }
 
                 var emitted = slice.EmittedEvents.Select(x => file.Use(x)).ToList();
@@ -1562,6 +1788,9 @@ public static class SliceScaffolder
 
                 // GH-4865: a DCB slice's Load body, the EventTagQuery its decision reads; null for a TODO
                 string? deciderLoad = null;
+
+                // GH-6369: the decider as Validate takes it -- null when no event matched the query yet
+                string? deciderParameter = null;
                 var isDecider = slice.AggregateDeclaration == AggregateDeclaration.DeciderModel && slice.DeciderModel is not null;
 
                 if (slice.StartsStream is { } stream)
@@ -1640,6 +1869,7 @@ public static class SliceScaffolder
                     file.Namespaces.Add("Wolverine.Persistence.EventSourcing");
                     var decider = file.Use(model);
                     parameters.Add($"[DcbModel] {decider} {argumentFor(decider)}");
+                    deciderParameter = $"{decider}? {argumentFor(decider)}";
                     stateType(model, slice, isView: false).Events.AddRange(slice.EmittedEvents);
 
                     if (emitted.Count == 1 && outgoing.Count == 0)
@@ -1653,26 +1883,40 @@ public static class SliceScaffolder
                         shape.Add($"return new EventsToAppend {{ {string.Join(", ", emitted.Select(x => $"new {x}(...)"))} }};");
                     }
 
-                    // The tags the decision reads are the command's strong-typed ids, each a tag
+                    // GH-6370: the reads the slice declares -- .Decides<T>().ByTag<TTag>(member) -- say which command
+                    // member each tag's value comes from, so the query is written from the declaration. Without
+                    // one, the tags the decision reads are the command's strong-typed ids, each a tag
                     var commandType = _options.ResolveType(triggerTypeFor(slice, trigger));
-                    var tags = commandType is not null ? strongTypedIdMembers(commandType)
-                        // GH-4883: a stub command carries the decider model's tag as its Id
-                        : _dcbTags.TryGetValue(slice.Name, out var tag) && stubHasMember(triggerTypeFor(slice, trigger).Name, "Id")
-                            ? [("Id", tag.TypeName)]
-                            : (IReadOnlyList<(string Member, string Type)>)[];
+                    var tags = declaredTagTermsOf(slice, triggerTypeFor(slice, trigger), commandType, triggerArgument, file)
+                               ?? (commandType is not null
+                                   ? strongTypedIdMembers(commandType).Select(x => ($"{triggerArgument}.{x.Member}", x.Type)).ToList()
+                                   // GH-4883: a stub command carries the decider model's tag as its Id
+                                   : _dcbTags.TryGetValue(slice.Name, out var tag) && stubHasMember(triggerTypeFor(slice, trigger).Name, "Id")
+                                       ? [($"{triggerArgument}.Id", tag.TypeName)]
+                                       : (IReadOnlyList<(string Expression, string Type)>)[]);
                     deciderLoad = tags.Count == 0
                         ? null
-                        : $"return EventTagQuery.For({triggerArgument}.{tags[0].Member})" +
-                          string.Concat(tags.Skip(1).Select(x => $".Or({triggerArgument}.{x.Member})")) + ";";
+                        : $"return EventTagQuery.For({tags[0].Expression})" +
+                          string.Concat(tags.Skip(1).Select(x => $".Or({x.Expression})")) + ";";
 
                     if (tags.Count == 0)
                     {
                         Notices.Add(notice(ScaffoldNoticeCodes.DcbWithoutTagMembers, ScaffoldNoticeKind.Warning, slice.Name,
-                            $"the slice decides through the DCB decider model {decider}, but {triggerName} has no strong-typed id member to tag the query with, so its Load method is a TODO. A DCB tag is a strong-typed identifier (GH-4883)."));
+                            $"the slice decides through the DCB decider model {decider}, but {triggerName} has no strong-typed id member to tag the query with, " +
+                            "and the slice declares no read by tag the scaffold can bind to a member of it (.Decides<T>().ByTag<TTag>(nameof(Command.Member))), " +
+                            "so its Load method is a TODO. A DCB tag is a strong-typed identifier (GH-4883)."));
                     }
 
+                    // GH-6370: a [BoundaryAggregate] is folded by the evolver the source generator writes for it, so
+                    // registering it as a live aggregation is advice the DCB guidance says not to follow
+                    var boundaryAggregate = _options.ResolveType(model) is { } deciderType && isBoundaryAggregate(deciderType);
+                    var registerDecider = boundaryAggregate
+                        ? $". {decider} is a [BoundaryAggregate], folded by the evolver the source generator writes, so it needs no registration of its own."
+                        : $", and {decider} as a live single-stream aggregation, so [DcbModel] can fetch it by tags.";
+
                     Notices.Add(notice(ScaffoldNoticeCodes.RegisterDcbTags, ScaffoldNoticeKind.Edit, slice.Name,
-                        $"register each tag type{(tags.Count == 0 ? "" : $" ({string.Join(", ", tags.Select(x => x.Type).Distinct())})")} with the event store, and {decider} as a live single-stream aggregation, so [DcbModel] can fetch it by tags." +
+                        $"register each tag type{(tags.Count == 0 ? "" : $" ({string.Join(", ", tags.Select(x => x.Type).Distinct())})")} with the event store" +
+                        registerDecider +
                         // GH-4883: the registration itself, the same call on Marten, Polecat and Fisher
                         (tags.Count == 0 ? "" : " In the store's configuration: " +
                             string.Join(" ", tags.Select(x => x.Type).Distinct().Select(x => $"opts.Events.RegisterTagType<{x}>();")))));
@@ -1738,6 +1982,28 @@ public static class SliceScaffolder
                     ? slice.RejectionReasons
                     : Array.Empty<string>();
 
+                // GH-6369: a DCB slice's Load comes first, and it is only the load step. The route attributes
+                // belong on the decide method: written above Load, they made Wolverine.HTTP compile Load as the
+                // endpoint AND as its own load step, and every request answered 500 with CS0128
+                if (isDecider)
+                {
+                    writer.Write($"BLOCK:public static EventTagQuery Load({triggerName} {triggerArgument})");
+                    if (deciderLoad is null)
+                    {
+                        writer.WriteLine("// The tags this decision reads -- a DCB tag is a strong-typed identifier:");
+                        writer.WriteLine("//     return EventTagQuery.For(command.SomeId).Or(command.OtherId);");
+                        writer.WriteLine($"throw new NotImplementedException(\"TODO: the tags {slice.Name} reads\");");
+                    }
+                    else
+                    {
+                        writer.WriteLine("// The tags this decision reads; narrow it to the events it needs with .AndEventsOfType<...>()");
+                        writer.WriteLine(deciderLoad);
+                    }
+
+                    writer.FinishBlock();
+                    writer.BlankLine();
+                }
+
                 if (http)
                 {
                     file.Namespaces.Add("Microsoft.AspNetCore.Mvc");
@@ -1746,6 +2012,9 @@ public static class SliceScaffolder
                     var validateParameters = aggregateArgument is null
                         ? new List<string> { $"{triggerName} {triggerArgument}" }
                         : new List<string> { $"{triggerName} {triggerArgument}", $"{aggregateName} {aggregateArgument}" };
+
+                    // GH-6369: a DCB endpoint's guards decide on the model its Load query folds
+                    if (deciderParameter is not null) validateParameters.Add(deciderParameter);
 
                     writer.Write(signature("public static ProblemDetails Validate", validateParameters));
                     if (refusals.Count > 0)
@@ -1774,25 +2043,6 @@ public static class SliceScaffolder
                         writer.WriteLine("[EmptyResponse]");
                 }
 
-                if (isDecider)
-                {
-                    writer.Write($"BLOCK:public static EventTagQuery Load({triggerName} {triggerArgument})");
-                    if (deciderLoad is null)
-                    {
-                        writer.WriteLine("// The tags this decision reads -- a DCB tag is a strong-typed identifier:");
-                        writer.WriteLine("//     return EventTagQuery.For(command.SomeId).Or(command.OtherId);");
-                        writer.WriteLine($"throw new NotImplementedException(\"TODO: the tags {slice.Name} reads\");");
-                    }
-                    else
-                    {
-                        writer.WriteLine("// The tags this decision reads; narrow it to the events it needs with .AndEventsOfType<...>()");
-                        writer.WriteLine(deciderLoad);
-                    }
-
-                    writer.FinishBlock();
-                    writer.BlankLine();
-                }
-
                 writer.Write(signature($"public static {returnType} {(http ? "Post" : "Handle")}", parameters));
                 if (!http && refusals.Count > 0)
                 {
@@ -1804,6 +2054,7 @@ public static class SliceScaffolder
                 // GH-6047: the guesses this skeleton was written from, in the file as well as in the report
                 foreach (var todo in EventModelInferredHints.TodoLines(slice)) writer.WriteLine($"// {todo}");
 
+                foreach (var todo in readTodos) writer.WriteLine(todo);
                 writer.WriteLine("// Fill this in and delete the throw -- the shape is:");
                 foreach (var line in shape)
                 {
@@ -1823,6 +2074,14 @@ public static class SliceScaffolder
             }
 
             writer.FinishBlock();
+
+            if (unidentifiedReads.Count > 0)
+            {
+                Notices.Add(notice(ScaffoldNoticeCodes.ReadWithoutIdentity, ScaffoldNoticeKind.Warning, slice.Name,
+                    $"nothing the handler receives identifies the {string.Join(", ", unidentifiedReads)} it reads, so [Entity] could not load " +
+                    "it and it is not a parameter (Wolverine would refuse the handler with InvalidEntityLoadUsageException). " +
+                    "An automation's todo list is a query over the read model: the handler says where to query it.", path));
+            }
 
             if (appendTo is not null)
             {

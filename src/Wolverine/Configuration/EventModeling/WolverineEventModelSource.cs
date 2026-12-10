@@ -300,6 +300,10 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
         return slice with
         {
             TriggerKind = TriggerKind.JobScheduler,
+            // GH-6373: a cron schedule is the textbook Automation, from the trigger, exactly as a TimeoutMessage is
+            // in EventModelRoles. It used to change the trigger and leave the pattern unclaimed, so a cron-fired
+            // handler came out with no pattern while a timeout-fired one came out an Automation
+            Pattern = SlicePattern.Automation,
             TriggerOrigin = slice.TriggerOrigin ?? new PublisherOrigin { Label = string.Join("; ", expressions) },
             // GH-6005 (jasperfx#1298): the cadence itself, from the registration; several registrations of
             // one message read as one cron schedule listing each expression
@@ -603,6 +607,16 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
     ///         handler, which <see cref="EventModelRoles.Describe(IChain, EventModelSliceSeed)" /> otherwise leaves unclaimed because a
     ///         handler signature cannot tell a Command from an Automation. Here the <em>model</em> can:
     ///         nothing else in this application originates the message.
+    ///     </para>
+    ///     <para>
+    ///         <b>The return shape does not matter</b> (GH-6373). A producer counts whether it returns the message
+    ///         as a single value, a nullable, a <c>Task</c> of one, a tuple member, a <c>DeliveryMessage&lt;T&gt;</c>
+    ///         or a typed collection (<c>IEnumerable&lt;T&gt;</c>, <c>T[]</c>, <c>List&lt;T&gt;</c>,
+    ///         <c>IAsyncEnumerable&lt;T&gt;</c>). The collection used to be read as an untyped event collection, so a
+    ///         handler whose commands arrived as a sequence was left unclaimed while an otherwise identical one fed a
+    ///         single command was promoted. What is still invisible is a message sent through <c>IMessageBus</c>, put
+    ///         in <c>OutgoingMessages</c>, or returned from an HTTP endpoint or gRPC service (another source); the
+    ///         whole rule, with the triggers and the declaration ahead of it, is on <c>SlicePatternAttribute</c>.
     ///     </para>
     ///     <para>
     ///         <b>An emitted event and a cascaded message count the same.</b> The distinction the pattern

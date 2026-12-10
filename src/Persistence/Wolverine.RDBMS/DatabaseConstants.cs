@@ -241,6 +241,9 @@ public class DatabaseConstants
     public const string ActorStatus = "status";
     public const string PlacementHash = "placement_hash";
     public const string Declared = "declared";
+
+    // GH-6339. Why an actor was paused, on its registry row while its status is Paused
+    public const string PausedReason = "paused_reason";
     public const string Created = "created";
     public const string LastActivity = "last_activity";
     public const string ReminderName = "name";

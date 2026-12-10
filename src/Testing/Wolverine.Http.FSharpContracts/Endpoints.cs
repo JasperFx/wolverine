@@ -271,3 +271,13 @@ public class BindingNameEndpoints
     public string Collide([FromQuery(Name = "a[b]")] string? first, [FromQuery(Name = "a_b_")] string? second) =>
         $"{first}|{second}";
 }
+
+/// <summary>
+///     GH-6323. A route pattern holding a backtick, which SourceWriter rewrites to a double quote, and a regex
+///     constraint's backslash. TagHttpHandlerFrame embeds the pattern as the <c>http.route</c> tag.
+/// </summary>
+public class RoutePatternEndpoints
+{
+    [WolverineGet(@"/fsharp/tick`d/{id:regex(^\d+$)}")]
+    public string Get(string id) => id;
+}

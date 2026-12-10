@@ -23,7 +23,7 @@ namespace Wolverine.EntityFrameworkCore.Internals;
     Justification = "EFCore envelope transaction reflects over runtime DbContext for domain-event scraping; AOT consumers preserve DbContext / domain-event types via TrimmerRootDescriptor. See AOT guide.")]
 [UnconditionalSuppressMessage("Trimming", "IL2075",
     Justification = "EFCore envelope transaction reflects over runtime DbContext for domain-event scraping; AOT consumers preserve DbContext / domain-event types via TrimmerRootDescriptor. See AOT guide.")]
-public class EfCoreEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTransaction
+public class EfCoreEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTransaction, Wolverine.Actors.IActorReminderTransaction
 {
     private readonly MessageContext _messaging;
     private readonly IDomainEventScraper[] _scrapers;
@@ -206,6 +206,19 @@ public class EfCoreEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTrans
         await history.DeleteSagaHistoryAsync(DbContext.Database.CurrentTransaction.GetDbTransaction(), sagaType, sagaId,
             tenantId, token);
         return true;
+    }
+
+    // GH-6355: an actor's reminder changes join the DbContext's open transaction, the one that saves the actor, when
+    // this DbContext's database is the main message store's, which is where the reminder table is. A tenant database or
+    // an ancillary store has no reminder table (its actor store is the null one), and without an open transaction
+    // nothing here would commit what was written, so the changes are written right after the commit instead
+    public async Task<bool> TryApplyActorReminderChangesAsync(IReadOnlyList<Wolverine.Actors.ActorReminderChange> changes,
+        CancellationToken token)
+    {
+        if (!_database.Actors.Enabled || DbContext.Database.CurrentTransaction == null) return false;
+
+        var tx = DbContext.Database.CurrentTransaction.GetDbTransaction();
+        return await new DatabaseEnvelopeTransaction(_database, tx).TryApplyActorReminderChangesAsync(changes, token);
     }
 
     public async Task<bool> TryMakeEagerIdempotencyCheckAsync(Envelope envelope, DurabilitySettings settings,

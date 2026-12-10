@@ -5,6 +5,7 @@ using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.Extensions.Logging;
 using Wolverine.Configuration;
+using Wolverine.Util;
 
 namespace Wolverine.Logging;
 
@@ -52,7 +53,7 @@ internal class LogStartingActivity : SyncFrame
         args = args.Concat(_members.Select(x => $"{_input!.Usage}.{x.Member.Name}")).ToArray();
 
         writer.WriteLine(
-            $"{_logger!.Usage}.{nameof(ILogger.Log)}({typeof(LogLevel).FullNameInCode()}.{Level.ToString()}, \"{template}\", {args.Join(", ")});");
+            $"{_logger!.Usage}.{nameof(ILogger.Log)}({typeof(LogLevel).FullNameInCode()}.{Level.ToString()}, {template.ToStringLiteral()}, {args.Join(", ")});");
         
         Next?.GenerateCode(method, writer);
     }

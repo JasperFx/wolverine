@@ -76,7 +76,8 @@ using var host = await Host.CreateDefaultBuilder()
 <!-- Jeremy to review -->
 The actor topology is an ordinary global partitioned topology, so anything that works there works here: PostgreSQL or
 SQL Server queues as in the sample above, or Rabbit MQ, Amazon SQS, Azure Service Bus, Kafka and the rest through their
-own `UseSharded...()` methods. Wolverine adds every message type your actors handle to it for you.
+own `UseSharded...()` methods. Wolverine adds every message type your actors handle to it for you. Fisher
+applications use SQLite queues, see [Actors on Polecat and Fisher](#actors-on-polecat-and-fisher).
 
 The node that owns a slot keeps the slot's actors in memory and runs each actor's messages one at a time, in order, in
 the actor's own mailbox on the slot's local queue. A message for an actor in a slot this node owns, which includes every
@@ -97,7 +98,32 @@ A few things to know:
 * The actor topology has to be durable, and can't use `ProcessInParallelWithNativeAcks()`, which takes away the local
   queues the actors' mailboxes run on
 * `UseActors()` adds two tables to your main message store, `wolverine_actors` and `wolverine_actor_reminders`, on
-  PostgreSQL and SQL Server. Applications that don't use actors get no schema change at all
+  PostgreSQL, SQL Server and SQLite. Applications that don't use actors get no schema change at all
+
+### Actors on Polecat and Fisher <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+Polecat and Fisher hold actors just like Marten does. Document actors must implement `JasperFx.IRevisioned`,
+event-sourced actors use their stream version, and the registry and reminders live in the store's own message
+storage. When an actor's message moves a reminder forward, that change commits in the same Polecat or Fisher
+transaction as the actor's state. The one exception is a session on a tenant database, which can't reach the main
+store's reminder table, so the reminder change is written right after the commit instead.
+
+With Polecat, the slots can sit on SQL Server queues in the same database with `t.UseShardedSqlServerQueues(...)`, or
+on any broker. With Fisher, `t.UseShardedSqliteQueues(...)` puts the slots in the Fisher file itself. A SQLite file has
+only one writer, so a Fisher application runs its actors on a single node in `DurabilityMode.Solo`:
+
+```cs
+opts.Services.AddFisher(m => m.Connection("Data Source=app.db"))
+    .IntegrateWithWolverine();
+
+opts.Durability.Mode = DurabilityMode.Solo;
+
+opts.UseActors(actors =>
+{
+    actors.GlobalPartitioned(t => t.UseShardedSqliteQueues("actors", 4));
+});
+```
 
 ## Writing an Actor
 
@@ -163,6 +189,39 @@ await bus.SendAsync(new DeviceReading(deviceId, 21.5));
 Wolverine works out which actor the message is for, stamps the actor's identity on the envelope and sends it to the
 slot that owns that actor.
 
+<!-- Jeremy to review -->
+Like any saga, an actor with a `Handle(Fault<T>)` (or a `Compensate(T, ...)`) method asks for the fault of every `T` it
+sends, so it's told when that message is dead-lettered even if you never turned on `PublishFaultEvents()`. With fault
+events on as well, the fault still reaches the actor only once.
+
+### Activate on First Message
+
+<!-- Jeremy to review -->
+An Orleans grain exists the moment something calls it. The Wolverine equivalent is a `StartOrHandle` method, which the
+saga conventions run whether or not the actor exists yet. The first message for an id creates the actor, which is
+registered and kept in memory like any other, and every later message for that id reaches the same copy:
+
+```cs
+[Actor("visitor")]
+public class VisitorActor : Actor
+{
+    public Guid Id { get; set; }
+    public int Visits { get; set; }
+
+    // Called whether or not the actor exists yet
+    public void StartOrHandle(Visit visit)
+    {
+        Id = visit.Id;
+        Visits++;
+    }
+}
+
+public record Visit(Guid Id);
+```
+
+Use `Start` instead when an actor should only be created by one particular message, and `StartOrHandle` when any
+message of that type may be the first one.
+
 ## Identity and Placement
 
 Every actor has a Uri identity, `actor://{name}/{id}`, or `actor://{name}/{tenant}/{id}` for an actor that belongs to a
@@ -171,6 +230,41 @@ tenant. The same id in two different tenants is two different actors.
 The actor's slot is a hash of that whole identity, so a tenant's actors spread out over the whole cluster. If you'd
 rather keep all of a tenant's actors on the same node (each one still in its own mailbox), opt in with
 `[Actor("device", TenantPlacement = true)]`.
+
+<!-- Jeremy to review -->
+### Pinning and Pausing a Slot <Badge type="tip" text="7.0" /> {#pinning-and-pausing-a-slot}
+
+You can't pin one actor to one node, and that's on purpose. An actor's slot is a function of its identity (or of its
+tenant, with `TenantPlacement`), and every sender works out the slot from the identity without looking anything up, so
+there's nowhere to record "this one actor lives over there". If you're coming from Orleans or Akka.NET, "move this actor
+to that node" is probably one of the first things you'll ask for, and the answer in Wolverine is one level up: **a slot
+can be pinned**.
+
+Each slot is owned by its exclusive listener, which is an [agent](/tutorials/leader-election) like
+any other, so you can pin a slot to a node or pause it exactly as you would any agent. The agent Uri of each slot is in
+the actor type's `ActorDescriptor.Topology.SlotAgents` (it's `wolverine-listener://{transport}/{slot endpoint name}`):
+
+```cs
+var runtime = host.Services.GetRequiredService<IWolverineRuntime>();
+
+var restrictions = new AgentRestrictions();
+
+// Run the first imports slot on node 3, say the one with the big disk
+restrictions.PinAgent(new Uri("wolverine-listener://postgresql/imports1"), 3);
+
+// Or hold every actor in a slot still
+// restrictions.PauseAgent(new Uri("wolverine-listener://postgresql/imports2"));
+
+await runtime.Agents.ApplyRestrictionsAsync(restrictions, CancellationToken.None);
+```
+
+Pinning or pausing a slot does it to **every** actor in that slot, not just the one you were thinking of. If what you
+want is "the imports run on that node", give the actor type slots of its own with `ForActor<T>(x => x.GlobalPartitioned(...))`,
+as `ImportActor` gets in the configuration at the top of this page, and pin those slots: nothing else lives in them.
+
+To see where an actor is right now, `IActorRegistry.FindAsync()` returns an `ActorSnapshot` whose `OwningNodeNumber` is
+the assigned number of the node that owns the actor's slot, read from the agent assignments Wolverine persists with
+the nodes. It's null while the slot isn't assigned to any node, and outside of `Balanced` mode.
 
 ::: warning
 An actor's slot has to depend only on its identity, or two nodes could load the same actor. Wolverine sets the
@@ -189,6 +283,8 @@ other. That's why Wolverine refuses an actor type at startup if its storage does
 
 * The lightweight saga tables for PostgreSQL and SQL Server always check the saga's version
 * A Marten, Polecat or Fisher document actor must implement `JasperFx.IRevisioned`
+* An [actor stored through EF Core](#actors-in-ef-core) must have a concurrency token mapped on its entity type, such as
+  `Version` with `.IsConcurrencyToken()` <Badge type="tip" text="7.0" />
 * An [event-sourced actor](#event-sourced-actors) always checks its stream version
 
 If a message for an actor fails for any reason, Wolverine throws away the copy in memory, and the retry (or the next
@@ -239,9 +335,67 @@ The controls answer with an `ActorControlResult` that says what actually happene
 `AlreadyCompleted`, `UnknownActorType` or `Refused`. `StopAsync()` puts a stop message in the actor's own mailbox, so
 the actor never stops halfway through its own work.
 
+<!-- Jeremy to review -->
+`StopAsync()` works for an actor that belongs to a tenant too <Badge type="tip" text="7.0" />. The actor's state is
+completed where that tenant's sagas are kept: through a session for the tenant on Marten, Polecat and Fisher (conjoined
+or database per tenant), through the tenant's `DbContext` under Wolverine-managed EF Core multi-tenancy, and in the
+tenant's own database for the lightweight saga tables under database-per-tenant storage. It answers `Refused` only for a
+saga storage that says it can't complete a tenant's saga. The same tenant-aware calls are on
+`IWolverineRuntime.SagaStorage` for any saga, actor or not: `CompleteSagaAsync(sagaType, id, reason, tenantId, token)`,
+`ReadSagaAsync(sagaType, id, tenantId, token)` and `SupportsSagaCompletion(sagaType, tenantId)`.
+
+### Pausing and Resuming an Actor <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+Sometimes you need one actor to hold still and carry on later: an import hammering a downstream system that's having
+an incident, an actor failing every message for a reason that needs a fix, or a tenant who asked for their jobs to be
+suspended. Stopping it throws its work away, and leaving it running fills your dead letter queue:
+
+```cs
+await registry.PauseAsync(import, "The billing API is down, INC-4211");
+
+// ...later
+await registry.ResumeAsync(import);
+```
+
+While an actor is paused:
+
+* Its mailbox isn't dispatched. Messages for it keep arriving and wait in its mailbox in the order they came, and it
+  handles them in that order once it's resumed
+* A message or [long-running step](#long-running-work) that was already running isn't interrupted. Use
+  `CancelStepAsync()` to stop a step; the pause then holds whatever comes next, including the step's message when it
+  runs again
+* Reminders that come due wait, and each one fires once when the actor is resumed, not once for every occurrence it
+  missed
+* It isn't passivated, however long it sits idle
+* Its registry row has the `Paused` status and the reason you gave, so `QueryAsync()` can find paused actors and
+  `FindAsync()` says why
+
+The pause is recorded on the actor's registry row, not just in memory, so it survives a slot handover or a restart. When
+the slot moves, the messages the paused actor was holding go back to the inbox unacknowledged, and the slot's next owner
+reads the pause from the registry before it dispatches anything, so it holds the actor too.
+
+A few choices worth knowing about:
+
+* A paused actor's messages count toward its slot's buffering limits like any other messages, so a flood of messages to
+  a paused actor eventually applies back pressure to its whole slot. Pause for an incident, not as a place to park
+  traffic for days
+* Controls that go through the actor's mailbox, like `StopAsync()`, `PassivateAsync()` and the reminder controls, wait
+  behind the pause like everything else. Resume an actor before you stop it
+* An actor type can opt out with `[Actor("payments", Pausable = false)]` where holding its messages isn't safe, and
+  `PauseAsync()` answers `Refused` for its actors. `ActorDescriptor.Pausable` says which types can be paused
+* `UseActors()` adds a nullable `paused_reason` column to the `wolverine_actors` table
+
 By default every registered actor stays in memory. An idle timeout (`ForActor<T>(x => x.IdleTimeout = ...)`, above)
 passivates actors of that type after they've sat idle that long. A passivated actor stays registered, its reminders keep
 firing, and its next message loads it again.
+
+<!-- Jeremy to review -->
+`PurgeTenantAsync(tenantId)` forgets every actor of one tenant <Badge type="tip" text="7.0" />: their registry rows and
+reminders are deleted, and every node in the cluster drops its own in-memory copies of them, along with the reminders
+its slots were holding in memory, so a purged actor's reminder never comes due again. The actors' state is left alone in
+the tenant's own storage. Purging isn't a tombstone: a message that reaches a purged actor later loads it from that
+storage like any other message would, and registers it again.
 
 You can also declare well-known actors by the message that starts them. Each one is started once, however many nodes
 start at the same time, and once it completes it never runs again:
@@ -261,6 +415,33 @@ actor of that type gets it when it's created. Inside a handler, `ScheduleReminde
 reminder that repeats at an interval, or one on a cron schedule, and `CancelReminder()` cancels one by name. Scheduling
 a reminder under a name that's already used replaces it, which is exactly what "push this device's 'went quiet' check
 back another 15 minutes" needs. `IActorRegistry.RemindersAsync(actor)` lists an actor's reminders.
+
+<!-- Jeremy to review -->
+An operator, or any code that isn't the actor, can change one of an actor's reminders through `IActorRegistry`
+<Badge type="tip" text="7.0" />, without stopping the actor or touching its other reminders:
+
+```cs
+// Turn off the nightly sync of this one device, which is hitting a system that's down for the week
+await registry.CancelReminderAsync(device, "nightly-sync");
+
+// Move a one-time reminder that was scheduled for the wrong time
+await registry.RescheduleReminderAsync(device, "went-quiet", DateTimeOffset.UtcNow.AddHours(1));
+
+// Fire it now, to test a fix or catch up after an incident
+await registry.FireReminderNowAsync(device, "health-check");
+```
+
+Each one answers with an `ActorControlResult`, `NotFound` for an actor or a reminder that isn't there, and goes
+through the actor's own mailbox, just like `StopAsync()`. That keeps the reminder table and the slot's reminders in
+memory in step, and orders the change with the actor's own `ScheduleReminder()` and `CancelReminder()` calls, so an
+operator's cancel can't race a handler that's rescheduling the same reminder. Firing a recurring reminder now, or
+rescheduling it, keeps its interval or cron schedule, and the schedule carries on from that occurrence.
+
+A control message reaches a passivated actor's mailbox like any other message, but it only changes the reminder: the
+actor's own state isn't loaded until a message for the actor itself arrives. Controls work for a tenant's actor too,
+since nothing about a reminder change completes the actor's state. Cancelling a reminder declared with
+`[ActorReminder]` turns it off for that one actor for good, because declared reminders are only written when an actor is
+created.
 
 If your whole cluster was down when a reminder came due, it fires once when its actor's slot starts again, not once for
 every occurrence it missed. A reminder whose message fails is tried again after `ReminderRetryDelay`, and completing an
@@ -390,13 +571,185 @@ public record RunBackfill(string Id, int Pages);
 
 `IActorRegistry.CancelStepAsync(actor)` cancels the running step right away, because a "please stop" message would just
 wait in the mailbox behind the step it's trying to stop. `IActorRegistry.ProgressOf(actor)` gives you the latest
-`ActorProgress`, and any `IActorProgressObserver` you register in the container is told when a step starts, makes
+`ActorProgress` when this node owns the actor's slot, and `ProgressAsync(actor)` <Badge type="tip" text="7.0" /> answers from
+any node by asking the node that owns the slot. Any `IActorProgressObserver` you register in the container is told when a step starts, makes
 progress, completes, fails or is cancelled.
+
+<!-- Jeremy to review -->
+A step that ends because its token was cancelled by anything other than `CancelStepAsync()` is reported as
+`Interrupted` <Badge type="tip" text="7.0" />, not `Cancelled`. That's the application stopping, or the node giving the
+actor's slot up when the drain timed out. The difference matters to whoever is watching: a cancelled step is over, but
+an interrupted step's message wasn't completed, so it runs again on the slot's next owner and the step picks up from its
+own checkpoints.
+
+Observers get at most one progress report every 500 milliseconds. A report that arrives inside that window is held
+back, and the latest one held back is published once the window closes, so an observer is never left showing an old
+number while a step works through one slow item. The start and the end of a step are always published right away.
+
+A step can also say how long it may go without reporting before someone watching should suspect it's stuck:
+
+```cs
+public async Task Handle(RunBackfill command, ActorStep step)
+{
+    // A page should never take longer than this
+    step.ExpectProgressWithin(2.Minutes());
+
+    // ...
+}
+```
+
+That's carried on every `ActorProgress` as `ExpectedProgressWithin`, which is null when nothing was declared. You can
+give every step of an actor type a default with `ForActor<T>(x => x.ExpectProgressWithin = ...)`, or every actor type
+with `actors.ExpectProgressWithin`, and the actor type's default is in its `ActorDescriptor`. Wolverine states the
+expectation, and tools like CritterWatch decide what to do when a step misses it.
 
 Make each run of a job its own actor (say, `actor://import/{runId}`), so a dry run and the real run never collide. For
 heavy work, give the actor type slots of its own with only one actor running in each, as `ImportActor` gets in the
 configuration at the top of this page. Pinning one actor to one node isn't supported, so an import should read its
-file from shared storage, not from one node's local disk.
+file from shared storage, not from one node's local disk, or you can [pin the import type's own slots](#pinning-and-pausing-a-slot)
+to the node that has the disk.
+
+## Actors in EF Core <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+An actor can be an entity in one of your own `DbContext` types, just like an EF Core saga. Its state is then saved in
+the `DbContext`'s own transaction, together with everything else the handler changed through that `DbContext`, the
+messages it sent through the EF Core outbox, and its reminder changes. That's the shape stepped work wants: a chunk's
+rows, the actor's cursor and the message for the next step all commit together, or none of them do. A crash anywhere
+in a step leaves the actor where the last step left it, and the retry runs the same chunk again from scratch, so
+there's no second checkpoint of your own to keep.
+
+Register the `DbContext` with Wolverine and turn on the EF Core transactional middleware as usual:
+
+<!-- snippet: sample_efcore_actor_storage -->
+<a id='snippet-sample_efcore_actor_storage'></a>
+```cs
+// The actors are mapped in this DbContext, and saved in its transaction together with whatever else
+// the handler changed through it, the messages it sends and its reminders
+opts.Services.AddDbContextWithWolverineIntegration<ActorWorkDbContext>(x => Backend.UseDatabase(x), Schema);
+
+opts.UseEntityFrameworkCoreTransactions();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/EfCore/efcore_actors_6355.cs#L49-L57' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_efcore_actor_storage' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The actor's entity type has to map a concurrency token, because that's what keeps a stale copy of the actor from ever
+overwriting a newer one. The simplest is the `Version` property every actor inherits from `Saga`, which Wolverine
+increments whenever the actor changes. A rowversion property mapped with `.IsRowVersion()` works too. Wolverine refuses
+an actor type without one at startup, and the message says how to map it:
+
+<!-- snippet: sample_efcore_actor_dbcontext -->
+<a id='snippet-sample_efcore_actor_dbcontext'></a>
+```cs
+public class ActorWorkDbContext : DbContext
+{
+    public ActorWorkDbContext(DbContextOptions<ActorWorkDbContext> options) : base(options)
+    {
+    }
+
+    public DbSet<EfImportActor> Imports => Set<EfImportActor>();
+    public DbSet<ImportedRow> ImportedRows => Set<ImportedRow>();
+    public DbSet<EfTallyActor> Tallies => Set<EfTallyActor>();
+    public DbSet<EfBeaconActor> Beacons => Set<EfBeaconActor>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.HasDefaultSchema("efcore_actors");
+
+        modelBuilder.Entity<EfImportActor>(map =>
+        {
+            map.ToTable("imports");
+            map.HasKey(x => x.Id);
+
+            // Required for an actor: EF Core checks the version this copy was read at on every update, so a stale copy
+            // of the actor can never overwrite a newer one. Wolverine increments Version whenever the actor changes
+            map.Property(x => x.Version).IsConcurrencyToken();
+        });
+
+        modelBuilder.Entity<ImportedRow>(map =>
+        {
+            map.ToTable("imported_rows");
+            map.HasKey(x => new { x.ImportId, x.Chunk, x.Line });
+        });
+
+        modelBuilder.Entity<EfTallyActor>(map =>
+        {
+            map.ToTable("tallies");
+            map.HasKey(x => x.Id);
+            map.Property(x => x.Version).IsConcurrencyToken();
+        });
+
+        modelBuilder.Entity<EfBeaconActor>(map =>
+        {
+            map.ToTable("beacons");
+            map.HasKey(x => x.Id);
+            map.Property(x => x.Version).IsConcurrencyToken();
+        });
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/EfCore/efcore_actors_6355.cs#L219-L268' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_efcore_actor_dbcontext' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The token has to be a property of the actor class itself. A shadow property, such as the `xmin` column that Npgsql's
+`UseXminAsConcurrencyToken()` maps, only lives in the change tracker, and the copy the actor's slot keeps in memory
+between messages can't carry it from one message's `DbContext` to the next.
+
+Here's the stepped import from above, with every chunk's rows written through the `DbContext`:
+
+<!-- snippet: sample_efcore_stepped_import_actor -->
+<a id='snippet-sample_efcore_stepped_import_actor'></a>
+```cs
+// Ignored by conventional discovery so the other hosts in this assembly, which do not use actors, start
+[WolverineIgnore]
+[Actor("ef-import")]
+public partial class EfImportActor : Actor
+{
+    public Guid Id { get; set; }
+    public int Chunks { get; set; }
+    public int RowsPerChunk { get; set; }
+
+    // The next chunk to import, saved in the same transaction as the rows of the chunk before it
+    public int Cursor { get; set; }
+    public bool Done { get; set; }
+
+    public static (EfImportActor, ImportEfChunk) Start(StartEfImport command) =>
+        (new EfImportActor { Id = command.Id, Chunks = command.Chunks, RowsPerChunk = command.RowsPerChunk },
+            new ImportEfChunk(command.Id));
+
+    // One chunk per message. The chunk's rows, the cursor, and the next step all commit in the DbContext's transaction,
+    // or none of them does: a crash anywhere in a step leaves the import where the last step left it, and the retry
+    // imports the same chunk again from scratch
+    public ImportEfChunk? Handle(ImportEfChunk step, ActorWorkDbContext db)
+    {
+        for (var line = 0; line < RowsPerChunk; line++)
+        {
+            db.ImportedRows.Add(new ImportedRow { ImportId = Id, Chunk = Cursor, Line = line });
+        }
+
+        Cursor++;
+        if (Cursor < Chunks) return new ImportEfChunk(Id);
+
+        Done = true;
+        return null;
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/EfCore/efcore_actors_6355.cs#L270-L307' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_efcore_stepped_import_actor' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+How it works:
+
+* The copy of the actor kept in memory is attached to each message's `DbContext`, so EF Core's update checks the version
+  that copy was read at. If something outside the actor's mailbox changed the actor in the meantime, the update fails,
+  the stale copy is thrown away, and the message is retried once against a fresh load, as for any other actor storage
+* When a slot starts, its registered actors are loaded with a `DbContext` of their own, the tenant's own one for a
+  `DbContext` Wolverine builds per tenant
+* Reminder changes are written on the `DbContext`'s connection and transaction when the `DbContext` is in the main message
+  store's database, which is where the reminder table is. For a tenant's database, or a `DbContext` enrolled in an
+  ancillary store, they are written right after the commit instead. That's also what happens with
+  `TransactionMiddlewareMode.Lightweight`, which has no transaction of its own to write them into
+* An event-sourced actor can't be stored through EF Core, because EF Core has no event store
 
 ## Keeping Completed Actors
 
@@ -450,9 +803,11 @@ opts.UseActors(actors =>
 | `Alias`             | The `{name}` in `actor://{name}/{id}`, from `[Actor("...")]` or the type name in lower case                              |
 | `TenantPlacement`   | Whether a tenant's actors of this type all share one slot                                                                |
 | `IsEventSourced`    | Whether it's an `EventSourcedActor`                                                                                      |
+| `Pausable`          | Whether `IActorRegistry.PauseAsync()` may pause its actors, false for `[Actor(..., Pausable = false)]` |
 | `IdleTimeout`       | How long an idle actor stays in memory before it's passivated, or null to keep it                                       |
 | `KeepCompletedFor`  | How long a completed actor's registry row is kept, or null when it's deleted right away                                 |
-| `Topology`          | The topology's `Name`, its `SlotCount`, `HasOwnSlots` for a type with slots of its own, `MaxConcurrentActorsPerSlot`, and the Uri of each slot's endpoint in `SlotEndpoints` |
+| `ExpectProgressWithin` | How long a long-running step of this type may go without reporting progress, or null when nothing is declared |
+| `Topology`          | The topology's `Name`, its `SlotCount`, `HasOwnSlots` for a type with slots of its own, `MaxConcurrentActorsPerSlot`, and the Uri of each slot's endpoint in `SlotEndpoints` and of its agent in `SlotAgents` |
 | `Reminders`         | Each `[ActorReminder]`: its `Name`, `MessageType`, and its `Interval` or `Cron`                                          |
 | `StepMessages`      | The message types whose handler takes an `ActorStep`, so the actors that report progress and accept `CancelStepAsync()` |
 | `Declared`          | Each well-known actor from `Declare()`: the `MessageType` that starts it and the `Identity` of the actor it starts       |
@@ -460,9 +815,40 @@ opts.UseActors(actors =>
 Message types are reported as type descriptors, like the rest of the saga descriptor, so the capabilities serialize to
 JSON and travel to a console that isn't running in the same process.
 
+## Metrics and Tracing <Badge type="tip" text="7.0" /> {#metrics-and-tracing}
+
+<!-- Jeremy to review -->
+The actor runtime publishes these instruments on Wolverine's own `Wolverine` meter, next to the
+[message metrics](/guide/logging#metrics). Every one is tagged with `source` (the service name):
+
+| Instrument                            | Kind             | Tags                                                       |
+|---------------------------------------|------------------|------------------------------------------------------------|
+| `wolverine.actors.loaded`             | Observable gauge | `wolverine.actor.alias`, `wolverine.actor.topology`        |
+| `wolverine.actors.activations`        | Counter          | `wolverine.actor.alias`                                    |
+| `wolverine.actors.passivations`       | Counter          | `wolverine.actor.alias`, `wolverine.actor.passivation.reason` (`idle` or `requested`) |
+| `wolverine.actors.completions`        | Counter          | `wolverine.actor.alias`                                    |
+| `wolverine.actors.load_failures`      | Counter          | `wolverine.actor.alias`, `exception.type`                  |
+| `wolverine.actors.mailbox.depth`      | Observable gauge | `wolverine.actor.topology`, `wolverine.actor.slot`, for the slots this node owns |
+| `wolverine.actors.mailbox.wait`       | Histogram (ms)   | `wolverine.actor.alias`                                    |
+| `wolverine.actors.reminders.fired`    | Counter          | `wolverine.actor.alias`, `wolverine.actor.reminder`        |
+| `wolverine.actors.reminders.lateness` | Histogram (ms)   | `wolverine.actor.alias`, `wolverine.actor.reminder`        |
+| `wolverine.actors.steps.running`      | Observable gauge | `wolverine.actor.alias`                                    |
+| `wolverine.actors.steps.ended`        | Counter          | `wolverine.actor.alias`, `wolverine.actor.step.transition` |
+
+An activation is an actor's state coming into memory on a node: loaded when its slot starts, or by a message. The
+execution time, succeeded, failed and dead letter instruments get `wolverine.actor.alias` too when an actor handled the
+message, and the handling span carries `wolverine.actor.id` and `wolverine.actor.alias`, so you can find a trace by
+actor.
+
+Every metric tag is bounded by your configuration. The actor id and the tenant are deliberately never metric tags,
+because one series per actor would be unbounded; the id is on spans only.
+
 ## What Actors Don't Do (Yet)
 
 * Request/reply between actors with `InvokeAsync()` can deadlock when the two actors share a slot or the calls form a
   cycle. Send messages between actors instead
 * There are no read-only handlers that run beside an actor's mailbox
 * A message type handled by an actor can't also be handled by anything else
+* <!-- Jeremy to review --> There are no streams and no supervision trees. Publish messages (or use a Marten
+  subscription, or SignalR) where you'd use a stream, and Wolverine's error handling policies per message where you'd
+  use a supervisor. See [What's Not Here](/introduction/from-orleans-and-akka#what-s-not-here) for more

@@ -207,6 +207,153 @@ public abstract class long_running_actors_6259<TBackend> : IAsyncLifetime where 
 }
 
 
+// GH-6334 / GH-6335 / GH-6338. How a long-running step reports how it ended, and what it reports while it runs
+public class actor_step_reporting
+{
+    private static async Task<(IHost Host, RecordingProgressObserver Observer)> startAsync(
+        Action<ActorOptions>? configure = null)
+    {
+        var observer = new RecordingProgressObserver();
+        var host = await Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                opts.Durability.Mode = DurabilityMode.Solo;
+                opts.Discovery.DisableConventionalDiscovery().IncludeType<BackfillActor>();
+                new PostgresqlActors().PersistMessages(opts, "actor_step_reporting");
+                opts.AddSagaType<BackfillActor>();
+                opts.Services.AddSingleton<IActorProgressObserver>(observer);
+
+                opts.UseActors(actors =>
+                {
+                    actors.GlobalPartitioned(t => new PostgresqlActors().UseSlots(opts, t, "actor_step_reporting", "steps", 1));
+                    configure?.Invoke(actors);
+                });
+            }).StartAsync();
+
+        return (host, observer);
+    }
+
+    private static ActorStep stepOf(IHost host, string actor, CancellationToken token) =>
+        new(actor, null, null, host.GetRuntime(), token);
+
+    // GH-6334
+    [Fact]
+    public async Task a_step_cancelled_from_outside_is_reported_as_cancelled()
+    {
+        var (host, observer) = await startAsync();
+        using var _ = host;
+
+        var step = stepOf(host, "actor://backfill/cancelled", CancellationToken.None);
+        step.Cancel();
+        step.End(true, null);
+
+        observer.Seen.Last().Transition.ShouldBe(ActorProgressTransition.Cancelled);
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    // GH-6334. The application stopping, or a slot handover whose drain timed out, cancels the handler's token. The
+    // message was not completed and runs again on the slot's next owner, so the step was interrupted, not cancelled
+    [Fact]
+    public async Task a_step_whose_token_was_cancelled_by_anything_else_is_reported_as_interrupted()
+    {
+        var (host, observer) = await startAsync();
+        using var _ = host;
+
+        using var shutdown = new CancellationTokenSource();
+        var step = stepOf(host, "actor://backfill/interrupted", shutdown.Token);
+        await shutdown.CancelAsync();
+        step.IsCancellationRequested.ShouldBeTrue();
+        step.End(false, new OperationCanceledException());
+
+        observer.Seen.Last().Transition.ShouldBe(ActorProgressTransition.Interrupted);
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    // GH-6335. A report dropped by the throttle is published once the throttle window closes, so observers do not hold
+    // a stale value through a quiet stretch
+    [Fact]
+    public async Task the_last_report_before_a_quiet_stretch_is_published_when_the_window_closes()
+    {
+        var (host, observer) = await startAsync();
+        using var _ = host;
+
+        var step = stepOf(host, "actor://backfill/quiet", CancellationToken.None);
+
+        // Both inside the throttle window that the start of the step opened, so both are dropped for now
+        step.Report(1000, 1_000_000);
+        step.Report(250_000);
+        observer.Seen.Count(x => x.Transition == ActorProgressTransition.Progressed).ShouldBe(0);
+
+        // ...and the latest of them is published once the window closes, with nothing else reported
+        await Poll.UntilAsync(() => observer.Seen.Any(x => x.Transition == ActorProgressTransition.Progressed), 5.Seconds());
+        await Task.Delay(ActorStep.Throttle * 2, TestContext.Current.CancellationToken);
+
+        var progressed = observer.Seen.Where(x => x.Transition == ActorProgressTransition.Progressed).ToArray();
+        progressed.Length.ShouldBe(1);
+        progressed[0].Processed.ShouldBe(250_000);
+
+        step.End(true, null);
+        observer.Seen.Last().Transition.ShouldBe(ActorProgressTransition.Completed);
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    // GH-6335. The end of a step cancels a pending trailing report, so nothing is published after the end
+    [Fact]
+    public async Task ending_a_step_cancels_its_pending_trailing_report()
+    {
+        var (host, observer) = await startAsync();
+        using var _ = host;
+
+        var step = stepOf(host, "actor://backfill/ended", CancellationToken.None);
+        step.Report(5);
+        step.End(true, null);
+
+        await Task.Delay(ActorStep.Throttle * 2, TestContext.Current.CancellationToken);
+        observer.Seen.Last().Transition.ShouldBe(ActorProgressTransition.Completed);
+        observer.Seen.Count(x => x.Transition == ActorProgressTransition.Progressed).ShouldBe(0);
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    // GH-6338
+    [Fact]
+    public async Task a_step_declares_how_long_it_may_go_without_reporting()
+    {
+        var (host, observer) = await startAsync();
+        using var _ = host;
+
+        var step = stepOf(host, "actor://backfill/declared", CancellationToken.None);
+        step.Progress.ExpectedProgressWithin.ShouldBeNull();
+
+        step.ExpectProgressWithin(2.Minutes());
+        step.Progress.ExpectedProgressWithin.ShouldBe(2.Minutes());
+
+        step.End(true, null);
+        observer.Seen.Last().ExpectedProgressWithin.ShouldBe(2.Minutes());
+
+        Should.Throw<ArgumentOutOfRangeException>(() => step.ExpectProgressWithin(TimeSpan.Zero));
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    // GH-6338. A default on the actor type, or on ActorOptions for every actor type, applies from the start of a step
+    [Fact]
+    public async Task a_default_on_the_actor_type_applies_from_the_start_of_a_step()
+    {
+        var (host, observer) = await startAsync(actors =>
+        {
+            actors.ExpectProgressWithin = 5.Minutes();
+            actors.ForActor<BackfillActor>(x => x.ExpectProgressWithin = 1.Minutes());
+        });
+        using var _ = host;
+
+        var step = stepOf(host, "actor://backfill/defaulted", CancellationToken.None);
+        observer.Seen.First().ExpectedProgressWithin.ShouldBe(1.Minutes());
+        step.End(true, null);
+
+        host.GetRuntime().ActorRuntime()!.Describe(typeof(BackfillActor))!.ExpectProgressWithin.ShouldBe(1.Minutes());
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+}
+
 public class RecordingProgressObserver : IActorProgressObserver
 {
     public readonly ConcurrentQueue<ActorProgress> Seen = new();

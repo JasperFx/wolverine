@@ -418,10 +418,12 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
                 if (SliceScaffolder.ScaffoldsHttp(slice.TriggerKind, wolverineHttp))
                 {
-                    // The route scaffold gives the GET: the slice's own, else /api/{read-model}/{id}
+                    // The route scaffold gives the GET: the slice's own (on its trigger, or as its name, GH-6370),
+                    // else /api/{read-model}/{id}
                     var route = slice.TriggerOrigin?.HttpRoute is { Length: > 0 } declared
                         ? declared
-                        : SliceScaffolder.RouteFor(SliceScaffolder.IdentifierFor(read.Name)) + "/{id}";
+                        : SliceScaffolder.RouteNamedBy(slice.Name)
+                          ?? SliceScaffolder.RouteFor(SliceScaffolder.IdentifierFor(read.Name)) + "/{id}";
 
                     return some(scenario(slice.Name) with
                     {

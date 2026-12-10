@@ -529,6 +529,20 @@ public class DurabilitySettings : IDescribeMyself
     public bool DurabilityAgentEnabled { get; set; } = true;
 
     /// <summary>
+    ///     GH-6331. When true, a listener on a database queue that runs on one node at a time (an exclusive listener,
+    ///     a global partitioning slot, a sequential partition, or a listener pinned to the leader) only polls while it
+    ///     holds a lock the database enforces for that queue: a session-level advisory lock on PostgreSQL, a
+    ///     session-owned <c>sp_getapplock</c> on SQL Server, a named lock (<c>GET_LOCK</c>) on MySQL and a session-scoped
+    ///     <c>DBMS_LOCK</c> lock on Oracle (which needs <c>EXECUTE</c> on <c>SYS.DBMS_LOCK</c>), each held on a dedicated
+    ///     connection that the listener also polls through. A node that is hung or cut off from the leader then cannot go on reading the queue
+    ///     beside the node the leader reassigned it to: the new owner waits for the lock instead.
+    ///
+    ///     The cost is one database connection per fenced queue on the node that owns it. The default is false.
+    ///     SQLite queues are not fenced.
+    /// </summary>
+    public bool FenceExclusiveDatabaseQueueListeners { get; set; }
+
+    /// <summary>
     ///     GH-6226. Set by a command that starts the application's host beside the running application, such as
     ///     <c>kafka-replay</c>. Solo assumes its process is the only one: it clears the node table and releases every
     ///     inbox and outbox row on start, and releases the rows of node 1, the running application's own number, on
@@ -608,6 +622,24 @@ public class DurabilitySettings : IDescribeMyself
     ///     <see cref="RecordSagaHistoryAttribute" />. Off by default. Set with <see cref="IPolicies.RecordSagaHistory" />.
     /// </summary>
     public bool RecordSagaHistory { get; set; }
+
+    /// <summary>
+    ///     GH-5671. After the application starts, look in every message store, tenant databases included, for stored
+    ///     messages whose message type name no handler or message type alias recognises -- incoming and scheduled
+    ///     envelopes, dead letters that are not archived, and actor reminders -- and log a warning naming each unknown
+    ///     type, how many messages have it and where they are. A renamed message type is the usual cause: until a
+    ///     handler or an alias claims the old name again, those messages cannot be handled. Off by default. The check
+    ///     runs in the background after startup, one query per store that counts by type name, and never delays
+    ///     startup. The <c>describe</c> command always shows the same report when there is a message store
+    /// </summary>
+    public bool WarnAboutUnknownStoredMessageTypes { get; set; }
+
+    /// <summary>
+    ///     GH-5671. How long the check for <see cref="WarnAboutUnknownStoredMessageTypes" />, or the same report in
+    ///     <c>describe</c>, waits for the message stores before it gives up on the stores that have not answered. The
+    ///     default is 30 seconds
+    /// </summary>
+    public TimeSpan UnknownStoredMessageTypesTimeout { get; set; } = 30.Seconds();
 
     /// <summary>
     ///     GH-5665. Set while the handler graph is built when a saga type carries <see cref="RecordSagaHistoryAttribute" />
@@ -1587,6 +1619,7 @@ public class DurabilitySettings : IDescribeMyself
         desc.AddValue(nameof(Mode), Mode);
         desc.AddValue(nameof(MessageIdentity), MessageIdentity);
         desc.AddValue(nameof(DurabilityAgentEnabled), DurabilityAgentEnabled);
+        desc.AddValue(nameof(FenceExclusiveDatabaseQueueListeners), FenceExclusiveDatabaseQueueListeners);
         desc.AddValue(nameof(Workloads), Workloads);
         desc.AddValue(nameof(NodeRole), NodeRole);
         desc.AddValue(nameof(RecoveryBatchSize), RecoveryBatchSize);

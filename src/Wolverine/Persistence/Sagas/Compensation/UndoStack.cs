@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using JasperFx.Core.Reflection;
+using Wolverine.Runtime.Handlers;
 using Wolverine.Util;
 
 // ReSharper disable once CheckNamespace
@@ -20,10 +21,18 @@ namespace Wolverine
         /// <summary>Wolverine's message type name of the message the saga was handling when it pushed this entry</summary>
         public string PushedBy { get; set; } = "";
 
-        /// <summary>Wolverine's message type name of the undo message</summary>
+        /// <summary>
+        /// Wolverine's message type name of the undo message. GH-6346: <see cref="Body" /> is read back as the message type
+        /// this name resolves to, through the same registry the inbox reads messages with, so a message type alias
+        /// (<c>opts.RegisterMessageType(typeof(NewName), "Old.Name")</c>) keeps an entry readable after its message type is
+        /// renamed or moved
+        /// </summary>
         public string MessageType { get; set; } = "";
 
-        /// <summary>The undo message's .NET type, to read <see cref="Body" /> back</summary>
+        /// <summary>
+        /// The undo message's .NET type. GH-6346: read back only when <see cref="MessageType" /> resolves to no message
+        /// type this service knows, such as an entry written before Wolverine 7.0 for a message type it never registered
+        /// </summary>
         public string DotNetType { get; set; } = "";
 
         /// <summary>The undo message, as JSON</summary>
@@ -37,9 +46,17 @@ namespace Wolverine
 
         /// <summary>
         /// The .NET type of a business reply that confirms this undo in a sequential unwind, instead of Wolverine's
-        /// acknowledgement
+        /// acknowledgement. GH-6346: read back only when <see cref="ConfirmedByMessageType" /> resolves to no message type
+        /// this service knows, such as an entry written before Wolverine 7.0
         /// </summary>
         public string? ConfirmedBy { get; set; }
+
+        /// <summary>
+        /// GH-6346. Wolverine's message type name of the business reply that confirms this undo in a sequential unwind,
+        /// resolved through the message type registry like <see cref="MessageType" />. Null on an entry written before
+        /// Wolverine 7.0, which falls back to <see cref="ConfirmedBy" />
+        /// </summary>
+        public string? ConfirmedByMessageType { get; set; }
 
         /// <summary>Sent in a sequential unwind, and waiting for its confirmation</summary>
         public bool Undoing { get; set; }
@@ -63,22 +80,55 @@ namespace Wolverine
                 DotNetType = $"{type.FullName}, {type.Assembly.GetName().Name}",
                 Body = JsonSerializer.Serialize(message, type, Json),
                 Pending = true,
-                ConfirmedBy = confirmedBy == null ? null : $"{confirmedBy.FullName}, {confirmedBy.Assembly.GetName().Name}"
+                ConfirmedBy = confirmedBy == null ? null : $"{confirmedBy.FullName}, {confirmedBy.Assembly.GetName().Name}",
+                ConfirmedByMessageType = confirmedBy?.ToMessageTypeName()
             };
         }
 
-        /// <summary>The undo message, read back from <see cref="Body" /></summary>
+        /// <summary>
+        /// The undo message, read back from <see cref="Body" /> by its <see cref="DotNetType" /> alone. Wolverine itself
+        /// resolves <see cref="MessageType" /> through its message type registry first, aliases included
+        /// </summary>
+        public object ToMessage() => ToMessage(null);
+
+        /// <summary>
+        /// GH-6346. The undo message, read back from <see cref="Body" /> as the message type <see cref="MessageType" />
+        /// resolves to in <paramref name="messageTypes" />, aliases included, else as <see cref="DotNetType" />
+        /// </summary>
         [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Undo messages are application message types, rooted by the saga that pushes them.")]
-        [UnconditionalSuppressMessage("Trimming", "IL2057", Justification = "Undo messages are application message types, rooted by the saga that pushes them.")]
         [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Undo messages are application message types, rooted by the saga that pushes them.")]
-        public object ToMessage()
+        internal object ToMessage(HandlerGraph? messageTypes)
         {
-            var type = Type.GetType(DotNetType, true)!;
+            var type = resolveType(messageTypes, MessageType, DotNetType, "undo message");
             return JsonSerializer.Deserialize(Body, type, Json)!;
         }
 
-        [UnconditionalSuppressMessage("Trimming", "IL2057", Justification = "The reply type the saga named when it pushed the entry.")]
-        internal Type? ConfirmedByType() => ConfirmedBy == null ? null : Type.GetType(ConfirmedBy, true);
+        /// <summary>
+        /// GH-6346. The business reply that confirms this undo in a sequential unwind, if the saga named one: resolved like
+        /// the undo message, by its message type name and then by its .NET type
+        /// </summary>
+        internal Type? ConfirmedByType(HandlerGraph? messageTypes)
+            => string.IsNullOrEmpty(ConfirmedByMessageType) && string.IsNullOrEmpty(ConfirmedBy)
+                ? null
+                : resolveType(messageTypes, ConfirmedByMessageType, ConfirmedBy, "reply that confirms the undo message");
+
+        // GH-6346. The message type registry first, as the inbox reads a message, then the .NET type name: an entry written
+        // before Wolverine 7.0, or a message type this service has not registered (yet)
+        [UnconditionalSuppressMessage("Trimming", "IL2057", Justification = "Undo messages and their replies are application message types, rooted by the saga that pushes them.")]
+        private static Type resolveType(HandlerGraph? messageTypes, string? messageTypeName, string? dotNetType, string what)
+        {
+            if (messageTypes != null && !string.IsNullOrEmpty(messageTypeName) &&
+                messageTypes.TryFindMessageType(messageTypeName, out var known))
+            {
+                return known;
+            }
+
+            if (!string.IsNullOrEmpty(dotNetType) && Type.GetType(dotNetType, false) is { } type) return type;
+
+            throw new InvalidOperationException(
+                $"The {what} '{(string.IsNullOrEmpty(messageTypeName) ? dotNetType : messageTypeName)}' on the undo stack (.NET type '{dotNetType}') cannot be read back: no message type is known by that name. " +
+                "If the message type was renamed or moved, register its old name as an alias with opts.RegisterMessageType(typeof(NewName), \"Old.Name\")");
+        }
 
         internal UndoEntry Clone() => (UndoEntry)MemberwiseClone();
 

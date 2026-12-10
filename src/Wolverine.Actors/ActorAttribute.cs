@@ -28,4 +28,10 @@ public sealed class ActorAttribute : Attribute
     ///     tenant's actors across the cluster.
     /// </summary>
     public bool TenantPlacement { get; set; }
+
+    /// <summary>
+    ///     GH-6339. Whether <c>IActorRegistry.PauseAsync()</c> may pause actors of this type. True by default; set it to
+    ///     false for an actor type whose messages must never be held
+    /// </summary>
+    public bool Pausable { get; set; } = true;
 }

@@ -12,6 +12,12 @@
 
         <PackageReference Include="Microsoft.NET.Test.Sdk" />
 
+        <!-- GH-6371: the DCB null-event HTTP test needs an Alba host. It lives here rather than in
+             Wolverine.Http.Tests so a [DcbModel] endpoint type stays out of the shared HTTP test
+             assembly, which every other host in that project scans. PolecatTests and FisherTests
+             do the same for their HTTP mirrors. -->
+        <PackageReference Include="Alba" />
+
         <PackageReference Include="Shouldly" />
         <PackageReference Include="xunit.v3" />
         <PackageReference Include="xunit.runner.visualstudio">
@@ -29,6 +35,7 @@
         <ProjectReference Include="..\..\Extensions\Wolverine.MessagePack\Wolverine.MessagePack.csproj" />
         <PackageReference Include="Marten.Newtonsoft" />
         <ProjectReference Include="..\Wolverine.Marten\Wolverine.Marten.csproj" />
+        <ProjectReference Include="..\..\Http\Wolverine.Http.Marten\Wolverine.Http.Marten.csproj" />
         <!-- GH-4914: the JasperFx.Events source generator that writes the emitted-events manifest
              (jasperfx#990) is 2.82.0+, newer than the copy bundled in the Marten nupkg. Reference it
              explicitly so this assembly gets it; the target below drops Marten's bundled copy, as
@@ -39,6 +46,13 @@
     <ItemGroup>
         <Compile Include="..\..\Servers.cs">
             <Link>Servers.cs</Link>
+        </Compile>
+        <!-- GH-6375: one run of this suite per server at a time (TestRunGuard) -->
+        <Compile Include="..\..\TestRunGuards\TestRunGuard.cs">
+            <Link>TestRunGuards\TestRunGuard.cs</Link>
+        </Compile>
+        <Compile Include="..\..\TestRunGuards\PostgresRunLock.cs">
+            <Link>TestRunGuards\PostgresRunLock.cs</Link>
         </Compile>
     </ItemGroup>
 

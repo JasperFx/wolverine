@@ -229,7 +229,8 @@ an [agent](/tutorials/leader-election). Use [`SingularAgent`](/tutorials/leader-
 case, or [write your own agent family](/tutorials/leader-election#writing-your-own-agent-family) when you want several
 agents spread across the cluster. Wolverine's leader assigns agents to nodes, moves them when a node goes away, and lets
 you pause or pin them. Wolverine already uses the same mechanism for Marten and Polecat projections and subscriptions,
-for [exclusive node processing](/guide/messaging/exclusive-node-processing), and for the slots that actors live in.
+for [exclusive node processing](/guide/messaging/exclusive-node-processing), and for the slots that actors live in
+(see [Pinning and Pausing a Slot](/guide/durability/actors#pinning-and-pausing-a-slot)).
 
 ## Long-Running Work
 
@@ -263,6 +264,22 @@ We'd rather be upfront about where Wolverine isn't the right tool:
   is where Orleans has been proven at scale, all the way back to Halo.
 * **Request/reply to an entity held in memory.** Wolverine can do request/reply, but it goes through a handler and the
   database, not straight to an object already sitting in memory, and request/reply between two actors can deadlock.
+
+<!-- Jeremy to review -->
+And two things you'll go looking for next that Wolverine actors don't have, with what to use instead:
+
+* **Streams.** There's no counterpart to Orleans Streams or Akka Streams, which several of the well-known samples are
+  built on (Orleans' Chirper and GPSTracker, Petabridge's crawler). In Wolverine, an actor that has something to tell
+  the world publishes a message, and whoever cares subscribes to it through ordinary [message routing](/guide/messaging/subscriptions).
+  If the actor's state is an [event stream](/guide/durability/actors#event-sourced-actors), a Marten
+  [event subscription](/guide/durability/marten/subscriptions) reads everything it appended, in order, and pushing
+  updates out to browsers is [SignalR through `WolverineFx.SignalR`](/guide/messaging/transports/signalr).
+* **Supervision.** There are no supervision trees, restart strategies or parent actors to escalate to. An actor that
+  throws is handled by Wolverine's [error handling policies](/guide/handlers/error-handling) for that message: retry,
+  retry with a cool-down, requeue, schedule a retry, or move it to the dead letter queue, and the actor's copy in memory
+  is thrown away and loaded again from storage before the retry. That's a different way to design for failure. Rather
+  than a parent deciding what to do with a crashed child, each message type says what to do when it fails, and an actor
+  that needs to react to another message failing handles `Fault<T>` like any saga.
 
 If those are your main use cases, use Orleans or Akka.NET for that part of the system. Wolverine and Marten work well
 next to an actor framework for everything around it: the durable workflows, the event store, and the messaging to and

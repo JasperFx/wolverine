@@ -68,7 +68,10 @@ internal class GlobalPartitionedRoute : IMessageRoute
             var externalEndpoint = _externalEndpoints[slot];
             var listeningAgent = runtime.Endpoints.FindListeningAgent(externalEndpoint.Uri);
 
-            if (listeningAgent != null && listeningAgent.Status == ListeningStatus.Accepting)
+            // GH-6331: a slot listener that is waiting for its database lock does not own the slot yet. The node
+            // that holds the lock still polls the shard queue, so the message has to go there too.
+            if (listeningAgent != null && listeningAgent.Status == ListeningStatus.Accepting &&
+                listeningAgent.FenceStatus.AllowsExclusiveWork())
             {
                 // Local shortcut: route directly to the companion local queue
                 return _localSlots[slot].CreateForSending(message, options, localDurableQueue, runtime, topicName);

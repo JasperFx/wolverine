@@ -95,13 +95,16 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
 
     private async Task runMailboxAsync(ActorActivation activation)
     {
+        // GH-6339. The slot's paused actors are marked paused before anything is dispatched after a handover
+        await _slot.PausesLoaded.ConfigureAwait(false);
+
         while (true)
         {
             await _gate.WaitAsync().ConfigureAwait(false);
             try
             {
                 var processed = 0;
-                while (processed < Fairness && activation.TryDequeue(out var envelope))
+                while (processed < Fairness && !activation.IsPaused && activation.TryDequeue(out var envelope))
                 {
                     processed++;
                     try
@@ -150,7 +153,20 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
             }
 
             // More arrived while this ran, or the fairness limit was reached: go to the back of the line for the gate
-            if (!activation.FinishRun()) return;
+            if (!activation.FinishRun())
+            {
+                // GH-6339. Paused while its last message ran, after the slot began to stop: let the drain finish
+                if (_completed)
+                {
+                    var abandoned = activation.AbandonHeld();
+                    if (abandoned > 0 && Interlocked.Add(ref _inFlight, -abandoned) == 0)
+                    {
+                        _completion.TrySetResult();
+                    }
+                }
+
+                return;
+            }
 
             await Task.Yield();
         }
@@ -160,6 +176,10 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
     // acknowledge. A failure leaves the reminder as it was, and it is delivered again after the retry delay
     private async Task executeReminderAsync(Envelope envelope, ActorReminder reminder)
     {
+        // GH-6333. Cancelled, replaced or purged while its tick waited here: running it now would load the actor and
+        // write the reminder's next occurrence back
+        if (!_slot.Reminders.IsCurrent(reminder)) return;
+
         try
         {
             await _pipeline.InvokeAsync(envelope, _reminderChannel).ConfigureAwait(false);
@@ -168,6 +188,14 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
         {
             _slot.Reminders.Finished(reminder, DateTimeOffset.UtcNow.Add(_reminderRetryDelay));
         }
+    }
+
+    /// <summary>
+    ///     GH-6339. Start the mailbox of an actor that was resumed with messages held
+    /// </summary>
+    public void RunResumed(ActorActivation activation)
+    {
+        _ = Task.Run(() => runMailboxAsync(activation));
     }
 
     /// <summary>
@@ -193,6 +221,14 @@ internal sealed class ActorMailboxBlock : BlockBase<Envelope>
     {
         _completed = true;
         _unaddressed.Complete();
+
+        // GH-6339. A paused actor's held messages would never finish, so the drain would wait out its timeout. They were
+        // never acknowledged, and the slot's next owner receives them again from the inbox
+        foreach (var activation in _slot.Activations)
+        {
+            var abandoned = activation.AbandonHeld();
+            if (abandoned > 0) Interlocked.Add(ref _inFlight, -abandoned);
+        }
 
         if (Volatile.Read(ref _inFlight) == 0)
         {

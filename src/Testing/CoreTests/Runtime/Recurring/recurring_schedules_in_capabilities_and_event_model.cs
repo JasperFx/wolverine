@@ -78,6 +78,9 @@ public class recurring_schedules_in_capabilities_and_event_model : IAsyncLifetim
         slice.TriggerKind.ShouldBe(TriggerKind.JobScheduler);
         slice.TriggerOrigin.ShouldNotBeNull();
         slice.TriggerOrigin.Label.ShouldBe("0 2 * * *");
+
+        // GH-6373: a cron schedule is an Automation from the trigger, as a TimeoutMessage is
+        slice.Pattern.ShouldBe(SlicePattern.Automation);
     }
 
     [Fact]

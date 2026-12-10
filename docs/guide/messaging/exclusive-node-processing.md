@@ -163,6 +163,90 @@ If you see inbox messages sitting at `owner_id = 0` for an exclusive endpoint, c
 actually running (and `Accepting`) somewhere in the cluster. Nothing else will pick them up by design.
 :::
 
+### Fencing Exclusive Database Queues <Badge type="tip" text="7.0" /> {#fencing-exclusive-database-queues}
+
+<!-- Jeremy to review -->
+An exclusive listener runs on one node because the leader assigned it there. On a message broker, the broker
+backs that up: RabbitMQ's single active consumer or a Kafka consumer group keeps a second reader out. On a
+**database queue** (PostgreSQL, SQL Server, MySQL or Oracle) the leader's assignment is the only thing in the way, and a node
+can lose track of it. A node that is hung (a long garbage collection, a starved thread pool, a paused VM), or
+cut off from the leader but not from the database, never hears that the leader moved its listener. When it
+wakes up, it goes on polling the queue beside the new owner, and for that window ordering within a group and
+one-at-a-time processing are both gone. A graceful handover is safe already; this is about the node that never
+gets told to stop.
+
+Turn on the database fence to close that window:
+
+```cs
+opts.Durability.FenceExclusiveDatabaseQueueListeners = true;
+```
+
+With the fence on, every listener on a database queue that runs on one node at a time
+(`ListenWithStrictOrdering()`, `ExclusiveNodeWithParallelism()`, `ListenOnlyAtLeader()`, and global partitioning
+slots over database queues) holds a lock for its queue that the database itself enforces, and only polls while
+it holds it:
+
+* **PostgreSQL** takes a session-level advisory lock, keyed by the queue table, on a dedicated connection.
+* **SQL Server** takes an exclusive `sp_getapplock` owned by the session, named after the queue table, on a
+  dedicated connection that is kept out of the connection pool.
+* **MySQL** takes a named lock with `GET_LOCK`, named after the queue table, on a dedicated connection.
+  <!-- Jeremy to review -->
+* **Oracle** takes an exclusive `DBMS_LOCK` lock with `release_on_commit => FALSE`, so it belongs to the session
+  and survives every pop's commit, on a dedicated connection that is kept out of the connection pool. This needs
+  a grant, see below. <!-- Jeremy to review -->
+* The listener **polls through that same connection**. If the session dies, its lock dies with it, and so does
+  any chance of a pop running on it. There is no gap between "checked the lock" and "read the queue".
+* **A new owner that can't get the lock waits.** It keeps trying on the listener's polling interval and does
+  not poll. A stale node that still holds the lock blocks the takeover instead of running beside it, and the
+  new owner starts as soon as the stale node stops or its connection goes away.
+* **A listener that loses its lock stops polling.** When the connection holding the lock fails, the listener
+  stops at once and reports itself `Unhealthy` in the agent health checks until it gets the lock back. A
+  listener waiting for a lock that another session holds reports `Degraded`.
+* While a listener does not hold its lock, it does none of the other work only an owner may do: it recovers no
+  [inbox messages](#inbox-recovery-ownership), and global partitioning sends messages for its slot through the
+  slot's queue rather than taking the local shortcut.
+
+The fence is opt-in. It costs **one database connection per fenced queue**, held by the node that owns the
+queue, plus a connection attempt per polling interval while a new owner waits. With many partitions or slots,
+or a separate database per tenant (one lock per queue per tenant database), count those connections against
+your [connection budget](/guide/durability/connection-budgets).
+
+What the fence does not cover: messages a node had already taken off the queue before it lost its lock are
+still handled on that node. The fence stops the next read, not work in progress.
+
+| Database   | Fenced?                                                                  |
+|------------|--------------------------------------------------------------------------|
+| PostgreSQL | Yes, a session-level advisory lock                                       |
+| SQL Server | Yes, a session-owned `sp_getapplock`                                     |
+| MySQL      | Yes, a session-scoped named lock (`GET_LOCK`)                            |
+| Oracle     | Yes, a session-scoped `DBMS_LOCK` lock. Needs `EXECUTE` on `SYS.DBMS_LOCK` |
+| SQLite     | No. A SQLite database file is not shared between machines to begin with |
+
+<!-- Jeremy to review -->
+On Oracle, `DBMS_LOCK` belongs to `SYS`, and `EXECUTE ANY PROCEDURE` does not reach it, so the application's
+database user needs its own grant before the fence can work:
+
+```sql
+GRANT EXECUTE ON SYS.DBMS_LOCK TO your_application_user;
+```
+
+Wolverine's Oracle leader election uses a row lock in its `wolverine_locks` table instead, which needs no grant,
+but a row lock cannot fence a queue: it lives in an open transaction, and the first pop to commit on the same
+connection would release it. Without the grant, a fenced Oracle listener never gets its lock and does not poll.
+It does not quietly run unfenced: its health check reports why, and the log names the missing grant.
+
+::: warning
+A session-level advisory lock needs a real session. Behind PgBouncer in **transaction** pooling mode, the lock
+and the next query can land on different server connections, and the fence protects nothing. Point the
+application at PostgreSQL directly, or use session pooling, before you turn the fence on.
+:::
+
+To see who holds a fence, look for the advisory lock in `pg_locks` (`locktype = 'advisory'`) on PostgreSQL; on
+SQL Server the application lock is named `wolverine-queue-fence:{schema}.{queue table}`. On MySQL, ask
+`IS_USED_LOCK('wolverine_qf:{database}.{queue table}')` (names past 64 characters are hashed). On Oracle, the lock
+is allocated as `wolverine-queue-fence:{schema}.{queue table}` in `DBMS_LOCK_ALLOCATED`.
+<!-- Jeremy to review -->
+
 ### Local Queues
 
 Exclusive node processing is not supported for local queues since they are inherently single-node:

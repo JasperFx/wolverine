@@ -189,7 +189,8 @@ public static class EventModelReport
         if (slice.Reads.Count > 0)
         {
             facts.Add($"boundary reads: {string.Join("; ", slice.Reads.Select(read))}");
-            var query = model.BoundaryQueryFor(slice);
+            // GH-6372: per tag, only the events that can carry the tag
+            var query = EventModelBoundaryQueries.For(model, slice);
             if (!query.IsEmpty)
             {
                 facts.Add($"boundary query: {string.Join("; ", query.Terms.Select(x => $"{x.Tag}: {(x.EventTypes.Count == 0 ? "(no event types)" : names(x.EventTypes))}"))}");
@@ -204,10 +205,14 @@ public static class EventModelReport
         if (slice.ReadModelTypes.Count > 0) facts.Add($"produces: {names(slice.ReadModelTypes)}");
         foreach (var external in slice.ExternalSystems) facts.Add($"external: {external.Name} ({external.Direction})");
 
-        // The user's class and method, so the reader can go straight to the code
+        // The user's class and method, so the reader can go straight to the code. GH-6372: a View is
+        // implemented by the projections that build its read model, which have no handler method
+        var projections = ProjectedBy(slice);
         facts.Add(slice.HandlerType is { } handler
             ? $"handled by: {handler.Name}{(slice.HandlerMethod is { Length: > 0 } method ? "." + method : "")}"
-            : "handled by: nothing yet");
+            : projections.Count > 0
+                ? $"handled by: {names(projections)} ({(projections.Count == 1 ? "projection" : "projections")})"
+                : "handled by: nothing yet");
         foreach (var spec in slice.Specifications)
         {
             facts.Add($"spec: {spec.Identity}");
@@ -255,8 +260,18 @@ public static class EventModelReport
             .Select(x => $"{(x.IsQuestion ? "Question" : x.Origin.ToString())}: {x.Text}").ToList();
         return new SliceReport(slice.Domain is { Length: > 0 } domain ? domain : NoDomain,
             slice.Chapter is { Length: > 0 } chapter ? chapter : NoChapter, heading, facts, hotspots,
-            slice.HandlerType is not null, slice.Specifications.Count > 0);
+            slice.HandlerType is not null || projections.Count > 0, slice.Specifications.Count > 0);
     }
+
+    /// <summary>
+    ///     GH-6372. The projections that implement a <see cref="SlicePattern.View" /> slice: its
+    ///     <see cref="EventModelSliceDescriptor.ProjectionTypes" />, which the store's projection source and
+    ///     <see cref="EventModelProjections.WithRegisteredProjections" /> fill from the registered projections, and a
+    ///     declaration's <c>Projects&lt;T&gt;()</c>. Empty for any other pattern, where a projection consumes the
+    ///     slice's events rather than implementing it.
+    /// </summary>
+    public static IReadOnlyList<TypeDescriptor> ProjectedBy(EventModelSliceDescriptor slice)
+        => slice.Pattern == SlicePattern.View ? slice.ProjectionTypes : Array.Empty<TypeDescriptor>();
 
     private static string names(IReadOnlyList<TypeDescriptor> types) => string.Join(", ", types.Select(x => x.Name));
 

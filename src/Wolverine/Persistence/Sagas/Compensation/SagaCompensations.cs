@@ -73,7 +73,7 @@ public static class SagaCompensations
             return;
         }
 
-        (saga as CompensatingSaga)?.BeginHandling();
+        (saga as CompensatingSaga)?.BeginHandling(context.Runtime);
         var result = await method.InvokeAsync(saga, fault.Message, fault.Exception, live, context).ConfigureAwait(false);
 
         if (saga is CompensatingSaga compensating)

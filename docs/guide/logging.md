@@ -633,6 +633,17 @@ public const string TooManySenderFailures = "TooManySenderFailures";
 public const string SagaId = "wolverine.saga.id";
 
 /// <summary>
+/// GH-6343. Activity tag for the identity of the actor a message is for, <c>actor://{name}/{id}</c>. On spans only,
+/// never on a metric, so a trace can be found by actor
+/// </summary>
+public const string ActorId = "wolverine.actor.id";
+
+/// <summary>
+/// GH-6343. Activity tag for the alias of the actor type a message is for
+/// </summary>
+public const string ActorAlias = "wolverine.actor.alias";
+
+/// <summary>
 /// Activity tag set when an envelope being processed carries a
 /// <see cref="Envelope.ScheduledTime"/> — i.e. it was previously
 /// scheduled for delayed delivery (saga timeout, deferred command,
@@ -1183,6 +1194,7 @@ which sets Wolverine users up for being able to export their system’s performa
 | wolverine.scheduled.count    | Observable Gauge                                                                                          | Current number of persisted scheduled messages. Tagged by `source` and `database`                                                                                                                                                                                                      |
 | wolverine.deduplication.outcomes | Counter | Number of messages handled by a `[Deduplicated]` handler, by outcome: `claimed` or `duplicate`. Tagged by `wolverine.deduplication.outcome`, `wolverine.message.type`, `wolverine.message.handler` and `source` only. See [Logical Message Deduplication](/guide/durability/idempotency#metrics-and-tracing) |
 | wolverine.http.deduplication.outcomes | Counter | Number of requests to a `[Deduplicated]` or `[DeduplicatedWithResponse]` endpoint, by outcome. Tagged by `wolverine.deduplication.outcome`, `http.route`, `http.request.method` and `source` only. See [Idempotency Keys](/guide/http/deduplication#metrics-and-tracing) |
+| wolverine.grpc.deduplication.outcomes | Counter | Number of calls to a `[Deduplicated]` gRPC method, by outcome: `claimed` or `duplicate`. Tagged by `wolverine.deduplication.outcome`, `rpc.service`, `rpc.method` and `source` only. See [gRPC deduplication](/guide/grpc/deduplication#metrics-and-tracing) |
 | wolverine.messages.received | Counter | Number of messages received from external transports |
 | wolverine.fault_publish.failures | Counter | Number of automatic `Fault<T>` publishes that failed (logged and swallowed). Tagged by `wolverine.message.type` and `exception.type` only |
 | wolverine.database.connection.count | Observable Gauge | Connections currently open on a database server. Tagged by `source` and `server`. See [Connection Budgets](/guide/durability/connection-budgets) |
@@ -1215,6 +1227,13 @@ observability tooling (the rows above that say "only" list their complete tag se
 | `tenant.id`           | The tenant id (when the message is tenant-scoped)                                       |
 | `source`              | The Wolverine `ServiceName` of the application emitting the metric                      |
 | `schedule.name`       | The `opts.Schedules` recurring schedule that published the occurrence (occurrences only) |
+
+<!-- Jeremy to review -->
+When an [actor](/guide/durability/actors) handles the message, `wolverine.execution.time`, `wolverine.messages.succeeded`,
+`wolverine.execution.failure` and `wolverine.dead_letter_queue` also carry `wolverine.actor.alias` <Badge type="tip" text="7.0" />,
+so latency and failures can be read per actor type and message type. The actor's own id is never a metric tag; it's on
+the handling span as `wolverine.actor.id`. The actor runtime's own instruments are listed in the
+[actors guide](/guide/durability/actors#metrics-and-tracing).
 
 The `wolverine.execution.failure` instrument additionally carries an `exception.type` tag. You can attach your
 own per-message tags with [`Envelope.SetMetricsTag`](#additional-metrics-tags).

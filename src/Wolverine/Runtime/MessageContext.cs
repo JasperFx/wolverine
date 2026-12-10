@@ -945,6 +945,9 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         }
 
         _rescheduled = true;
+
+        // GH-6347. A tracked session sees a retry it would time out waiting for as the message being scheduled
+        (Runtime as WolverineRuntime)?.RescheduledForRetry(Envelope, scheduledTime);
     }
 
     /// <summary>

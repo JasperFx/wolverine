@@ -106,7 +106,7 @@ public static class EventSourcedSagaSupport
             return;
         }
 
-        saga.BeginHandling();
+        saga.BeginHandling(context.Runtime);
         var result = await method.InvokeAsync(saga, fault.Message, fault.Exception, live, context).ConfigureAwait(false);
         var (events, messages) = Split(result);
 

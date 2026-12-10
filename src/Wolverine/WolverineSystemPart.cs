@@ -89,6 +89,12 @@ internal class WolverineSystemPart : SystemPartBase
             {
                 AnsiConsole.WriteLine();
             }
+
+            // GH-5671. Always, whether or not the startup warning is turned on: describe is an explicit diagnostic
+            if (await WriteUnknownStoredMessageTypesAsync())
+            {
+                AnsiConsole.WriteLine();
+            }
         }
         finally
         {
@@ -154,6 +160,75 @@ internal class WolverineSystemPart : SystemPartBase
         }
 
         writer.Flush();
+
+        return true;
+    }
+
+    /// <summary>
+    /// GH-5671. Stored messages whose message type name no handler or message type alias recognises, in every message
+    /// store. Nothing is written when there is no message store
+    /// </summary>
+    /// <param name="console">Defaults to <see cref="AnsiConsole.Console"/></param>
+    /// <returns>Whether anything was written</returns>
+    public async Task<bool> WriteUnknownStoredMessageTypesAsync(IAnsiConsole? console = null)
+    {
+        if (_runtime.Stores.Cardinality() == JasperFx.Descriptors.DatabaseCardinality.None) return false;
+
+        console ??= AnsiConsole.Console;
+
+        UnknownStoredMessageTypeReport report;
+        try
+        {
+            report = await UnknownStoredMessageTypes.FindAsync(_runtime);
+        }
+        catch (Exception e)
+        {
+            console.MarkupLine(
+                $"[yellow]Could not check the message stores for stored messages with unknown message types: {e.Message.EscapeMarkup()}[/]");
+            return true;
+        }
+
+        if (report.HasUnknownTypes)
+        {
+            var table = new Table
+            {
+                Title = new TableTitle("Stored Messages With Unknown Message Types")
+                {
+                    Style = new Style(decoration: Decoration.Bold)
+                }
+            }.AddColumns("Message Type", "Location", "Count", "Message Store", "Tenants");
+
+            foreach (var unknown in report.UnknownTypes)
+            {
+                table.AddRow(
+                    unknown.MessageType.EscapeMarkup(),
+                    unknown.Location.ToString(),
+                    unknown.Count.ToString(),
+                    $"{unknown.StoreName} ({unknown.StoreUri})".EscapeMarkup(),
+                    unknown.TenantIds.Join(", ").EscapeMarkup());
+            }
+
+            console.Write(table);
+            console.MarkupLine(
+                "[yellow]No handler or message type alias recognises these type names, so these messages cannot be handled. " +
+                $"A renamed message type is the usual cause. See {UnknownStoredMessageTypeReport.AliasDocumentationUrl.EscapeMarkup()}[/]");
+        }
+        else if (report.Failures.Count == 0)
+        {
+            console.MarkupLine("[green]Every stored message has a message type that a handler or message type alias recognises[/]");
+        }
+
+        foreach (var failure in report.Failures)
+        {
+            console.MarkupLine(
+                $"[yellow]Could not check message store '{failure.StoreName.EscapeMarkup()}' ({failure.StoreUri.ToString().EscapeMarkup()}) for unknown message types: {failure.Reason.EscapeMarkup()}[/]");
+        }
+
+        foreach (var uri in report.UncheckedStores)
+        {
+            console.MarkupLine(
+                $"[gray]Message store {uri.ToString().EscapeMarkup()} cannot count its stored messages by message type, so it was not checked[/]");
+        }
 
         return true;
     }

@@ -1,15 +1,17 @@
 using Polecat;
 using Wolverine.Polecat.Persistence.Operations;
+using Wolverine.Actors;
 using Wolverine.Persistence.Durability;
 using Wolverine.Persistence.Sagas;
 using Wolverine.SqlServer.Persistence;
 using Wolverine.Runtime;
 using MultiTenantedMessageStore = Wolverine.Persistence.Durability.MultiTenantedMessageStore;
+using Wolverine.RDBMS.Actors;
 using Wolverine.RDBMS.Outbox;
 
 namespace Wolverine.Polecat;
 
-internal class PolecatEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTransaction
+internal class PolecatEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTransaction, IActorReminderTransaction
 {
     private readonly MessageContext _context;
 
@@ -68,6 +70,21 @@ internal class PolecatEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTr
         CancellationToken token)
     {
         Session.AddTransactionParticipant(SagaHistoryParticipant.Delete(Store, sagaType, sagaId, tenantId));
+        return Task.FromResult(true);
+    }
+
+    // GH-6359: an actor's reminder changes join the transaction of the session that saves the actor, as they do on
+    // Marten. A session on a tenant database cannot reach the main store's reminder table, so there they are written
+    // right after the commit instead
+    public Task<bool> TryApplyActorReminderChangesAsync(IReadOnlyList<ActorReminderChange> changes,
+        CancellationToken token)
+    {
+        if (Store.Actors is not RdbmsActorStore actors || _context.Storage is MultiTenantedMessageStore)
+        {
+            return Task.FromResult(false);
+        }
+
+        Session.AddTransactionParticipant(new ActorReminderParticipant(actors, changes));
         return Task.FromResult(true);
     }
 

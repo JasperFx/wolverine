@@ -66,6 +66,20 @@ public static class ActorIdentity
         }
     }
 
+    /// <summary>
+    ///     GH-6343. The alias of an actor identity, <c>{name}</c> in <c>actor://{name}/...</c>, read without parsing a Uri.
+    ///     Null for anything that is not an actor identity
+    /// </summary>
+    public static string? AliasOf(string? identity)
+    {
+        const string prefix = Scheme + "://";
+        if (identity == null || !identity.StartsWith(prefix, StringComparison.Ordinal)) return null;
+
+        var end = identity.IndexOf('/', prefix.Length);
+        var alias = end < 0 ? identity[prefix.Length..] : identity[prefix.Length..end];
+        return alias.Length == 0 ? null : alias;
+    }
+
     internal static string? NormalizeTenant(string? tenantId)
     {
         if (tenantId.IsEmpty() || tenantId!.EqualsIgnoreCase(TransportConstants.Default) ||

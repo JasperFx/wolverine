@@ -39,6 +39,8 @@
     </ItemGroup>
 
     <ItemGroup>
+        <!-- GH-6359: the actor specifications of this store -->
+        <ProjectReference Include="..\..\Wolverine.Actors\Wolverine.Actors.csproj" />
         <ProjectReference Include="..\Wolverine.Polecat\Wolverine.Polecat.csproj"/>
         <ProjectReference Include="..\..\Http\Wolverine.Http.Polecat\Wolverine.Http.Polecat.csproj" />
         <ProjectReference Include="..\..\Testing\Wolverine.ComplianceTests\Wolverine.ComplianceTests.csproj" />
@@ -46,6 +48,13 @@
     <ItemGroup>
         <Compile Include="..\..\Servers.cs">
             <Link>Servers.cs</Link>
+        </Compile>
+        <!-- GH-6375: one run of this suite per server at a time (TestRunGuard) -->
+        <Compile Include="..\..\TestRunGuards\TestRunGuard.cs">
+            <Link>TestRunGuards\TestRunGuard.cs</Link>
+        </Compile>
+        <Compile Include="..\..\TestRunGuards\SqlServerRunLock.cs">
+            <Link>TestRunGuards\SqlServerRunLock.cs</Link>
         </Compile>
     </ItemGroup>
 

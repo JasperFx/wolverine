@@ -388,7 +388,14 @@ const config: UserConfig<DefaultTheme.Config> = {
                         {text: 'Troubleshooting and Leadership Election', link: '/guide/durability/leadership-and-troubleshooting'},
                         {text: 'Connection Budgets', link: '/guide/durability/connection-budgets'},
                         {text: 'Node Roles: HTTP, Messaging and Durability Nodes', link: '/guide/durability/node-roles'},
-                        {text: 'Sagas', link: '/guide/durability/sagas'},
+                        {text: 'Sagas', link: '/guide/durability/sagas', collapsed: true, items: [
+                                {text: 'Building Sagas: A Tutorial', link: '/guide/durability/saga-tutorial'},
+                                {text: 'Sagas for Temporal and Durable Functions Users', link: '/guide/durability/sagas-for-workflow-users'},
+                                {text: 'Saga Patterns', link: '/guide/durability/saga-patterns'},
+                                {text: 'Compensation in Practice', link: '/guide/durability/saga-compensation'},
+                                {text: 'Fan-Out, Fan-In and Sizing', link: '/guide/durability/saga-fan-in'},
+                                {text: 'Changing Sagas That Are Still Running', link: '/guide/durability/changing-running-sagas'},
+                            ]},
                         {text: 'Event-Sourced Sagas', link: '/guide/durability/event-sourced-sagas'},
                         {text: 'Actors', link: '/guide/durability/actors'},
                         {text: 'Unit Testing Aggregate Handlers', link: '/guide/durability/unit-testing-aggregate-handlers'},
@@ -408,7 +415,9 @@ const config: UserConfig<DefaultTheme.Config> = {
                                 {text: 'Multi-Tenancy and Marten', link: '/guide/durability/marten/multi-tenancy'},
                                 {text: 'Ancillary Marten Stores', link: '/guide/durability/marten/ancillary-stores'},
                             ]},
-                        {text: 'Fisher Integration', link: '/guide/durability/fisher/'},
+                        {text: 'Fisher Integration', link: '/guide/durability/fisher/', collapsed: true, items: [
+                                {text: 'Transactional Outbox Support', link: '/guide/durability/fisher/outbox'},
+                            ]},
                         {text: 'Polecat Integration', link: '/guide/durability/polecat/', collapsed: true, items: [
                                 {text: 'Transactional Middleware', link: '/guide/durability/polecat/transactional-middleware'},
                                 {text: 'Transactional Outbox Support', link: '/guide/durability/polecat/outbox'},

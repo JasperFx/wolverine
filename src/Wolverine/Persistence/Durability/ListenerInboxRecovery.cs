@@ -265,10 +265,13 @@ internal class ListenerInboxRecoveryLoop : IDisposable
     private readonly ListenerInboxRecovery _recovery;
     private readonly TimeSpan _pollingTime;
     private readonly Task _task;
+    private readonly Func<bool> _mayRecover;
 
-    public ListenerInboxRecoveryLoop(IWolverineRuntime runtime, IListenerCircuit circuit, ILogger logger)
+    public ListenerInboxRecoveryLoop(IWolverineRuntime runtime, IListenerCircuit circuit, ILogger logger,
+        Func<bool>? mayRecover = null)
     {
         _circuit = circuit;
+        _mayRecover = mayRecover ?? (() => true);
         _logger = logger;
         _recovery = new ListenerInboxRecovery(runtime, circuit, logger);
         _pollingTime = runtime.DurabilitySettings.ScheduledJobPollingTime;
@@ -281,7 +284,8 @@ internal class ListenerInboxRecoveryLoop : IDisposable
     {
         while (!token.IsCancellationRequested)
         {
-            if (_circuit.Status != ListeningStatus.Accepting)
+            // GH-6331: a fenced listener without its database lock is not the owner, whatever its status says
+            if (_circuit.Status != ListeningStatus.Accepting || !_mayRecover())
             {
                 // The circuit is latched, paused, or stopped. Keep the loop alive so a Restarter-driven
                 // recovery of the *listener* resumes inbox recovery without any extra wiring.

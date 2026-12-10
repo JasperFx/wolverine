@@ -1312,6 +1312,11 @@ public partial class HandlerGraph : ICodeFileCollectionWithServices, IWithFailur
     {
         if (runtime.Options.Transports.AllEndpoints().Any(x => x.IsListener && x.MessageType == faultType)) return true;
 
+        // GH-6345. An actor's Fault<T> is routed to the actor's slot only because UseActors() adds every message type an
+        // actor handles to the actor topology, and that route is terminating. It is not the application subscribing to
+        // the fault of its own accord, and nothing publishes the fault to it unless fault events are on
+        if (runtime.Actors?.HandlesMessage(faultType) == true) return false;
+
         // A local queue is where the saga's own handler for Fault<T> runs anyway, so only a route elsewhere counts
         return runtime.RoutingFor(faultType).Routes
             .Any(x => x.Describe().Endpoint.Scheme != TransportConstants.Local);

@@ -41,7 +41,16 @@ internal sealed class ActorRuntime : IActorsRuntime
                 _byMessageType = _byMessageType.AddOrUpdate(messageType, [..existing, type]);
             }
         }
+
+        // GH-6343
+        Metrics = new ActorMetrics(this, runtime.Meter, runtime.Options.ServiceName);
+        foreach (var slot in AllSlots()) slot.Metrics = Metrics;
     }
+
+    /// <summary>
+    ///     GH-6343. The actor runtime's instruments
+    /// </summary>
+    public ActorMetrics Metrics { get; }
 
     public WolverineRuntime Runtime { get; }
     public ActorOptions Options { get; }
@@ -94,6 +103,7 @@ internal sealed class ActorRuntime : IActorsRuntime
                 type = new ActorType(chain.SagaType, topology)
                 {
                     IdleTimeout = typeOptions.IdleTimeout,
+                    ExpectProgressWithin = typeOptions.ExpectProgressWithin ?? actorOptions.ExpectProgressWithin,
 
                     // GH-5632. Explicit, or as long as the actor type keeps its completed saga state
                     KeepCompletedFor = typeOptions.KeepCompletedFor ?? SagaRetention.ExplicitFor(chain.SagaType) ??
@@ -188,15 +198,19 @@ internal sealed class ActorRuntime : IActorsRuntime
             Alias = type.Alias,
             TenantPlacement = type.TenantPlacement,
             IsEventSourced = actorType.CanBeCastTo<EventSourcedActor>(),
+            Pausable = type.Pausable,
             IdleTimeout = type.IdleTimeout,
             KeepCompletedFor = type.KeepCompletedFor,
+            ExpectProgressWithin = type.ExpectProgressWithin,
             Topology = new ActorTopologyDescriptor
             {
                 Name = topology.Name,
                 SlotCount = topology.Slots.Length,
                 HasOwnSlots = !ReferenceEquals(topology, Options.Topology),
                 MaxConcurrentActorsPerSlot = topology.MaxConcurrentActorsPerSlot,
-                SlotEndpoints = topology.Slots.Select(x => x.External.Uri.ToString()).ToList()
+                SlotEndpoints = topology.Slots.Select(x => x.External.Uri.ToString()).ToList(),
+                SlotAgents = topology.Slots
+                    .Select(x => Wolverine.Runtime.Agents.ExclusiveListenerAgent.AgentUriFor(x.External).ToString()).ToList()
             }
         };
 
@@ -270,6 +284,43 @@ internal sealed class ActorRuntime : IActorsRuntime
     }
 
     /// <summary>
+    ///     GH-6339. Hold one actor still on this node, when this node owns its slot. A slot this node does not own reads
+    ///     the pause from the registry row when it starts here
+    /// </summary>
+    public void PauseLocally(string identity, string? reason)
+    {
+        if (!TryResolve(identity, out var type, out _, out var tenant)) return;
+
+        var slot = SlotFor(type, identity, tenant);
+        if (!slot.IsOwned) return;
+
+        slot.Activate(identity).Pause(reason);
+    }
+
+    /// <summary>
+    ///     GH-6339. Let one actor's mailbox go again on this node, and run what it held
+    /// </summary>
+    public void ResumeLocally(string identity)
+    {
+        if (!TryResolve(identity, out var type, out _, out var tenant)) return;
+
+        var slot = SlotFor(type, identity, tenant);
+        if (!slot.TryFind(identity, out var activation)) return;
+
+        // An owned slot always has its mailbox block
+        if (activation.Resume()) slot.Mailbox?.RunResumed(activation);
+    }
+
+    /// <summary>
+    ///     GH-6259 / GH-6337. The latest progress of an actor's long-running step on this node, or null
+    /// </summary>
+    public ActorProgress? LocalProgressOf(string identity)
+    {
+        if (!TryResolve(identity, out var type, out _, out var tenant)) return null;
+        return SlotFor(type, identity, tenant).TryFind(identity, out var activation) ? activation.Progress : null;
+    }
+
+    /// <summary>
     ///     GH-6256. Record an actor in the registry after its first successful commit on this node. Never throws: the
     ///     message already succeeded, and a failed write is tried again by the actor's next message
     /// </summary>
@@ -309,7 +360,11 @@ internal sealed class ActorRuntime : IActorsRuntime
     /// </summary>
     internal async ValueTask CompleteAsync(string identity, CancellationToken token)
     {
-        if (!Store.Enabled) return;
+        if (!Store.Enabled)
+        {
+            if (ActorIdentity.AliasOf(identity) is { } completed) Metrics.Completed(completed);
+            return;
+        }
 
         try
         {
@@ -320,6 +375,8 @@ internal sealed class ActorRuntime : IActorsRuntime
                 : null;
 
             await Store.CompleteAsync(identity, now, keepUntil, token).ConfigureAwait(false);
+
+            if (ActorIdentity.AliasOf(identity) is { } alias) Metrics.Completed(alias);
         }
         catch (Exception e) when (!token.IsCancellationRequested)
         {
@@ -358,25 +415,46 @@ internal sealed class ActorRuntime : IActorsRuntime
     }
 
     /// <summary>
-    ///     GH-6256. Forget every actor of a tenant: its registry rows here, and its copies on this node
+    ///     GH-6256. Forget every actor of a tenant: its registry rows here, and its copies and reminders on this node
     /// </summary>
     public async Task<int> PurgeTenantAsync(string tenantId, CancellationToken token)
     {
         var tenant = ActorIdentity.NormalizeTenant(tenantId);
         if (tenant == null) return 0;
 
+        EvictTenantLocally(tenant);
+
+        return Store.Enabled ? await Store.DeleteTenantAsync(tenant, token).ConfigureAwait(false) : 0;
+    }
+
+    /// <summary>
+    ///     GH-6333. Drop every actor of a tenant from this node's memory, with the reminders its slots hold in memory for
+    ///     them, so a purged actor's reminder never comes due again here. Returns how many actors were dropped
+    /// </summary>
+    public int EvictTenantLocally(string tenantId)
+    {
+        var tenant = ActorIdentity.NormalizeTenant(tenantId);
+        if (tenant == null) return 0;
+
+        var evicted = 0;
         foreach (var slot in AllSlots())
         {
+            slot.Reminders.RemoveTenant(tenant);
+
             foreach (var activation in slot.Activations.ToArray())
             {
                 if (TryResolve(activation.ActorUri, out _, out _, out var actorTenant) && actorTenant == tenant)
                 {
                     activation.Evict();
+
+                    // One still busy with a message stays until it finishes, and registers again if it goes on
+                    activation.IsRegistered = false;
                     slot.TryRemoveIdle(activation, true);
+                    evicted++;
                 }
             }
         }
 
-        return Store.Enabled ? await Store.DeleteTenantAsync(tenant, token).ConfigureAwait(false) : 0;
+        return evicted;
     }
 }

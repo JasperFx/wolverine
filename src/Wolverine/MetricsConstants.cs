@@ -85,6 +85,41 @@ public class MetricsConstants
     // per chain, since each chain claims its own id (GH-5133).
     public const string MessageDeduplicationOutcomes = "wolverine.deduplication.outcomes";
 
+    // GH-6343. The actor runtime. Every tag is bounded by configuration: the actor alias, the slot topology and slot
+    // index, the reminder name, the passivation reason and the step transition. The actor id and the tenant are
+    // deliberately never metric tags; the id is a tag on the handling span only (WolverineTracing.ActorId)
+    public const string ActorsLoaded = "wolverine.actors.loaded";
+    public const string ActorActivations = "wolverine.actors.activations";
+    public const string ActorPassivations = "wolverine.actors.passivations";
+    public const string ActorCompletions = "wolverine.actors.completions";
+    public const string ActorLoadFailures = "wolverine.actors.load_failures";
+    public const string ActorMailboxDepth = "wolverine.actors.mailbox.depth";
+    public const string ActorMailboxWait = "wolverine.actors.mailbox.wait";
+    public const string ActorRemindersFired = "wolverine.actors.reminders.fired";
+    public const string ActorReminderLateness = "wolverine.actors.reminders.lateness";
+    public const string ActorStepsRunning = "wolverine.actors.steps.running";
+    public const string ActorStepsEnded = "wolverine.actors.steps.ended";
+
+    public const string Actors = "Actors";
+    public const string Reminders = "Reminders";
+    public const string Steps = "Steps";
+
+    /// <summary>GH-6343. The actor type's alias, on the actor instruments and on the handling instruments of an actor's messages</summary>
+    public const string ActorAliasKey = "wolverine.actor.alias";
+    public const string ActorTopologyKey = "wolverine.actor.topology";
+    public const string ActorSlotKey = "wolverine.actor.slot";
+    public const string ActorPassivationReasonKey = "wolverine.actor.passivation.reason";
+    public const string ActorReminderKey = "wolverine.actor.reminder";
+    public const string ActorStepTransitionKey = "wolverine.actor.step.transition";
+
+    // GH-5831. One measurement per gRPC call to a [Deduplicated] method that was refused as a duplicate or kept its
+    // claim, tagged with DeduplicationOutcomeKey, RpcServiceKey and RpcMethodKey. The gRPC twin of DeduplicationOutcomes.
+    public const string GrpcDeduplicationOutcomes = "wolverine.grpc.deduplication.outcomes";
+
+    // The OpenTelemetry RPC semantic convention names for the fully qualified gRPC service and the method within it
+    public const string RpcServiceKey = "rpc.service";
+    public const string RpcMethodKey = "rpc.method";
+
     public const string MessageHandlerKey = "wolverine.message.handler";
     public const string DatabaseKey = "database";
     public const string ServerKey = "server";

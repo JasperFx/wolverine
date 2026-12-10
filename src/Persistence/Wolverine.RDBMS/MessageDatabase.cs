@@ -216,7 +216,8 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
         if (settings.EnableActors && Role == MessageStoreRole.Main && ActorsSupported)
         {
             Actors = new Actors.RdbmsActorStore(_dataSource, QuotedTableNameFor(DatabaseConstants.ActorsTableName),
-                QuotedTableNameFor(DatabaseConstants.ActorRemindersTableName), IsUniqueConstraintViolation);
+                QuotedTableNameFor(DatabaseConstants.ActorRemindersTableName), IsUniqueConstraintViolation,
+                ActorQueriesPageWithLimit);
         }
 
         // GH-3475. The broker's handles on natively scheduled messages: Main store only, behind its opt-in, and only
@@ -321,6 +322,12 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
     /// GH-6256. Does this provider create the actor registry tables? PostgreSQL and SQL Server do
     /// </summary>
     protected virtual bool ActorsSupported => false;
+
+    /// <summary>
+    /// GH-6359. Does this provider page the actor registry with <c>limit ... offset</c> rather than the standard
+    /// <c>offset ... fetch next</c> that PostgreSQL and SQL Server accept?
+    /// </summary>
+    protected virtual bool ActorQueriesPageWithLimit => false;
 
     /// <inheritdoc />
     public Wolverine.Actors.IActorStore Actors { get; private set; } = Wolverine.Actors.NullActorStore.Instance;

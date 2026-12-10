@@ -7,6 +7,7 @@ using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Http;
 using Wolverine.Logging;
 using Wolverine.Runtime;
+using Wolverine.Util;
 
 namespace Wolverine.Http.CodeGen;
 
@@ -67,7 +68,7 @@ internal class TagHttpHandlerFrame : SyncFrame
         // One chained statement, so the request span is looked up once
         var handlerTypeName = _chain.Method.HandlerType.FullNameInCode();
         writer.WriteLine(
-            $"{MessageActivityVariable.UsageFor(_activity)}?{tags($"\"{handlerTypeName}\"", _httpContext?.Usage)};");
+            $"{MessageActivityVariable.UsageFor(_activity)}?{tags(handlerTypeName.ToStringLiteral(), _httpContext?.Usage)};");
 
         Next?.GenerateCode(method, writer);
     }
@@ -77,7 +78,7 @@ internal class TagHttpHandlerFrame : SyncFrame
         var handlerTypeName = _chain.Method.HandlerType.FSharpName();
         var current = MessageActivityVariable.FSharpUsageFor(_activity);
         writer.Write(
-            $"if not (isNull {current}) then {current}{tags($"\"{handlerTypeName}\"", _httpContext?.FSharpUsage)} |> ignore");
+            $"if not (isNull {current}) then {current}{tags(handlerTypeName.ToStringLiteral(), _httpContext?.FSharpUsage)} |> ignore");
 
         Next?.GenerateFSharpCode(method, writer);
     }
@@ -86,9 +87,11 @@ internal class TagHttpHandlerFrame : SyncFrame
     {
         var tags = $".{nameof(Activity.SetTag)}(\"{WolverineTracing.HandlerType}\", {handlerTypeName})";
 
+        // A route pattern may hold a backslash or a quote, as in a regex constraint, or a backtick, which
+        // SourceWriter rewrites (GH-6323). The escaped literal reads the same in C# and F#.
         if (routePattern() is { } route)
         {
-            tags += $".{nameof(Activity.SetTag)}(\"{HttpRoute}\", {literal(route)})";
+            tags += $".{nameof(Activity.SetTag)}(\"{HttpRoute}\", {route.ToStringLiteral()})";
         }
 
         return tags + $".{nameof(Activity.SetTag)}(\"{HttpRequestMethod}\", {httpMethod(httpContextUsage)})";
@@ -98,14 +101,7 @@ internal class TagHttpHandlerFrame : SyncFrame
     private string httpMethod(string? httpContextUsage)
     {
         return singleHttpMethod() is { } single
-            ? literal(single)
+            ? single.ToStringLiteral()
             : $"{httpContextUsage}.{nameof(HttpContext.Request)}.{nameof(HttpRequest.Method)}";
-    }
-
-    // A route pattern may hold characters that would end or escape a string literal, as in a regex
-    // constraint. The escaping is the same in C# and F#.
-    private static string literal(string value)
-    {
-        return $"\"{value.Replace("\\", "\\\\").Replace("\"", "\\\"")}\"";
     }
 }

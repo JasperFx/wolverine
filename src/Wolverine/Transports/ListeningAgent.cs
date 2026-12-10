@@ -75,6 +75,13 @@ public interface IListeningAgent : IListenerCircuit
     /// treat it as unhealthy. Default false for implementations that don't track it.
     /// </summary>
     bool ReceiverHasFaulted => false;
+
+    /// <summary>
+    /// GH-6331. Whether this listener holds the database lock that fences an exclusive database queue. Only
+    /// <see cref="ListenerFenceStatus.NotFenced"/> and <see cref="ListenerFenceStatus.Held"/> allow the work only
+    /// the owner of an exclusive listener may do.
+    /// </summary>
+    ListenerFenceStatus FenceStatus => ListenerFenceStatus.NotFenced;
 }
 
 public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForErrorPolicy
@@ -183,6 +190,11 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
     // thing BackPressureAgent has to notice it by. ReceiverWithRules is installed for any incoming envelope rule,
     // which includes a bare endpoint-level MessageType or TenantId, so "behind a wrapper" is the common case.
     public bool ReceiverHasFaulted => _receiver?.Unwrap() is IFaultTrackingReceiver { HasFaulted: true };
+
+    /// <summary>
+    /// GH-6331. See <see cref="IListeningAgent.FenceStatus"/>.
+    /// </summary>
+    public ListenerFenceStatus FenceStatus => Listener is IFencedListener fenced ? fenced.FenceStatus : ListenerFenceStatus.NotFenced;
 
     // GH-4186: IHasQueueDepth, not ILocalQueue. InlineReceiver and NativeAckReceiver both maintain a depth over
     // the same kind of block a BufferedReceiver does, but neither is a local queue -- deliberately, because a
@@ -1095,7 +1107,7 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         if (Endpoint is { Mode: EndpointMode.Durable, IsSingleNodeListener: true })
         {
             _inboxRecovery?.SafeDispose();
-            _inboxRecovery = new ListenerInboxRecoveryLoop(_runtime, this, _logger);
+            _inboxRecovery = new ListenerInboxRecoveryLoop(_runtime, this, _logger, holdsFence);
         }
 
         startCompanionQueueInboxRecoveryIfNecessary();
@@ -1126,8 +1138,15 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
             { Endpoint.Mode: EndpointMode.Durable } companion) return;
 
         _companionInboxRecovery?.SafeDispose();
-        _companionInboxRecovery = new ListenerInboxRecoveryLoop(_runtime, companion, _logger);
+        _companionInboxRecovery = new ListenerInboxRecoveryLoop(_runtime, companion, _logger, holdsFence);
     }
+
+    /// <summary>
+    /// GH-6331. A fenced listener that is waiting for its lock, or has lost it, is not the owner as far as the
+    /// database is concerned, so it recovers nothing, for its own address or its companion queue's: the node that
+    /// holds the lock may still be working through those messages.
+    /// </summary>
+    private bool holdsFence() => FenceStatus.AllowsExclusiveWork();
 
     private void stopInboxRecovery()
     {
