@@ -9,6 +9,7 @@ using Wolverine.ErrorHandling;
 using Wolverine.Persistence;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Agents;
 using Wolverine.Runtime.Handlers;
 
 namespace Wolverine.Actors;
@@ -475,16 +476,71 @@ internal sealed class ActorRuntime : IActorsRuntime
     }
 
     /// <summary>
-    ///     GH-6256. Forget every actor of a tenant: its registry rows here, and its copies and reminders on this node
+    ///     GH-6256. Forget every actor of a tenant: its copies and reminders on every live node, then its registry and
+    ///     reminder rows. Run by <see cref="IActorRegistry.PurgeTenantAsync" /> and by a tenant deregistration (GH-5840),
+    ///     which an operator tool runs on each node in turn
     /// </summary>
     public async Task<int> PurgeTenantAsync(string tenantId, CancellationToken token)
     {
         var tenant = ActorIdentity.NormalizeTenant(tenantId);
         if (tenant == null) return 0;
 
+        // GH-6333 / GH-6412 / GH-6416. Every node drops its own copies and their in-memory reminders, and marks the
+        // messages it is still running for them, before the rows go. A message that commits after the rows are deleted
+        // then takes its reminders back itself. Each node of a deregistration does all of it, so the first one to run
+        // already covers the others
         EvictTenantLocally(tenant);
 
+        var answers = await AskEveryPeerAsync<ActorTenantPurgeApplied>(new ApplyActorTenantPurge(tenant),
+            $"drop the actors of purged tenant {tenant}", token).ConfigureAwait(false);
+        if (UnreachedIn(answers) is { } unreached)
+        {
+            Runtime.Logger.LogWarning(
+                "Purging actor tenant {TenantId}, but node(s) {Nodes} could not be reached and may still hold its actors and reminders in memory until their slots next start",
+                tenant, unreached);
+        }
+
         return Store.Enabled ? await Store.DeleteTenantAsync(tenant, token).ConfigureAwait(false) : 0;
+    }
+
+    /// <summary>
+    ///     GH-6405 / GH-6412. Ask every other live node, all at once, and wait for each one's acknowledgement. Empty outside
+    ///     Balanced mode, where this node is the only one. A node that cannot be reached answers null
+    /// </summary>
+    internal async Task<(WolverineNode Node, TAnswer? Answer)[]> AskEveryPeerAsync<TAnswer>(IAgentCommand command,
+        string what, CancellationToken token) where TAnswer : class
+    {
+        if (Runtime.NodeController == null || Runtime.Options.Durability.Mode != DurabilityMode.Balanced) return [];
+
+        var nodes = await Runtime.Storage.Nodes.LoadAllNodesAsync(token).ConfigureAwait(false);
+        var staleTime = DateTimeOffset.UtcNow.Subtract(Runtime.Options.Durability.StaleNodeTimeout);
+        var peers = nodes
+            .Where(x => x.NodeId != Runtime.Options.UniqueNodeId && x.ControlUri != null && x.LastHealthCheck >= staleTime)
+            .ToArray();
+
+        return await Task.WhenAll(peers.Select(async node =>
+        {
+            try
+            {
+                var answer = await Runtime.Agents.InvokeAsync<TAnswer>(new NodeDestination(node.NodeId, node.ControlUri!),
+                    command, 10.Seconds()).WaitAsync(token).ConfigureAwait(false);
+                return (node, answer);
+            }
+            catch (Exception e) when (!token.IsCancellationRequested)
+            {
+                Runtime.Logger.LogWarning(e, "Could not ask node {Node} to {What}", node.AssignedNodeNumber, what);
+                return (node, (TAnswer?)null);
+            }
+        })).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    ///     GH-6405. The assigned numbers of the nodes that could not be reached, or null when every node answered
+    /// </summary>
+    internal static string? UnreachedIn<TAnswer>((WolverineNode Node, TAnswer? Answer)[] answers) where TAnswer : class
+    {
+        var unreached = answers.Where(x => x.Answer == null).Select(x => x.Node.AssignedNodeNumber.ToString()).ToArray();
+        return unreached.Length == 0 ? null : unreached.Join(", ");
     }
 
     /// <summary>

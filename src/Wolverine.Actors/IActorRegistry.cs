@@ -466,28 +466,9 @@ internal sealed class ActorRegistry : IActorRegistry
             $"Asked actor {identity} to {verb}, behind the messages already in its mailbox");
     }
 
-    public async Task<int> PurgeTenantAsync(string tenantId, CancellationToken token = default)
-    {
-        var tenant = ActorIdentity.NormalizeTenant(tenantId);
-        if (tenant == null) return 0;
-
-        // GH-6333 / GH-6412. A tenant's actors are spread over every node's slots, so every node drops its own copies and
-        // their in-memory reminders, and marks the messages it is still running for them, before the rows go. A message
-        // that commits after the rows are deleted then takes its reminders back itself
-        actors.EvictTenantLocally(tenant);
-
-        var answers = await askEveryPeerAsync<ActorTenantPurgeApplied>(new ApplyActorTenantPurge(tenant),
-            $"drop the actors of purged tenant {tenant}", token);
-        var unreached = unreachedIn(answers);
-        if (unreached != null)
-        {
-            _runtime.Logger.LogWarning(
-                "Purging actor tenant {TenantId}, but node(s) {Nodes} could not be reached and may still hold its actors and reminders in memory until their slots next start",
-                tenant, unreached);
-        }
-
-        return actors.Store.Enabled ? await actors.Store.DeleteTenantAsync(tenant, token) : 0;
-    }
+    // GH-6333 / GH-6412 / GH-6416. The same purge a tenant deregistration runs on each node
+    public Task<int> PurgeTenantAsync(string tenantId, CancellationToken token = default) =>
+        actors.PurgeTenantAsync(tenantId, token);
 
     public Task<IReadOnlyList<ActorReminder>> RemindersAsync(Uri actor, CancellationToken token = default)
     {
@@ -579,55 +560,14 @@ internal sealed class ActorRegistry : IActorRegistry
 
         // Every live node rather than the owner the persisted assignments name, which lag behind a handover: only the
         // node whose slot listener runs right now applies it
-        var answers = await askEveryPeerAsync<ActorPauseApplied>(new ApplyActorPause(identity, paused, reason),
+        var answers = await actors.AskEveryPeerAsync<ActorPauseApplied>(new ApplyActorPause(identity, paused, reason),
             $"{(paused ? "pause" : "resume")} actor {identity}", token);
         if (answers.Any(x => x.Answer?.OwnsSlot == true)) return null;
 
-        var unreached = unreachedIn(answers);
+        var unreached = ActorRuntime.UnreachedIn(answers);
         return unreached == null
             ? null
             : $". Node(s) {unreached} could not be reached; if one of them owns the actor's slot, it applies this when the slot next starts";
-    }
-
-    // GH-6405 / GH-6412. Ask every other live node, all at once, and wait for each one's acknowledgement. Empty outside
-    // Balanced mode, where this node is the only one. A node that cannot be reached answers null
-    private async Task<(WolverineNode Node, TAnswer? Answer)[]> askEveryPeerAsync<TAnswer>(IAgentCommand command,
-        string what, CancellationToken token) where TAnswer : class
-    {
-        if (_runtime is not WolverineRuntime { NodeController: not null } wolverine ||
-            wolverine.Options.Durability.Mode != DurabilityMode.Balanced)
-        {
-            return [];
-        }
-
-        var nodes = await wolverine.Storage.Nodes.LoadAllNodesAsync(token);
-        var staleTime = DateTimeOffset.UtcNow.Subtract(wolverine.Options.Durability.StaleNodeTimeout);
-        var peers = nodes
-            .Where(x => x.NodeId != wolverine.Options.UniqueNodeId && x.ControlUri != null && x.LastHealthCheck >= staleTime)
-            .ToArray();
-
-        var answers = await Task.WhenAll(peers.Select(async node =>
-        {
-            try
-            {
-                var answer = await _runtime.Agents.InvokeAsync<TAnswer>(new NodeDestination(node.NodeId, node.ControlUri!),
-                    command, 10.Seconds()).WaitAsync(token);
-                return (node, answer);
-            }
-            catch (Exception e) when (!token.IsCancellationRequested)
-            {
-                _runtime.Logger.LogWarning(e, "Could not ask node {Node} to {What}", node.AssignedNodeNumber, what);
-                return (node, (TAnswer?)null);
-            }
-        }));
-
-        return answers;
-    }
-
-    private static string? unreachedIn<TAnswer>((WolverineNode Node, TAnswer? Answer)[] answers) where TAnswer : class
-    {
-        var unreached = answers.Where(x => x.Answer == null).Select(x => x.Node.AssignedNodeNumber.ToString()).ToArray();
-        return unreached.Length == 0 ? null : unreached.Join(", ");
     }
 
     public Task<ActorControlResult> CancelReminderAsync(Uri actor, string name, CancellationToken token = default) =>
@@ -684,7 +624,7 @@ internal sealed class ActorRegistry : IActorRegistry
         }
 
         // GH-6412. Not running here. The node that runs it cancels it, and this answers once it has
-        var answers = await askEveryPeerAsync<ActorStepCancelApplied>(new ApplyActorStepCancel(identity),
+        var answers = await actors.AskEveryPeerAsync<ActorStepCancelApplied>(new ApplyActorStepCancel(identity),
             $"cancel the running step of actor {identity}", token);
 
         var running = answers.FirstOrDefault(x => x.Answer?.Cancelled == true);
@@ -694,7 +634,7 @@ internal sealed class ActorRegistry : IActorRegistry
                 $"Cancelled the running step of actor {identity} on node {running.Node.AssignedNodeNumber}");
         }
 
-        var unreached = unreachedIn(answers);
+        var unreached = ActorRuntime.UnreachedIn(answers);
         return new ActorControlResult(actor, ActorControlOutcome.Refused, unreached == null
             ? $"Actor {identity} is not running a step on any node"
             : $"Actor {identity} is not running a step on any node that answered. Node(s) {unreached} could not be reached");
