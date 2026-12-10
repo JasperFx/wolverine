@@ -170,6 +170,36 @@ internal sealed class ActorSlotReminders
             entry.RetryAt = retryAt;
         }
     }
+
+    /// <summary>
+    ///     GH-6410. When the earliest reminder not already on its way comes due, skipping the reminders of the actors
+    ///     <paramref name="isHeld" /> says are held still (paused). Null for none
+    /// </summary>
+    public DateTimeOffset? NextDue(Func<string, bool> isHeld)
+    {
+        lock (_locker)
+        {
+            DateTimeOffset? next = null;
+            foreach (var entry in _entries.Values)
+            {
+                if (entry.InFlight || isHeld(entry.Reminder.ActorUri)) continue;
+                if (next == null || entry.DueAt < next) next = entry.DueAt;
+            }
+
+            return next;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6410. Whether a delivered reminder's message has not finished yet
+    /// </summary>
+    public bool AnyInFlight
+    {
+        get
+        {
+            lock (_locker) return _entries.Values.Any(x => x.InFlight);
+        }
+    }
 }
 
 /// <summary>
@@ -195,7 +225,7 @@ internal static class ActorReminderTicks
             Destination = slot.Companion.Uri,
             Serializer = runtime.Options.DefaultSerializer,
             ContentType = runtime.Options.DefaultSerializer.ContentType,
-            SentAt = DateTimeOffset.UtcNow,
+            SentAt = actors.Clock.GetUtcNow(),
             ActorReminderTick = reminder
         };
 

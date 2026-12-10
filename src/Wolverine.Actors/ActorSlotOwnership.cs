@@ -203,12 +203,14 @@ internal sealed class ActorSlotOwnership
         var polling = actors.Options.ReminderPollingTime;
         if (polling <= TimeSpan.Zero) return;
 
+        // GH-6410. The poll runs on real time, like the scheduled message pollers, and judges what is due on the
+        // application's clock, so a test clock moved forward is noticed at the next poll
         using var timer = new PeriodicTimer(polling);
         try
         {
             while (await timer.WaitForNextTickAsync(token))
             {
-                FireDueReminders(DateTimeOffset.UtcNow);
+                FireDueReminders(_slot.Clock.GetUtcNow());
             }
         }
         catch (OperationCanceledException)

@@ -473,8 +473,30 @@ internal partial class TrackedSession : ITrackedSession
 
     private async Task playWindowAsync(IMessageContext context, DateTimeOffset windowEnd, bool playInline)
     {
-        while (pendingScheduled().FirstOrDefault(x => x.DueAt <= windowEnd) is { } next)
+        var actors = actorsOnTheSessionClock();
+        DateTimeOffset? stalledAt = null;
+
+        while (true)
         {
+            var next = pendingScheduled().FirstOrDefault(x => x.DueAt <= windowEnd);
+
+            // GH-6410. Actor reminders are held in their slot's memory rather than scheduled as messages, so they are
+            // played in due order with the scheduled messages: the clock moves to the reminder's due time and the
+            // slot delivers it into its actor's mailbox. A reminder that could not be delivered at this instant (its
+            // actor's slot is stopping) is not tried again until the clock moves on
+            if (actors?.NextReminderDue() is { } reminderDue && reminderDue <= windowEnd &&
+                (next == null || reminderDue <= next.DueAt) &&
+                !(stalledAt == clock.Now && reminderDue <= clock.Now))
+            {
+                clock.AdvanceTo(reminderDue);
+                if (actors.FireDueReminders() == 0) stalledAt = clock.Now;
+
+                await waitForActorRemindersAsync(actors);
+                continue;
+            }
+
+            if (next == null) break;
+
             _played.Add(next.Envelope.Id);
 
             // The handler runs at the instant its message was due
@@ -487,6 +509,29 @@ internal partial class TrackedSession : ITrackedSession
         }
 
         clock.AdvanceTo(windowEnd);
+    }
+
+    // GH-6410. The primary host's actors, when they judge their reminders on this session's clock. A session clock the
+    // application does not read cannot bring an actor's reminder due
+    private Wolverine.Actors.IActorsRuntime? actorsOnTheSessionClock()
+    {
+        var runtime = _primaryHost.GetRuntime();
+        return runtime.Actors != null && ReferenceEquals(runtime.DurabilitySettings.Clock, clock.Provider)
+            ? runtime.Actors
+            : null;
+    }
+
+    // GH-6410. Let a delivered reminder's message finish, and whatever it caused settle, before looking for what is due
+    // next. Never the whole timeout, which would fail the window's own act
+    private async Task waitForActorRemindersAsync(Wolverine.Actors.IActorsRuntime actors)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        while (stopwatch.Elapsed < Timeout / 2 && actors.HasRemindersInFlight())
+        {
+            await Task.Delay(10.Milliseconds());
+        }
+
+        await waitForInFlightWorkAsync();
     }
 
     /// <summary>

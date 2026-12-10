@@ -1104,6 +1104,29 @@ their agents wait on it, so under a frozen clock the next occurrence fires once 
 (GH-6185).
 :::
 
+<!-- Jeremy to review -->
+::: tip Actor reminders play in the window too <Badge type="tip" text="7.0" />
+[Actor reminders](/guide/durability/actors#reminders) come due on the registered `TimeProvider` as well (GH-6410). They
+are held in their slot's memory rather than scheduled as messages, but when the session's clock is the one the
+application reads, `PlayScheduledMessagesAsync(advanceBy:)` plays them with the scheduled messages, in the order they
+come due: the clock moves to each reminder's due time, the reminder goes into its actor's mailbox, and the session
+waits for it and whatever it caused before it looks for the next one. So an actor with a heartbeat every five minutes
+and a deadline twenty minutes out can be walked through both:
+
+```cs
+session = await session.PlayScheduledMessagesAsync(advanceBy: 19.Minutes());
+session.Executed.MessagesOf<Heartbeat>().Count().ShouldBe(3);
+session.Executed.MessagesOf<DeadlineReached>().ShouldBeEmpty();
+
+session = await session.PlayScheduledMessagesAsync(advanceBy: 1.Minutes());
+session.Executed.MessagesOf<DeadlineReached>().Count().ShouldBe(1);
+```
+
+Only the reminders of the slots the initial host owns are played. With a session clock the application doesn't read
+(the third case above), the session can't bring a reminder due; moving a registered `FakeTimeProvider` yourself still
+does, at the slot's next `ReminderPollingTime` poll.
+:::
+
 Here's a saga that polls every five minutes under an overall deadline of an hour:
 
 <!-- snippet: sample_polling_saga_with_a_deadline -->

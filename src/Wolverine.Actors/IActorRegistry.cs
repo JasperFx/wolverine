@@ -710,14 +710,16 @@ public static class ActorControlHandler
             return;
         }
 
+        // GH-6410. "Now" is the application's clock, which the slot judges the reminder by
+        var now = actors.Clock.GetUtcNow();
         var change = command.Control switch
         {
             ActorReminderControl.Cancel => ActorReminderChange.Delete(command.ActorUri, command.Name),
             ActorReminderControl.Reschedule => ActorReminderChange.Replace(current with
             {
-                NextDue = command.NextDue ?? DateTimeOffset.UtcNow
+                NextDue = command.NextDue ?? now
             }),
-            _ => ActorReminderChange.Replace(current with { NextDue = DateTimeOffset.UtcNow })
+            _ => ActorReminderChange.Replace(current with { NextDue = now })
         };
 
         if (actors.Store.Enabled)

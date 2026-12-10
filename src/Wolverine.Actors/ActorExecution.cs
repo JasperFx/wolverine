@@ -208,7 +208,10 @@ public static class ActorExecution
         List<ActorReminderRequest>? requests, bool isNew, CancellationToken cancellation)
     {
         var identity = type.IdentityFor(id, context.TenantId);
-        var now = DateTimeOffset.UtcNow;
+
+        // GH-6410. Declared reminders, a delivered reminder's next occurrence and an interval or cron reminder the actor
+        // asked for are all timed from the application's clock, which the slot judges them by
+        var now = context.Runtime.DurabilitySettings.Clock.GetUtcNow();
 
         // Later changes to the same reminder win: declared, then the delivered reminder's next occurrence, then whatever
         // the actor asked for itself
