@@ -145,6 +145,14 @@ public static class ShipOrderHandler
 See [Event Sourced Models](/guide/handlers/persistence.html#event-sourced-models) for the full
 vocabulary -- `[WriteModel]`, `[ReadModel]`, `[DeciderFunction]` and `[DcbModel]`.
 
+::: info Batched loads <Badge type="tip" text="7.0" />
+If a message handler or HTTP endpoint makes more than one batchable read, Wolverine loads them in one batched query on <!-- Jeremy to review -->
+Fisher, as it does on Marten and Polecat. Aggregate loads (by stream id or natural key, with a version or exclusively),
+`[ReadModel]`, and `[StreamState]` / `[StreamEvents]` join the batch alongside `[Entity]` and `[All]` reads, and a lone
+aggregate load stays a plain fetch. An embedded SQLite file has no network round trip to save, so this is parity with
+the other stores rather than a speed-up. See [Batched Reads](/guide/handlers/persistence#batched-reads).
+:::
+
 That handler is also unit testable without a database -- see
 [Unit Testing Aggregate Handlers](/guide/durability/unit-testing-aggregate-handlers).
 

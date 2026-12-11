@@ -1003,7 +1003,8 @@ public static void Handle(
 
 The DCB workflow supports the same return value patterns as the standard aggregate handler workflow:
 
-- Single event objects are appended via `boundary.AppendOne()`
+- Single event objects are appended via `boundary.AppendOne()`. A single event return that is `null` appends nothing, <!-- Jeremy to review -->
+  so a handler with nothing to decide can return `null` (7.0, as the aggregate handler workflow already did)
 - `IEnumerable<object>` or `Events` collections are appended via `boundary.AppendMany()`
 - `IAsyncEnumerable<object>` events are appended one at a time
 - `OutgoingMessages` and `ISideEffect` are handled as cascading messages, not events
@@ -1110,3 +1111,11 @@ public static class ReserveSeatHandler
 A concurrent decision over the same boundary fails with a `DcbConcurrencyException`, which a retry policy
 (`opts.OnException<DcbConcurrencyException>().RetryTimes(3)`) decides again, and which Wolverine.Http maps to a
 `409 Conflict`.
+
+### The Boundary on the Trace <Badge type="tip" text="7.0" />
+
+When Wolverine loads a boundary for a Polecat handler or HTTP endpoint, it records the same <!-- Jeremy to review -->
+`wolverine.dcb.boundary.loaded` activity event as it does on Marten, with the queried tags, the folded sequences and the
+last seen sequence, and a `wolverine.dcb.boundary.conflict` event when the save is refused. See
+[The Boundary on the Trace](/guide/durability/marten/event-sourcing#the-boundary-on-the-trace) on the Marten page for
+the tags.

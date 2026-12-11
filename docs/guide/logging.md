@@ -71,6 +71,16 @@ public static void Configure(HandlerChain chain)
 
 will be called by Wolverine to apply message type specific overrides to Wolverine's message handling.
 
+### Failed attempts
+
+Every failed attempt to handle a message is logged at `Error` by default, including one that an error handling rule <!-- Jeremy to review -->
+then retries. Lower it for the whole application with `opts.Policies.MessageFailureLogLevel(LogLevel.Warning)`, or for
+one handler with `chain.FailureLogLevel` or `[WolverineLogging(FailureLogLevel = LogLevel.Warning)]`.
+
+<Badge type="tip" text="7.0" /> The `Envelope {Name}#{Id} was rescheduled to queue` line Wolverine writes for every <!-- Jeremy to review -->
+`Requeue()`, `ScheduleRetry()` and `DeferAsync()` follows the same level. Before 7.0 it was always logged at `Error`
+(GH-5661).
+
 ## Full Tracing for InvokeAsync <Badge type="tip" text="5.25" />
 
 By default, messages processed via `InvokeAsync()` (Wolverine's in-process mediator) use lightweight tracking
@@ -454,7 +464,7 @@ builder.Services.AddOpenTelemetry()
 ::: tip
 As of 7.0 the exported `Meter` is named exactly `Wolverine`, the same as the `ActivitySource` for traces, so
 `AddMeter("Wolverine")` collects every Wolverine metric. The service is identified by the OpenTelemetry resource
-(`OTEL_SERVICE_NAME`) and by the `source` tag on every measurement, not by the meter name. Before 7.0 the meter
+(`OTEL_SERVICE_NAME`) and by the `source` tag on the message-level measurements (the [metrics table](#metrics) lists the few instruments without it), not by the meter name. Before 7.0 the meter
 was named `Wolverine:{ServiceName}` and needed `AddMeter("Wolverine*")`; the wildcard still works, and also picks up
 the separate `Wolverine.AI` and `Wolverine.CritterWatch` meters. See the [migration guide](/guide/migration#opentelemetry-meter-and-metric-names-breaking).
 :::
@@ -1181,32 +1191,44 @@ as a `Guid` value converted to a string.
 Wolverine is automatically tracking several performance related metrics through the [System.Diagnostics.Metrics](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.metrics) types, 
 which sets Wolverine users up for being able to export their system’s performance metrics to third party observability tools like Honeycomb or Datadog that support Open Telemetry metrics. The current set of metrics in Wolverine are shown below:
 
-| Metric Name                  | Metric Type                                                                                               | Description                                                                                                                                                                                                                                                                            |
-|------------------------------|-----------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| wolverine.messages.sent      | [Counter](https://opentelemetry.io/docs/reference/specification/metrics/api/#counter)                     | Number of messages sent                                                                                                                                                                                                                                                                |
-| wolverine.execution.time     | [Histogram](https://opentelemetry.io/docs/reference/specification/metrics/api/#histogram)                 | Execution time in milliseconds                                                                                                                                                                                                                                                         |
-| wolverine.messages.succeeded | Counter                                                                                                   | Number of messages successfully processed                                                                                                                                                                                                                                              |
-| wolverine.dead_letter_queue  | Counter                                                                                                   | Number of messages moved to dead letter queues                                                                                                                                                                                                                                         |
-| wolverine.effective.time     | Histogram                                                                                                 | Effective time between a message being sent and being completely handled in milliseconds. Right now this works between Wolverine to Wolverine application sending and from NServiceBus applications sending to Wolverine applications through Wolverine’s NServiceBus interoperability. |
-| wolverine.execution.failure  | Counter                                                                                                   | Number of message execution failures. Tagged by exception type                                                                                                                                                                                                                         |
-| wolverine.inbox.count        | [Observable Gauge](https://opentelemetry.io/docs/specs/otel/metrics/api/#asynchronous-gauge)             | Current number of persisted incoming (inbox) messages. Tagged by `source` and `database`                                                                                                                                                                                                |
-| wolverine.outbox.count       | Observable Gauge                                                                                          | Current number of persisted outgoing (outbox) messages. Tagged by `source` and `database`                                                                                                                                                                                              |
-| wolverine.scheduled.count    | Observable Gauge                                                                                          | Current number of persisted scheduled messages. Tagged by `source` and `database`                                                                                                                                                                                                      |
-| wolverine.sagas.open <Badge type="tip" text="7.0" /> | Observable Gauge | Current number of open (stored, not completed) saga instances, per saga type, summed over the tenants counted against the database. Tagged by `source`, `database` and `wolverine.saga.type`. See [Open Saga Counts](#open-saga-counts) |
-| wolverine.actors.* <Badge type="tip" text="7.0" /> | Counters, gauges and histograms | <!-- Jeremy to review --> The actor runtime: actors loaded, activations, passivations, completions, load failures, mailbox depth and wait, reminders fired and their lateness, and long-running steps. See [Actors: Metrics and Tracing](/guide/durability/actors#metrics-and-tracing) |
-| wolverine.deduplication.outcomes | Counter | Number of messages handled by a `[Deduplicated]` handler, by outcome: `claimed` or `duplicate`. Tagged by `wolverine.deduplication.outcome`, `wolverine.message.type`, `wolverine.message.handler` and `source` only. See [Logical Message Deduplication](/guide/durability/idempotency#metrics-and-tracing) |
-| wolverine.http.deduplication.outcomes | Counter | Number of requests to a `[Deduplicated]` or `[DeduplicatedWithResponse]` endpoint, by outcome. Tagged by `wolverine.deduplication.outcome`, `http.route`, `http.request.method` and `source` only. See [Idempotency Keys](/guide/http/deduplication#metrics-and-tracing) |
-| wolverine.grpc.deduplication.outcomes | Counter | Number of calls to a `[Deduplicated]` gRPC method, by outcome: `claimed` or `duplicate`. Tagged by `wolverine.deduplication.outcome`, `rpc.service`, `rpc.method` and `source` only. See [gRPC deduplication](/guide/grpc/deduplication#metrics-and-tracing) |
-| wolverine.messages.received | Counter | Number of messages received from external transports |
-| wolverine.fault_publish.failures | Counter | Number of automatic `Fault<T>` publishes that failed (logged and swallowed). Tagged by `wolverine.message.type` and `exception.type` only |
-| wolverine.database.connection.count | Observable Gauge | Connections currently open on a database server. Tagged by `source` and `server`. See [Connection Budgets](/guide/durability/connection-budgets) |
-| wolverine.database.connection.budget | Observable Gauge | Connection budget for a database server, omitted when unknown. Tagged by `source` and `server` |
-| wolverine.leases.renewed | Counter | Number of broker leases renewed while an envelope waited in a [native ack](/guide/messaging/listeners#native-ack-endpoints) execution lane. Tagged by `message.destination` only |
-| wolverine.leases.lost | Counter | Number of broker leases lost on an unsettled envelope. Tagged by `message.destination` and `lease.loss.stage` (`not-started` or `executing`) only |
-| wolverine.lease.ceiling_reached | Counter | Number of envelopes that hit the maximum lease extension and stopped being renewed. Tagged by `message.destination` only |
-| wolverine.duplicates.suppressed | Counter | Number of duplicate deliveries dropped by the [in-memory idempotency guard](/guide/messaging/listeners#in-memory-idempotency-guard). Tagged by `message.destination` only |
-| wolverine.idempotency.early_rotation | Counter | Number of in-memory idempotency guard rotations forced by its `maxTracked` ceiling rather than by the window elapsing. Tagged by `message.destination` only |
-| wolverine.recurring.occurrences_skipped | Counter | Number of occurrences of a `SkipWhileRunning()` [recurring schedule](/guide/messaging/recurring) skipped because the previous occurrence was still running. Tagged by `schedule.name` only |
+| Metric Name | Metric Type | Unit | Description |
+|-------------|-------------|------|-------------|
+| wolverine.messages.sent | [Counter](https://opentelemetry.io/docs/reference/specification/metrics/api/#counter) | `Messages` | Number of messages sent |
+| wolverine.execution.time | [Histogram](https://opentelemetry.io/docs/reference/specification/metrics/api/#histogram) | `Milliseconds` | Execution time in milliseconds |
+| wolverine.messages.succeeded | Counter | `Messages` | Number of messages successfully processed |
+| wolverine.dead_letter_queue | Counter | `Messages` | Number of messages moved to dead letter queues |
+| wolverine.effective.time | Histogram | `Milliseconds` | Effective time between a message being sent and being completely handled in milliseconds. Right now this works between Wolverine to Wolverine application sending and from NServiceBus applications sending to Wolverine applications through Wolverine’s NServiceBus interoperability. |
+| wolverine.execution.failure | Counter | `Messages` | Number of message execution failures. Tagged by exception type |
+| wolverine.messages.received | Counter | `Messages` | Number of messages received from external transports |
+| wolverine.inbox.count | [Observable Gauge](https://opentelemetry.io/docs/specs/otel/metrics/api/#asynchronous-gauge) | `Messages` | Current number of persisted incoming (inbox) messages. Tagged by `source` and `database` only |
+| wolverine.outbox.count | Observable Gauge | `Messages` | Current number of persisted outgoing (outbox) messages. Tagged by `source` and `database` only |
+| wolverine.scheduled.count | Observable Gauge | `Messages` | Current number of persisted scheduled messages. Tagged by `source` and `database` only |
+| wolverine.sagas.open <Badge type="tip" text="7.0" /> | Observable Gauge | `Sagas` | Current number of open (stored, not completed) saga instances, per saga type, summed over the tenants counted against the database. Tagged by `source`, `database` and `wolverine.saga.type` only. See [Open Saga Counts](#open-saga-counts) |
+| wolverine.actors.loaded <Badge type="tip" text="7.0" /> | Observable Gauge | `Actors` | Actors held in memory on this node. Tagged by `wolverine.actor.alias`, `wolverine.actor.topology` and `source` only. See [Actors: Metrics and Tracing](/guide/durability/actors#metrics-and-tracing) |
+| wolverine.actors.activations <Badge type="tip" text="7.0" /> | Counter | `Actors` | Actors brought into memory on this node. Tagged by `wolverine.actor.alias` and `source` only |
+| wolverine.actors.passivations <Badge type="tip" text="7.0" /> | Counter | `Actors` | Actors dropped from memory while staying registered. Tagged by `wolverine.actor.alias`, `wolverine.actor.passivation.reason` (`idle` or `requested`) and `source` only |
+| wolverine.actors.completions <Badge type="tip" text="7.0" /> | Counter | `Actors` | Actors that completed, or were stopped. Tagged by `wolverine.actor.alias` and `source` only |
+| wolverine.actors.load_failures <Badge type="tip" text="7.0" /> | Counter | `Actors` | Actors that could not be loaded from storage when their slot started. Tagged by `wolverine.actor.alias`, `exception.type` and `source` only |
+| wolverine.actors.mailbox.depth <Badge type="tip" text="7.0" /> | Observable Gauge | `Messages` | Messages waiting in the actors' mailboxes of each slot this node owns. Tagged by `wolverine.actor.topology`, `wolverine.actor.slot` and `source` only |
+| wolverine.actors.mailbox.wait <Badge type="tip" text="7.0" /> | Histogram | `Milliseconds` | How long a message waited in its actor's mailbox. Tagged by `wolverine.actor.alias` and `source` only |
+| wolverine.actors.reminders.fired <Badge type="tip" text="7.0" /> | Counter | `Reminders` | Actor reminders delivered into their actor's mailbox. Tagged by `wolverine.actor.alias`, `wolverine.actor.reminder` and `source` only |
+| wolverine.actors.reminders.lateness <Badge type="tip" text="7.0" /> | Histogram | `Milliseconds` | How long after it came due an actor reminder was delivered. Tagged by `wolverine.actor.alias`, `wolverine.actor.reminder` and `source` only |
+| wolverine.actors.steps.running <Badge type="tip" text="7.0" /> | Observable Gauge | `Steps` | Long-running actor steps running on this node. Tagged by `wolverine.actor.alias` and `source` only |
+| wolverine.actors.steps.ended <Badge type="tip" text="7.0" /> | Counter | `Steps` | Long-running actor steps that ended, by how they ended. Tagged by `wolverine.actor.alias`, `wolverine.actor.step.transition` and `source` only |
+| wolverine.deduplication.outcomes | Counter | `Messages` | Number of messages handled by a `[Deduplicated]` handler, by outcome: `claimed` or `duplicate`. Tagged by `wolverine.deduplication.outcome`, `wolverine.message.type`, `wolverine.message.handler` and `source` only. See [Logical Message Deduplication](/guide/durability/idempotency#metrics-and-tracing) |
+| wolverine.http.deduplication.outcomes | Counter | `Requests` | Number of requests to a `[Deduplicated]` or `[DeduplicatedWithResponse]` endpoint, by outcome: `claimed`, `replayed`, `mismatched`, `in_progress` or `duplicate`. Tagged by `wolverine.deduplication.outcome`, `http.route`, `http.request.method` and `source` only. See [Idempotency Keys](/guide/http/deduplication#metrics-and-tracing) |
+| wolverine.grpc.deduplication.outcomes | Counter | `calls` | Number of calls to a `[Deduplicated]` gRPC method, by outcome: `claimed` or `duplicate`. Tagged by `wolverine.deduplication.outcome`, `rpc.service`, `rpc.method` and `source` only. See [gRPC deduplication](/guide/grpc/deduplication#metrics-and-tracing) |
+| wolverine.fault_publish.failures | Counter | `Messages` | Number of automatic `Fault<T>` publishes that failed (logged and swallowed). Tagged by `wolverine.message.type` and `exception.type` only |
+| wolverine.database.connection.count | Observable Gauge | `Connections` | Connections currently open on a database server. Tagged by `source` and `server` only. See [Connection Budgets](/guide/durability/connection-budgets) |
+| wolverine.database.connection.budget | Observable Gauge | `Connections` | Connection budget for a database server, omitted when unknown. Tagged by `source` and `server` only |
+| wolverine.leases.renewed | Counter | `Messages` | Number of broker leases renewed while an envelope waited in a [native ack](/guide/messaging/listeners#native-ack-endpoints) execution lane. Tagged by `message.destination` only |
+| wolverine.leases.lost | Counter | `Messages` | Number of broker leases lost on an unsettled envelope. Tagged by `message.destination` and `lease.loss.stage` (`not-started` or `executing`) only |
+| wolverine.lease.ceiling_reached | Counter | `Messages` | Number of envelopes that hit the maximum lease extension and stopped being renewed. Tagged by `message.destination` only |
+| wolverine.duplicates.suppressed | Counter | `Messages` | Number of duplicate deliveries dropped by the [in-memory idempotency guard](/guide/messaging/listeners#in-memory-idempotency-guard). Tagged by `message.destination` only |
+| wolverine.idempotency.early_rotation | Counter | `Messages` | Number of in-memory idempotency guard rotations forced by its `maxTracked` ceiling rather than by the window elapsing. Tagged by `message.destination` only |
+| wolverine.recurring.occurrences_skipped | Counter | `Messages` | Number of occurrences of a `SkipWhileRunning()` [recurring schedule](/guide/messaging/recurring) skipped because the previous occurrence was still running. Tagged by `schedule.name` only |
+
+All of these are published on the single `Wolverine` meter. `WolverineFx.AI` publishes its token counters on a separate `Wolverine.AI` meter; see [LLM Callouts: Observability](/guide/ai#observability). <!-- Jeremy to review -->
 
 ::: tip System traffic is not counted <Badge type="tip" text="6.25" />
 Wolverine's own internal traffic -- node agent commands on the control queues, acknowledgements, and

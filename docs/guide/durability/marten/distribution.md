@@ -323,6 +323,24 @@ box. Polecat and Fisher register their own rules for SQL Server and SQLite error
 `Microsoft.Data.SqlClient` nor `Microsoft.Data.Sqlite` reports transient errors on its own.
 :::
 
+### Rebuilding, rewinding or rebuilding one document from a tool <Badge type="tip" text="7.0" />
+
+Under Wolverine-managed distribution, every projection or subscription shard runs as an agent on exactly one node, <!-- Jeremy to review -->
+and that agent implements `IEventSubscriptionAgent`, the seam a monitoring tool like CritterWatch uses to act on a
+shard without knowing which event store is behind it. Beside `Failure`, it has:
+
+* `RebuildAsync(token)` to rebuild the projection from scratch
+* `RewindAsync(sequenceFloor, timestamp, token)` to rewind this shard, and only this shard, to a sequence or a point in
+  time and let it run forward from there
+* `RebuildIdentityAsync(identity, token)` to rebuild the projected document of one identity from its events while
+  the shard keeps running. It uses the shard's own tenant, so you pass only the identity, and it returns the
+  `IdentityRebuildResult` from JasperFx.Events. It only works for a single-stream aggregation that has committed at
+  least once and isn't being rebuilt, and throws `IdentityRebuildRefusedException` otherwise
+
+All three have to run on the node that runs the shard, so call them from a message handler through
+`IMessageContext.InvokeOnAgentOrForwardAsync<IEventSubscriptionAgent>(agentUri, ...)`, which runs the action when the
+agent is local and forwards the message to the owning node when it isn't.
+
 ## Waiting for the Node Set to Settle <Badge type="tip" text="6.x" />
 
 A rolling deploy brings pods up one at a time. The leader assigns agents against whatever nodes exist at

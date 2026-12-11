@@ -25,7 +25,8 @@ If your message handler or HTTP endpoint uses more than one declarative attribut
 Wolverine 5.0+ is able to utilize [Marten's Batch Querying capability](https://martendb.io/documents/querying/batched-queries.html#batched-queries) for more efficient interaction with the database.
 
 This batching behavior is also supported for all the declarative attributes and the "aggregate handler workflow" in general
-described in this page.
+described in this page. A lone aggregate load, with no other batchable read beside it, stays a plain `FetchForWriting()` <!-- Jeremy to review -->
+or `FetchLatest()` call rather than a batch of one (7.0). See [Batched Reads](/guide/handlers/persistence#batched-reads).
 :::
 
 See the [OrderEventSourcingSample project on GitHub](https://github.com/JasperFx/wolverine/tree/main/src/Persistence/OrderEventSourcingSample) for more samples.
@@ -1976,7 +1977,8 @@ public static void Handle(
 
 The DCB workflow supports the same return value patterns as the standard aggregate handler workflow:
 
-- Single event objects are appended via `boundary.AppendOne()`
+- Single event objects are appended via `boundary.AppendOne()`. A single event return that is `null` appends nothing, <!-- Jeremy to review -->
+  so a handler with nothing to decide can return `null` (7.0, as the aggregate handler workflow already did)
 - `IEnumerable<object>` or `Events` collections are appended via `boundary.AppendMany()`
 - `IAsyncEnumerable<object>` events are appended one at a time
 - `OutgoingMessages` and `ISideEffect` are handled as cascading messages, not events

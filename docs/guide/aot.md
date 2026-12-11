@@ -1,7 +1,7 @@
 # AOT Publishing
 
-::: warning
-**Status: in progress.** Wolverine 6.0 sets up the AOT story but the full per-file annotation pass is still landing -- see [the AOT-pillar tracking issue](https://github.com/JasperFx/wolverine/issues/2746). The guidance below describes the **target** end state plus the safe escape hatches that work today.
+::: info
+The per-file annotation pass in [the AOT-pillar tracking issue](https://github.com/JasperFx/wolverine/issues/2746) is done, and core `WolverineFx` and most of the packages around it (Wolverine.HTTP, the message stores, Marten, Polecat, Fisher, EF Core, gRPC, actors and the main transports among them) are built with `IsAotCompatible=true`. CI publishes real Native AOT binaries for plain messaging, Wolverine.HTTP, a SQLite-backed saga, Marten and Fisher and runs them on every change; see [the native AOT lanes](#the-native-aot-lanes). Polecat is the one store without a lane yet. <!-- Jeremy to review -->
 :::
 
 Wolverine 6.0 introduces first-class support for publishing applications with [Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) (`dotnet publish /p:PublishAot=true`) and aggressive trimming. The story is two-part:
@@ -37,7 +37,10 @@ This invokes the JasperFx command-line surface that Wolverine extends. The comma
 
 ### 2. Configure `TypeLoadMode.Static`
 
-In your application's `Program.cs`:
+Since Wolverine 7.0 the `Production` profile (any environment other than `Development`) already defaults to <!-- Jeremy to review -->
+`TypeLoadMode.Static` with `AssertAllPreGeneratedTypesExist`, so a published application running in Production needs
+nothing more; see [Working with Code Generation](/guide/codegen). To set it explicitly, or for every environment, in
+your application's `Program.cs`:
 
 ```csharp
 builder.Host.UseWolverine(opts =>
@@ -127,6 +130,21 @@ Currently exercised AOT-clean surface (will fail the smoke build if any of these
 
 As the per-file annotation pass in #2746 progresses, the smoke project expands to exercise the newly-annotated entry points -- tightening the regression guard incrementally.
 
+### The native AOT lanes <Badge type="tip" text="7.0" />
+
+`Wolverine.AotSmoke` only builds under the analyzers. The `CIAotSmoke` job also publishes these projects as real <!-- Jeremy to review -->
+Native AOT binaries and runs them, because a startup crash in a native image never shows up under the JIT:
+
+| Project | What the native binary proves |
+| --- | --- |
+| `Wolverine.AotSmoke.Publish` | A host boots through the ordinary `UseWolverine()` path with pre-generated code and dispatches a message to its handler |
+| `Wolverine.AotSmoke.Http` | Wolverine.HTTP boots under `CreateSlimBuilder` through `MapWolverineEndpoints()` and serves a request |
+| `Wolverine.AotSmoke.Saga` | A SQLite-backed host drives a saga, so a persistence-composed chain runs in a native image |
+| `Wolverine.AotSmoke.Marten` | A Marten-backed Wolverine.HTTP host starts a stream through `IStartStream` and returns `Results<Ok<T>, ProblemHttpResult>` |
+| `Wolverine.AotSmoke.Fisher` | The same endpoint and handler shapes against Fisher |
+
+`Wolverine.AotSmoke.Polecat` is the Polecat twin. It is built with the solution, but CI doesn't run it yet.
+
 ### `Wolverine.AI.AotSmoke`
 
 There's a sister project under the same settings that guards `WolverineFx.AI`'s [LLM callout](/guide/ai#trimming-and-aot) path, covering type resolution, schema generation, and deserialization. It exercises the real `LlmResponseBinder` that `LlmCalloutExecutor` delegates to, rather than a copy of it.
@@ -144,7 +162,7 @@ A handful of Wolverine APIs **require** runtime codegen by design. They carry `[
 - The default System.Text.Json message serializer reads message types by reflection. Pass a source generated `JsonSerializerContext` with `opts.UseSystemTextJsonForSerialization(MyMessagesContext.Default)` and it uses the AOT-safe `JsonTypeInfo` path instead; see [source generated System.Text.Json](/guide/messages#source-generated-system-text-json-trimming-and-native-aot).
 - `LlmCallout.Ask(prompt, context)` in `WolverineFx.AI` -- serializing an arbitrary context object means reflecting over its shape, and there's no way around that. Use `.WithContext(context, typeInfo)` instead, which the annotation's message tells you right at the call site.
 
-If you publish AOT in `Dynamic` mode (the default), expect warnings from these surfaces -- they tell you what to migrate before you can ship a working AOT binary.
+If you publish AOT in `Dynamic` mode (the default in `Development`), expect warnings from these surfaces -- they tell you what to migrate before you can ship a working AOT binary.
 
 ### Middleware types <Badge type="tip" text="7.0" />
 
@@ -208,9 +226,9 @@ With `ExplicitRegistration`, Wolverine performs no assembly scan; the middleware
 
 ## Migration checklist
 
-If you're moving an existing 5.x Wolverine app to 6.0 AOT:
+If you're moving an existing Wolverine app to AOT:
 
-1. Upgrade to Wolverine 6.0 (see the [migration guide](/guide/migration.html))
+1. Upgrade to the current Wolverine (see the [migration guide](/guide/migration.html)) <!-- Jeremy to review -->
 2. Run `dotnet run -- codegen write` locally; verify the `Internal/Generated/` folder gets populated and the files compile
 3. Add `opts.CodeGeneration.TypeLoadMode = TypeLoadMode.Static;` to your `UseWolverine` configuration
 4. Run your existing test suite -- same behavior, just no runtime codegen

@@ -1051,7 +1051,7 @@ becoming a decision on the way back in.
 design-time loop to a single command. The examples here publish to Bobcat's free
 [`bobcat ui`](https://bobcat.jasperfx.net/bobcat-ui#the-event-model-canvas), which draws the model at
 `http://localhost:5525/event-model`. <!-- Jeremy to review -->[critterstack](https://github.com/JasperFx/critterstack),
-a free command line tool in preview on NuGet (`dotnet tool install -g critterstack --prerelease`, on the .NET 11
+a free command line tool on NuGet (`dotnet tool install -g critterstack`, on the .NET 11
 runtime), serves the same canvas on the same port, and `bobcat ui` stands aside for it when it is running.
 
 ```bash

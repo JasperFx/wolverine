@@ -140,7 +140,9 @@ The `WolverineFx.ServiceDefaults` package does all of that for the whole Critter
 dotnet add package WolverineFx.ServiceDefaults
 ```
 
-```csharp
+<!-- snippet: sample_use_wolverine_from_aspire_with_service_defaults -->
+<a id='snippet-sample_use_wolverine_from_aspire_with_service_defaults'></a>
+```cs
 var builder = WebApplication.CreateBuilder(args);
 
 // AddCritterStackServiceDefaults(), then UseWolverine()
@@ -155,8 +157,10 @@ var app = builder.Build();
 // GET /health and GET /alive
 app.MapCritterStackDefaultEndpoints();
 
-app.Run();
+await app.RunAsync();
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/AspireServiceDefaultsSample.cs#L13-L29' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_use_wolverine_from_aspire_with_service_defaults' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 and in the AppHost, point Aspire at the readiness endpoint:
 

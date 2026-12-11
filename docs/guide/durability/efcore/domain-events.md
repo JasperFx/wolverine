@@ -128,6 +128,10 @@ explicit transaction required. See
 Before 6.41 the scrapers only ever ran on the `Eager` paths, so `PublishDomainEventsFromEntityFrameworkCore()` in any
 of its three forms did nothing at all for a `Lightweight` message handler -- silently, with no event published and no
 error to tell you why.
+
+Before 7.0, a Wolverine.HTTP endpoint without multi-tenancy, in `Lightweight` mode, still saved the entity first and <!-- Jeremy to review -->
+the scraped domain events in a second `SaveChangesAsync()`, so a failure of that second save returned a 500 with the
+entity change already committed and the event lost (GH-6285). HTTP endpoints now get the same single save as message handlers.
 :::
 
 Also note that this domain event “scraping” is also supported and tested with the `IDbContextOutbox<T>` service 

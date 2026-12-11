@@ -458,11 +458,15 @@ Callouts show up in Wolverine's own metrics, logging, and Open Telemetry spans j
 by the `llm-callouts` queue. On top of that, `WolverineFx.AI` publishes token counters on a `Wolverine.AI` meter,
 tagged by the callout's `Tag` and by the model that answered:
 
-| Instrument | Description |
-| --- | --- |
-| `wolverine.ai.callout.input_tokens` | Input tokens consumed |
-| `wolverine.ai.callout.output_tokens` | Output tokens produced |
-| `wolverine.ai.callout.total_tokens` | Total tokens billed |
+| Instrument | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `wolverine.ai.callout.input_tokens` | Counter | `{token}` | Input tokens consumed |
+| `wolverine.ai.callout.output_tokens` | Counter | `{token}` | Output tokens produced |
+| `wolverine.ai.callout.total_tokens` | Counter | `{token}` | Total tokens billed |
+
+The tags are `wolverine.ai.tag` (the callout's `Tag`, or `untagged`) and `gen_ai.response.model` (the model the provider <!-- Jeremy to review -->
+reported, or `unspecified`). `Wolverine.AI` is its own meter, so collect it with `AddMeter("Wolverine.AI")` next to
+`AddMeter("Wolverine")`, or with the `AddMeter("Wolverine*")` wildcard.
 
 ::: tip
 If you want the full GenAI semantic convention spans, add Microsoft.Extensions.AI's own `.UseOpenTelemetry()`

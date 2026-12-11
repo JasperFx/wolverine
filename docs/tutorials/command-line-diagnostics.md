@@ -174,11 +174,14 @@ dotnet run -- storage clear
 dotnet run -- storage rebuild                                   # --file to emit the schema script
 dotnet run -- storage release                                   # release ownership of persisted envelopes
 dotnet run -- storage replay --exception-type Some.Exception    # replay dead-lettered messages
+dotnet run -- storage flush                                     # run one durability pass, then exit
 ```
 
 `storage counts` is the quick "is anything backing up?" check. `replay` marks dead-lettered envelopes as replayable
 so Wolverine picks them up again (optionally filtered to a single exception type), and `release` releases the node
-ownership of every persisted envelope so any running node can recover them. To purge inbox rows already marked `Handled`:
+ownership of every persisted envelope so any running node can recover them. `flush` starts the application, runs one <!-- Jeremy to review -->
+durability pass, prints what it did and exits, for a serverless job; see [From the Command Line](/guide/serverless#from-the-command-line).
+To purge inbox rows already marked `Handled`:
 
 ```bash
 dotnet run -- clear-handled

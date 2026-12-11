@@ -33,10 +33,10 @@ Event Modeling support cuts across most of the Critter Stack, so it's worth know
 | Wolverine | The model *derived* from your message handlers, HTTP endpoints and gRPC services, the `event-model`, `describe-event-model` and `scaffold` commands, the `write-specs` command (WolverineFx.Bobcat.EventModel) that writes a specification for every example on a board, and the `[Emits]` and `[SlicePattern]` attributes |
 | Marten, Polecat and Fisher | A *derived* View slice for every projection registered in the event store, with no extra configuration |
 | [Bobcat](https://bobcat.jasperfx.net) | The Bobcat.EventModel library behind the board import, the specification vocabulary (WolverineFx.Bobcat) that the generated specifications use to bind back to their slices, `bobcat vocabulary` to list the step helpers a spec project already has, and `bobcat ui` to draw the model with each slice's examples |
-| [critterstack](https://github.com/JasperFx/critterstack) | `critterstack import-event-model` to turn a board into C# from any of the formats below, and a free command line tool that keeps a plan of the work with a `slice` node per slice of the model, each bound to the specifications that prove it, derives that plan from the model, and shows the progress, including your pull requests' GitHub CI. Its first preview, 1.0.0-alpha.1, is on NuGet |
+| [critterstack](https://github.com/JasperFx/critterstack) | `critterstack import-event-model` to turn a board into C# from any of the formats below, and a free command line tool that keeps a plan of the work with a `slice` node per slice of the model, each bound to the specifications that prove it, derives that plan from the model, and shows the progress, including your pull requests' GitHub CI. Version 1.0.0 is on NuGet |
 | [CritterWatch](https://critterwatch.jasperfx.net/) | Renders the same Event Model live from a running service |
 
-<!-- Jeremy to review: the critterstack row now says 1.0.0-alpha.1 is on NuGet (GH-6417) -->
+<!-- Jeremy to review: the critterstack row now says 1.0.0 is on NuGet (published 2026-12-11; was 1.0.0-alpha.1, GH-6417) -->
 
 ::: tip
 Every one of these tools speaks the same `EventModelDescriptor` shape from JasperFx, so a model declared in code, one
@@ -282,11 +282,10 @@ The full builder API, including hotspots, external systems, explicit specificati
 
 You can certainly write those definitions by hand, but if your model already lives on a board somewhere, Bobcat will
 write them for you with critterstack's `import-event-model` command, which is built on Bobcat's `Bobcat.EventModel`
-library. Install the tool. critterstack is a preview, so `dotnet tool` needs `--prerelease` to find it, and it runs on
-the .NET 11 runtime:
+library. Install the tool. It runs on the .NET 11 runtime: <!-- Jeremy to review -->
 
 ```bash
-dotnet tool install -g critterstack --prerelease
+dotnet tool install -g critterstack
 ```
 
 Then point it at the board export and the application project. For CritterCrush, we only want two of the board's
@@ -853,7 +852,7 @@ dotnet run -- event-model --json ./event-model.json
 dotnet watch run -- event-model --url http://localhost:5525/api/event-model
 ```
 
-<!-- Jeremy to review: rechecked against critterstack 1.0.0-alpha.1 (GH-6417): it binds 5525, a bobcat ui started after it stands aside, 5526/5527 are retired -->
+<!-- Jeremy to review: rechecked against critterstack 1.0.0-alpha.1 (GH-6417), not yet against 1.0.0: it binds 5525, a bobcat ui started after it stands aside, 5526/5527 are retired -->
 
 `--url` is just an HTTP PUT of the model to whatever URL you name, so Wolverine takes no dependency on the monitor. The
 second form, under `dotnet watch`, republishes the model every time you recompile, which makes for a very tight design
@@ -881,18 +880,15 @@ in the JasperFx documentation.
 
 ## Planning the Work with critterstack
 
-<!-- Jeremy to review: the box below replaces "critterstack has not shipped yet" (GH-6417), checked against critterstack
-1.0.0-alpha.1 -->
+<!-- Jeremy to review: the box below was written against critterstack 1.0.0-alpha.1 (GH-6417); critterstack 1.0.0
+was published to NuGet on 2026-12-11, so the preview wording and --prerelease are gone -->
 
 ::: info
-critterstack is in preview. Its first release, 1.0.0-alpha.1, is on NuGet, and it needs the .NET 11 runtime. While its
-releases are pre-releases, install it with `--prerelease`:
+critterstack 1.0.0 is on NuGet, and it needs the .NET 11 runtime:
 
 ```bash
-dotnet tool install -g critterstack --prerelease
+dotnet tool install -g critterstack
 ```
-
-Its surface can still change before 1.0.
 :::
 
 If you're handing slices to AI agents as well as people, you'll want somewhere to see who's on what and how far along
@@ -955,4 +951,4 @@ Hopefully that gives you a feel for how the pieces fit together. For the details
 | Spec identities and the gate | [Checking spec identities against the model](/guide/testing-with-bobcat#spec-identity-audit), [Spec Identities](https://bobcat.jasperfx.net/spec-identities) (Bobcat) |
 | `event-model`, `describe-event-model`, `[Emits]`, `[SlicePattern]`, domains | [Exporting the Event Model](/guide/command-line#exporting-the-event-model) |
 | `wolverine scaffold` | [Scaffolding Declared Slices](/guide/command-line#scaffolding-declared-slices) |
-| Plans, plan-from-model and agents | [critterstack](https://github.com/JasperFx/critterstack) on GitHub, 1.0.0-alpha.1 on NuGet |
+| Plans, plan-from-model and agents | [critterstack](https://github.com/JasperFx/critterstack) on GitHub, 1.0.0 on NuGet |
