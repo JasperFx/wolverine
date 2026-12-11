@@ -48,6 +48,21 @@ public sealed record ActorSnapshot(ActorRecord Record, int Slot, bool LoadedOnTh
 }
 
 /// <summary>
+///     GH-6427. A page of registry rows as <see cref="ActorSnapshot" />s, each with its slot and the node that owns it,
+///     and how many match in all
+/// </summary>
+public sealed record ActorSnapshotPage(IReadOnlyList<ActorSnapshot> Actors, long TotalCount, int PageNumber, int PageSize);
+
+/// <summary>
+///     GH-6427. How many registered actors with one status are placed in slots owned by one node
+/// </summary>
+/// <param name="OwningNodeNumber">
+///     The assigned node number of the owning node, or null for the actors in slots no node owns right now, and for every
+///     actor outside <see cref="DurabilityMode.Balanced" /> mode
+/// </param>
+public sealed record ActorNodeCount(int? OwningNodeNumber, ActorStatus Status, long Count);
+
+/// <summary>
 ///     GH-6337. Asks the node that owns an actor's slot for the progress of the actor's long-running step. Sent by
 ///     <see cref="IActorRegistry.ProgressAsync" />; not meant to be used directly
 /// </summary>
@@ -87,9 +102,56 @@ public interface IActorRegistry
     Task<ActorSnapshot?> FindAsync(Uri actor, CancellationToken token = default);
 
     /// <summary>
-    ///     Registered actors by alias, tenant and status, a page at a time
+    ///     Registered actors by alias, tenant, status and id prefix, a page at a time, in the query's order
     /// </summary>
     Task<ActorPage> QueryAsync(ActorQuery query, CancellationToken token = default);
+
+    /// <summary>
+    ///     GH-6427. The same page as <see cref="QueryAsync" />, as <see cref="ActorSnapshot" />s with each actor's slot
+    ///     and owning node. The node assignments are read once for the page. <see cref="ActorSnapshot.LoadedOnThisNode" />
+    ///     is still only what the answering node has in memory. The default asks <see cref="FindAsync" /> once per row
+    /// </summary>
+    async Task<ActorSnapshotPage> QuerySnapshotsAsync(ActorQuery query, CancellationToken token = default)
+    {
+        var page = await QueryAsync(query, token).ConfigureAwait(false);
+        var snapshots = new List<ActorSnapshot>(page.Actors.Count);
+        foreach (var record in page.Actors)
+        {
+            var snapshot = await FindAsync(new Uri(record.Uri), token).ConfigureAwait(false);
+            snapshots.Add(snapshot ?? new ActorSnapshot(record, -1, false));
+        }
+
+        return new ActorSnapshotPage(snapshots, page.TotalCount, page.PageNumber, page.PageSize);
+    }
+
+    /// <summary>
+    ///     GH-6427. How many registered actors there are of each actor type and status, Paused and Completed included, for
+    ///     one tenant or, by default, for every tenant summed. Combinations with no actors are left out
+    /// </summary>
+    Task<IReadOnlyList<ActorCount>> CountAsync(string? tenantId = null, CancellationToken token = default) =>
+        throw new NotSupportedException($"{GetType().FullNameInCode()} cannot count actors");
+
+    /// <summary>
+    ///     GH-6427. How many registered actors of this application's actor types there are in each slot, by actor type and
+    ///     status, with the slot's topology and owning node, for one tenant or, by default, for every tenant summed. Slots
+    ///     with no actors are left out, and so are rows of actor types this application no longer has
+    /// </summary>
+    Task<IReadOnlyList<ActorSlotCount>> CountBySlotAsync(string? tenantId = null, CancellationToken token = default) =>
+        throw new NotSupportedException($"{GetType().FullNameInCode()} cannot count actors by slot");
+
+    /// <summary>
+    ///     GH-6427. <see cref="CountBySlotAsync" /> summed by owning node and status: which node is carrying the most
+    ///     actors
+    /// </summary>
+    async Task<IReadOnlyList<ActorNodeCount>> CountByNodeAsync(string? tenantId = null, CancellationToken token = default)
+    {
+        var slots = await CountBySlotAsync(tenantId, token).ConfigureAwait(false);
+        return slots.GroupBy(x => (x.OwningNodeNumber, x.Status))
+            .Select(g => new ActorNodeCount(g.Key.OwningNodeNumber, g.Key.Status, g.Sum(x => x.Count)))
+            .OrderBy(x => x.OwningNodeNumber ?? int.MaxValue)
+            .ThenBy(x => x.Status)
+            .ToList();
+    }
 
     /// <summary>
     ///     Stop an actor: a stop message goes into the actor's own mailbox, so it runs after the messages already waiting
@@ -387,14 +449,29 @@ internal sealed class ActorRegistry : IActorRegistry
     /// </summary>
     private async Task<WolverineNode?> ownerOfAsync(ActorSlot slot, CancellationToken token)
     {
+        var nodes = await loadNodesIfBalancedAsync(token);
+        return nodes == null ? null : ownerAmong(nodes, slot);
+    }
+
+    /// <summary>
+    ///     GH-6427. Every node with its persisted agent assignments, read once, or null outside Balanced mode, where no
+    ///     node owns a slot by assignment
+    /// </summary>
+    private async Task<IReadOnlyList<WolverineNode>?> loadNodesIfBalancedAsync(CancellationToken token)
+    {
         if (_runtime is not WolverineRuntime wolverine || wolverine.Options.Durability.Mode != DurabilityMode.Balanced)
         {
             return null;
         }
 
+        return await wolverine.Storage.Nodes.LoadAllNodesAsync(token);
+    }
+
+    // GH-6337 / GH-6427. A live node first, then the most recent health check, when the assignments name more than one
+    private WolverineNode? ownerAmong(IReadOnlyList<WolverineNode> nodes, ActorSlot slot)
+    {
         var agent = ExclusiveListenerAgent.AgentUriFor(slot.External);
-        var nodes = await wolverine.Storage.Nodes.LoadAllNodesAsync(token);
-        var staleTime = DateTimeOffset.UtcNow.Subtract(wolverine.Options.Durability.StaleNodeTimeout);
+        var staleTime = DateTimeOffset.UtcNow.Subtract(_runtime.Options.Durability.StaleNodeTimeout);
 
         return nodes.Where(x => x.ActiveAgents.Contains(agent))
             .OrderByDescending(x => x.LastHealthCheck >= staleTime)
@@ -406,6 +483,63 @@ internal sealed class ActorRegistry : IActorRegistry
     {
         ArgumentNullException.ThrowIfNull(query);
         return actors.Store.QueryAsync(query, token);
+    }
+
+    public async Task<ActorSnapshotPage> QuerySnapshotsAsync(ActorQuery query, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+
+        var page = await actors.Store.QueryAsync(query, token);
+
+        // Once for the page, not once per row
+        var nodes = page.Actors.Count == 0 ? null : await loadNodesIfBalancedAsync(token);
+
+        var snapshots = new List<ActorSnapshot>(page.Actors.Count);
+        foreach (var record in page.Actors)
+        {
+            if (!actors.TryResolve(record.Uri, out var type, out _, out var tenant))
+            {
+                snapshots.Add(new ActorSnapshot(record, -1, false));
+                continue;
+            }
+
+            var slot = actors.SlotFor(type, record.Uri, tenant);
+            var loaded = slot.TryFind(record.Uri, out var activation) && activation.IsLoaded;
+            var owner = nodes == null ? null : ownerAmong(nodes, slot);
+            snapshots.Add(new ActorSnapshot(record, slot.Index, loaded) { OwningNodeNumber = owner?.AssignedNodeNumber });
+        }
+
+        return new ActorSnapshotPage(snapshots, page.TotalCount, page.PageNumber, page.PageSize);
+    }
+
+    public Task<IReadOnlyList<ActorCount>> CountAsync(string? tenantId = null, CancellationToken token = default) =>
+        actors.Store.CountAsync(tenantId, token);
+
+    public async Task<IReadOnlyList<ActorSlotCount>> CountBySlotAsync(string? tenantId = null,
+        CancellationToken token = default)
+    {
+        var nodes = await loadNodesIfBalancedAsync(token);
+        var counts = new List<ActorSlotCount>();
+
+        // One grouped query per topology, since each places actors by its own slot count
+        foreach (var group in actors.Types.GroupBy(x => x.Topology))
+        {
+            var topology = group.Key;
+            var aliases = group.Select(x => x.Alias).ToArray();
+            var rows = await actors.Store.CountBySlotAsync(aliases, topology.Slots.Length, tenantId, token);
+
+            foreach (var row in rows)
+            {
+                var slot = row.Slot >= 0 && row.Slot < topology.Slots.Length ? topology.Slots[row.Slot] : null;
+                counts.Add(row with
+                {
+                    Topology = topology.Name,
+                    OwningNodeNumber = slot == null || nodes == null ? null : ownerAmong(nodes, slot)?.AssignedNodeNumber
+                });
+            }
+        }
+
+        return counts;
     }
 
     public Task<ActorControlResult> StopAsync(Uri actor, CancellationToken token = default)

@@ -1347,6 +1347,45 @@ A tenant id a storage cannot scope the query to is refused with a `DocumentCrite
 answered from another tenant's sagas. Saga types are named as they are for the other saga diagnostics: the full type
 name, or the short name.
 
+### Counting Open Sagas <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+
+`ISagaStoreDiagnostics.CountSagasAsync` counts the open instances of a saga type, the ones that are stored and not
+completed: the same set `QuerySagasAsync` returns without `includeCompleted`. It is a count in the store, never a load
+of the sagas:
+
+```cs
+var sagas = host.GetRuntime().SagaStorage;
+var sagaType = typeof(OrderSaga).FullName!;
+
+if (sagas.SupportsSagaCounts(sagaType))
+{
+    var open = await sagas.CountSagasAsync(sagaType, tenantId: null, cancellationToken);
+}
+```
+
+You rarely need to call it yourself: Wolverine's durability metrics sweep counts every saga type for you and publishes
+the counts to the `wolverine.sagas.open` gauge and to `IWolverineObserver.SagaCounts`. See
+[Open Saga Counts](/guide/logging#open-saga-counts) for which node counts, how tenants are handled and how to change the
+period or turn the counts off.
+
+| Saga storage | Open saga counts |
+|---|---|
+| Lightweight tables (PostgreSQL, SQL Server, MySQL, SQLite, Oracle) | `count(*)` over the saga table, `completed_at is null`. Under database-per-tenant message storage, pass the tenant id to count that tenant's database |
+| Marten, Polecat, Fisher | A count over the saga documents of a session for the tenant. An event-sourced saga is counted by its Inline snapshot documents; one you keep `Live` has no documents, so `SupportsSagaCounts` is false and the count throws `NotSupportedException` |
+| EF Core | A count over the saga's `DbSet`, in the `DbContext` Wolverine builds for the tenant under Wolverine-managed multi-tenancy |
+| RavenDB | A count query, for the registered document store's database, waiting up to 15 seconds for the index like the idle queries |
+| CosmosDB | A count over the saga documents, only when that saga type is the only one your application stores in CosmosDB, for the same reason as the idle queries |
+
+Completed sagas are deleted or, when [they are kept](#keeping-completed-sagas), left out. A saga type no storage owns
+counts zero. A tenant a storage cannot scope the count to is refused with a `DocumentCriteriaNotSupportedException`.
+An `ISagaStoreDiagnostics` written for an older Wolverine keeps working: by default it counts through a one-row
+`QuerySagasAsync` where that query is supported, for the default tenant, and otherwise says it cannot count.
+
+An actor type is a saga type, so wherever the saga diagnostics list it, its stored instances are counted the same way.
+That is the number of actors stored; `wolverine.actors.loaded` is the number currently in memory, a different question.
+
 ## Timeout Messages
 
 You may frequently want to create "timeout" messages as part of a `Saga` to enforce time limitations. This can be done

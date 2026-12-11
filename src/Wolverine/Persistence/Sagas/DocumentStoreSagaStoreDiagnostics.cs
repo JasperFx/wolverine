@@ -66,18 +66,8 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
     public Task<IReadOnlyList<SagaDescriptor>> GetRegisteredSagasAsync(CancellationToken ct)
     {
         var descriptors = sagaIndex().Values.Select(x => x.SagaType).Distinct()
-            .Select(x =>
-            {
-                var descriptor = SagaDescriptorBuilder.Build(_runtime.Options.HandlerGraph, x, _storeName);
-
-                // GH-5415: an event-sourced saga's history is its stream
-                if (x.CanBeCastTo<EventSourcedSaga>())
-                {
-                    descriptor.SupportsHistory = true;
-                    descriptor.HistoryKind = SagaHistoryKind.EventStream;
-                }
-                return descriptor;
-            })
+            // GH-6424: SagaDescriptorBuilder marks an event-sourced saga's stream as its history
+            .Select(x => SagaDescriptorBuilder.Build(_runtime.Options.HandlerGraph, x, _storeName))
             .ToArray();
 
         return Task.FromResult<IReadOnlyList<SagaDescriptor>>(descriptors);
@@ -332,6 +322,39 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
     {
         return await session.Query<TSaga>().Where(x => x.CompletedAt == null && x.LastModified < modifiedBefore)
             .CountAsync(ct).ConfigureAwait(false);
+    }
+
+    // GH-6426: an open saga count is a count over the saga documents of a session for the tenant, which every document
+    // store opens for conjoined and database-per-tenant tenancy alike. An event-sourced saga kept Inline is counted by
+    // its snapshot documents; one kept Live has no documents to count
+
+    public bool SupportsSagaCounts(string sagaTypeName)
+        => sagaIndex().TryGetValue(sagaTypeName, out var entry) && !isLiveEventSourced(entry.SagaType);
+
+    [UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "Saga state types are classes rooted by handler discovery, and a generic method closed over a reference type shares canonical code.")]
+    public async Task<long> CountSagasAsync(string sagaTypeName, string? tenantId, CancellationToken ct)
+    {
+        if (!sagaIndex().TryGetValue(sagaTypeName, out var entry)) return 0;
+        if (isLiveEventSourced(entry.SagaType))
+        {
+            throw new NotSupportedException(
+                $"{entry.SagaType.FullNameInCode()} is an event-sourced saga kept Live, so {_storeName} keeps no saga documents to count.");
+        }
+
+        var tenant = SagaTermination.TenantOf(tenantId);
+        await using var session = tenant == null ? _sessions.QuerySession() : _sessions.QuerySession(tenant);
+        var task = (Task<long>)typeof(DocumentStoreSagaStoreDiagnostics)
+            .GetMethod(nameof(countOpenAsync), BindingFlags.Static | BindingFlags.NonPublic)!
+            .MakeGenericMethod(entry.SagaType)
+            .Invoke(null, [session, ct])!;
+        return await task.ConfigureAwait(false);
+    }
+
+    private static async Task<long> countOpenAsync<TSaga>(IDocumentReadOperations session, CancellationToken ct)
+        where TSaga : notnull
+    {
+        return await SagaCompletionQueries.OpenOnly(session.Query<TSaga>()).CountAsync(ct).ConfigureAwait(false);
     }
 
     // GH-5572: retained, completed sagas are swept with a plain DeleteWhere

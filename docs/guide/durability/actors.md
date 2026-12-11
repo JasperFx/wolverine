@@ -267,6 +267,7 @@ as `ImportActor` gets in the configuration at the top of this page, and pin thos
 To see where an actor is right now, `IActorRegistry.FindAsync()` returns an `ActorSnapshot` whose `OwningNodeNumber` is
 the assigned number of the node that owns the actor's slot, read from the agent assignments Wolverine persists with
 the nodes. It's null while the slot isn't assigned to any node, and outside of `Balanced` mode.
+For a whole page of actors at once, see [`QuerySnapshotsAsync()`](#listing-finding-and-counting-actors) <Badge type="tip" text="7.0" />.
 
 ::: warning
 An actor's slot has to depend only on its identity, or two nodes could load the same actor. Wolverine sets the
@@ -345,6 +346,54 @@ tenant's own database for the lightweight saga tables under database-per-tenant 
 saga storage that says it can't complete a tenant's saga. The same tenant-aware calls are on
 `IWolverineRuntime.SagaStorage` for any saga, actor or not: `CompleteSagaAsync(sagaType, id, reason, tenantId, token)`,
 `ReadSagaAsync(sagaType, id, tenantId, token)` and `SupportsSagaCompletion(sagaType, tenantId)`.
+
+### Listing, Finding and Counting Actors <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+`ActorQuery` filters by `Alias`, `TenantId` and `Status`, and it also takes:
+
+* `IdPrefix`, which keeps only the actors whose id starts with that text. The match is literal, so `%` and `_` aren't
+  wildcards, but whether it's case sensitive is up to your database's collation
+* `OrderBy`, which is `ActorQueryOrder.Uri` (by identity, the default), `LastActivityAscending` (least recently
+  active first, the list to look at for stuck actors) or `LastActivityDescending` (what's busy right now).
+  Actors with the same last activity are ordered by identity, so paging is stable
+
+`QueryAsync()` returns bare `ActorRecord`s. When you want to show where each actor is, `QuerySnapshotsAsync()` returns the
+same page as `ActorSnapshot`s, each with its `Slot` and `OwningNodeNumber`. It reads the node assignments once for the
+whole page rather than once per actor. `LoadedOnThisNode` still only tells you what the node you asked has in memory:
+
+```cs
+// The 50 actors that have been quiet the longest, and which node owns each one
+var stale = await registry.QuerySnapshotsAsync(new ActorQuery
+{
+    Alias = "import",
+    Status = ActorStatus.Active,
+    OrderBy = ActorQueryOrder.LastActivityAscending,
+    PageSize = 50
+});
+
+// Find one actor without knowing its whole id
+var found = await registry.QueryAsync(new ActorQuery { Alias = "device", IdPrefix = "sensor-42" });
+```
+
+To count actors without paging through them, there are three grouped queries over the registry. Each one counts for one
+tenant or, by default, for every tenant added up:
+
+```cs
+// How many of each actor type have each status, Paused and Completed included
+IReadOnlyList<ActorCount> byType = await registry.CountAsync();
+
+// How many of each actor type and status are in each slot, with the slot's topology and owning node
+IReadOnlyList<ActorSlotCount> bySlot = await registry.CountBySlotAsync();
+
+// The same, added up by owning node: which node is carrying the most actors
+IReadOnlyList<ActorNodeCount> byNode = await registry.CountByNodeAsync(tenantId: "tenant1");
+```
+
+A combination with no actors isn't listed. As with a snapshot's `OwningNodeNumber`, the owning node is null for a slot
+that isn't assigned to any node right now, and for every slot outside of `Balanced` mode. The slot counts only cover
+the actor types your application has today, so registry rows left behind by an actor type you've since removed show up
+in `CountAsync()` but not in the counts by slot.
 
 ### Pausing and Resuming an Actor <Badge type="tip" text="7.0" />
 

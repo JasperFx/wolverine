@@ -254,6 +254,37 @@ internal sealed class RavenDbSagaStoreDiagnostics : ISagaStoreDiagnostics, ISaga
             .LongCountAsync(ct).ConfigureAwait(false);
     }
 
+    // GH-6426: an open saga count is a count query over the saga's collection, waiting (bounded) for the index like the
+    // idle queries. The registered document store reads one database, so a tenant is refused
+
+    private const string CountTenantRefusal =
+        "Saga counts on RavenDB read the registered document store's database, not a tenant's.";
+
+    public bool SupportsSagaCounts(string sagaTypeName) => sagaIndex().ContainsKey(sagaTypeName);
+
+    [UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "Saga state types are classes rooted by handler discovery, and a generic method closed over a reference type shares canonical code.")]
+    public async Task<long> CountSagasAsync(string sagaTypeName, string? tenantId, CancellationToken ct)
+    {
+        SagaQueryCriteria.RefuseTenant(tenantId, CountTenantRefusal);
+        if (!sagaIndex().TryGetValue(sagaTypeName, out var sagaType)) return 0;
+
+        using var session = _store.OpenAsyncSession();
+        var task = (Task<long>)typeof(RavenDbSagaStoreDiagnostics)
+            .GetMethod(nameof(countOpenAsync), BindingFlags.Static | BindingFlags.NonPublic)!
+            .MakeGenericMethod(sagaType)
+            .Invoke(null, [session, ct])!;
+        return await task.ConfigureAwait(false);
+    }
+
+    private static async Task<long> countOpenAsync<TSaga>(IAsyncDocumentSession session, CancellationToken ct)
+        where TSaga : class
+    {
+        return await SagaCompletionQueries.OpenOnly(
+                session.Query<TSaga>().Customize(x => x.WaitForNonStaleResults(NonStaleWait)))
+            .LongCountAsync(ct).ConfigureAwait(false);
+    }
+
     // GH-5572: retained, completed sagas are found by query and deleted by id, a page at a time. The query waits
     // (bounded) for the index, like the idle queries; deleting by query would need a field predicate in the RQL,
     // which RavenDB refuses on a stale index

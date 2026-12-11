@@ -227,6 +227,10 @@ internal sealed partial class RdbmsActorStore : IActorStore
         if (query.Alias.IsNotEmpty()) where.Add($"{DatabaseConstants.ActorAlias} = @alias");
         if (query.TenantId.IsNotEmpty()) where.Add($"{DatabaseConstants.TenantId} = @tenant");
         if (query.Status.HasValue) where.Add($"{DatabaseConstants.ActorStatus} = @status");
+
+        // GH-6427. A literal prefix: LIKE with its wildcards escaped, which PostgreSQL, SQL Server and SQLite all read
+        // the same way
+        if (query.IdPrefix.IsNotEmpty()) where.Add($"{DatabaseConstants.ActorId} like @prefix escape '{LikeEscape}'");
         var filter = where.Count == 0 ? "" : " where " + where.Join(" and ");
 
         DbCommand bind(DbCommand cmd)
@@ -234,20 +238,104 @@ internal sealed partial class RdbmsActorStore : IActorStore
             if (query.Alias.IsNotEmpty()) cmd.With("alias", query.Alias!);
             if (query.TenantId.IsNotEmpty()) cmd.With("tenant", query.TenantId!);
             if (query.Status.HasValue) cmd.With("status", query.Status.Value.ToString());
+            if (query.IdPrefix.IsNotEmpty()) cmd.With("prefix", EscapeLike(query.IdPrefix!) + "%");
             return cmd;
         }
+
+        // GH-6427. The identity breaks ties, so a page boundary never splits rows with the same last activity
+        // differently from one read to the next
+        var orderBy = query.OrderBy switch
+        {
+            ActorQueryOrder.LastActivityAscending =>
+                $"{DatabaseConstants.LastActivity}, {DatabaseConstants.ActorUri}",
+            ActorQueryOrder.LastActivityDescending =>
+                $"{DatabaseConstants.LastActivity} desc, {DatabaseConstants.ActorUri}",
+            _ => DatabaseConstants.ActorUri
+        };
 
         await using var count = bind(_dataSource.CreateCommand($"select count(*) from {_table}{filter}"));
         var total = Convert.ToInt64(await count.ExecuteScalarAsync(token).ConfigureAwait(false));
 
         await using var page = bind(_dataSource.CreateCommand(
-                $"select {Fields} from {_table}{filter} order by {DatabaseConstants.ActorUri} " +
+                $"select {Fields} from {_table}{filter} order by {orderBy} " +
                 (_pageWithLimit ? "limit @take offset @skip" : "offset @skip rows fetch next @take rows only")))
             .With("skip", (long)(pageNumber - 1) * pageSize)
             .With("take", (long)pageSize);
 
         var actors = await readAllAsync(page, token).ConfigureAwait(false);
         return new ActorPage(actors, total, pageNumber, pageSize);
+    }
+
+    private const char LikeEscape = '!';
+
+    /// <summary>
+    ///     GH-6427. Text matched literally by LIKE: the escape character itself, both wildcards, and SQL Server's
+    ///     character classes
+    /// </summary>
+    internal static string EscapeLike(string text)
+    {
+        var builder = new System.Text.StringBuilder(text.Length + 4);
+        foreach (var c in text)
+        {
+            if (c is LikeEscape or '%' or '_' or '[') builder.Append(LikeEscape);
+            builder.Append(c);
+        }
+
+        return builder.ToString();
+    }
+
+    public async Task<IReadOnlyList<ActorCount>> CountAsync(string? tenantId, CancellationToken token)
+    {
+        var filter = tenantId.IsNotEmpty() ? $" where {DatabaseConstants.TenantId} = @tenant" : "";
+        await using var cmd = _dataSource.CreateCommand(
+            $"select {DatabaseConstants.ActorAlias}, {DatabaseConstants.ActorStatus}, count(*) from {_table}{filter} " +
+            $"group by {DatabaseConstants.ActorAlias}, {DatabaseConstants.ActorStatus} " +
+            $"order by {DatabaseConstants.ActorAlias}, {DatabaseConstants.ActorStatus}");
+        if (tenantId.IsNotEmpty()) cmd.With("tenant", tenantId!);
+
+        var list = new List<ActorCount>();
+        await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
+        while (await reader.ReadAsync(token).ConfigureAwait(false))
+        {
+            list.Add(new ActorCount(reader.GetString(0), Enum.Parse<ActorStatus>(reader.GetString(1)),
+                Convert.ToInt64(reader.GetValue(2))));
+        }
+
+        return list;
+    }
+
+    public async Task<IReadOnlyList<ActorSlotCount>> CountBySlotAsync(IReadOnlyList<string> aliases, int slotCount,
+        string? tenantId, CancellationToken token)
+    {
+        if (aliases.Count == 0 || slotCount <= 0) return [];
+
+        // The slot is computed once in a derived table, so the grouping is by a plain column on every provider
+        var aliasParameters = aliases.Select((_, i) => $"@a{i}").Join(", ");
+        var tenantFilter = tenantId.IsNotEmpty() ? $" and {DatabaseConstants.TenantId} = @tenant" : "";
+        await using var cmd = _dataSource.CreateCommand(
+                $"select placed.alias, placed.slot, placed.status, count(*) from (" +
+                $"select {DatabaseConstants.ActorAlias} as alias, {DatabaseConstants.PlacementHash} % @count as slot, " +
+                $"{DatabaseConstants.ActorStatus} as status from {_table} " +
+                $"where {DatabaseConstants.ActorAlias} in ({aliasParameters}){tenantFilter}) placed " +
+                "group by placed.alias, placed.slot, placed.status order by placed.alias, placed.slot, placed.status")
+            .With("count", (long)slotCount);
+
+        for (var i = 0; i < aliases.Count; i++)
+        {
+            cmd.With($"a{i}", aliases[i]);
+        }
+
+        if (tenantId.IsNotEmpty()) cmd.With("tenant", tenantId!);
+
+        var list = new List<ActorSlotCount>();
+        await using var reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false);
+        while (await reader.ReadAsync(token).ConfigureAwait(false))
+        {
+            list.Add(new ActorSlotCount(reader.GetString(0), Convert.ToInt32(reader.GetValue(1)),
+                Enum.Parse<ActorStatus>(reader.GetString(2)), Convert.ToInt64(reader.GetValue(3))));
+        }
+
+        return list;
     }
 
     public async Task DeleteAsync(string uri, CancellationToken token)
