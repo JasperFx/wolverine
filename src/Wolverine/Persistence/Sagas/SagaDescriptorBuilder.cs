@@ -59,12 +59,13 @@ internal static class SagaDescriptorBuilder
 
         // SagaIdType is consistent across every chain for one saga (Wolverine
         // would have errored at runtime if it weren't), so pull it from the
-        // first chain that resolved a SagaIdMember.
+        // first chain that resolved a SagaIdMember. GH-6425: when no message
+        // carries one, from the saga's own identity.
         var typeSource = chainsForSaga.FirstOrDefault(c => c.SagaIdMember != null);
-        if (typeSource is not null)
-        {
-            descriptor.SagaIdType = SagaIdMemberType(typeSource.SagaIdMember!)?.FullName;
-        }
+        var sagaIdType = typeSource is not null
+            ? SagaIdMemberType(typeSource.SagaIdMember!)
+            : SagaStateIdType(graph, sagaType, chainsForSaga.FirstOrDefault());
+        descriptor.SagaIdType = sagaIdType?.FullName;
 
         foreach (var chain in chainsForSaga)
         {
@@ -327,4 +328,32 @@ internal static class SagaDescriptorBuilder
         FieldInfo f => f.FieldType,
         _ => null
     };
+
+    /// <summary>
+    /// GH-6425. The identity type of the saga itself, for a saga none of whose messages carries a saga-id member. Asked
+    /// of the saga's persistence provider the way the saga chain asks it when it reads the saga id from the envelope's
+    /// <c>SagaId</c> header, so it is the type the saga's storage keys it by. Falls back to Wolverine's saga identity
+    /// conventions on the saga type (<see cref="SagaIdentityAttribute" />, <c>{Saga}Id</c>, <c>SagaId</c>, <c>Id</c>)
+    /// when there is no chain, container or provider to ask, or the provider cannot answer.
+    /// </summary>
+    internal static Type? SagaStateIdType(HandlerGraph graph, Type sagaType, SagaChain? chain)
+    {
+        if (chain != null && graph.Rules != null && graph.Container != null)
+        {
+            try
+            {
+                var provider = graph.Rules.GetPersistenceProviders(chain, graph.Container);
+                var idType = provider.DetermineSagaIdType(sagaType, chain, graph.Container);
+                if (idType != typeof(object)) return Nullable.GetUnderlyingType(idType) ?? idType;
+            }
+            catch (Exception)
+            {
+                // Only describing the saga: a provider that cannot answer here leaves it to the conventions below
+            }
+        }
+
+        var member = SagaChain.DetermineSagaIdMember(sagaType, sagaType);
+        var memberType = member == null ? null : SagaIdMemberType(member);
+        return memberType == null ? null : Nullable.GetUnderlyingType(memberType) ?? memberType;
+    }
 }
