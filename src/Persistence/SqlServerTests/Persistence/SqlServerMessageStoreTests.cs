@@ -173,14 +173,17 @@ public class SqlServerMessageStoreTests : MessageStoreCompliance, IClassFixture<
     [Fact]
     public async Task should_reasign_incoming_envelope_to_owner_id()
     {
+        await StopTheHostsScheduledJobPollingAsync();
+
         var envelope = ObjectMother.Envelope();
         envelope.Status = EnvelopeStatus.Incoming;
-        envelope.ScheduledTime = DateTimeOffset.Now;
+        // GH-6434: due to this test's poll only, never to the host's own scheduled job poll. See TestScheduledPoll
+        envelope.ScheduledTime = TestPollNow();
 
         await thePersistence.Inbox.StoreIncomingAsync(envelope);
         await thePersistence.Inbox.ScheduleExecutionAsync(envelope);
 
-        var durabilitySettings = theHost.Services.GetRequiredService<DurabilitySettings>();
+        var durabilitySettings = TestPollSettings();
 
         // Use a substituted runtime rather than the live one. PollForScheduledMessagesAsync
         // reassigns ownership AND hands the envelope straight to the execution pipeline via

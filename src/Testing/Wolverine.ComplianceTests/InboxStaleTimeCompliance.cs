@@ -120,16 +120,20 @@ public abstract class InboxStaleTimeCompliance : IAsyncLifetime
     [Fact]
     public async Task promoting_a_due_scheduled_envelope_restarts_the_stale_clock()
     {
+        await TestScheduledPoll.StopTheHostsScheduledJobPollingAsync(theHost);
+
         // A durable retry: the row was written long ago, and its retry is due now
         var envelope = ObjectMother.Envelope();
         envelope.Status = EnvelopeStatus.Scheduled;
         envelope.OwnerId = TransportConstants.AnyNode;
-        envelope.ScheduledTime = DateTimeOffset.UtcNow.Subtract(1.Minutes());
+        // GH-6434: due to this test's poll only, never to the host's own scheduled job poll. See TestScheduledPoll
+        var poll = new TestScheduledPoll();
+        envelope.ScheduledTime = poll.Now().Subtract(1.Minutes());
         await theStore.Inbox.StoreIncomingAsync(envelope);
         await BackdateAsync(envelope, longerThanTheStaleTime);
 
         // A stand-in runtime, so the promoted envelope is not actually run
-        var settings = theHost.GetRuntime().DurabilitySettings;
+        var settings = poll.SettingsFor(theHost.GetRuntime().DurabilitySettings);
         await ((IMessageDatabase)theStore).PollForScheduledMessagesAsync(Substitute.For<IWolverineRuntime>(),
             NullLogger.Instance, settings, CancellationToken.None);
 

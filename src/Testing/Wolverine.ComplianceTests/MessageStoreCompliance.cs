@@ -2235,10 +2235,12 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
             return;
         }
 
+        await StopTheHostsScheduledJobPollingAsync();
+
         // Persist a scheduled envelope into this store's incoming table.
         var envelope = ObjectMother.Envelope();
         envelope.Status = EnvelopeStatus.Incoming;
-        envelope.ScheduledTime = DateTimeOffset.UtcNow.AddMinutes(-1); // already due
+        envelope.ScheduledTime = TestPollNow().AddMinutes(-1); // due to the test's poll only (GH-6434)
         await thePersistence.Inbox.StoreIncomingAsync(envelope);
         await thePersistence.Inbox.ScheduleExecutionAsync(envelope);
 
@@ -2250,7 +2252,7 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
             .EnqueueDirectlyAsync(Arg.Do<IReadOnlyList<Envelope>>(es => capturedEnvelopes.AddRange(es)))
             .Returns(ValueTask.CompletedTask);
 
-        var durabilitySettings = theHost.Services.GetRequiredService<DurabilitySettings>();
+        var durabilitySettings = TestPollSettings();
 
         await database.PollForScheduledMessagesAsync(
             spyRuntime, NullLogger.Instance, durabilitySettings, CancellationToken.None);
@@ -2287,9 +2289,11 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
     {
         if (thePersistence is not IMessageDatabase database) return;
 
+        await StopTheHostsScheduledJobPollingAsync();
+
         var envelope = ObjectMother.Envelope();
         envelope.Status = EnvelopeStatus.Incoming;
-        envelope.ScheduledTime = DateTimeOffset.UtcNow.AddMinutes(-1); // already due
+        envelope.ScheduledTime = TestPollNow().AddMinutes(-1); // due to the test's poll only (GH-6434)
         await thePersistence.Inbox.StoreIncomingAsync(envelope);
         await thePersistence.Inbox.ScheduleExecutionAsync(envelope);
 
@@ -2299,7 +2303,7 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
             .EnqueueDirectlyAsync(Arg.Do<IReadOnlyList<Envelope>>(es => capturedEnvelopes.AddRange(es)))
             .Returns(ValueTask.CompletedTask);
 
-        var durabilitySettings = theHost.Services.GetRequiredService<DurabilitySettings>();
+        var durabilitySettings = TestPollSettings();
 
         await database.PollForScheduledMessagesAsync(
             spyRuntime, NullLogger.Instance, durabilitySettings, CancellationToken.None);
@@ -2318,17 +2322,31 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
 
         // The envelope is what MarkReceived will be asked about, so assert the actual predicate rather
         // than only the field it reads -- that is the thing that was wrong.
-        captured.IsScheduledForLater(DateTimeOffset.UtcNow).ShouldBeFalse(
+        captured.IsScheduledForLater(TestPollNow()).ShouldBeFalse(
             "A due, promoted envelope must not report itself as scheduled for later. See GH-4673.");
     }
 
-    // GH-6433. The host under test runs its own durability agent, and that agent polls these same tables for due
-    // scheduled messages every ScheduledJobPollingTime. Under load its poll lands in the middle of a test's poll: it
-    // wins the scheduled job lock, or the rows, for a batch or two and promotes them into the host's own runtime. That
-    // is how two nodes share a burst and nothing is lost, but the test's spy then sees only its share of the work
-    // (200 of 350 with nothing left Scheduled). So the burst is due an hour from now by the real clock, which the
-    // host's agent never reaches during a test, and the test's poll reads a clock two hours ahead.
-    private static readonly TimeSpan ScheduledBurstDueIn = 1.Hours();
+    // GH-6433 / GH-6434. The scheduled polls these tests run by hand are kept apart from the host's own: the host's
+    // polling is stopped first, and the test's poll reads a clock of its own. See TestScheduledPoll
+    private readonly TestScheduledPoll _testPoll = new();
+
+    /// <summary>
+    /// Stops the host's own scheduled job polling, so a test's direct poll is the only one. See
+    /// <see cref="TestScheduledPoll" />
+    /// </summary>
+    protected Task StopTheHostsScheduledJobPollingAsync() => TestScheduledPoll.StopTheHostsScheduledJobPollingAsync(theHost);
+
+    /// <summary>
+    /// "Now" as the test's own scheduled poll reads it. See <see cref="TestScheduledPoll" />
+    /// </summary>
+    protected DateTimeOffset TestPollNow() => _testPoll.Now();
+
+    /// <summary>
+    /// The settings a test passes to <see cref="IMessageDatabase.PollForScheduledMessagesAsync" />. See
+    /// <see cref="TestScheduledPoll" />
+    /// </summary>
+    protected DurabilitySettings TestPollSettings(int? maxBatchesPerPoll = null) =>
+        _testPoll.SettingsFor(theHost.Services.GetRequiredService<DurabilitySettings>(), maxBatchesPerPoll);
 
     private async Task<List<Envelope>> storeScheduledBurstAsync(int count)
     {
@@ -2338,30 +2356,12 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
             var envelope = ObjectMother.Envelope();
             envelope.Status = EnvelopeStatus.Scheduled;
             envelope.OwnerId = TransportConstants.AnyNode;
-            envelope.ScheduledTime = DateTimeOffset.UtcNow.Add(ScheduledBurstDueIn);
+            envelope.ScheduledTime = TestPollNow().AddMinutes(-1); // due to the test's poll only
             envelopes.Add(envelope);
         }
 
         await thePersistence.Inbox.StoreIncomingAsync(envelopes);
         return envelopes;
-    }
-
-    // The settings the test's poll runs with, separate from the host's so its clock (and nothing the host's agent
-    // reads) moves. The time budget is the drain loop's own stop, not what these tests measure, so it is generous
-    // enough that a slow machine cannot end the loop before the batch limit or a short batch does.
-    private static DurabilitySettings settingsForAPollAfterTheBurstIsDue(DurabilitySettings hostSettings,
-        int maxBatchesPerPoll)
-    {
-        var clock = new ShiftableClock();
-        clock.Advance(ScheduledBurstDueIn * 2);
-
-        return new DurabilitySettings
-        {
-            AssignedNodeNumber = hostSettings.AssignedNodeNumber,
-            Clock = clock,
-            ScheduledJobMaxBatchesPerPoll = maxBatchesPerPoll,
-            ScheduledJobPollingTime = 1.Minutes()
-        };
     }
 
     private static IWolverineRuntime promotionSpy(List<Envelope> promoted)
@@ -2384,9 +2384,11 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
     {
         if (thePersistence is not IMessageDatabase database) return;
 
+        await StopTheHostsScheduledJobPollingAsync();
+
         var hostSettings = theHost.Services.GetRequiredService<DurabilitySettings>();
         var batchSize = hostSettings.RecoveryBatchSize;
-        var pollSettings = settingsForAPollAfterTheBurstIsDue(hostSettings, hostSettings.ScheduledJobMaxBatchesPerPoll);
+        var pollSettings = TestPollSettings();
 
         // Three and a half batches, all due together
         var burst = batchSize * 3 + batchSize / 2;
@@ -2417,9 +2419,11 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
     {
         if (thePersistence is not IMessageDatabase database) return;
 
+        await StopTheHostsScheduledJobPollingAsync();
+
         var hostSettings = theHost.Services.GetRequiredService<DurabilitySettings>();
         var batchSize = hostSettings.RecoveryBatchSize;
-        var pollSettings = settingsForAPollAfterTheBurstIsDue(hostSettings, maxBatchesPerPoll: 2);
+        var pollSettings = TestPollSettings(maxBatchesPerPoll: 2);
 
         var burst = batchSize * 3 + 1;
         await storeScheduledBurstAsync(burst);
@@ -2451,9 +2455,11 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
         if (thePersistence is not IMessageDatabase database) return;
         if (identityStyle() != MessageIdentity.IdAndDestination) return;
 
+        await StopTheHostsScheduledJobPollingAsync();
+
         var scheduled = ObjectMother.Envelope();
         scheduled.Status = EnvelopeStatus.Incoming;
-        scheduled.ScheduledTime = DateTimeOffset.UtcNow.AddMinutes(-1); // already due
+        scheduled.ScheduledTime = TestPollNow().AddMinutes(-1); // due to the test's poll only (GH-6434)
         await thePersistence.Inbox.StoreIncomingAsync(scheduled);
         await thePersistence.Inbox.ScheduleExecutionAsync(scheduled);
 
@@ -2492,9 +2498,11 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
         if (thePersistence is not IMessageDatabase database) return;
         if (identityStyle() != MessageIdentity.IdAndDestination) return;
 
+        await StopTheHostsScheduledJobPollingAsync();
+
         var due = ObjectMother.Envelope();
         due.Status = EnvelopeStatus.Incoming;
-        due.ScheduledTime = DateTimeOffset.UtcNow.AddMinutes(-1);
+        due.ScheduledTime = TestPollNow().AddMinutes(-1); // due to the test's poll only (GH-6434)
         await thePersistence.Inbox.StoreIncomingAsync(due);
         await thePersistence.Inbox.ScheduleExecutionAsync(due);
 
@@ -2502,7 +2510,7 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
         later.Id = due.Id;
         later.Destination = new Uri("stub://elsewhere");
         later.Status = EnvelopeStatus.Incoming;
-        later.ScheduledTime = DateTimeOffset.UtcNow.AddHours(1);
+        later.ScheduledTime = TestPollNow().AddHours(1);
         await thePersistence.Inbox.StoreIncomingAsync(later);
         await thePersistence.Inbox.ScheduleExecutionAsync(later);
 
@@ -2544,7 +2552,7 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
             .EnqueueDirectlyAsync(Arg.Do<IReadOnlyList<Envelope>>(es => captured.AddRange(es)))
             .Returns(ValueTask.CompletedTask);
 
-        var durabilitySettings = theHost.Services.GetRequiredService<DurabilitySettings>();
+        var durabilitySettings = TestPollSettings();
 
         await database.PollForScheduledMessagesAsync(
             spyRuntime, NullLogger.Instance, durabilitySettings, CancellationToken.None);
