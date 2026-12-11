@@ -273,7 +273,7 @@ public class ReportWatch : Saga
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Persistence/Sagas/polling_with_backoff_5666.cs#L94-L146' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_polling_saga_with_backoff' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Persistence/Sagas/polling_with_backoff_5666.cs#L95-L147' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_polling_saga_with_backoff' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The saga calls the external system right in its handler, so there's no activity indirection. If that call throws,
@@ -319,7 +319,7 @@ public static class FetchReportHandler
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Persistence/Sagas/polling_with_backoff_5666.cs#L148-L175' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_polling_with_scheduled_retries' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Persistence/Sagas/polling_with_backoff_5666.cs#L149-L176' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_polling_with_scheduled_retries' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 After the last retry the message is dead lettered, where an operator can see it and replay it. If a saga sent the
