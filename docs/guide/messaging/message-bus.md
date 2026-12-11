@@ -438,6 +438,11 @@ delay counts from it, whether a message is due is decided on it (by the in-memor
 and database queue's poller), and the retries Wolverine schedules itself are timed from it. With no `TimeProvider`
 registered, it's the system clock as always. Housekeeping like stale times and expiration stays on the real clock. See
 [letting time pass](/guide/testing#letting-time-pass) for how a test uses this with `FakeTimeProvider`. <!-- Jeremy to review -->
+
+Wolverine registers `TimeProvider.System` with `TryAddSingleton`, so a handler can take a `TimeProvider` argument without
+the application registering one, and it gets the same clock Wolverine schedules on.
+Your own registration wins whether it comes before `UseWolverine()`, inside it through `opts.Services`, or after it
+with `AddSingleton`. A `TryAddSingleton` made after `UseWolverine()` finds Wolverine's and adds nothing.
 :::
 
 To schedule message delivery (scheduled execution really just means scheduling message publishing to a local queue), you

@@ -389,6 +389,14 @@ public static class HostBuilderExtensions
 
         options.ApplyLazyConfiguration();
 
+        // GH-6449 (7.0): a handler can take a TimeProvider argument without the application registering one. TryAdd,
+        // and after the configure callback above, so a TimeProvider registered before UseWolverine() or inside it (an
+        // application's own clock, a test's FakeTimeProvider) keeps its place. One registered with AddSingleton after
+        // UseWolverine() wins as well, since the last registration is the one resolved, by the container and by the
+        // generated code alike. DurabilitySettings.Clock reads the same registration, so the clock a handler is given
+        // and the clock Wolverine schedules on are one and the same.
+        services.TryAddSingleton<TimeProvider>(TimeProvider.System);
+
         // JasperFx's inline IEnumerable<T> codegen needs keyed "mirror" singletons registered for any
         // service family that mixes a singleton with non-singleton registrations (e.g. one AddSingleton
         // + one AddScoped of the same interface). The generated code injects the singleton element via
