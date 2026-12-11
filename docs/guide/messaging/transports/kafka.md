@@ -280,6 +280,36 @@ while it waits, and the broker's `group.consumer.session.timeout.ms` (45 seconds
 node. A message still running after that is logged as a warning and redelivered to the next owner. Raising
 `MaxPollInterval` doesn't lengthen this wait.
 
+### Session Timeout, Heartbeats and the Poll Interval <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+Under the KIP-848 consumer protocol the broker, not the client, decides when a member is evicted
+(`group.consumer.session.timeout.ms`) and how often it heartbeats (`group.consumer.heartbeat.interval.ms`). So the
+consumer options that look like they set those behave differently than they did on Confluent.Kafka in Wolverine 6:
+
+* `SessionTimeout` is only how long the client tolerates failing heartbeats before it rejoins its group. It isn't
+  sent to the broker.
+* `HeartbeatInterval` is used only until the broker sends its own interval on the first heartbeat response.
+* `MaxPollInterval` is still enforced by the client, 5 minutes unless you set it. A consumer that doesn't poll within
+  it leaves its group, and its partitions go to another member. Inline listeners, and the
+  [retry-tier](#non-blocking-retry-topics) listeners, run the handler on the consume loop, so raise
+  `MaxPollInterval` in `ConfigureConsumers(...)` when a handler on one of them can run longer.
+
+### When a Consumer Stops for Good <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+A Kafka consumer stops fetching for good after an authentication failure or an error of its consumer group, such as
+`GroupAuthorizationFailed`. After three such failures in a row, Wolverine rebuilds the listener with a new consumer:
+5 seconds later, doubling with each rebuild that does not help, up to 2 minutes. A credential rotation or an ACL
+change is usually over within the first few rebuilds, and a lasting outage costs one error line every 2 minutes. Once
+the new consumer delivers a record, or polls for 2 minutes without the error, the next rebuild starts from 5 seconds
+again. While a listener waits for its rebuild, the transport health check reports Degraded. Under
+broker-per-tenant, see [When a cluster's consumer stops for good](#when-a-cluster-s-consumer-stops-for-good).
+
+Fetch errors that concern a single partition (a missing topic ACL, an out-of-range offset under
+`AutoOffsetReset.None`) don't stop the consumer and don't trigger a rebuild, because a new consumer can't fix them. The
+partition is fetched again after its backoff and the error is logged until you fix the cause.
+
 ### Offset Commit Behavior in the Listener
 
 The `KafkaListener` advances the consumer offset (commits the *specific* `TopicPartitionOffset` of the
@@ -396,7 +426,9 @@ opts.ListenToKafkaTopic("events")
 ```
 
 You can always override any consumer setting per-topic using `ConfigureConsumer()`. Note that this
-**completely replaces** the parent-level consumer configuration -- it is not combinatorial.
+**replaces** the parent-level consumer configuration -- it is not combinatorial. The topic still inherits the
+parent's connection settings (bootstrap servers, client id, TLS and SASL credentials), its group id, its
+`IsolationLevel` and its `MaxPollInterval` where the topic's own options leave them unset <Badge type="tip" text="7.0" />.
 
 ## Scaling Out / Concurrency
 
@@ -536,11 +568,22 @@ Start defaults to the beginning of each partition and end defaults to the curren
 omitting the bounds replays the whole topic as it stands. Timestamps are resolved to offsets per partition
 via Kafka's `OffsetsForTimes`.
 
+<!-- Jeremy to review -->
+`ReplayKafkaTopicAsync()` needs a started host <Badge type="tip" text="7.0" />. Until the host starts, Wolverine has
+compiled no handlers, so a replay on a host that was only built throws an `InvalidOperationException` instead of
+counting every record as replayed while nothing handles it. It returns a `KafkaReplayResult` with the number of
+records it fed through the pipeline (`RecordsReplayed`) and the partitions that had records in the window
+(`PartitionsReplayed`). An overload that takes a broker name replays a topic on a
+[named broker](#connecting-to-multiple-brokers).
+
 There is also a CLI verb wrapping the same API:
 
 ```bash
 dotnet run -- kafka-replay orders --from-timestamp 2026-06-18T12:00:00Z
 dotnet run -- kafka-replay orders --from-offset 1500 --to-offset 2000 --partitions 0,1
+
+# A topic on a named broker
+dotnet run -- kafka-replay orders --from-offset 0 --broker americas
 ```
 
 The command is meant to run while the application itself is up. It starts the application's host with every
@@ -562,8 +605,12 @@ Each replayed record flows through your handlers again, exactly like live consum
 replayed envelopes pass through the same inbox + de-duplication path.
 :::
 
-Because the replay consumer joins no group, it needs no consumer group ACL on brokers that grant groups by
-prefix (the usual Confluent Cloud setup). Replayed envelopes carry the `Destination` the live listener would
+<!-- Jeremy to review -->
+The replay consumer joins no group, but the broker still authorizes it by a group id. Wolverine names it
+`{live group}-replay-{guid}`, after the consumer group of the topic's live listener (or the transport's group id,
+which defaults to the service name, when the topic has no listener of its own or uses a hot-tail listener). On brokers
+that grant groups by prefix (the usual Confluent Cloud setup), the ACL the live listener already holds covers the
+replay. Replayed envelopes carry the `Destination` the live listener would
 have stamped: the topic's own Uri, or that of a `ListenToKafkaTopics(...)` group subscribing to the topic.
 
 If your brokers authorize consumer groups by **literal name only** -- no prefixed or wildcard ACLs -- a
@@ -1086,16 +1133,11 @@ retry-tier listeners.
 
 ### When a cluster's consumer stops for good <Badge type="tip" text="7.0" />
 
-A Kafka consumer stops fetching for good after an authentication failure or an error of its consumer group, such as
-`GroupAuthorizationFailed`. After three such failures in a row, Wolverine rebuilds the listener with a new consumer:
-5 seconds later, doubling with each rebuild that does not help, up to 2 minutes. Each cluster keeps its own count, so
+Wolverine [rebuilds a listener whose consumer stopped for good](#when-a-consumer-stops-for-good) the same way under
+broker-per-tenant, with one difference. Each cluster keeps its own count, so
 one tenant whose credentials were revoked doesn't hurry the rebuilds of another, and only that tenant's listener is
 rebuilt: the default cluster's consumer and the other tenants' keep their partitions and don't rebalance. While a
 listener waits for its rebuild, the transport health check reports Degraded.
-
-Fetch errors that concern a single partition (a missing topic ACL, an out-of-range offset under
-`AutoOffsetReset.None`) don't stop the consumer and don't trigger a rebuild, because a new consumer can't fix them. The
-partition is fetched again after its backoff and the error is logged until you fix the cause.
 
 ## Non-Blocking Retry Topics
 
@@ -1118,6 +1160,14 @@ on), and runs a delayed consumer for each. Retry/exception metadata (source topi
 first-failure time, exception) travels in headers. Every Kafka listener topic gets tiers, including each topic of a
 `ListenToKafkaTopics(...)` group, except the dead letter topic and Wolverine's own tier topics, so a topic of your
 own that happens to contain `.retry.` in its name, like `billing.retry.requests`, gets tiers like any other.
+
+<!-- Jeremy to review -->
+A tier runs exactly the handlers its source listener runs, including handlers made sticky to that listener with
+`AddStickyHandler()` <Badge type="tip" text="7.0" />. A tier is never a place to publish to: only the retry policy
+produces into it, so publishing or cascading a message never sends a copy to a retry topic. A topic read by more than
+one listener shares one set of tiers, and a tier can't tell which listener a message came from, so those listeners must
+run the same sticky handlers. Wolverine refuses to start with an `InvalidOperationException` that names both
+listeners when they don't.
 
 ::: tip Prefer the durable inbox when you have a database
 This is the **DB-free** retry path. If your app uses a database, Wolverine's `ScheduleRetry(...)` (→ the
