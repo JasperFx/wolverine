@@ -51,7 +51,7 @@ low latency work, which is where Orleans and Akka.NET are still the better tools
 | Cluster singletons, sharded workers | Cluster singleton, grain services | [Agents](#singletons-and-sharded-background-work) |
 | Imports, backfills, anything too long for one message | An actor that streams the work and answers status messages | [Actors](#long-running-work) |
 | Throttling calls to an external API | A token bucket actor | [Rate limiting](#rate-limiting) |
-| Presence, multiplayer games | An actor per player, game or lobby | [Not a good fit for Wolverine](#whats-not-here) |
+| Presence, multiplayer games | An actor per player, game or lobby | [Not a good fit for Wolverine](#what-s-not-here) |
 
 ## Per-Entity State: Carts, Accounts and Inventory
 
@@ -89,7 +89,7 @@ In Wolverine this is what [sagas](/guide/durability/sagas) are for. As of 7.0, s
 [compensation and an undo stack](/guide/durability/sagas#compensating-failed-steps),
 [replacing earlier timeouts](/guide/durability/sagas#replacing-earlier-timeouts),
 [finding idle sagas](/guide/durability/sagas#finding-idle-sagas),
-[message history](/guide/durability/sagas#recording-a-sagas-message-history) and
+[message history](/guide/durability/sagas#recording-a-saga-s-message-history) and
 [event-sourced sagas](/guide/durability/event-sourced-sagas).
 
 We rebuilt eight sample applications from Temporal, Restate, Dapr and Durable Functions as ordinary Wolverine sagas in
