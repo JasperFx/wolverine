@@ -2322,7 +2322,15 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
             "A due, promoted envelope must not report itself as scheduled for later. See GH-4673.");
     }
 
-    private async Task<List<Envelope>> storeDueScheduledBurstAsync(int count)
+    // GH-6433. The host under test runs its own durability agent, and that agent polls these same tables for due
+    // scheduled messages every ScheduledJobPollingTime. Under load its poll lands in the middle of a test's poll: it
+    // wins the scheduled job lock, or the rows, for a batch or two and promotes them into the host's own runtime. That
+    // is how two nodes share a burst and nothing is lost, but the test's spy then sees only its share of the work
+    // (200 of 350 with nothing left Scheduled). So the burst is due an hour from now by the real clock, which the
+    // host's agent never reaches during a test, and the test's poll reads a clock two hours ahead.
+    private static readonly TimeSpan ScheduledBurstDueIn = 1.Hours();
+
+    private async Task<List<Envelope>> storeScheduledBurstAsync(int count)
     {
         var envelopes = new List<Envelope>();
         for (var i = 0; i < count; i++)
@@ -2330,12 +2338,30 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
             var envelope = ObjectMother.Envelope();
             envelope.Status = EnvelopeStatus.Scheduled;
             envelope.OwnerId = TransportConstants.AnyNode;
-            envelope.ScheduledTime = DateTimeOffset.UtcNow.AddMinutes(-1); // already due
+            envelope.ScheduledTime = DateTimeOffset.UtcNow.Add(ScheduledBurstDueIn);
             envelopes.Add(envelope);
         }
 
         await thePersistence.Inbox.StoreIncomingAsync(envelopes);
         return envelopes;
+    }
+
+    // The settings the test's poll runs with, separate from the host's so its clock (and nothing the host's agent
+    // reads) moves. The time budget is the drain loop's own stop, not what these tests measure, so it is generous
+    // enough that a slow machine cannot end the loop before the batch limit or a short batch does.
+    private static DurabilitySettings settingsForAPollAfterTheBurstIsDue(DurabilitySettings hostSettings,
+        int maxBatchesPerPoll)
+    {
+        var clock = new ShiftableClock();
+        clock.Advance(ScheduledBurstDueIn * 2);
+
+        return new DurabilitySettings
+        {
+            AssignedNodeNumber = hostSettings.AssignedNodeNumber,
+            Clock = clock,
+            ScheduledJobMaxBatchesPerPoll = maxBatchesPerPoll,
+            ScheduledJobPollingTime = 1.Minutes()
+        };
     }
 
     private static IWolverineRuntime promotionSpy(List<Envelope> promoted)
@@ -2358,19 +2384,21 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
     {
         if (thePersistence is not IMessageDatabase database) return;
 
-        var durabilitySettings = theHost.Services.GetRequiredService<DurabilitySettings>();
+        var hostSettings = theHost.Services.GetRequiredService<DurabilitySettings>();
+        var batchSize = hostSettings.RecoveryBatchSize;
+        var pollSettings = settingsForAPollAfterTheBurstIsDue(hostSettings, hostSettings.ScheduledJobMaxBatchesPerPoll);
 
-        // Three and a half batches, all due now
-        var burst = durabilitySettings.RecoveryBatchSize * 3 + durabilitySettings.RecoveryBatchSize / 2;
-        var envelopes = await storeDueScheduledBurstAsync(burst);
+        // Three and a half batches, all due together
+        var burst = batchSize * 3 + batchSize / 2;
+        var envelopes = await storeScheduledBurstAsync(burst);
 
         var promoted = new List<Envelope>();
         await database.PollForScheduledMessagesAsync(
-            promotionSpy(promoted), NullLogger.Instance, durabilitySettings, CancellationToken.None);
+            promotionSpy(promoted), NullLogger.Instance, pollSettings, CancellationToken.None);
 
         promoted.Count.ShouldBe(burst,
             $"One poll should promote all {burst} due scheduled messages, not one batch of " +
-            $"{durabilitySettings.RecoveryBatchSize}. See GH-6002.");
+            $"{batchSize}. See GH-6002.");
 
         // Each one exactly once
         promoted.Select(x => x.Id).Distinct().Count().ShouldBe(burst);
@@ -2389,28 +2417,21 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
     {
         if (thePersistence is not IMessageDatabase database) return;
 
-        var durabilitySettings = theHost.Services.GetRequiredService<DurabilitySettings>();
-        var originalMax = durabilitySettings.ScheduledJobMaxBatchesPerPoll;
-        durabilitySettings.ScheduledJobMaxBatchesPerPoll = 2;
+        var hostSettings = theHost.Services.GetRequiredService<DurabilitySettings>();
+        var batchSize = hostSettings.RecoveryBatchSize;
+        var pollSettings = settingsForAPollAfterTheBurstIsDue(hostSettings, maxBatchesPerPoll: 2);
 
-        try
-        {
-            var burst = durabilitySettings.RecoveryBatchSize * 3 + 1;
-            await storeDueScheduledBurstAsync(burst);
+        var burst = batchSize * 3 + 1;
+        await storeScheduledBurstAsync(burst);
 
-            var promoted = new List<Envelope>();
-            await database.PollForScheduledMessagesAsync(
-                promotionSpy(promoted), NullLogger.Instance, durabilitySettings, CancellationToken.None);
+        var promoted = new List<Envelope>();
+        await database.PollForScheduledMessagesAsync(
+            promotionSpy(promoted), NullLogger.Instance, pollSettings, CancellationToken.None);
 
-            promoted.Count.ShouldBe(durabilitySettings.RecoveryBatchSize * 2);
+        promoted.Count.ShouldBe(batchSize * 2);
 
-            var counts = await thePersistence.Admin.FetchCountsAsync();
-            counts.Scheduled.ShouldBe(burst - durabilitySettings.RecoveryBatchSize * 2);
-        }
-        finally
-        {
-            durabilitySettings.ScheduledJobMaxBatchesPerPoll = originalMax;
-        }
+        var counts = await thePersistence.Admin.FetchCountsAsync();
+        counts.Scheduled.ShouldBe(burst - batchSize * 2);
     }
 
     /// <summary>
