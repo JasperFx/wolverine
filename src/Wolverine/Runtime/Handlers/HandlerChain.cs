@@ -929,6 +929,15 @@ public class HandlerChain : Chain<HandlerChain, ModifyHandlerChainAttribute>, IW
             return ExecutionTimeoutInSeconds.Value.Seconds();
         }
 
+        // GH-6452. An actor's long-running step (a handler taking an ActorStep) runs longer than one message by design,
+        // so the default execution timeout does not apply to it. It ends when it is done, when IActorRegistry.CancelStepAsync()
+        // cancels it, when the application stops, or when this node gives the actor's slot up. An explicit timeout on
+        // the chain ([MessageTimeout] or ExecutionTimeoutInSeconds) still applies, as above
+        if (options.Actors?.RunsLongRunningStep(this) == true)
+        {
+            return Timeout.InfiniteTimeSpan;
+        }
+
         return options.DefaultExecutionTimeout;
     }
 }

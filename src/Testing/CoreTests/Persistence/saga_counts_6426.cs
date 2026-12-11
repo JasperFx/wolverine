@@ -61,8 +61,8 @@ public class saga_counts_6426
 
         listener.SetMeasurementEventCallback<long>((instrument, measurement, tags, _) =>
         {
+            // GH-6451: measurement tags only; OpenTelemetry does not export Instrument.Tags
             var dict = new Dictionary<string, object?>();
-            foreach (var tag in instrument.Tags ?? []) dict[tag.Key] = tag.Value;
             foreach (var tag in tags) dict[tag.Key] = tag.Value;
             captured.Add((instrument.Name, dict, measurement));
         });

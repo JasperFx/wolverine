@@ -1200,9 +1200,9 @@ which sets Wolverine users up for being able to export their system’s performa
 | wolverine.effective.time | Histogram | `Milliseconds` | Effective time between a message being sent and being completely handled in milliseconds. Right now this works between Wolverine to Wolverine application sending and from NServiceBus applications sending to Wolverine applications through Wolverine’s NServiceBus interoperability. |
 | wolverine.execution.failure | Counter | `Messages` | Number of message execution failures. Tagged by exception type |
 | wolverine.messages.received | Counter | `Messages` | Number of messages received from external transports |
-| wolverine.inbox.count | [Observable Gauge](https://opentelemetry.io/docs/specs/otel/metrics/api/#asynchronous-gauge) | `Messages` | Current number of persisted incoming (inbox) messages. Tagged by `source` and `database` only |
-| wolverine.outbox.count | Observable Gauge | `Messages` | Current number of persisted outgoing (outbox) messages. Tagged by `source` and `database` only |
-| wolverine.scheduled.count | Observable Gauge | `Messages` | Current number of persisted scheduled messages. Tagged by `source` and `database` only |
+| wolverine.inbox.count | [Observable Gauge](https://opentelemetry.io/docs/specs/otel/metrics/api/#asynchronous-gauge) | `Messages` | Current number of persisted incoming (inbox) messages. Tagged by `source` and `database` (the message database's name; RavenDB and Cosmos DB stores leave it off) only |
+| wolverine.outbox.count | Observable Gauge | `Messages` | Current number of persisted outgoing (outbox) messages. Tagged by `source` and `database` (the message database's name; RavenDB and Cosmos DB stores leave it off) only |
+| wolverine.scheduled.count | Observable Gauge | `Messages` | Current number of persisted scheduled messages. Tagged by `source` and `database` (the message database's name; RavenDB and Cosmos DB stores leave it off) only |
 | wolverine.sagas.open <Badge type="tip" text="7.0" /> | Observable Gauge | `Sagas` | Current number of open (stored, not completed) saga instances, per saga type, summed over the tenants counted against the database. Tagged by `source`, `database` and `wolverine.saga.type` only. See [Open Saga Counts](#open-saga-counts) |
 | wolverine.actors.loaded <Badge type="tip" text="7.0" /> | Observable Gauge | `Actors` | Actors held in memory on this node. Tagged by `wolverine.actor.alias`, `wolverine.actor.topology` and `source` only. See [Actors: Metrics and Tracing](/guide/durability/actors#metrics-and-tracing) |
 | wolverine.actors.activations <Badge type="tip" text="7.0" /> | Counter | `Actors` | Actors brought into memory on this node. Tagged by `wolverine.actor.alias` and `source` only |
@@ -1228,7 +1228,10 @@ which sets Wolverine users up for being able to export their system’s performa
 | wolverine.idempotency.early_rotation | Counter | `Messages` | Number of in-memory idempotency guard rotations forced by its `maxTracked` ceiling rather than by the window elapsing. Tagged by `message.destination` only |
 | wolverine.recurring.occurrences_skipped | Counter | `Messages` | Number of occurrences of a `SkipWhileRunning()` [recurring schedule](/guide/messaging/recurring) skipped because the previous occurrence was still running. Tagged by `schedule.name` only |
 
-All of these are published on the single `Wolverine` meter. `WolverineFx.AI` publishes its token counters on a separate `Wolverine.AI` meter; see [LLM Callouts: Observability](/guide/ai#observability). <!-- Jeremy to review -->
+All of these are published on the single `Wolverine` meter. Every tag listed for an observable gauge is on each
+measurement the gauge reports, so it reaches an OpenTelemetry exporter as a series attribute. Before 7.0.1 the inbox,
+outbox, scheduled and open saga gauges set `source` and `database` on the instrument instead, where the OpenTelemetry
+exporters drop them ([#6451](https://github.com/JasperFx/wolverine/issues/6451)). `WolverineFx.AI` publishes its token counters on a separate `Wolverine.AI` meter; see [LLM Callouts: Observability](/guide/ai#observability). <!-- Jeremy to review -->
 
 ::: tip System traffic is not counted <Badge type="tip" text="6.25" />
 Wolverine's own internal traffic -- node agent commands on the control queues, acknowledgements, and

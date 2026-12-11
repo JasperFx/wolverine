@@ -17,6 +17,7 @@ public class PersistenceMetrics : IDisposable
     private readonly ObservableGauge<int> _outgoing;
     private readonly ObservableGauge<int> _scheduled;
     private readonly ObservableGauge<long> _sagas;
+    private readonly KeyValuePair<string, object?>[] _tags;
     private CancellationTokenSource _cancellation;
     private Task _task = null!;
     private readonly IWolverineObserver _observer;
@@ -36,6 +37,11 @@ public class PersistenceMetrics : IDisposable
         // GH-3225: tag the queue-depth gauges dimensionally so an external TSDB can slice inbox/outbox/scheduled
         // depth per service ("source") and per database. The database is a dimensional tag rather than a per-database
         // instrument *name* suffix (the old behavior) so a single series can be grouped/filtered by database.
+        //
+        // GH-6451: the tags go on every Measurement the callbacks return, never on the instrument. Instrument-level
+        // tags (the last argument of CreateObservableGauge) end up in Instrument.Tags, which a MeterListener does not
+        // see as measurement tags and the OpenTelemetry exporters do not export as series attributes, so the gauges
+        // reached a TSDB with no source and no database
         var tags = new List<KeyValuePair<string, object?>>
         {
             new(MetricsConstants.SourceKey, runtime.Options.ServiceName)
@@ -46,17 +52,19 @@ public class PersistenceMetrics : IDisposable
             tags.Add(new KeyValuePair<string, object?>(MetricsConstants.DatabaseKey, databaseName));
         }
 
-        _incoming = meter.CreateObservableGauge(MetricsConstants.InboxCount, () => Counts.Incoming,
-            MetricsConstants.Messages, "Inbox messages", tags);
-        _outgoing = meter.CreateObservableGauge(MetricsConstants.OutboxCount, () => Counts.Outgoing,
-            MetricsConstants.Messages, "Outbox messages", tags);
-        _scheduled = meter.CreateObservableGauge(MetricsConstants.ScheduledCount, () => Counts.Scheduled,
-            MetricsConstants.Messages, "Scheduled messages", tags);
+        _tags = tags.ToArray();
+
+        _incoming = meter.CreateObservableGauge(MetricsConstants.InboxCount,
+            () => new Measurement<int>(Counts.Incoming, _tags), MetricsConstants.Messages, "Inbox messages");
+        _outgoing = meter.CreateObservableGauge(MetricsConstants.OutboxCount,
+            () => new Measurement<int>(Counts.Outgoing, _tags), MetricsConstants.Messages, "Outbox messages");
+        _scheduled = meter.CreateObservableGauge(MetricsConstants.ScheduledCount,
+            () => new Measurement<int>(Counts.Scheduled, _tags), MetricsConstants.Messages, "Scheduled messages");
 
         // GH-6426. One measurement per saga type, summed over the tenants counted against this database. The tenant is
         // deliberately not a tag; IWolverineObserver.SagaCounts carries it
         _sagas = meter.CreateObservableGauge(MetricsConstants.SagasOpen, observeSagas, MetricsConstants.Sagas,
-            "Open saga instances", tags);
+            "Open saga instances");
     }
 
     public PersistedCounts Counts { get; set; } = new();
@@ -73,7 +81,8 @@ public class PersistenceMetrics : IDisposable
         return SagaCounts
             .GroupBy(x => x.SagaType)
             .Select(group => new Measurement<long>(group.Sum(x => x.Count),
-                new KeyValuePair<string, object?>(MetricsConstants.SagaTypeKey, group.Key)))
+                // GH-6451: source and database ride on each measurement, next to the saga type
+                _tags.Append(new KeyValuePair<string, object?>(MetricsConstants.SagaTypeKey, group.Key)).ToArray()))
             .ToArray();
     }
 

@@ -4,6 +4,7 @@ using JasperFx.CodeGeneration.Model;
 using Microsoft.Extensions.DependencyInjection;
 using Wolverine.Actors;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Handlers;
 
 namespace Wolverine;
 
@@ -94,6 +95,8 @@ internal sealed class ActorsFeature : IActorsFeature
 
     public IActorsRuntime Build(WolverineRuntime runtime, IServiceContainer container) =>
         ActorRuntime.Build(runtime, container, Options);
+
+    public bool RunsLongRunningStep(HandlerChain chain) => ActorStep.IsRunBy(chain);
 
     public Frame RetainFrame(Variable actor) => new RetainActorFrame(actor);
 

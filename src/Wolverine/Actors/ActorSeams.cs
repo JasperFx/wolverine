@@ -5,6 +5,7 @@ using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using Wolverine.Configuration.Capabilities;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Handlers;
 
 namespace Wolverine.Actors;
 
@@ -54,6 +55,12 @@ public class InvalidActorException : Exception
 internal interface IActorsFeature
 {
     IActorsRuntime Build(WolverineRuntime runtime, IServiceContainer container);
+
+    /// <summary>
+    ///     GH-6452. Does a handler of this chain run a long-running step (take an <c>ActorStep</c>)? Such a chain is
+    ///     exempt from <see cref="WolverineOptions.DefaultExecutionTimeout" />
+    /// </summary>
+    bool RunsLongRunningStep(HandlerChain chain);
 
     /// <summary>Keep a document actor in memory once its message succeeded</summary>
     Frame RetainFrame(Variable actor);

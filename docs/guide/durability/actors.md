@@ -740,8 +740,8 @@ dropped), the exception of a step that failed, and its `Transition`: `Started`, 
 A step that ends because its token was cancelled by anything other than `CancelStepAsync()` is reported as
 `Interrupted` <Badge type="tip" text="7.0" />, not `Cancelled`. That's the application stopping, or the node giving the
 actor's slot up when the drain timed out. The difference matters to whoever is watching: a cancelled step is over, but
-an interrupted step's message wasn't completed, so it runs again on the slot's next owner and the step picks up from its
-own checkpoints.
+an interrupted step's message runs again on the slot's next owner, as long as the handler didn't complete it, and the
+step picks up from its own checkpoints.
 
 Observers get at most one progress report every 500 milliseconds. A report that arrives inside that window is held
 back, and the latest one held back is published once the window closes, so an observer is never left showing an old
@@ -789,6 +789,38 @@ heavy work, give the actor type slots of its own with only one actor running in 
 configuration at the top of this page. Pinning one actor to one node isn't supported, so an import should read its
 file from shared storage, not from one node's local disk, or you can [pin the import type's own slots](#pinning-and-pausing-a-slot)
 to the node that has the disk.
+
+### What bounds a step <Badge type="tip" text="7.0.1" /> {#what-bounds-a-step}
+
+A long-running step isn't bound by the message execution timeout. `DefaultExecutionTimeout` (60 seconds by default)
+doesn't apply to a handler that takes an `ActorStep`, so a step runs for as long as its work takes. These are the only
+things that stop it early, through `step.Cancellation`:
+
+| What | How the step ends |
+|------|-------------------|
+| `IActorRegistry.CancelStepAsync(actor)` | `Cancelled` |
+| The application stopping | `Interrupted` |
+| This node giving the actor's slot up, with the step still running once the drain (`opts.Durability.DrainTimeout`) gave up waiting for it | `Interrupted` |
+| An explicit `[MessageTimeout]` on the step's handler (or `ExecutionTimeoutInSeconds` on its chain) | `Failed`, with a `TimeoutException` |
+
+`StopAsync()` and `PassivateAsync()` don't stop a running step. They're messages in the actor's mailbox, so they wait
+until the step is over.
+
+To put a limit on a step, put `[MessageTimeout]` on its handler. Nothing takes a timed-out step over, so it's reported
+as `Failed`, and the message goes through its error handling like any other failure:
+
+```cs
+// This step gets 30 minutes, whatever DefaultExecutionTimeout says
+[MessageTimeout(30 * 60)]
+public async Task Handle(RunBackfill command, ActorStep step)
+{
+    // ...
+}
+```
+
+`ExpectProgressWithin()`, above, doesn't stop a step either. It tells whoever is watching when a quiet step looks
+stuck. Before 7.0.1 the execution timeout applied to steps too, so a step that ran past it was cancelled and reported
+as `Interrupted` ([#6452](https://github.com/JasperFx/wolverine/issues/6452)).
 
 ## Actors in EF Core <Badge type="tip" text="7.0" />
 
