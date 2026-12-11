@@ -424,6 +424,11 @@ already batched these, and Polecat and Fisher do from 7.0 <Badge type="tip" text
 A **single** read is deliberately left alone: the batch machinery buys nothing for one query, so a lone
 `[All]` still emits the plain `Query<T>().ToListAsync()`.
 
+<!-- Jeremy to review -->
+<Badge type="tip" text="7.0" /> That holds for a lone aggregate load too, on all three stores: the aggregate handler
+workflow on its own emits a plain `FetchForWriting()` call. Before 7.0, Marten wrapped a lone aggregate load in a
+batched query of one.
+
 ::: tip
 This is why `[All]` is worth preferring over [`[Queryable]`](#the-raw-iqueryable-escape-hatch) when you
 genuinely want the whole collection -- a queryable you compose yourself cannot participate in the batch.

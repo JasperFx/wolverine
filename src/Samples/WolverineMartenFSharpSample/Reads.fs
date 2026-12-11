@@ -44,11 +44,13 @@ type CountProductsHandler =
     static member Handle(_command: CountProducts, [<All>] products: IReadOnlyList<Product>) : unit =
         ignore products
 
+// begin-snippet: sample_fsharp_batched_all_reads
 type CountCatalogHandler =
     static member Handle(_command: CountCatalog, [<All>] products: IReadOnlyList<Product>,
                          [<All>] suppliers: IReadOnlyList<Supplier>) : unit =
         ignore products
         ignore suppliers
+// end-snippet
 
 /// A query plan returned from Load, alone and beside an [<All>]
 type ListAllProductsHandler =

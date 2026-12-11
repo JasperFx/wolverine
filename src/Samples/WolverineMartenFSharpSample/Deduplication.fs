@@ -22,10 +22,12 @@ type LogVisit = { RequestId: string }
 /// The id comes from the envelope, as a publisher's DeliveryOptions.DeduplicationId sets it
 type LogVisitFromEnvelope = { Page: string }
 
+// begin-snippet: sample_fsharp_deduplicated_handler
 type ReserveSeatHandler =
     [<Deduplicated(ValueSource.InputMember, "RequestId", WindowInSeconds = 600)>]
     static member Handle(command: ReserveSeat, session: IDocumentSession) : unit =
         session.Store<Product>({ Product.Id = Guid.NewGuid(); Name = command.Seat })
+// end-snippet
 
 type ReserveSeatBesideSuppliersHandler =
     [<Deduplicated(ValueSource.InputMember, "RequestId")>]
