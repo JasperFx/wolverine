@@ -174,9 +174,12 @@ public class binding_name_clashes_6322 : IAsyncLifetime
 [WolverineIgnore]
 public static class BindingNameClashEndpoints
 {
+    #region sample_iformfile_with_a_form_field_name
+    // The file is read from the multipart part named "upload", not "file"
     [WolverinePost("/binding-clashes/file")]
     public static string File([FromForm(Name = "upload")] IFormFile? file) =>
         file == null ? "none" : $"{file.FileName}|{file.Length}";
+    #endregion
 
     [WolverinePost("/binding-clashes/model-file")]
     public static string ModelFile([FromForm] BindingNameClashFileModel form) =>
