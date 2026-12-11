@@ -2,6 +2,9 @@
 
 Wolverine's own exceptions link to a page here. Each one sets `Exception.HelpLink` to its page, and the last line of its message reads `See https://wolverinefx.io/errors/<name>`. Each page explains what went wrong, the usual causes, and how to fix it.
 
+<!-- Jeremy to review -->
+The link stays out of what an API client sees <Badge type="tip" text="7.0" />: the `Detail` of a `ProblemDetails` written by Wolverine.HTTP, and the message of a gRPC status, carry the exception's message without its `See ...` line, while the exception itself and every log line keep it.
+
 ## Configuration and startup
 
 - [InvalidListenerConfigurationException](./invalid-listener-configuration-exception)
@@ -24,6 +27,7 @@ Wolverine's own exceptions link to a page here. Each one sets `Exception.HelpLin
 - [IndeterminateRoutesException](./indeterminate-routes-exception)
 - [MissingDeduplicationIdException](./missing-deduplication-id-exception)
 - [RecurringSchedulePausedException](./recurring-schedule-paused-exception)
+- [UnknownPartitionedHandlerTypeException](./unknown-partitioned-handler-type-exception)
 - [WolverineRequestReplyException](./wolverine-request-reply-exception)
 
 ## Sagas
@@ -47,6 +51,7 @@ Wolverine's own exceptions link to a page here. Each one sets `Exception.HelpLin
 
 ## Transports
 
+- [EndpointNameCollisionException](./endpoint-name-collision-exception)
 - [InvalidPulsarUriException](./invalid-pulsar-uri-exception)
 - [InvalidWolverineSignalROperationException](./invalid-wolverine-signalr-operation-exception)
 - [MessageTooLargeException](./message-too-large-exception)
