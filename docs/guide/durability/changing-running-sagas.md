@@ -37,11 +37,12 @@ stored ones no longer match anything. See [message type aliases](#keeping-a-rena
 Removing a message type outright means the ones already stored have no handler when they come due, so keep the old
 type and its handler until the stored messages have drained.
 
-**Undo messages on a compensating saga's stack.** The [undo stack](/guide/durability/sagas#the-undo-stack) stores each
-undo message with its .NET type name and assembly, not its message type name, so an alias doesn't help there. Don't
-rename or move an undo message type (or a `confirmedBy` reply type) while sagas that pushed it are still running.
-[GH-6346](https://github.com/JasperFx/wolverine/issues/6346) tracks reading undo messages by their message type name
-instead.
+**Undo messages on a compensating saga's stack.** <Badge type="tip" text="7.0" /> <!-- Jeremy to review --> The
+[undo stack](/guide/durability/sagas#the-undo-stack) stores each undo message (and its `confirmedBy` reply type) with
+its Wolverine message type name, and reads it back through the same message type names, aliases included, so a renamed
+or moved undo message type is handled [the same way](#keeping-a-renamed-message-type-readable) as any other stored
+message: register its old name as an alias. Each entry keeps the .NET type name too, and Wolverine falls back to it for a
+name it doesn't know, which covers entries written before Wolverine 7.0 as long as their .NET type hasn't moved.
 
 **Renaming a message property.** A message in flight with the old property name deserializes with the new property at
 its default. If that property is the saga id, the message can no longer find its saga. Use the serializer's own
@@ -211,4 +212,4 @@ versioning question, not a saga one: see [Marten's event versioning](https://mar
 * Does every new saga property have a default that makes sense for a saga that started before it existed?
 * Is any running saga still waiting for a reply to a step you stopped sending?
 * Did a saga class name change? Keep its store's alias or table name
-* Did an undo message type change? Wait until the sagas that pushed it have finished
+* Did an undo message type change? Alias its old message type name, like any other renamed message type

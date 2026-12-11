@@ -327,8 +327,10 @@ After the last retry the message is dead lettered, where an operator can see it 
 give up cleanly.
 
 ::: tip
-A tracked session in a test doesn't follow a scheduled retry yet ([GH-6347](https://github.com/JasperFx/wolverine/issues/6347)),
-so the self-scheduling timeout is the easier of the two to test today.
+<!-- Jeremy to review -->
+A tracked session sees the scheduled retry as the message being scheduled, so a test can drive either shape to the end
+with `PlayScheduledMessagesAsync(advanceBy: ...)`. See
+[Scheduled retries are scheduled messages](/guide/testing#scheduled-retries-are-scheduled-messages) <Badge type="tip" text="7.0" />.
 :::
 
 ## An agent loop

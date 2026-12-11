@@ -51,11 +51,8 @@ opts.UseActors(actors => actors.GlobalPartitioned(t => t.UseShardedPostgresqlQue
 
 // A file that can't be read isn't worth retrying
 opts.OnException<IOException>().MoveToErrorQueue();
-
-// Until GH-6345 is fixed, an actor only hears about a failed step when fault events are on
-opts.PublishFaultEvents();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Marten/fan_in_actor_5666.cs#L36-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fan_in_actor_configuration' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Marten/fan_in_actor_5666.cs#L36-L51' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fan_in_actor_configuration' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Here's the backup as an actor. There is nothing in it, and nothing in the configuration above, about concurrency:
@@ -129,7 +126,7 @@ public class BackupActor : Actor, IRevisioned
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Marten/fan_in_actor_5666.cs#L113-L181' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fan_in_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Marten/fan_in_actor_5666.cs#L114-L182' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fan_in_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Every `FileCopied` for one backup lands in that backup's own mailbox and runs one after the other, so there's nothing
@@ -137,11 +134,10 @@ to retry. Different backups still run in parallel, in their own mailboxes, sprea
 them. The copies themselves are ordinary messages to an ordinary handler, so they run in parallel wherever that handler
 runs. The 25 file test that broke the `IRevisioned` approach passes as an actor with no retry policy at all.
 
-::: warning
-Until [GH-6345](https://github.com/JasperFx/wolverine/issues/6345) is fixed, an actor only receives the `Fault<T>` of
-a step it sent when the application turns on `opts.PublishFaultEvents()`, which is why the configuration above does.
-An ordinary saga doesn't need that.
-:::
+<!-- Jeremy to review -->
+An actor hears about a failed step without `opts.PublishFaultEvents()` <Badge type="tip" text="7.0" />: like any saga,
+an actor with a `Handle(Fault<T>)` or `Compensate(T, ...)` method asks for the fault of every `T` it sends. See
+[Hearing About Failed Steps](/guide/durability/sagas#hearing-about-failed-steps).
 
 Reach for an actor when the saga is mostly a coordinator that hears back from a lot of parallel work: a fan-in, or the [agent loop](/guide/durability/saga-patterns#an-agent-loop) waiting on
 parallel tool calls. See [Actors](/guide/durability/actors) for the rest of what an actor gets you, including keeping

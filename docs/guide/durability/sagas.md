@@ -1644,7 +1644,7 @@ The change is applied once the saga's transaction commits. If the saga can't be 
 A timeout that's already due can't be cancelled any more, so the timeout handler should still check the saga's state
 before it does anything.
 
-## Drawing a Saga's Flow {#drawing-a-sagas-flow} <Badge type="tip" text="7.0" />
+## Drawing a Saga's Flow <Badge type="tip" text="7.0" /> {#drawing-a-sagas-flow}
 
 A saga's steps are spread across its `Start`, `Handle`, `NotFound` and `Compensate` methods, so you follow it by
 message type rather than reading it top to bottom. Wolverine can draw the flow for you as a
@@ -1888,6 +1888,10 @@ a handful of things to know about this:
 * If the EF Core integration is active, the EF Core `DbContext` backed `Saga` persistence will take precedence *if* Wolverine
   can find a `DbContext` that has a mapping for that `Saga` type
 * Wolverine's default table naming convention is just "{Saga class name}_saga"
+* A saga is stored by its id, so saving one whose id is missing or the default value of its <!-- Jeremy to review -->
+  type (`Guid.Empty`, `0`, an empty string) fails with a
+  [LightweightSagaStorageException](/errors/lightweight-saga-storage-exception) <Badge type="tip" text="7.0" /> on
+  PostgreSQL, SQL Server, MySQL and Oracle. It's still an `ArgumentOutOfRangeException`, as that error always was
 
 To either control the saga table names or to ensure that the lightweight tables are part of Wolverine's offline database migration
 capabilities, you can manually register saga types at configuration time:

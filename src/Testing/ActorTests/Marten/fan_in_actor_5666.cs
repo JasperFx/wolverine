@@ -48,10 +48,11 @@ public class fan_in_actor_5666 : IAsyncLifetime
                 // A file that can't be read isn't worth retrying
                 opts.OnException<IOException>().MoveToErrorQueue();
 
-                // Until GH-6345 is fixed, an actor only hears about a failed step when fault events are on
-                opts.PublishFaultEvents();
-
                 #endregion
+
+                // GH-6345 is fixed, so the actor hears about a failed step without this. Kept so this test's behaviour
+                // is unchanged from when it was written
+                opts.PublishFaultEvents();
 
                 opts.Durability.Mode = DurabilityMode.Solo;
                 opts.Discovery.DisableConventionalDiscovery()
