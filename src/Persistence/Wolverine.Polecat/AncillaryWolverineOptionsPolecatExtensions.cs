@@ -84,7 +84,10 @@ public static class AncillaryWolverineOptionsPolecatExtensions
                 s.GetRequiredService<T>(),
                 typeof(Wolverine.Polecat.Persistence.Sagas.PolecatPersistenceFrameProvider),
                 "Polecat",
-                typeof(T)));
+                typeof(T))
+            {
+                StorageProbe = Wolverine.Polecat.Persistence.Sagas.PolecatSagaStorageProbe.For(s.GetRequiredService<T>())
+            });
 
         expression.Services.AddSingleton<AncillaryMessageStore>(s =>
         {

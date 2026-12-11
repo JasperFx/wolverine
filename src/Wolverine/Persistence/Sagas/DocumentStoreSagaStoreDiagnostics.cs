@@ -12,6 +12,13 @@ using Wolverine.Runtime;
 namespace Wolverine.Persistence.Sagas;
 
 /// <summary>
+///     GH-6429. Whether documents of <paramref name="sagaType" /> can exist yet where <paramref name="session" /> reads,
+///     answered by the store without applying schema: false when, for example, the document's table does not exist.
+/// </summary>
+internal delegate Task<bool> SagaDocumentStorageProbe(IDocumentReadOperations session, Type sagaType, string? tenantId,
+    CancellationToken ct);
+
+/// <summary>
 ///     GH-5142. The <see cref="ISagaStoreDiagnostics" /> for a document store integration — Marten, Polecat or
 ///     Fisher — written once over the store-agnostic JasperFx document contracts
 ///     (<see cref="IDocumentSessionFactory" />, <see cref="IDocumentReadOperations" /> and
@@ -39,6 +46,7 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
     private readonly Type? _ancillaryStoreType;
     private readonly object _gate = new();
     private Dictionary<string, (Type SagaType, Type IdType)>? _sagaIndex;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(Type SagaType, string Tenant), bool> _storageSeen = new();
 
     /// <param name="runtime">The Wolverine runtime, for the handler graph and persistence providers.</param>
     /// <param name="sessions">The store's sessions, as the store-agnostic JasperFx factory.</param>
@@ -62,6 +70,15 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
         _storeName = storeName;
         _ancillaryStoreType = ancillaryStoreType;
     }
+
+    /// <summary>
+    ///     GH-6429. Asks the store, without applying any schema, whether a saga type's documents can exist yet for the
+    ///     session's tenant: false when the store knows there is nothing stored, such as when the document's table has
+    ///     not been created. <see cref="CountSagasAsync" /> answers zero without querying then, because a LINQ query is
+    ///     the store's cue to create a missing table under <c>AutoCreate.CreateOrUpdate</c>, and fails on one under
+    ///     <c>AutoCreate.None</c>. Each store integration supplies its own; without one the count queries directly.
+    /// </summary>
+    internal SagaDocumentStorageProbe? StorageProbe { get; init; }
 
     public Task<IReadOnlyList<SagaDescriptor>> GetRegisteredSagasAsync(CancellationToken ct)
     {
@@ -326,7 +343,8 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
 
     // GH-6426: an open saga count is a count over the saga documents of a session for the tenant, which every document
     // store opens for conjoined and database-per-tenant tenancy alike. An event-sourced saga kept Inline is counted by
-    // its snapshot documents; one kept Live has no documents to count
+    // its snapshot documents; one kept Live has no documents to count. GH-6429: a saga type whose documents cannot exist
+    // yet (StorageProbe) counts zero without a query, so a count never creates a table nor fails on a missing one
 
     public bool SupportsSagaCounts(string sagaTypeName)
         => sagaIndex().TryGetValue(sagaTypeName, out var entry) && !isLiveEventSourced(entry.SagaType);
@@ -344,6 +362,17 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
 
         var tenant = SagaTermination.TenantOf(tenantId);
         await using var session = tenant == null ? _sessions.QuerySession() : _sessions.QuerySession(tenant);
+
+        // GH-6429: a saga type that has never been stored has no table yet, and counting must neither create one nor
+        // fail on its absence. Once the store has said the documents can exist, it is not asked again: tables are not
+        // dropped under a running application
+        var key = (entry.SagaType, tenant ?? string.Empty);
+        if (StorageProbe != null && !_storageSeen.ContainsKey(key))
+        {
+            if (!await StorageProbe(session, entry.SagaType, tenant, ct).ConfigureAwait(false)) return 0;
+            _storageSeen[key] = true;
+        }
+
         var task = (Task<long>)typeof(DocumentStoreSagaStoreDiagnostics)
             .GetMethod(nameof(countOpenAsync), BindingFlags.Static | BindingFlags.NonPublic)!
             .MakeGenericMethod(entry.SagaType)

@@ -599,6 +599,13 @@ public sealed class DatabaseSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
     }
 
     /// <summary>
+    /// GH-6429. Whether <paramref name="ex" /> is the provider's "table does not exist" error, as the saga diagnostics
+    /// recognise it. Shared with the EF Core saga count, which reads a saga table that has not been migrated yet as no
+    /// open sagas.
+    /// </summary>
+    internal static bool IsMissingTable(DbException ex) => isMissingTableException(ex);
+
+    /// <summary>
     /// Body columns are <c>jsonb</c> on Postgres, <c>varbinary(max)</c>
     /// on SQL Server, and <c>TEXT</c> on SQLite / MySQL - read as
     /// either string or byte[] and normalise to UTF-8 string for

@@ -185,7 +185,11 @@ public static class WolverineOptionsPolecatExtensions
                 s.GetRequiredService<IWolverineRuntime>(),
                 s.GetRequiredService<IDocumentStore>(),
                 typeof(Wolverine.Polecat.Persistence.Sagas.PolecatPersistenceFrameProvider),
-                "Polecat"));
+                "Polecat")
+            {
+                StorageProbe = Wolverine.Polecat.Persistence.Sagas.PolecatSagaStorageProbe.For(
+                    s.GetRequiredService<IDocumentStore>())
+            });
 
         // GH-3365: do NOT bridge the primary store to the store-agnostic JasperFx.Events.IEventStore
         // here. Polecat's own AddPolecat() registers IEventStore for the primary DocumentStore on every
