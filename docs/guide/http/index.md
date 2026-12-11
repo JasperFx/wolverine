@@ -208,6 +208,15 @@ return await app.RunJasperFxCommands(args);
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/CrazyStartingWebApp/Program.cs#L21-L28' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_eager_http_warmup' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+::: tip Pre-generated code in Production
+From Wolverine 7.0, an application in the Production profile loads pre-generated code by default rather than <!-- Jeremy to review -->
+compiling it at runtime. `MapWolverineEndpoints()` doesn't look for the generated endpoint types while `Program.cs`
+maps them. Wolverine checks them when it starts, alongside the generated handler types, so `help`, `codegen`,
+`openapi` and most diagnostic commands still run without the generated code, while starting the application stops
+with a `MissingPreBuiltTypesException` naming every route whose generated type is missing. See
+[Running the Commands Outside Development](/guide/command-line#running-the-commands-outside-development).
+:::
+
 ## Using the HttpContext.RequestServices <Badge type="tip" text="5.0" />
 
 ::: tip

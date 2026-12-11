@@ -224,7 +224,7 @@ compared the same way, along with its files. In every case the antiforgery token
 (`AntiforgeryOptions.FormFieldName`) is left out, because a browser that loads the page again is given a new
 token for the same request.
 
-### Leaving the body out
+### Leaving the body out <Badge type="tip" text="7.0" />
 
 A stored response is a copy of whatever the endpoint answered, kept for the whole window. For an endpoint
 that returns a one-time secret, that is a plaintext copy of the secret in the database. A newly created
@@ -329,7 +329,7 @@ public static DeduplicatedOrderCreated PostOptedOut(DeduplicatedOrder request) =
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/deduplicated_with_response_from_options.cs#L378-L385' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_disable_deduplicated_with_response' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-### Marking a replay
+### Marking a replay <Badge type="tip" text="7.0" />
 
 By default, Wolverine marks every replayed response with an `Idempotent-Replayed: true` header. The first
 response, and the 409 and 422 refusals, never carry it.
@@ -349,7 +349,7 @@ app.MapWolverineEndpoints(opts =>
 });
 ```
 
-### Metrics and tracing
+### Metrics and tracing <Badge type="tip" text="7.0" />
 
 Each request that carries a key is counted once on the `wolverine.http.deduplication.outcomes` counter, tagged by
 `http.route`, `http.request.method`, `source` (the service name) and `wolverine.deduplication.outcome`:
@@ -522,7 +522,7 @@ Endpoints that can't claim inside their transaction keep claim-and-release, as a
 inherited the default instead of asking for it, Wolverine logs that at debug level rather than as a
 warning.
 
-To fail instead of logging, set `ThrowWhenClaimInTransactionFallsBack`. It is off by default. When it is
+To fail instead of logging, set `ThrowWhenClaimInTransactionFallsBack` <Badge type="tip" text="7.0" />. It is off by default. When it is
 on, generating the code for an endpoint that would fall back to claim-and-release throws an
 `InvalidOperationException` naming the endpoint and the reason. That applies whether the endpoint set
 `ClaimInTransaction = true` itself or inherited `DefaultClaimInTransaction`:

@@ -158,7 +158,7 @@ public static class ReserveSeatEndpoint
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/ProblemDetailsStatusEndpoints.cs#L10-L33' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_declaring_the_status_of_a_problem_details_continuation' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-Wolverine also declares the problem statuses it knows an endpoint can answer, so a client generated from the OpenAPI
+<Badge type="tip" text="7.0" /> Wolverine also declares the problem statuses it knows an endpoint can answer, so a client generated from the OpenAPI
 document (NSwag, Kiota and the like) reads the problem body instead of throwing it away:
 
 * 422 on a [`MergePatch<T>` or `JsonPatchDocument<T>`](./patch) endpoint with a `ProblemDetails` continuation, the status

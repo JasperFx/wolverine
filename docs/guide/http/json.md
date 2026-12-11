@@ -74,6 +74,10 @@ it to false in `MapWolverineEndpoints()`, or call `RestoreV6Defaults()`, to run 
 did. A body declared where nullable reference types are disabled binds null in either mode, because Wolverine can't
 tell whether it may be null.
 
+An optional body that binds null, whether the request had none or sent JSON `null`, skips the FluentValidation and <!-- Jeremy to review -->
+Data Annotations [validation middleware](./validation), so the endpoint runs with the null body instead of failing with
+a 500. A body that is there is still validated. <Badge type="tip" text="7.0" />
+
 Wolverine decides whether a request *has* a body the way minimal APIs do, by asking the server
 (`IHttpRequestBodyDetectionFeature.CanHaveBody`) rather than by looking for a `Content-Length` header, so a body
 sent with `Transfer-Encoding: chunked`, from an `HttpClient` `StreamContent` of unknown length, or over HTTP/2

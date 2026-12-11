@@ -246,8 +246,8 @@ app.MapWolverineEndpoints(opts =>
 ```
 
 That single call does everything the hand written recipe below used to: it maps every
-`JasperFx.ConcurrencyException` (which includes `StreamLockedException`) **and**
-`ExistingStreamIdCollisionException` to a 409 `ProblemDetails`, applies
+`JasperFx.ConcurrencyException` (which includes `StreamLockedException`), `ExistingStreamIdCollisionException`
+**and** `DuplicateNaturalKeyException` to a 409 `ProblemDetails`, applies
 to the transactional chains, and stamps `ProducesProblem(409)` so your OpenAPI document advertises the
 conflict. It takes the same optional predicate `AddMiddleware` does if you want to narrow it further:
 
@@ -280,7 +280,10 @@ opts.AddPolicy<MyMiddlewareOnTransactionalChains>();
 ```
 :::
 
-By default `Detail` is the exception message, which carries stream or document ids and CLR type names. Pass a
+By default `Detail` is the exception message, which carries stream or document ids and CLR type names. The
+`See https://wolverinefx.io/errors/...` line that ends the message of Wolverine's own exceptions is left out of
+`Detail` <Badge type="tip" text="7.0" />, as it is for the unknown tenant 404 below. <!-- Jeremy to review -->
+Pass a
 factory to shape the whole `ProblemDetails` yourself -- `Detail`, `Type`, extension members:
 
 ```csharp
@@ -309,6 +312,8 @@ A `null` `Status` is filled in as 409.
   `ConcurrencyException` since JasperFx 3.0)
 * `JasperFx.Events.ExistingStreamIdCollisionException`, which `StartStream` throws when the stream id is already
   taken <Badge type="tip" text="7.0" />
+* `JasperFx.Events.DuplicateNaturalKeyException`, a second stream claiming a natural key that another stream already
+  has <Badge type="tip" text="7.0" /> <!-- Jeremy to review -->
 
 Marten 10, Polecat 6 and Fisher 2 all throw those shared types, so the core call covers every store, and the 7.0
 default is the core call. `MapMartenConcurrencyFailuresToConflict()` and `MapPolecatConcurrencyFailuresToConflict()`
@@ -350,7 +355,8 @@ app.MapWolverineEndpoints(opts =>
 ```
 
 Opt out with `opts.DoNotMapUnknownTenantToNotFound()`, or call `opts.RestoreV6Defaults()` in `UseWolverine` for
-every 6.x default. The mapping maps the exception to a 404 `ProblemDetails` titled `Unknown tenant`, and stamps `ProducesProblem(404)` on the tenanted
+every 6.x default. The mapping maps the exception to a 404 `ProblemDetails` titled `Unknown tenant` (or
+`Disabled tenant` for a `DisabledTenantException`, which derives from it), and stamps `ProducesProblem(404)` on the tenanted
 chains so your OpenAPI document advertises it. It applies by default to chains declared `[RequiresTenant]` or
 `[MaybeTenanted]` -- a chain that resolves no tenant cannot fail to resolve one -- and takes the same optional
 predicate the other mappings do.

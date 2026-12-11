@@ -9,7 +9,7 @@ accordingly. ASP.NET Core's antiforgery middleware records its verdict for the r
 for an endpoint that requires validation checks that verdict before it binds anything: a request that failed is answered
 with a **400** and ProblemDetails (`"Antiforgery validation failed"`), and the handler never runs.
 
-## .NET 11: on by default for form endpoints
+## .NET 11: on by default for form endpoints <Badge type="tip" text="7.0" />
 
 On **.NET 11**, form data and file upload endpoints require antiforgery validation **by default**, as Minimal API's
 do. ASP.NET Core 11 injects its own CSRF protection middleware, so this needs no setup and no tokens: same-origin
@@ -28,6 +28,8 @@ app.MapWolverineEndpoints(opts =>
 
 A form endpoint marked with ASP.NET Core 11's `[ShortCircuit]` runs inside the routing middleware, before any
 antiforgery middleware, so Wolverine refuses it at startup unless it is also marked `[DisableAntiforgery]`.
+The same goes for any `[ShortCircuit]` endpoint that requires antiforgery validation another way, through
+`[ValidateAntiforgery]` or `RequireAntiforgeryOnAll()`. <!-- Jeremy to review -->
 
 ## .NET 10: opt in
 

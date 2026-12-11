@@ -107,7 +107,13 @@ public static string Describe(MergePatch<Contact> patch)
 
 <!-- Jeremy to review -->
 
-Add the `WolverineFx.Http.JsonPatch` package and opt in:
+Add the `WolverineFx.Http.JsonPatch` package:
+
+```bash
+dotnet add package WolverineFx.Http.JsonPatch
+```
+
+Then opt in when you map the endpoints:
 
 <!-- snippet: sample_use_json_patch -->
 <a id='snippet-sample_use_json_patch'></a>

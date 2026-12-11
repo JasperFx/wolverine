@@ -111,6 +111,15 @@ shows the exact generated override and the handler method each RPC forwards to. 
 [`codegen-preview`](/guide/command-line#codegen-preview) for the full set of accepted identifiers
 (bare proto service name, stub class name, or generated wrapper name, plus the short `-g` flag alias).
 
+::: tip Pre-generated code in Production
+From Wolverine 7.0, an application in the Production profile loads pre-generated code by default, including the <!-- Jeremy to review -->
+gRPC wrappers. `MapWolverineGrpcServices()` doesn't check for them while `Program.cs` maps the services: a service
+whose generated type is missing is left unmapped, and Wolverine checks every generated type when it starts. So
+`codegen-preview` and the other diagnostic commands run without the generated code, while `describe` and starting the
+application stop with a `MissingPreBuiltTypesException`. See
+[Running the Commands Outside Development](/guide/command-line#running-the-commands-outside-development).
+:::
+
 ## Validate convention
 
 Proto-first stubs and hand-written code-first service classes support a lightweight

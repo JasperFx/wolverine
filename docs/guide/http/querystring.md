@@ -194,6 +194,9 @@ public async Task use_nullable_enum_fromquery_miss()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/using_querystring_parameters.cs#L616-L745' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_query_string_usage' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+To read a key that isn't the parameter name, use `[FromQuery(Name = "...")]`. The key can be anything a query string <!-- Jeremy to review -->
+can carry, including the JSON:API style `filter[status]` and `page[size]`, and it works on single values, arrays
+and `List<T>` alike. <Badge type="tip" text="7.0" />
 
 ## [FromQuery] Binding <Badge type="tip" text="3.12" />
 

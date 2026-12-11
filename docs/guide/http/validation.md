@@ -54,7 +54,7 @@ or which implements the `IValidatableObject` interface.
 
 Any validation errors detected will cause the HTTP request to fail with a `ProblemDetails` response.
 
-### Async validation on .NET 11
+### Async validation on .NET 11 <Badge type="tip" text="7.0" />
 
 On .NET 11 the middleware also picks up DataAnnotations' asynchronous rules: a request type with an
 `AsyncValidationAttribute` (on the type or a property), or one that implements `IAsyncValidatableObject`, is validated

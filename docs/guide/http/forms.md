@@ -89,3 +89,19 @@ public static BigQuery Post([FromForm] BigQuery query) => query;
 <!-- endSnippet -->
 
 Individual properties on the class can be aliased using ``[FromForm(Name = "aliased")]``
+
+## Form Field Names <Badge type="tip" text="7.0" />
+
+`[FromForm(Name = "...")]` can name any form field, including names that aren't C# identifiers, such as the <!-- Jeremy to review -->
+Rails and PHP style `user[name]`, or names with quotes, backslashes or backticks in them. The name works the same way
+on a single value, an array or `List<T>`, an `IFormFile` (see [Uploading Files](./files)), and a member or constructor
+parameter of a `[FromForm]` model.
+
+::: warning
+Before Wolverine 7.0 (and 6.68 on the 6.x line), a `[FromForm(Name = "...")]` array such as `[FromForm(Name = "tag-ids")] string[] tags` was read from the
+form field named after the parameter (`tags`), and an `IFormFile` argument ignored `Name` altogether. Both are now read
+from the declared name, so a client that posted the parameter name to work around that has to send the declared one.
+:::
+
+The form is read once per request with `Request.ReadFormAsync()`, so binding form values or files never blocks the <!-- Jeremy to review -->
+request thread while the body arrives.

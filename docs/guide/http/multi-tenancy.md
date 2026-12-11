@@ -184,8 +184,10 @@ on each HTTP endpoint, then relying on that for the tenant id detection. As disc
 section, this application is also enforcing that all routes must have a non-null tenant.
 
 ::: warning
-Wolverine is not yet doing anything to validate your tenant id, so that will need to be done explicitly
-in your own code. 
+Wolverine does not check a detected tenant id against your own list of tenants, so any rule about which caller
+may use which tenant has to be enforced in your own code. What Wolverine does do, from 7.0, is answer a tenant id
+that the store or Wolverine's tenant sources don't know with a 404 `ProblemDetails` rather than a 500, on endpoints <!-- Jeremy to review -->
+marked `[RequiresTenant]` or `[MaybeTenanted]` (or any others you pass to `MapUnknownTenantToNotFound()`). See [Unknown Tenants as 404](/guide/http/exception-handling#unknown-tenants-as-404).
 :::
 
 Inside of this "Todo" web service, there's an endpoint that just allows users to access the data for all the `Todo`
