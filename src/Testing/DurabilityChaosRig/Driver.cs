@@ -81,7 +81,13 @@ public class Driver
 
         for (var i = 1; i <= _workers; i++) start($"w{i}", "worker");
         await Task.Delay(TimeSpan.FromSeconds(10));
+
+        // GH-6436. A node that dies before the chaos starts (a startup exception, a missing container) would leave a
+        // round that tests nothing, so stop here instead
+        if (!nodesAreRunning("before the producer started")) return abort();
+
         start("producer", "producer");
+        if (!await producerIsSendingAsync()) return abort();
 
         var counts = new Dictionary<string, int>();
         var started = DateTime.UtcNow;
@@ -118,6 +124,47 @@ public class Driver
 
         schedule(report.ToString());
         return report.Clean ? 0 : 1;
+    }
+
+    /// <summary>
+    /// GH-6436. Whether every node the driver started is still running. Names each one that is not
+    /// </summary>
+    private bool nodesAreRunning(string when)
+    {
+        var exited = _processes.Where(x => x.Value.HasExited).Select(x => x.Key).ToArray();
+        foreach (var name in exited)
+        {
+            schedule($"ABORTED: {name} exited {when}, before the chaos started. See {Path.Combine(_dir, name + ".log")}");
+        }
+
+        return exited.Length == 0;
+    }
+
+    /// <summary>
+    /// GH-6436. Waits up to a minute for the producer's first committed batch, while every node stays up
+    /// </summary>
+    private async Task<bool> producerIsSendingAsync()
+    {
+        var deadline = DateTime.UtcNow.AddMinutes(1);
+        while (DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            if (!nodesAreRunning("while the producer was starting")) return false;
+            if ((await Report.ReadAsync()).Sent > 0) return true;
+        }
+
+        schedule($"ABORTED: the producer sent nothing within a minute of starting. See {Path.Combine(_dir, "producer.log")}");
+        return false;
+    }
+
+    private int abort()
+    {
+        foreach (var process in _processes.Values.Where(x => !x.HasExited))
+        {
+            process.Kill(true);
+        }
+
+        return 2;
     }
 
     private string pickFault()
@@ -353,7 +400,8 @@ public class Report
     public string Latency { get; private set; } = "";
     public List<string> Details { get; } = new();
 
-    public bool Clean => LostWork == 0 && LostLocal == 0 && LostDelayed == 0 && Duplicates == 0 && Incoming == 0 &&
+    // GH-6436: a round that sent nothing tested nothing, so it is not clean
+    public bool Clean => Sent > 0 && LostWork == 0 && LostLocal == 0 && LostDelayed == 0 && Duplicates == 0 && Incoming == 0 &&
                          Scheduled == 0 && Outgoing == 0 && DeadLetters == 0 && RabbitDeadLetters == 0;
 
     public string Summary =>
