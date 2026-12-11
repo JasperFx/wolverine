@@ -97,7 +97,16 @@
   "Bobcat.Engine.SpecEnvironmentLostException": [
     "critterstack-sdd-bobcat-authoring"
   ],
+  "Bobcat.EventModel.Emlang.EmlangFormatException": [
+    "critterstack-sdd-event-model-import"
+  ],
   "Bobcat.Runtime.PreflightException": [
+    "critterstack-sdd-bobcat-supervisor"
+  ],
+  "Bobcat.Supervisor.WorkerFailureException": [
+    "critterstack-sdd-bobcat-supervisor"
+  ],
+  "Bobcat.Supervisor.WorkerProtocolException": [
     "critterstack-sdd-bobcat-supervisor"
   ],
   "Fisher.Storage.DisabledTenantException": [
@@ -443,6 +452,7 @@
     "wolverine-troubleshooting-message-routing"
   ],
   "Wolverine.Runtime.Handlers.MissingPreBuiltTypesException": [
+    "critterstack-aot-and-trimming",
     "critterstack-arch-new-project-wolverine-cosmosdb",
     "critterstack-arch-new-project-wolverine-efcore",
     "critterstack-arch-new-project-wolverine-marten",
