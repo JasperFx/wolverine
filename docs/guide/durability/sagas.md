@@ -1151,18 +1151,23 @@ Sometimes a saga is never going to finish, say because the partner it waits on w
 end it. The saga diagnostics on `IWolverineRuntime.SagaStorage`, the ones monitoring tools like CritterWatch use,
 can complete one saga instance without sending it a message:
 
+<!-- snippet: sample_completing_a_saga_from_outside_its_handlers -->
+<a id='snippet-sample_completing_a_saga_from_outside_its_handlers'></a>
 ```cs
 var sagas = host.GetRuntime().SagaStorage;
+var sagaType = typeof(Subscription).FullName!;
 
-if (sagas.SupportsSagaCompletion(typeof(ShipmentSaga).FullName!))
+if (sagas.SupportsSagaCompletion(sagaType))
 {
-    var result = await sagas.CompleteSagaAsync(typeof(ShipmentSaga).FullName!, shipmentId,
-        "The carrier lost the parcel and refunded it", cancellationToken);
+    var result = await sagas.CompleteSagaAsync(sagaType, subscriptionId,
+        "The customer closed their account through support", cancellationToken);
 
     // Deleted, Retained, CompletionAppended, AlreadyCompleted or NotFound
     Console.WriteLine(result.Outcome);
 }
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaDiagnosticsSamples.cs#L16-L30' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_completing_a_saga_from_outside_its_handlers' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 The saga is completed the way `MarkCompleted()` would complete it, but none of its handlers run:
 
@@ -1180,6 +1185,35 @@ stream version, Marten a retained saga's revision, and EF Core whatever concurre
 Every built-in saga storage that the saga diagnostics cover supports this (the lightweight tables, Marten, Polecat,
 Fisher, EF Core, RavenDB and CosmosDB). Like `ReadSagaAsync()`, it works on the default tenant or main database. An
 `ISagaStoreDiagnostics` written for an older Wolverine keeps working, and says it can't complete sagas.
+
+To complete a saga that belongs to a tenant, pass the tenant id <Badge type="tip" text="7.0" />. The saga is completed
+where that tenant's sagas are kept: through a session for the tenant on Marten, Polecat and Fisher, through the
+tenant's `DbContext` under Wolverine-managed EF Core multi-tenancy, and in the tenant's own database for the
+lightweight saga tables under database-per-tenant storage (in the main database otherwise, where every tenant's sagas
+are kept). `ReadSagaAsync(sagaTypeName, id, tenantId, token)` reads a tenant's saga the same way. Ask
+`SupportsSagaCompletion(sagaTypeName, tenantId)` first: RavenDB, CosmosDB and an `ISagaStoreDiagnostics` written for an
+older Wolverine say no for any tenant but the default, and throw `NotSupportedException` rather than complete another
+tenant's saga. <!-- Jeremy to review -->
+
+<!-- snippet: sample_completing_a_tenants_saga_from_outside_its_handlers -->
+<a id='snippet-sample_completing_a_tenants_saga_from_outside_its_handlers'></a>
+```cs
+var sagas = host.GetRuntime().SagaStorage;
+var sagaType = typeof(Subscription).FullName!;
+
+// Completed where tenant1's sagas are kept: its own database, or a session or DbContext for the tenant
+if (sagas.SupportsSagaCompletion(sagaType, "tenant1"))
+{
+    var result = await sagas.CompleteSagaAsync(sagaType, subscriptionId,
+        "The tenant cancelled its contract", "tenant1", cancellationToken);
+
+    Console.WriteLine(result.Outcome);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaDiagnosticsSamples.cs#L36-L50' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_completing_a_tenants_saga_from_outside_its_handlers' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+This is what `IActorRegistry.StopAsync()` uses to stop a tenant's [actor](/guide/durability/actors#the-registry). <!-- Jeremy to review -->
 
 ## Recording a Saga's Message History <Badge type="tip" text="7.0" />
 
@@ -1240,7 +1274,7 @@ Each row has one of these outcomes:
 | `NotFound` | The message reached a retained saga that had already completed, and went to its `NotFound` method |
 
 A failed attempt is not recorded. The saga's dead letters carry its saga id, so a monitoring tool can put them on the
-same timeline.
+same timeline (see [Finding a saga's dead letters](/guide/durability/dead-letter-storage#finding-a-saga-s-dead-letters)).
 
 ### Where the history is kept
 
@@ -1275,11 +1309,15 @@ The history lives exactly as long as the saga:
 The history is read through `ISagaHistoryDiagnostics`, which is how CritterWatch reads the stream of an
 [event-sourced saga](/guide/durability/event-sourced-sagas), so both kinds of saga show up as one timeline:
 
+<!-- snippet: sample_reading_a_sagas_message_history -->
+<a id='snippet-sample_reading_a_sagas_message_history'></a>
 ```cs
 var history = (ISagaHistoryDiagnostics)host.GetRuntime().SagaStorage;
-var page = await history.ReadSagaHistoryAsync(typeof(OrderSaga).FullName!, orderId,
+var page = await history.ReadSagaHistoryAsync(typeof(Subscription).FullName!, subscriptionId,
     new SagaHistoryPageRequest(Page: 1, PageSize: 50, TenantId: "acme"), cancellationToken);
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaDiagnosticsSamples.cs#L92-L98' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_reading_a_sagas_message_history' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 Each entry is one handled message: `Version` is its position in the history, `EventTypeName` is Wolverine's name for
 the message type, and `Data` holds the whole row, outcome and sent messages included. Name the tenant to read from
@@ -1312,15 +1350,17 @@ diagnostics on `IWolverineRuntime.SagaStorage` also implement `ISagaIdleDiagnost
 instances of a saga type by `LastModified`. Monitoring tools like CritterWatch use it for idle saga counts and alerts,
 and you can call it yourself:
 
+<!-- snippet: sample_finding_idle_sagas -->
+<a id='snippet-sample_finding_idle_sagas'></a>
 ```cs
 var idle = (ISagaIdleDiagnostics)host.GetRuntime().SagaStorage;
-var sagaType = typeof(OrderSaga).FullName!;
+var sagaType = typeof(Subscription).FullName!;
 
 if (idle.SupportsIdleQueries(sagaType))
 {
     var twoDaysAgo = DateTimeOffset.UtcNow.AddDays(-2);
 
-    // How many OrderSaga instances have not been written for two days?
+    // How many Subscription instances have not been written for two days?
     var count = await idle.CountIdleSagasAsync(sagaType, twoDaysAgo, tenantId: null, cancellationToken);
 
     // And which are they, least recently modified first, 50 at a time?
@@ -1328,6 +1368,8 @@ if (idle.SupportsIdleQueries(sagaType))
         SagaLastModifiedRange.Before(twoDaysAgo), new DocumentQueryOptions(1, 50), cancellationToken);
 }
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaDiagnosticsSamples.cs#L55-L72' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_finding_idle_sagas' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 `SagaLastModifiedRange` takes a modified-after bound (inclusive) and a modified-before bound (exclusive), and either can
 be left open. Completed sagas are either deleted or, when [they are kept](#keeping-completed-sagas), left out, so every
@@ -1355,15 +1397,19 @@ name, or the short name.
 completed: the same set `QuerySagasAsync` returns without `includeCompleted`. It is a count in the store, never a load
 of the sagas:
 
+<!-- snippet: sample_counting_open_sagas -->
+<a id='snippet-sample_counting_open_sagas'></a>
 ```cs
 var sagas = host.GetRuntime().SagaStorage;
-var sagaType = typeof(OrderSaga).FullName!;
+var sagaType = typeof(Subscription).FullName!;
 
 if (sagas.SupportsSagaCounts(sagaType))
 {
     var open = await sagas.CountSagasAsync(sagaType, tenantId: null, cancellationToken);
 }
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaDiagnosticsSamples.cs#L77-L87' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_counting_open_sagas' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 You rarely need to call it yourself: Wolverine's durability metrics sweep counts every saga type for you and publishes
 the counts to the `wolverine.sagas.open` gauge and to `IWolverineObserver.SagaCounts`. See
@@ -2329,7 +2375,8 @@ public class QuoteCollection : Saga, IRevisioned
 ```
 
 `IRevisioned.Version` is `Saga.Version`, so there is nothing to declare. Don't declare a `Version` of your own on a
-saga: it would hide `Saga.Version`, the revision the check reads, so Wolverine refuses a saga type that does at startup.
+saga: it would hide `Saga.Version`, the revision the check reads, so Wolverine refuses a saga type that does at startup
+with an [InvalidSagaException](/errors/invalid-saga-exception).
 
 Pair this with a retry policy on the handler chain to automatically retry on conflict:
 

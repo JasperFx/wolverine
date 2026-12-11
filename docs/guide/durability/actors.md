@@ -30,6 +30,9 @@ base classes, `IActorRegistry` and the `UseActors()` extension method:
 dotnet add package WolverineFx.Actors
 ```
 
+The `Actor` and `EventSourcedActor` base classes and `UseActors()` are in the `Wolverine` namespace. Everything else,
+like `[Actor]`, `[ActorReminder]`, `IActorRegistry`, `ActorQuery` and `ActorStep`, is in `Wolverine.Actors`. <!-- Jeremy to review -->
+
 Actors are opt-in. You turn them on with `UseActors()`, which also says where the actors live. Actors are built on
 [global partitioning](/guide/messaging/partitioning): you give them a global partitioned topology of their own, and
 each of its "slots" is owned by exactly one node of the cluster at a time. The actors' state, the registry and the
@@ -99,6 +102,8 @@ A few things to know:
   queues the actors' mailboxes run on
 * `UseActors()` adds two tables to your main message store, `wolverine_actors` and `wolverine_actor_reminders`, on
   PostgreSQL, SQL Server and SQLite. Applications that don't use actors get no schema change at all
+* Wolverine checks your actor types and their topology at startup, and refuses anything it can't run as an actor with
+  an [InvalidActorException](/errors/invalid-actor-exception) that names the type and the rule it broke <!-- Jeremy to review -->
 
 ### Actors on Polecat and Fisher <Badge type="tip" text="7.0" />
 
@@ -177,7 +182,7 @@ public class DeviceWentQuiet;
 
 public class CheckDeviceHealth;
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L103-L149' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_device_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L258-L304' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_device_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Everything else is the [saga](/guide/durability/sagas) you already know: the actor's identity comes from the message
@@ -203,6 +208,8 @@ An Orleans grain exists the moment something calls it. The Wolverine equivalent 
 saga conventions run whether or not the actor exists yet. The first message for an id creates the actor, which is
 registered and kept in memory like any other, and every later message for that id reaches the same copy:
 
+<!-- snippet: sample_actor_activated_by_its_first_message -->
+<a id='snippet-sample_actor_activated_by_its_first_message'></a>
 ```cs
 [Actor("visitor")]
 public class VisitorActor : Actor
@@ -220,6 +227,8 @@ public class VisitorActor : Actor
 
 public record Visit(Guid Id);
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L214-L232' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_activated_by_its_first_message' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 Use `Start` instead when an actor should only be created by one particular message, and `StartOrHandle` when any
 message of that type may be the first one.
@@ -344,8 +353,9 @@ completed where that tenant's sagas are kept: through a session for the tenant o
 or database per tenant), through the tenant's `DbContext` under Wolverine-managed EF Core multi-tenancy, and in the
 tenant's own database for the lightweight saga tables under database-per-tenant storage. It answers `Refused` only for a
 saga storage that says it can't complete a tenant's saga. The same tenant-aware calls are on
-`IWolverineRuntime.SagaStorage` for any saga, actor or not: `CompleteSagaAsync(sagaType, id, reason, tenantId, token)`,
-`ReadSagaAsync(sagaType, id, tenantId, token)` and `SupportsSagaCompletion(sagaType, tenantId)`.
+`IWolverineRuntime.SagaStorage` for any saga, actor or not: `CompleteSagaAsync(sagaTypeName, id, reason, tenantId, token)`,
+`ReadSagaAsync(sagaTypeName, id, tenantId, token)` and `SupportsSagaCompletion(sagaTypeName, tenantId)`. See
+[Completing a Saga from Outside its Handlers](/guide/durability/sagas#completing-a-saga-from-outside-its-handlers).
 
 ### Listing, Finding and Counting Actors <Badge type="tip" text="7.0" />
 
@@ -364,6 +374,8 @@ saga storage that says it can't complete a tenant's saga. The same tenant-aware 
 same page as `ActorSnapshot`s, each with its `Slot` and `OwningNodeNumber`. It reads the node assignments once for the
 whole page rather than once per actor. `LoadedOnThisNode` still only tells you what the node you asked has in memory:
 
+<!-- snippet: sample_actor_registry_paging -->
+<a id='snippet-sample_actor_registry_paging'></a>
 ```cs
 // The 50 actors that have been quiet the longest, and which node owns each one
 var stale = await registry.QuerySnapshotsAsync(new ActorQuery
@@ -374,13 +386,22 @@ var stale = await registry.QuerySnapshotsAsync(new ActorQuery
     PageSize = 50
 });
 
+foreach (var snapshot in stale.Actors)
+{
+    Console.WriteLine($"{snapshot.Actor} is in slot {snapshot.Slot}, owned by node {snapshot.OwningNodeNumber}");
+}
+
 // Find one actor without knowing its whole id
 var found = await registry.QueryAsync(new ActorQuery { Alias = "device", IdPrefix = "sensor-42" });
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L82-L101' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_registry_paging' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 To count actors without paging through them, there are three grouped queries over the registry. Each one counts for one
 tenant or, by default, for every tenant added up:
 
+<!-- snippet: sample_actor_registry_counts -->
+<a id='snippet-sample_actor_registry_counts'></a>
 ```cs
 // How many of each actor type have each status, Paused and Completed included
 IReadOnlyList<ActorCount> byType = await registry.CountAsync();
@@ -391,6 +412,8 @@ IReadOnlyList<ActorSlotCount> bySlot = await registry.CountBySlotAsync();
 // The same, added up by owning node: which node is carrying the most actors
 IReadOnlyList<ActorNodeCount> byNode = await registry.CountByNodeAsync(tenantId: "tenant1");
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L103-L114' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_registry_counts' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 A combination with no actors isn't listed. As with a snapshot's `OwningNodeNumber`, the owning node is null for a slot
 that isn't assigned to any node right now, and for every slot outside of `Balanced` mode. The slot counts only cover
@@ -404,12 +427,16 @@ Sometimes you need one actor to hold still and carry on later: an import hammeri
 an incident, an actor failing every message for a reason that needs a fix, or a tenant who asked for their jobs to be
 suspended. Stopping it throws its work away, and leaving it running fills your dead letter queue:
 
+<!-- snippet: sample_pausing_and_resuming_an_actor -->
+<a id='snippet-sample_pausing_and_resuming_an_actor'></a>
 ```cs
 await registry.PauseAsync(import, "The billing API is down, INC-4211");
 
 // ...later
 await registry.ResumeAsync(import);
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L121-L128' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pausing_and_resuming_an_actor' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 While an actor is paused:
 
@@ -497,6 +524,8 @@ declaration isn't drawn, and the legend says so. See [Actors and their reminders
 An operator, or any code that isn't the actor, can change one of an actor's reminders through `IActorRegistry`
 <Badge type="tip" text="7.0" />, without stopping the actor or touching its other reminders:
 
+<!-- snippet: sample_controlling_an_actors_reminders -->
+<a id='snippet-sample_controlling_an_actors_reminders'></a>
 ```cs
 // Turn off the nightly sync of this one device, which is hitting a system that's down for the week
 await registry.CancelReminderAsync(device, "nightly-sync");
@@ -507,6 +536,8 @@ await registry.RescheduleReminderAsync(device, "went-quiet", DateTimeOffset.UtcN
 // Fire it now, to test a fix or catch up after an incident
 await registry.FireReminderNowAsync(device, "health-check");
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L135-L146' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_controlling_an_actors_reminders' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 Each one answers with an `ActorControlResult`, `NotFound` for an actor or a reminder that isn't there, and goes
 through the actor's own mailbox, just like `StopAsync()`. That keeps the reminder table and the slot's reminders in
@@ -533,14 +564,33 @@ clock when there isn't one. A declared reminder's first occurrence, the next occ
 interval or cron reminder from `ScheduleReminder()`, the retry after `ReminderRetryDelay`, and "now" for
 `FireReminderNowAsync()` are all timed from that clock, and a slot decides from it whether a reminder has come due. When
 a handler computes a one-time reminder's due time itself, take it from the injected `TimeProvider` too, so both sides
-agree:
+agree. Wolverine doesn't register a `TimeProvider` for you, so a handler can only take one as an argument when one is
+registered in the container, like `TimeProvider.System` in production or a `FakeTimeProvider` in a test: <!-- Jeremy to review -->
 
+<!-- snippet: sample_actor_reminder_on_the_application_clock -->
+<a id='snippet-sample_actor_reminder_on_the_application_clock'></a>
 ```cs
-public void Handle(WatchDevice command, TimeProvider time)
+[Actor("watched-device")]
+public class WatchedDeviceActor : Actor
 {
-    ScheduleReminder("went-quiet", new CheckIn(), time.GetUtcNow().AddMinutes(15));
+    public Guid Id { get; set; }
+
+    public static WatchedDeviceActor Start(StartWatchingDevice command) => new() { Id = command.DeviceId };
+
+    // TimeProvider is injected from the container, so register one (TimeProvider.System, or a FakeTimeProvider in a test)
+    public void Handle(WatchDevice command, TimeProvider time)
+    {
+        ScheduleReminder("went-quiet", new WatchedDeviceWentQuiet(), time.GetUtcNow().AddMinutes(15));
+    }
+
+    public void Handle(WatchedDeviceWentQuiet quiet)
+    {
+        // The device has been quiet for 15 minutes by the application's clock
+    }
 }
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L184-L205' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_reminder_on_the_application_clock' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 A slot still looks for due reminders every `ReminderPollingTime` of real time, so when a test moves a `FakeTimeProvider`
 forward, a reminder that has come due fires at the slot's next poll. A tracked session can also walk an actor through
@@ -628,7 +678,7 @@ public record PauseImport(Guid Id);
 
 public record ResumeImport(Guid Id);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L152-L206' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stepped_import_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L307-L361' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stepped_import_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 **A long-running step.** Sometimes one handler call has to run for a long time with checkpoints of its own, like the
@@ -666,7 +716,7 @@ public record StartBackfill(string Id);
 
 public record RunBackfill(string Id, int Pages);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L209-L239' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_long_running_step' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L364-L394' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_long_running_step' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 `IActorRegistry.CancelStepAsync(actor)` cancels the running step right away, because a "please stop" message would just
@@ -697,15 +747,35 @@ number while a step works through one slow item. The start and the end of a step
 
 A step can also say how long it may go without reporting before someone watching should suspect it's stuck:
 
+<!-- snippet: sample_actor_step_expects_progress -->
+<a id='snippet-sample_actor_step_expects_progress'></a>
 ```cs
-public async Task Handle(RunBackfill command, ActorStep step)
+[Actor("watched-backfill")]
+public class WatchedBackfillActor : Actor
 {
-    // A page should never take longer than this
-    step.ExpectProgressWithin(2.Minutes());
+    public string Id { get; set; } = null!;
 
-    // ...
+    public static WatchedBackfillActor Start(StartWatchedBackfill command) => new() { Id = command.Id };
+
+    public async Task Handle(RunWatchedBackfill command, ActorStep step)
+    {
+        // A page should never take longer than this
+        step.ExpectProgressWithin(2.Minutes());
+
+        for (var page = 0; page < command.Pages; page++)
+        {
+            if (step.IsCancellationRequested) return;
+
+            await Task.Delay(50, step.Cancellation);
+            step.Report(page + 1, command.Pages);
+        }
+
+        MarkCompleted();
+    }
 }
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L151-L177' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_step_expects_progress' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 That's carried on every `ActorProgress` as `ExpectedProgressWithin`, which is null when nothing was declared. You can
 give every step of an actor type a default with `ForActor<T>(x => x.ExpectProgressWithin = ...)`, or every actor type

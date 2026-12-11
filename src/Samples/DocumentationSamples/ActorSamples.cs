@@ -74,7 +74,162 @@ public static class ActorSamples
 
         #endregion
     }
+
+    public static async Task list_and_count_actors(IHost host)
+    {
+        var registry = host.Services.GetRequiredService<IActorRegistry>();
+
+        #region sample_actor_registry_paging
+
+        // The 50 actors that have been quiet the longest, and which node owns each one
+        var stale = await registry.QuerySnapshotsAsync(new ActorQuery
+        {
+            Alias = "import",
+            Status = ActorStatus.Active,
+            OrderBy = ActorQueryOrder.LastActivityAscending,
+            PageSize = 50
+        });
+
+        foreach (var snapshot in stale.Actors)
+        {
+            Console.WriteLine($"{snapshot.Actor} is in slot {snapshot.Slot}, owned by node {snapshot.OwningNodeNumber}");
+        }
+
+        // Find one actor without knowing its whole id
+        var found = await registry.QueryAsync(new ActorQuery { Alias = "device", IdPrefix = "sensor-42" });
+
+        #endregion
+
+        #region sample_actor_registry_counts
+
+        // How many of each actor type have each status, Paused and Completed included
+        IReadOnlyList<ActorCount> byType = await registry.CountAsync();
+
+        // How many of each actor type and status are in each slot, with the slot's topology and owning node
+        IReadOnlyList<ActorSlotCount> bySlot = await registry.CountBySlotAsync();
+
+        // The same, added up by owning node: which node is carrying the most actors
+        IReadOnlyList<ActorNodeCount> byNode = await registry.CountByNodeAsync(tenantId: "tenant1");
+
+        #endregion
+    }
+
+    public static async Task pause_and_resume_an_actor(IHost host, Uri import)
+    {
+        var registry = host.Services.GetRequiredService<IActorRegistry>();
+
+        #region sample_pausing_and_resuming_an_actor
+
+        await registry.PauseAsync(import, "The billing API is down, INC-4211");
+
+        // ...later
+        await registry.ResumeAsync(import);
+
+        #endregion
+    }
+
+    public static async Task control_an_actors_reminders(IHost host, Uri device)
+    {
+        var registry = host.Services.GetRequiredService<IActorRegistry>();
+
+        #region sample_controlling_an_actors_reminders
+
+        // Turn off the nightly sync of this one device, which is hitting a system that's down for the week
+        await registry.CancelReminderAsync(device, "nightly-sync");
+
+        // Move a one-time reminder that was scheduled for the wrong time
+        await registry.RescheduleReminderAsync(device, "went-quiet", DateTimeOffset.UtcNow.AddHours(1));
+
+        // Fire it now, to test a fix or catch up after an incident
+        await registry.FireReminderNowAsync(device, "health-check");
+
+        #endregion
+    }
 }
+
+[WolverineIgnore]
+#region sample_actor_step_expects_progress
+
+[Actor("watched-backfill")]
+public class WatchedBackfillActor : Actor
+{
+    public string Id { get; set; } = null!;
+
+    public static WatchedBackfillActor Start(StartWatchedBackfill command) => new() { Id = command.Id };
+
+    public async Task Handle(RunWatchedBackfill command, ActorStep step)
+    {
+        // A page should never take longer than this
+        step.ExpectProgressWithin(2.Minutes());
+
+        for (var page = 0; page < command.Pages; page++)
+        {
+            if (step.IsCancellationRequested) return;
+
+            await Task.Delay(50, step.Cancellation);
+            step.Report(page + 1, command.Pages);
+        }
+
+        MarkCompleted();
+    }
+}
+
+#endregion
+
+public record StartWatchedBackfill(string Id);
+
+public record RunWatchedBackfill(string Id, int Pages);
+
+[WolverineIgnore]
+#region sample_actor_reminder_on_the_application_clock
+
+[Actor("watched-device")]
+public class WatchedDeviceActor : Actor
+{
+    public Guid Id { get; set; }
+
+    public static WatchedDeviceActor Start(StartWatchingDevice command) => new() { Id = command.DeviceId };
+
+    // TimeProvider is injected from the container, so register one (TimeProvider.System, or a FakeTimeProvider in a test)
+    public void Handle(WatchDevice command, TimeProvider time)
+    {
+        ScheduleReminder("went-quiet", new WatchedDeviceWentQuiet(), time.GetUtcNow().AddMinutes(15));
+    }
+
+    public void Handle(WatchedDeviceWentQuiet quiet)
+    {
+        // The device has been quiet for 15 minutes by the application's clock
+    }
+}
+
+#endregion
+
+public record StartWatchingDevice(Guid DeviceId);
+
+public record WatchDevice(Guid DeviceId);
+
+public class WatchedDeviceWentQuiet;
+
+[WolverineIgnore]
+#region sample_actor_activated_by_its_first_message
+
+[Actor("visitor")]
+public class VisitorActor : Actor
+{
+    public Guid Id { get; set; }
+    public int Visits { get; set; }
+
+    // Called whether or not the actor exists yet
+    public void StartOrHandle(Visit visit)
+    {
+        Id = visit.Id;
+        Visits++;
+    }
+}
+
+public record Visit(Guid Id);
+
+#endregion
 
 [WolverineIgnore]
 public static class KeyedReminderSample

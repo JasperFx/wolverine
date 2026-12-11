@@ -26,7 +26,8 @@ The usual causes, at startup:
 - **The actor type itself is invalid**: two actor types share an alias, an alias uses characters other than letters,
   digits, `-` and `.`, Wolverine can't find the actor's identity member, the type declares `IdNotProvided()`, or an
   `[ActorReminder]` names a message the actor doesn't handle, has no interval or cron schedule, or has no public
-  parameterless constructor.
+  parameterless constructor, or a `[Schedules(..., Reminder = "...")]` on a method names more than one message type, or
+  one the actor doesn't handle. <!-- Jeremy to review -->
 
 And at run time:
 

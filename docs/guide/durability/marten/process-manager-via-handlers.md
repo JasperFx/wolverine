@@ -372,7 +372,7 @@ public static class PaymentTimeoutHandler
 }
 ```
 
-Notice what is not here: there is no API to "cancel" the scheduled message when payment arrives early. You do not need one. When the timer fires, the handler loads the current state, sees that payment already confirmed, and yields nothing. The scheduled message becomes a silent no-op.
+Notice what is not here: nothing "cancels" the scheduled message when payment arrives early. You do not need to, even though Wolverine 7.0 can cancel scheduled messages from a handler with the [`CancelScheduled` side effect](/guide/messaging/scheduled-cancellation#from-a-message-handler-or-http-endpoint). <!-- Jeremy to review --> When the timer fires, the handler loads the current state, sees that payment already confirmed, and yields nothing. The scheduled message becomes a silent no-op.
 
 This is the cleanest ergonomic win this pattern has over a Saga plus explicit-cancel approach. A cancel-the-timer design has to race the cancel against the timer firing, needs a cancellation API, and breaks if the cancel message is lost. A let-state-decide design relies on the state being authoritative and always current, which is exactly what event sourcing gives you. The timeout handler stays pure. The start handler stays pure. No `IMessageBus` injection anywhere in the process.
 
@@ -1030,7 +1030,7 @@ For the Saga-side mechanics see the [Saga documentation](/guide/durability/sagas
 
 ## 7. Optional: DCB Enhancement
 
-Everything above keeps the Process Manager's decisions bounded by its own stream. Sometimes you need more. If a step has to take into account facts that live on **other** streams (a different aggregate's history, a cross-cutting event stream), a single-stream `[AggregateHandler]` is not enough. Marten's Dynamic Consistency Boundary (DCB) support, exposed in Wolverine as the `[BoundaryModel]` parameter attribute, is the right reach.
+Everything above keeps the Process Manager's decisions bounded by its own stream. Sometimes you need more. If a step has to take into account facts that live on **other** streams (a different aggregate's history, a cross-cutting event stream), a single-stream `[AggregateHandler]` is not enough. Marten's Dynamic Consistency Boundary (DCB) support, exposed in Wolverine as the `[BoundaryModel]` parameter attribute (or the store-agnostic `[DcbModel]`, which new code should prefer), is the right reach. <!-- Jeremy to review -->
 
 The shape is small and worth knowing even if you do not use it today:
 
@@ -1061,7 +1061,7 @@ The handler has two methods: `Load`, which returns an `EventTagQuery` describing
 Two sharp edges worth flagging up front:
 
 - `EventTagQuery.For(tag)` without a following `AndEventsOfType<...>()` call produces zero conditions and throws at runtime. Always pair `For` with `AndEventsOfType`.
-- `DcbConcurrencyException` does **not** inherit from `ConcurrencyException`; it inherits from `MartenException` directly. If you have retry policies configured for optimistic concurrency violations, they will not cover DCB violations. Add a separate `opts.OnException<DcbConcurrencyException>().RetryWithCooldown(...)` policy.
+- `DcbConcurrencyException` lives in `JasperFx.Events` and derives from `JasperFx.ConcurrencyException`, so a retry policy for `ConcurrencyException` covers DCB violations too. Add an `opts.OnException<DcbConcurrencyException>()` policy of its own only if you want DCB violations handled differently. <!-- Jeremy to review -->
 
 Rather than repeat a DCB sample here, we recommend reading the canonical reference that already exists in the Wolverine test suite: the University domain at [`src/Persistence/MartenTests/Dcb/University/`](https://github.com/JasperFx/wolverine/tree/main/src/Persistence/MartenTests/Dcb/University). It models student-to-course enrollment with cross-stream invariants (a student cannot subscribe to more than three courses, a course cannot exceed its capacity) and is the reference for `[BoundaryModel]` usage in the codebase.
 

@@ -162,6 +162,22 @@ modelBuilder.Entity<OrderSaga>().Ignore(x => x.CompletedAt);
 A saga type that is retained needs the column: with `CompletedAt` ignored, Wolverine refuses to retain it at startup,
 because the completion would never be saved.
 
+## Other Saga Features in Your Mapping <Badge type="tip" text="7.0" />
+
+Wolverine doesn't own your EF Core model, so a few saga features need a line in your mapping: <!-- Jeremy to review -->
+
+* **Optimistic concurrency.** Map the saga's `Version` property as a concurrency token, like
+  `map.Property(x => x.Version).IsConcurrencyToken()`. Wolverine increments `Version` whenever the saga changed, and
+  EF Core then refuses to save over a newer copy. See [Saga Concurrency](/guide/durability/sagas#saga-concurrency).
+* **Compensating sagas.** A [`CompensatingSaga`](/guide/durability/sagas#compensation-status-and-log) keeps its
+  status, compensation log and undo stack in members EF Core can't map on its own. Call `map.MapCompensatingSaga()`
+  from `Wolverine.EntityFrameworkCore` in the saga's entity mapping.
+* **Timeouts that replace earlier ones.** For a saga that uses
+  [`[ReplacesEarlierTimeouts]`](/guide/durability/sagas#replacing-earlier-timeouts), call `map.MapReplacingTimeouts()`,
+  or EF Core doesn't keep the latest timeout ids and a superseded timeout is handled like any other.
+* **Actors.** An [actor](/guide/durability/actors#actors-in-ef-core) can be an entity in your `DbContext` too, and it
+  must map a concurrency token.
+
 ## When to Use EF Core vs Lightweight Storage?
 
 As to the question, when should you opt for lightweight storage where Wolverine just sticks serialized JSON into a single 

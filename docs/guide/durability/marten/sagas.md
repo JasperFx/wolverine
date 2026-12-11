@@ -206,3 +206,8 @@ The index is an ordinary Marten schema change, applied the same way as the rest 
 
 Marten will automatically apply numeric revisioning to Wolverine `Saga` storage, and will increment
 the `Version` while handling `Saga` commands to use Marten's native optimistic concurrency protection.
+
+To have a concurrent change to the same saga caught, implement `JasperFx.IRevisioned` on the saga class. Wolverine then
+updates the saga with `UpdateRevision()` against the revision it loaded, and a conflict throws a `ConcurrencyException`.
+`IRevisioned.Version` is `Saga.Version`, so there is nothing else to declare. An [actor](/guide/durability/actors) kept
+by Marten as a document must implement `IRevisioned`. See [Saga Concurrency](/guide/durability/sagas#saga-concurrency). <!-- Jeremy to review -->

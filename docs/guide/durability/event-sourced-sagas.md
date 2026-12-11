@@ -330,7 +330,8 @@ through the outbox as for any saga.
 ## History and time travel
 
 Event-sourced saga storage implements `ISagaHistoryDiagnostics`, reached as
-`runtime.SagaStorage as ISagaHistoryDiagnostics`, and reports `SagaDescriptor.SupportsHistory`:
+`runtime.SagaStorage as ISagaHistoryDiagnostics`, and reports `SagaDescriptor.SupportsHistory` with a `HistoryKind` of
+`EventStream`, the same in `ServiceCapabilities.Sagas` as from the saga storage: <!-- Jeremy to review -->
 
 * `ReadSagaHistoryAsync(sagaTypeName, id, new SagaHistoryPageRequest(page, pageSize))` returns the stream's events in
   order, one page at a time: version, timestamp, the store's event type name, the .NET type and the event body as JSON.
@@ -355,6 +356,6 @@ for event-sourced sagas include `ThenTheSagaIsCompleted`, `ThenTheSagaSnapshot`,
 ## Limitations in 7.0
 
 * `IdNotProvided` methods are not supported on an event-sourced saga yet.
-* No Dynamic Consistency Boundary (`[BoundaryModel]`) in an event-sourced saga's handlers: a saga's consistency
-  boundary is its own stream. Send a command to a `[BoundaryModel]` handler instead.
+* No Dynamic Consistency Boundary (`[DcbModel]`, or `[BoundaryModel]`) in an event-sourced saga's handlers: a saga's
+  consistency boundary is its own stream. Send a command to a `[DcbModel]` handler instead.
 * F# code generation does not support event-sourced sagas yet.
