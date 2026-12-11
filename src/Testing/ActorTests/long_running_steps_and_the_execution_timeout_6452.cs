@@ -8,6 +8,7 @@ using Shouldly;
 using Wolverine;
 using Wolverine.Actors;
 using Wolverine.Attributes;
+using Wolverine.RDBMS;
 using Wolverine.Runtime;
 using Wolverine.Tracking;
 
