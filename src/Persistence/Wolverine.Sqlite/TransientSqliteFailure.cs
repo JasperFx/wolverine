@@ -1,12 +1,13 @@
 using Microsoft.Data.Sqlite;
+using Weasel.Core.Migrations;
 using Wolverine.ErrorHandling;
 
 namespace Wolverine.Sqlite;
 
 /// <summary>
 ///     Recognizes SQLite failures that say something about the moment rather than about the message: the
-///     database file was busy or a table was locked by another connection. The same message is expected to
-///     succeed later. Opt in with <see cref="TransientSqliteFailureExtensions.OnTransientSqliteFailure" />.
+///     database file was busy, a table was locked by another connection, or another thread was still applying the
+///     schema. The same message is expected to succeed later. Opt in with <see cref="TransientSqliteFailureExtensions.OnTransientSqliteFailure" />.
 /// </summary>
 public static class TransientSqliteFailure
 {
@@ -22,7 +23,10 @@ public static class TransientSqliteFailure
 
     /// <summary>
     ///     True for a <see cref="SqliteException" /> with SQLITE_BUSY (5) or SQLITE_LOCKED (6), including their
-    ///     extended codes such as SQLITE_BUSY_SNAPSHOT or SQLITE_LOCKED_SHAREDCACHE. Wrapper exceptions, such as
+    ///     extended codes such as SQLITE_BUSY_SNAPSHOT or SQLITE_LOCKED_SHAREDCACHE, and for Weasel's
+    ///     <see cref="MigrationLockTimeoutException" />: another thread in this process held the in-process
+    ///     migration lock for too long, usually because it is waiting on a slow or paused database. A plain
+    ///     <see cref="TimeoutException" /> does not match. Wrapper exceptions, such as
     ///     the ones Fisher and EF Core throw, are unwrapped through <see cref="Exception.InnerException" />.
     ///     Constraint violations, syntax errors and other permanent failures do not match.
     /// </summary>
@@ -35,6 +39,8 @@ public static class TransientSqliteFailure
             {
                 return true;
             }
+
+            if (e is MigrationLockTimeoutException) return true;
         }
 
         return false;

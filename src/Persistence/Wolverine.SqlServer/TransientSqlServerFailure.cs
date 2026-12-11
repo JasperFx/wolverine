@@ -1,4 +1,5 @@
 using Microsoft.Data.SqlClient;
+using Weasel.Core.Migrations;
 using Wolverine.ErrorHandling;
 
 namespace Wolverine.SqlServer;
@@ -6,7 +7,8 @@ namespace Wolverine.SqlServer;
 /// <summary>
 ///     Recognizes SQL Server failures that say something about the moment rather than about the message: a
 ///     deadlock, a lock timeout, a dropped or refused connection, or Azure SQL being busy, failing over or
-///     throttling. The same message is expected to succeed later. Opt in with
+///     throttling, or another thread still applying the schema. The same message is expected to succeed later. Opt
+///     in with
 ///     <see cref="TransientSqlServerFailureExtensions.OnTransientSqlServerFailure" />.
 /// </summary>
 public static class TransientSqlServerFailure
@@ -26,10 +28,12 @@ public static class TransientSqlServerFailure
     /// <summary>
     ///     True for a <see cref="SqlException" /> that SqlClient reports as transient or that carries one of the
     ///     <see cref="ErrorNumbers" />, and for the <see cref="ObjectDisposedException" /> on
-    ///     <see cref="SqlTransaction" /> a handler sees after its connection broke mid-transaction. Wrapper
-    ///     exceptions, such as the ones Polecat and EF Core throw, are unwrapped through
-    ///     <see cref="Exception.InnerException" />. Constraint violations, syntax errors and other permanent
-    ///     failures do not match.
+    ///     <see cref="SqlTransaction" /> a handler sees after its connection broke mid-transaction. Also true for
+    ///     Weasel's <see cref="MigrationLockTimeoutException" />: another thread in this process held the in-process
+    ///     migration lock for too long, usually because it is waiting on a slow or paused database. A plain
+    ///     <see cref="TimeoutException" /> does not match. Wrapper exceptions, such as the ones Polecat and EF Core
+    ///     throw, are unwrapped through <see cref="Exception.InnerException" />. Constraint violations, syntax
+    ///     errors and other permanent failures do not match.
     /// </summary>
     public static bool Is(Exception? exception)
     {
@@ -56,6 +60,9 @@ public static class TransientSqlServerFailure
                 return false;
 
             case ObjectDisposedException { ObjectName: nameof(SqlTransaction) }:
+                return true;
+
+            case MigrationLockTimeoutException:
                 return true;
 
             default:
