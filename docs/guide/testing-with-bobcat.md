@@ -227,7 +227,7 @@ saying what the last act did instead. It stamps no role on the Event Model, sinc
 only known at run time, but it is the specification's act: see
 [What a specification's body states](#what-a-specifications-body-states).
 
-#### Letting time pass {#letting-time-pass} <Badge type="tip" text="7.0" />
+#### Letting time pass <Badge type="tip" text="7.0" /> {#letting-time-pass}
 
 `WhenScheduledMessagesAreExecuted` runs everything at once, so a saga that schedules an hour's deadline at the start
 and a poll every five minutes would have the deadline fire together with the first poll. `WhenTimePasses` moves the
@@ -496,7 +496,7 @@ so a green suite pays nothing for them, and each is capped at 200 rows with "…
 `bobcat run --verbose` (or `BOBCAT_VERBOSE_REPORTS=1`) writes them for passing specifications too. See
 [Custom Telemetry on Failure](https://bobcat.jasperfx.net/failure-telemetry).
 
-## Faults, dead letters and sagas across services {#faults-dead-letters-and-sagas} <Badge type="tip" text="7.0" />
+## Faults, dead letters and sagas across services <Badge type="tip" text="7.0" /> {#faults-dead-letters-and-sagas}
 
 A specification about failures usually spans two services, each a host of its own in the test process. `AlsoTrack(host)`
 tracks the second one in every act, and `DeadLettersFailTheAct = false` makes a dead letter an outcome to judge rather
@@ -620,7 +620,7 @@ error policy retries it and `ThenRetried()` passes; outside, the act is not dist
 with Wolverine (`IntegrateWithWolverine()`). An act that saves nothing never gives the append a moment to land, and
 fails saying so.
 
-### Implied tags {#implied-tags} <Badge type="tip" text="7.0" />
+### Implied tags <Badge type="tip" text="7.0" /> {#implied-tags}
 
 An event the store tags by itself, through `[DcbTag]` members, tag rules or a discovered tag type, needs no
 `Tagged(...)` when it is arranged: `GivenEvents` and `WhileActing` append through the store, which adds its tags.
@@ -774,7 +774,7 @@ An act with a `GET` or `HEAD` trigger and a `ReadModel` role (`WhenReading`, `Wh
 **Query**. Wolverine derives a read-only GET chain as a Query slice too, so the two halves agree when the model is
 merged (see [Exporting the Event Model](/guide/command-line#exporting-the-event-model)).
 
-### What a specification's body states {#what-a-specifications-body-states} <Badge type="tip" text="7.0" />
+### What a specification's body states <Badge type="tip" text="7.0" /> {#what-a-specifications-body-states}
 
 The roles give a slice its shape. The same build also writes each specification's **body**, the example it states:
 the events given, the one act and the outcomes. `describe-event-model --specs` prints it under the slice and a
