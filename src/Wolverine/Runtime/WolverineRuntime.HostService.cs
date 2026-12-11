@@ -877,6 +877,10 @@ public partial class WolverineRuntime
                 // mid-command — catch the parent so we cover both.
             }
 
+            // GH-6435. Before the release below: the rows of handlers still running past DrainTimeout must not be
+            // handed to another node while they run here
+            await holdRowsStillRunningPastShutdownAsync();
+
             try
             {
                 // Release any ownership on the way out. Do this *after* draining endpoints
@@ -912,6 +916,28 @@ public partial class WolverineRuntime
         if (Observer is IAsyncDisposable d)
         {
             await d.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// GH-6435. A drain that timed out holds the rows of the handlers it could not wait out (GH-4797), but shutdown then
+    /// released everything this node owns -- here, and again when the node record is deleted -- while those handlers
+    /// were still running, so another node could claim and run the same message before this process exited. Each
+    /// receiver still running something moves those rows out of the way of both releases first. A shutdown with nothing
+    /// still running moves nothing, and releases everything exactly as before.
+    /// </summary>
+    private async Task holdRowsStillRunningPastShutdownAsync()
+    {
+        foreach (var receiver in DurableReceiverRegistry.ReceiversOf(this))
+        {
+            try
+            {
+                await receiver.HoldRowsStillRunningPastShutdownAsync();
+            }
+            catch (Exception e)
+            {
+                Logger.LogError(e, "Error holding the inbox rows still running at {Uri} past shutdown", receiver.Uri);
+            }
         }
     }
 

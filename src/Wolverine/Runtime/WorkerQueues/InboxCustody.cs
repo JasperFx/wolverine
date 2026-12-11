@@ -334,15 +334,43 @@ internal static class DurableReceiverRegistry
     {
         public readonly List<WeakReference<DurableReceiver>> All = new();
         public readonly List<BlanketRelease> InFlight = new();
+
+        // GH-6431. Every address a receiver of this runtime was ever built at
+        public readonly HashSet<Uri> Addresses = new();
+
+        public long NextReleaseSequence;
     }
 
-    public static void Register(object runtime, DurableReceiver receiver)
+    /// <summary>
+    /// Register <paramref name="receiver" />. True when an earlier receiver of this runtime was already built at its
+    /// address, so the new one is a rebuild: a listener restarting after a pause, a circuit breaker or a forced restart.
+    /// </summary>
+    public static bool Register(object runtime, DurableReceiver receiver)
     {
         var receivers = _byRuntime.GetValue(runtime, _ => new Receivers());
         lock (receivers)
         {
             receivers.All.RemoveAll(x => !x.TryGetTarget(out var target) || target.IsRetired);
             receivers.All.Add(new WeakReference<DurableReceiver>(receiver));
+            return !receivers.Addresses.Add(receiver.Uri);
+        }
+    }
+
+    /// <summary>
+    /// GH-6435. Every receiver of this runtime still alive
+    /// </summary>
+    public static IReadOnlyList<DurableReceiver> ReceiversOf(object runtime)
+    {
+        var receivers = _byRuntime.GetValue(runtime, _ => new Receivers());
+        lock (receivers)
+        {
+            var alive = new List<DurableReceiver>();
+            foreach (var reference in receivers.All)
+            {
+                if (reference.TryGetTarget(out var receiver)) alive.Add(receiver);
+            }
+
+            return alive;
         }
     }
 
@@ -363,10 +391,32 @@ internal static class DurableReceiverRegistry
                 if (other.HoldsWork && addresses.Any(other.AnswersTo)) return null;
             }
 
-            var release = new BlanketRelease(receivers, self, addresses.ToArray());
+            var release = new BlanketRelease(receivers, self, addresses.ToArray(), ++receivers.NextReleaseSequence);
             receivers.InFlight.Add(release);
             return release;
         }
+    }
+
+    /// <summary>
+    /// GH-6431. <paramref name="succeeded" /> has just handed back every row this node owns at its addresses. Any
+    /// blanket release of the same addresses that was begun before it and is still waiting to retry has nothing left
+    /// to do: nothing could be claimed at those addresses in between, because a receiver activating there waits for
+    /// both releases. Each is told to stop, so a receiver activating there is not held up by its back-off.
+    /// </summary>
+    private static void supersedeEarlierReleases(Receivers receivers, BlanketRelease succeeded)
+    {
+        List<BlanketRelease>? superseded = null;
+        lock (receivers)
+        {
+            foreach (var release in receivers.InFlight)
+            {
+                if (ReferenceEquals(release, succeeded) || release.Sequence > succeeded.Sequence) continue;
+                if (release.Addresses.All(succeeded.Addresses.Contains)) (superseded ??= new()).Add(release);
+            }
+        }
+
+        if (superseded == null) return;
+        foreach (var release in superseded) release.Supersede();
     }
 
     /// <summary>
@@ -398,19 +448,53 @@ internal static class DurableReceiverRegistry
     {
         private readonly Receivers _owner;
         private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly CancellationTokenSource _superseded = new();
 
-        internal BlanketRelease(object owner, DurableReceiver releaser, Uri[] addresses)
+        internal BlanketRelease(object owner, DurableReceiver releaser, Uri[] addresses, long sequence)
         {
             _owner = (Receivers)owner;
             Releaser = releaser;
             Addresses = addresses;
+            Sequence = sequence;
         }
 
         public DurableReceiver Releaser { get; }
 
         public Uri[] Addresses { get; }
 
+        /// <summary>
+        /// The order releases were begun in, within one runtime
+        /// </summary>
+        public long Sequence { get; }
+
         public Task Completion => _completion.Task;
+
+        /// <summary>
+        /// GH-6431. Cancelled once a later blanket release of the same addresses has landed, so this one need not retry
+        /// </summary>
+        public CancellationToken Superseded => _superseded.Token;
+
+        public bool IsSuperseded => _superseded.IsCancellationRequested;
+
+        /// <summary>
+        /// GH-6431. The release statements landed: any earlier release of the same addresses still retrying can stop
+        /// </summary>
+        public void Succeeded()
+        {
+            supersedeEarlierReleases(_owner, this);
+        }
+
+        internal void Supersede()
+        {
+            try
+            {
+                _superseded.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Already over
+            }
+        }
 
         public void Dispose()
         {
