@@ -91,7 +91,10 @@ public static class AncillaryWolverineOptionsFisherExtensions
                 s.GetRequiredService<T>(),
                 typeof(Wolverine.Fisher.Persistence.Sagas.FisherPersistenceFrameProvider),
                 "Fisher",
-                typeof(T)));
+                typeof(T))
+            {
+                StorageProbe = Wolverine.Fisher.Persistence.Sagas.FisherSagaStorageProbe.For(s.GetRequiredService<T>())
+            });
 
         expression.Services.AddSingleton<AncillaryMessageStore>(s =>
         {

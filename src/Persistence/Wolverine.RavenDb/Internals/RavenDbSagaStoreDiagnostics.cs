@@ -5,6 +5,7 @@ using JasperFx.Core.Reflection;
 using JasperFx.Descriptors;
 using JasperFx.Documents;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Operations;
 using Raven.Client.Documents.Session;
 using Wolverine.Configuration.Capabilities;
 using Wolverine.Persistence.Sagas;
@@ -254,8 +255,14 @@ internal sealed class RavenDbSagaStoreDiagnostics : ISagaStoreDiagnostics, ISaga
             .LongCountAsync(ct).ConfigureAwait(false);
     }
 
-    // GH-6426: an open saga count is a count query over the saga's collection, waiting (bounded) for the index like the
-    // idle queries. The registered document store reads one database, so a tenant is refused
+    // GH-6426: an open saga count is a count over the saga's collection. The registered document store reads one
+    // database, so a tenant is refused.
+    //
+    // GH-6429: a count must not create anything in the database, and a RavenDB query on a field creates an auto-index
+    // for it. So the count is read from the collection statistics, which the server keeps without any index: a saga type
+    // that is not retained deletes its completed sagas, so every document in its collection is open. A retained saga type
+    // keeps its completed sagas, so that count is a query on CompletedAt (waiting, bounded, for the index like the idle
+    // queries), and only once the collection holds documents. A collection that does not exist yet counts zero
 
     private const string CountTenantRefusal =
         "Saga counts on RavenDB read the registered document store's database, not a tenant's.";
@@ -268,6 +275,13 @@ internal sealed class RavenDbSagaStoreDiagnostics : ISagaStoreDiagnostics, ISaga
     {
         SagaQueryCriteria.RefuseTenant(tenantId, CountTenantRefusal);
         if (!sagaIndex().TryGetValue(sagaTypeName, out var sagaType)) return 0;
+
+        var statistics = await _store.Maintenance.SendAsync(new GetCollectionStatisticsOperation(), ct)
+            .ConfigureAwait(false);
+        var collection = _store.Conventions.FindCollectionName(sagaType);
+        var stored = statistics.Collections.TryGetValue(collection, out var documents) ? documents : 0;
+
+        if (stored == 0 || !SagaTermination.IsRetained(sagaType, _runtime.Options)) return stored;
 
         using var session = _store.OpenAsyncSession();
         var task = (Task<long>)typeof(RavenDbSagaStoreDiagnostics)

@@ -1467,7 +1467,9 @@ opts.Durability.SagaCountsEnabled = false;       // default: true; turns the sag
 Saga counts ride the durability metrics sweep, so they also stop when `DurabilityMetricsEnabled` is false, and an
 application with no message persistence (and so no durability agent) publishes none. A saga type its storage cannot
 count (an event-sourced saga kept `Live`, or a CosmosDB saga sharing the container with other saga types) is left out
-rather than reported as zero. See [Counting Open Sagas](/guide/durability/sagas#counting-open-sagas) for the call
+rather than reported as zero. Counting is a read and never creates a saga's table, collection or index: a saga type
+whose storage does not exist yet (never started, or not migrated) is reported as zero open sagas, without an error in
+the log. See [Counting Open Sagas](/guide/durability/sagas#counting-open-sagas) for the call
 behind it.
 
 <!-- JEREMY: two policy choices to confirm. (1) Saga counts are ON by default, every minute; CritterWatch 2.0 relies on

@@ -125,7 +125,11 @@ public static class WolverineOptionsFisherExtensions
                 s.GetRequiredService<IWolverineRuntime>(),
                 s.GetRequiredService<IDocumentStore>(),
                 typeof(Wolverine.Fisher.Persistence.Sagas.FisherPersistenceFrameProvider),
-                "Fisher"));
+                "Fisher")
+            {
+                StorageProbe = Wolverine.Fisher.Persistence.Sagas.FisherSagaStorageProbe.For(
+                    s.GetRequiredService<IDocumentStore>())
+            });
 
         // GH-3365: do NOT bridge the primary store to the store-agnostic JasperFx.Events.IEventStore
         // here. Fisher's own AddFisher() registers IEventStore for the primary DocumentStore on every
