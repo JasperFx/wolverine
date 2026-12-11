@@ -493,6 +493,12 @@ waiting in the listener's queue never started, so its row is handed back as soon
 runs once the listener is back rather than after the slowest running handler. A release that hits a database
 that is still down is retried, backing off up to 30 seconds, until it lands or the host stops.
 
+<!-- Jeremy to review -->
+The same holds when the node shuts down. <Badge type="tip" text="7.0" /> A message still running when the shutdown's
+drain gives up keeps its inbox row out of the release of everything the node owns, so another node can't start it
+while this one is still running it. Once the node is gone, another node's orphaned message sweep hands the row back
+and the message runs again.
+
 The probe only tests the **main** store. It used to run across every active tenant database, which meant one
 unrelated tenant's outage could hold a listener paused for the entire time that tenant was down, even though
 the main store had been healthy the whole while.
