@@ -485,6 +485,14 @@ that rate forever. "Paused" reads like it's temporary and self-limiting, so it's
 listener comes back when the database comes back, and not before.
 :::
 
+<!-- Jeremy to review -->
+Pausing drains the listener, waiting up to `DurabilitySettings.DrainTimeout` (30 seconds by default) for the
+messages it is running. <Badge type="tip" text="7.0" /> A message still running after that keeps its inbox row
+until it finishes, so no other node can pick up a message that is still executing. A message that was only
+waiting in the listener's queue never started, so its row is handed back as soon as the drain gives up, and it
+runs once the listener is back rather than after the slowest running handler. A release that hits a database
+that is still down is retried, backing off up to 30 seconds, until it lands or the host stops.
+
 The probe only tests the **main** store. It used to run across every active tenant database, which meant one
 unrelated tenant's outage could hold a listener paused for the entire time that tenant was down, even though
 the main store had been healthy the whole while.
