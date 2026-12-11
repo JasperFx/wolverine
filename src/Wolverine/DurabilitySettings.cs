@@ -1187,6 +1187,12 @@ public class DurabilitySettings : IDescribeMyself
     public TimeSpan DrainTimeout { get; set; } = 30.Seconds();
 
     /// <summary>
+    /// GH-6431. The clock a durable receiver's drain timeout and its release back-off wait on, so a test can run them
+    /// on virtual time
+    /// </summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
+
+    /// <summary>
     ///     Get or set the logical Wolverine service name. By default, this is
     ///     derived from the name of a custom WolverineOptions
     /// </summary>
