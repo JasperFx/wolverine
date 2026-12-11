@@ -193,6 +193,28 @@ public class orphaned_message_sweep_3971 : IAsyncLifetime
     }
 
     [Fact]
+    public async Task rows_a_stopping_node_held_past_its_shutdown_are_reclaimed_once_it_is_gone_6435()
+    {
+        // GH-6435: -n is a row node n kept past its shutdown because its handler was still running. It is alive
+        // exactly while node n is
+        await givenIncomingOwnedBy(1, -1, 5, -5);
+
+        await sweepAsync([1, 2]);
+
+        (await ownersInIncoming()).ShouldBe([-1, 0, 0, 1]);
+    }
+
+    [Fact]
+    public async Task the_high_water_mark_protects_a_held_row_of_a_node_newer_than_the_cached_list_6435()
+    {
+        await givenIncomingOwnedBy(1, -4);
+
+        await sweepAsync([1, 2], highWaterMark: 2);
+
+        (await ownersInIncoming()).ShouldBe([-4, 1]);
+    }
+
+    [Fact]
     public async Task releases_across_more_rows_than_one_batch()
     {
         // Bounded batching is the point of the change, so prove the loop actually drains rather than

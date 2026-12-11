@@ -168,11 +168,13 @@ internal class ReleaseOrphanedMessagesCommand : IAgentCommand
     internal static int[] DetermineDeadOwners(IEnumerable<int> ownersInTable, ICollection<int> liveOwners,
         int highWaterMark)
     {
-        var dead = ownersInTable.Where(x => x != 0 && !liveOwners.Contains(x));
+        // GH-6435. A negated owner is a node that stopped while handlers were still running and kept those rows
+        // past its shutdown: alive exactly while the node itself is
+        var dead = ownersInTable.Where(x => x != 0 && !liveOwners.Contains(x < 0 ? -x : x));
 
         if (highWaterMark > 0)
         {
-            dead = dead.Where(x => x <= highWaterMark);
+            dead = dead.Where(x => (x < 0 ? -x : x) <= highWaterMark);
         }
 
         return dead.Distinct().OrderBy(x => x).ToArray();

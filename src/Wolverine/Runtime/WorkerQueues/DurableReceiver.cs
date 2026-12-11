@@ -75,6 +75,35 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     // exactly these rows are handed back. See releaseAfterDrainAsync.
     private readonly ConcurrentQueue<Envelope> _abandoned = new();
 
+    // GH-6431. Every envelope posted to the execution block, from the post until its execution ends: WaitingToStart,
+    // then Running, or ReleasedBeforeStart when a drain has handed its row back first. An execution claims its
+    // envelope by flipping it to Running, and a drain that could not wait out the work still running claims the
+    // waiting ones by flipping them to ReleasedBeforeStart, so each waiting envelope goes exactly one way: it runs
+    // here, or its row is released and it never runs here. Without this, a drain that timed out held the rows of
+    // envelopes that had never started until the slowest handler still running had finished. GH-6435: the Running ones
+    // are what a stopping node keeps owning past its shutdown.
+    private readonly ConcurrentDictionary<Envelope, int> _executions = new(ReferenceEqualityComparer.Instance);
+    private const int WaitingToStart = 0;
+    private const int ReleasedBeforeStart = 1;
+    private const int Running = 2;
+
+    // GH-6431. Set once a drain has seen the execution block's completion finish: nothing in it runs any more
+    private volatile bool _executionFinished;
+
+    // GH-6431. One background loop at a time retries the releases by id that failed
+    private int _retryingReleases;
+
+    // GH-6431. True when an earlier receiver of this runtime was built at this address: this one is a listener's rebuild
+    private readonly bool _isRebuild;
+
+    /// <summary>
+    /// GH-6431. The back-off between attempts at a release that could not be made, until it lands or the host stops
+    /// </summary>
+    internal static readonly TimeSpan[] ReleaseRetryPauses =
+    [
+        1.Seconds(), 2.Seconds(), 5.Seconds(), 10.Seconds(), 30.Seconds()
+    ];
+
     // The envelopes this receiver holds in memory. With InboxStaleTime set (and an inbox that supports the
     // heartbeat) that is everything queued or running here, and the timer restarts their rows' stale clock.
     // Otherwise only batch members waiting on their batch are tracked, and there is no timer.
@@ -169,8 +198,13 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         Func<Envelope, CancellationToken, Task> execute = async (envelope, _) =>
         {
             var heldForBatch = false;
+            var requeued = false;
             try
             {
+                // GH-6431. First, before the latch: a drain that timed out may already have handed this envelope's
+                // row back, in which case it must not start here at all
+                if (!tryStart(envelope)) return;
+
                 if (_latched)
                 {
                     // Owned here and never going to run here: handed back by the drain's release
@@ -207,6 +241,11 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                         {
                             // Still held: the requeue is counted in before this execution counts out below
                             enterCustody(envelope);
+
+                            // This execution's own entry becomes the requeue's: it waits to start again, and the requeued
+                            // execution may claim it before this one's finally runs
+                            _executions[envelope] = WaitingToStart;
+                            requeued = true;
                             try
                             {
                                 await _receiver.PostAsync(envelope).ConfigureAwait(false);
@@ -215,6 +254,8 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                             {
                                 // The requeue never reached the block, so it never counts out on its own
                                 _custody.Leave(envelope);
+                                stopWaitingToStart(envelope);
+                                requeued = false;
                                 throw;
                             }
                         }
@@ -231,6 +272,9 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             }
             finally
             {
+                // GH-6431. This execution is over, unless a requeue above has already handed its entry on
+                if (!requeued) _executions.TryRemove(new KeyValuePair<Envelope, int>(envelope, Running));
+
                 if (heldForBatch)
                 {
                     _custody.HoldForBatch(envelope, DateTimeOffset.UtcNow);
@@ -257,7 +301,10 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                 // endpoint's normal parallelism instead of a sequential GroupId slot
                 endpoint.MaxDegreeOfParallelism);
             sharded.OnError = onBlockError;
-            _receiver = sharded.DeserializeFirst(pipeline, runtime, this);
+
+            // GH-6431. An envelope whose deserialization failed is settled upstream and never reaches execute, so it
+            // stops waiting to start there
+            _receiver = sharded.DeserializeFirst(pipeline, runtime, _ => this, e => _executions.TryRemove(e, out _));
         }
 
         // Route block-level failures (an exception escaping the execution machinery itself, or the
@@ -381,7 +428,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             _deadLetterSender = dlq;
         }
 
-        DurableReceiverRegistry.Register(runtime, this);
+        _isRebuild = DurableReceiverRegistry.Register(runtime, this);
     }
 
     public bool ShouldPersistBeforeProcessing { get; set; }
@@ -725,6 +772,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             if (!_activated) _ = ActivateAsync();
 
             enterCustody(envelope);
+            waitToStart(envelope);
             try
             {
                 _receiver.Post(envelope);
@@ -732,6 +780,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             catch
             {
                 _custody.Leave(envelope);
+                stopWaitingToStart(envelope);
                 throw;
             }
         }
@@ -767,6 +816,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         }
 
         enterCustody(envelope);
+        waitToStart(envelope);
         return postAsync(envelope);
     }
 
@@ -785,6 +835,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         catch
         {
             _custody.Leave(envelope);
+            stopWaitingToStart(envelope);
             throw;
         }
         finally
@@ -792,6 +843,135 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             Interlocked.Decrement(ref _posting);
         }
     }
+
+    /// <summary>
+    /// GH-6431. <paramref name="envelope" /> is about to be posted to the execution block
+    /// </summary>
+    private void waitToStart(Envelope envelope)
+    {
+        // TryAdd, never an overwrite: an envelope whose row a drain has already handed back stays that way
+        _executions.TryAdd(envelope, WaitingToStart);
+    }
+
+    /// <summary>
+    /// GH-6431. The post never reached the execution block
+    /// </summary>
+    private void stopWaitingToStart(Envelope envelope)
+    {
+        _executions.TryRemove(new KeyValuePair<Envelope, int>(envelope, WaitingToStart));
+    }
+
+    /// <summary>
+    /// GH-6431. Claim <paramref name="envelope" /> for an execution. False only when a drain handed its row back before
+    /// it started, so it must not run here. An envelope that was never registered as waiting (a reminder delivered into
+    /// an actor mailbox directly, say) starts as it always did, subject to the latch.
+    /// </summary>
+    private bool tryStart(Envelope envelope)
+    {
+        while (true)
+        {
+            if (_executions.TryUpdate(envelope, Running, WaitingToStart)) return true;
+
+            if (_executions.TryGetValue(envelope, out var state))
+            {
+                if (state == ReleasedBeforeStart)
+                {
+                    _executions.TryRemove(new KeyValuePair<Envelope, int>(envelope, ReleasedBeforeStart));
+                    return false;
+                }
+
+                if (state == Running) return true;
+
+                // Changed underneath: look again
+                continue;
+            }
+
+            if (_executions.TryAdd(envelope, Running)) return true;
+        }
+    }
+
+    /// <summary>
+    /// GH-6431. Hand back, by id, the row of every envelope waiting in the execution block that has not started. Each
+    /// one is claimed atomically against <see cref="tryStart" />: one that has started is left alone, and one claimed
+    /// here never starts. Only called once the receiver is latched, so none of them would run here anyway.
+    /// </summary>
+    private int abandonEverythingNotStarted()
+    {
+        var count = 0;
+        foreach (var pair in _executions)
+        {
+            if (pair.Value != WaitingToStart) continue;
+            if (!_executions.TryUpdate(pair.Key, ReleasedBeforeStart, WaitingToStart)) continue;
+
+            abandon(pair.Key);
+            count++;
+        }
+
+        return count;
+    }
+
+    /// <summary>
+    /// GH-6431. Test seam: how many envelopes are waiting in the execution block without having started
+    /// </summary>
+    internal int WaitingToStartCount => _executions.Count(x => x.Value == WaitingToStart);
+
+    /// <summary>
+    /// GH-6435. The envelopes executing here right now: for a batch, its members, whose rows are the ones held
+    /// </summary>
+    internal IReadOnlyList<Envelope> StillRunning()
+    {
+        var running = new List<Envelope>();
+        foreach (var pair in _executions)
+        {
+            if (pair.Value != Running) continue;
+            if (pair.Key.Batch != null) running.AddRange(pair.Key.Batch);
+            else running.Add(pair.Key);
+        }
+
+        return running;
+    }
+
+    /// <summary>
+    /// GH-6435. The node is stopping and this receiver's drain gave up on handlers that are still running (GH-4797).
+    /// Their rows are moved from this node's number to its negation, the owner of a row "held by a stopping node", so
+    /// the shutdown's release of everything the node owns -- <c>ReleaseAllOwnershipAsync</c> and the release that comes
+    /// with deleting the node record -- does not hand them to another node while their handlers are still running. The
+    /// orphan sweep counts a negated owner as alive exactly while the node itself is, so once this node's record is gone
+    /// another node's sweep hands them back. False when there was nothing to hold or the rows could not be moved.
+    /// </summary>
+    internal async Task<bool> HoldRowsStillRunningPastShutdownAsync()
+    {
+        if (_executionFinished) return false;
+
+        var owner = _settings.AssignedNodeNumber;
+        if (owner <= 0) return false;
+
+        var running = StillRunning().Where(x => x.Destination != null && x.Id != Guid.Empty).DistinctBy(x => x.Id)
+            .ToArray();
+        if (running.Length == 0) return false;
+
+        var held = true;
+        foreach (var group in running.GroupBy(x => (Store: x.Store ?? _runtime.Storage, x.TenantId)))
+        {
+            var envelopes = group.ToArray();
+            held &= await executeWithRetriesAsync(
+                () => group.Key.Store.ReassignIncomingAsync(-owner, envelopes)).ConfigureAwait(false);
+        }
+
+        if (held)
+        {
+            _logger.LogInformation(
+                "Keeping the inbox rows of {Count} message(s) still running at {Uri} out of this node's release on shutdown. Another node recovers them once this node is gone. See GH-6435",
+                running.Length, Uri);
+        }
+
+        return held;
+    }
+
+    /// <summary>
+    /// GH-6431. Test seam: has a drain seen the execution block finish everything in it?
+    /// </summary>
+    internal bool ExecutionFinished => _executionFinished;
 
     /// <summary>
     /// Let a post that started before the drain did reach the block before it is completed, so the latch skips it
@@ -919,7 +1099,9 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             try
             {
                 var completion = _receiver.WaitForCompletionAsync();
-                var timeout = Task.Delay(_settings.DrainTimeout);
+
+                // GH-6431. On the application's clock, so a test can run a drain out without waiting for it
+                var timeout = Task.Delay(_settings.DrainTimeout, _settings.Clock);
 
                 // GH-4797. Which task won is load-bearing, and Task.WhenAny discards it. The blanket
                 // ReleaseIncomingAsync at the end of this method hands every row at this address back to
@@ -934,6 +1116,10 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                     _logger.LogWarning(
                         "Drain at {Uri} timed out after {DrainTimeout} with {QueueCount} message(s) still queued or in flight. Their inbox rows will be held until the work finishes rather than released now, so nothing else can claim a message still executing here. See GH-4797",
                         Uri, _settings.DrainTimeout, QueueCount);
+                }
+                else
+                {
+                    _executionFinished = true;
                 }
             }
             catch (Exception e)
@@ -953,6 +1139,10 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             {
                 stillRunning = completion;
             }
+            else
+            {
+                _executionFinished = true;
+            }
         }
 
         await _incrementAttempts.DrainAsync().ConfigureAwait(false);
@@ -971,7 +1161,30 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             return;
         }
 
+        releaseWhatNeverStarted();
         deferReleaseUntilIdleAsync(stillRunning);
+    }
+
+    /// <summary>
+    /// GH-6431. The drain could not wait out the work still running, and GH-4797 holds those rows until it finishes. That
+    /// hold is only for envelopes still executing. One merely waiting in the execution block has never started, nothing
+    /// is running it, and the latch means it never will run here -- yet it used to sit behind the slowest handler still
+    /// running, Incoming and owned by this live node, where no recovery looks. Its row is handed back by id now, along
+    /// with everything else abandoned so far, and anything abandoned from here on is handed back as it happens.
+    /// </summary>
+    private void releaseWhatNeverStarted()
+    {
+        var neverStarted = abandonEverythingNotStarted();
+        if (neverStarted > 0)
+        {
+            _logger.LogInformation(
+                "Handing back the inbox rows of {Count} message(s) at {Uri} that were queued but never started when the drain timed out. Only the rows of messages still running are held. See GH-6431",
+                neverStarted, Uri);
+        }
+
+        // From here on, abandon() releases by id as it goes rather than waiting for the deferred release
+        _released = true;
+        _ = releaseAbandonedInBackgroundAsync();
     }
 
     /// <summary>
@@ -981,10 +1194,13 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// </summary>
     /// <remarks>
     /// GH-5358. A faulted block's Count freezes at what it held when it faulted, and nothing will ever run those
-    /// envelopes, so it is no measure of work. Counted anyway, a replaced faulted receiver would read as holding
+    /// envelopes, so it is no measure of work. GH-6431: nor is the Count of a block whose completion a drain has seen
+    /// finish. The bounded block's completion runs what its readers left behind without counting them out, so the Count
+    /// of a receiver whose drain had to wait stayed above zero for good, and the address read as busy for as long as the
+    /// receiver lived. Counted anyway, a replaced faulted receiver would read as holding
     /// work for as long as it lived and turn every later blanket release at its address into a release by id.
     /// </remarks>
-    internal bool HoldsWork => (!HasFaulted && _receiver.Count > 0) || _custody.BatchMemberCount > 0 ||
+    internal bool HoldsWork => (!HasFaulted && !_executionFinished && _receiver.Count > 0) || _custody.BatchMemberCount > 0 ||
                                (_activated && !_draining);
 
     /// <summary>
@@ -1016,9 +1232,13 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// </summary>
     private async Task releaseAfterDrainAsync()
     {
+        // GH-6431. The execution block is done by now, so an envelope still waiting to start there was dropped by it --
+        // a post that raced the drain's completion -- and will never run here
+        abandonEverythingNotStarted();
+
         // Checked and registered under one lock, and held until the release statements are over: a receiver that
         // activates at this address meanwhile waits for it before it claims anything. See DurableReceiverRegistry.
-        using var blanket = _custody.BatchMemberCount == 0
+        var blanket = _custody.BatchMemberCount == 0
             ? DurableReceiverRegistry.TryBeginBlanketRelease(_runtime, this, releaseAddresses())
             : null;
 
@@ -1035,8 +1255,25 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
 
             foreach (var envelope in elsewhere) _abandoned.Enqueue(envelope);
 
-            await releaseIncomingAsync().ConfigureAwait(false);
-            blanket.Dispose();
+            var handedOff = false;
+            try
+            {
+                if (await releaseIncomingAsync().ConfigureAwait(false))
+                {
+                    blanket.Succeeded();
+                }
+                else if (!isStopping)
+                {
+                    // GH-6431. Keep the registration, so nothing can be claimed at this address until the release
+                    // lands, and keep trying. The drain is not held up by it.
+                    handedOff = true;
+                    retryBlanketReleaseInBackground(blanket);
+                }
+            }
+            finally
+            {
+                if (!handedOff) blanket.Dispose();
+            }
         }
         else
         {
@@ -1102,6 +1339,17 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// </summary>
     private async Task releaseAbandonedAsync()
     {
+        if (!await tryReleaseAbandonedAsync(MaxReleaseRetries).ConfigureAwait(false))
+        {
+            retryAbandonedReleasesInBackground();
+        }
+    }
+
+    /// <summary>
+    /// One pass over the abandoned rows. False when a release could not be made: those envelopes are queued again.
+    /// </summary>
+    private async Task<bool> tryReleaseAbandonedAsync(int attempts)
+    {
         List<Envelope>? abandoned = null;
         while (_abandoned.TryDequeue(out var envelope))
         {
@@ -1109,16 +1357,129 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             (abandoned ??= new List<Envelope>()).Add(envelope);
         }
 
-        if (abandoned == null) return;
+        if (abandoned == null) return true;
+
+        var succeeded = true;
 
         // ReassignIncomingAsync on a multi-tenanted store takes one tenant at a time
         foreach (var group in abandoned.DistinctBy(x => x.Id).GroupBy(x => (Store: x.Store ?? _runtime.Storage, x.TenantId)))
         {
             var envelopes = group.ToArray();
-            await executeWithRetriesAsync(() =>
-                group.Key.Store.ReassignIncomingAsync(TransportConstants.AnyNode, envelopes)).ConfigureAwait(false);
+            if (await executeWithRetriesAsync(() =>
+                    group.Key.Store.ReassignIncomingAsync(TransportConstants.AnyNode, envelopes), attempts)
+                .ConfigureAwait(false))
+            {
+                continue;
+            }
+
+            // GH-6431. Still owned by this node, and nothing else will claim them while they are, so releasing them
+            // later is as safe as releasing them now. Given up on, they stayed Incoming and owned by a live node,
+            // where no recovery looks, until the node stopped.
+            succeeded = false;
+            foreach (var envelope in envelopes) _abandoned.Enqueue(envelope);
         }
+
+        return succeeded;
     }
+
+    /// <summary>
+    /// GH-6431. Keep trying the releases by id that could not be made, backing off up to 30 seconds, until they land or
+    /// the host stops -- when <c>ReleaseAllOwnershipAsync</c> hands back everything this node still owns anyway
+    /// </summary>
+    private void retryAbandonedReleasesInBackground()
+    {
+        if (isStopping) return;
+        if (Interlocked.CompareExchange(ref _retryingReleases, 1, 0) != 0) return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                for (var attempt = 0; !_abandoned.IsEmpty && !isStopping; attempt++)
+                {
+                    var pause = ReleaseRetryPauses[Math.Min(attempt, ReleaseRetryPauses.Length - 1)];
+                    _logger.LogWarning(
+                        "Could not hand back the inbox rows of {Count} message(s) abandoned at {Uri}. Retrying in {Delay}. See GH-6431",
+                        _abandoned.Count, Uri, pause);
+
+                    await Task.Delay(pause, _settings.Clock, stoppingToken).ConfigureAwait(false);
+
+                    if (await tryReleaseAbandonedAsync(1).ConfigureAwait(false))
+                    {
+                        _logger.LogInformation("Handed back the abandoned inbox rows at {Uri}. See GH-6431", Uri);
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // The host is stopping, and releases everything this node owns on the way out
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Error retrying the release of abandoned inbox rows at {Uri}", Uri);
+            }
+            finally
+            {
+                Volatile.Write(ref _retryingReleases, 0);
+            }
+
+            // Anything that failed again in the moment between the last pass and the flag coming down
+            if (!_abandoned.IsEmpty && !isStopping) retryAbandonedReleasesInBackground();
+        });
+    }
+
+    /// <summary>
+    /// GH-6431. A blanket release that could not be made, retried with the same back-off until it lands, a later blanket
+    /// release of the same addresses lands first, or the host stops. The registration stays in place the whole time, so a
+    /// receiver activating at the address waits for it, and the release can never catch a row claimed for another one.
+    /// </summary>
+    private void retryBlanketReleaseInBackground(DurableReceiverRegistry.BlanketRelease blanket)
+    {
+        _ = Task.Run(async () =>
+        {
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, blanket.Superseded);
+            try
+            {
+                for (var attempt = 0; !isStopping && !blanket.IsSuperseded; attempt++)
+                {
+                    var pause = ReleaseRetryPauses[Math.Min(attempt, ReleaseRetryPauses.Length - 1)];
+                    _logger.LogWarning(
+                        "Could not hand back the inbox rows this node owns at {Uri} after its drain. Retrying in {Delay}. See GH-6431",
+                        Uri, pause);
+
+                    await Task.Delay(pause, _settings.Clock, stop.Token).ConfigureAwait(false);
+
+                    if (await releaseIncomingAsync(1).ConfigureAwait(false))
+                    {
+                        blanket.Succeeded();
+                        _logger.LogInformation("Handed back the inbox rows this node owned at {Uri}. See GH-6431", Uri);
+                        return;
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // The host is stopping, or a later blanket release of this address has landed
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Error retrying the release of the inbox rows at {Uri}", Uri);
+            }
+            finally
+            {
+                blanket.Dispose();
+            }
+        });
+    }
+
+    private bool isStopping => _settings.Cancellation.IsCancellationRequested || stoppingToken.IsCancellationRequested;
+
+    /// <summary>
+    /// GH-5257. Shutdown signals this long before DurabilitySettings.Cancellation, which only comes once every endpoint
+    /// has drained: a retry must not hold that drain
+    /// </summary>
+    private CancellationToken stoppingToken =>
+        _runtime is WolverineRuntime runtime ? runtime.Stopping : _settings.Cancellation;
 
     /// <summary>
     /// A second <c>received_at</c> address this receiver executes rows from, released alongside its own on
@@ -1131,9 +1492,13 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// </summary>
     internal Uri? AlsoReleaseIncomingAt { get; set; }
 
-    private async Task releaseIncomingAsync()
+    /// <summary>
+    /// The blanket release of this receiver's addresses. False when it could not be made.
+    /// </summary>
+    private async Task<bool> releaseIncomingAsync(int attempts = MaxReleaseRetries)
     {
-        await executeWithRetriesAsync(() => _inbox.ReleaseIncomingAsync(_settings.AssignedNodeNumber, Uri)).ConfigureAwait(false);
+        var released = await executeWithRetriesAsync(
+            () => _inbox.ReleaseIncomingAsync(_settings.AssignedNodeNumber, Uri), attempts).ConfigureAwait(false);
 
         // Deliberately on the same path as the primary release, so the GH-4797 hold on in-flight work applies
         // to both addresses: an envelope that came through the shard queue is just as much "still executing
@@ -1141,8 +1506,11 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         if (AlsoReleaseIncomingAt != null)
         {
             var alsoReleaseAt = AlsoReleaseIncomingAt;
-            await executeWithRetriesAsync(() => _inbox.ReleaseIncomingAsync(_settings.AssignedNodeNumber, alsoReleaseAt)).ConfigureAwait(false);
+            released &= await executeWithRetriesAsync(
+                () => _inbox.ReleaseIncomingAsync(_settings.AssignedNodeNumber, alsoReleaseAt), attempts).ConfigureAwait(false);
         }
+
+        return released;
     }
 
     /// <summary>
@@ -1156,7 +1524,8 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// promptly; what changes is that nothing else can claim these rows in the meantime.</para>
     ///
     /// <para>The rows are not stranded in the normal case. A handler that finishes settles its own row, and
-    /// anything merely queued-and-abandoned is released by the continuation below. The residual case is a
+    /// anything merely queued has already been handed back by id, when the drain gave up waiting (GH-6431): only the
+    /// rows of envelopes still executing are held. The residual case is a
     /// handler that never returns at all: those rows stay owned by this node until it stops -- where
     /// <c>ReleaseAllOwnershipAsync</c> covers them -- or until the orphan sweep reclaims them after it is
     /// declared dead. That is the deliberate trade for this fix: a bounded delay in placing a message, rather
@@ -1179,6 +1548,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
 #pragma warning disable VSTHRD003
                 await stillRunning.ConfigureAwait(false);
 #pragma warning restore VSTHRD003
+                _executionFinished = true;
             }
             catch (Exception e)
             {
@@ -1767,14 +2137,15 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// </summary>
     internal const int MaxReleaseRetries = 5;
 
-    private async Task executeWithRetriesAsync(Func<Task> action)
+    /// <returns>Whether the operation succeeded</returns>
+    private async Task<bool> executeWithRetriesAsync(Func<Task> action, int maxAttempts = MaxReleaseRetries)
     {
         for (var attempt = 1; ; attempt++)
         {
             try
             {
                 await action().ConfigureAwait(false);
-                return;
+                return true;
             }
             catch (Exception e)
             {
@@ -1788,20 +2159,29 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                     _logger.LogDebug(e,
                         "Database operation failed during shutdown at {Uri}; exiting retry loop",
                         Uri);
-                    return;
+                    return false;
                 }
 
-                if (attempt >= MaxReleaseRetries)
+                if (attempt >= maxAttempts)
                 {
-                    _logger.LogError(e,
-                        "Database operation at {Uri} failed after {Attempts} attempts; giving up",
-                        Uri, attempt);
-                    return;
+                    // GH-6431. A single attempt is a background retry's, which logs its own warning
+                    if (maxAttempts > 1)
+                    {
+                        _logger.LogError(e,
+                            "Database operation at {Uri} failed after {Attempts} attempts; giving up",
+                            Uri, attempt);
+                    }
+                    else
+                    {
+                        _logger.LogDebug(e, "Database operation at {Uri} failed", Uri);
+                    }
+
+                    return false;
                 }
 
                 _logger.LogError(e,
                     "Unexpected failure at {Uri} (attempt {Attempt}/{Max})",
-                    Uri, attempt, MaxReleaseRetries);
+                    Uri, attempt, maxAttempts);
 
                 try
                 {
@@ -1811,7 +2191,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                 {
                     // Cancellation fired while we were backing off — exit cleanly
                     // instead of throwing out of a best-effort cleanup path.
-                    return;
+                    return false;
                 }
             }
         }
@@ -2008,8 +2388,45 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             return;
         }
 
-        await executeWithRetriesAsync(() => _inbox.ReleaseIncomingAsync(_settings.AssignedNodeNumber, Uri))
-            .ConfigureAwait(false);
+        if (await executeWithRetriesAsync(() => _inbox.ReleaseIncomingAsync(_settings.AssignedNodeNumber, Uri))
+                .ConfigureAwait(false))
+        {
+            blanket.Succeeded();
+            return;
+        }
+
+        // GH-6431. A first start keeps the bounded attempts: this node has owned nothing at this address yet, and a host
+        // starting while its database is down must not wait on it here. A rebuild is different. What it would hand back
+        // is whatever an earlier receiver here left owned by this node, and given up on, those rows stayed Incoming and
+        // owned by a live node, where no recovery looks, until the node stopped. The sweep is only safe now, before this
+        // receiver claims anything, so it is retried here rather than in the background: the listener starts once the
+        // database answers, which is when it could do anything useful anyway (its first inbox write would pause it again).
+        // InboxHealthRestarter only gets here once its probe has reached the database.
+        if (!_isRebuild) return;
+
+        for (var attempt = 0; !isStopping; attempt++)
+        {
+            var pause = ReleaseRetryPauses[Math.Min(attempt, ReleaseRetryPauses.Length - 1)];
+            _logger.LogWarning(
+                "Could not hand back the inbox rows this node owns at {Uri} before restarting its listener. Retrying in {Delay}. See GH-6431",
+                Uri, pause);
+
+            try
+            {
+                await Task.Delay(pause, _settings.Clock, stoppingToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            if (await executeWithRetriesAsync(() => _inbox.ReleaseIncomingAsync(_settings.AssignedNodeNumber, Uri), 1)
+                    .ConfigureAwait(false))
+            {
+                blanket.Succeeded();
+                return;
+            }
+        }
     }
 
     public void Latch()
