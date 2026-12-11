@@ -50,7 +50,7 @@ opts.UseEncryption(new CachingKeyProvider(myKmsProvider, ttl: TimeSpan.FromMinut
 The serializer hits the provider on every send and every receive; the cache
 keeps that bounded.
 
-### Serving the last known key when a refresh fails
+### Serving the last known key when a refresh fails <Badge type="tip" text="7.0" /> {#serving-the-last-known-key-when-a-refresh-fails}
 
 When a cached key's TTL expires, the next call asks the inner provider again.
 By default, if that refresh fails, the call throws. The serializer wraps any

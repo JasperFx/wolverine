@@ -121,7 +121,7 @@ topics, and GCP Pub/Sub.)
 ::: warning
 Before this release, the header-mapping brokers dropped the id on the floor. If you put a `[Deduplicated]`
 handler behind Rabbit MQ (or any of the brokers above) on an older Wolverine version, every copy arrived
-without its id and went straight to the dead letter queue with a `MissingDeduplicationIdException`. Reading
+without its id and went straight to the dead letter queue with a [`MissingDeduplicationIdException`](/errors/missing-deduplication-id-exception). Reading
 the id off the message itself with `[Deduplicated(ValueSource.InputMember, ...)]` or
 `[DeduplicationIdentity]` side-stepped the problem, because then the id never has to cross the wire at all.
 :::

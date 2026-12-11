@@ -29,6 +29,12 @@ report drift; Wolverine logs a warning at runtime when it detects a difference i
 The rest of this page covers each option. The `AutoCreate` policy itself, including the warning that `CreateOrUpdate` drops columns the
 configuration no longer declares, is documented with the [Weasel migration engine](https://weasel.jasperfx.net/core/schema-migrations.html#autocreate-policy).
 
+<Badge type="tip" text="7.0" /> Wolverine's own message store and database queue tables are the exception: their
+migrations only ever add. A node on an older Wolverine version that migrates the shared storage leaves the columns and
+indexes a newer version added alone, instead of dropping them. This came in 6.67.1 on the 6.x line, so run 6.67.1 or later
+on any 6.x node that shares a message store with 7.0. See
+[upgrading a 6.x message store](/guide/migration#upgrading-a-6-x-message-store). <!-- Jeremy to review -->
+
 ## Schema Names
 
 Every `PersistMessagesWithXXX()` overload takes an optional schema name for Wolverine's tables, as do the
@@ -58,7 +64,7 @@ column-level change.
 
 ## When a Migration Fails <Badge type="tip" text="6.30" />
 
-If a DDL statement in Wolverine's own storage migration fails, startup fails with a `WolverineSchemaException` that
+If a DDL statement in Wolverine's own storage migration fails, startup fails with a [`WolverineSchemaException`](/errors/wolverine-schema-exception) that
 carries the exact SQL that could not be applied. Before 6.30 those failures were only logged, so a host could start
 up against storage that had never been created and then die much later against an error that named nothing you had
 configured.

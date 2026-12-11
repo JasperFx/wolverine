@@ -553,6 +553,11 @@ The runtime code generation that Wolverine does comes with a potentially non-tri
 usage. In serverless architectures, that's probably intolerable. With Wolverine, you can bypass that cold start problem
 by opting into [pre-generated types](/guide/codegen.html#generating-code-ahead-of-time).
 
+<Badge type="tip" text="7.0" /> Since Wolverine 7.0 that's the default in the `Production` profile: the function expects
+the generated code to be built into it with `dotnet run -- codegen write`, and fails at startup with a
+[`MissingPreBuiltTypesException`](/errors/missing-pre-built-types-exception) naming any type that's missing. See
+[deploying 7.0 to production](/guide/migration#deploying-7-0-to-production). <!-- Jeremy to review -->
+
 ## What Doesn't Work in Serverless
 
 Just so you know going in, neither `Serverless` nor `ServerlessWithOutbox` supports:

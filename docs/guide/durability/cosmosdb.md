@@ -64,7 +64,7 @@ Skip this and the first saga persist fails with:
 ```
 
 Worse, because the saga was never stored, every follow-up message for that saga then fails with an
-`UnknownSagaException` -- which looks like an unrelated bug and sends you looking in the wrong place.
+[`UnknownSagaException`](/errors/unknown-saga-exception) -- which looks like an unrelated bug and sends you looking in the wrong place.
 
 To keep that from ever reaching production, Wolverine checks the registered `CosmosClient` at startup: it
 serializes a probe instance of each saga with the client's own serializer, and throws an actionable
@@ -292,7 +292,7 @@ between the copy and the delete.
 Saga writes are protected by optimistic concurrency. Wolverine captures the document's `ETag` when it reads the saga
 and passes it back as an `IfMatchEtag` on the subsequent write, so updating (or deleting, when the saga completes)
 a saga is a compare-and-swap rather than a blind upsert. If another message changed the same saga in between,
-CosmosDB rejects the write with a `412 Precondition Failed` and Wolverine raises a `SagaConcurrencyException`.
+CosmosDB rejects the write with a `412 Precondition Failed` and Wolverine raises a [`SagaConcurrencyException`](/errors/saga-concurrency-exception).
 Without this, two messages for one saga id arriving at the same time on two nodes would both read the same
 revision and the slower write would silently overwrite the faster one.
 

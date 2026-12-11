@@ -92,8 +92,9 @@ dotnet run -- codegen preview
 ## Environment Checks
 
 ::: info
-Wolverine 4.0 will embrace the new [IHealthCheck](https://learn.microsoft.com/en-us/dotnet/api/microsoft.extensions.diagnostics.healthchecks.ihealthcheck?view=net-8.0) model in .NET as a replacement for the older, JasperFx-centric
-environment check model in this section. 
+For a running application, Wolverine also reports the health of its listeners and transport connections through the
+.NET [IHealthCheck](https://learn.microsoft.com/en-us/dotnet/api/microsoft.extensions.diagnostics.healthchecks.ihealthcheck) model.
+See [ASP.NET Core Health Checks](/guide/health-checks). <!-- Jeremy to review -->
 :::
 
 Wolverine's external messaging transports and the durable inbox/outbox support expose [JasperFx's environment checks](https://shared-libs.jasperfx.net/cli/environment-checks)

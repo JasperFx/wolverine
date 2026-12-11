@@ -207,6 +207,10 @@ handlers it has. During a blue/green rollout that means the same build per color
   Expect that churn for the length of the upgrade
 * `opts.Durability.DurabilityAgentEnabled = false` is **not** a way to make a messaging node. It also turns off
   storage migration, the outbox batcher and inbox recovery loops on that node. Use `Workloads` instead
+* `opts.DisableAllExternalListeners = true` isn't one either. A node with it set doesn't listen on its control
+  endpoint, so it never hears the leader's agent commands, yet on its own it can still be assigned agents and become
+  the leader. A Balanced node that sets it without `RunAsHttpOnlyNode()` logs a warning at startup. Pair the two, as
+  described in [disabling all external listeners](/guide/messaging/listeners#disabling-all-external-listeners). <!-- Jeremy to review -->
 
 ::: tip
 If you use Marten's own `AddAsyncDaemon(DaemonMode.HotCold)`, workloads don't govern it, and an HTTP node would

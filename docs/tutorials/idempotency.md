@@ -119,6 +119,9 @@ provider -- EF Core, Marten, Polecat, and Fisher alike -- emits the `Eager` chec
 so `IdempotencyStyle.Optimistic` behaves exactly like `IdempotencyStyle.Eager` at runtime. Treat the two as one option until
 that changes; nothing in your code has to change if it does.
 
+On RavenDB and CosmosDB the `Eager` check detects duplicates from 7.0 on. Before that, their write of the handled row <!-- Jeremy to review -->
+was an upsert that never reported one (GH-6316).
+
 `Eager` is also the mode you actually want in most cases: if your message handler involves a web service call to an external
 system or really any kind of action that potentially makes state changes outside of the current transaction, the check has to
 happen before the handler runs.

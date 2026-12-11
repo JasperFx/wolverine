@@ -516,7 +516,7 @@ ones that settle with the batch), even though the `items` array the handler sees
 
 By default a failed batch is retried and dead-lettered **as a unit** -- one poison message takes every other
 message in the batch to the dead-letter queue with it. When your batch handler already knows *which* item is
-bad (a validation failure, a specific row a bulk API rejected), it can throw `ApplyItemException` to isolate
+bad (a validation failure, a specific row a bulk API rejected), it can throw [`ApplyItemException`](/errors/apply-item-exception) to isolate
 just that item instead. Wolverine dead-letters only the named item(s) and dispositions the survivors, so the
 healthy messages are not collateral damage:
 

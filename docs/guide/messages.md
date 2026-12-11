@@ -194,7 +194,7 @@ opts.UseSystemTextJsonForSerialization(stj =>
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Transports/Local/local_integration_specs.cs#L26-L32' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_opting_into_stj' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-### Source generated System.Text.Json (trimming and Native AOT)
+### Source generated System.Text.Json (trimming and Native AOT) <Badge type="tip" text="7.0" /> {#source-generated-system-text-json-trimming-and-native-aot}
 
 The default System.Text.Json serializer uses reflection to read message types. For a trimmed or
 Native AOT application, hand Wolverine a source generated `JsonSerializerContext` that declares every

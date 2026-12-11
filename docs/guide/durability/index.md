@@ -610,3 +610,11 @@ var host = await Host.CreateDefaultBuilder()
 <!-- endSnippet -->
 
 This might be an important setting for [modular monolith architectures](/tutorials/modular-monolith). 
+
+<Badge type="tip" text="7.0" /> `IdOnly` is still the default in 7.0. Since every handler type of a message type now gets
+its own handler chain, and conventional or sticky routing can give each chain a broker queue of its own, Wolverine logs
+a warning at startup naming the message types whose handler chains are bound to more than one durable listening
+endpoint of an external transport. If your broker can deliver one message to more than one of those endpoints, every
+copy has the same envelope id, and under `IdOnly` the inbox rejects all but the first. That's when you want
+`IdAndDestination`. Local queues are not affected, because a local route always sends a new envelope with an id of its
+own. <!-- Jeremy to review -->

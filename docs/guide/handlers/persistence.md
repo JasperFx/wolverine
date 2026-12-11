@@ -104,7 +104,7 @@ You can choose a different answer with the `OnMissing` property:
 | `ThrowException` | Throws `RequiredDataMissingException` | Throws `RequiredDataMissingException` |
 
 `MissingMessage` sets the text of that answer -- the `ProblemDetails` detail, or the
-`RequiredDataMissingException` message. Two placeholders are substituted into it:
+[`RequiredDataMissingException`](/errors/required-data-missing-exception) message. Two placeholders are substituted into it:
 
 | Placeholder | Replaced with |
 |---|---|
@@ -684,7 +684,7 @@ public static class OrderAuditHandler
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/EventSourcedModelSamples.cs#L149-L166' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stream_state_with_named_identity' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-A miss is not silent. Wolverine throws `InvalidEntityLoadUsageException` when the chain is compiled -- at
+A miss is not silent. Wolverine throws [`InvalidEntityLoadUsageException`](/errors/invalid-entity-load-usage-exception) when the chain is compiled -- at
 startup, not at the first request.
 :::
 

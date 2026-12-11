@@ -420,17 +420,24 @@ First off, your guide for understanding the scheduled message delivery mechanics
 * If the destination endpoint has native message delivery capabilities, Wolverine uses that capability. Outbox mechanics 
   still apply to when the outgoing message is released to the external endpoint's sender
 * If the destination endpoint is durable, meaning that it's enrolled in Wolverine's [transactional outbox](/guide/durability/), then Wolverine
-  will store the scheduled messages in the outgoing envelope storage for later execution. In this case, Wolverine is polling
+  will store the scheduled messages in the incoming envelope storage (the durable inbox) for later execution. In this case, Wolverine is polling
   for the ready to execute or deliver messages across all running Wolverine nodes. This option is durable in case of process 
   exits.
 * In lieu of any other support, Wolverine has an in memory option that can do scheduled delivery or execution
 
-<!-- Jeremy to review -->
 ::: info 7.0
 A buffered local queue schedules in memory only when there is no message store. With a message store, Wolverine 7.0
 stores a message scheduled to a buffered local queue in the durable inbox, where it survives a restart. Set
 `opts.Durability.AlwaysMakeScheduledMessagesDurable = false` or call `opts.RestoreV6Defaults()` to keep 6.x's in-memory
-scheduling. See the [migration guide](/guide/migration#scheduled-messages-dead-letter-expiration-and-stale-times-in-7-0).
+scheduling. See the [migration guide](/guide/migration#scheduled-messages-dead-letter-expiration-and-stale-times-in-7-0). <!-- Jeremy to review -->
+:::
+
+::: tip Scheduling follows the registered TimeProvider <Badge type="tip" text="7.0" />
+When your container has a `TimeProvider` registered, Wolverine reads it as the application's clock for scheduling: a
+delay counts from it, whether a message is due is decided on it (by the in-memory scheduler and by every message store's
+and database queue's poller), and the retries Wolverine schedules itself are timed from it. With no `TimeProvider`
+registered, it's the system clock as always. Housekeeping like stale times and expiration stays on the real clock. See
+[letting time pass](/guide/testing#letting-time-pass) for how a test uses this with `FakeTimeProvider`. <!-- Jeremy to review -->
 :::
 
 To schedule message delivery (scheduled execution really just means scheduling message publishing to a local queue), you

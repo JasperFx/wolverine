@@ -287,6 +287,11 @@ opts.Policies.OnException<NpgsqlException>(ex => ex.IsTransient)
     .AndPauseProcessing(10.Seconds());
 ```
 
+<Badge type="tip" text="7.0" /> For the transient failures themselves, `opts.Policies.OnTransientPostgresFailure()` is a
+narrower opt-in rule: it matches a transient `NpgsqlException` and the `ObjectDisposedException` on `NpgsqlTransaction`,
+but not this one on `ManualResetEventSlim`, so keep the `Or<ObjectDisposedException>()` above if you see it. See
+[Transient Database Failures](/guide/handlers/error-handling#transient-database-failures). <!-- Jeremy to review -->
+
 ## PostgreSQL Messaging Transport <Badge type="tip" text="2.5" />
 
 ::: info
@@ -761,7 +766,7 @@ What it costs:
 * Wolverine puts no timeout on the transaction, but PostgreSQL's `idle_in_transaction_session_timeout` does apply. It is
   off by default; if your server or role sets it, a handler that runs longer than it has its session ended, and its
   message is rolled back and received again. Keep it longer than your slowest handler.
-* It only works with `ProcessInline()`. Wolverine refuses to start with an `InvalidListenerConfigurationException` if
+* It only works with `ProcessInline()`. Wolverine refuses to start with an [`InvalidListenerConfigurationException`](/errors/invalid-listener-configuration-exception) if
   `UseReceiveTransaction()` is used with any other listener mode.
 
 A requeued message keeps its attempt count, so attempt-bounded error policies such as

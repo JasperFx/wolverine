@@ -80,7 +80,7 @@ Sending failure policies support the same actions as handler error handling:
 
 ## Oversized Message Detection
 
-Wolverine can detect messages that are too large to ever fit in a transport batch. When a message fails to be added to an *empty* batch (meaning even a single message exceeds the maximum batch size), Wolverine throws a `MessageTooLargeException`. You can handle this with a sending failure policy:
+Wolverine can detect messages that are too large to ever fit in a transport batch. When a message fails to be added to an *empty* batch (meaning even a single message exceeds the maximum batch size), Wolverine throws a [`MessageTooLargeException`](/errors/message-too-large-exception). You can handle this with a sending failure policy:
 
 ```csharp
 using var host = await Host.CreateDefaultBuilder()

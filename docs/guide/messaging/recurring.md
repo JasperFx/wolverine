@@ -345,7 +345,7 @@ instead -- see [what changes on the timer path](#what-changes-on-the-timer-path)
   outstanding request cannot double-handle it.
 * **Only one trigger can be outstanding at a time.** Two calls landing between two agent passes
   coalesce into a single run -- the row has one slot, deliberately.
-* **Triggering a paused schedule throws** `RecurringSchedulePausedException`. Pausing says the
+* **Triggering a paused schedule throws** [`RecurringSchedulePausedException`](/errors/recurring-schedule-paused-exception). Pausing says the
   schedule must not fire, so a trigger is refused rather than allowed to override it; resume first
   if you meant to let it run.
 

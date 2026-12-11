@@ -516,3 +516,8 @@ payload must not throw.
 ## Issue tracking
 
 This feature was originally tracked in [#2412](https://github.com/JasperFx/wolverine/issues/2412). The in-process / local-queue re-hydration behavior was fixed in [#3048](https://github.com/JasperFx/wolverine/pull/3048).
+
+Before 7.0 (and 6.65.1 on the 6.x line), the non-durable senders that map Wolverine's envelope onto broker headers
+before serializing the body (RabbitMQ, inline Azure Service Bus, NATS, Pulsar, inline Redis and inline GCP Pub/Sub)
+never sent the claim-check header, so a payload off-loaded on those paths arrived empty. Every sender now serializes
+the envelope first ([#5889](https://github.com/JasperFx/wolverine/issues/5889)). <!-- Jeremy to review -->

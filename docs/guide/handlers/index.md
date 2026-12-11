@@ -192,7 +192,9 @@ Wolverine creates three completely separate handler chains and local queues name
 3. "myapp.module3.ordercreatedhandler" which only executes `MyApp.Module3.OrderCreatedHandler`
 
 Publishing an `OrderCreated` message puts one copy on each of those queues. A message type with only one handler type
-keeps its local queue named for the message type.
+keeps its local queue named for the message type, unless you opt into
+[naming every local queue by its handler type](/guide/messaging/transports/local#naming-local-queues-by-handler-type)
+with `NameQueuesByHandlerType()`. <!-- Jeremy to review -->
 
 Likewise, if you are using conventional routing for an external message broker, Wolverine creates a separate listener
 for each individual handler type and keys the naming off of the handler type *if* there is more than one handler type
@@ -209,9 +211,9 @@ A few more rules:
 * Two methods on one (non-saga) handler class for the same message type are a startup error. Merge them into one method
   or move one to another class.
 * `InvokeAsync(message)` runs every chain inline, one after another, each in its own transaction. The first failure
-  stops the run and throws `HandlerInvocationException`; the chains that already ran are not rolled back.
+  stops the run and throws [`HandlerInvocationException`](/errors/handler-invocation-exception); the chains that already ran are not rolled back.
   `InvokeAsync<T>()` and `StreamAsync<T>()` run only the one chain whose handler returns `T`, and throw
-  `AmbiguousHandlerChainException` if no chain or more than one does.
+  [`AmbiguousHandlerChainException`](/errors/ambiguous-handler-chain-exception) if no chain or more than one does.
 * `HandlerGraph.ChainFor(messageType)` throws `AmbiguousHandlerChainException` for such a message type. Use
   `ChainsFor(messageType)` for all of its chains, or `ChainFor(messageType, handlerType)` (`ChainFor<TMessage, THandler>()`)
   for one of them.
@@ -479,6 +481,12 @@ public class PingHandler
 ```
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/PingHandlerUsingMessageContext.cs#L10-L19' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_handler_using_imessagecontext' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+<Badge type="tip" text="7.0" /> Wolverine never reads a method body, so a message a handler sends or schedules through
+`IMessageContext` or `IMessageBus` is invisible to `describe-event-model`, and for a saga to `saga-flow` and
+CritterWatch's saga view, unlike a cascaded return value. Declare it with `[Sends(typeof(...))]` or `[Schedules(typeof(...))]` from `Wolverine.Attributes`
+on the method or the handler type. They're purely diagnostic, and dispatch never reads them. See
+[declaring what a method sends or schedules](/guide/durability/sagas#declaring-what-a-method-sends-or-schedules). <!-- Jeremy to review -->
 
 ## Validation
 

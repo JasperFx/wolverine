@@ -776,7 +776,7 @@ The receive transaction isn't free, which is why it's opt-in:
   mind.
 * The row stays exclusively locked until the transaction ends. Other consumers skip it with `READPAST`, and so does
   Wolverine's own queue count, but a plain `SELECT` against the queue table waits behind it.
-* It only works with `ProcessInline()`. Wolverine refuses to start with an `InvalidListenerConfigurationException` if
+* It only works with `ProcessInline()`. Wolverine refuses to start with an [`InvalidListenerConfigurationException`](/errors/invalid-listener-configuration-exception) if
   `UseReceiveTransaction()` is used with any other listener mode, rather than quietly falling back to the destructive
   receive.
 

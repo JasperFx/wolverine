@@ -440,7 +440,8 @@ apply to each copy:
   handler into one chain, where one failure rolled back everything and a replay ran every handler again
 
 A copy that names a handler type the slot doesn't run -- usually a handler type that was renamed or removed after
-the copy was dead lettered -- is moved to the dead letter queue with an `UnknownPartitionedHandlerTypeException`.
+the copy was dead lettered -- is moved to the dead letter queue with an
+[`UnknownPartitionedHandlerTypeException`](/errors/unknown-partitioned-handler-type-exception).
 
 ### Sticky handlers
 

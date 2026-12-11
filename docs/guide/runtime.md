@@ -354,6 +354,10 @@ Built in examples of the agent and agent family are:
 * Wolverine uses the agent assignment for "exclusive" message listeners like the strictly ordered listener option
 * The integrated Marten projection and subscription load distribution
 
+<Badge type="tip" text="7.0" /> Each node can be told which of these kinds of work it takes on, so one application can run
+HTTP-only, messaging and durability nodes. See [Node Roles](/guide/durability/node-roles). A custom `IAgentFamily` declares
+the workload its agents need through `RequiredWorkload`. <!-- Jeremy to review -->
+
 ## IoC Container Integration
 
 ::: info

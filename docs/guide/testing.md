@@ -780,9 +780,9 @@ var session = await host.TrackActivity()
 From there you can query the event store by that correlation id once the async daemons have caught up.
 
 ::: warning
-Correlation ids are **on by default** in Marten 10, Polecat 6 and Fisher 2. If you turned them off, or called
-`RestoreV9Defaults()` on Marten, you'll need `opts.Events.MetadataConfig.CorrelationIdEnabled = true` in `AddMarten()`,
-or `opts.Events.EnableCorrelationId = true` in `AddPolecat()` or `AddFisher()`, and the column in your schema.
+Correlation ids are **off by default** in Marten 10, Polecat 6 and Fisher 2. Turn them on with
+`opts.Events.MetadataConfig.CorrelationIdEnabled = true` in `AddMarten()`, or `opts.Events.EnableCorrelationId = true`
+in `AddPolecat()` or `AddFisher()`, and make sure the column is in your schema. <!-- Jeremy to review -->
 :::
 
 The correlation id only reaches an event if every hop carries it. Wolverine's own handlers do that for you, but an
@@ -804,8 +804,8 @@ public static class ParcelSubscription
 <!-- endSnippet -->
 
 ::: info
-Polecat's async daemon does not currently load the correlation id onto the events it hands to a subscription, so on
-Polecat there is nothing to pass along yet. Marten does.
+Marten's and Polecat's async daemons load the correlation id onto the events they hand to a subscription, as long as
+correlation ids are turned on (see the warning above). Polecat before 5.39 left it null. <!-- Jeremy to review -->
 :::
 
 #### With WolverineFx.Bobcat
@@ -912,7 +912,7 @@ knowing about from the Wolverine side:
   correlation id and lands on the first save of a session Wolverine opens for the act (a handler's or an HTTP
   endpoint's, with the store integrated with Wolverine); a session the act opens straight from the store carries no
   correlation id, so it never fires there. The hook is only added while a tracked session runs.
-* **`ProjectionCatchUpTimeoutException`.** A document or read-model step that waits for the async daemons and runs out of
+* **[`ProjectionCatchUpTimeoutException`](/errors/projection-catch-up-timeout-exception).** A document or read-model step that waits for the async daemons and runs out of
   time throws this (it's a `TimeoutException`), naming the shards that were behind and the identity being read.
 
 ### WolverineFx.Bobcat.Http: reads and the other verbs <Badge type="tip" text="6.50" />

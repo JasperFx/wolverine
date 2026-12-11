@@ -10,7 +10,7 @@ but this isn't tested by the Wolverine team.
 Wolverine generates message-handler and HTTP-endpoint adapter code at startup. By default in 6.0,
 that codegen refuses to fall back to a runtime service locator -- if you register a service with an
 opaque pattern (e.g. `AddScoped<TInterface>(sp => new TImpl(...))`), Wolverine will throw
-`InvalidServiceLocationException` at host startup. **Prefer concrete-type registrations
+[`InvalidServiceLocationException`](/errors/invalid-service-location-exception) at host startup. **Prefer concrete-type registrations
 (`AddScoped<TInterface, TImpl>()`)** for anything Wolverine needs to inject. See
 [Working with Code Generation](/guide/codegen.html) for the full story and the opt-in escape hatch.
 :::

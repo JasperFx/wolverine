@@ -125,6 +125,10 @@ available to the actual message handler like:
 
 You can find more usages of side effect return values in the [Marten side effect operations](/guide/durability/marten/operations).
 
+<Badge type="tip" text="7.0" /> Wolverine also ships `CancelScheduled` and `RescheduleScheduled` side effects that cancel
+or move scheduled messages, applied after the handler's transaction commits. See
+[Cancelling and Rescheduling Scheduled Messages](/guide/messaging/scheduled-cancellation#from-a-message-handler-or-http-endpoint). <!-- Jeremy to review -->
+
 Please note that it's not valid to return `ISideEffect` as the return type of your method. Wolverine will throw an exception
 asking you to return the concrete type (or at least an abstract or interface type that has the `Execute` or `ExecuteAsync` method).
 

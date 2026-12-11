@@ -540,7 +540,7 @@ callback. Settings that size or shard that block therefore do nothing on an `Inl
 As of Wolverine 6.30, these combinations are no longer silently accepted:
 
 * `ProcessInline()` together with `PartitionProcessingByGroupId()` throws an
-  `InvalidListenerConfigurationException` at bootstrap. Partitioned processing is a *guarantee* -- messages
+  [`InvalidListenerConfigurationException`](/errors/invalid-listener-configuration-exception) at bootstrap. Partitioned processing is a *guarantee* -- messages
   sharing a group id never run concurrently -- and an `Inline` endpoint cannot make it, so failing to start
   is preferable to quietly not honoring it.
 * `ProcessInline()` together with an explicit parallelism or `BufferingLimits` logs a warning at startup, and
