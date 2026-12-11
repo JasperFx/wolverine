@@ -41,7 +41,7 @@ type CreateItemHandler =
         db.Items.Add(item) |> ignore
         { Id = item.Id }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineFSharpSample/Handlers.fs#L10-L17' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_efcore_handler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineFSharpSample/Handlers.fs#L11-L18' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_efcore_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Records work well for messages and events, and `[<CLIMutable>]` gives EF Core / Marten / CosmosDB the
@@ -196,9 +196,62 @@ await bus.InvokeAsync(new BehaviouralPing(42), TestContext.Current.CancellationT
 ::: tip
 Setting `opts.ApplicationAssembly` cascades to `opts.CodeGeneration.ApplicationAssembly` and pins the
 assembly Wolverine scans for pre-built types. If the committed F# drifts from the configured handler graph
-the generated type name won't match and the host throws `ExpectedTypeMissingException` at startup -- a loud,
-useful signal to regenerate.
+the generated type name won't match and the host throws a
+[`MissingPreBuiltTypesException`](/errors/missing-pre-built-types-exception) at startup, naming every missing type --
+a loud, useful signal to regenerate.
 :::
+
+## What Wolverine can generate as F# <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+Not every code generation frame in Wolverine has an F# rendering yet. When a handler uses something that doesn't,
+generating its F# code fails with a `NotSupportedException` that names the frame or read, rather than writing F#
+that won't compile. Wolverine 7.0 fills in the reads and middleware that F# handlers reach for most often, on Marten,
+Polecat and Fisher alike:
+
+* **Batched reads.** A handler with two or more batchable reads, like an aggregate load plus an `[All]` read, shares
+  one batched query in F# just as it does in C#. That covers aggregate loads by stream id or natural key (at a version
+  or exclusively), `[ReadAggregate]` (including a key that can be null), and `[StreamState]` / `[StreamEvents]`
+* **`[All]`, query specifications and data requirements**, alone or inside a batch. Query plans returned from a `Load`
+  method and `[FromQuerySpecification]` render F# too
+* **Saga document loads**, including the expected revision of an `IRevisioned` saga and an actor's in-memory copy
+* **`[Deduplicated]`**, the whole chain: the claim, the duplicate check, releasing the claim when the handler fails,
+  and the HTTP 400/409 responses for `[Deduplicated]` endpoints
+* **Required loads**: the guard behind a required `[Entity]`, `[WriteAggregate]` or `[ReadAggregate]` parameter (the
+  default), which stops a message handler, throws `RequiredDataMissingException` under `OnMissing.ThrowException`, or
+  answers an HTTP endpoint with a 404, with or without a `ProblemDetails` body. Before this, F# handlers had to mark
+  those loads `Required = false` and check for a missing aggregate themselves
+
+Here's an F# handler with two `[All]` reads, which Wolverine loads with one batched query:
+
+<!-- snippet: sample_fsharp_batched_all_reads -->
+<a id='snippet-sample_fsharp_batched_all_reads'></a>
+```fs
+type CountCatalogHandler =
+    static member Handle(_command: CountCatalog, [<All>] products: IReadOnlyList<Product>,
+                         [<All>] suppliers: IReadOnlyList<Supplier>) : unit =
+        ignore products
+        ignore suppliers
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenFSharpSample/Reads.fs#L47-L53' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_batched_all_reads' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+And a `[Deduplicated]` F# handler whose claim rides the Marten transaction:
+
+<!-- snippet: sample_fsharp_deduplicated_handler -->
+<a id='snippet-sample_fsharp_deduplicated_handler'></a>
+```fs
+type ReserveSeatHandler =
+    [<Deduplicated(ValueSource.InputMember, "RequestId", WindowInSeconds = 600)>]
+    static member Handle(command: ReserveSeat, session: IDocumentSession) : unit =
+        session.Store<Product>({ Product.Id = Guid.NewGuid(); Name = command.Seat })
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenFSharpSample/Deduplication.fs#L25-L30' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_deduplicated_handler' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+A few frames still have no F# rendering. To see exactly which frames render F# in your application, run
+`dotnet run -- wolverine-diagnostics fsharp-coverage`. And since F# can't apply a generic attribute, name a natural
+key's type with `NaturalKey = typeof<LedgerCode>` instead of `[ReadAggregate<LedgerCode>]`.
 
 ## Persistence and middleware in F#
 

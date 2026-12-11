@@ -345,15 +345,15 @@ a dropped connection, which is worth retrying, and a unique constraint violation
 going to succeed no matter how many times you try. Each database integration has an opt-in rule that only matches
 the transient failures, the ones that are about the moment and not about the message:
 
-| Database | Package | Rule | Classifier |
-|----------|---------|------|------------|
-| PostgreSQL / Marten | `WolverineFx.Marten` | `opts.Policies.OnTransientPostgresFailure()` | `TransientPostgresFailure.Is(Exception)` |
-| SQL Server | `WolverineFx.SqlServer` | `opts.Policies.OnTransientSqlServerFailure()` | `TransientSqlServerFailure.Is(Exception)` |
-| MySQL | `WolverineFx.MySql` | `opts.Policies.OnTransientMySqlFailure()` | `TransientMySqlFailure.Is(Exception)` |
-| SQLite | `WolverineFx.Sqlite` | `opts.Policies.OnTransientSqliteFailure()` | `TransientSqliteFailure.Is(Exception)` |
-| Oracle | `WolverineFx.Oracle` | `opts.Policies.OnTransientOracleFailure()` | `TransientOracleFailure.Is(Exception)` |
-| RavenDB | `WolverineFx.RavenDb` | `opts.Policies.OnTransientRavenDbFailure()` | `TransientRavenDbFailure.Is(Exception)` |
-| Cosmos DB | `WolverineFx.CosmosDb` | `opts.Policies.OnTransientCosmosDbFailure()` | `TransientCosmosDbFailure.Is(Exception)` |
+| Database | Package | Rule | Classifier | Weasel migration lock timeout |
+|----------|---------|------|------------|-------------------------------|
+| PostgreSQL / Marten | `WolverineFx.Marten` | `opts.Policies.OnTransientPostgresFailure()` | `TransientPostgresFailure.Is(Exception)` | Yes |
+| SQL Server / Polecat | `WolverineFx.SqlServer` | `opts.Policies.OnTransientSqlServerFailure()` | `TransientSqlServerFailure.Is(Exception)` | Yes |
+| MySQL | `WolverineFx.MySql` | `opts.Policies.OnTransientMySqlFailure()` | `TransientMySqlFailure.Is(Exception)` | Yes |
+| SQLite / Fisher | `WolverineFx.Sqlite` | `opts.Policies.OnTransientSqliteFailure()` | `TransientSqliteFailure.Is(Exception)` | Yes |
+| Oracle | `WolverineFx.Oracle` | `opts.Policies.OnTransientOracleFailure()` | `TransientOracleFailure.Is(Exception)` | Yes |
+| RavenDB | `WolverineFx.RavenDb` | `opts.Policies.OnTransientRavenDbFailure()` | `TransientRavenDbFailure.Is(Exception)` | No (no Weasel) |
+| Cosmos DB | `WolverineFx.CosmosDb` | `opts.Policies.OnTransientCosmosDbFailure()` | `TransientCosmosDbFailure.Is(Exception)` | No (no Weasel) |
 
 Each one returns the usual `PolicyExpression`, so you pick the schedule, and does nothing until you give it an action:
 
@@ -366,16 +366,20 @@ opts.Policies.OnTransientSqlServerFailure()
 Roughly, "transient" means:
 
 * **PostgreSQL** -- a `NpgsqlException` where `IsTransient` is true (unreachable server, failover, dropped connection,
-  deadlock, serialization failure), a `MartenCommandException` wrapping one, and the `ObjectDisposedException` on
-  `NpgsqlTransaction` a handler sees after its connection broke mid-transaction
+  deadlock, serialization failure), a `MartenCommandException` wrapping one, the `ObjectDisposedException` on
+  `NpgsqlTransaction` a handler sees after its connection broke mid-transaction, and Weasel's
+  `MigrationLockTimeoutException` (see below)
 * **SQL Server** -- deadlock victims, lock timeouts, client timeouts, broken or refused connections and the Azure SQL
-  "busy, failing over or throttled" errors (the list is `TransientSqlServerFailure.ErrorNumbers`), and the
-  `ObjectDisposedException` on `SqlTransaction`
+  "busy, failing over or throttled" errors (the list is `TransientSqlServerFailure.ErrorNumbers`), the
+  `ObjectDisposedException` on `SqlTransaction`, and Weasel's `MigrationLockTimeoutException`, which covers Polecat too
 * **MySQL** -- anything MySqlConnector reports as `IsTransient` (deadlocks, lock wait timeouts, connection failures),
-  plus server shutdown, aborted or lost connections, command timeouts and the `ObjectDisposedException` on `MySqlTransaction`
-* **SQLite** -- `SQLITE_BUSY` and `SQLITE_LOCKED`, including their extended codes
+  plus server shutdown, aborted or lost connections, command timeouts, the `ObjectDisposedException` on `MySqlTransaction`
+  and Weasel's `MigrationLockTimeoutException`
+* **SQLite** -- `SQLITE_BUSY` and `SQLITE_LOCKED`, including their extended codes, and Weasel's
+  `MigrationLockTimeoutException`, which covers Fisher too
 * **Oracle** -- anything ODP.NET reports as transient or recoverable, plus deadlocks (ORA-00060), busy resources
-  (ORA-00054), serialization failures (ORA-08177) and lost or refused connections (ORA-03113, ORA-03114, ORA-12170, ORA-12541 and friends)
+  (ORA-00054), serialization failures (ORA-08177), lost or refused connections (ORA-03113, ORA-03114, ORA-12170, ORA-12541 and friends)
+  and Weasel's `MigrationLockTimeoutException`
 * **RavenDB** -- every node down, a node unavailable, request timeouts, no cluster leader and a database that is still
   loading. A `ConcurrencyException` is **not** matched, because retrying the same change will not get a different answer
 * **Cosmos DB** -- status 408, 429, 449 and 503, 410 (Gone) with a retryable sub status, and 404 with sub status 1002
@@ -385,6 +389,21 @@ Roughly, "transient" means:
 All of them except PostgreSQL look through `InnerException` at any depth, so the same failure wrapped by EF Core,
 Polecat or Fisher still matches. Rules are first match wins, so declare these before a broader rule that also matches
 the same exception type. The classifiers are public if you want them in your own predicates.
+
+### Weasel's migration lock timeout <Badge type="tip" text="7.0" />
+
+Before Weasel applies the schema for a feature at runtime, or creates a tenant database, it takes an in-process lock so
+that two threads in the same process don't both try. A thread that waits too long for it fails with
+`Weasel.Core.Migrations.MigrationLockTimeoutException`, which carries the `Timeout` it waited and a `Description` of
+what the other thread was doing. The other thread is usually waiting on a slow or paused database, and the same work
+succeeds once it finishes, so all five relational rules above treat it as transient. The lock lives in Weasel's
+`DatabaseBase`, which Marten, Polecat, Fisher and Wolverine's own message stores share.
+
+`MigrationLockTimeoutException` derives from `System.TimeoutException`, but none of the rules match a plain
+`TimeoutException`. That type is too broad to retry on, and before Weasel 10.0.2 only the message text set this
+timeout apart. The lasting fix is to apply your migrations at startup (for example with `AddResourceSetupOnStartup()`
+or `db-apply`), so runtime storage checks find the schema already in place and never wait for the lock.
+<!-- Jeremy to review -->
 
 ::: warning
 A retry is at-least-once, not "nothing happened." If the connection is lost while the transaction is being committed,

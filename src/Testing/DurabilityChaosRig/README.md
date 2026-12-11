@@ -21,7 +21,16 @@ dotnet DurabilityChaosRig.dll driver 180 3 21     # [chaos seconds] [workers] [s
 ```
 
 The driver starts the nodes with `dotnet DurabilityChaosRig.dll worker|producer`, so always run the built
-dll rather than `dotnet run`. The exit code is 0 for a clean run and 1 otherwise.
+dll rather than `dotnet run`. The exit code is 0 for a clean run, 1 for a run with problems and 2 for a round the
+driver aborted before the chaos started: a worker or the producer exited (its log is named in `schedule.log`), or
+the producer committed nothing within a minute. A run that sent nothing is never clean.
+
+The nodes start in the Production environment, so the rig asks for runtime code generation itself
+(`CritterStackDefaults(x => x.Production.GeneratedCodeMode = TypeLoadMode.Dynamic)` in `Node.Build`); Wolverine 7
+otherwise loads only pre-generated handler code there, and every node would die with `MissingPreBuiltTypesException`.
+No environment variable is needed. Neither `DOTNET_ENVIRONMENT` nor `ASPNETCORE_ENVIRONMENT` changes this, and
+`ASPNETCORE_ENVIRONMENT` alone would not have helped anyway: the nodes use `Host.CreateDefaultBuilder`, which reads
+`DOTNET_ENVIRONMENT`.
 
 ## Roles
 

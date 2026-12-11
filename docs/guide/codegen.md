@@ -122,6 +122,44 @@ thinks is the application assembly (more on this in the troubleshooting guide be
 Most of the facilities shown here will require the [JasperFx command line integration](./command-line).
 :::
 
+## Runtime-Async on .NET 11 <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+.NET 11 adds *runtime-async*: the C# compiler can emit an `async` method as a runtime-async method that the .NET
+runtime itself suspends and resumes, instead of building a state machine class for it. That means fewer allocations
+for every `await`, and Wolverine's message handling is a whole lot of `await`s.
+
+Wolverine 7.0 takes advantage of that in two places, and only on .NET 11:
+
+* Wolverine's own `net11.0` assemblies, the ones in the NuGet packages, are compiled with runtime-async. The `net10.0`
+  assemblies aren't, because the .NET 10 runtime won't load runtime-async code. There's nothing for you to turn on
+  or off here.
+* The handler and HTTP endpoint code that Wolverine generates and compiles **at runtime** (`TypeLoadMode.Dynamic`, or
+  `Auto` when it compiles) is compiled with runtime-async too, because `opts.CodeGeneration.UseRuntimeAsync` is `true`
+  by default when your application runs on `net11.0`. It's `false`, and ignored, on `net10.0`.
+
+Pre-generated code from `codegen write` is a different story. That code is compiled by your own project, so your own
+project's compiler settings decide whether it uses runtime-async, and `UseRuntimeAsync` has no effect on it.
+
+If something misbehaves with runtime-async methods, a profiler or an APM agent that hooks async state machines for
+example, you can turn it off for the runtime-compiled code:
+
+<!-- snippet: sample_opting_out_of_runtime_async_codegen -->
+<a id='snippet-sample_opting_out_of_runtime_async_codegen'></a>
+```cs
+using var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        // On .NET 11, Wolverine compiles its runtime-generated handler code
+        // with the C# runtime-async feature by default. Turn it off to get
+        // compiler-built async state machines instead, for example for a
+        // profiler or APM agent that hooks async state machines
+        opts.CodeGeneration.UseRuntimeAsync = false;
+    }).StartAsync();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/CodegenUsage.cs#L37-L48' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_opting_out_of_runtime_async_codegen' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
 ## The `WolverineFx.RuntimeCompilation` Package <Badge type="tip" text="5.34" />
 
 Runtime code generation requires a Roslyn-backed `IAssemblyGenerator` to compile the generated C# source into an assembly that Wolverine can load. That implementation ships in `JasperFx.RuntimeCompiler`, which pulls in roughly 100 MB of Roslyn assemblies. For applications that pre-generate all of their handler / middleware code with `TypeLoadMode.Static` and never recompile at runtime, those assemblies are dead weight -- bigger deployment, slower cold start, and incompatible with Native AOT.
@@ -528,7 +566,7 @@ builder.UseWolverine(opts =>
 using var host = builder.Build();
 await host.StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/CodegenUsage.cs#L37-L56' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_asserting_all_pre_built_types_exist_upfront' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/CodegenUsage.cs#L53-L72' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_asserting_all_pre_built_types_exist_upfront' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Do note that you would have to opt into using the environment checks on application startup, and maybe even force .NET
@@ -625,7 +663,7 @@ using var host = await Host.CreateDefaultBuilder()
         });
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/CodegenUsage.cs#L61-L81' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_use_optimized_workflow' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/CodegenUsage.cs#L77-L97' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_use_optimized_workflow' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Which will use:
@@ -664,7 +702,7 @@ builder.Services.CritterStackDefaults(opts =>
     opts.GeneratedCodeOutputPath = "/path/to/your/project/Internal/Generated";
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/CodegenUsage.cs#L86-L94' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configure_generated_code_output_path' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/CodegenUsage.cs#L102-L110' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configure_generated_code_output_path' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ### Auto-Resolving Project Root for Console Apps
@@ -683,7 +721,7 @@ builder.Services.CritterStackDefaults(opts =>
     opts.AutoResolveProjectRoot = true;
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/CodegenUsage.cs#L99-L108' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_auto_resolve_project_root' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/CodegenUsage.cs#L115-L124' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_auto_resolve_project_root' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ### Direct Wolverine Configuration
@@ -699,7 +737,7 @@ builder.UseWolverine(opts =>
     opts.CodeGeneration.GeneratedCodeOutputPath = "/path/to/output";
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/CodegenUsage.cs#L113-L120' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_direct_wolverine_output_path' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/CodegenUsage.cs#L129-L136' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_direct_wolverine_output_path' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Note that explicit Wolverine configuration takes precedence over `CritterStackDefaults`.

@@ -9,6 +9,7 @@ using Wolverine.Persistence;
 using Wolverine.Persistence.Durability;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime.Handlers;
+using Wolverine.Runtime.Partitioning;
 using Wolverine.Runtime.Recurring;
 using Wolverine.Runtime.RemoteInvocation;
 using Wolverine.Runtime.Routing;
@@ -49,7 +50,11 @@ public class error_reference_links_6186
         { "send-rejected-exception", new SendRejectedException("rejected") },
         { "unknown-broker-tenant-exception", new UnknownBrokerTenantException("tenant1", "PlaceOrder", new Uri("rabbitmq://queue/one")) },
         // GH-6392
-        { "invalid-actor-exception", new InvalidActorException("bad actor") }
+        { "invalid-actor-exception", new InvalidActorException("bad actor") },
+        // GH-6437
+        { "endpoint-name-collision-exception", new EndpointNameCollisionException("Orders and orders") },
+        { "unknown-partitioned-handler-type-exception", new UnknownPartitionedHandlerTypeException(new Envelope(),
+            "Renamed.Handler", new PartitionedSlotMembers(new MessageHandlerGroup(typeof(string)), [], [])) }
     };
 
     private static void loads([Entity] string order)

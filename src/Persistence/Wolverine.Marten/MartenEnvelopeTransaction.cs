@@ -131,8 +131,9 @@ internal class MartenEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTra
         }
 
         // SaveChangesAsync skips a session with nothing queued, and would then leave the transaction holding the
-        // Handled row uncommitted -- a handler that saves nothing still has to leave its record of completion
-        Session.QueueSqlCommand("select 1");
+        // Handled row uncommitted -- a handler that saves nothing still has to leave its record of completion.
+        // GH-6439: not QueueSqlCommand, whose StorageFeatures document type costs a schema check, see QueuedEnvelopeSql
+        Session.QueueOperation(new QueuedEnvelopeSql("select 1"));
 
         return true;
     }

@@ -273,9 +273,14 @@ How the refresh behaves:
   hands over to the normal connection recovery. The client's automatic recovery reconnects with fresh
   credentials from the same provider, Wolverine rebuilds its listeners and senders as after any recovery,
   and refreshing starts again on the recovered connection.
+* `refresh.Enabled = false` in `RefreshCredentials()` turns the refresh off. `MinimumRefreshInterval`, one
+  second by default, is the shortest wait between two refreshes, so credentials with a very short or an
+  already passed expiry don't make Wolverine call the provider in a tight loop.
 * Virtual host tenants share the parent's connection factory, so they use the same credentials provider.
-  Every tenant, and every broker added with `AddNamedRabbitMqBroker()`, refreshes its own connections with
-  the settings from `RefreshCredentials()`.
+  Every tenant refreshes its own connections with the parent's `RefreshCredentials()` settings. A tenant
+  added with its own connection, `AddTenant(tenantId, uri)` or `AddTenant(tenantId, factory => ...)`, only
+  refreshes when you set a `CredentialsProvider` on its factory in that callback. A broker added with
+  `AddNamedRabbitMqBroker()` takes its own `UseCredentialsProvider()` and `RefreshCredentials()`.
 
 ::: tip
 Most token providers cache a token and only fetch a new one when it is close to expiring. That works with

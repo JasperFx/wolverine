@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using ImTools;
+using JasperFx;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Wolverine.Attributes;
@@ -372,7 +373,11 @@ public class UnknownPartitionedHandlerTypeException : Exception
     {
         HandlerType = handlerType;
         MessageType = members.Group.MessageType;
+        HelpLink = WolverineErrorReference.For("unknown-partitioned-handler-type-exception");
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6437).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 
     /// <summary>
     /// The handler type the copy names

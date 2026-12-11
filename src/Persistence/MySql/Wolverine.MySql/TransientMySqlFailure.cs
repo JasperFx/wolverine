@@ -1,13 +1,14 @@
 using System.Net.Sockets;
 using MySqlConnector;
+using Weasel.Core.Migrations;
 using Wolverine.ErrorHandling;
 
 namespace Wolverine.MySql;
 
 /// <summary>
 ///     Recognizes MySQL failures that say something about the moment rather than about the message: a
-///     deadlock, a lock wait timeout, a dropped or refused connection, or the server shutting down. The same
-///     message is expected to succeed later. Opt in with
+///     deadlock, a lock wait timeout, a dropped or refused connection, the server shutting down, or another thread
+///     still applying the schema. The same message is expected to succeed later. Opt in with
 ///     <see cref="TransientMySqlFailureExtensions.OnTransientMySqlFailure" />.
 /// </summary>
 public static class TransientMySqlFailure
@@ -34,7 +35,10 @@ public static class TransientMySqlFailure
     ///     the <see cref="ErrorCodes" />, or that was caused by the connection breaking (an
     ///     <see cref="IOException" /> or <see cref="SocketException" /> inside it), and for the
     ///     <see cref="ObjectDisposedException" /> on <see cref="MySqlTransaction" /> a handler sees after its
-    ///     connection broke mid-transaction. Wrapper exceptions, such as EF Core's, are unwrapped through
+    ///     connection broke mid-transaction. Also true for Weasel's <see cref="MigrationLockTimeoutException" />:
+    ///     another thread in this process held the in-process migration lock for too long, usually because it is
+    ///     waiting on a slow or paused database. A plain <see cref="TimeoutException" /> does not match. Wrapper
+    ///     exceptions, such as EF Core's, are unwrapped through
     ///     <see cref="Exception.InnerException" />. Constraint violations, syntax errors and other permanent
     ///     failures do not match.
     /// </summary>
@@ -54,6 +58,7 @@ public static class TransientMySqlFailure
                                 || ErrorCodes.Contains(mysql.ErrorCode)
                                 || mysql.InnerException is IOException or SocketException,
         ObjectDisposedException { ObjectName: nameof(MySqlTransaction) } => true,
+        MigrationLockTimeoutException => true,
         _ => false
     };
 }

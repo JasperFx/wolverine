@@ -172,6 +172,33 @@ public class HttpFSharpFrameTests
     }
 
     [Fact]
+    public void a_required_load_answers_404_in_fsharp_before_the_endpoint_runs()
+    {
+        // GH-6438: [Entity] and [ReadAggregate], each with an empty 404 and the endpoint in the else branch
+        var code = _readYourWrites.Value;
+
+        foreach (var endpoint in new[] { "RequiredEntityEndpoints.Show(view)", "RequiredEntityEndpoints.Total(view)" })
+        {
+            var call = code.IndexOf(endpoint, StringComparison.Ordinal);
+            call.ShouldBeGreaterThan(0);
+
+            var guard = code.LastIndexOf("if isNull (box view) then", call, StringComparison.Ordinal);
+            guard.ShouldBeGreaterThan(0);
+            code[guard..call].ShouldContain("httpContext.Response.StatusCode <- 404");
+            code[guard..call].ShouldContain("else");
+        }
+    }
+
+    [Fact]
+    public void a_required_load_writes_problem_details_in_fsharp_under_problem_details_if_missing()
+    {
+        // GH-6438
+        _readYourWrites.Value.ShouldContain(
+            "do! this.WriteMissingResourceProblem(httpContext, 404, \"Unknown PointsView with identity {Id}\", ");
+        _readYourWrites.Value.ShouldContain("typeof<Wolverine.Http.FSharpContracts.PointsView>)");
+    }
+
+    [Fact]
     public void a_query_session_from_the_document_session_is_an_fsharp_upcast()
     {
         // GH-5401: the read endpoint's IQuerySession is the chain's document session, which C# casts

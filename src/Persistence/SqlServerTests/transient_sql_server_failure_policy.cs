@@ -2,6 +2,7 @@ using System.Reflection;
 using JasperFx.Core;
 using Microsoft.Data.SqlClient;
 using Shouldly;
+using Weasel.Core.Migrations;
 using Wolverine.ErrorHandling;
 using Wolverine.SqlServer;
 using Xunit;
@@ -71,6 +72,23 @@ public class transient_sql_server_failure_policy
         TransientSqlServerFailure.Is(null).ShouldBeFalse();
         TransientSqlServerFailure.Is(new InvalidOperationException()).ShouldBeFalse();
         TransientSqlServerFailure.Is(new TimeoutException()).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void weasels_migration_lock_timeout_matches()
+    {
+        // GH-6440: another thread in this process held Weasel's in-process migration lock for too long, usually
+        // because it is waiting on a slow or paused database. The same work succeeds once that thread finishes.
+        var lockTimeout = new MigrationLockTimeoutException(
+            "Timed out after 5s waiting for another thread in this process to finish applying the schema for Envelope",
+            TimeSpan.FromSeconds(5), "applying the schema for Envelope");
+
+        lockTimeout.ShouldBeAssignableTo<TimeoutException>();
+        TransientSqlServerFailure.Is(lockTimeout).ShouldBeTrue();
+        TransientSqlServerFailure.Is(new InvalidOperationException("outer", lockTimeout)).ShouldBeTrue();
+
+        // A plain TimeoutException is still too broad to retry on, whatever its message says
+        TransientSqlServerFailure.Is(new TimeoutException(lockTimeout.Message)).ShouldBeFalse();
     }
 
     [Fact]

@@ -88,7 +88,8 @@ public class polling_with_backoff_5666 : IAsyncLifetime
         session.Executed.MessagesOf<ReportReady>().ShouldBeEmpty();
     }
 
-    // The ScheduleRetry shape below has no test here yet: a tracked session never sees a scheduled retry finish (GH-6347)
+    // The ScheduleRetry shape below has no test of its own here. Since GH-6347 a tracked session sees a scheduled retry
+    // as a scheduled message, so PlayScheduledMessagesAsync() can drive it (a_scheduled_retry_settles_a_tracked_session_6347)
 }
 
 #region sample_polling_saga_with_backoff

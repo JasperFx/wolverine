@@ -1,4 +1,6 @@
 using IntegrationTests;
+using JasperFx;
+using JasperFx.CodeGeneration;
 using JasperFx.Core;
 using JasperFx.Resources;
 using Marten;
@@ -291,6 +293,11 @@ public static class Node
     public static IHostBuilder Build(bool listens)
     {
         return Host.CreateDefaultBuilder()
+            // GH-6436. The nodes run in the Production environment, where Wolverine 7 loads only pre-generated
+            // handler code and refuses to compile it at runtime (GH-5523), so every node died at startup with
+            // MissingPreBuiltTypesException. The rig never pre-generates code, so it asks for runtime compilation
+            .ConfigureServices(services =>
+                services.CritterStackDefaults(x => x.Production.GeneratedCodeMode = TypeLoadMode.Dynamic))
             .ConfigureLogging(x =>
             {
                 x.SetMinimumLevel(LogLevel.Information);

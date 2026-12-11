@@ -75,6 +75,22 @@ public static class MultipartUploadEndpoints
 
 Each `IFormFile` parameter is matched to the uploaded file by its parameter name. When sending a multipart request, make sure the form field names match the parameter names in your endpoint method.
 
+<!-- Jeremy to review -->
+To read a file from a form field whose name isn't the parameter name, use `[FromForm(Name = "...")]` on the
+`IFormFile` parameter <Badge type="tip" text="7.0" />, the same as for any other form value. That works on an
+`IFormFile` constructor parameter of a `[FromForm]` model too:
+
+<!-- snippet: sample_iformfile_with_a_form_field_name -->
+<a id='snippet-sample_iformfile_with_a_form_field_name'></a>
+```cs
+// The file is read from the multipart part named "upload", not "file"
+[WolverinePost("/binding-clashes/file")]
+public static string File([FromForm(Name = "upload")] IFormFile? file) =>
+    file == null ? "none" : $"{file.FileName}|{file.Length}";
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/binding_name_clashes_6322.cs#L177-L182' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_iformfile_with_a_form_field_name' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
 ## Streaming Large Uploads <Badge type="tip" text="6.42" />
 
 `IFormFile`, `IFormFileCollection`, `IFormCollection` and `[FromForm]` all share one `Request.ReadFormAsync()` call,

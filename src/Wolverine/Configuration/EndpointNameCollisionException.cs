@@ -1,3 +1,5 @@
+using JasperFx;
+
 namespace Wolverine.Configuration;
 
 /// <summary>
@@ -9,5 +11,9 @@ public class EndpointNameCollisionException : Exception
 {
     public EndpointNameCollisionException(string message) : base(message)
     {
+        HelpLink = WolverineErrorReference.For("endpoint-name-collision-exception");
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6437).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }

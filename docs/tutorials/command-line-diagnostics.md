@@ -31,6 +31,16 @@ generation -- run **without a live database or message broker**. Wolverine detec
 stubs out persistence and transports, so these are safe to run in CI or on a laptop with no infrastructure.
 :::
 
+::: warning Run them in Development <Badge type="tip" text="7.0" />
+<!-- Jeremy to review -->
+Since 7.0, a Wolverine application in the `Production` environment loads pre-generated code instead of compiling it
+at runtime, and a plain `dotnet run` with no `Properties/launchSettings.json` runs in `Production`. Until that code
+has been generated, `describe`, `saga-flow` and `capabilities` stop with a
+[`MissingPreBuiltTypesException`](/errors/missing-pre-built-types-exception). Run them in `Development`, for example
+`dotnet run -- describe --environment Development`. See
+[Running the Commands Outside Development](/guide/command-line#running-the-commands-outside-development).
+:::
+
 ## Step 1: Get the Big Picture with `describe`
 
 When in doubt, start here:
@@ -43,11 +53,17 @@ dotnet run -- describe
 
 - **Wolverine Options** -- the basics, including which assembly Wolverine thinks is your application
   assembly and which extensions loaded
-- **Listeners** -- every configured listening endpoint and local queue, with how each is configured
-- **Message Routing** -- where known, published message types are routed
-- **Sending Endpoints** -- configured endpoints that send messages externally
-- **Error Handling** -- a preview of the active message-failure policies
 - **HTTP Endpoints** -- all Wolverine HTTP endpoints (only when `WolverineFx.Http` is in use)
+- **Message Handlers** -- every message type and the handler that handles it
+- **Message Routing** -- where known, published message types are routed
+- **Senders** -- configured endpoints that send messages externally
+- **Listeners** -- every configured listening endpoint and local queue, with how each is configured
+- **Error Handling** -- a preview of the active message-failure policies
+- **Saga Flows** <Badge type="tip" text="7.0" /> -- each saga's flow as a Mermaid diagram <!-- Jeremy to review -->
+  (only when the application has sagas), and **Stored Messages With Unknown Message Types**
+  <Badge type="tip" text="7.0" /> -- stored messages that no handler or alias recognizes
+
+The [Command Line Integration](/guide/command-line#describe-a-wolverine-application) guide lists every section.
 
 This is also the report the Wolverine team will most often ask you to paste when you need help.
 
@@ -189,8 +205,12 @@ or broker required, which makes it CI-friendly:
 ```bash
 dotnet run -- openapi --list                  # list document names from AddOpenApi()
 dotnet run -- openapi -d v1 -o swagger.json    # generate a document to a file
-dotnet run -- openapi --route "GET /orders/{id}"
+dotnet run -- openapi --route /orders         # only the paths whose template contains "/orders"
 ```
+
+<!-- Jeremy to review -->
+`--route` matches the path template only (case-insensitive, any part of it), not the HTTP method, so it keeps every
+method on the matching paths.
 
 ## Cheat Sheet
 
@@ -204,9 +224,12 @@ dotnet run -- openapi --route "GET /orders/{id}"
 | `check-env` | Can I connect to my infrastructure? |
 | `resources setup / check / teardown` | Provision or inspect stateful resources |
 | `storage counts / clear / rebuild / release / replay` | Inbox/outbox state and recovery |
+| `storage flush` | One durability pass, for a [`ServerlessWithOutbox`](/guide/serverless) application |
 | `clear-handled` | Purge handled inbox rows |
 | `capabilities [<file>.json]` | Full machine-readable app snapshot, in `wolverine.json` by default |
 | `openapi` | Generate OpenAPI docs offline (Wolverine.Http) |
+| `saga-flow [<saga>]` <Badge type="tip" text="7.0" /> | What does each saga receive, send and schedule, as a Mermaid diagram? |
+| `describe-event-model` | Which Event Model slices does the code implement? |
 
 ## Where to Go Next
 

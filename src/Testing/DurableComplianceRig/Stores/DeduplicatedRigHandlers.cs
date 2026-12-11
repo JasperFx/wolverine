@@ -258,9 +258,11 @@ public static class RdbmsDeduplicatedHandler
     [Deduplicated]
     public static Task Handle(RigDeduplicatedMessage message, Envelope envelope, IMessageContext context,
         RigNodeName node, RdbmsLedger ledger, DeduplicationProbe probe) =>
-        HandleAsync(message, envelope, context, node, ledger, probe);
+        RecordAsync(message, envelope, context, node, ledger, probe);
 
-    internal static async Task HandleAsync(RigDeduplicatedMessage message, Envelope envelope, IMessageContext context,
+    // Shared with the by-member twin. Deliberately not named Handle/HandleAsync: Wolverine would take a public one
+    // as a second handler for the same message in this class, and WOLV0001 rejects a non-public one (GH-6432)
+    internal static async Task RecordAsync(RigDeduplicatedMessage message, Envelope envelope, IMessageContext context,
         RigNodeName node, RdbmsLedger ledger, DeduplicationProbe probe)
     {
         await DeduplicationHooks.BeforeHandlingAsync(message, node, probe);
@@ -273,7 +275,7 @@ public static class RdbmsDeduplicatedByMemberHandler
     [Deduplicated(ValueSource.InputMember, nameof(RigDeduplicatedMessage.Key))]
     public static Task Handle(RigDeduplicatedMessage message, Envelope envelope, IMessageContext context,
         RigNodeName node, RdbmsLedger ledger, DeduplicationProbe probe) =>
-        RdbmsDeduplicatedHandler.HandleAsync(message, envelope, context, node, ledger, probe);
+        RdbmsDeduplicatedHandler.RecordAsync(message, envelope, context, node, ledger, probe);
 }
 
 /// <summary>Marten: the claim is queued onto the session and commits with the ledger row (GH-4505).</summary>
@@ -282,9 +284,9 @@ public static class MartenDeduplicatedHandler
     [Deduplicated]
     public static Task Handle(RigDeduplicatedMessage message, Envelope envelope, IDocumentSession session,
         IMessageContext context, RigNodeName node, MartenLedger ledger, DeduplicationProbe probe) =>
-        HandleAsync(message, envelope, session, context, node, ledger, probe);
+        RecordAsync(message, envelope, session, context, node, ledger, probe);
 
-    internal static async Task HandleAsync(RigDeduplicatedMessage message, Envelope envelope, IDocumentSession session,
+    internal static async Task RecordAsync(RigDeduplicatedMessage message, Envelope envelope, IDocumentSession session,
         IMessageContext context, RigNodeName node, MartenLedger ledger, DeduplicationProbe probe)
     {
         await DeduplicationHooks.BeforeHandlingAsync(message, node, probe);
@@ -297,7 +299,7 @@ public static class MartenDeduplicatedByMemberHandler
     [Deduplicated(ValueSource.InputMember, nameof(RigDeduplicatedMessage.Key))]
     public static Task Handle(RigDeduplicatedMessage message, Envelope envelope, IDocumentSession session,
         IMessageContext context, RigNodeName node, MartenLedger ledger, DeduplicationProbe probe) =>
-        MartenDeduplicatedHandler.HandleAsync(message, envelope, session, context, node, ledger, probe);
+        MartenDeduplicatedHandler.RecordAsync(message, envelope, session, context, node, ledger, probe);
 }
 
 /// <summary>
@@ -308,9 +310,9 @@ public static class EfCoreDeduplicatedHandler
 {
     [Deduplicated]
     public static Task Handle(RigDeduplicatedMessage message, Envelope envelope, RigDbContext db, RigNodeName node,
-        DeduplicationProbe probe) => HandleAsync(message, envelope, db, node, probe);
+        DeduplicationProbe probe) => RecordAsync(message, envelope, db, node, probe);
 
-    internal static async Task HandleAsync(RigDeduplicatedMessage message, Envelope envelope, RigDbContext db,
+    internal static async Task RecordAsync(RigDeduplicatedMessage message, Envelope envelope, RigDbContext db,
         RigNodeName node, DeduplicationProbe probe)
     {
         await DeduplicationHooks.BeforeHandlingAsync(message, node, probe,
@@ -345,5 +347,5 @@ public static class EfCoreDeduplicatedByMemberHandler
 {
     [Deduplicated(ValueSource.InputMember, nameof(RigDeduplicatedMessage.Key))]
     public static Task Handle(RigDeduplicatedMessage message, Envelope envelope, RigDbContext db, RigNodeName node,
-        DeduplicationProbe probe) => EfCoreDeduplicatedHandler.HandleAsync(message, envelope, db, node, probe);
+        DeduplicationProbe probe) => EfCoreDeduplicatedHandler.RecordAsync(message, envelope, db, node, probe);
 }

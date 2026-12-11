@@ -422,7 +422,7 @@ public class MyToolExtension : IWolverineExtension
 
 ### Timeouts govern the whole session
 
-`Timeout()` bounds the *entire* tracked session, including any stage it runs -- so a stage that does
+`Timeout()` governs every part of the tracked session, including any stage it runs -- so a stage that does
 slow work, like `PauseThenCatchUpOnMartenDaemonActivity()` waiting for projections to catch up, is
 capped by the session's timeout and **not** by any budget internal to that stage. The default is only
 5 seconds. Projection catch-up against a cold daemon, a large event backlog, or a busy CI machine
@@ -433,6 +433,11 @@ await host.TrackActivity().Timeout(30.Seconds())
     .PauseThenCatchUpOnMartenDaemonActivity()
     .InvokeMessageAndWaitAsync(command);
 ```
+
+<!-- Jeremy to review -->
+<Badge type="tip" text="7.0" /> The limit applies to the main action, and then again to each stage in turn. A stage
+also honours `DoNotAssertOnTimeout()`. Before 7.0 a stage silently kept the 5 second default whatever you passed to
+`Timeout()`, so a catch-up stage that needed longer timed out anyway.
 
 ### Exceptions in a stage fail the session <Badge type="tip" text="7.0" /> {#exceptions-in-a-stage-fail-the-session}
 
