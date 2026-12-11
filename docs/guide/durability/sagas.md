@@ -1372,13 +1372,16 @@ period or turn the counts off.
 
 | Saga storage | Open saga counts |
 |---|---|
-| Lightweight tables (PostgreSQL, SQL Server, MySQL, SQLite, Oracle) | `count(*)` over the saga table, `completed_at is null`. Under database-per-tenant message storage, pass the tenant id to count that tenant's database |
-| Marten, Polecat, Fisher | A count over the saga documents of a session for the tenant. An event-sourced saga is counted by its Inline snapshot documents; one you keep `Live` has no documents, so `SupportsSagaCounts` is false and the count throws `NotSupportedException` |
-| EF Core | A count over the saga's `DbSet`, in the `DbContext` Wolverine builds for the tenant under Wolverine-managed multi-tenancy |
-| RavenDB | A count query, for the registered document store's database, waiting up to 15 seconds for the index like the idle queries |
+| Lightweight tables (PostgreSQL, SQL Server, MySQL, SQLite, Oracle) | `count(*)` over the saga table, `completed_at is null`. Under database-per-tenant message storage, pass the tenant id to count that tenant's database. A saga table that does not exist yet counts zero |
+| Marten, Polecat, Fisher | A count over the saga documents of a session for the tenant. Before the first count of a saga type, Wolverine asks the store whether the saga's document table exists, without applying any schema (Marten's `ExistingTableFor()`, an `OBJECT_ID` check on Polecat, Fisher's own document diagnostics); while it does not, the count is zero and no query runs, so counting never creates the table under `AutoCreate.CreateOrUpdate` and never fails under `AutoCreate.None`. An event-sourced saga is counted by its Inline snapshot documents; one you keep `Live` has no documents, so `SupportsSagaCounts` is false and the count throws `NotSupportedException` |
+| EF Core | A count over the saga's `DbSet`, in the `DbContext` Wolverine builds for the tenant under Wolverine-managed multi-tenancy. EF Core creates nothing on a query; a saga table that has not been migrated yet counts zero |
+| RavenDB | The saga collection's document count from RavenDB's collection statistics, for the registered document store's database, so no index is created; a collection that does not exist yet counts zero. A saga type that [keeps its completed sagas](#keeping-completed-sagas) is counted by a query on `CompletedAt` instead (waiting up to 15 seconds for the index, like the idle queries), once its collection holds documents |
 | CosmosDB | A count over the saga documents, only when that saga type is the only one your application stores in CosmosDB, for the same reason as the idle queries |
 
-Completed sagas are deleted or, when [they are kept](#keeping-completed-sagas), left out. A saga type no storage owns
+Counting is a read: it never creates a saga's table, collection or index. <!-- Jeremy to review --> A saga type whose
+storage does not exist yet (it has never been started, or its table has not been migrated) has no open instances, so it
+counts zero rather than being left out of the counts or logging an error. Completed sagas are deleted or, when
+[they are kept](#keeping-completed-sagas), left out. A saga type no storage owns
 counts zero. A tenant a storage cannot scope the count to is refused with a `DocumentCriteriaNotSupportedException`.
 An `ISagaStoreDiagnostics` written for an older Wolverine keeps working: by default it counts through a one-row
 `QuerySagasAsync` where that query is supported, for the default tenant, and otherwise says it cannot count.

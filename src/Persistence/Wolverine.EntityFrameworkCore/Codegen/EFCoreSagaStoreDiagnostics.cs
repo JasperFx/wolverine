@@ -266,7 +266,8 @@ internal sealed class EFCoreSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
 
     // GH-6426: an open saga count is a COUNT over the saga's DbSet, in the DbContext built for the tenant by
     // Wolverine-managed multi-tenancy. A tenant is refused for a DbContext that is not multi-tenanted, rather than
-    // answered with the main database's sagas
+    // answered with the main database's sagas. GH-6429: EF Core applies no schema on a query, and a saga table that has
+    // not been migrated yet counts zero
 
     public bool SupportsSagaCounts(string sagaTypeName) => sagaIndex().ContainsKey(sagaTypeName);
 
@@ -286,11 +287,59 @@ internal sealed class EFCoreSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
         await using var tenanted = await TenantDbContext.ForAsync(scope, pair.dbContextType, tenant, ct)
             .ConfigureAwait(false);
 
+        // GH-6429: EF Core creates nothing on a query, but a query on a table that has not been migrated yet fails, and
+        // EF Core logs that failure as an error of its own before Wolverine sees it. So look first
+        if (await sagaTableIsMissingAsync(scope.ServiceProvider, tenanted.Context, pair.sagaType, ct)
+                .ConfigureAwait(false))
+        {
+            return 0;
+        }
+
         var task = (Task<long>)typeof(EFCoreSagaStoreDiagnostics)
             .GetMethod(nameof(countOpenAsync), BindingFlags.Static | BindingFlags.NonPublic)!
             .MakeGenericMethod(pair.sagaType)
             .Invoke(null, [tenanted.Context, ct])!;
-        return await task.ConfigureAwait(false);
+        try
+        {
+            return await task.ConfigureAwait(false);
+        }
+        catch (System.Data.Common.DbException e) when (Wolverine.RDBMS.Sagas.DatabaseSagaStoreDiagnostics.IsMissingTable(e))
+        {
+            // GH-6429: the table could not be looked for (no Weasel migrator for this provider). Like the lightweight
+            // saga storage (GH-3887), no table means no open sagas
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// GH-6429. Whether the saga's mapped table is known to be missing, read through the Weasel migrator Wolverine
+    /// registers for the database provider and the table Weasel maps the entity to: the same catalog read Wolverine's
+    /// managed EF Core migrations use, and no DDL. False when it exists, and when it cannot be looked for (no migrator
+    /// matches the connection, or the entity is not mapped), so the count then runs as it would otherwise.
+    /// </summary>
+    private static async Task<bool> sagaTableIsMissingAsync(IServiceProvider services, DbContext dbContext,
+        Type sagaType, CancellationToken ct)
+    {
+        var entityType = dbContext.Model.FindEntityType(sagaType);
+        if (entityType == null) return false;
+
+        var connection = dbContext.Database.GetDbConnection();
+        var migrator = services.GetServices<Weasel.Core.Migrator>().FirstOrDefault(x => x.MatchesConnection(connection));
+        if (migrator == null) return false;
+
+        var table = Weasel.EntityFrameworkCore.DbContextExtensions.MapToTable(migrator, entityType);
+
+        await dbContext.Database.OpenConnectionAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var migration = await Weasel.Core.SchemaMigration
+                .DetermineAsync(connection, migrator, ct, table).ConfigureAwait(false);
+            return migration.Deltas.Any(x => x.Difference == Weasel.Core.SchemaPatchDifference.Create);
+        }
+        finally
+        {
+            await dbContext.Database.CloseConnectionAsync().ConfigureAwait(false);
+        }
     }
 
     private static Task<long> countOpenAsync<TSaga>(DbContext dbContext, CancellationToken ct) where TSaga : class

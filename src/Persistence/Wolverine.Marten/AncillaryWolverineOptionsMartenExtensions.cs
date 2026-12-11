@@ -139,7 +139,7 @@ public static class AncillaryWolverineOptionsMartenExtensions
                 s.GetRequiredService<T>(),
                 typeof(Persistence.Sagas.MartenPersistenceFrameProvider),
                 "Marten",
-                typeof(T)));
+                typeof(T)) { StorageProbe = Persistence.Sagas.MartenSagaStorageProbe.Probe });
 
         // The concrete family already takes IEnumerable<IEventStore>, so one instance manages every
         // registered store including the ancillaries.

@@ -22,3 +22,5 @@ using Wolverine.Attributes;
 // GH-5814: the NServiceBus interop transports share CaseSensitiveQueueLookup
 [assembly: InternalsVisibleTo("Wolverine.Postgresql")]
 [assembly: InternalsVisibleTo("Wolverine.SqlServer")]
+// GH-6429: the EF Core saga count reads a missing saga table as no open sagas, the way the lightweight saga storage does
+[assembly: InternalsVisibleTo("Wolverine.EntityFrameworkCore")]

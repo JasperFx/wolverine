@@ -185,7 +185,7 @@ public static class WolverineOptionsMartenExtensions
                 s.GetRequiredService<IWolverineRuntime>(),
                 s.GetRequiredService<IDocumentStore>(),
                 typeof(MartenPersistenceFrameProvider),
-                "Marten"));
+                "Marten") { StorageProbe = Persistence.Sagas.MartenSagaStorageProbe.Probe });
 
         return expression;
     }
