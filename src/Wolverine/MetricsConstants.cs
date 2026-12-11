@@ -31,6 +31,15 @@ public class MetricsConstants
     public const string OutboxCount = "wolverine.outbox.count";
     public const string ScheduledCount = "wolverine.scheduled.count";
 
+    // GH-6426. Open saga instances per saga type, from the same durability metrics sweep as the three counts above,
+    // tagged with SourceKey, DatabaseKey (where the database is named) and SagaTypeKey. Summed over the tenants kept in
+    // the database: the tenant is never a metric tag; IWolverineObserver.SagaCounts carries it
+    public const string SagasOpen = "wolverine.sagas.open";
+    public const string Sagas = "Sagas";
+
+    /// <summary>GH-6426. The saga state type's full name in code, on <see cref="SagasOpen" /></summary>
+    public const string SagaTypeKey = "wolverine.saga.type";
+
     // Connection budget, tagged by ServerKey. Server-scoped rather than database-scoped: the
     // connections are a resource of the server, shared by every database on it. See #3397.
     public const string DatabaseConnectionCount = "wolverine.database.connection.count";

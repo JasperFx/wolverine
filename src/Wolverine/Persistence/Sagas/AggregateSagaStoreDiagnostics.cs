@@ -200,6 +200,26 @@ internal sealed class AggregateSagaStoreDiagnostics : ISagaStoreDiagnostics, ISa
         return result;
     }
 
+    // GH-6426: open saga counts route to the storage that owns the saga type
+
+    public bool SupportsSagaCounts(string sagaTypeName)
+    {
+        foreach (var child in _children)
+        {
+            if (child.SupportsSagaCounts(sagaTypeName)) return true;
+        }
+
+        return false;
+    }
+
+    public async Task<long> CountSagasAsync(string sagaTypeName, string? tenantId, CancellationToken ct)
+    {
+        var routes = await ensureRoutesAsync(ct).ConfigureAwait(false);
+        if (!routes.TryGetValue(sagaTypeName, out var child)) return 0;
+
+        return await child.CountSagasAsync(sagaTypeName, tenantId, ct).ConfigureAwait(false);
+    }
+
     // GH-5558: idle diagnostics route like everything else, to the storage that owns the saga type
 
     public bool SupportsIdleQueries(string sagaTypeName)

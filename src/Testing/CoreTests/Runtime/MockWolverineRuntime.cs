@@ -125,7 +125,7 @@ public class MockWolverineRuntime : IWolverineRuntime, IObserver<IWolverineEvent
 
     public MessageStoreCollection Stores => new MessageStoreCollection(this, [], []);
 
-    public ISagaStoreDiagnostics SagaStorage { get; } = Substitute.For<ISagaStoreDiagnostics>();
+    public ISagaStoreDiagnostics SagaStorage { get; set; } = Substitute.For<ISagaStoreDiagnostics>();
 
     public Task<T?> TryFindMainMessageStore<T>() where T : class
     {

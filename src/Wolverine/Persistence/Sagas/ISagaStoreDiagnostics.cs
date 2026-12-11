@@ -182,4 +182,51 @@ public interface ISagaStoreDiagnostics
             ? ReadSagaAsync(sagaTypeName, identity, ct)
             : throw new NotSupportedException(
                 $"{GetType().FullName} does not support reading a saga instance of tenant '{tenantId}'.");
+
+    /// <summary>
+    /// GH-6426. Whether <see cref="CountSagasAsync(string, string?, CancellationToken)" /> can count the open instances
+    /// of <paramref name="sagaTypeName" /> on this storage, so that "cannot count" is never read as zero. The default
+    /// says yes wherever <see cref="QuerySagasAsync(string, DocumentQueryOptions, CancellationToken)" /> answers,
+    /// because the default count is that query's total.
+    /// </summary>
+    bool SupportsSagaCounts(string sagaTypeName) => GetQueryCapabilities(sagaTypeName).CanQuery;
+
+    /// <summary>
+    /// GH-6426. The number of open instances of <paramref name="sagaTypeName" />: stored and not completed, the same set
+    /// <see cref="QuerySagasAsync(string, DocumentQueryOptions, CancellationToken)" /> returns without
+    /// <c>includeCompleted</c>. A count in the store, never a load. Zero for a saga type this storage does not own.
+    /// Wolverine's durability metrics sweep calls it to publish the <c>wolverine.sagas.open</c> gauge and
+    /// <see cref="Wolverine.Runtime.Agents.IWolverineObserver.SagaCounts" />.
+    /// </summary>
+    /// <param name="sagaTypeName">The saga type's full name in code, or its short name.</param>
+    /// <param name="tenantId">
+    /// The tenant whose sagas to count, or null for the default tenant. The count is read where that tenant's sagas are
+    /// kept, such as the tenant's own database. A storage that cannot scope the count to the tenant throws
+    /// <see cref="DocumentCriteriaNotSupportedException" /> rather than count another tenant's sagas.
+    /// </param>
+    /// <param name="ct">Token to cancel the call.</param>
+    /// <exception cref="NotSupportedException">
+    /// This storage cannot count the saga type. Ask <see cref="SupportsSagaCounts(string)" /> first.
+    /// </exception>
+    /// <remarks>
+    /// Default-implemented so that a storage built against an older Wolverine still loads: for the default tenant it
+    /// reads the total of a one-row <see cref="QuerySagasAsync(string, DocumentQueryOptions, CancellationToken)" />
+    /// where that query answers, and otherwise throws <see cref="NotSupportedException" />.
+    /// </remarks>
+    async Task<long> CountSagasAsync(string sagaTypeName, string? tenantId, CancellationToken ct)
+    {
+        if (!SagaTermination.IsDefaultTenant(tenantId))
+        {
+            throw new NotSupportedException(
+                $"{GetType().FullName} does not support counting the saga instances of tenant '{tenantId}'.");
+        }
+
+        if (!GetQueryCapabilities(sagaTypeName).CanQuery)
+        {
+            throw new NotSupportedException($"{GetType().FullName} does not support counting saga instances.");
+        }
+
+        var page = await QuerySagasAsync(sagaTypeName, new DocumentQueryOptions(1, 1), ct).ConfigureAwait(false);
+        return page.TotalCount;
+    }
 }

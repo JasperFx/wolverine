@@ -1492,6 +1492,38 @@ public class DurabilitySettings : IDescribeMyself
     public bool DurabilityMetricsEnabled { get; set; } = true;
 
     /// <summary>
+    /// GH-6426. Should the durability metrics sweep also count the open saga instances of every saga type, for the
+    /// <c>wolverine.sagas.open</c> gauge and <c>IWolverineObserver.SagaCounts</c>? Each count is a <c>count(*)</c> (or
+    /// the store's equivalent) over a saga table, run by the node that owns the database's durability agent, at most once
+    /// per <see cref="SagaCountPeriod"/>. Rides the durability metrics sweep, so it is silent unless
+    /// <see cref="DurabilityMetricsEnabled"/> is true. Default is true.
+    /// </summary>
+    public bool SagaCountsEnabled { get; set; } = true;
+
+    private TimeSpan _sagaCountPeriod = 1.Minutes();
+
+    /// <summary>
+    /// GH-6426. The least time between two counts of the open saga instances in one database. Saga counts ride the
+    /// durability metrics sweep (<see cref="UpdateMetricsPeriod"/>), but an exact count of a large saga table is dearer
+    /// than the envelope counts, so they are taken on this longer period. A period shorter than
+    /// <see cref="UpdateMetricsPeriod"/> counts on every sweep. Must be greater than zero. Default is 1 minute.
+    /// </summary>
+    public TimeSpan SagaCountPeriod
+    {
+        get => _sagaCountPeriod;
+        set
+        {
+            if (value <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(SagaCountPeriod), value,
+                    $"{nameof(SagaCountPeriod)} must be greater than zero. Set {nameof(SagaCountsEnabled)} to false to stop counting sagas.");
+            }
+
+            _sagaCountPeriod = value;
+        }
+    }
+
+    /// <summary>
     /// Declares how many connections this application may take against each database server, and
     /// surfaces how many are actually in use. Rides the same sweep as the durability metrics, so
     /// it is silent unless <see cref="DurabilityMetricsEnabled"/> is true. See #3397.
@@ -1646,6 +1678,8 @@ public class DurabilitySettings : IDescribeMyself
         desc.AddValue(nameof(TenantCheckPeriod), TenantCheckPeriod);
         desc.AddValue(nameof(UpdateMetricsPeriod), UpdateMetricsPeriod);
         desc.AddValue(nameof(DurabilityMetricsEnabled), DurabilityMetricsEnabled);
+        desc.AddValue(nameof(SagaCountsEnabled), SagaCountsEnabled);
+        desc.AddValue(nameof(SagaCountPeriod), SagaCountPeriod);
         desc.AddValue(nameof(DeadLetterQueueExpirationEnabled), DeadLetterQueueExpirationEnabled);
         desc.AddValue(nameof(DeadLetterQueueExpiration), DeadLetterQueueExpiration);
         desc.AddValue(nameof(ArchivedDeadLetterRetention), ArchivedDeadLetterRetention?.ToString() ?? "None");

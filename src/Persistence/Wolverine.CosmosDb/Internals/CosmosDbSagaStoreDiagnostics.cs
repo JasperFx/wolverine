@@ -159,6 +159,40 @@ internal sealed class CosmosDbSagaStoreDiagnostics : ISagaStoreDiagnostics, ISag
         }
     }
 
+    // GH-6426: an open saga count is a COUNT over the saga documents of the Wolverine container. Like the idle queries,
+    // it is answered only when this is the application's one Cosmos-stored saga type: saga documents carry no type
+    // marker, so a count over one saga type would include every other saga type's documents. The registered container
+    // is one database, so a tenant is refused
+
+    private const string CountTenantRefusal =
+        "Saga counts on CosmosDB read the registered container, not a tenant's.";
+
+    public bool SupportsSagaCounts(string sagaTypeName) => SupportsIdleQueries(sagaTypeName);
+
+    [UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "Saga state types are classes rooted by handler discovery, and a generic method closed over a reference type shares canonical code.")]
+    public async Task<long> CountSagasAsync(string sagaTypeName, string? tenantId, CancellationToken ct)
+    {
+        SagaQueryCriteria.RefuseTenant(tenantId, CountTenantRefusal);
+        if (!sagaIndex().TryGetValue(sagaTypeName, out var sagaType)) return 0;
+        if (!SupportsSagaCounts(sagaTypeName))
+        {
+            throw new NotSupportedException(
+                $"Saga counts on CosmosDB need {sagaTypeName} to be a Saga and the only saga type stored in the Wolverine container: saga documents carry no type marker, so the count would include other saga types' documents.");
+        }
+
+        var task = (Task<long>)typeof(CosmosDbSagaStoreDiagnostics)
+            .GetMethod(nameof(countOpenAsync), BindingFlags.Instance | BindingFlags.NonPublic)!
+            .MakeGenericMethod(sagaType)
+            .Invoke(this, [ct])!;
+        return await task.ConfigureAwait(false);
+    }
+
+    private async Task<long> countOpenAsync<TSaga>(CancellationToken ct) where TSaga : Saga
+    {
+        return (await openOnly(sagaDocuments<TSaga>()).CountAsync(ct).ConfigureAwait(false)).Resource;
+    }
+
     // GH-5558: idle saga diagnostics over the LastModified member of the saga document. Saga documents share the
     // Wolverine container with each other and carry no type marker, so a query over one saga type cannot tell its
     // documents from another saga type's. Idle queries are therefore answered only when this is the application's
