@@ -12,6 +12,7 @@ namespace CoreTests.Persistence;
 // tags (source = service name, and database where applicable) so queue depth can be sliced per service/database
 // from an external TSDB. Previously the multi-database path baked the database name into the instrument *name*
 // (e.g. "wolverine-inbox-count.<db>", as it was spelled then), which a TSDB can't group cleanly; that is now a `database` tag instead.
+// GH-6451: the tags must be on each measurement, not on the instrument, or the OpenTelemetry exporters drop them.
 public class gauge_dimensional_tags_3225
 {
     private const string TheServiceName = "depth-svc";
@@ -40,17 +41,9 @@ public class gauge_dimensional_tags_3225
 
         listener.SetMeasurementEventCallback<int>((inst, measurement, tags, _) =>
         {
-            // source/database are instrument-level tags (constant for the gauge's lifetime); OTel merges these into
-            // every exported point. The raw MeterListener callback only carries per-measurement tags, so read the
-            // instrument tags too.
+            // GH-6451: read the measurement tags only. OpenTelemetry exports what a measurement carries as the series
+            // attributes and drops Instrument.Tags, so a tag that is only on the instrument never reaches a TSDB
             var dict = new Dictionary<string, object?>();
-            if (inst.Tags != null)
-            {
-                foreach (var tag in inst.Tags)
-                {
-                    dict[tag.Key] = tag.Value;
-                }
-            }
 
             foreach (var tag in tags)
             {
