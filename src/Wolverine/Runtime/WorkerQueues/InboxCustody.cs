@@ -357,6 +357,24 @@ internal static class DurableReceiverRegistry
     }
 
     /// <summary>
+    /// GH-6435. Every receiver of this runtime still alive
+    /// </summary>
+    public static IReadOnlyList<DurableReceiver> ReceiversOf(object runtime)
+    {
+        var receivers = _byRuntime.GetValue(runtime, _ => new Receivers());
+        lock (receivers)
+        {
+            var alive = new List<DurableReceiver>();
+            foreach (var reference in receivers.All)
+            {
+                if (reference.TryGetTarget(out var receiver)) alive.Add(receiver);
+            }
+
+            return alive;
+        }
+    }
+
+    /// <summary>
     /// Begin a blanket release of <paramref name="addresses" /> for <paramref name="self" />, unless another receiver
     /// of this runtime is still working on rows at one of them. Null means the address is busy and only the rows
     /// <paramref name="self" /> abandoned may be handed back. Dispose the result once the release statements are over.

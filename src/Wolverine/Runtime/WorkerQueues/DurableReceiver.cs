@@ -75,15 +75,17 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     // exactly these rows are handed back. See releaseAfterDrainAsync.
     private readonly ConcurrentQueue<Envelope> _abandoned = new();
 
-    // GH-6431. Every envelope posted to the execution block that has not started there yet, mapped to whether a drain
-    // has already handed its row back (ReleasedBeforeStart). An execution claims its envelope by removing it, and a
-    // drain that could not wait out the work still running claims the waiting ones by flipping them to
-    // ReleasedBeforeStart, so each waiting envelope goes exactly one way: it runs here, or its row is released and it
-    // never runs here. Without this, a drain that timed out held the rows of envelopes that had never started until
-    // the slowest handler still running had finished.
-    private readonly ConcurrentDictionary<Envelope, int> _notStarted = new(ReferenceEqualityComparer.Instance);
+    // GH-6431. Every envelope posted to the execution block, from the post until its execution ends: WaitingToStart,
+    // then Running, or ReleasedBeforeStart when a drain has handed its row back first. An execution claims its
+    // envelope by flipping it to Running, and a drain that could not wait out the work still running claims the
+    // waiting ones by flipping them to ReleasedBeforeStart, so each waiting envelope goes exactly one way: it runs
+    // here, or its row is released and it never runs here. Without this, a drain that timed out held the rows of
+    // envelopes that had never started until the slowest handler still running had finished. GH-6435: the Running ones
+    // are what a stopping node keeps owning past its shutdown.
+    private readonly ConcurrentDictionary<Envelope, int> _executions = new(ReferenceEqualityComparer.Instance);
     private const int WaitingToStart = 0;
     private const int ReleasedBeforeStart = 1;
+    private const int Running = 2;
 
     // GH-6431. Set once a drain has seen the execution block's completion finish: nothing in it runs any more
     private volatile bool _executionFinished;
@@ -196,6 +198,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         Func<Envelope, CancellationToken, Task> execute = async (envelope, _) =>
         {
             var heldForBatch = false;
+            var requeued = false;
             try
             {
                 // GH-6431. First, before the latch: a drain that timed out may already have handed this envelope's
@@ -238,7 +241,11 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                         {
                             // Still held: the requeue is counted in before this execution counts out below
                             enterCustody(envelope);
-                            waitToStart(envelope);
+
+                            // This execution's own entry becomes the requeue's: it waits to start again, and the requeued
+                            // execution may claim it before this one's finally runs
+                            _executions[envelope] = WaitingToStart;
+                            requeued = true;
                             try
                             {
                                 await _receiver.PostAsync(envelope).ConfigureAwait(false);
@@ -248,6 +255,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                                 // The requeue never reached the block, so it never counts out on its own
                                 _custody.Leave(envelope);
                                 stopWaitingToStart(envelope);
+                                requeued = false;
                                 throw;
                             }
                         }
@@ -264,6 +272,9 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             }
             finally
             {
+                // GH-6431. This execution is over, unless a requeue above has already handed its entry on
+                if (!requeued) _executions.TryRemove(new KeyValuePair<Envelope, int>(envelope, Running));
+
                 if (heldForBatch)
                 {
                     _custody.HoldForBatch(envelope, DateTimeOffset.UtcNow);
@@ -293,7 +304,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
 
             // GH-6431. An envelope whose deserialization failed is settled upstream and never reaches execute, so it
             // stops waiting to start there
-            _receiver = sharded.DeserializeFirst(pipeline, runtime, _ => this, e => _notStarted.TryRemove(e, out _));
+            _receiver = sharded.DeserializeFirst(pipeline, runtime, _ => this, e => _executions.TryRemove(e, out _));
         }
 
         // Route block-level failures (an exception escaping the execution machinery itself, or the
@@ -839,7 +850,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     private void waitToStart(Envelope envelope)
     {
         // TryAdd, never an overwrite: an envelope whose row a drain has already handed back stays that way
-        _notStarted.TryAdd(envelope, WaitingToStart);
+        _executions.TryAdd(envelope, WaitingToStart);
     }
 
     /// <summary>
@@ -847,7 +858,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// </summary>
     private void stopWaitingToStart(Envelope envelope)
     {
-        _notStarted.TryRemove(new KeyValuePair<Envelope, int>(envelope, WaitingToStart));
+        _executions.TryRemove(new KeyValuePair<Envelope, int>(envelope, WaitingToStart));
     }
 
     /// <summary>
@@ -857,7 +868,26 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// </summary>
     private bool tryStart(Envelope envelope)
     {
-        return !_notStarted.TryRemove(envelope, out var state) || state != ReleasedBeforeStart;
+        while (true)
+        {
+            if (_executions.TryUpdate(envelope, Running, WaitingToStart)) return true;
+
+            if (_executions.TryGetValue(envelope, out var state))
+            {
+                if (state == ReleasedBeforeStart)
+                {
+                    _executions.TryRemove(new KeyValuePair<Envelope, int>(envelope, ReleasedBeforeStart));
+                    return false;
+                }
+
+                if (state == Running) return true;
+
+                // Changed underneath: look again
+                continue;
+            }
+
+            if (_executions.TryAdd(envelope, Running)) return true;
+        }
     }
 
     /// <summary>
@@ -868,10 +898,10 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     private int abandonEverythingNotStarted()
     {
         var count = 0;
-        foreach (var pair in _notStarted)
+        foreach (var pair in _executions)
         {
             if (pair.Value != WaitingToStart) continue;
-            if (!_notStarted.TryUpdate(pair.Key, ReleasedBeforeStart, WaitingToStart)) continue;
+            if (!_executions.TryUpdate(pair.Key, ReleasedBeforeStart, WaitingToStart)) continue;
 
             abandon(pair.Key);
             count++;
@@ -883,7 +913,60 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// <summary>
     /// GH-6431. Test seam: how many envelopes are waiting in the execution block without having started
     /// </summary>
-    internal int WaitingToStartCount => _notStarted.Count(x => x.Value == WaitingToStart);
+    internal int WaitingToStartCount => _executions.Count(x => x.Value == WaitingToStart);
+
+    /// <summary>
+    /// GH-6435. The envelopes executing here right now: for a batch, its members, whose rows are the ones held
+    /// </summary>
+    internal IReadOnlyList<Envelope> StillRunning()
+    {
+        var running = new List<Envelope>();
+        foreach (var pair in _executions)
+        {
+            if (pair.Value != Running) continue;
+            if (pair.Key.Batch != null) running.AddRange(pair.Key.Batch);
+            else running.Add(pair.Key);
+        }
+
+        return running;
+    }
+
+    /// <summary>
+    /// GH-6435. The node is stopping and this receiver's drain gave up on handlers that are still running (GH-4797).
+    /// Their rows are moved from this node's number to its negation, the owner of a row "held by a stopping node", so
+    /// the shutdown's release of everything the node owns -- <c>ReleaseAllOwnershipAsync</c> and the release that comes
+    /// with deleting the node record -- does not hand them to another node while their handlers are still running. The
+    /// orphan sweep counts a negated owner as alive exactly while the node itself is, so once this node's record is gone
+    /// another node's sweep hands them back. False when there was nothing to hold or the rows could not be moved.
+    /// </summary>
+    internal async Task<bool> HoldRowsStillRunningPastShutdownAsync()
+    {
+        if (_executionFinished) return false;
+
+        var owner = _settings.AssignedNodeNumber;
+        if (owner <= 0) return false;
+
+        var running = StillRunning().Where(x => x.Destination != null && x.Id != Guid.Empty).DistinctBy(x => x.Id)
+            .ToArray();
+        if (running.Length == 0) return false;
+
+        var held = true;
+        foreach (var group in running.GroupBy(x => (Store: x.Store ?? _runtime.Storage, x.TenantId)))
+        {
+            var envelopes = group.ToArray();
+            held &= await executeWithRetriesAsync(
+                () => group.Key.Store.ReassignIncomingAsync(-owner, envelopes)).ConfigureAwait(false);
+        }
+
+        if (held)
+        {
+            _logger.LogInformation(
+                "Keeping the inbox rows of {Count} message(s) still running at {Uri} out of this node's release on shutdown. Another node recovers them once this node is gone. See GH-6435",
+                running.Length, Uri);
+        }
+
+        return held;
+    }
 
     /// <summary>
     /// GH-6431. Test seam: has a drain seen the execution block finish everything in it?
