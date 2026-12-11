@@ -4,7 +4,9 @@ using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime;
+using Wolverine.Runtime.Handlers;
 
 namespace Wolverine.Actors;
 
@@ -78,8 +80,10 @@ public enum ActorProgressTransition
     /// <summary>
     ///     GH-6334. Ended because its token was cancelled by something other than
     ///     <see cref="IActorRegistry.CancelStepAsync" />: the application stopping, or this node giving the actor's slot
-    ///     up. The message was not completed, so it runs again on the slot's next owner and the step resumes from its
-    ///     own checkpoints
+    ///     up while the step was still running. A step that throws on its cancellation leaves its message uncompleted, so
+    ///     it runs again on the slot's next owner and the step resumes from its own checkpoints. GH-6452: never the
+    ///     execution timeout; a step that runs past an explicit <c>[MessageTimeout]</c> on its handler ends
+    ///     <see cref="Failed" /> with a <see cref="TimeoutException" />
     /// </summary>
     Interrupted
 }
@@ -108,6 +112,7 @@ public sealed class ActorStep
     private readonly ILogger _logger;
     private readonly ActorMetrics? _metrics;
     private readonly CancellationTokenSource _cancellation;
+    private readonly CancellationToken _runtimeCancellation;
     private readonly Dictionary<string, long> _counters = new();
     private readonly object _locker = new();
     private ActorProgress _progress;
@@ -116,13 +121,21 @@ public sealed class ActorStep
     internal static readonly TimeSpan Throttle = TimeSpan.FromMilliseconds(500);
 
     internal ActorStep(string actorUri, ActorActivation? activation, Envelope? envelope, IWolverineRuntime runtime,
-        CancellationToken runtimeCancellation)
+        CancellationToken runtimeCancellation, CancellationToken executionCancellation = default)
     {
         _activation = activation;
         _observers = runtime.Services.GetServices<IActorProgressObserver>().ToArray();
         _logger = runtime.Logger;
         _metrics = (runtime as WolverineRuntime)?.Actors is ActorRuntime actors ? actors.Metrics : null;
-        _cancellation = CancellationTokenSource.CreateLinkedTokenSource(runtimeCancellation);
+
+        // GH-6452. The step is not bound by the message's execution timeout. Its token is cancelled by Cancel()
+        // (IActorRegistry.CancelStepAsync), by Interrupt() (this node giving the actor's slot up), by the application
+        // stopping (runtimeCancellation), and by the handler's own token only when the handler carries an explicit
+        // timeout, which is the only thing besides the application stopping that cancels that token
+        _runtimeCancellation = runtimeCancellation;
+        _cancellation = executionCancellation.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(runtimeCancellation, executionCancellation)
+            : CancellationTokenSource.CreateLinkedTokenSource(runtimeCancellation);
 
         var now = DateTimeOffset.UtcNow;
         _progress = new ActorProgress
@@ -171,7 +184,12 @@ public sealed class ActorStep
         if (_activation != null) _activation.Progress = progress;
     }
 
-    /// <summary>Cancelled when the step is cancelled from outside, or when the application stops</summary>
+    /// <summary>
+    ///     Cancelled when the step is cancelled from outside with <see cref="IActorRegistry.CancelStepAsync" />, when the
+    ///     application stops, when this node gives the actor's slot up while the step runs, or when the handler runs past
+    ///     an explicit <c>[MessageTimeout]</c>. GH-6452: not by <see cref="WolverineOptions.DefaultExecutionTimeout" />,
+    ///     which does not apply to a long-running step
+    /// </summary>
     public CancellationToken Cancellation => _cancellation.Token;
 
     public bool IsCancellationRequested => _cancellation.IsCancellationRequested;
@@ -235,9 +253,27 @@ public sealed class ActorStep
     // GH-6334. Set only by Cancel(), so End() can tell an operator's cancellation from a shutdown or a handover
     private volatile bool _cancelledFromOutside;
 
+    // GH-6452. Set only by Interrupt(), so End() can tell a handover from the handler's own timeout
+    private volatile bool _interrupted;
+
     internal void Cancel()
     {
         _cancelledFromOutside = true;
+        cancel();
+    }
+
+    /// <summary>
+    ///     GH-6452. This node is giving the actor's slot up while the step still runs: stop it, and report it as
+    ///     <see cref="ActorProgressTransition.Interrupted" />
+    /// </summary>
+    internal void Interrupt()
+    {
+        _interrupted = true;
+        cancel();
+    }
+
+    private void cancel()
+    {
         try
         {
             _cancellation.Cancel();
@@ -257,14 +293,30 @@ public sealed class ActorStep
         lock (_locker)
         {
             // A cancelled step is reported as cancelled whether the handler gave up quietly or threw. GH-6334: only
-            // IActorRegistry.CancelStepAsync() cancels it; anything else that cancelled its token interrupted it
-            var transition = _cancelledFromOutside
-                ? ActorProgressTransition.Cancelled
-                : _cancellation.IsCancellationRequested
-                    ? ActorProgressTransition.Interrupted
-                    : succeeded
-                        ? ActorProgressTransition.Completed
-                        : ActorProgressTransition.Failed;
+            // IActorRegistry.CancelStepAsync() cancels it; the application stopping or a handover interrupted it.
+            // GH-6452: anything else that cancelled its token is the handler's explicit execution timeout, after which
+            // nothing takes the step over, so it failed rather than being interrupted
+            var timedOut = false;
+            ActorProgressTransition transition;
+            if (_cancelledFromOutside)
+            {
+                transition = ActorProgressTransition.Cancelled;
+            }
+            else if (_cancellation.IsCancellationRequested)
+            {
+                timedOut = !_interrupted && !_runtimeCancellation.IsCancellationRequested;
+                transition = timedOut ? ActorProgressTransition.Failed : ActorProgressTransition.Interrupted;
+            }
+            else
+            {
+                transition = succeeded ? ActorProgressTransition.Completed : ActorProgressTransition.Failed;
+            }
+
+            if (timedOut && failure is null or OperationCanceledException)
+            {
+                failure = new TimeoutException(
+                    "The long-running step ran past the execution timeout set on its handler, and was cancelled");
+            }
 
             _progress = _progress with
             {
@@ -383,11 +435,24 @@ public sealed class ActorStep
     }
 
     /// <summary>
+    ///     GH-6452. Does a handler of this chain take an <see cref="ActorStep" />, and so run a long-running step?
+    /// </summary>
+    internal static bool IsRunBy(HandlerChain chain)
+    {
+        // GH-5331: a saga chain clears Handlers when it compiles, and keeps its saga calls sorted elsewhere
+        var calls = chain is SagaChain saga ? saga.SagaHandlerCalls().Concat(chain.Handlers) : chain.Handlers;
+        return calls.Any(call => call.Method.GetParameters().Any(p => p.ParameterType == typeof(ActorStep)));
+    }
+
+    /// <summary>
     ///     Called by generated code: the long-running step of the message being handled
     /// </summary>
     public static ActorStep For(MessageContext context, CancellationToken cancellation)
     {
         var activation = context.Envelope?.ActorActivation as ActorActivation;
+
+        // GH-6452. The handler's token is the execution's, which only an explicit timeout on the handler or the
+        // application stopping cancels; the step separates the two
         if (activation != null) return activation.BeginStep(context, cancellation);
 
         // Outside an actor's mailbox (InvokeAsync), a step only knows the application's cancellation

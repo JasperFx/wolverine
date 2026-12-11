@@ -177,7 +177,8 @@ internal class TracingExecutor : IExecutor
         using var cts = cancellation.CanBeCanceled
             ? CancellationTokenSource.CreateLinkedTokenSource(cancellation)
             : new CancellationTokenSource();
-        cts.CancelAfter(_timeout);
+        // GH-6452. Infinite for an actor's long-running step, which the default execution timeout does not bound
+        if (_timeout != Timeout.InfiniteTimeSpan) cts.CancelAfter(_timeout);
 
         try
         {

@@ -132,6 +132,13 @@ internal sealed class ActorSlot : IActorSlot
         // Normally already stopped by ReleasingAsync, before the drain
         await stopOwnershipAsync();
 
+        // GH-6452. A long-running step still running here outlived the drain. The execution timeout no longer bounds a
+        // step, so stop it now rather than let it run on alongside the slot's next owner
+        foreach (var activation in _activations.Values)
+        {
+            activation.InterruptStep();
+        }
+
         DropAll();
     }
 
@@ -306,8 +313,25 @@ internal sealed class ActorActivation : IActorActivation
         lock (_locker)
         {
             // One step per message: a handler asking twice gets the same one
-            return _step ??= new ActorStep(ActorUri, this, context.Envelope, context.Runtime, cancellation);
+            // GH-6452. The application's cancellation interrupts the step; the handler's token, cancelled otherwise only
+            // by an explicit timeout on the handler, times it out
+            return _step ??= new ActorStep(ActorUri, this, context.Envelope, context.Runtime,
+                context.Runtime.Cancellation, cancellation);
         }
+    }
+
+    /// <summary>
+    ///     GH-6452. This node gave the actor's slot up while its long-running step still runs: interrupt the step. False
+    ///     when nothing is running
+    /// </summary>
+    public bool InterruptStep()
+    {
+        ActorStep? step;
+        lock (_locker) step = _step;
+
+        if (step == null) return false;
+        step.Interrupt();
+        return true;
     }
 
     /// <summary>

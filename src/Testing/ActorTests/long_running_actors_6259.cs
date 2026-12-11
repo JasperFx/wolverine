@@ -251,8 +251,8 @@ public class actor_step_reporting
         await host.StopAsync(TestContext.Current.CancellationToken);
     }
 
-    // GH-6334. The application stopping, or a slot handover whose drain timed out, cancels the handler's token. The
-    // message was not completed and runs again on the slot's next owner, so the step was interrupted, not cancelled
+    // GH-6334. The application stopping cancels the step's token (GH-6452: and a slot handover whose drain timed out
+    // interrupts it). The message runs again on the slot's next owner, so the step was interrupted, not cancelled
     [Fact]
     public async Task a_step_whose_token_was_cancelled_by_anything_else_is_reported_as_interrupted()
     {
