@@ -35,10 +35,14 @@ internal class FlushOutgoingMessagesOnCommit : DocumentSessionListenerBase
         // under EnableInboxPartitioning every durable-inbox message whose handler committed through a Marten
         // session was dead-lettered. Marten runs queued commands in the order they were queued, which is the order
         // the DELETE and the UPDATE need.
+        //
+        // GH-6439: queued as QueuedEnvelopeSql rather than through session.QueueSqlCommand, which reports Marten's
+        // StorageFeatures and so ran a schema check on the first commit in every process, even after the schema was
+        // applied at startup
         var markHandled = mark.Build("?", "?", "?");
         foreach (var statement in markHandled.Statements)
         {
-            session.QueueSqlCommand(statement.Sql, statement.Arguments);
+            session.QueueOperation(new QueuedEnvelopeSql(statement.Sql, statement.Arguments));
         }
 
         // GH-5423: and refuse to commit work another execution has already finished. Not for eager idempotency,
