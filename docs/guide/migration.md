@@ -44,6 +44,9 @@
 | A scheduled send held in Wolverine's store for an endpoint without native scheduling | stored as a wrapper envelope with a new random id | the wrapper's id is derived from the scheduled envelope's id, so cancelling by that id finds it | None |
 | A message sent with a `ScheduledTime` already in the past (such as `DateTimeOffset.MinValue`) or a zero `ScheduleDelay` | marked `Scheduled`: a durable local queue left it for the next scheduled-job poll, and a tracked session recorded it as scheduled and could play it a second time | sent right away like any other message | None |
 | Exceptions recorded during a tracked session stage (`AddStage()`, `PauseThenCatchUpOnMartenDaemonActivity()`) <!-- Jeremy to review --> | dropped: a handler that threw during a stage left the session green | fail the session like exceptions in the main action; `DoNotAssertOnExceptionsDetected()` and the session's ignore rules cover them *(BREAKING for tests whose stages throw)* | Fix the failure, or call `IgnoreExceptionsInStages()` on the session to keep the 6.x behaviour. See [exceptions in tracked session stages](#exceptions-in-tracked-session-stages-fail-the-session) |
+| The `Envelope {Name}#{Id} was rescheduled to queue` log line (every `Requeue()`, `ScheduleRetry()`, `DeferAsync()`) <!-- Jeremy to review --> | always `Error` | the handler chain's `FailureLogLevel` (`opts.Policies.MessageFailureLogLevel()`, `chain.FailureLogLevel`, `[WolverineLogging(FailureLogLevel = ...)]`), `Error` by default (GH-5661) | None, unless a log alert keys on that line at `Error` after you lowered the failure log level. See [failed attempts](/guide/logging#failed-attempts) |
+| Graceful shutdown with a durable handler still running after `DrainTimeout` <!-- Jeremy to review --> | its inbox row was released with the rest of the node's rows, so another node could start it while it still ran | the row stays with the stopping node and another node's orphaned-message sweep hands it back once the node is gone (GH-6435); envelopes that were only queued are handed back at once (GH-6431) | None |
+| A `[DcbModel]` handler or endpoint that returns a null single event <!-- Jeremy to review --> | threw `ArgumentNullException` from `AppendOne(null)` | appends nothing, as the aggregate handler workflow does for a null single event (GH-6371) | None |
 | Roslyn analyzers | none | **`WolverineFx.Analyzers`**, a dependency of `WolverineFx`: rules `WOLV0001`-`WOLV0004`, all warnings, on by default | Fix what they report, or lower a rule's severity in `.editorconfig` (`dotnet_diagnostic.WOLV0004.severity = none`). Builds that treat warnings as errors fail on them; see [Wolverine's analyzers](#wolverine-s-analyzers-are-on-by-default) |
 | Code generation in the `Production` profile (Wolverine hosts) | `TypeLoadMode.Dynamic`: compiled at runtime | `TypeLoadMode.Static` with `AssertAllPreGeneratedTypesExist`: pre-generated code is required *(BREAKING for applications that deploy without `codegen write`)* | Run `dotnet run -- codegen write` in the build, or call `RestoreV6Defaults()`. See [deploying 7.0 to production](#deploying-7-0-to-production) |
 | Transport timestamp headers (`sent-at`, `time-to-send`, `deliver-by`) | written as `yyyy-MM-dd HH:mm:ss:ffffff Z` | written in round-trip ISO 8601 (`"o"`, UTC); both formats are still read | 5.x nodes running beside 7.0 nodes need WolverineFx 5.41.1 or later; 6.x already reads both. See [transport timestamp headers](#transport-timestamp-headers-are-written-in-round-trip-iso-8601) |
@@ -113,6 +116,7 @@ See the [Kafka transport docs](/guide/messaging/transports/kafka) for the full c
 - **`resources check` reads topic metadata instead of producing into the topics.** It used to write a `ping` record into every application topic and, under `auto.create.topics.enable`, created a missing topic with the broker's defaults. It now asks the admin client whether each topic exists, with topic auto-creation off, and also checks the topics of a consume-only application (GH-6132).
 - **A latched sender's resume probe writes nothing into the topic.** After an outage, the probe that decides whether to resume a Kafka sender produced the same `ping` record into the application's topic, and the batched sender reported "resumed" whether or not the broker took it. It now reads the topic's metadata, with auto-creation off, and resumes the sender only once the cluster answers (GH-6229).
 - **`kafka-replay` starts the application with its external listeners disabled.** It used to replay on a host that never started, so no handler ran and compressed topics could not be read, while it reported every record as replayed. `ReplayKafkaTopicAsync()` on a host that has not started now throws (GH-6126). For a `DurabilityMode.Solo` application, the command's host starts without Solo's node agents and under a node number of its own, so it no longer releases the running application's inbox and outbox rows (GH-6226). For a `DurabilityMode.Balanced` application, it joins the cluster as a node with no workloads, so the leader no longer moves agents and exclusive listeners onto it while it runs, and it no longer takes the leadership (GH-6242).
+- **A replay never creates the topic it reads.** `ReplayKafkaTopicAsync()` and `kafka-replay` ask for the topic's metadata with auto-creation off, so a missing or misspelt topic fails the replay with an `InvalidOperationException` instead of being created by a broker with `auto.create.topics.enable` (GH-6102). <!-- Jeremy to review -->
 
 ### Async serializers are awaited when sending
 
@@ -320,6 +324,12 @@ Minimal API's do. ASP.NET Core 11 brings its own CSRF protection middleware, so 
 same-origin browser requests and non-browser clients go through, and a cross-site browser request answers 400 with
 ProblemDetails. On .NET 10 nothing changes. To keep the 6.x behaviour, call `opts.DisableAutoAntiforgeryOnFormEndpoints()`
 in `MapWolverineEndpoints()`; `RestoreV6Defaults()` doesn't. See [antiforgery](/guide/http/antiforgery#net-11-on-by-default-for-form-endpoints).
+
+On .NET 10 and .NET 11 alike, a request that fails antiforgery validation is now answered with a 400 ProblemDetails <!-- Jeremy to review -->
+before anything is bound (GH-5147). In 6.x a form endpoint got an unhandled exception from reading the form (a 500),
+and a JSON `[ValidateAntiforgery]` endpoint ran anyway. `[DisableAntiforgery]` wins over `RequireAntiforgeryOnAll()`,
+and a `[ShortCircuit]` endpoint that requires antiforgery validation is refused at startup. See
+[antiforgery](/guide/http/antiforgery).
 
 ### OpenAPI operation ids, summaries and tags in 7.0 <Badge type="tip" text="7.0" /> {#openapi-operation-ids-summaries-and-tags-in-7-0}
 
@@ -1027,9 +1037,11 @@ CS0108). Rename yours before retaining that saga type.
 
 New in 7.0 (GH-5415): derive a saga from `EventSourcedSaga` to keep its state as its own event stream in Marten,
 Polecat or Fisher. See [Event-Sourced Sagas](/guide/durability/event-sourced-sagas). Nothing changes for existing sagas.
-An event store that keeps an event-sourced saga registers four event types of Wolverine's own, under
-`wolverine_`-prefixed aliases (`wolverine_saga_completed`, `wolverine_saga_compensating`, `wolverine_saga_compensated`,
-`wolverine_saga_compensation_failed`); a store with no event-sourced sagas is left exactly as it was.
+An event store that keeps an event-sourced saga registers Wolverine's own event types under `wolverine_`-prefixed
+aliases (`wolverine_saga_completed`, `wolverine_saga_compensating`, `wolverine_saga_compensated`,
+`wolverine_saga_compensation_failed`, `wolverine_saga_timeout_scheduled`, `wolverine_saga_undo_pushed`,
+`wolverine_saga_undo_confirmed`, `wolverine_saga_undo_sent`, `wolverine_saga_undo_completed` and
+`wolverine_saga_undo_failed`); a store with no event-sourced sagas is left exactly as it was.
 
 ### Actors ship in the `WolverineFx.Actors` package
 
@@ -1129,6 +1141,9 @@ The wire format is unchanged: a 6.x node on either package and a 7.0 node exchan
 
 Wolverine 7 is part of the Critter Stack .NET 11 release, and its packages depend on the new majors of the rest of the
 stack. Upgrade them together; mixing a Wolverine 7 package with Marten 9 or Weasel 9 does not work.
+
+Wolverine 7.0.0 itself is built against JasperFx 3.24.1, Weasel 10.0.2, Marten 10.0.1, Polecat 6.0.0 and Fisher 2.0.0, <!-- Jeremy to review -->
+so those are the minimum versions NuGet resolves.
 
 | Package | Wolverine 6.x | Wolverine 7.0 |
 |---|---|---|
@@ -1523,6 +1538,7 @@ These changed in 6.x minor releases, so `RestoreV6Defaults()` doesn't put them b
 | **gRPC status codes for concurrency and missing data** (GH-5983): a `JasperFx.ConcurrencyException` (including `StreamLockedException`) answers `Aborted`, an `ExistingStreamIdCollisionException` `AlreadyExists` and a `RequiredDataMissingException` `NotFound`, where all three answered `Internal`. The client maps `Aborted` back to a `ConcurrencyException` | 6.66 | Check gRPC clients that matched on `StatusCode.Internal` for these failures. See [gRPC errors](/guide/grpc/errors) |
 | <!-- Jeremy to review --> **`UseX()` after a named broker configures the default broker** (GH-6065): with no broker name, `TransportCollection.GetOrCreate<T>()`, which `UseRabbitMq()`, `UseAzureServiceBus()` and the other `UseX()` methods call, returns the transport's default broker, where it returned the first broker of that type registered under any name. So `AddNamedRabbitMqBroker(new BrokerName("b"), ...)` followed by `UseRabbitMq()` used to configure broker `b` and never create the default | 6.67 | If an application registers only a named broker and then calls `UseX()`, it now gets a second, default broker. Configure the named broker through its own `AddNamed...Broker()` call instead. See [multiple brokers](/guide/messaging/transports/rabbitmq/multiple-brokers) |
 | <!-- Jeremy to review --> **Tracked session stages run under the session's `Timeout()`** (GH-6376): a stage added with `AddStage()` or `PauseThenCatchUpOnMartenDaemonActivity()` kept the 5 second default whatever `Timeout()` said, and asserted on a timeout even under `DoNotAssertOnTimeout()` | 6.68.2 | Nothing; drop any workaround that ran a catch-up as the main action. See [timeouts](/guide/testing#timeouts-govern-the-whole-session) |
+| **`[FromForm(Name = ...)]` arrays and `IFormFile` arguments read the declared name** (GH-6320, GH-6322): `[FromForm(Name = "tag-ids")] string[] tags` was read from the form field `tags`, and an `IFormFile` argument ignored `Name` <!-- Jeremy to review --> | 6.68 | A client that posted the parameter name must send the declared name. See [form field names](/guide/http/forms#form-field-names) |
 
 ### `.NET 9.0` support dropped (BREAKING)
 
