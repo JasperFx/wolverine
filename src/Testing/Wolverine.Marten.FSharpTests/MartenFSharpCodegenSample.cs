@@ -46,6 +46,10 @@ public static class MartenFSharpCodegenSample
         typeof(RequireProductsBesideSuppliersHandler),
         typeof(ShipmentSaga),
 
+        // GH-6438: a required [Entity], stopping the handler or throwing when the document is missing
+        typeof(ShowProductHandler),
+        typeof(ShowProductOrFailHandler),
+
         // GH-6414: [Deduplicated] chains, on the transactional path (alone and batched) and the claim-and-release one
         typeof(ReserveSeatHandler),
         typeof(ReserveSeatBesideSuppliersHandler),
@@ -64,6 +68,8 @@ public static class MartenFSharpCodegenSample
         typeof(RequireProduct),
         typeof(RequireProductBesideSuppliers),
         typeof(RequireProductsBesideSuppliers),
+        typeof(ShowProduct),
+        typeof(ShowProductOrFail),
         typeof(StartShipment),
         typeof(ShipShipment),
         typeof(AuditShipment),

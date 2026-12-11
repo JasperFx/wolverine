@@ -64,4 +64,37 @@ internal class ThrowRequiredDataMissingExceptionFrame : SyncFrame
         writer.FinishBlock();
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>
+    ///     GH-6438. The F# form of <see cref="GenerateCode" />. <c>raise</c> leaves the method, so the rest of the
+    ///     chain follows the <c>if</c> as it does in C#.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Throw RequiredDataMissingException if this required object is null");
+        writer.Write($"BLOCK:if isNull (box {Entity.FSharpUsage}) then");
+
+        var literal = Message.ToStringLiteral();
+        var exceptionType = typeof(RequiredDataMissingException).FSharpName();
+
+        if (Identity != null && Message.Contains("{0}"))
+        {
+            writer.Write($"raise ({exceptionType}(System.String.Format({literal}, box {Identity.FSharpUsage})))");
+        }
+        else if (Identity != null && Message.Contains("{Id}"))
+        {
+            var toStringExpression = Identity.VariableType.IsValueType
+                ? $"{Identity.FSharpUsage}.ToString()"
+                : $"(if isNull (box {Identity.FSharpUsage}) then \"\" else {Identity.FSharpUsage}.ToString())";
+
+            writer.Write($"raise ({exceptionType}({literal}.Replace(\"{{Id}}\", {toStringExpression})))");
+        }
+        else
+        {
+            writer.Write($"raise ({exceptionType}({literal}))");
+        }
+
+        writer.FinishBlock();
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

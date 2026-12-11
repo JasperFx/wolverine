@@ -76,7 +76,36 @@ public class LoadEntityFrameBlock : Frame
 
         Next?.GenerateCode(method, writer);
     }
-    
+
+    /// <summary>
+    ///     GH-6438. The F# form of <see cref="GenerateCode" />. F# has no early <c>return</c>, so a guard that stops
+    ///     the chain renders the rest of it inside its <c>else</c> branch (<c>FSharpEmitHelpers.WriteAbortGuard</c>).
+    ///     That means the frames after this block have to hang off the last guard rather than follow the block, so the
+    ///     load (unless it was rendered elsewhere), the guards and this block's <see cref="Frame.Next" /> are chained
+    ///     into one line. Like <see cref="GenerateCode" />, that links the frames for good (<see cref="Frame.Next" />
+    ///     can't be set back), so one block renders one language.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var creatorRenderedElsewhere = Creator.Next == this || Creator.Next != null;
+        Frame[] frames = creatorRenderedElsewhere ? _guardFrames : [Creator, .._guardFrames];
+
+        if (frames.Length == 0)
+        {
+            Next?.GenerateFSharpCode(method, writer);
+            return;
+        }
+
+        for (var i = 1; i < frames.Length; i++)
+        {
+            frames[i - 1].Next = frames[i];
+        }
+
+        frames[^1].Next = Next;
+
+        frames[0].GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         return Creator

@@ -56,15 +56,12 @@ public class FSharpCoverageRatchet
         "Wolverine.Http.CodeGen.WriteContentLength",
         "Wolverine.Http.CodeGen.WriteContentType",
         "Wolverine.Http.ContentNegotiation.ContentNegotiationWriteFrame",
-        "Wolverine.Http.Policies.SetStatusCodeAndReturnIfEntityIsNullFrame",
-        "Wolverine.Http.Policies.WriteProblemDetailsIfNull",
         "Wolverine.Http.Resources.WriteStatusCodeFrame",
         "Wolverine.Logging.LogStartingActivity",
         "Wolverine.Middleware.ResultTypeHandlerFrame",
         "Wolverine.Persistence.EventSourcing.ApplyBoundaryEventsFromAsyncEnumerableFrame",
         "Wolverine.Persistence.EventSourcing.ApplyEventsFromAsyncEnumerableFrame",
         "Wolverine.Persistence.ForEachStorageActionFrame",
-        "Wolverine.Persistence.LoadEntityFrameBlock",
         "Wolverine.Persistence.MultiTenancy.TenantIdResolutionFrame",
         // GH-4805: de-genericized (was `2). The leftover generic subclass is a source-compatibility
         // shim nothing constructs, and carries [FSharpEmit(Skip)] rather than a second baseline entry.
@@ -72,7 +69,6 @@ public class FSharpCoverageRatchet
         "Wolverine.Persistence.Sagas.LoadSagaOperation",
         "Wolverine.Persistence.Sagas.SagaOperation",
         "Wolverine.Persistence.Sagas.ShouldProceedGuardFrame",
-        "Wolverine.Persistence.ThrowRequiredDataMissingExceptionFrame",
         "Wolverine.Runtime.Batching.BatchContextResolutionFrame",
         "Wolverine.Runtime.Handlers.CaptureCascadingMessagesInCatch",
         "Wolverine.Runtime.Handlers.ResultUnwrapAndCascadeFrame",

@@ -3,6 +3,7 @@
 namespace Internal.Generated.WolverineHandlers
 
 open Marten
+open Microsoft.Extensions.Logging
 open System
 open System.Threading
 open System.Threading.Tasks
@@ -56,8 +57,9 @@ type IncrementCounterHandler805386214(documentStore: Marten.IDocumentStore, outb
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type DepositByCodeHandler491942371(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+type DepositByCodeHandler491942371(loggerForMessage: Microsoft.Extensions.Logging.ILogger<WolverineMartenAggregateFSharpSample.DepositByCode>, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _loggerForMessage = loggerForMessage
     let _outboxedSessionFactory = outboxedSessionFactory
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -75,25 +77,31 @@ type DepositByCodeHandler491942371(outboxedSessionFactory: Wolverine.Marten.Publ
             // Loading Marten aggregate as part of the aggregate handler workflow
             let! stream_ledger = documentSession.Events.FetchForWriting<WolverineMartenAggregateFSharpSample.Ledger, WolverineMartenAggregateFSharpSample.LedgerCode>((context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.DepositByCode).Code, (context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.DepositByCode).Version, cancellation)
             if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) && not (isNull (box stream_ledger.Aggregate)) then (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.stream.id", stream_ledger.Id.ToString()) |> ignore
-            
-            // The actual message execution
-            let outgoing1 = WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(depositByCode, stream_ledger.Aggregate)
+            let result_of_Assert = Wolverine.Runtime.Handlers.EntityIsNotNullGuard<WolverineMartenAggregateFSharpSample.Ledger>.Assert(stream_ledger.Aggregate, (_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "stream_ledger.Aggregate", context.Envelope)
+            // Evaluate whether or not the execution should stop based on the HandlerContinuation value
+            if result_of_Assert = Wolverine.HandlerContinuation.Stop then
+                ()
+            else
+                
+                // The actual message execution
+                let outgoing1 = WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(depositByCode, stream_ledger.Aggregate)
 
-            if not (isNull (box outgoing1)) then
-                stream_ledger.AppendOne(outgoing1)
-            
-            // Save all pending changes to this Marten session
-            do! documentSession.SaveChangesAsync(cancellation)
+                if not (isNull (box outgoing1)) then
+                    stream_ledger.AppendOne(outgoing1)
+                
+                // Save all pending changes to this Marten session
+                do! documentSession.SaveChangesAsync(cancellation)
 
-            
-            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
-            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+                
+                // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+                do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
 
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type DepositExclusivelyHandler313223480(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+type DepositExclusivelyHandler313223480(loggerForMessage: Microsoft.Extensions.Logging.ILogger<WolverineMartenAggregateFSharpSample.DepositExclusively>, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _loggerForMessage = loggerForMessage
     let _outboxedSessionFactory = outboxedSessionFactory
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -111,25 +119,31 @@ type DepositExclusivelyHandler313223480(outboxedSessionFactory: Wolverine.Marten
             // Loading Marten aggregate as part of the aggregate handler workflow
             let! stream_ledger = documentSession.Events.FetchForExclusiveWriting<WolverineMartenAggregateFSharpSample.Ledger, WolverineMartenAggregateFSharpSample.LedgerCode>((context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.DepositExclusively).Code, cancellation)
             if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) && not (isNull (box stream_ledger.Aggregate)) then (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.stream.id", stream_ledger.Id.ToString()) |> ignore
-            
-            // The actual message execution
-            let outgoing1 = WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(depositExclusively, stream_ledger.Aggregate)
+            let result_of_Assert = Wolverine.Runtime.Handlers.EntityIsNotNullGuard<WolverineMartenAggregateFSharpSample.Ledger>.Assert(stream_ledger.Aggregate, (_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "stream_ledger.Aggregate", context.Envelope)
+            // Evaluate whether or not the execution should stop based on the HandlerContinuation value
+            if result_of_Assert = Wolverine.HandlerContinuation.Stop then
+                ()
+            else
+                
+                // The actual message execution
+                let outgoing1 = WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(depositExclusively, stream_ledger.Aggregate)
 
-            if not (isNull (box outgoing1)) then
-                stream_ledger.AppendOne(outgoing1)
-            
-            // Save all pending changes to this Marten session
-            do! documentSession.SaveChangesAsync(cancellation)
+                if not (isNull (box outgoing1)) then
+                    stream_ledger.AppendOne(outgoing1)
+                
+                // Save all pending changes to this Marten session
+                do! documentSession.SaveChangesAsync(cancellation)
 
-            
-            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
-            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+                
+                // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+                do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
 
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type DepositByOptionalCodeHandler1025805385(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+type DepositByOptionalCodeHandler1025805385(loggerForMessage: Microsoft.Extensions.Logging.ILogger<WolverineMartenAggregateFSharpSample.DepositByOptionalCode>, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _loggerForMessage = loggerForMessage
     let _outboxedSessionFactory = outboxedSessionFactory
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -148,25 +162,31 @@ type DepositByOptionalCodeHandler1025805385(outboxedSessionFactory: Wolverine.Ma
             if isNull (box (context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.DepositByOptionalCode).Code) then raise (System.ArgumentOutOfRangeException("Code", "The WolverineMartenAggregateFSharpSample.LedgerCode natural key on this message is null, so there is no WolverineMartenAggregateFSharpSample.Ledger to load"))
             let! stream_ledger = documentSession.Events.FetchForWriting<WolverineMartenAggregateFSharpSample.Ledger, WolverineMartenAggregateFSharpSample.LedgerCode>((context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.DepositByOptionalCode).Code.Value, cancellation)
             if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) && not (isNull (box stream_ledger.Aggregate)) then (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.stream.id", stream_ledger.Id.ToString()) |> ignore
-            
-            // The actual message execution
-            let outgoing1 = WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(depositByOptionalCode, stream_ledger.Aggregate)
+            let result_of_Assert = Wolverine.Runtime.Handlers.EntityIsNotNullGuard<WolverineMartenAggregateFSharpSample.Ledger>.Assert(stream_ledger.Aggregate, (_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "stream_ledger.Aggregate", context.Envelope)
+            // Evaluate whether or not the execution should stop based on the HandlerContinuation value
+            if result_of_Assert = Wolverine.HandlerContinuation.Stop then
+                ()
+            else
+                
+                // The actual message execution
+                let outgoing1 = WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(depositByOptionalCode, stream_ledger.Aggregate)
 
-            if not (isNull (box outgoing1)) then
-                stream_ledger.AppendOne(outgoing1)
-            
-            // Save all pending changes to this Marten session
-            do! documentSession.SaveChangesAsync(cancellation)
+                if not (isNull (box outgoing1)) then
+                    stream_ledger.AppendOne(outgoing1)
+                
+                // Save all pending changes to this Marten session
+                do! documentSession.SaveChangesAsync(cancellation)
 
-            
-            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
-            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+                
+                // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+                do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
 
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type AuditLedgerHandler239245779(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+type AuditLedgerHandler239245779(loggerForMessage: Microsoft.Extensions.Logging.ILogger<WolverineMartenAggregateFSharpSample.AuditLedger>, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _loggerForMessage = loggerForMessage
     let _outboxedSessionFactory = outboxedSessionFactory
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -180,23 +200,29 @@ type AuditLedgerHandler239245779(outboxedSessionFactory: Wolverine.Marten.Publis
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenAggregateFSharpSample.LedgerHandler") |> ignore
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenAggregateFSharpSample.LedgerHandler") |> ignore
             let! ledger = documentSession.Events.FetchLatest<WolverineMartenAggregateFSharpSample.Ledger, WolverineMartenAggregateFSharpSample.LedgerCode>((context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.AuditLedger).Code, cancellation)
-            
-            // The actual message execution
-            WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(auditLedger, ledger)
+            let result_of_Assert = Wolverine.Runtime.Handlers.EntityIsNotNullGuard<WolverineMartenAggregateFSharpSample.Ledger>.Assert(ledger, (_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "ledger", context.Envelope)
+            // Evaluate whether or not the execution should stop based on the HandlerContinuation value
+            if result_of_Assert = Wolverine.HandlerContinuation.Stop then
+                ()
+            else
+                
+                // The actual message execution
+                WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(auditLedger, ledger)
 
-            
-            // Save all pending changes to this Marten session
-            do! documentSession.SaveChangesAsync(cancellation)
+                
+                // Save all pending changes to this Marten session
+                do! documentSession.SaveChangesAsync(cancellation)
 
-            
-            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
-            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+                
+                // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+                do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
 
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type AuditLedgerByOptionalCodeHandler1937762059(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+type AuditLedgerByOptionalCodeHandler1937762059(loggerForMessage: Microsoft.Extensions.Logging.ILogger<WolverineMartenAggregateFSharpSample.AuditLedgerByOptionalCode>, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _loggerForMessage = loggerForMessage
     let _outboxedSessionFactory = outboxedSessionFactory
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -210,23 +236,29 @@ type AuditLedgerByOptionalCodeHandler1937762059(outboxedSessionFactory: Wolverin
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenAggregateFSharpSample.LedgerHandler") |> ignore
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenAggregateFSharpSample.LedgerHandler") |> ignore
             let! ledger = if isNull (box (context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.AuditLedgerByOptionalCode).Code) then System.Threading.Tasks.ValueTask.FromResult<WolverineMartenAggregateFSharpSample.Ledger>(Unchecked.defaultof<WolverineMartenAggregateFSharpSample.Ledger>) else documentSession.Events.FetchLatest<WolverineMartenAggregateFSharpSample.Ledger, WolverineMartenAggregateFSharpSample.LedgerCode>((context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.AuditLedgerByOptionalCode).Code.Value, cancellation)
-            
-            // The actual message execution
-            WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(auditLedgerByOptionalCode, ledger)
+            let result_of_Assert = Wolverine.Runtime.Handlers.EntityIsNotNullGuard<WolverineMartenAggregateFSharpSample.Ledger>.Assert(ledger, (_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "ledger", context.Envelope)
+            // Evaluate whether or not the execution should stop based on the HandlerContinuation value
+            if result_of_Assert = Wolverine.HandlerContinuation.Stop then
+                ()
+            else
+                
+                // The actual message execution
+                WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(auditLedgerByOptionalCode, ledger)
 
-            
-            // Save all pending changes to this Marten session
-            do! documentSession.SaveChangesAsync(cancellation)
+                
+                // Save all pending changes to this Marten session
+                do! documentSession.SaveChangesAsync(cancellation)
 
-            
-            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
-            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+                
+                // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+                do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
 
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type DepositAndReadCounterHandler1073413742(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+type DepositAndReadCounterHandler1073413742(loggerForMessage: Microsoft.Extensions.Logging.ILogger<WolverineMartenAggregateFSharpSample.DepositAndReadCounter>, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _loggerForMessage = loggerForMessage
     let _outboxedSessionFactory = outboxedSessionFactory
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -253,26 +285,37 @@ type DepositAndReadCounterHandler1073413742(outboxedSessionFactory: Wolverine.Ma
             let! stream_ledger = stream_ledger_BatchItem
 
             if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) && not (isNull (box stream_ledger.Aggregate)) then (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.stream.id", stream_ledger.Id.ToString()) |> ignore
-            let! counter = counter_BatchItem
-            
-            // The actual message execution
-            let outgoing1 = WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(depositAndReadCounter, stream_ledger.Aggregate, counter)
+            let result_of_Assert = Wolverine.Runtime.Handlers.EntityIsNotNullGuard<WolverineMartenAggregateFSharpSample.Ledger>.Assert(stream_ledger.Aggregate, (_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "stream_ledger.Aggregate", context.Envelope)
+            // Evaluate whether or not the execution should stop based on the HandlerContinuation value
+            if result_of_Assert = Wolverine.HandlerContinuation.Stop then
+                ()
+            else
+                let! counter = counter_BatchItem
+                let result_of_Assert1 = Wolverine.Runtime.Handlers.EntityIsNotNullGuard<WolverineMartenAggregateFSharpSample.Counter>.Assert(counter, (_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "counter", context.Envelope)
+                // Evaluate whether or not the execution should stop based on the HandlerContinuation value
+                if result_of_Assert1 = Wolverine.HandlerContinuation.Stop then
+                    ()
+                else
+                    
+                    // The actual message execution
+                    let outgoing1 = WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(depositAndReadCounter, stream_ledger.Aggregate, counter)
 
-            if not (isNull (box outgoing1)) then
-                stream_ledger.AppendOne(outgoing1)
-            
-            // Save all pending changes to this Marten session
-            do! documentSession.SaveChangesAsync(cancellation)
+                    if not (isNull (box outgoing1)) then
+                        stream_ledger.AppendOne(outgoing1)
+                    
+                    // Save all pending changes to this Marten session
+                    do! documentSession.SaveChangesAsync(cancellation)
 
-            
-            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
-            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+                    
+                    // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+                    do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
 
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type AuditLedgerAndCounterHandler141694690(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+type AuditLedgerAndCounterHandler141694690(loggerForMessage: Microsoft.Extensions.Logging.ILogger<WolverineMartenAggregateFSharpSample.AuditLedgerAndCounter>, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _loggerForMessage = loggerForMessage
     let _outboxedSessionFactory = outboxedSessionFactory
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -295,24 +338,35 @@ type AuditLedgerAndCounterHandler141694690(outboxedSessionFactory: Wolverine.Mar
 
 
             let! ledger = ledger_BatchItem
-            let! counter = counter_BatchItem
-            
-            // The actual message execution
-            WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(auditLedgerAndCounter, ledger, counter)
+            let result_of_Assert = Wolverine.Runtime.Handlers.EntityIsNotNullGuard<WolverineMartenAggregateFSharpSample.Ledger>.Assert(ledger, (_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "ledger", context.Envelope)
+            // Evaluate whether or not the execution should stop based on the HandlerContinuation value
+            if result_of_Assert = Wolverine.HandlerContinuation.Stop then
+                ()
+            else
+                let! counter = counter_BatchItem
+                let result_of_Assert1 = Wolverine.Runtime.Handlers.EntityIsNotNullGuard<WolverineMartenAggregateFSharpSample.Counter>.Assert(counter, (_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "counter", context.Envelope)
+                // Evaluate whether or not the execution should stop based on the HandlerContinuation value
+                if result_of_Assert1 = Wolverine.HandlerContinuation.Stop then
+                    ()
+                else
+                    
+                    // The actual message execution
+                    WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(auditLedgerAndCounter, ledger, counter)
 
-            
-            // Save all pending changes to this Marten session
-            do! documentSession.SaveChangesAsync(cancellation)
+                    
+                    // Save all pending changes to this Marten session
+                    do! documentSession.SaveChangesAsync(cancellation)
 
-            
-            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
-            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+                    
+                    // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+                    do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
 
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type DepositBesideEveryLedgerHandler1174363187(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+type DepositBesideEveryLedgerHandler1174363187(loggerForMessage: Microsoft.Extensions.Logging.ILogger<WolverineMartenAggregateFSharpSample.DepositBesideEveryLedger>, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _loggerForMessage = loggerForMessage
     let _outboxedSessionFactory = outboxedSessionFactory
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -339,21 +393,26 @@ type DepositBesideEveryLedgerHandler1174363187(outboxedSessionFactory: Wolverine
             let! stream_ledger = stream_ledger_BatchItem
 
             if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) && not (isNull (box stream_ledger.Aggregate)) then (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.stream.id", stream_ledger.Id.ToString()) |> ignore
-            // Every Ledger, from the batched query
-            let! ledgers = ledgers_BatchItem
-            
-            // The actual message execution
-            let outgoing1 = WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(depositBesideEveryLedger, stream_ledger.Aggregate, ledgers)
+            let result_of_Assert = Wolverine.Runtime.Handlers.EntityIsNotNullGuard<WolverineMartenAggregateFSharpSample.Ledger>.Assert(stream_ledger.Aggregate, (_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "stream_ledger.Aggregate", context.Envelope)
+            // Evaluate whether or not the execution should stop based on the HandlerContinuation value
+            if result_of_Assert = Wolverine.HandlerContinuation.Stop then
+                ()
+            else
+                // Every Ledger, from the batched query
+                let! ledgers = ledgers_BatchItem
+                
+                // The actual message execution
+                let outgoing1 = WolverineMartenAggregateFSharpSample.LedgerHandler.Handle(depositBesideEveryLedger, stream_ledger.Aggregate, ledgers)
 
-            if not (isNull (box outgoing1)) then
-                stream_ledger.AppendOne(outgoing1)
-            
-            // Save all pending changes to this Marten session
-            do! documentSession.SaveChangesAsync(cancellation)
+                if not (isNull (box outgoing1)) then
+                    stream_ledger.AppendOne(outgoing1)
+                
+                // Save all pending changes to this Marten session
+                do! documentSession.SaveChangesAsync(cancellation)
 
-            
-            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
-            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+                
+                // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+                do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
 
         }
 

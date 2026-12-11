@@ -253,7 +253,12 @@ public static class HttpFSharpCodegenSample
         var chains = new[]
         {
             HttpChain.ChainFor(typeof(ReadYourWritesEndpoints), nameof(ReadYourWritesEndpoints.Post), httpGraph),
-            HttpChain.ChainFor(typeof(ReadYourWritesEndpoints), nameof(ReadYourWritesEndpoints.Get), httpGraph)
+            HttpChain.ChainFor(typeof(ReadYourWritesEndpoints), nameof(ReadYourWritesEndpoints.Get), httpGraph),
+
+            // GH-6438: the missing-resource guards of required [Entity] and [ReadAggregate] loads
+            HttpChain.ChainFor(typeof(RequiredEntityEndpoints), nameof(RequiredEntityEndpoints.Show), httpGraph),
+            HttpChain.ChainFor(typeof(RequiredEntityEndpoints), nameof(RequiredEntityEndpoints.ShowWithProblem), httpGraph),
+            HttpChain.ChainFor(typeof(RequiredEntityEndpoints), nameof(RequiredEntityEndpoints.Total), httpGraph)
         };
 
         var generatedAssembly = httpGraph.StartAssembly(httpGraph.Rules);

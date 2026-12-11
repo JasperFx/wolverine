@@ -95,6 +95,53 @@ internal class WriteProblemDetailsIfNull : AsyncFrame
 
     }
 
+    /// <summary>
+    ///     GH-6438. The F# form of <see cref="GenerateCode" />. F# has no early <c>return</c>, so the rest of the chain
+    ///     goes in the <c>else</c> branch.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        ValueTypeReturnVariable.TupleVariable? problemDetailsVariable = null;
+        if (InPlaceOfEmpty404 && _entity!.Creator is MethodCall { ReturnVariable: ValueTypeReturnVariable vrv })
+            problemDetailsVariable = vrv.Inners.FirstOrDefault(v => v.Inner.VariableType == typeof(ProblemDetails));
+
+        var abort = Wolverine.Configuration.FSharpEmitHelpers.AbortExpression(method);
+
+        writer.WriteComment("Write ProblemDetails if this required object is null");
+
+        var condition = $"isNull (box {_entity!.FSharpUsage})";
+        if (problemDetailsVariable != null)
+        {
+            var status = $"{problemDetailsVariable.Inner.FSharpUsage}.{nameof(ProblemDetails.Status)}";
+            condition += $" && not ({status}.HasValue && {status}.Value = 404)";
+        }
+
+        writer.Write($"BLOCK:if {condition} then");
+
+        var identity = Identity == null ? "null" : $"box {Identity.FSharpUsage}";
+        var literal = Message.ToStringLiteral();
+        var resourceType = $"typeof<{_entityType.FSharpName()}>";
+        var message = Identity != null && Message.Contains("{0}")
+            ? $"System.String.Format({literal}, {identity})"
+            : literal;
+
+        writer.Write(
+            $"do! this.{nameof(HttpHandler.WriteMissingResourceProblem)}({_httpContext!.FSharpUsage}, {StatusCode}, {message}, {identity}, {resourceType})");
+        writer.FinishBlock();
+
+        writer.Write("BLOCK:else");
+        if (Next != null)
+        {
+            Next.GenerateFSharpCode(method, writer);
+        }
+        else
+        {
+            writer.Write(abort);
+        }
+
+        writer.FinishBlock();
+    }
+
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {

@@ -32,7 +32,8 @@ public class fsharp_codegen_for_polecat_chains
 
                 opts.Discovery.DisableConventionalDiscovery()
                     .IncludeType(typeof(FsCounterHandler))
-                    .IncludeType(typeof(FsCounterToucher));
+                    .IncludeType(typeof(FsCounterToucher))
+                    .IncludeType(typeof(FsCounterDepositor));
             })
             .Build();
 
@@ -61,6 +62,19 @@ public class fsharp_codegen_for_polecat_chains
     }
 
     [Fact]
+    public void a_required_parameter_level_aggregate_load_guards_the_handler_in_fsharp()
+    {
+        // GH-6438
+        var code = generateFSharp(typeof(DepositFsCounter));
+
+        code.ShouldContain(".Events.FetchForWriting<PolecatTests.FsCounter>(");
+        code.ShouldContain("Wolverine.Runtime.Handlers.EntityIsNotNullGuard<PolecatTests.FsCounter>.Assert(");
+        code.ShouldContain("if result_of_Assert = Wolverine.HandlerContinuation.Stop then");
+        code.IndexOf("FsCounterDepositor.Handle(", StringComparison.Ordinal)
+            .ShouldBeGreaterThan(code.IndexOf("EntityIsNotNullGuard<", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void the_session_contracts_render_as_fsharp()
     {
         var code = generateFSharp(typeof(TouchFsCounter));
@@ -85,12 +99,20 @@ public record IncrementFsCounter(Guid FsCounterId);
 
 public record TouchFsCounter(Guid Id);
 
-// The [AggregateHandler] shape, as Marten's F# aggregate sample uses. The parameter-level [WriteAggregate] /
-// [ReadModel] shape goes through core's LoadEntityFrameBlock, which has no F# rendering on any store yet.
+// The [AggregateHandler] shape, as Marten's F# aggregate sample uses
 [AggregateHandler]
 public static class FsCounterHandler
 {
     public static FsCounterIncremented Handle(IncrementFsCounter command, FsCounter counter) => new();
+}
+
+public record DepositFsCounter(Guid FsCounterId);
+
+// GH-6438: the parameter-level shape. Its required load goes through core's LoadEntityFrameBlock and the
+// missing-aggregate guard, which render F# since GH-6438
+public static class FsCounterDepositor
+{
+    public static FsCounterIncremented Handle(DepositFsCounter command, [WriteAggregate] FsCounter counter) => new();
 }
 
 public static class FsCounterToucher

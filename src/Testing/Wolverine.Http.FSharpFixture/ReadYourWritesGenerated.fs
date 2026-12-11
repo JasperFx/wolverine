@@ -88,3 +88,117 @@ type GET_fsharp_points_id(wolverineHttpOptions: Wolverine.Http.WolverineHttpOpti
                         ()
         }
 
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type GET_fsharp_points_view_id(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory, wolverineRuntime: Wolverine.Runtime.IWolverineRuntime) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+    let _outboxedSessionFactory = outboxedSessionFactory
+    let _wolverineRuntime = wolverineRuntime
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            let messageContext = Wolverine.Runtime.MessageContext(_wolverineRuntime)
+            Wolverine.Http.Runtime.UserNameMiddleware.Apply(httpContext, messageContext)
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(messageContext)
+            let Id_rawValue = (httpContext.GetRouteValue("Id") :?> string)
+            if isNull Id_rawValue then
+                httpContext.Response.StatusCode <- 404
+                ()
+            else
+                match System.Guid.TryParse(Id_rawValue, System.Globalization.CultureInfo.InvariantCulture) with
+                    | true, Id ->
+                        
+                        // Try to load the existing saga document
+                        let! view = documentSession.LoadAsync<Wolverine.Http.FSharpContracts.PointsView>(Id, httpContext.RequestAborted)
+                        // 404 if this required object is null
+                        if isNull (box view) then
+                            httpContext.Response.StatusCode <- 404
+                            ()
+                        else
+                            
+                            // The actual HTTP request handler execution
+                            let pointsView_response = Wolverine.Http.FSharpContracts.RequiredEntityEndpoints.Show(view)
+
+                            // Writing the response body to JSON because this was the first 'return variable' in the method signature
+                            do! this.WriteJsonAsync(httpContext, pointsView_response, 404)
+                    | _ ->
+                        httpContext.Response.StatusCode <- 404
+                        ()
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type GET_fsharp_points_view_id_problem(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory, wolverineRuntime: Wolverine.Runtime.IWolverineRuntime) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+    let _outboxedSessionFactory = outboxedSessionFactory
+    let _wolverineRuntime = wolverineRuntime
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            let messageContext = Wolverine.Runtime.MessageContext(_wolverineRuntime)
+            Wolverine.Http.Runtime.UserNameMiddleware.Apply(httpContext, messageContext)
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(messageContext)
+            let Id_rawValue = (httpContext.GetRouteValue("Id") :?> string)
+            if isNull Id_rawValue then
+                httpContext.Response.StatusCode <- 404
+                ()
+            else
+                match System.Guid.TryParse(Id_rawValue, System.Globalization.CultureInfo.InvariantCulture) with
+                    | true, Id ->
+                        
+                        // Try to load the existing saga document
+                        let! view = documentSession.LoadAsync<Wolverine.Http.FSharpContracts.PointsView>(Id, httpContext.RequestAborted)
+                        // Write ProblemDetails if this required object is null
+                        if isNull (box view) then
+                            do! this.WriteMissingResourceProblem(httpContext, 404, "Unknown PointsView with identity {Id}", box Id, typeof<Wolverine.Http.FSharpContracts.PointsView>)
+                        else
+                            
+                            // The actual HTTP request handler execution
+                            let pointsView_response = Wolverine.Http.FSharpContracts.RequiredEntityEndpoints.ShowWithProblem(view)
+
+                            // Writing the response body to JSON because this was the first 'return variable' in the method signature
+                            do! this.WriteJsonAsync(httpContext, pointsView_response, 404)
+                    | _ ->
+                        httpContext.Response.StatusCode <- 404
+                        ()
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type GET_fsharp_points_total_id(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory, wolverineRuntime: Wolverine.Runtime.IWolverineRuntime) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+    let _outboxedSessionFactory = outboxedSessionFactory
+    let _wolverineRuntime = wolverineRuntime
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            let messageContext = Wolverine.Runtime.MessageContext(_wolverineRuntime)
+            Wolverine.Http.Runtime.UserNameMiddleware.Apply(httpContext, messageContext)
+            let Id_rawValue = (httpContext.GetRouteValue("Id") :?> string)
+            if isNull Id_rawValue then
+                httpContext.Response.StatusCode <- 404
+                ()
+            else
+                match System.Guid.TryParse(Id_rawValue, System.Globalization.CultureInfo.InvariantCulture) with
+                    | true, Id ->
+                        // Building the Marten session
+                        use documentSession = _outboxedSessionFactory.OpenSession(messageContext)
+                        let! view = documentSession.Events.FetchLatest<Wolverine.Http.FSharpContracts.PointsView>(Id, httpContext.RequestAborted)
+                        // 404 if this required object is null
+                        if isNull (box view) then
+                            httpContext.Response.StatusCode <- 404
+                            ()
+                        else
+                            
+                            // The actual HTTP request handler execution
+                            let pointsView_response = Wolverine.Http.FSharpContracts.RequiredEntityEndpoints.Total(view)
+
+                            // Writing the response body to JSON because this was the first 'return variable' in the method signature
+                            do! this.WriteJsonAsync(httpContext, pointsView_response, 404)
+                    | _ ->
+                        httpContext.Response.StatusCode <- 404
+                        ()
+        }
+
