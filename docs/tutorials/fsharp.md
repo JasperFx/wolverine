@@ -217,6 +217,10 @@ Polecat and Fisher alike:
 * **Saga document loads**, including the expected revision of an `IRevisioned` saga and an actor's in-memory copy
 * **`[Deduplicated]`**, the whole chain: the claim, the duplicate check, releasing the claim when the handler fails,
   and the HTTP 400/409 responses for `[Deduplicated]` endpoints
+* **Required loads**: the guard behind a required `[Entity]`, `[WriteAggregate]` or `[ReadAggregate]` parameter (the
+  default), which stops a message handler, throws `RequiredDataMissingException` under `OnMissing.ThrowException`, or
+  answers an HTTP endpoint with a 404, with or without a `ProblemDetails` body. Before this, F# handlers had to mark
+  those loads `Required = false` and check for a missing aggregate themselves
 
 Here's an F# handler with two `[All]` reads, which Wolverine loads with one batched query:
 
@@ -245,11 +249,9 @@ type ReserveSeatHandler =
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenFSharpSample/Deduplication.fs#L25-L30' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_deduplicated_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-A few things still have no F# rendering. Most visibly, a *required* `[WriteAggregate]` or `[ReadAggregate]` parameter
-adds a missing-aggregate guard that F# can't generate yet, so F# aggregate handlers mark those loads
-`Required = false` and check for a missing aggregate themselves. F# also can't apply a generic attribute, so name a
-natural key's type with `NaturalKey = typeof<LedgerCode>` instead of `[ReadAggregate<LedgerCode>]`. To see exactly which
-frames render F# in your application, run `dotnet run -- wolverine-diagnostics fsharp-coverage`.
+A few frames still have no F# rendering. To see exactly which frames render F# in your application, run
+`dotnet run -- wolverine-diagnostics fsharp-coverage`. And since F# can't apply a generic attribute, name a natural
+key's type with `NaturalKey = typeof<LedgerCode>` instead of `[ReadAggregate<LedgerCode>]`.
 
 ## Persistence and middleware in F#
 

@@ -96,6 +96,19 @@ type RequireProductsBesideSuppliersHandler =
     static member Handle(_command: RequireProductsBesideSuppliers, [<All>] suppliers: IReadOnlyList<Supplier>) : unit =
         ignore suppliers
 
+type ShowProduct = { ProductId: Guid }
+type ShowProductOrFail = { ProductId: Guid }
+
+/// GH-6438: [<Entity>] is required by default, so a missing product stops the handler before it runs
+type ShowProductHandler =
+    static member Handle(_command: ShowProduct, [<Entity>] product: Product) : unit =
+        ignore product
+
+/// GH-6438: the same load, throwing RequiredDataMissingException when the product is missing
+type ShowProductOrFailHandler =
+    static member Handle(_command: ShowProductOrFail, [<Entity(OnMissing = OnMissing.ThrowException)>] product: Product) : unit =
+        ignore product
+
 type StartShipment = { ShipmentSagaId: Guid }
 type ShipShipment = { ShipmentSagaId: Guid }
 

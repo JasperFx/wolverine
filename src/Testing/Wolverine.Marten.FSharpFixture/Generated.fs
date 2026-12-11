@@ -62,8 +62,8 @@ type RenameProductCommandHandler878548494(loggerForMessage: Microsoft.Extensions
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.RenameProductHandler") |> ignore
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.RenameProductHandler") |> ignore
             // Verify that WolverineMartenFSharpSample.Product exists
-            let! docExists2 = documentSession.CheckExistsAsync<WolverineMartenFSharpSample.Product>((context.Envelope.Message :?> WolverineMartenFSharpSample.RenameProductCommand).ProductId, cancellation)
-            if not docExists2 then
+            let! docExists1 = documentSession.CheckExistsAsync<WolverineMartenFSharpSample.Product>((context.Envelope.Message :?> WolverineMartenFSharpSample.RenameProductCommand).ProductId, cancellation)
+            if not docExists1 then
                 Microsoft.Extensions.Logging.LoggerExtensions.LogWarning((_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "Marten data requirement failure: {Message}", [| box "No Product with the specified identity exists" |])
                 raise (Wolverine.Persistence.RequiredDataMissingException("No Product with the specified identity exists"))
             
@@ -343,10 +343,10 @@ type RequireProductsBesideSuppliersHandler1403440886(loggerForMessage: Microsoft
             let martenDataRequirementIEnumerable = WolverineMartenFSharpSample.RequireProductsBesideSuppliersHandler.Before(requireProductsBesideSuppliers)
             let batchedQuery = documentSession.CreateBatchQuery()
 
-            let materializedDataReqs4 = System.Collections.Generic.List<Wolverine.Marten.Requirements.IMartenDataRequirement>()
-            for dataReq4 in martenDataRequirementIEnumerable do
-                dataReq4.RegisterInBatch(batchedQuery)
-                materializedDataReqs4.Add(dataReq4)
+            let materializedDataReqs1 = System.Collections.Generic.List<Wolverine.Marten.Requirements.IMartenDataRequirement>()
+            for dataReq1 in martenDataRequirementIEnumerable do
+                dataReq1.RegisterInBatch(batchedQuery)
+                materializedDataReqs1.Add(dataReq1)
 
             let suppliers_BatchItem = batchedQuery.Query<WolverineMartenFSharpSample.Supplier>().ToList()
 
@@ -354,8 +354,8 @@ type RequireProductsBesideSuppliersHandler1403440886(loggerForMessage: Microsoft
 
 
             // Evaluate Marten data requirement(s)
-            for dataReqCheck4 in materializedDataReqs4 do
-                do! dataReqCheck4.CheckFromBatch((_loggerForMessage :> Microsoft.Extensions.Logging.ILogger))
+            for dataReqCheck1 in materializedDataReqs1 do
+                do! dataReqCheck1.CheckFromBatch((_loggerForMessage :> Microsoft.Extensions.Logging.ILogger))
             if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.RequireProductsBesideSuppliersHandler") |> ignore
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.RequireProductsBesideSuppliersHandler") |> ignore
@@ -364,6 +364,79 @@ type RequireProductsBesideSuppliersHandler1403440886(loggerForMessage: Microsoft
             
             // The actual message execution
             WolverineMartenFSharpSample.RequireProductsBesideSuppliersHandler.Handle(requireProductsBesideSuppliers, suppliers)
+
+            
+            // Save all pending changes to this Marten session
+            do! documentSession.SaveChangesAsync(cancellation)
+
+            
+            // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+            do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type ShowProductHandler1413803896(loggerForMessage: Microsoft.Extensions.Logging.ILogger<WolverineMartenFSharpSample.ShowProduct>, outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _loggerForMessage = loggerForMessage
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let showProduct = context.Envelope.Message :?> WolverineMartenFSharpSample.ShowProduct
+
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.ShowProductHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.ShowProductHandler") |> ignore
+            
+            // Try to load the existing saga document
+            let! product = documentSession.LoadAsync<WolverineMartenFSharpSample.Product>((context.Envelope.Message :?> WolverineMartenFSharpSample.ShowProduct).ProductId, cancellation)
+            let result_of_Assert = Wolverine.Runtime.Handlers.EntityIsNotNullGuard<WolverineMartenFSharpSample.Product>.Assert(product, (_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "product", context.Envelope)
+            // Evaluate whether or not the execution should stop based on the HandlerContinuation value
+            if result_of_Assert = Wolverine.HandlerContinuation.Stop then
+                ()
+            else
+                
+                // The actual message execution
+                WolverineMartenFSharpSample.ShowProductHandler.Handle(showProduct, product)
+
+                
+                // Save all pending changes to this Marten session
+                do! documentSession.SaveChangesAsync(cancellation)
+
+                
+                // Have to flush outgoing messages just in case Marten did nothing because of https://github.com/JasperFx/wolverine/issues/536
+                do! Wolverine.Persistence.FlushOutgoingMessages.FlushOutgoingMessagesAsync(context)
+
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type ShowProductOrFailHandler666615721(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let showProductOrFail = context.Envelope.Message :?> WolverineMartenFSharpSample.ShowProductOrFail
+
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.ShowProductOrFailHandler") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.ShowProductOrFailHandler") |> ignore
+            
+            // Try to load the existing saga document
+            let! product = documentSession.LoadAsync<WolverineMartenFSharpSample.Product>((context.Envelope.Message :?> WolverineMartenFSharpSample.ShowProductOrFail).ProductId, cancellation)
+            // Throw RequiredDataMissingException if this required object is null
+            if isNull (box product) then
+                raise (Wolverine.Persistence.RequiredDataMissingException("Unknown Product with identity {Id}".Replace("{Id}", (context.Envelope.Message :?> WolverineMartenFSharpSample.ShowProductOrFail).ProductId.ToString())))
+            
+            // The actual message execution
+            WolverineMartenFSharpSample.ShowProductOrFailHandler.Handle(showProductOrFail, product)
 
             
             // Save all pending changes to this Marten session

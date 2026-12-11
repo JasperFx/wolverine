@@ -25,3 +25,5 @@ the name in the `Uri` path, allow such names.
 ## Related
 
 - [Endpoint Names That Differ Only in Case](/guide/messaging/transports/#endpoint-names-that-differ-only-in-case)
+
+<AiSkillCallout covers="Wolverine.Configuration.EndpointNameCollisionException" />

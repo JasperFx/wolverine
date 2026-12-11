@@ -48,6 +48,47 @@ internal class SetStatusCodeAndReturnIfEntityIsNullFrame : SyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>
+    ///     GH-6438. The F# form of <see cref="GenerateCode" />. F# has no early <c>return</c>, so the rest of the chain
+    ///     goes in the <c>else</c> branch.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        ValueTypeReturnVariable.TupleVariable? problemDetailsVariable = null;
+        if (_entity?.Creator is MethodCall { ReturnVariable: ValueTypeReturnVariable vrv })
+            problemDetailsVariable = vrv.Inners.FirstOrDefault(v => v.Inner.VariableType == typeof(ProblemDetails));
+
+        var abort = Wolverine.Configuration.FSharpEmitHelpers.AbortExpression(method);
+
+        writer.WriteComment($"{_statusCode} if this required object is null");
+        if (problemDetailsVariable != null)
+            writer.WriteComment($"Take no action if {problemDetailsVariable.Inner.Usage}.Status == 404");
+
+        var condition = $"isNull (box {_entity!.FSharpUsage})";
+        if (problemDetailsVariable != null)
+        {
+            var status = $"{problemDetailsVariable.Inner.FSharpUsage}.{nameof(ProblemDetails.Status)}";
+            condition += $" && not ({status}.HasValue && {status}.Value = 404)";
+        }
+
+        writer.Write($"BLOCK:if {condition} then");
+        writer.Write($"{_httpResponse!.FSharpUsage}.{nameof(HttpResponse.StatusCode)} <- {_statusCode}");
+        writer.Write(abort);
+        writer.FinishBlock();
+
+        writer.Write("BLOCK:else");
+        if (Next != null)
+        {
+            Next.GenerateFSharpCode(method, writer);
+        }
+        else
+        {
+            writer.Write(abort);
+        }
+
+        writer.FinishBlock();
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _entity ??= chain.FindVariable(_entityType);

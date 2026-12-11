@@ -35,9 +35,9 @@ public class SagaDescriptor
     /// strong-typed identifier), reported as a fully-qualified type name
     /// so the descriptor stays JSON-serialisable. Inferred from the
     /// first message in <see cref="Messages"/> that exposes a saga-id
-    /// member; null when Wolverine couldn't determine it (a runtime
-    /// error would also be raised in that case, but the descriptor is
-    /// still useful for diagnostics).
+    /// member; when none does, from the saga's own identity, as its
+    /// persistence provider or Wolverine's saga identity conventions
+    /// determine it (GH-6425). Null only when neither can determine it.
     /// </summary>
     public string? SagaIdType { get; set; }
 

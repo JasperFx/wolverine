@@ -73,6 +73,23 @@ public class MartenFSharpCompileGate
         code.ShouldContain("documentSession.UpdateRevision(shipmentSaga_sagaId, expectedSagaRevision)");
     }
 
+    // GH-6438: a required [Entity] guards the handler in F#, stopping it or throwing when the document is missing
+    [Fact]
+    public void a_required_entity_guards_the_handler_in_fsharp()
+    {
+        var code = MartenFSharpCodegenSample.GenerateCode();
+
+        code.ShouldContain("Wolverine.Runtime.Handlers.EntityIsNotNullGuard<WolverineMartenFSharpSample.Product>.Assert(product, ");
+        code.ShouldContain("if result_of_Assert = Wolverine.HandlerContinuation.Stop then");
+
+        code.ShouldContain("if isNull (box product) then");
+        code.ShouldContain("raise (Wolverine.Persistence.RequiredDataMissingException(\"Unknown Product with identity {Id}\".Replace(\"{Id}\", ");
+
+        // The handler call follows the guard, inside its else branch
+        var guard = code.IndexOf("EntityIsNotNullGuard<WolverineMartenFSharpSample.Product>.Assert(", StringComparison.Ordinal);
+        code.IndexOf("ShowProductHandler.Handle(", StringComparison.Ordinal).ShouldBeGreaterThan(guard);
+    }
+
     // GH-6414: [Deduplicated] chains render as F#: claimed in the Marten transaction (alone and batched), or claimed up
     // front and released by a try/with, with the id from a message member or from the envelope
     [Fact]

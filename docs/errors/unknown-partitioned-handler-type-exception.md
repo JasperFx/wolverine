@@ -23,3 +23,5 @@ most often a copy that sat in the dead letter queue across a deploy and was then
 
 - [Several Handler Types for One Message Type](/guide/messaging/partitioning#several-handler-types-for-one-message-type)
 - [Dead Letter Storage](/guide/durability/dead-letter-storage)
+
+<AiSkillCallout covers="Wolverine.Runtime.Partitioning.UnknownPartitionedHandlerTypeException" />
