@@ -55,6 +55,8 @@
 | Form, file and multipart endpoints on .NET 11 | antiforgery validation only with `AutoAntiforgeryOnFormEndpoints()` or `[ValidateAntiforgery]` | required by default on net11: a cross-site browser request answers 400. net10 is unchanged | `opts.DisableAutoAntiforgeryOnFormEndpoints()` in `MapWolverineEndpoints()`; `RestoreV6Defaults()` doesn't turn it off. See [antiforgery](/guide/http/antiforgery#net-11-on-by-default-for-form-endpoints) |
 | `write-specs` (`WolverineFx.Bobcat.EventModel`): the act of a command example | always `WhenReceived` | `--acts board`: the board's `apiEndpoint`, else an HTTP endpoint for a command a screen triggers, else `WhenReceived` | Pass `--acts message` to keep writing every command as a message received. See [which act a command gets](/guide/command-line#which-act-a-command-gets-acts) |
 | Actors (`Actor`, `EventSourcedActor`, `UseActors()`, `IActorRegistry`) <!-- Jeremy to review --> | not there | new in 7.0, in the **`WolverineFx.Actors`** package. 7.0.0-rc.9 shipped them in core `WolverineFx` | None for 6.x applications. An application that used actors on 7.0.0-rc.9 adds the `WolverineFx.Actors` package reference. See [actors ship in their own package](#actors-ship-in-the-wolverinefx-actors-package) |
+| Runtime-async on .NET 11 (`opts.CodeGeneration.UseRuntimeAsync`) <!-- Jeremy to review --> | not there | on `net11.0`, Wolverine's own assemblies are compiled with C# runtime-async, and so is the handler code Wolverine compiles at runtime (`UseRuntimeAsync` is `true`). Nothing changes on `net10.0`, or for pre-generated code, which your own project compiles | None. Set `opts.CodeGeneration.UseRuntimeAsync = false` if something that hooks async state machines misbehaves; `RestoreV6Defaults()` doesn't change it. See [runtime-async on .NET 11](/guide/codegen#runtime-async-on-net-11) |
+| Open saga counts (`wolverine.sagas.open`, `IWolverineObserver.SagaCounts`) <!-- Jeremy to review --> | not there | on by default: the node that owns each message database's durability agent counts the open instances of every saga type once a minute, without ever creating saga storage | `opts.Durability.SagaCountsEnabled = false` turns it off and `opts.Durability.SagaCountPeriod` changes the period; `RestoreV6Defaults()` doesn't turn it off. See [open saga counts](/guide/logging#open-saga-counts) |
 
 ### Wolverine's analyzers are on by default
 
@@ -242,6 +244,13 @@ loaded (xUnit, NUnit, MSTest, TUnit or Microsoft.Testing.Platform), and it logs 
 runtime as they did in 6.x. To test the pre-generated code itself, set the mode explicitly in that test host.
 :::
 
+<!-- Jeremy to review -->
+The command line is affected too. A plain `dotnet run -- describe` (or `saga-flow`, or `capabilities`) in a project
+with no `launchSettings.json` runs in Production, so it stops with `MissingPreBuiltTypesException` until the code has
+been generated. Run those diagnostics with `--environment Development`. `help`, `codegen`, `wolverine-diagnostics`,
+`event-model`, `describe-event-model`, `scaffold` and `openapi` don't need the generated code. See
+[running the commands outside Development](/guide/command-line#running-the-commands-outside-development).
+
 ### Wolverine.Http defaults that changed in 7.0
 
 Nine Wolverine.Http defaults flipped in 7.0 (GH-5195, GH-5520, GH-5976, GH-6291). They are the rows of the table above
@@ -312,7 +321,7 @@ same-origin browser requests and non-browser clients go through, and a cross-sit
 ProblemDetails. On .NET 10 nothing changes. To keep the 6.x behaviour, call `opts.DisableAutoAntiforgeryOnFormEndpoints()`
 in `MapWolverineEndpoints()`; `RestoreV6Defaults()` doesn't. See [antiforgery](/guide/http/antiforgery#net-11-on-by-default-for-form-endpoints).
 
-### OpenAPI operation ids, summaries and tags in 7.0 {#openapi-operation-ids-summaries-and-tags-in-7-0} <Badge type="tip" text="7.0" />
+### OpenAPI operation ids, summaries and tags in 7.0 <Badge type="tip" text="7.0" /> {#openapi-operation-ids-summaries-and-tags-in-7-0}
 
 <!-- Jeremy to review -->
 
@@ -1512,6 +1521,9 @@ These changed in 6.x minor releases, so `RestoreV6Defaults()` doesn't put them b
 | **Cosmos DB inbox documents are partitioned by message identity** (GH-5059) under `MessageIdentity.IdOnly`, where they were partitioned by destination, so the same id arriving at two addresses is now recognized as a duplicate | 6.51 | Nothing; the container and partition key path are unchanged, and documents written by older versions still drain. Until they have, a redelivery of one of them isn't rejected. See [Cosmos DB](/guide/durability/cosmosdb) |
 | **Omitted HTTP values bind the declared default** (GH-5099): an omitted query string, header or form value binds the parameter's default (`int limit = 50` binds 50, not 0) | 6.51.2 | Nothing; see [Wolverine.Http defaults](#wolverine-http-defaults-that-changed-in-7-0) |
 | **gRPC status codes for concurrency and missing data** (GH-5983): a `JasperFx.ConcurrencyException` (including `StreamLockedException`) answers `Aborted`, an `ExistingStreamIdCollisionException` `AlreadyExists` and a `RequiredDataMissingException` `NotFound`, where all three answered `Internal`. The client maps `Aborted` back to a `ConcurrencyException` | 6.66 | Check gRPC clients that matched on `StatusCode.Internal` for these failures. See [gRPC errors](/guide/grpc/errors) |
+| <!-- Jeremy to review --> **`UseX()` after a named broker configures the default broker** (GH-6065): with no broker name, `TransportCollection.GetOrCreate<T>()`, which `UseRabbitMq()`, `UseAzureServiceBus()` and the other `UseX()` methods call, returns the transport's default broker, where it returned the first broker of that type registered under any name. So `AddNamedRabbitMqBroker(new BrokerName("b"), ...)` followed by `UseRabbitMq()` used to configure broker `b` and never create the default | 6.67 | If an application registers only a named broker and then calls `UseX()`, it now gets a second, default broker. Configure the named broker through its own `AddNamed...Broker()` call instead. See [multiple brokers](/guide/messaging/transports/rabbitmq/multiple-brokers) |
+| <!-- Jeremy to review --> **Tracked session stages run under the session's `Timeout()`** (GH-6376): a stage added with `AddStage()` or `PauseThenCatchUpOnMartenDaemonActivity()` kept the 5 second default whatever `Timeout()` said, and asserted on a timeout even under `DoNotAssertOnTimeout()` | 6.68.2 | Nothing; drop any workaround that ran a catch-up as the main action. See [timeouts](/guide/testing#timeouts-govern-the-whole-session) |
+
 ### `.NET 9.0` support dropped (BREAKING)
 
 Wolverine 7.0 targets **net10.0 and net11.0**. Move your application to .NET 10 or later, or stay on the latest

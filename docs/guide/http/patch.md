@@ -48,7 +48,9 @@ left alone. Members are matched by their JSON names, so the application's naming
 apply. Because the entity is changed in place rather than replaced, it works with EF Core's change tracking as well as
 with the document stores. `ApplyToOrProblem(target)` does the same and turns a patch that cannot be applied -- an
 unknown or read-only member, `null` for a non-nullable value, a value of the wrong type -- into a 422 `ProblemDetails`,
-which stops the request when it is returned from a `Validate` or `Before` method.
+which stops the request when it is returned from a `Validate` or `Before` method. <!-- Jeremy to review --> `ApplyTo()`
+throws a `MergePatchException` for such a patch instead, with every problem in its `Errors`, and without a handler of
+your own that is a 500, so prefer `ApplyToOrProblem()` for anything a client sends.
 
 <!-- Jeremy to review -->
 The OpenAPI description of a `MergePatch<T>` or `JsonPatchDocument<T>` endpoint with a `ProblemDetails` continuation

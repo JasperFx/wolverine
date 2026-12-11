@@ -56,6 +56,13 @@ public static OrderReply Handle(GetOrder request, IOrderStore store)
 Throwing `RpcException` directly remains the escape hatch for status codes or trailers not in
 either table.
 
+<!-- Jeremy to review -->
+The status message is the exception's message. Wolverine's own exceptions end their message with a
+`See https://wolverinefx.io/errors/...` line that points to the [error reference](/errors/). That line is left out of
+the gRPC status message, including the message of a [rich error status](#rich-error-details-opt-in)
+<Badge type="tip" text="7.0" />, so a client gets the message alone while the exception and every log line keep the
+link. Wolverine.HTTP does the same for the `Detail` of the `ProblemDetails` it writes.
+
 ## Overriding the default table
 
 Call `MapException<TException>(StatusCode)` on `WolverineGrpcOptions` inside `AddWolverineGrpc` to

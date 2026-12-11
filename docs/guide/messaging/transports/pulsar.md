@@ -782,7 +782,7 @@ pass none. When the same application also listens to that topic, the listener's 
 same name with `-requeue` appended, because Pulsar refuses a second producer with a name that is already
 connected to the topic.
 
-### Several running instances of one service
+### Several running instances of one service <Badge type="tip" text="7.0" />
 
 Pulsar allows only one connected producer per name on a topic. By default, every running instance of a service
 asks for the same `{ServiceName}-{topic name}`, so the broker refuses every instance after the first. To give

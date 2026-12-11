@@ -357,6 +357,8 @@ saga storage that says it can't complete a tenant's saga. The same tenant-aware 
 * `OrderBy`, which is `ActorQueryOrder.Uri` (by identity, the default), `LastActivityAscending` (least recently
   active first, the list to look at for stuck actors) or `LastActivityDescending` (what's busy right now).
   Actors with the same last activity are ordered by identity, so paging is stable
+* `PageNumber` (from 1, the default) and `PageSize` (100 by default). Each page comes back with the `TotalCount` of
+  every actor that matches <!-- Jeremy to review -->
 
 `QueryAsync()` returns bare `ActorRecord`s. When you want to show where each actor is, `QuerySnapshotsAsync()` returns the
 same page as `ActorSnapshot`s, each with its `Slot` and `OwningNodeNumber`. It reads the node assignments once for the
@@ -426,6 +428,13 @@ While an actor is paused:
 you call them on, so a message sent after `PauseAsync()` returns is held. When you call them on a node that doesn't own
 the slot, it asks the other nodes and waits for the owner to confirm.
 
+<!-- Jeremy to review -->
+If a node doesn't answer within ten seconds, `PauseAsync()` and `ResumeAsync()` still answer `Accepted`, because the
+pause is already on the registry row, and the result's `Message` names the nodes that couldn't be reached. If one of
+them owns the actor's slot, it applies the pause (or the resume) when the slot next starts. `ResumeAsync()` answers
+`Refused` for an actor that isn't paused, and both answer `Refused` in an application with no message store, because
+the pause lives in the registry.
+
 The pause is recorded on the actor's registry row, not just in memory, so it survives a slot handover or a restart. When
 the slot moves, the messages the paused actor was holding go back to the inbox unacknowledged, and the slot's next owner
 reads the pause from the registry before it dispatches anything, so it holds the actor too.
@@ -449,7 +458,9 @@ firing, and its next message loads it again.
 `PurgeTenantAsync(tenantId)` forgets every actor of one tenant <Badge type="tip" text="7.0" />: their registry rows and
 reminders are deleted, and every node in the cluster drops its own in-memory copies of them, along with the reminders
 its slots were holding in memory, so a purged actor's reminder never comes due again. It returns once every live node
-has done that. A message that was already running for one of the tenant's actors still finishes, but it doesn't keep the
+has done that, with the number of registry rows it deleted. <!-- Jeremy to review --> A node that doesn't answer within
+ten seconds is logged as a warning, and it may hold the tenant's actors and their reminders in memory until its slots
+next start. A message that was already running for one of the tenant's actors still finishes, but it doesn't keep the
 actor in memory or register it again, and the reminders it scheduled or moved on are dropped with the rest. The actors' state is left alone in
 the tenant's own storage. Purging isn't a tombstone: a message that reaches a purged actor later loads it from that
 storage like any other message would, and registers it again.
@@ -666,6 +677,14 @@ any node by asking the node that owns the slot. Any `IActorProgressObserver` you
 progress, completes, fails or is cancelled.
 
 <!-- Jeremy to review -->
+Besides `Report()`, a step can count what it skipped with `step.Skip()`, what failed without failing the whole step with
+`step.Fail()`, and anything else under a name of your own with `step.Count("rows", 500)`. `ActorProgress` carries those
+as `Skipped`, `Failed` and `Counters`, along with where the step is (`Step` and `Message`), `StartedAt`,
+`LastProgressAt`, the `NodeNumber` running it, the message's `Attempt` (so a late report from an earlier attempt can be
+dropped), the exception of a step that failed, and its `Transition`: `Started`, `Progressed`, `Completed`, `Failed`,
+`Cancelled` or `Interrupted`.
+
+<!-- Jeremy to review -->
 A step that ends because its token was cancelled by anything other than `CancelStepAsync()` is reported as
 `Interrupted` <Badge type="tip" text="7.0" />, not `Cancelled`. That's the application stopping, or the node giving the
 actor's slot up when the drain timed out. The difference matters to whoever is watching: a cancelled step is over, but
@@ -778,7 +797,7 @@ public class ActorWorkDbContext : DbContext
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/EfCore/efcore_actors_6355.cs#L219-L268' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_efcore_actor_dbcontext' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/EfCore/efcore_actors_6355.cs#L220-L269' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_efcore_actor_dbcontext' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The token has to be a property of the actor class itself. A shadow property, such as the `xmin` column that Npgsql's
@@ -825,7 +844,7 @@ public partial class EfImportActor : Actor
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/EfCore/efcore_actors_6355.cs#L270-L307' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_efcore_stepped_import_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/EfCore/efcore_actors_6355.cs#L271-L308' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_efcore_stepped_import_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 How it works:
@@ -845,8 +864,27 @@ How it works:
 
 A completed actor's registry row is deleted, except for a declared actor, which keeps a `Completed` row so it never runs
 again. `KeepCompletedFor` keeps the rows of completed actors of a type for a while, say as a history of runs, and each
-slot purges its own expired rows. An actor type that keeps its completed saga state with `[RetainWhenCompleted]` keeps
-its registry rows for as long.
+slot purges its own expired rows. An actor type that keeps its completed saga state with `[RetainWhenCompleted]` or
+`opts.Policies.RetainCompletedSagas()` (see [Keeping Completed Sagas](/guide/durability/sagas#keeping-completed-sagas))
+keeps its registry rows for as long, unless `KeepCompletedFor` says otherwise. A declared actor's `Completed` row is never
+purged, whatever `KeepCompletedFor` says.
+
+## Actor Settings <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+Everything else on `UseActors()` has a default you rarely need to change:
+
+| Setting                      | Default    | What it does                                                                                     |
+|------------------------------|------------|--------------------------------------------------------------------------------------------------|
+| `MaxConcurrentActorsPerSlot` | 50         | How many different actors one slot runs at the same time. `ForActor<T>()` can override it for an actor type with slots of its own |
+| `PassivationPollingTime`     | 30 seconds | How often a slot looks for actors that have sat idle longer than their type's `IdleTimeout`      |
+| `LoadBatchSize`              | 100        | How many registered actors a slot loads into memory at a time when it starts                    |
+| `ReminderPollingTime`        | 1 second   | How often a slot looks for reminders that have come due, which is also a reminder's resolution  |
+| `ReminderRetryDelay`         | 30 seconds | How long after a failed reminder message the reminder is delivered again                         |
+| `ExpectProgressWithin`       | none       | The default for how long a [long-running step](#long-running-work) may go without reporting progress |
+
+And per actor type, through `ForActor<T>(x => ...)`: `IdleTimeout`, `KeepCompletedFor`, `ExpectProgressWithin`,
+`MaxConcurrentActorsPerSlot` and `GlobalPartitioned(...)` for slots of its own.
 
 ## Describing Actor Types <Badge type="tip" text="7.0" />
 
@@ -939,6 +977,6 @@ because one series per actor would be unbounded; the id is on spans only.
   cycle. Send messages between actors instead
 * There are no read-only handlers that run beside an actor's mailbox
 * A message type handled by an actor can't also be handled by anything else
-* <!-- Jeremy to review --> There are no streams and no supervision trees. Publish messages (or use a Marten
+* There are no streams and no supervision trees. Publish messages (or use a Marten <!-- Jeremy to review -->
   subscription, or SignalR) where you'd use a stream, and Wolverine's error handling policies per message where you'd
   use a supervisor. See [What's Not Here](/introduction/from-orleans-and-akka#what-s-not-here) for more

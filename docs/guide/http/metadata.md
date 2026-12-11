@@ -123,7 +123,7 @@ From Wolverine 7.0, Swashbuckle gets a readable `operationId` for every Wolverin
 below). The filter above replaces it with `HttpChain.OperationId`, the full `Namespace.Class.Method` name.
 :::
 
-## Operation Ids, Summaries and Tags {#operation-id} <Badge type="tip" text="7.0" />
+## Operation Ids, Summaries and Tags <Badge type="tip" text="7.0" /> {#operation-id}
 
 <!-- Jeremy to review -->
 
@@ -143,6 +143,8 @@ Wolverine 7.0 names each endpoint in the OpenAPI document after its handler meth
 * Otherwise the class and method names, `PlaceOrderEndpoint_Post`.
 * When that still collides, two classes of the same name in different namespaces, the namespace too:
   `OrdersApi_V2_PlaceOrderEndpoint_Post`.
+* When even that collides, such as one method mapped to several routes, every one of them is <!-- Jeremy to review -->
+  numbered, starting at 2: `PlaceOrderEndpoint_Post_2`, `PlaceOrderEndpoint_Post_3`.
 * A versioned endpoint gets its version on the end, `PlaceOrderEndpoint_Post_v2`.
 
 Every `operationId` is unique across the application, and the same whatever order Wolverine discovered the endpoints in.

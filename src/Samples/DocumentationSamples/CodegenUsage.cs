@@ -32,6 +32,22 @@ public class CodegenUsage
         #endregion
     }
 
+    public async Task opt_out_of_runtime_async()
+    {
+        #region sample_opting_out_of_runtime_async_codegen
+        using var host = await Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                // On .NET 11, Wolverine compiles its runtime-generated handler code
+                // with the C# runtime-async feature by default. Turn it off to get
+                // compiler-built async state machines instead, for example for a
+                // profiler or APM agent that hooks async state machines
+                opts.CodeGeneration.UseRuntimeAsync = false;
+            }).StartAsync();
+
+        #endregion
+    }
+
     public async Task use_environment_check_on_expected_prebuilt_types()
     {
         #region sample_asserting_all_pre_built_types_exist_upfront

@@ -245,7 +245,7 @@ client to provide a mechanism to detect any unintentional changes to Wolverine a
 This applies to `codegen write`, `codegen preview`, `describe`, and OpenAPI generation tools such as
 `GetDocument.Insider` (Microsoft.Extensions.ApiDescription.Server). You do **not** need a running
 database or message broker for these commands to succeed.
-<!-- Jeremy to review --> The same goes for Wolverine's own diagnostics: the `wolverine-diagnostics` sub-commands,
+The same goes for Wolverine's own diagnostics: the `wolverine-diagnostics` sub-commands, <!-- Jeremy to review -->
 `saga-flow`, `event-model`, `describe-event-model` and `scaffold`, plus Wolverine.HTTP's `openapi` command.
 `capabilities` is the exception, because it starts the whole application.
 :::
@@ -436,7 +436,7 @@ a fuzzy "contains" match. If the term matches **more than one** type, Wolverine 
 include/exclude rules HIT or MISS, and -- for each method -- whether it satisfies the handler naming and
 signature conventions.
 
-<!-- Jeremy to review --> `codegen-preview` and `describe-routing` start Wolverine in its lightweight mode, while this
+`codegen-preview` and `describe-routing` start Wolverine in its lightweight mode, while this <!-- Jeremy to review -->
 one only builds the host and compiles the handler graph without starting it. Either way, no database or message-broker
 connections are opened.
 
@@ -500,7 +500,7 @@ shipped each command (event-model 6.30, scaffold 6.47, describe-event-model 6.49
 
 ::: tip
 Added with GH-3988 / GH-3990. The design-time Event Modeling viewer that renders this file is
-<!-- Jeremy to review -->Bobcat's `bobcat ui`, or [critterstack](https://github.com/JasperFx/critterstack) on the same
+Bobcat's `bobcat ui`, or [critterstack](https://github.com/JasperFx/critterstack) on the same <!-- Jeremy to review -->
 port; CritterWatch renders the same descriptor live from a running service.
 :::
 
@@ -1171,7 +1171,7 @@ Rule 4 only sees what a handler's signature returns, and what it declares. A mes
 in `OutgoingMessages`, or returned from an HTTP endpoint or a gRPC service isn't evidence, so its handler isn't
 promoted, unless the sending handler declares it with `[Sends]` or `[Schedules]` <Badge type="tip" text="7.0" /> (see
 [Declaring what a method sends or schedules](/guide/durability/sagas#declaring-what-a-method-sends-or-schedules)).
-<!-- Jeremy to review --> Before 7.0, a producer returning `IEnumerable<T>` wasn't evidence either, so a command an automation
+Before 7.0, a producer returning `IEnumerable<T>` wasn't evidence either, so a command an automation <!-- Jeremy to review -->
 issued one at a time came out an `Automation` while the same command issued as a sequence came out with no
 pattern at all.
 

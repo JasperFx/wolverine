@@ -20,6 +20,14 @@ need in a message handler or HTTP endpoint is a read-only copy of an event strea
 instead that has a little bit lighter weight runtime within Polecat.
 :::
 
+::: info Batched loads <Badge type="tip" text="7.0" />
+<!-- Jeremy to review -->
+If a message handler or HTTP endpoint makes more than one batchable read, Wolverine loads them in one batched query on
+Polecat, as it does on Marten. The aggregate loads on this page (by stream id or natural key, with a version or
+exclusively), `[ReadAggregate]`, and `[StreamState]` / `[StreamEvents]` join the batch alongside `[Entity]` and `[All]`
+reads. A lone aggregate load stays a plain fetch. See [Batched Reads](/guide/handlers/persistence#batched-reads).
+:::
+
 The Wolverine + Polecat combination is optimized for efficient and productive development using a [CQRS architecture style](https://martinfowler.com/bliki/CQRS.html) with Polecat's event sourcing support.
 Specifically, let's dive into the responsibilities of a typical command handler in a CQRS with event sourcing architecture:
 
