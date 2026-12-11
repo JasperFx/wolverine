@@ -4,7 +4,9 @@
 
 ## Naming Convention
 
-Wolverine detects FIFO queues by the `.fifo` suffix on the queue name -- this follows the AWS naming requirement. Simply use a queue name ending in `.fifo` when configuring your endpoints:
+Wolverine detects FIFO queues by the `.fifo` suffix on the queue name -- this follows the AWS naming requirement. Only a *trailing* `.fifo` counts as the suffix. A name with `.fifo` anywhere else, such as one derived from a message type named `My.App.FifoOrderPlaced`, is a standard queue name, and its dots become hyphens like any other. The SNS transport treats topic names the same way. <Badge type="tip" text="7.0" /> <!-- Jeremy to review -->
+
+Simply use a queue name ending in `.fifo` when configuring your endpoints:
 
 ```cs
 using var host = await Host.CreateDefaultBuilder()

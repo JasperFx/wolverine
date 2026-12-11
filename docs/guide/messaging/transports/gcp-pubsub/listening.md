@@ -255,9 +255,9 @@ so that traffic spreads over more keys -- raises throughput; raising `MaxOutstan
 Note that this serialisation overlaps with what
 [`PartitionProcessingByGroupId`](/guide/messaging/partitioning) provides in process: both keep messages
 sharing a group id from running concurrently. When ordering is enabled at the subscription, the broker's
-serialisation is the binding one, because the second message never arrives to be partitioned. How the two
-mechanisms should combine for a future native-ack Pub/Sub endpoint is still open -- see
-[#4052](https://github.com/JasperFx/wolverine/issues/4052).
+serialisation is the binding one, because the second message never arrives to be partitioned. The same holds for a
+`NativeAck` listener (`ProcessInParallelWithNativeAcks()`), whose lanes are described in
+[Native Ack Endpoints](/guide/messaging/listeners#native-ack-endpoints). <!-- Jeremy to review -->
 
 ## Requeueing a message
 

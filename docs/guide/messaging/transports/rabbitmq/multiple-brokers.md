@@ -45,3 +45,14 @@ builder.UseWolverine(opts =>
 The `Uri` values for endpoints to the additional broker follows the same rules as the normal usage of the Rabbit MQ
 transport, but the `Uri.Scheme` is the name of the additional broker. For example, connecting to a queue named
 "incoming" at a broker named by `new BrokerName("external")` would be `external://queue/incoming`.
+
+::: warning
+`UseRabbitMq()` always configures the default broker. An application that registers only a named broker with
+`AddNamedRabbitMqBroker()` and then calls `UseRabbitMq()` gets a second, default broker, not more configuration for
+the named one. Configure a named broker through its own `AddNamedRabbitMqBroker()` call. Before 6.67, `UseRabbitMq()`
+in that order configured the named broker. The same applies to the `UseX()` method of every other transport with
+named brokers. <!-- Jeremy to review -->
+:::
+
+Each named broker has its own [dead letter queue recovery](/guide/messaging/transports/rabbitmq/deadletterqueues#recovering-native-dead-letters-to-durable-storage)
+and its own [credential refresh](/guide/messaging/transports/rabbitmq/#rotating-credentials-oauth2-and-iam-tokens) settings. <!-- Jeremy to review -->

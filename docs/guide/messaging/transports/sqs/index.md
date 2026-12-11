@@ -385,7 +385,7 @@ tenant only re-points the axes it actually sets and inherits everything else.
 
 `TenantIdBehavior(...)` controls what happens when a message has a null or unregistered tenant id:
 
-* `DeadLetterUnknownTenants` (the default since 7.0) -- a message with no tenant id goes to the default broker; a message for an unregistered tenant id is moved to dead letter storage and sent nowhere (with no message store, the send throws).
+* `DeadLetterUnknownTenants` (the default since 7.0) -- a message with no tenant id goes to the default broker; a message for an unregistered tenant id is moved to dead letter storage and sent nowhere (with no message store, the send throws). A message *received* with a tenant id that no registered tenant matches is dead lettered too, with an [`UnknownBrokerTenantException`](/errors/unknown-broker-tenant-exception). <!-- Jeremy to review -->
 * `FallbackToDefault` (the 6.x default, restored by `RestoreV6Defaults()`) -- route it to the shared/default connection (the one passed to `UseAmazonSqsTransport`).
 * `TenantIdRequired` -- throw; every message must carry a known tenant id.
 * `IgnoreUnknownTenants` -- silently drop the message.

@@ -56,6 +56,10 @@ public ValueTask EnqueueToQueue(IMessageContext bus)
 
 :::tip
 If you need the command scheduling to be persistent or be persisted across service restarts, you'll need to enable the [message persistence](/guide/durability/) within Wolverine.
+Since 7.0, once a message store is configured, a message scheduled to a buffered (non-durable) local queue is kept in
+the message store and run by the scheduled message poller, so it survives a restart and can be cancelled from any node.
+`opts.Durability.AlwaysMakeScheduledMessagesDurable = false`, or `RestoreV6Defaults()`, keeps it in memory as in 6.x.
+See [Cancelling and Rescheduling Scheduled Messages](/guide/messaging/scheduled-cancellation). <!-- Jeremy to review -->
 :::
 
 The "scheduled execution" feature can be used with local execution within the same application. See [Scheduled Messages](/guide/messaging/message-bus.html#scheduling-message-delivery-or-execution) for more information. Use the `IMessageBus.ScheduleAsync()` extension methods like this:

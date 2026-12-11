@@ -126,6 +126,18 @@ namespace sends its copy to that tenant's retry queue rather than back to the te
 the topic would receive it again. With system queues disabled, the startup warning about subscription requeues covers the
 tenant namespaces' subscriptions too.
 
+### Unknown tenant ids <Badge type="tip" text="7.0" />
+
+`TenantIdBehavior(...)` controls what happens to a message whose tenant id is missing or isn't registered with
+`AddTenantByNamespace()` or `AddTenantByConnectionString()`:
+
+* `DeadLetterUnknownTenants` (the default since 7.0) -- a message with no tenant id goes to the default namespace; a message for an unregistered tenant id is moved to dead letter storage and sent nowhere (with no message store, the send throws). A message *received* with a tenant id that no registered tenant matches is dead lettered too, with an [`UnknownBrokerTenantException`](/errors/unknown-broker-tenant-exception).
+* `FallbackToDefault` (the 6.x default, restored by `RestoreV6Defaults()`) -- send it to the default namespace, and handle a received one as that tenant.
+* `TenantIdRequired` -- throw; every message must carry a known tenant id.
+* `IgnoreUnknownTenants` -- silently drop the message.
+
+See [Broker-per-tenant tenancy is strict in 7.0](/guide/migration#broker-per-tenant-tenancy-is-strict-in-7-0) in the migration guide. <!-- Jeremy to review -->
+
 ## Single Namespace, Topic-per-Tenant Routing <Badge type="tip" text="6.0" />
 
 The configuration above gives every tenant its own Azure Service Bus *namespace*. That topology is the right answer when

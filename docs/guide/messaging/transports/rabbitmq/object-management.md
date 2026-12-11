@@ -179,6 +179,9 @@ using var host = await Host.CreateDefaultBuilder()
 When an endpoint is marked `ExternallyOwned()`, Wolverine will:
 
 * Skip declaring the queue or exchange at startup, regardless of `AutoProvision()`
+* Skip declaring an externally owned queue, or an externally owned dead letter queue, when a listener starts or when
+  the broker cancels its consumer, so a queue declared elsewhere with different arguments doesn't fail the listener
+  with `406 PRECONDITION_FAILED` <Badge type="tip" text="7.0" /> <!-- Jeremy to review -->
 * Skip deleting it during a `resources teardown` (or the JasperFx resource commands)
 * Skip setting up or tearing down any bindings for that resource
 

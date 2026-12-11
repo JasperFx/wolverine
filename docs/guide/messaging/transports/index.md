@@ -28,8 +28,8 @@ provisioning calls, so an attempt already in flight is never interrupted and the
 budget plus one client request timeout.
 
 Before 6.31 there was no clock here at all -- only the count of twenty attempts. Because a single attempt
-costs whatever the broker client's own request timeout is (60 seconds for librdkafka, which backs the Kafka
-transport), an unreachable or degraded broker made host startup take **21 minutes and 38 seconds** to fail,
+costs whatever the broker client's own request timeout is (60 seconds for librdkafka, which backed the Kafka
+transport through 6.x), an unreachable or degraded broker made host startup take **21 minutes and 38 seconds** to fail,
 measured. That is longer than most orchestrator start probes will wait, and it produced a hang rather than
 the error that was already available. Raise the budget if your broker is genuinely slow to accept
 connections at deploy time; lower it if you would rather fail fast and let your orchestrator restart the
@@ -42,7 +42,7 @@ transports carry the queue or topic name in that host, so `sqs://Orders` and `sq
 though SQS treats `Orders` and `orders` as two queues. Wolverine would treat such a pair as one endpoint, so a message
 meant for one could go to the other.
 
-Wolverine refuses to start with such a pair and throws an `EndpointNameCollisionException` that names both endpoints
+Wolverine refuses to start with such a pair and throws an [`EndpointNameCollisionException`](/errors/endpoint-name-collision-exception) that names both endpoints
 and the transport. Rename one of them so the names differ by more than case. Using the same name twice is fine.
 
 | Transport | Names that differ only in case |

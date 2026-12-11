@@ -288,6 +288,8 @@ await bus.SendAsync(new ColorMessage("blue"), new DeliveryOptions { TenantId = "
 
 Wolverine wraps the outbound endpoint in a `TenantedSender` that dispatches on `Envelope.TenantId`, and builds a compound listener that runs one listener per tenant project -- each inbound envelope is stamped with the tenant id of the project it was consumed from. When `AutoProvision()` is enabled, Wolverine provisions the shared topology (topics and subscriptions) on **every** tenant project, not just the default one.
 
+Under `DeadLetterUnknownTenants`, the 7.0 default, a message for a tenant id that no registered tenant matches is moved to dead letter storage instead of being sent, and a message *received* with such a tenant id is dead lettered too, with an [`UnknownBrokerTenantException`](/errors/unknown-broker-tenant-exception). `FallbackToDefault`, which `RestoreV6Defaults()` brings back, behaves as 6.x did. See [Broker-per-tenant tenancy is strict in 7.0](/guide/migration#broker-per-tenant-tenancy-is-strict-in-7-0). <!-- Jeremy to review -->
+
 ::: tip The emulator caveat
 The GCP Pub/Sub emulator ignores credentials and accepts arbitrary project ids with no auth, so per-tenant *projects* are trivially testable on a single emulator (just use distinct project id strings). Per-tenant *credentials*, however, cannot be exercised against the emulator -- test that path against real GCP.
 :::

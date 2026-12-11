@@ -1093,6 +1093,10 @@ carry `reply-requested`, as every Wolverine request does, works exactly as befor
 without a reply subject. `RepliesWith<T>()` also works with `ReceiveRawJson<T>()`. A JetStream consumer's ack
 subject is never mistaken for a reply subject.
 
+The reply goes to the request's native NATS reply subject. A message without a `reply-uri` header, which Wolverine
+senders always write, takes its `Envelope.ReplyUri` from that reply subject, so a plain NATS client that does send
+`reply-requested` gets its answer even without `RepliesWith<T>()`. A `reply-uri` header still wins when there is one. <!-- Jeremy to review -->
+
 ## Interoperability <Badge type="tip" text="7.0" />
 
 ::: tip

@@ -18,6 +18,10 @@ dotnet add package WolverineFx.Kafka
 The Dekaf client speaks only the [KIP-848](https://cwiki.apache.org/confluence/display/KAFKA/KIP-848%3A+The+Next+Generation+of+the+Consumer+Rebalance+Protocol) consumer-group protocol, so the Kafka transport requires a **Kafka 4.0 or later** broker.
 :::
 
+Dekaf on its own only decompresses gzip. The Kafka transport also registers the LZ4, Zstd and Snappy codecs, so a
+listener reads topics written with any of the four codecs, as it did on librdkafka in 6.x. A codec your application
+registers itself, for example with its own compression level, is left alone. <Badge type="tip" text="7.0" /> <!-- Jeremy to review -->
+
 ## Aspire Integration
 
 ::: tip
@@ -68,7 +72,10 @@ opts.UseKafkaUsingNamedConnection("kafka",
 ```
 
 ::: warning
-The configuration in `ConfigureConsumer()` for each topic completely overwrites any previous configuration
+The configuration in `ConfigureConsumer()` for each topic replaces the transport-level consumer configuration
+rather than adding to it. Settings it leaves unset still take the transport's connection settings, group id,
+isolation level and `MaxPollInterval`. Use `ExtendConsumerConfiguration()` to add to the effective configuration
+instead. See [Listener Consumer Settings](#listener-consumer-settings). <!-- Jeremy to review -->
 :::
 
 To connect to Kafka, use this syntax:
@@ -157,8 +164,9 @@ using var host = await Host.CreateDefaultBuilder()
             
             // Override the consumer configuration for only this 
             // topic
-            // This is NOT combinatorial with the ConfigureConsumers() call above
-            // and completely replaces the parent configuration
+            // This replaces the ConfigureConsumers() settings above for this topic,
+            // but anything left unset still inherits the connection settings,
+            // GroupId, IsolationLevel and MaxPollInterval
             .ConfigureConsumer(config =>
             {
                 // This will also set the Envelope.GroupId for any
@@ -203,7 +211,7 @@ using var host = await Host.CreateDefaultBuilder()
         opts.Services.AddResourceSetupOnStartup();
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/Kafka/Wolverine.Kafka.Tests/DocumentationSamples.cs#L15-L144' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bootstrapping_with_kafka' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/Kafka/Wolverine.Kafka.Tests/DocumentationSamples.cs#L15-L145' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bootstrapping_with_kafka' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The `ConfigureClient()` / `ConfigureConsumers()` / `ConfigureProducers()` methods work against Wolverine-owned option types.
@@ -567,6 +575,10 @@ await host.ReplayKafkaTopicAsync(new KafkaReplayRequest
 Start defaults to the beginning of each partition and end defaults to the current high-water mark, so
 omitting the bounds replays the whole topic as it stands. Timestamps are resolved to offsets per partition
 via Kafka's `OffsetsForTimes`.
+
+A replay never creates the topic it reads. It asks for the topic's metadata with auto-creation off, so a missing or
+misspelt topic fails the replay with an `InvalidOperationException` instead of being created by a broker with
+`auto.create.topics.enable` on. <Badge type="tip" text="7.0" /> <!-- Jeremy to review -->
 
 <!-- Jeremy to review -->
 `ReplayKafkaTopicAsync()` needs a started host <Badge type="tip" text="7.0" />. Until the host starts, Wolverine has
@@ -1001,7 +1013,7 @@ public static class KafkaInstrumentation
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/Kafka/Wolverine.Kafka.Tests/DocumentationSamples.cs#L233-L245' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_kafkainstrumentation_middleware' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/Kafka/Wolverine.Kafka.Tests/DocumentationSamples.cs#L234-L246' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_kafkainstrumentation_middleware' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Connecting to Multiple Brokers 
@@ -1032,7 +1044,7 @@ using var host = await Host.CreateDefaultBuilder()
         // Other configuration
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/Kafka/Wolverine.Kafka.Tests/DocumentationSamples.cs#L168-L190' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_multiple_kafka_brokers' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/Kafka/Wolverine.Kafka.Tests/DocumentationSamples.cs#L169-L191' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_multiple_kafka_brokers' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Note that the `Uri` scheme within Wolverine for any endpoints from a "named" Kafka broker is the name that you supply
@@ -1083,7 +1095,7 @@ using var host = await Host.CreateDefaultBuilder()
         opts.ListenToKafkaTopic("colors");
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/Kafka/Wolverine.Kafka.Tests/DocumentationSamples.cs#L195-L229' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_kafka_broker_per_tenant' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/Kafka/Wolverine.Kafka.Tests/DocumentationSamples.cs#L196-L230' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_kafka_broker_per_tenant' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 To route a specific message to a tenant's cluster, stamp the tenant id on the send:
@@ -1107,7 +1119,7 @@ tenant* based on the runtime tenant id. They are independent features and can be
 
 `TenantIdBehavior(...)` controls what happens when a message has a null or unregistered tenant id:
 
-* `DeadLetterUnknownTenants` (the default since 7.0) -- a message with no tenant id goes to the default broker; a message for an unregistered tenant id is moved to dead letter storage and sent nowhere (with no message store, the send throws).
+* `DeadLetterUnknownTenants` (the default since 7.0) -- a message with no tenant id goes to the default broker; a message for an unregistered tenant id is moved to dead letter storage and sent nowhere (with no message store, the send throws). A message *received* with a tenant id that no registered tenant matches is dead lettered too, with an [`UnknownBrokerTenantException`](/errors/unknown-broker-tenant-exception). <!-- Jeremy to review -->
 * `FallbackToDefault` (the 6.x default, restored by `RestoreV6Defaults()`) -- route it to the shared/default cluster (the one passed to `UseKafka`).
 * `TenantIdRequired` -- throw; every message must carry a known tenant id.
 * `IgnoreUnknownTenants` -- silently drop the message.
@@ -1403,7 +1415,7 @@ using var host = await Host.CreateDefaultBuilder()
         
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/Kafka/Wolverine.Kafka.Tests/DocumentationSamples.cs#L149-L163' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_disable_all_kafka_sending' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/Kafka/Wolverine.Kafka.Tests/DocumentationSamples.cs#L150-L164' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_disable_all_kafka_sending' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Publisher Batching

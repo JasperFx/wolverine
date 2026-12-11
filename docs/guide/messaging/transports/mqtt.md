@@ -669,6 +669,8 @@ tenant id of the connection it was consumed from. This mirrors the
 [RabbitMQ](/guide/messaging/transports/rabbitmq/multi-tenancy) and
 [Azure Service Bus](/guide/messaging/transports/azureservicebus/multi-tenancy) broker-per-tenant support.
 
+Under `DeadLetterUnknownTenants`, the 7.0 default, a message for a tenant id that no registered tenant matches is moved to dead letter storage instead of being sent, and a message *received* with such a tenant id is dead lettered too, with an [`UnknownBrokerTenantException`](/errors/unknown-broker-tenant-exception). `FallbackToDefault`, which `RestoreV6Defaults()` brings back, behaves as 6.x did. See [Broker-per-tenant tenancy is strict in 7.0](/guide/migration#broker-per-tenant-tenancy-is-strict-in-7-0). <!-- Jeremy to review -->
+
 ::: warning Unique ClientId per tenant (mandatory)
 MQTT brokers forcibly disconnect a second connection that shares a `ClientId`. Wolverine therefore always gives
 each tenant connection a **unique** `ClientId` derived from the tenant id (`<clientId>-tenant-<tenantId>`), even

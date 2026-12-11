@@ -123,6 +123,18 @@ virtual hosts or brokers for the known tenants. When a message is received at an
 tenant specific operations (with Marten maybe?) and tracks the tenant id across any outgoing messages or responses as well.
 
 
+### Unknown tenant ids <Badge type="tip" text="7.0" />
+
+`TenantIdBehavior(...)` controls what happens to a message whose tenant id is missing or isn't registered with
+`AddTenant()`:
+
+* `DeadLetterUnknownTenants` (the default since 7.0) -- a message with no tenant id goes to the default broker; a message for an unregistered tenant id is moved to dead letter storage and sent nowhere (with no message store, the send throws). A message *received* with a tenant id that no registered tenant matches is dead lettered too, with an [`UnknownBrokerTenantException`](/errors/unknown-broker-tenant-exception).
+* `FallbackToDefault` (the 6.x default, restored by `RestoreV6Defaults()`) -- send it to the default broker, and handle a received one as that tenant.
+* `TenantIdRequired` -- throw; every message must carry a known tenant id.
+* `IgnoreUnknownTenants` -- silently drop the message.
+
+See [Broker-per-tenant tenancy is strict in 7.0](/guide/migration#broker-per-tenant-tenancy-is-strict-in-7-0) in the migration guide. <!-- Jeremy to review -->
+
 If you do not want to use the default virtual host, "/", you should use the UseRabbitMq with the detailed control, so that the initial host is set up as the one you wish to use:
 
 ```cs

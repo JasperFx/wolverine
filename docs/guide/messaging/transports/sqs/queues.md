@@ -40,6 +40,11 @@ opts.UseAmazonSqsTransport()
     .AutoPurgeOnStartup();
 ```
 
+`AutoPurgeOnStartup()` purges the queues initialized as the transport starts and the queues the application listens
+to. A queue the application first sends to later, such as another node's reply queue in a request/reply exchange, is
+not purged when the sender initializes it, so the first message sent to it can't be lost to a purge that is still
+running. <Badge type="tip" text="7.0" /> <!-- Jeremy to review -->
+
 ## Configuring Queue Attributes
 
 Each `AmazonSqsQueue` endpoint exposes a `Configuration` property that is the actual
