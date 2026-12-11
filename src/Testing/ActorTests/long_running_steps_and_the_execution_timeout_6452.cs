@@ -105,9 +105,8 @@ public abstract class long_running_steps_and_the_execution_timeout_6452<TBackend
         // An actor message whose handler does not take an ActorStep keeps the default
         theRuntime.Handlers.ChainFor<CheckTimedStep>()!.DetermineMessageTimeout(options).ShouldBe(1.Seconds());
 
-        // An explicit timeout on a step's handler still applies
-        theRuntime.Handlers.ChainFor<RunExplicitlyTimedStep>()!.DetermineMessageTimeout(options)
-            .ShouldBe(2.Seconds());
+        // An explicit timeout on a step's handler still applies. [MessageTimeout] only reaches the chain when it compiles
+        // on first use, so an_explicit_message_timeout_still_bounds_a_step_and_reports_it_failed checks it end to end
     }
 
     [Fact]
