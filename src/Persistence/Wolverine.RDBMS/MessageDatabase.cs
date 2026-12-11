@@ -368,7 +368,8 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
         {
             // GH-3376: a tenant database's scheduled job polling belongs to this agent, which managed
             // distribution assigns to exactly one node. Main / ancillary stores keep polling from the
-            // node-wide fan-out instead - see StartScheduledJobs() below.
+            // node-wide fan-out instead - see StartScheduledJobs() below. GH-6441: this is the only rule for
+            // who polls; the legacy IAgentFamily in MessageDatabase.Agents.cs builds its agent here too.
             AutoStartScheduledJobPolling = Role == MessageStoreRole.Tenant
         };
     }

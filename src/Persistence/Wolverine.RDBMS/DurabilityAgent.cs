@@ -88,6 +88,14 @@ internal class DurabilityAgent : IAgent
 
     public bool AutoStartScheduledJobPolling { get; set; } = false;
 
+    /// <summary>
+    /// GH-6441. Whether this agent is running a scheduled job poller right now. Each store is meant to have
+    /// exactly one per node that polls it; tests read this to check that
+    /// </summary>
+    internal bool PollsScheduledJobs { get; private set; }
+
+    internal IMessageDatabase Database => _database;
+
     public AgentStatus Status { get; set; } = AgentStatus.Running;
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -258,6 +266,7 @@ internal class DurabilityAgent : IAgent
         if (_scheduledJobTimer != null)
         {
             await _scheduledJobTimer.DisposeAsync();
+            PollsScheduledJobs = false;
         }
 
         if (_recoveryTimer != null)
@@ -429,6 +438,8 @@ internal class DurabilityAgent : IAgent
             new Timer(
                 _ => { _runningBlock.Post(new RunScheduledMessagesOperation(_database, _settings)); },
                 _settings, _settings.ScheduledJobFirstExecution, _settings.ScheduledJobPollingTime);
+
+        PollsScheduledJobs = true;
     }
 
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context,
