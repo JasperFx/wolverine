@@ -142,7 +142,7 @@ public static async Task Handle(DeviceWentQuietOutside quiet, IMessageBus bus, I
     await bus.ScheduleAsync(new CheckDevice(quiet.DeviceId), 15.Minutes(), new DeliveryOptions { GroupId = groupId });
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L237-L251' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_keyed_reminder_outside_an_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L238-L252' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_keyed_reminder_outside_an_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ::: info
@@ -208,7 +208,7 @@ public class DeviceWentQuiet;
 
 public class CheckDeviceHealth;
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L258-L304' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_device_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L259-L305' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_device_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Every message for one device goes to the one node that owns it and waits in that device's own mailbox, so a slow

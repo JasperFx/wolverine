@@ -649,7 +649,9 @@ the others: the Handled row, then the Incoming one, then the Scheduled one. To k
 ### Scheduling reads the registered `TimeProvider`
 
 When the container has a `TimeProvider` registered, Wolverine 7.0 uses it as the application's clock for scheduling
-(GH-6174, GH-6181). With none registered, which is the usual production setup, nothing changes.
+(GH-6174, GH-6181). With none registered, which is the usual production setup, nothing changes. Wolverine 7.0 also
+registers `TimeProvider.System` itself with `TryAddSingleton` (GH-6449), so a handler can take a `TimeProvider`
+argument without the application registering one; a `TimeProvider` the application registers still wins.
 
 - Whether a message is scheduled for later, and when a delay (`ScheduleAsync(message, delay)`, `DelayedFor()`) comes due,
   is decided on that clock.

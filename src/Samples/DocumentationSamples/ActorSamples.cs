@@ -190,7 +190,8 @@ public class WatchedDeviceActor : Actor
 
     public static WatchedDeviceActor Start(StartWatchingDevice command) => new() { Id = command.DeviceId };
 
-    // TimeProvider is injected from the container, so register one (TimeProvider.System, or a FakeTimeProvider in a test)
+    // TimeProvider is injected from the container: TimeProvider.System unless the application registers its own,
+    // like a FakeTimeProvider in a test
     public void Handle(WatchDevice command, TimeProvider time)
     {
         ScheduleReminder("went-quiet", new WatchedDeviceWentQuiet(), time.GetUtcNow().AddMinutes(15));

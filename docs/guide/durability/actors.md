@@ -182,7 +182,7 @@ public class DeviceWentQuiet;
 
 public class CheckDeviceHealth;
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L258-L304' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_device_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L259-L305' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_device_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Everything else is the [saga](/guide/durability/sagas) you already know: the actor's identity comes from the message
@@ -227,7 +227,7 @@ public class VisitorActor : Actor
 
 public record Visit(Guid Id);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L214-L232' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_activated_by_its_first_message' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L215-L233' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_activated_by_its_first_message' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Use `Start` instead when an actor should only be created by one particular message, and `StartOrHandle` when any
@@ -564,8 +564,9 @@ clock when there isn't one. A declared reminder's first occurrence, the next occ
 interval or cron reminder from `ScheduleReminder()`, the retry after `ReminderRetryDelay`, and "now" for
 `FireReminderNowAsync()` are all timed from that clock, and a slot decides from it whether a reminder has come due. When
 a handler computes a one-time reminder's due time itself, take it from the injected `TimeProvider` too, so both sides
-agree. Wolverine doesn't register a `TimeProvider` for you, so a handler can only take one as an argument when one is
-registered in the container, like `TimeProvider.System` in production or a `FakeTimeProvider` in a test: <!-- Jeremy to review -->
+agree. A handler can take a `TimeProvider` as an argument without the application registering one: Wolverine registers
+`TimeProvider.System` with `TryAddSingleton`, so a `TimeProvider` the application registers itself, like a
+`FakeTimeProvider` in a test, still wins: <!-- Jeremy to review -->
 
 <!-- snippet: sample_actor_reminder_on_the_application_clock -->
 <a id='snippet-sample_actor_reminder_on_the_application_clock'></a>
@@ -577,7 +578,8 @@ public class WatchedDeviceActor : Actor
 
     public static WatchedDeviceActor Start(StartWatchingDevice command) => new() { Id = command.DeviceId };
 
-    // TimeProvider is injected from the container, so register one (TimeProvider.System, or a FakeTimeProvider in a test)
+    // TimeProvider is injected from the container: TimeProvider.System unless the application registers its own,
+    // like a FakeTimeProvider in a test
     public void Handle(WatchDevice command, TimeProvider time)
     {
         ScheduleReminder("went-quiet", new WatchedDeviceWentQuiet(), time.GetUtcNow().AddMinutes(15));
@@ -589,7 +591,7 @@ public class WatchedDeviceActor : Actor
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L184-L205' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_reminder_on_the_application_clock' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L184-L206' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_reminder_on_the_application_clock' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 A slot still looks for due reminders every `ReminderPollingTime` of real time, so when a test moves a `FakeTimeProvider`
@@ -678,7 +680,7 @@ public record PauseImport(Guid Id);
 
 public record ResumeImport(Guid Id);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L307-L361' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stepped_import_actor' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L308-L362' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stepped_import_actor' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 **A long-running step.** Sometimes one handler call has to run for a long time with checkpoints of its own, like the
@@ -716,7 +718,7 @@ public record StartBackfill(string Id);
 
 public record RunBackfill(string Id, int Pages);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L364-L394' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_long_running_step' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/ActorSamples.cs#L365-L395' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_long_running_step' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 `IActorRegistry.CancelStepAsync(actor)` cancels the running step right away, because a "please stop" message would just
