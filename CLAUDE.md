@@ -5,7 +5,7 @@
 ## Tech Stack
 
 - **Language**: C# 12+
-- **Frameworks**: .NET 10.0, 11.0 (net9.0 dropped in 7.0, net8.0 in 6.0; 5.x maintained on the `5.0` branch)
+- **Frameworks**: .NET 10.0, 11.0 (net9.0 dropped in 7.0, net8.0 in 6.0; 5.x is end of life)
 - **Build**: MSBuild + Nuke (scripted automation)
 - **Core Dependencies**: JasperFx (runtime compilation), Microsoft.Extensions.*, System.Threading.Tasks.Dataflow
 - **Docs**: Vitepress (in `/docs`)
@@ -277,6 +277,6 @@ When working on specific areas, consult these files:
 
 ## Version
 
-- **5.39.0** — last shipped on the 5.x line (see `Directory.Build.props`).
-- **6.0** — `main` branch ongoing development (JasperFx 2.0-alpha line, net10.0/net11.0).
-- **5.x maintenance** — bug fixes only, off the `5.0` branch.
+- **7.0** — `main` (the .NET 11 release train: JasperFx 3.x, Weasel 10, Marten 10, Polecat 6, Fisher 2; net10.0/net11.0). See `Directory.Build.props` for the current version.
+- **6.x maintenance** — bug fixes only, off the `6.0` branch (net9.0/net10.0); 6.x releases are published with `--ref 6.0`.
+- **5.x** — end of life; no further releases.

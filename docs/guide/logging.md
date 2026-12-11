@@ -1495,8 +1495,3 @@ whose storage does not exist yet (never started, or not migrated) is reported as
 the log. See [Counting Open Sagas](/guide/durability/sagas#counting-open-sagas) for the call
 behind it.
 
-<!-- JEREMY: two policy choices to confirm. (1) Saga counts are ON by default, every minute; CritterWatch 2.0 relies on
-them, but an application with very large saga tables pays a count(*) per saga type per minute on the node that owns the
-main database. Opt-in instead? (2) Conjoined tenancy (Marten/Polecat with multi-tenanted saga documents in one
-database) is counted for the default tenant only: the main database's tenants are not enumerable, and Wolverine's
-store-agnostic document API has no "any tenant" count. Count across all tenants there instead, or per known tenant? -->

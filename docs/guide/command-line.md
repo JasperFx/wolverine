@@ -298,8 +298,6 @@ inspection tools. The first argument names the sub-command:
 | [`describe-handlers`](#describe-handlers) | Why a type is, or is not, discovered as a message handler |
 | `fsharp-coverage` | Which code generation frames can render F# yet (GH-2969), a tally the Wolverine team keeps for the F# support |
 
-<!-- JEREMY: fsharp-coverage has been in the sub-command list since 6.3 but was never documented. Keep the row, or
-leave it out as a team-only tool? -->
 
 ::: tip
 `codegen-preview`, `describe-routing` and `describe-handlers` all work without database or message-broker
@@ -493,7 +491,7 @@ and [Actors and their reminders](/guide/durability/sagas#actors-and-their-remind
 `saga-flow` starts Wolverine in its lightweight mode to read the sagas, so in the Production profile it needs the
 pre-generated code; see [Running the Commands Outside Development](#running-the-commands-outside-development).
 
-## Exporting the Event Model <Badge type="tip" text="6.30" />
+## Exporting the Event Model <Badge type="tip" text="7.0" />
 
 <!-- Jeremy to review: the badges on this section and on "Scaffolding Declared Slices" name the 6.x release that first
 shipped each command (event-model 6.30, scaffold 6.47, describe-event-model 6.49). Say if they should read 7.0. -->
@@ -538,7 +536,7 @@ manifest JasperFx's source generator writes at compile time, so one definition p
 `AddEventModel<T>()` each. Definitions with no `Name` join the application's model. A definition you register
 yourself is not registered twice, and `opts.AutoRegisterEventModelDefinitions = false` turns the discovery off.
 
-To read the model rather than export it, `describe-event-model` (GH-4917) <Badge type="tip" text="6.49" /> prints it by domain and chapter: each
+To read the model rather than export it, `describe-event-model` (GH-4917) <Badge type="tip" text="7.0" /> prints it by domain and chapter: each
 slice's trigger, command, aggregate (and whether it came from a `ForAggregate` default, `NoAggregate()` or a DCB
 decider), the events it emits, what it publishes, reads and produces, the code behind it, its specifications and
 its hotspots, with a summary per chapter. In a terminal it is a tree; redirected, it is plain text to paste into
@@ -1318,7 +1316,7 @@ side, every slice whose published messages or emitted events the named endpoint 
 its far end (a pure relay becomes a `Translation` slice; a command slice that also notifies Stripe stays a command
 slice).
 
-## Scaffolding Declared Slices <Badge type="tip" text="6.47" />
+## Scaffolding Declared Slices <Badge type="tip" text="7.0" />
 
 Once a model is declared over stub types, the `scaffold` command writes an implementation skeleton for every slice
 that is declared but has **no code behind it yet** -- something only the running application can tell, because it
