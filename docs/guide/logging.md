@@ -1192,6 +1192,7 @@ which sets Wolverine users up for being able to export their system’s performa
 | wolverine.inbox.count        | [Observable Gauge](https://opentelemetry.io/docs/specs/otel/metrics/api/#asynchronous-gauge)             | Current number of persisted incoming (inbox) messages. Tagged by `source` and `database`                                                                                                                                                                                                |
 | wolverine.outbox.count       | Observable Gauge                                                                                          | Current number of persisted outgoing (outbox) messages. Tagged by `source` and `database`                                                                                                                                                                                              |
 | wolverine.scheduled.count    | Observable Gauge                                                                                          | Current number of persisted scheduled messages. Tagged by `source` and `database`                                                                                                                                                                                                      |
+| wolverine.sagas.open <Badge type="tip" text="7.0" /> | Observable Gauge | Current number of open (stored, not completed) saga instances, per saga type, summed over the tenants counted against the database. Tagged by `source`, `database` and `wolverine.saga.type`. See [Open Saga Counts](#open-saga-counts) |
 | wolverine.deduplication.outcomes | Counter | Number of messages handled by a `[Deduplicated]` handler, by outcome: `claimed` or `duplicate`. Tagged by `wolverine.deduplication.outcome`, `wolverine.message.type`, `wolverine.message.handler` and `source` only. See [Logical Message Deduplication](/guide/durability/idempotency#metrics-and-tracing) |
 | wolverine.http.deduplication.outcomes | Counter | Number of requests to a `[Deduplicated]` or `[DeduplicatedWithResponse]` endpoint, by outcome. Tagged by `wolverine.deduplication.outcome`, `http.route`, `http.request.method` and `source` only. See [Idempotency Keys](/guide/http/deduplication#metrics-and-tracing) |
 | wolverine.grpc.deduplication.outcomes | Counter | Number of calls to a `[Deduplicated]` gRPC method, by outcome: `claimed` or `duplicate`. Tagged by `wolverine.deduplication.outcome`, `rpc.service`, `rpc.method` and `source` only. See [gRPC deduplication](/guide/grpc/deduplication#metrics-and-tracing) |
@@ -1426,3 +1427,51 @@ in a TSDB. The database is now a `database` **tag** on the canonical `wolverine.
 `sum by (database) (wolverine_inbox_count)` works as expected. Update any dashboards that referenced the old
 per-database instrument names.
 :::
+
+### Open Saga Counts <Badge type="tip" text="7.0" />
+
+<!-- Jeremy to review -->
+
+The same durability metrics sweep that reads the inbox, outbox and scheduled counts also counts the open instances of
+every saga type: the sagas that are stored and not yet completed. They are published two ways:
+
+* The `wolverine.sagas.open` observable gauge (unit `Sagas`), one series per saga type, tagged by `source`, `database`
+  (when the database has a name, as on the queue-depth gauges above) and `wolverine.saga.type`, the saga state type's
+  full name. All three tags are bounded by your configuration. The tenant is **not** a tag; the counts of every tenant
+  kept in a database are summed into that database's series.
+* `IWolverineObserver.SagaCounts(Uri storeUri, IReadOnlyList<SagaCount> counts)`, a sibling of `PersistedCounts` for the
+  same database. Each `SagaCount(string SagaType, string? TenantId, long Count)` carries the tenant, with `null` for the
+  default tenant, so a monitoring tool listening to the observer (CritterWatch does) gets the counts per tenant by push,
+  without a metrics backend.
+
+Which node counts, and against which database, follows the envelope counts exactly:
+
+* The node that owns a message database's durability agent counts against that database, so a cluster counts each
+  database once, and the counts are read from storage, so they are right after a restart.
+* The **main** message database carries the default tenant's counts for every saga storage in the application:
+  lightweight saga tables, Marten, Polecat, Fisher, EF Core, RavenDB, CosmosDB and an ancillary store's sagas alike. The
+  count is the saga storage's own, wherever it keeps the sagas; the `database` tag says which durability agent counted.
+* Under database-per-tenant message storage, each **tenant database** carries the counts of the tenants kept in it,
+  read from that tenant's own saga storage (the tenant's database, a Marten session for the tenant, or the `DbContext`
+  Wolverine builds for the tenant).
+* An ancillary store's own database carries none.
+
+An exact count over a large saga table every few seconds may cost more than you want, so saga counts run on their own,
+longer period:
+
+```cs
+opts.Durability.SagaCountPeriod = 5.Minutes();   // default: 1 minute
+opts.Durability.SagaCountsEnabled = false;       // default: true; turns the saga counts off entirely
+```
+
+Saga counts ride the durability metrics sweep, so they also stop when `DurabilityMetricsEnabled` is false, and an
+application with no message persistence (and so no durability agent) publishes none. A saga type its storage cannot
+count (an event-sourced saga kept `Live`, or a CosmosDB saga sharing the container with other saga types) is left out
+rather than reported as zero. See [Counting Open Sagas](/guide/durability/sagas#counting-open-sagas) for the call
+behind it.
+
+<!-- JEREMY: two policy choices to confirm. (1) Saga counts are ON by default, every minute; CritterWatch 2.0 relies on
+them, but an application with very large saga tables pays a count(*) per saga type per minute on the node that owns the
+main database. Opt-in instead? (2) Conjoined tenancy (Marten/Polecat with multi-tenanted saga documents in one
+database) is counted for the default tenant only: the main database's tenants are not enumerable, and Wolverine's
+store-agnostic document API has no "any tenant" count. Count across all tenants there instead, or per known tenant? -->

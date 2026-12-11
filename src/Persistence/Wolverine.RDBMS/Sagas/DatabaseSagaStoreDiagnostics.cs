@@ -299,6 +299,37 @@ public sealed class DatabaseSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
         }
     }
 
+    // GH-6426: an open saga count is a count(*) over the saga table, in the tenant's own database under database-per-tenant
+    // message storage. A lightweight saga table has no tenant column, so a tenant is refused on any other message store
+    // rather than answered with every tenant's sagas
+
+    public bool SupportsSagaCounts(string sagaTypeName) => sagaIndex().ContainsKey(sagaTypeName);
+
+    public async Task<long> CountSagasAsync(string sagaTypeName, string? tenantId, CancellationToken ct)
+    {
+        if (!sagaIndex().TryGetValue(sagaTypeName, out var definition)) return 0;
+
+        var database = await databaseForAsync(tenantId).ConfigureAwait(false);
+        var conn = database.DataSource.CreateConnection();
+        await conn.OpenAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText =
+                $"select count(*) from {qualifyTableName(database, definition.TableName)}{openOnly(false)}";
+            return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false));
+        }
+        catch (DbException e) when (isMissingTableException(e))
+        {
+            // A declared saga type that has never been persisted has no table yet: no instances (GH-3887)
+            return 0;
+        }
+        finally
+        {
+            await conn.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
     // GH-5558: idle saga diagnostics over the indexed last_modified column
 
     public bool SupportsIdleQueries(string sagaTypeName) => sagaIndex().ContainsKey(sagaTypeName);

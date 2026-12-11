@@ -264,6 +264,40 @@ internal sealed class EFCoreSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
         return retained ? SagaTerminationOutcome.Retained : SagaTerminationOutcome.Deleted;
     }
 
+    // GH-6426: an open saga count is a COUNT over the saga's DbSet, in the DbContext built for the tenant by
+    // Wolverine-managed multi-tenancy. A tenant is refused for a DbContext that is not multi-tenanted, rather than
+    // answered with the main database's sagas
+
+    public bool SupportsSagaCounts(string sagaTypeName) => sagaIndex().ContainsKey(sagaTypeName);
+
+    public async Task<long> CountSagasAsync(string sagaTypeName, string? tenantId, CancellationToken ct)
+    {
+        if (!sagaIndex().TryGetValue(sagaTypeName, out var pair)) return 0;
+
+        using var scope = _services.CreateScope();
+        var tenant = SagaTermination.TenantOf(tenantId);
+        if (tenant != null &&
+            scope.ServiceProvider.GetService(typeof(IDbContextBuilder<>).MakeGenericType(pair.dbContextType)) is null)
+        {
+            throw new DocumentCriteriaNotSupportedException(nameof(DocumentQueryOptions.TenantId),
+                $"{pair.dbContextType.FullNameInCode()} is not multi-tenanted, so there is no DbContext for tenant '{tenant}' to count its sagas in");
+        }
+
+        await using var tenanted = await TenantDbContext.ForAsync(scope, pair.dbContextType, tenant, ct)
+            .ConfigureAwait(false);
+
+        var task = (Task<long>)typeof(EFCoreSagaStoreDiagnostics)
+            .GetMethod(nameof(countOpenAsync), BindingFlags.Static | BindingFlags.NonPublic)!
+            .MakeGenericMethod(pair.sagaType)
+            .Invoke(null, [tenanted.Context, ct])!;
+        return await task.ConfigureAwait(false);
+    }
+
+    private static Task<long> countOpenAsync<TSaga>(DbContext dbContext, CancellationToken ct) where TSaga : class
+    {
+        return openOnly(dbContext, typeof(TSaga), dbContext.Set<TSaga>().AsNoTracking()).LongCountAsync(ct);
+    }
+
     // GH-5558: idle saga diagnostics over the mapped Saga.LastModified property
 
     private const string TenantRefusal =

@@ -223,6 +223,11 @@ public class PersistenceMetricsSweeper
                         var counts = await registration.Store.Admin.FetchCountsAsync().ConfigureAwait(false);
                         registration.Metrics.Counts = counts;
                         _runtime.Observer.PersistedCounts(registration.Store.Uri, counts);
+
+                        // GH-6426: the open saga counts go with the database they are counted against, on their own
+                        // longer period, inside this same fetch so the one-query-at-a-time budget still holds
+                        await registration.Metrics.UpdateSagaCountsAsync(registration.Store, _logger, cancellation)
+                            .ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
                     {

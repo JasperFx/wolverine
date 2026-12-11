@@ -4,6 +4,7 @@ using Wolverine.Configuration;
 using Wolverine.ErrorHandling;
 using Wolverine.Logging;
 using Wolverine.Persistence;
+using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime.Metrics;
 using Wolverine.Runtime.Routing;
 using Wolverine.Transports;
@@ -159,6 +160,22 @@ public interface IWolverineObserver
     /// unaffected. See #3397.
     /// </summary>
     void ConnectionBudget(ConnectionBudgetSnapshot snapshot)
+    {
+        // Default no-op implementation
+    }
+
+    /// <summary>
+    /// GH-6426. The open saga instances counted against one message database by the durability metrics sweep, a
+    /// sibling of <see cref="PersistedCounts"/> for the same <paramref name="storeUri"/>. The node that owns the
+    /// database's durability agent counts, so a cluster reports each database once. The main database carries the
+    /// default tenant's counts (<see cref="SagaCount.TenantId"/> null) for every saga storage, and under
+    /// database-per-tenant message storage each tenant database carries the counts of the tenants kept in it. One entry
+    /// per saga type and tenant that could be counted, zeros included; a saga type its storage cannot count is left
+    /// out. Raised at most once per <c>DurabilitySettings.SagaCountPeriod</c> per database, and only while
+    /// <c>DurabilitySettings.SagaCountsEnabled</c> and <c>DurabilityMetricsEnabled</c> are true. Default no-op so
+    /// existing observers are unaffected.
+    /// </summary>
+    void SagaCounts(Uri storeUri, IReadOnlyList<SagaCount> counts)
     {
         // Default no-op implementation
     }
