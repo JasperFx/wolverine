@@ -1,4 +1,5 @@
 using Oracle.ManagedDataAccess.Client;
+using Weasel.Core.Migrations;
 using Wolverine.ErrorHandling;
 
 namespace Wolverine.Oracle;
@@ -6,7 +7,8 @@ namespace Wolverine.Oracle;
 /// <summary>
 ///     Recognizes Oracle failures that say something about the moment rather than about the message: a
 ///     deadlock, a busy resource, a serialization conflict, or a connection that broke, could not be made or
-///     reached an instance that is starting or shutting down. The same message is expected to succeed later.
+///     reached an instance that is starting or shutting down, or another thread still applying the schema. The
+///     same message is expected to succeed later.
 ///     Opt in with <see cref="TransientOracleFailureExtensions.OnTransientOracleFailure" />.
 /// </summary>
 public static class TransientOracleFailure
@@ -26,7 +28,10 @@ public static class TransientOracleFailure
 
     /// <summary>
     ///     True for an <see cref="OracleException" /> that ODP.NET reports as transient or recoverable, or that
-    ///     carries one of the <see cref="ErrorNumbers" />. Wrapper exceptions, such as EF Core's, are unwrapped
+    ///     carries one of the <see cref="ErrorNumbers" />, and for Weasel's <see cref="MigrationLockTimeoutException" />:
+    ///     another thread in this process held the in-process migration lock for too long, usually because it is
+    ///     waiting on a slow or paused database. A plain <see cref="TimeoutException" /> does not match. Wrapper
+    ///     exceptions, such as EF Core's, are unwrapped
     ///     through <see cref="Exception.InnerException" />. Constraint violations, syntax errors and other
     ///     permanent failures do not match.
     /// </summary>
@@ -35,6 +40,7 @@ public static class TransientOracleFailure
         for (var e = exception; e != null; e = e.InnerException)
         {
             if (e is OracleException oracle && isTransient(oracle)) return true;
+            if (e is MigrationLockTimeoutException) return true;
         }
 
         return false;
