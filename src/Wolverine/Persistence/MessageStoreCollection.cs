@@ -40,6 +40,12 @@ public class MessageStoreCollection : IAgentFamily, IAsyncDisposable
     private ImHashMap<Uri, IMessageStore> _services = ImHashMap<Uri, IMessageStore>.Empty;
     private ImHashMap<Type, IMessageStore> _ancillaryStores = ImHashMap<Type, IMessageStore>.Empty;
     private bool _onlyOneDatabase;
+
+    /// <summary>
+    /// GH-6458. The rebuilt receivers' inbox releases that could not be made in one database, run before the next inbox
+    /// write to it. Shared by every multi-tenanted store and the delegating inbox of this runtime.
+    /// </summary>
+    internal DeferredInboxReleases DeferredReleases { get; } = new();
     
     public MessageStoreCollection(IWolverineRuntime runtime, IEnumerable<IMessageStore> stores, IEnumerable<AncillaryMessageStore> ancillaryMessageStores) 
     {
@@ -49,6 +55,8 @@ public class MessageStoreCollection : IAgentFamily, IAsyncDisposable
         {
             if (store is MultiTenantedMessageStore multiTenanted)
             {
+                // GH-6458. One registry of deferred releases for the runtime, keyed by each database's own store
+                multiTenanted.DeferredReleases = DeferredReleases;
                 _multiTenanted.Add(multiTenanted);
                 _tenantRefreshes[multiTenanted] =
                     new ThrottledTenantRefresh(multiTenanted.Source,

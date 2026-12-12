@@ -1,18 +1,24 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
 namespace Wolverine.Persistence.Durability;
 
 /// <summary>
 /// This is necessary when the Wolverine system has "ancillary" message
 /// stores that are in separate databases
 /// </summary>
-internal class DelegatingMessageInbox : IMessageInbox, IMessageInboxHeartbeat
+internal class DelegatingMessageInbox : IMessageInbox, IMessageInboxHeartbeat, IMessageInboxPerDatabaseRelease
 {
     private readonly IMessageInbox _inner;
     private readonly MessageStoreCollection _stores;
 
-    public DelegatingMessageInbox(IMessageInbox inner, MessageStoreCollection stores)
+    private readonly ILogger _logger;
+
+    public DelegatingMessageInbox(IMessageInbox inner, MessageStoreCollection stores, ILogger? logger = null)
     {
         _inner = inner;
         _stores = stores;
+        _logger = logger ?? NullLogger.Instance;
     }
 
     // GH-5171. Same routing as the writes below: Envelope.Store first, then the inner inbox
@@ -56,9 +62,39 @@ internal class DelegatingMessageInbox : IMessageInbox, IMessageInboxHeartbeat
         return (envelope.Store?.Inbox ?? _inner).IncrementIncomingEnvelopeAttemptsAsync(envelope);
     }
 
-    public Task StoreIncomingAsync(Envelope envelope)
+    public async Task StoreIncomingAsync(Envelope envelope)
     {
-        return (envelope.Store?.Inbox ?? _inner).StoreIncomingAsync(envelope);
+        // GH-6458. A multi-tenanted inbox runs its own databases' deferred releases
+        if (writeTargetFor(envelope.Store) is { } database)
+        {
+            await _stores.DeferredReleases.BeforeWriteAsync(database, envelope).ConfigureAwait(false);
+        }
+
+        await (envelope.Store?.Inbox ?? _inner).StoreIncomingAsync(envelope).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// GH-6458. The single database a write routed to <paramref name="store" /> (or to the inner inbox) lands in, or null
+    /// for a multi-tenanted store, which resolves the tenant's database and runs the deferred release itself
+    /// </summary>
+    private IMessageStore? writeTargetFor(IMessageStore? store)
+    {
+        if (!_stores.DeferredReleases.HasPending) return null;
+
+        var target = store ?? _inner as IMessageStore ?? _stores.Main;
+        return target is MultiTenantedMessageStore ? null : target;
+    }
+
+    /// <summary>
+    /// GH-6458. Each database on its own, so one database that is down doesn't keep a rebuilt listener stopped
+    /// </summary>
+    public async Task<IReadOnlyList<IMessageStore>?> ReleaseIncomingPerDatabaseAsync(int ownerId, Uri receivedAt)
+    {
+        var databases = await _stores.FindAllAsync().ConfigureAwait(false);
+        if (databases.Count < 2) return null;
+
+        return await DeferredInboxReleases.ReleaseEachAsync(_stores.DeferredReleases, databases, ownerId, receivedAt,
+            _logger).ConfigureAwait(false);
     }
 
     // Reached from a batch receipt and, since GH-4319, from the durable local queue's coalesced
@@ -74,13 +110,24 @@ internal class DelegatingMessageInbox : IMessageInbox, IMessageInboxHeartbeat
         var groups = envelopes.GroupBy(x => x.Store).ToList();
         if (groups.Count == 1)
         {
+            if (writeTargetFor(groups[0].Key) is { } database)
+            {
+                await _stores.DeferredReleases.BeforeWriteAsync(database, envelopes).ConfigureAwait(false);
+            }
+
             await (groups[0].Key?.Inbox ?? _inner).StoreIncomingAsync(envelopes);
             return;
         }
 
         foreach (var group in groups)
         {
-            await (group.Key?.Inbox ?? _inner).StoreIncomingAsync(group.ToList());
+            var batch = group.ToList();
+            if (writeTargetFor(group.Key) is { } database)
+            {
+                await _stores.DeferredReleases.BeforeWriteAsync(database, batch).ConfigureAwait(false);
+            }
+
+            await (group.Key?.Inbox ?? _inner).StoreIncomingAsync(batch);
         }
     }
 

@@ -141,7 +141,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         _settings = runtime.DurabilitySettings;
         
         // the check for Stores being null is honestly just because of some tests that use a little too much mocking
-        _inbox = runtime .Stores != null && runtime.Stores.HasAnyAncillaryStores() ? new DelegatingMessageInbox(runtime.Storage.Inbox, runtime.Stores) : runtime.Storage.Inbox;
+        _inbox = runtime .Stores != null && runtime.Stores.HasAnyAncillaryStores() ? new DelegatingMessageInbox(runtime.Storage.Inbox, runtime.Stores, runtime.LoggerFactory.CreateLogger<DelegatingMessageInbox>()) : runtime.Storage.Inbox;
         _logger = runtime.LoggerFactory.CreateLogger<DurableReceiver>();
 
         Uri = endpoint.Uri;
@@ -2404,6 +2404,17 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         // InboxHealthRestarter only gets here once its probe has reached the database.
         if (!_isRebuild) return;
 
+        // GH-6458. That reasoning holds for one database, not for an inbox with a database per tenant: one tenant's
+        // database being down kept the listener stopped for every other tenant (GH-4435). There, each database is
+        // released on its own and the listener starts. A database whose release failed gets a deferred release, which
+        // runs before this node's next inbox write to it at this address, so the sweep still lands before anything is
+        // claimed there. A single database keeps the loop below.
+        if (await tryReleasePerDatabaseAsync().ConfigureAwait(false))
+        {
+            blanket.Succeeded();
+            return;
+        }
+
         for (var attempt = 0; !isStopping; attempt++)
         {
             var pause = ReleaseRetryPauses[Math.Min(attempt, ReleaseRetryPauses.Length - 1)];
@@ -2426,6 +2437,35 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
                 blanket.Succeeded();
                 return;
             }
+        }
+    }
+
+    /// <summary>
+    /// GH-6458. True when the inbox spans several databases and each was released, or its release deferred
+    /// </summary>
+    private async Task<bool> tryReleasePerDatabaseAsync()
+    {
+        if (_inbox is not IMessageInboxPerDatabaseRelease perDatabase) return false;
+
+        try
+        {
+            var deferred = await perDatabase.ReleaseIncomingPerDatabaseAsync(_settings.AssignedNodeNumber, Uri)
+                .ConfigureAwait(false);
+            if (deferred == null) return false;
+
+            if (deferred.Count > 0)
+            {
+                _logger.LogWarning(
+                    "Restarting the listener at {Uri} with the inbox rows this node owns there still to be handed back in {Count} database(s) that are unavailable. Each is handed back before this node's next inbox write to that database. See GH-6458",
+                    Uri, deferred.Count);
+            }
+
+            return true;
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Error releasing the inbox rows at {Uri} database by database. See GH-6458", Uri);
+            return false;
         }
     }
 
