@@ -255,6 +255,32 @@ been generated. Run those diagnostics with `--environment Development`. `help`, 
 `event-model`, `describe-event-model`, `scaffold` and `openapi` don't need the generated code. See
 [running the commands outside Development](/guide/command-line#running-the-commands-outside-development).
 
+### Runtime-async and ReadyToRun on .NET 11 <Badge type="tip" text="7.1" />
+
+On `net11.0`, Wolverine's own assemblies are compiled with the C# *runtime-async* feature, and so is the handler code
+Wolverine compiles at runtime (`opts.CodeGeneration.UseRuntimeAsync` is `true`). See
+[runtime-async on .NET 11](/guide/codegen#runtime-async-on-net-11). Nothing changes on `net10.0`.
+
+JasperFx, Marten 10, Polecat 6 and Fisher 2 ship their `net11.0` assemblies **without** runtime-async, because crossgen2
+failed on their runtime-async methods when an application published with `PublishReadyToRun=true` (JasperFx/jasperfx#1338,
+JasperFx/marten#6222). Wolverine's assemblies were checked for 7.1 (GH-6393) and crossgen2 compiles them, so Wolverine
+keeps runtime-async on. A ReadyToRun publish of a `net11.0` Wolverine application works with no extra settings, and
+Wolverine's CI publishes a ReadyToRun smoke application on every change to keep it that way.
+
+If a future SDK's crossgen2 does reject an assembly, the publish fails with an error that names a method in it. Leave that
+one assembly out of ReadyToRun compilation; it is still JIT compiled at runtime and works as before:
+
+```xml
+<ItemGroup>
+  <!-- Leave one assembly out of ReadyToRun if crossgen2 fails on it -->
+  <PublishReadyToRunExclude Include="Wolverine.dll" />
+</ItemGroup>
+```
+
+If you build Wolverine from source, `-p:WolverineRuntimeAsync=false` compiles its `net11.0` assemblies without
+runtime-async, as the stores do. The generated handler code has its own switch, `opts.CodeGeneration.UseRuntimeAsync`.
+It only affects code compiled at runtime, so it has nothing to do with ReadyToRun.
+
 ### Wolverine.Http defaults that changed in 7.0
 
 Nine Wolverine.Http defaults flipped in 7.0 (GH-5195, GH-5520, GH-5976, GH-6291). They are the rows of the table above

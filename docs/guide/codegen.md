@@ -160,6 +160,13 @@ using var host = await Host.CreateDefaultBuilder()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/CodegenUsage.cs#L37-L48' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_opting_out_of_runtime_async_codegen' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+::: tip ReadyToRun <Badge type="tip" text="7.1" />
+JasperFx, Marten, Polecat and Fisher compile their `net11.0` assemblies without runtime-async because crossgen2 failed on
+them during `PublishReadyToRun`. Wolverine's pass, so they keep it, and an application that publishes with
+`PublishReadyToRun=true` needs no extra settings. See
+[runtime-async and ReadyToRun](/guide/migration#runtime-async-and-readytorun-on-net-11) in the migration guide.
+:::
+
 ## The `WolverineFx.RuntimeCompilation` Package <Badge type="tip" text="5.34" />
 
 Runtime code generation requires a Roslyn-backed `IAssemblyGenerator` to compile the generated C# source into an assembly that Wolverine can load. That implementation ships in `JasperFx.RuntimeCompiler`, which pulls in roughly 100 MB of Roslyn assemblies. For applications that pre-generate all of their handler / middleware code with `TypeLoadMode.Static` and never recompile at runtime, those assemblies are dead weight -- bigger deployment, slower cold start, and incompatible with Native AOT.
