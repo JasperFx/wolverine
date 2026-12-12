@@ -80,9 +80,10 @@ public enum ActorProgressTransition
     /// <summary>
     ///     GH-6334. Ended because its token was cancelled by something other than
     ///     <see cref="IActorRegistry.CancelStepAsync" />: the application stopping, or this node giving the actor's slot
-    ///     up while the step was still running. A step that throws on its cancellation leaves its message uncompleted, so
-    ///     it runs again on the slot's next owner and the step resumes from its own checkpoints. GH-6452: never the
-    ///     execution timeout; a step that runs past an explicit <c>[MessageTimeout]</c> on its handler ends
+    ///     up while the step was still running. GH-6454: the actor runtime never completes an interrupted step's message,
+    ///     whether its handler threw or returned quietly, and nothing the message did is committed. The message runs again
+    ///     on the slot's next owner without counting an attempt, and the step resumes from its own checkpoints. GH-6452:
+    ///     never the execution timeout; a step that runs past an explicit <c>[MessageTimeout]</c> on its handler ends
     ///     <see cref="Failed" /> with a <see cref="TimeoutException" />
     /// </summary>
     Interrupted
@@ -272,6 +273,48 @@ public sealed class ActorStep
         cancel();
     }
 
+    // GH-6454. Whether the message running the step is held for the slot's next owner, decided once: just before the
+    // actor's transaction commits, or when the message ends without reaching that point
+    private bool _decided;
+    private bool _held;
+
+    // Interrupted rather than cancelled from outside or timed out: the application stopping, or a handover
+    private bool wasInterrupted() =>
+        !_cancelledFromOutside && _cancellation.IsCancellationRequested &&
+        (_interrupted || _runtimeCancellation.IsCancellationRequested);
+
+    /// <summary>
+    ///     GH-6454. Whether the message running this step must be left for the slot's next owner instead of completed,
+    ///     however its handler returned, because the step was interrupted. Decided the first time it is asked, so a step
+    ///     that got past the commit is never held afterwards
+    /// </summary>
+    internal bool HoldsMessage()
+    {
+        lock (_locker)
+        {
+            if (!_decided)
+            {
+                _decided = true;
+                _held = wasInterrupted();
+            }
+
+            return _held;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6454. Called just before the actor's transaction commits. An interrupted step throws here, so nothing the
+    ///     message did is committed (the inbox row's mark included) and the runtime hands the message to the slot's next
+    ///     owner without counting an attempt
+    /// </summary>
+    internal void ThrowIfInterrupted()
+    {
+        if (HoldsMessage())
+        {
+            throw new ActorStepInterruptedException(_progress.ActorUri);
+        }
+    }
+
     private void cancel()
     {
         try
@@ -305,7 +348,11 @@ public sealed class ActorStep
             else if (_cancellation.IsCancellationRequested)
             {
                 timedOut = !_interrupted && !_runtimeCancellation.IsCancellationRequested;
-                transition = timedOut ? ActorProgressTransition.Failed : ActorProgressTransition.Interrupted;
+
+                // GH-6454. Interrupted only after its message got past the commit, which then completed it
+                var completedFirst = succeeded && _decided && !_held;
+                transition = timedOut ? ActorProgressTransition.Failed :
+                    completedFirst ? ActorProgressTransition.Completed : ActorProgressTransition.Interrupted;
             }
             else
             {
@@ -503,5 +550,18 @@ internal class ActorStepFrame : SyncFrame
         writer.WriteLine(
             $"let {Step.FSharpUsage} = {typeof(ActorStep).FSharpName()}.{nameof(ActorStep.For)}({_context!.FSharpUsage}, {_cancellation!.FSharpUsage})");
         Next?.GenerateFSharpCode(method, writer);
+    }
+}
+
+/// <summary>
+///     GH-6454. Thrown just before an actor's transaction commits when the message's long-running step was interrupted
+///     (the application stopping, or this node giving the actor's slot up), so nothing the message did is committed. The
+///     actor runtime never puts it through the error policies: the message is handed to the slot's next owner
+/// </summary>
+internal sealed class ActorStepInterruptedException : Exception
+{
+    public ActorStepInterruptedException(string actorUri) : base(
+        $"The long-running step of actor {actorUri} was interrupted, so its message is left for the actor slot's next owner")
+    {
     }
 }

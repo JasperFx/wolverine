@@ -335,6 +335,30 @@ internal sealed class ActorActivation : IActorActivation
     }
 
     /// <summary>
+    ///     GH-6454. Whether the message running now ran a long-running step that was interrupted, so the runtime must not
+    ///     complete it however its handler returned
+    /// </summary>
+    public bool HoldsInterruptedStep()
+    {
+        ActorStep? step;
+        lock (_locker) step = _step;
+
+        return step?.HoldsMessage() ?? false;
+    }
+
+    /// <summary>
+    ///     GH-6454. Called just before the actor's transaction commits: throws when the message's long-running step was
+    ///     interrupted, so nothing it did is committed
+    /// </summary>
+    public void ThrowIfStepInterrupted()
+    {
+        ActorStep? step;
+        lock (_locker) step = _step;
+
+        step?.ThrowIfInterrupted();
+    }
+
+    /// <summary>
     ///     GH-6259. Cancel the running long-running step, from outside the mailbox. False when nothing is running
     /// </summary>
     public bool CancelStep()

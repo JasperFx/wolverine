@@ -266,6 +266,9 @@ public static class ActorExecution
     public static ValueTask FlushRemindersAsync(MessageContext context, Saga? saga, bool isNew,
         CancellationToken cancellation)
     {
+        // GH-6454. The last thing before the actor's transaction commits: an interrupted step commits nothing
+        throwIfStepInterrupted(context);
+
         if (saga is not IActorReminderSource source) return ValueTask.CompletedTask;
 
         var requests = source.TakeReminderRequests();
@@ -286,6 +289,9 @@ public static class ActorExecution
     public static ValueTask FlushEventSourcedRemindersAsync<TActor>(MessageContext context, IEventStream<TActor> stream,
         TActor? actor, object actorId, bool isNew, CancellationToken cancellation) where TActor : EventSourcedSaga
     {
+        // GH-6454. As in FlushRemindersAsync: an interrupted step commits none of its events
+        throwIfStepInterrupted(context);
+
         var requests = (actor as IActorReminderSource)?.TakeReminderRequests();
         if (isCompleted(stream, actor)) return ValueTask.CompletedTask;
 
@@ -294,6 +300,14 @@ public static class ActorExecution
         if (type == null) return ValueTask.CompletedTask;
 
         return flushAsync(context, type, ActorIdentity.IdToString(actorId), requests, isNew, cancellation);
+    }
+
+    // GH-6454. A long-running step interrupted by the application stopping or by a handover throws here, before the
+    // actor's transaction commits, so the message's inbox row is not marked handled with it. The executor then hands the
+    // message to the slot's next owner, whether the step's handler threw or returned quietly
+    private static void throwIfStepInterrupted(MessageContext context)
+    {
+        (context.Envelope?.ActorActivation as ActorActivation)?.ThrowIfStepInterrupted();
     }
 
     private static async ValueTask flushAsync(MessageContext context, ActorType type, string id,

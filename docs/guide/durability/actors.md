@@ -740,8 +740,9 @@ dropped), the exception of a step that failed, and its `Transition`: `Started`, 
 A step that ends because its token was cancelled by anything other than `CancelStepAsync()` is reported as
 `Interrupted` <Badge type="tip" text="7.0" />, not `Cancelled`. That's the application stopping, or the node giving the
 actor's slot up when the drain timed out. The difference matters to whoever is watching: a cancelled step is over, but
-an interrupted step's message runs again on the slot's next owner, as long as the handler didn't complete it, and the
-step picks up from its own checkpoints.
+an interrupted step's message runs again on the slot's next owner, and the step picks up from its own checkpoints. That
+holds however the handler ended, so returning quietly on `step.IsCancellationRequested`, as the sample above does, is
+right for both <Badge type="tip" text="7.1" />. See [Interrupted steps resume on the next owner](#interrupted-steps-resume-on-the-next-owner).
 
 Observers get at most one progress report every 500 milliseconds. A report that arrives inside that window is held
 back, and the latest one held back is published once the window closes, so an observer is never left showing an old
@@ -821,6 +822,33 @@ public async Task Handle(RunBackfill command, ActorStep step)
 `ExpectProgressWithin()`, above, doesn't stop a step either. It tells whoever is watching when a quiet step looks
 stuck. Before 7.0.1 the execution timeout applied to steps too, so a step that ran past it was cancelled and reported
 as `Interrupted` ([#6452](https://github.com/JasperFx/wolverine/issues/6452)).
+
+### Interrupted steps resume on the next owner <Badge type="tip" text="7.1" /> {#interrupted-steps-resume-on-the-next-owner}
+
+Wolverine never completes the message of an interrupted step, however its handler ended. That's a step stopped by the
+application shutting down, or by this node giving the actor's slot up once the drain gave up on it. The handler can
+return quietly on `step.IsCancellationRequested`, as the sample above does, or let the cancellation throw. Either way
+the step's message gets the same treatment:
+
+- Nothing the message did is committed. The actor's state, its reminder changes, its events and the messages waiting
+  in its outbox are dropped, just as they would be if the node crashed in the middle of the step.
+- The message stays in the inbox, and the slot's next owner runs it again. That's another node after a handover, or the
+  next node to start after a shutdown.
+- The run doesn't count as an attempt, and the message doesn't go through its error handling.
+- The step starts again from its own checkpoints, so keep them somewhere the next owner can read them: a table, a
+  cursor, a file on shared storage. The actor's own state doesn't count, because it rolls back with the message.
+
+Everything else ends a step as it did before:
+
+| What | The step's message |
+|------|--------------------|
+| `IActorRegistry.CancelStepAsync(actor)`, with the handler returning quietly | Completes normally. The step is over |
+| Running past an explicit `[MessageTimeout]`, with the handler letting the cancellation throw | Fails, reported with a `TimeoutException`, and goes through the error handling, which counts the attempt |
+| Any other exception | Goes through the error handling, which counts the attempt |
+
+Before 7.1 a handler that returned quietly on an interruption completed its message, so the step never ran again
+([#6454](https://github.com/JasperFx/wolverine/issues/6454)). A handler that threw on the interruption went through the
+error handling like any other failure instead, which counted an attempt and could dead-letter the message.
 
 ## Actors in EF Core <Badge type="tip" text="7.0" />
 

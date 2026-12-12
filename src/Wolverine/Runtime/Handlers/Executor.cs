@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.ObjectPool;
+using Wolverine.Actors;
 using Wolverine.ErrorHandling;
 using Wolverine.Logging;
 using Wolverine.Persistence.Sagas;
@@ -233,6 +234,15 @@ internal class Executor : IExecutor
         }
     }
 
+    // GH-6454. Nothing the message did is kept: its cascades are dropped, as for a failure, and the actor's transaction
+    // never committed
+    private async Task<IContinuation> handBackInterruptedStepAsync(MessageContext context, Envelope envelope)
+    {
+        _tracker.ExecutionFinished(envelope);
+        await context.ClearAllAsync().ConfigureAwait(false);
+        return HandBackInterruptedActorStep.Instance;
+    }
+
     public async Task<IContinuation> ExecuteAsync(MessageContext context, CancellationToken cancellation)
     {
         // Completion continuations report through the tracker this executor resolved — see
@@ -261,6 +271,13 @@ internal class Executor : IExecutor
         {
             await Handler.HandleAsync(context, cts.Token).ConfigureAwait(false);
 
+            // GH-6454. An actor's interrupted long-running step whose handler returned quietly, on a path that never
+            // reached the check before its commit: handed to the slot's next owner, not completed
+            if (InterruptedActorSteps.ShouldHandBack(envelope))
+            {
+                return await handBackInterruptedStepAsync(context, envelope).ConfigureAwait(false);
+            }
+
             if (context.Envelope!.ReplyRequested.IsNotEmpty())
             {
                 await context.AssertAnyRequiredResponseWasGenerated().ConfigureAwait(false);
@@ -280,6 +297,13 @@ internal class Executor : IExecutor
         }
         catch (Exception e)
         {
+            // GH-6454. An actor's interrupted long-running step is not a failure, however it ended: no error policy, no
+            // attempt counted, and the message is handed to the slot's next owner
+            if (InterruptedActorSteps.ShouldHandBack(envelope))
+            {
+                return await handBackInterruptedStepAsync(context, envelope).ConfigureAwait(false);
+            }
+
             _messageFailed(_logger, _messageTypeName, envelope.Id, envelope.Destination!.ToString(), e);
 
             _tracker
