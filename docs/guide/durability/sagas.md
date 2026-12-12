@@ -1937,7 +1937,7 @@ a handful of things to know about this:
 * A saga is stored by its id, so saving one whose id is missing or the default value of its <!-- Jeremy to review -->
   type (`Guid.Empty`, `0`, an empty string) fails with a
   [LightweightSagaStorageException](/errors/lightweight-saga-storage-exception) <Badge type="tip" text="7.0" /> on
-  PostgreSQL, SQL Server, MySQL and Oracle. It's still an `ArgumentOutOfRangeException`, as that error always was
+  PostgreSQL, SQL Server, MySQL, Oracle and SQLite. It's still an `ArgumentOutOfRangeException`, as that error always was
 
 To either control the saga table names or to ensure that the lightweight tables are part of Wolverine's offline database migration
 capabilities, you can manually register saga types at configuration time:
