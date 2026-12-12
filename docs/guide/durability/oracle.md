@@ -172,6 +172,8 @@ builder.UseWolverine(opts =>
 });
 ```
 
+EF Core `DbContext` connections aren't covered. Configure those in your `UseOracle()` options.
+
 ## Oracle Messaging Transport
 
 ::: info

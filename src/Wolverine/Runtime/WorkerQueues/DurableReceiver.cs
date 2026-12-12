@@ -830,6 +830,23 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         await EnqueueAsync(envelope).ConfigureAwait(false);
     }
 
+    /// <summary>
+    ///     GH-6454. The message of an actor's interrupted long-running step: not completed, and its attempt not counted.
+    ///     Its row stays Incoming and owned here, so the drain that interrupted the step hands it to the slot's next owner
+    ///     with everything else it releases, or by id if that release already ran
+    /// </summary>
+    internal ValueTask HandBackAsync(Envelope envelope)
+    {
+        if (_latched)
+        {
+            abandon(envelope);
+            return ValueTask.CompletedTask;
+        }
+
+        // Still receiving here, which an interruption should never leave: run it again here rather than strand its row
+        return EnqueueAsync(envelope);
+    }
+
     public IHandlerPipeline Pipeline { get; } = null!;
 
     public Uri Uri { get; set; }

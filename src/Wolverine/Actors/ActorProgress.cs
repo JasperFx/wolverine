@@ -73,9 +73,10 @@ public enum ActorProgressTransition
     /// <summary>
     ///     GH-6334. Ended because its token was cancelled by something other than
     ///     <c>IActorRegistry.CancelStepAsync()</c>: the application stopping, or this node giving the actor's slot
-    ///     up while the step was still running. A step that throws on its cancellation leaves its message uncompleted, so
-    ///     it runs again on the slot's next owner and the step resumes from its own checkpoints. GH-6452: never the
-    ///     execution timeout; a step that runs past an explicit <c>[MessageTimeout]</c> on its handler ends
+    ///     up while the step was still running. GH-6454: the actor runtime never completes an interrupted step's message,
+    ///     whether its handler threw or returned quietly, and nothing the message did is committed. The message runs again
+    ///     on the slot's next owner without counting an attempt, and the step resumes from its own checkpoints. GH-6452:
+    ///     never the execution timeout; a step that runs past an explicit <c>[MessageTimeout]</c> on its handler ends
     ///     <see cref="Failed" /> with a <see cref="TimeoutException" />
     /// </summary>
     Interrupted
