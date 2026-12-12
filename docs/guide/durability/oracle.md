@@ -149,6 +149,29 @@ await builder.Build().RunAsync();
 
 `WaitFor(oracle)` in the AppHost ensures Oracle is healthy before your service starts. If you are using Entity Framework Core with Oracle, install `Aspire.Oracle.EntityFrameworkCore` and call `builder.AddOracleDatabaseDbContext<MyDbContext>("wolverine")` to register the `DbContext`.
 
+## Rotating Credentials on Connections <Badge type="tip" text="7.1" /> {#rotating-credentials-on-connections}
+
+Wolverine builds its Oracle connections from the connection string you give it. To supply a password or a token that
+isn't in the connection string, use `ConfigureDataSource()`. Wolverine then builds an ODP.NET `OracleDataSource` with
+an `OracleDataSourceBuilder`, runs your callback on the builder first, and opens every connection from that data
+source. This covers the message store, every tenant database, the Oracle messaging transport and the lightweight saga
+storage.
+
+```csharp
+using Oracle.ManagedDataAccess.Client;
+
+builder.UseWolverine(opts =>
+{
+    // No password in the connection string
+    opts.PersistMessagesWithOracle("User Id=orders;Data Source=myhost:1521/ORDERS")
+        .ConfigureDataSource(dataSource =>
+        {
+            // Or UseTokenAuthentication() / UseAccessToken() for OCI IAM or Entra ID tokens
+            dataSource.UsePassword(Environment.GetEnvironmentVariable("ORDERS_DB_PASSWORD")!);
+        });
+});
+```
+
 ## Oracle Messaging Transport
 
 ::: info

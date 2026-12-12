@@ -67,7 +67,7 @@ internal class PostgresqlTenantedMessageStore : ITenantedMessageSource, ITenantS
     {
         PostgresqlMessageStore store;
         // TODO -- do some idempotency so that you don't build two or more stores for the same tenant id
-        var npgsqlDataSource = NpgsqlDataSource.Create(connectionString);
+        var npgsqlDataSource = _persistence.BuildDataSource(connectionString);
         var settings = new DatabaseSettings
         {
             // GH-4805. Tenant databases need the saga serializer options too -- a multi-tenanted

@@ -139,6 +139,48 @@ using var host = await Host.CreateDefaultBuilder()
 
 See [Aspire Integration](/guide/aspire) for the full picture.
 
+## Rotating Credentials on Connections <Badge type="tip" text="7.1" /> {#rotating-credentials-on-connections}
+
+Npgsql asks a data source for the password each time it opens a new physical connection. So if you hand Wolverine an
+`NpgsqlDataSource` built with `NpgsqlDataSourceBuilder.UsePeriodicPasswordProvider()`, rotating credentials such as
+Entra ID or AWS IAM tokens just work. That's what `PersistMessagesWithPostgresql(NpgsqlDataSource)`,
+`PersistMessagesWithPostgresqlUsingDataSourceFromContainer()` and `RegisterStaticTenantsByDataSource()` are for.
+
+When Wolverine builds the data source itself from a connection string, use `ConfigureDataSource()` to configure the
+`NpgsqlDataSourceBuilder` first. Wolverine applies it to the main message store when it is configured with a
+connection string, and to every tenant database it finds by connection string, whether the tenants are static, your
+own `ITenantedSource<string>`, or in the master table. Data sources you pass to Wolverine yourself are left alone.
+
+```csharp
+using Azure.Core;
+using Azure.Identity;
+using Npgsql;
+
+var credential = new DefaultAzureCredential();
+var scopes = new TokenRequestContext(["https://ossrdbms-aad.database.windows.net/.default"]);
+
+builder.UseWolverine(opts =>
+{
+    // No password in the connection string
+    opts.PersistMessagesWithPostgresql("Host=myserver.postgres.database.azure.com;Database=orders;Username=orders-app")
+        .ConfigureDataSource(dataSource =>
+        {
+            // Asks for a new token every 55 minutes, and retries after 5 seconds if that fails
+            dataSource.UsePeriodicPasswordProvider(async (_, cancellation) =>
+            {
+                var token = await credential.GetTokenAsync(scopes, cancellation);
+                return token.Token;
+            }, TimeSpan.FromMinutes(55), TimeSpan.FromSeconds(5));
+        })
+        // The tenant databases listed in the master table get the same callback
+        .UseMasterTableTenancy(_ => { });
+});
+```
+
+The PostgreSQL messaging transport and the NServiceBus and MassTransit interoperability transports open their
+connections from the message store's data source, so they pick this up too. EF Core `DbContext` connections and
+Marten's own data sources are configured in those libraries, not here.
+
 ## Optimizing the Message Store <Badge type="tip" text="5.3" />
 
 For PostgreSQL, Wolverine can partition the inbox table by envelope status, with `incoming`, `scheduled` and `handled`

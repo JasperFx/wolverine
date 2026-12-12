@@ -68,7 +68,7 @@ public class scheduled_message_polling_interval_5750
 
     private static TimeSpan resolvedScheduledPollingInterval(SqlServerQueue queue)
     {
-        var listener = new SqlServerQueueListener(queue, runtime, Substitute.For<IReceiver>(), Servers.SqlServerConnectionString, null);
+        var listener = new SqlServerQueueListener(queue, runtime, Substitute.For<IReceiver>(), new DatabaseSettings { ConnectionString = Servers.SqlServerConnectionString }, null);
         return listener.ScheduledPollingInterval;
     }
 

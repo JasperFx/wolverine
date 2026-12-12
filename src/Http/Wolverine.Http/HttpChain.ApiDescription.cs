@@ -486,6 +486,35 @@ public partial class HttpChain
 
     private void fillQuerystringParameters(ApiDescription apiDescription)
     {
+        // GH-6281: the page and pageSize values a PageRequest binds
+        if (TakesPageRequest)
+        {
+            foreach (var name in new[] { Paging.PageRequest.PageParameter, Paging.PageRequest.PageSizeParameter })
+            {
+                apiDescription.ParameterDescriptions.Add(new ApiParameterDescription
+                {
+                    Name = name,
+                    ModelMetadata = new EndpointModelMetadata(typeof(int)),
+                    Source = BindingSource.Query,
+                    Type = typeof(int),
+                    IsRequired = false
+                });
+            }
+        }
+
+        // GH-6283: the flag that asks for a validate-only request
+        if (TakesValidateOnlyRequests)
+        {
+            apiDescription.ParameterDescriptions.Add(new ApiParameterDescription
+            {
+                Name = ValidateOnlyRequest.QueryParameter,
+                ModelMetadata = new EndpointModelMetadata(typeof(bool)),
+                Source = BindingSource.Query,
+                Type = typeof(bool),
+                IsRequired = false
+            });
+        }
+
         foreach (var querystringVariable in _querystringVariables)
         {
             apiDescription.ParameterDescriptions.Add(

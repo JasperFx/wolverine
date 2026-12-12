@@ -14,6 +14,8 @@ public partial class HttpGraph
     [
         // GH-6274: an explicit [RawBody] (or [FromBody] Stream / PipeReader) wins over every inferred binding
         new RawBodyStrategy(),
+        // GH-6281: ahead of the query string and JSON body strategies, which would otherwise claim the record
+        new PageRequestParameterStrategy(),
         new FromFormAttributeUsage(),
         new FromQueryAttributeUsage(),
         new AsParamatersAttributeUsage(),

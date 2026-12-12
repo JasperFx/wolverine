@@ -38,6 +38,13 @@ public class DatabaseSettings
     public string? ConnectionString { get; set; }
 
     /// <summary>
+    /// GH-6397. Applied to every connection the SQL Server provider creates from <see cref="ConnectionString"/>,
+    /// for example to set <c>SqlConnection.AccessTokenCallback</c>. Set through
+    /// <c>ConfigureConnections()</c> on the SQL Server persistence configuration.
+    /// </summary>
+    internal Action<DbConnection>? ConfigureConnection { get; set; }
+
+    /// <summary>
     /// The database schema holding Wolverine's tables. This has to be a single database identifier;
     /// a multi-part name is rejected here rather than at the point where it produces unusable DDL.
     /// See <see cref="SchemaNameValidation"/> and GH-3997.

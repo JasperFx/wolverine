@@ -85,7 +85,7 @@ public class MultiTenantedQueueListener : IListener, ITenantDatabaseListener, IF
         // GH-5840: never start listening through the store of a tenant that was deregistered
         if (isRemoved(store)) return;
 
-        var listener = new SqlServerQueueListener(_queue, _runtime, _receiver, store.Settings.ConnectionString!, store.Name);
+        var listener = new SqlServerQueueListener(_queue, _runtime, _receiver, store.Settings, store.Name);
         _listeners = _listeners.AddOrUpdate(store.Name, listener);
         _listenerStores = _listenerStores.AddOrUpdate(store.Name, store);
         await listener.StartAsync();

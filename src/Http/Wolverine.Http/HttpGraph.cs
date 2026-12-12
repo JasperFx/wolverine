@@ -33,6 +33,8 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
         new StatusCodePolicy(),
         new ResultWriterPolicy(),
         new StringResourceWriterPolicy(),
+        // GH-6281: a PageRequest parameter plus an IPagedList<T> return
+        new PagedListWriterPolicy(),
         new ContentNegotiationWriterPolicy(),
         new JsonResourceWriterPolicy()
     ];
@@ -57,6 +59,11 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
     }
 
     internal IServiceContainer Container { get; }
+
+    /// <summary>
+    ///     GH-6281. From <see cref="WolverineHttpOptions.Paging" />, set when the endpoints are discovered
+    /// </summary>
+    internal Paging.PagingOptions Paging { get; private set; } = new();
 
     // CritterWatch #396 Phase 4 item 5: HTTP chains need the WolverineOptions to read
     // Tracking.EnableMessageCausationTracking when deciding whether to emit the endpoint-causation frame.
@@ -337,6 +344,7 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
 
     public void DiscoverEndpoints(WolverineHttpOptions wolverineHttpOptions)
     {
+        Paging = wolverineHttpOptions.Paging;
         DefaultDuplicateStatusCode = wolverineHttpOptions.DefaultDuplicateStatusCode;
         DefaultClaimInTransaction = wolverineHttpOptions.DefaultClaimInTransaction;
         ThrowWhenClaimInTransactionFallsBack = wolverineHttpOptions.ThrowWhenClaimInTransactionFallsBack;
@@ -416,6 +424,18 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
 
         // GH-4742. A requirement a policy set is validated here, at startup, and its refusal codes described.
         foreach (var chain in _chains) chain.FinalizeDeduplicatedWithResponse();
+
+        // GH-6283. After the policies and the deduplication requirements, before the OpenAPI metadata is built
+        foreach (var chain in _chains)
+        {
+            chain.ResolveValidateOnly(wolverineHttpOptions);
+            if (chain.ValidateOnlyRequests?.Refusal is { } refusal)
+            {
+                logger.LogInformation(
+                    "HTTP endpoint {Route} refuses validate-only requests (?validateOnly=true) because {Reason}",
+                    chain.RoutePattern?.RawText, refusal);
+            }
+        }
 
         warnAboutDeduplicatedResponsesWithoutStorage(logger);
 

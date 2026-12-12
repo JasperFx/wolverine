@@ -2,6 +2,7 @@ using System.Data;
 using JasperFx.Core;
 using Microsoft.Data.SqlClient;
 using Wolverine.RDBMS;
+using Wolverine.SqlServer.Util;
 
 namespace Wolverine.SqlServer.Transport;
 
@@ -172,10 +173,10 @@ select count(*) from @moved
     ///     lost. GH-6181: <paramref name="now" /> is the application's clock, the one every scheduled time was computed
     ///     from, rather than the database's SYSDATETIMEOFFSET()
     /// </summary>
-    internal static async Task<int> MoveScheduledToReadyQueueAsync(string connectionString, string sql,
+    internal static async Task<int> MoveScheduledToReadyQueueAsync(DatabaseSettings settings, string sql,
         DateTimeOffset now, CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(connectionString);
+        await using var conn = settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         try

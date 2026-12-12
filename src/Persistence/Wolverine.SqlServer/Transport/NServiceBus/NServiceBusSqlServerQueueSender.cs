@@ -3,13 +3,15 @@ using Microsoft.Data.SqlClient;
 using Weasel.SqlServer;
 using Wolverine.Runtime;
 using Wolverine.Transports.Sending;
+using Wolverine.SqlServer.Util;
+using Wolverine.RDBMS;
 
 namespace Wolverine.SqlServer.Transport.NServiceBus;
 
 internal class NServiceBusSqlServerQueueSender : ISender
 {
     private readonly NServiceBusSqlServerQueue _queue;
-    private readonly string _connectionString;
+    private readonly DatabaseSettings _database;
     private readonly NServiceBusSqlServerEnvelopeMapper _mapper;
     private readonly string _sendSql;
     private readonly string _guardedReinsertSql;
@@ -17,7 +19,7 @@ internal class NServiceBusSqlServerQueueSender : ISender
     public NServiceBusSqlServerQueueSender(NServiceBusSqlServerQueue queue, IWolverineRuntime runtime)
     {
         _queue = queue;
-        _connectionString = queue.Parent.Settings.ConnectionString!;
+        _database = queue.Parent.Settings;
         _mapper = queue.BuildMapper(runtime);
         Destination = queue.Uri;
 
@@ -68,7 +70,7 @@ internal class NServiceBusSqlServerQueueSender : ISender
     {
         var row = _mapper.MapOutgoing(envelope, includeAttempts);
 
-        await using var conn = new SqlConnection(_connectionString);
+        await using var conn = _database.CreateSqlConnection();
         await conn.OpenAsync();
         try
         {

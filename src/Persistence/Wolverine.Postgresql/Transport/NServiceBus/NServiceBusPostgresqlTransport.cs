@@ -93,19 +93,29 @@ public class NServiceBusPostgresqlTransport : BrokerTransport<NServiceBusPostgre
     /// </summary>
     internal string ResolveConnectionString(IWolverineRuntime runtime)
     {
+        var store = ResolveStore(runtime);
+        return store.Settings.ConnectionString ?? store.NpgsqlDataSource.ConnectionString;
+    }
+
+    /// <summary>
+    /// The PostgreSQL message store that holds the NServiceBus queue tables, resolved like
+    /// <see cref="ResolveConnectionString"/>
+    /// </summary>
+    internal PostgresqlMessageStore ResolveStore(IWolverineRuntime runtime)
+    {
         if (Store is not null)
         {
-            return Store.Settings.ConnectionString!;
+            return Store;
         }
 
         if (runtime.Storage is PostgresqlMessageStore store)
         {
-            return store.Settings.ConnectionString!;
+            return store;
         }
 
         if (runtime.Storage is MultiTenantedMessageStore mt && mt.Main is PostgresqlMessageStore s)
         {
-            return s.Settings.ConnectionString!;
+            return s;
         }
 
         throw new InvalidOperationException(

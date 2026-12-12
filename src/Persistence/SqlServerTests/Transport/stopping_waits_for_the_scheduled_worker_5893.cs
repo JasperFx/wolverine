@@ -36,7 +36,7 @@ public class stopping_waits_for_the_scheduled_worker_5893
         runtime.DurabilitySettings.Returns(settings);
 
         var listener = new SqlServerQueueListener(queue, runtime, Substitute.For<IReceiver>(),
-            Servers.SqlServerConnectionString, null);
+            new DatabaseSettings { ConnectionString = Servers.SqlServerConnectionString }, null);
 
         await listener.StartAsync();
         (listener.ScheduledWorker != null).ShouldBeTrue();

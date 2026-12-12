@@ -57,6 +57,17 @@ public interface IOracleBackedPersistence
     IOracleBackedPersistence UseSagaSerializerOptions(JsonSerializerOptions options);
 
     /// <summary>
+    /// GH-6397. Configure every Oracle data source Wolverine builds from a connection string: the main message
+    /// store and each tenant database. Wolverine then opens its connections from an ODP.NET
+    /// <c>OracleDataSource</c> built by this <see cref="OracleDataSourceBuilder"/>. Use it to supply a password
+    /// or a token that is not in the connection string, for example with
+    /// <see cref="OracleDataSourceBuilder.UseTokenAuthentication"/> or <see cref="OracleDataSourceBuilder.UseAccessToken"/>
+    /// </summary>
+    /// <param name="configure">Applied to each <see cref="OracleDataSourceBuilder"/> before Wolverine builds it</param>
+    /// <returns></returns>
+    IOracleBackedPersistence ConfigureDataSource(Action<OracleDataSourceBuilder> configure);
+
+    /// <summary>
     /// Override the database schema name for the envelope storage tables (the transactional inbox/outbox).
     /// Default is "WOLVERINE"
     /// </summary>
@@ -221,8 +232,11 @@ internal class OracleBackedPersistence : IOracleBackedPersistence, IWolverineExt
 
         var sagaTables = runtime.Services.GetServices<SagaTableDefinition>().ToArray();
 
-        var dataSource = new OracleDataSource(ConnectionString!);
+        var dataSource = BuildDataSource(ConnectionString!);
         var logger = runtime.LoggerFactory.CreateLogger<OracleMessageStore>();
+
+        // GH-6397. The saga storage opens its connections from this data source when it has a callback
+        if (dataSource.IsConfigured) settings.DataSource = dataSource;
 
         if (UseMasterTableTenancy)
         {
@@ -285,6 +299,25 @@ internal class OracleBackedPersistence : IOracleBackedPersistence, IWolverineExt
     IOracleBackedPersistence IOracleBackedPersistence.OverrideAutoCreateResources(AutoCreate autoCreate)
     {
         AutoCreate = autoCreate;
+        return this;
+    }
+
+    /// <summary>
+    ///     GH-6397. Applied to every data source Wolverine builds from a connection string for this store
+    /// </summary>
+    internal Action<OracleDataSourceBuilder>? DataSourceConfiguration { get; private set; }
+
+    /// <summary>
+    ///     GH-6397. The one place this provider builds a data source from a connection string
+    /// </summary>
+    internal OracleDataSource BuildDataSource(string connectionString)
+    {
+        return new OracleDataSource(connectionString, DataSourceConfiguration);
+    }
+
+    IOracleBackedPersistence IOracleBackedPersistence.ConfigureDataSource(Action<OracleDataSourceBuilder> configure)
+    {
+        DataSourceConfiguration = configure ?? throw new ArgumentNullException(nameof(configure));
         return this;
     }
 

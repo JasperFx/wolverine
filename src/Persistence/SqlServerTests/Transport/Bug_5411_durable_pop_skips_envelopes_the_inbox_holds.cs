@@ -64,7 +64,7 @@ public class Bug_5411_durable_pop_skips_envelopes_the_inbox_holds
         (await queue.CountAsync()).ShouldBe(4);
 
         var receiver = new DurableReceiver(queue, runtime, Substitute.For<IHandlerPipeline>());
-        var listener = new SqlServerQueueListener(queue, runtime, receiver, Servers.SqlServerConnectionString, null);
+        var listener = new SqlServerQueueListener(queue, runtime, receiver, new Wolverine.RDBMS.DatabaseSettings { ConnectionString = Servers.SqlServerConnectionString }, null);
 
         return (queue, listener, duplicate, others);
     }

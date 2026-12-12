@@ -66,9 +66,9 @@ public sealed partial class WolverineOptions
         // GH-5201: three transport defaults read V6DefaultsRestored when the transport starts: SQS
         // ExtendVisibilityWhileHandling, Kafka idempotent producers and RabbitMQ DrainWaitForPrefetch.
 
-        // GH-5139: 7.0 identifies an inbox row by envelope id and destination (MessageIdentity.IdAndDestination),
-        // 6.x by envelope id alone. Nothing to assign: the MessageIdentity getter reads Durability.V6DefaultsRestored,
-        // set above, so an explicit setting still wins.
+        // GH-5139: nothing to assign. 7.0 kept 6.x's inbox identity, the envelope id alone
+        // (DurabilitySettings.MessageIdentity defaults to MessageIdentity.IdOnly, #5938), so there is no 6.x default
+        // to put back. IdAndDestination stays an explicit opt-in.
 
         // GH-5192 / GH-5511: new database queue tables get deterministic ordering, and SQL Server's throughput layout,
         // in 7.0. Each database transport (PostgreSQL, SQL Server, MySQL, Oracle, SQLite) reads V6DefaultsRestored when

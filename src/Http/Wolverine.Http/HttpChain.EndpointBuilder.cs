@@ -359,7 +359,12 @@ public partial class HttpChain : IEndpointConventionBuilder
             return;
         }
 
-        Metadata.Produces(200, ResourceType, "application/json");
+        // GH-6281: a paged response is described as what its writer writes, the envelope by default
+        var describedType = TryFindPagedListElementType(out var pagedElementType)
+            ? _parent.Paging.Writer.DescribeResponseType(pagedElementType!)
+            : ResourceType;
+
+        Metadata.Produces(200, describedType, "application/json");
 
         // 404 unless this endpoint opted into an empty 204 for a null response body. Resolved by
         // ResolveMissingResponseBody() before this runs, and the same value the response writer emits,

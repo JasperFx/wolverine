@@ -124,6 +124,32 @@ public static IStorageAction<Todo> Delete([Entity] Todo todo)
 <!-- endSnippet -->
 
 
+### Rotating Credentials on the Master Database <Badge type="tip" text="7.1" />
+
+When Wolverine builds the master message database's data source from `MainDatabaseConnectionString`, `ConfigureDataSource`
+runs on its `NpgsqlDataSourceBuilder` first. Use it for credentials that rotate, such as Entra ID or AWS IAM tokens.
+The tenant databases' data sources belong to Marten's tenancy, so configure those in Marten. A `MasterDataSource` you
+supply yourself is used as it is.
+
+<!-- snippet: sample_marten_master_database_credential_callback -->
+<a id='snippet-sample_marten_master_database_credential_callback'></a>
+```cs
+m.ConfigureDataSource = builder =>
+{
+    Interlocked.Increment(ref configured);
+    builder.UsePeriodicPasswordProvider((_, _) =>
+    {
+        Interlocked.Increment(ref passwordRequests);
+        return ValueTask.FromResult(password);
+    }, 5.Minutes(), 1.Seconds());
+};
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/MultiTenancy/master_database_credential_callback_6397.cs#L61-L71' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_marten_master_database_credential_callback' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`AncillaryMartenIntegration` has the same `ConfigureDataSource` for an ancillary store's `MainConnectionString`. See
+[rotating credentials](/guide/durability/postgresql#rotating-credentials-on-connections) for the PostgreSQL message store.
+
 ## Conjoined Multi-Tenancy
 
 First, let's try just "conjoined" multi-tenancy where there's still just one database for Marten. From the tests, here's

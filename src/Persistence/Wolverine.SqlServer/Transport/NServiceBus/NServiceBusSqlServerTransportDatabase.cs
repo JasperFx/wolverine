@@ -9,6 +9,7 @@ using Weasel.Core.Migrations;
 using Weasel.SqlServer;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
+using Wolverine.SqlServer.Util;
 
 namespace Wolverine.SqlServer.Transport.NServiceBus;
 
@@ -25,7 +26,7 @@ public class NServiceBusSqlServerTransportDatabase : DatabaseBase<SqlConnection>
     internal static SqlConnection BuildConnection(IWolverineRuntime runtime)
     {
         var transport = runtime.Options.NServiceBusSqlServerTransport();
-        return new SqlConnection(transport.ResolveConnectionString(runtime));
+        return transport.ResolveSettings(runtime).CreateSqlConnection();
     }
 
     public NServiceBusSqlServerTransportDatabase(IWolverineRuntime runtime) : base(

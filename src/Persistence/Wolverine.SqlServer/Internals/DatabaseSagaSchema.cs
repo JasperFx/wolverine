@@ -10,6 +10,7 @@ using Weasel.SqlServer;
 using Weasel.SqlServer.Tables;
 using Wolverine.RDBMS;
 using Wolverine.RDBMS.Sagas;
+using Wolverine.SqlServer.Util;
 
 namespace Wolverine.SqlServer.Internals;
 // GH-4805. "Publinternal": technically public, not part of the supported surface. It is public only
@@ -87,7 +88,7 @@ public class DatabaseSagaSchema<TId, TSaga> : IDatabaseSagaSchema<TId, TSaga> wh
     {
         if (HasChecked || _settings.AutoCreate == AutoCreate.None) return;
 
-        await using var conn = new SqlConnection(_settings.ConnectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         var migration = await SchemaMigration.DetermineAsync(conn, cancellationToken, Table);

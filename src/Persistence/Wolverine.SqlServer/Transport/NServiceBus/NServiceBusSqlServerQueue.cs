@@ -8,6 +8,7 @@ using Wolverine.Configuration;
 using Wolverine.Runtime;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
+using Wolverine.SqlServer.Util;
 
 namespace Wolverine.SqlServer.Transport.NServiceBus;
 
@@ -166,7 +167,7 @@ public class NServiceBusSqlServerQueue : Endpoint, IBrokerQueue
     // resource model / db-assert; not on the message hot path.
     public async ValueTask<bool> CheckAsync()
     {
-        await using var conn = new SqlConnection(Parent.Settings.ConnectionString);
+        await using var conn = Parent.Settings.CreateSqlConnection();
         await conn.OpenAsync();
         try
         {
@@ -181,7 +182,7 @@ public class NServiceBusSqlServerQueue : Endpoint, IBrokerQueue
 
     public async ValueTask SetupAsync(ILogger logger)
     {
-        await using var conn = new SqlConnection(Parent.Settings.ConnectionString);
+        await using var conn = Parent.Settings.CreateSqlConnection();
         await conn.OpenAsync();
         try
         {
@@ -195,7 +196,7 @@ public class NServiceBusSqlServerQueue : Endpoint, IBrokerQueue
 
     public async ValueTask TeardownAsync(ILogger logger)
     {
-        await using var conn = new SqlConnection(Parent.Settings.ConnectionString);
+        await using var conn = Parent.Settings.CreateSqlConnection();
         await conn.OpenAsync();
         try
         {
@@ -209,7 +210,7 @@ public class NServiceBusSqlServerQueue : Endpoint, IBrokerQueue
 
     public async ValueTask PurgeAsync(ILogger logger)
     {
-        await using var conn = new SqlConnection(Parent.Settings.ConnectionString);
+        await using var conn = Parent.Settings.CreateSqlConnection();
         await conn.OpenAsync();
         try
         {
@@ -232,7 +233,7 @@ public class NServiceBusSqlServerQueue : Endpoint, IBrokerQueue
 
     public async Task<long> CountAsync()
     {
-        await using var conn = new SqlConnection(Parent.Settings.ConnectionString);
+        await using var conn = Parent.Settings.CreateSqlConnection();
         await conn.OpenAsync();
         try
         {
@@ -255,7 +256,7 @@ public class NServiceBusSqlServerQueue : Endpoint, IBrokerQueue
     /// </summary>
     internal async Task<bool> ExistsAsync()
     {
-        await using var conn = new SqlConnection(Parent.Settings.ConnectionString);
+        await using var conn = Parent.Settings.CreateSqlConnection();
         await conn.OpenAsync();
         try
         {

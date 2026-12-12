@@ -5,13 +5,15 @@ using Weasel.SqlServer;
 using Wolverine.RDBMS.Transport;
 using Wolverine.Runtime;
 using Wolverine.Transports;
+using Wolverine.SqlServer.Util;
+using Wolverine.RDBMS;
 
 namespace Wolverine.SqlServer.Transport.NServiceBus;
 
 internal class NServiceBusSqlServerQueueListener : DatabaseListener
 {
     private readonly NServiceBusSqlServerQueue _queue;
-    private readonly string _connectionString;
+    private readonly DatabaseSettings _database;
     private readonly NServiceBusSqlServerEnvelopeMapper _mapper;
     private readonly NServiceBusSqlServerQueueSender _sender;
     private readonly string _receiveSql;
@@ -25,7 +27,7 @@ internal class NServiceBusSqlServerQueueListener : DatabaseListener
             queue.PollingInterval ?? runtime.DurabilitySettings.ScheduledJobPollingTime)
     {
         _queue = queue;
-        _connectionString = queue.Parent.Settings.ConnectionString!;
+        _database = queue.Parent.Settings;
         _mapper = queue.BuildMapper(runtime);
         _sender = new NServiceBusSqlServerQueueSender(queue, runtime);
         _reinsertBudget = runtime.DurabilitySettings.DrainTimeout;
@@ -78,7 +80,7 @@ OUTPUT deleted.Id, deleted.Headers, deleted.Body;";
     {
         if (_queue.ReceivesInTransaction) return await popInReceiveTransactionAsync(token);
 
-        await using var conn = new SqlConnection(_connectionString);
+        await using var conn = _database.CreateSqlConnection();
         await conn.OpenAsync(token);
 
         try
@@ -111,7 +113,7 @@ OUTPUT deleted.Id, deleted.Headers, deleted.Body;";
     /// </summary>
     private async Task<IReadOnlyList<Envelope>> popInReceiveTransactionAsync(CancellationToken token)
     {
-        var conn = new SqlConnection(_connectionString);
+        var conn = _database.CreateSqlConnection();
         SqlTransaction? tx = null;
 
         try

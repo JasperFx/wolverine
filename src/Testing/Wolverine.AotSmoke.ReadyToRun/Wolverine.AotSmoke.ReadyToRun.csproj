@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+    <PropertyGroup>
+        <!-- net10.0 as well only so the pinned `-f net10.0` solution build has something to build (CLAUDE.md,
+             NETSDK1005). The CIAotSmoke lane publishes net11.0. -->
+        <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <IsPackable>false</IsPackable>
+
+        <!--
+        GH-6393. ReadyToRun smoke for runtime-async.
+
+        Wolverine's net11.0 assemblies are compiled with the C# runtime-async feature (Directory.Build.props,
+        WolverineRuntimeAsync). JasperFx, Marten, Polecat and Fisher turned theirs off for the .NET 11 release
+        because crossgen2 failed on runtime-async methods during PublishReadyToRun (jasperfx#1338,
+        marten#6222). Wolverine's were checked in GH-6393 and pass, so they stay on; this lane is what keeps
+        that true. CIAotSmoke publishes this project for net11.0 with PublishReadyToRun=true, so a crossgen2
+        failure on any Wolverine assembly referenced below fails the publish, and then runs the binary with
+        expect-ready-to-run, which asserts the assemblies really are ReadyToRun images with runtime-async
+        methods in them, and dispatches one message and serves one HTTP request.
+
+        The references beyond Wolverine.Http are here only so crossgen2 compiles them.
+        -->
+        <InvariantGlobalization>true</InvariantGlobalization>
+    </PropertyGroup>
+
+    <!-- Mirrors Directory.Build.props: the smoke asserts runtime-async methods only when the build put them there -->
+    <PropertyGroup Condition="'$(WolverineRuntimeAsync)' != 'false' And '$(TargetFramework)' == 'net11.0'">
+        <DefineConstants>$(DefineConstants);WOLVERINE_RUNTIME_ASYNC</DefineConstants>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\..\Wolverine.RuntimeCompilation\Wolverine.RuntimeCompilation.csproj" />
+        <ProjectReference Include="..\..\Http\Wolverine.Http\Wolverine.Http.csproj" />
+        <ProjectReference Include="..\..\Http\Wolverine.Http.Marten\Wolverine.Http.Marten.csproj" />
+        <ProjectReference Include="..\..\Persistence\Wolverine.Marten\Wolverine.Marten.csproj" />
+        <ProjectReference Include="..\..\Persistence\Wolverine.Postgresql\Wolverine.Postgresql.csproj" />
+        <ProjectReference Include="..\..\Persistence\Wolverine.SqlServer\Wolverine.SqlServer.csproj" />
+        <ProjectReference Include="..\..\Persistence\Wolverine.EntityFrameworkCore\Wolverine.EntityFrameworkCore.csproj" />
+        <ProjectReference Include="..\..\Transports\RabbitMQ\Wolverine.RabbitMQ\Wolverine.RabbitMQ.csproj" />
+        <ProjectReference Include="..\..\Transports\Kafka\Wolverine.Kafka\Wolverine.Kafka.csproj" />
+    </ItemGroup>
+
+</Project>

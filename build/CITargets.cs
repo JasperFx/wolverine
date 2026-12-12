@@ -1735,6 +1735,13 @@ partial class Build
             // regression it exists to catch.
             lane(failures, "Wolverine.AI.AotSmoke", () => runJitAotSmoke("Wolverine.AI.AotSmoke"));
 
+            // ─── GH-6393: ReadyToRun on net11.0, with runtime-async ───
+            //
+            // Wolverine's net11.0 assemblies are compiled with runtime-async, which JasperFx, Marten, Polecat and
+            // Fisher turned off because crossgen2 failed on it during PublishReadyToRun (jasperfx#1338, marten#6222).
+            // Wolverine's pass, so they stay on; this lane fails the moment crossgen2 rejects one of them.
+            lane(failures, "Wolverine.AotSmoke.ReadyToRun", runReadyToRunLane);
+
             // ─── AOT smoke #3 (GH-4287): the first REAL native image ───
             //
             // Does a real PublishAot and executes the produced binary, asserting the full boot plus one
@@ -1855,6 +1862,25 @@ partial class Build
 
         DotNet($"build {project} --configuration {Configuration} --framework net10.0");
         DotNet($"run --project {project} --no-build --configuration {Configuration} --framework net10.0");
+    }
+
+    /// <summary>
+    ///     GH-6393. Publish Wolverine.AotSmoke.ReadyToRun for net11.0 with PublishReadyToRun and run it. The
+    ///     publish fails if crossgen2 rejects a Wolverine assembly; the run asserts the images really are
+    ///     ReadyToRun with runtime-async methods in them.
+    /// </summary>
+    void runReadyToRunLane()
+    {
+        const string projectName = "Wolverine.AotSmoke.ReadyToRun";
+        var project = RootDirectory / "src" / "Testing" / projectName / $"{projectName}.csproj";
+        var output = RootDirectory / "src" / "Testing" / projectName / "bin" / "ready-to-run";
+
+        DotNet(
+            $"publish {project} --configuration {Configuration} --framework net11.0 --use-current-runtime --self-contained false -p:PublishReadyToRun=true --output {output}");
+
+        var binaryName = EnvironmentInfo.IsWin ? $"{projectName}.exe" : projectName;
+        ProcessTasks.StartProcess(output / binaryName, "expect-ready-to-run", workingDirectory: RootDirectory)
+            .AssertZeroExitCode();
     }
 
     /// <summary>

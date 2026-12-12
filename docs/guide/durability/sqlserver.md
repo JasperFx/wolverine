@@ -257,6 +257,52 @@ await builder.Build().RunAsync();
 
 `WaitFor(sqlserver)` in the AppHost ensures SQL Server is healthy before your service starts, so Wolverine's schema setup runs against an available database.
 
+## Rotating Credentials on Connections <Badge type="tip" text="7.1" /> {#rotating-credentials-on-connections}
+
+SQL Server connections are pooled and short-lived, so a rotating credential works if SqlClient can ask for it each
+time it opens a new physical connection. For the common Entra ID cases, put the authentication mode in the connection
+string (`Authentication=Active Directory Default`, `Active Directory Managed Identity` and so on), and SqlClient gets
+and renews the tokens itself.
+
+When you need something else, such as an Azure `TokenCredential` for a specific identity, use
+`ConfigureConnections()`. Wolverine calls it for every `SqlConnection` it creates from a connection string, before the
+connection is opened. That covers the message store, every tenant database, and the SQL Server messaging transport.
+This example sets `SqlConnection.AccessTokenCallback` from a `TokenCredential`:
+
+```csharp
+using Azure.Core;
+using Azure.Identity;
+using Microsoft.Data.SqlClient;
+
+var credential = new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId("<client id>"));
+var scopes = new TokenRequestContext(["https://database.windows.net/.default"]);
+
+builder.UseWolverine(opts =>
+{
+    // No user or password in the connection string
+    opts.PersistMessagesWithSqlServer("Server=tcp:myserver.database.windows.net;Database=orders;Encrypt=True")
+        .ConfigureConnections(connection =>
+        {
+            // SqlClient calls this when it opens a new physical connection
+            connection.AccessTokenCallback = async (_, cancellation) =>
+            {
+                var token = await credential.GetTokenAsync(scopes, cancellation);
+                return new SqlAuthenticationToken(token.Token, token.ExpiresOn);
+            };
+        })
+        .EnableMessageTransport(transport => transport.AutoProvision());
+});
+```
+
+If you use `UseSqlServerPersistenceAndTransport()`, call `ConfigureConnections()` on the expression it returns. It is
+the same setting.
+
+The callback applies to connections Wolverine creates. It does not reach:
+
+* `DbContext` connections when you use EF Core. Configure those in your `UseSqlServer()` options.
+* The connections Weasel opens to create a missing tenant database, which EF Core multi-tenancy can ask for.
+* The Polecat integration, which takes its connection strings from Polecat.
+
 ## Sql Server Messaging Transport
 
 ::: info

@@ -4,13 +4,14 @@ using Weasel.SqlServer;
 using Wolverine.Configuration;
 using Wolverine.RDBMS;
 using Wolverine.Runtime.Serialization;
+using Wolverine.SqlServer.Util;
 
 namespace Wolverine.SqlServer.Transport;
 
 internal class SqlServerQueueSender : ISqlServerQueueSender
 {
     private readonly SqlServerQueue _queue;
-    private readonly string _connectionString;
+    private readonly DatabaseSettings _database;
 
     private readonly string _moveFromOutgoingToQueueSql;
     private readonly string _moveFromOutgoingToScheduledSql;
@@ -21,15 +22,15 @@ internal class SqlServerQueueSender : ISqlServerQueueSender
     private readonly string _moveOrWriteToScheduledTableSql;
 
     // Strictly for testing
-    public SqlServerQueueSender(SqlServerQueue queue) : this(queue, queue.Parent.Settings.ConnectionString!, null)
+    public SqlServerQueueSender(SqlServerQueue queue) : this(queue, queue.Parent.Settings, null)
     {
         Destination = queue.Uri;
     }
 
-    public SqlServerQueueSender(SqlServerQueue queue, string connectionString, string? databaseName)
+    public SqlServerQueueSender(SqlServerQueue queue, DatabaseSettings database, string? databaseName)
     {
         _queue = queue;
-        _connectionString = connectionString ?? throw new ArgumentNullException(nameof(connectionString));
+        _database = database ?? throw new ArgumentNullException(nameof(database));
 
         Destination = SqlServerQueue.ToUri(queue.Name, databaseName);
 
@@ -124,7 +125,7 @@ END CATCH
         // does not depend on WasPersistedInInbox, which the pop does not set.
         var owner = _queue.Parent.Storage?.Durability.AssignedNodeNumber;
 
-        await using var conn = new SqlConnection(_connectionString);
+        await using var conn = _database.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
         try
         {
@@ -196,7 +197,7 @@ END CATCH
     /// </summary>
     public async Task MoveOrWriteToQueueAsync(Envelope envelope, CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(_connectionString);
+        await using var conn = _database.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         try
@@ -230,7 +231,7 @@ END CATCH
 
     public async Task MoveFromOutgoingToQueueAsync(Envelope envelope, CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(_connectionString);
+        await using var conn = _database.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         try
@@ -266,7 +267,7 @@ END CATCH
         if (!envelope.ScheduledTime.HasValue)
             throw new InvalidOperationException("This envelope has no scheduled time");
 
-        await using var conn = new SqlConnection(_connectionString);
+        await using var conn = _database.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         try
@@ -305,7 +306,7 @@ END CATCH
 
     public async Task SendAsync(Envelope envelope, CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(_connectionString);
+        await using var conn = _database.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         try

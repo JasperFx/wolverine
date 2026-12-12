@@ -9,6 +9,7 @@ using Wolverine.RDBMS;
 using Wolverine.RDBMS.Sagas;
 using Wolverine.Runtime;
 using Wolverine.SqlServer.Persistence;
+using Wolverine.SqlServer.Util;
 
 namespace Wolverine.SqlServer;
 
@@ -76,7 +77,9 @@ internal class SqlServerTenantedMessageStore : ITenantedMessageSource, ITenantSt
             ConnectionString = connectionString,
             Role = MessageStoreRole.Tenant,
             ScheduledJobLockId = _persistence.ScheduledJobLockId,
-            SchemaName = _persistence.EnvelopeStorageSchemaName
+            SchemaName = _persistence.EnvelopeStorageSchemaName,
+            // GH-6397. Tenant connections get the same callback as the main database
+            ConfigureConnection = SqlServerConnections.Wrap(_persistence.ConnectionConfiguration)
         };
 
         store = new SqlServerMessageStore(settings, _runtime.Options.Durability,

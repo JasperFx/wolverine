@@ -1376,6 +1376,28 @@ public abstract partial class HttpHandler
         return context.Response.WriteAsJsonAsync(body, _jsonOptions, context.RequestAborted);
     }
 
+    /// <summary>
+    ///     GH-6281. Write a page of results from an endpoint that takes a <see cref="Paging.PageRequest" />: the RFC 8288
+    ///     <c>Link</c> headers, then the body through <see cref="Paging.PagingOptions.Writer" />. A null page is an empty
+    ///     <paramref name="missingStatusCode" />
+    /// </summary>
+    public Task WritePagedListAsync<T>(HttpContext context, JasperFx.Pagination.IPagedList<T>? page, int missingStatusCode = 404)
+    {
+        if (page == null)
+        {
+            context.Response.StatusCode = missingStatusCode;
+            return Task.CompletedTask;
+        }
+
+        var paging = _options.Paging;
+        if (paging.WriteLinkHeaders)
+        {
+            context.Response.Headers.Link = Paging.PageLinks.Build(context.Request, page);
+        }
+
+        return paging.Writer.WriteAsync(context, page, _jsonOptions);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Task WriteProblems(ProblemDetails details, HttpContext context)
     {

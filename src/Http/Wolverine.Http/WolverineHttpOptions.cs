@@ -514,6 +514,21 @@ public class WolverineHttpOptions
     public bool ConditionalRequestsOnAllEndpoints { get; set; }
 
     /// <summary>
+    ///     GH-6283. Let callers send <c>?validateOnly=true</c> to every endpoint, as if each carried
+    ///     <see cref="ValidateOnlyAttribute" />. A validate-only request runs authorization, the validation middleware,
+    ///     tenant detection and the endpoint's <c>Load</c> and <c>Validate</c> methods, then answers with an empty 204
+    ///     without running the endpoint, committing anything or sending messages. An endpoint with a <c>Before</c>
+    ///     method, or with deduplication, answers a validate-only request with a 400 instead. Off by default.
+    /// </summary>
+    public bool ValidateOnlyRequests { get; set; }
+
+    /// <summary>
+    ///     GH-6281. The default and maximum page size for <see cref="Paging.PageRequest" /> parameters, and the writer for
+    ///     an endpoint that takes one and returns an <c>IPagedList&lt;T&gt;</c>
+    /// </summary>
+    public Paging.PagingOptions Paging { get; } = new();
+
+    /// <summary>
     ///     GH-6278. RFC 9110 content negotiation for every endpoint, as
     ///     <see cref="ContentNegotiation.NegotiateMediaTypesAttribute" /> does for one: the <c>Accept</c> header picks
     ///     among an endpoint's <c>[Writes]</c> writers by quality, wildcards and structured suffixes, with a 406 when

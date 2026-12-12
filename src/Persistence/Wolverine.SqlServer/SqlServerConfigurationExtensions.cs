@@ -211,7 +211,7 @@ public static class SqlServerConfigurationExtensions
     {
         // GH-3226: forward the message-store role so apps that already have an event-store-backed Main
         // (Marten / Polecat) can register this transport's persistence as Ancillary instead of a second Main.
-        options.PersistMessagesWithSqlServer(connectionString, schema, role);
+        var persistence = (SqlServerBackedPersistence)options.PersistMessagesWithSqlServer(connectionString, schema, role);
 
         options.Services.AddTransient<IDatabase, SqlServerTransportDatabase>();
 
@@ -220,6 +220,9 @@ public static class SqlServerConfigurationExtensions
             ConnectionString = connectionString,
             SchemaName = schema ?? "dbo"
         }, transportSchema);
+
+        // GH-6397. Lets SqlServerPersistenceExpression.ConfigureConnections() reach the message store
+        persistence.AttachTransport(transport);
         
         options.Transports.Add(transport);
 
