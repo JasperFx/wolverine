@@ -417,6 +417,18 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
         // GH-4742. A requirement a policy set is validated here, at startup, and its refusal codes described.
         foreach (var chain in _chains) chain.FinalizeDeduplicatedWithResponse();
 
+        // GH-6283. After the policies and the deduplication requirements, before the OpenAPI metadata is built
+        foreach (var chain in _chains)
+        {
+            chain.ResolveValidateOnly(wolverineHttpOptions);
+            if (chain.ValidateOnlyRequests?.Refusal is { } refusal)
+            {
+                logger.LogInformation(
+                    "HTTP endpoint {Route} refuses validate-only requests (?validateOnly=true) because {Reason}",
+                    chain.RoutePattern?.RawText, refusal);
+            }
+        }
+
         warnAboutDeduplicatedResponsesWithoutStorage(logger);
 
         _endpoints.AddRange(_chains.Select(x => x.BuildEndpoint(wolverineHttpOptions.WarmUpRoutes)));

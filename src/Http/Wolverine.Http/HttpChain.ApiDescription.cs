@@ -486,6 +486,19 @@ public partial class HttpChain
 
     private void fillQuerystringParameters(ApiDescription apiDescription)
     {
+        // GH-6283: the flag that asks for a validate-only request
+        if (TakesValidateOnlyRequests)
+        {
+            apiDescription.ParameterDescriptions.Add(new ApiParameterDescription
+            {
+                Name = ValidateOnlyRequest.QueryParameter,
+                ModelMetadata = new EndpointModelMetadata(typeof(bool)),
+                Source = BindingSource.Query,
+                Type = typeof(bool),
+                IsRequired = false
+            });
+        }
+
         foreach (var querystringVariable in _querystringVariables)
         {
             apiDescription.ParameterDescriptions.Add(

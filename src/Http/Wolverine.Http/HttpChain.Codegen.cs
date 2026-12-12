@@ -263,6 +263,9 @@ public partial class HttpChain
         // GH-6273: the If-Match check ahead of the endpoint, the ETag ahead of the writers
         applyConditionalRequests();
 
+        // GH-6283: the validateOnly flag check, first in the method
+        applyValidateOnlyCheck();
+
         // Add frames for any writers
         if (ResourceType != typeof(void))
         {
@@ -388,6 +391,12 @@ public partial class HttpChain
             }
 
             yield return frame;
+        }
+
+        // GH-6283: after every check, before the endpoint (and its constructor) runs
+        if (TakesValidateOnlyRequests)
+        {
+            yield return new ValidateOnlyStopFrame();
         }
 
         foreach (var f in _parent.Container.TryCreateConstructorFrames(new MethodCall[]{this.Method}))
