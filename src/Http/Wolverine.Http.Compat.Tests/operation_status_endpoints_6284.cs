@@ -250,3 +250,39 @@ public class operation_status_endpoints_6284 : IAsyncLifetime
     }
 #endif
 }
+
+/// <summary>GH-6284: what Wolverine refuses at startup, with a message that says what to do</summary>
+public class operation_status_endpoint_refusals_6284
+{
+    private static async Task<Exception> refusalOf(Type endpointType)
+    {
+        return await Should.ThrowAsync<Exception>(async () =>
+        {
+            await using var host = await CompatHost.For(
+                configureHttp: opts => opts.CustomizeHttpEndpointDiscovery(q =>
+                    q.Includes.WithCondition("The refused endpoint", t => t == endpointType)),
+                configureWolverine: opts => opts.Discovery.IncludeType<ReportJob>());
+        });
+    }
+
+    [Fact]
+    public async Task a_saga_that_does_not_report_its_status()
+    {
+        var refusal = await refusalOf(typeof(SagaWithNoStatusEndpoint));
+        refusal.ToString().ShouldContain("does not implement IOperationStatus<TResult>");
+    }
+
+    [Fact]
+    public async Task a_status_route_without_an_id()
+    {
+        var refusal = await refusalOf(typeof(StatusRouteWithoutIdEndpoint));
+        refusal.ToString().ShouldContain("must have an '{id}' parameter");
+    }
+
+    [Fact]
+    public async Task a_starting_route_that_already_has_an_id()
+    {
+        var refusal = await refusalOf(typeof(RouteWithIdAlreadyEndpoint));
+        refusal.ToString().ShouldContain("already has an '{id}' parameter");
+    }
+}

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Wolverine.Attributes;
 
 namespace Wolverine.Http.Compat.Tests;
 
@@ -101,4 +102,35 @@ public class HeaderUserAuthentication : AuthenticationHandler<AuthenticationSche
         var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, user.ToString())], SchemeName);
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
     }
+}
+
+// Mapped only by the startup refusal tests
+public class SagaWithNoStatus : Saga
+{
+    public string Id { get; set; } = null!;
+}
+
+[WolverineIgnore]
+public static class SagaWithNoStatusEndpoint
+{
+    [WolverinePost("/refused/no-status")]
+    public static (AcceptedOperation<SagaWithNoStatus>, SagaWithNoStatus) Post(StartReport command) =>
+        (new AcceptedOperation<SagaWithNoStatus>(command.ReportId), new SagaWithNoStatus { Id = command.ReportId });
+}
+
+[WolverineIgnore]
+public static class StatusRouteWithoutIdEndpoint
+{
+    [WolverinePost("/refused/no-id")]
+    [OperationStatusEndpoint("/refused/status")]
+    public static (AcceptedOperation<ReportJob>, ReportJob) Post(StartReport command) =>
+        (new AcceptedOperation<ReportJob>(command.ReportId), new ReportJob { Id = command.ReportId });
+}
+
+[WolverineIgnore]
+public static class RouteWithIdAlreadyEndpoint
+{
+    [WolverinePost("/refused/{id}/reports")]
+    public static (AcceptedOperation<ReportJob>, ReportJob) Post(string id) =>
+        (new AcceptedOperation<ReportJob>(id), new ReportJob { Id = id });
 }

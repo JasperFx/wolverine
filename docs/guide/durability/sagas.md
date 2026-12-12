@@ -489,6 +489,13 @@ public class StartReservationHandler
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/SagaExample.cs#L69-L89' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_return_saga_from_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+### Starting a Saga over HTTP with a Status Endpoint <Badge type="tip" text="7.1" />
+
+An HTTP endpoint that starts a long-running saga can answer `202 Accepted` with a `Location` at a status endpoint that
+Wolverine generates. The endpoint returns `AcceptedOperation<TSaga>`, and the saga implements
+`IOperationStatus<TResult>`, which reports whether it is running, completed with a result, or failed with a
+`ProblemDetails`. See [Long-Running Operations and Status Endpoints](/guide/http/operation-status).
+
 ## Method Conventions
 
 ::: tip
