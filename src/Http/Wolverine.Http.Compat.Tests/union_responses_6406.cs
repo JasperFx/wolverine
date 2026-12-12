@@ -120,7 +120,7 @@ public class union_responses_6406 : IAsyncLifetime
         ex.Message.ShouldContain(nameof(SeatHeld));
         ex.Message.ShouldContain(nameof(SeatInvalid));
         ex.Message.ShouldContain("NSwag cannot describe several bodies for one status code");
-        ex.Message.ShouldContain("https://github.com/JasperFx/wolverine/issues/6413");
+        ex.Message.ShouldContain("WolverineHttpOptions.UnionOneOfFiltersRegistered (GH-6413)");
         ex.Message.ShouldContain("[JsonDerivedType]");
     }
 
@@ -157,7 +157,7 @@ public class union_responses_6406_with_swashbuckle
         var refusal = ex.FindInnerException<InvalidOperationException>(x => x.Message.Contains("Swashbuckle"));
         refusal.ShouldNotBeNull(ex.ToString());
         refusal.Message.ShouldContain(nameof(SeatOutcome));
-        refusal.Message.ShouldContain("issues/6413");
+        refusal.Message.ShouldContain(nameof(WolverineHttpOptions.UnionOneOfFiltersRegistered));
     }
 
     [Fact]

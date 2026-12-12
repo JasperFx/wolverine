@@ -12,8 +12,9 @@ namespace Wolverine.Http.Metadata;
 ///     GH-6406. A union response may have several cases on one status code, each written as it is. Endpoint metadata
 ///     lists every case type on that status code, but the ApiExplorer description carries one response type per status
 ///     code, so the document describes only the first case. This replaces that schema with a <c>oneOf</c> of every case
-///     on the status code. Swashbuckle and NSwag have no equivalent yet, so such a union is refused while either one is
-///     registered (GH-6413).
+///     on the status code. For Swashbuckle and NSwag, an application copies the equivalent filter from the guide and sets
+///     <see cref="WolverineHttpOptions.UnionOneOfFiltersRegistered" />; otherwise such a union is refused while either one
+///     is registered (GH-6413).
 /// </summary>
 internal sealed class UnionSharedStatusResponseTransformer : IOpenApiOperationTransformer
 {
