@@ -215,6 +215,9 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
 
             // GH-6406. Several union cases on one status code are described as oneOf
             options.AddOperationTransformer(new Wolverine.Http.Metadata.UnionSharedStatusResponseTransformer(options));
+
+            // GH-6284. The 202 of an AcceptedOperation links to its generated status endpoint
+            options.AddOperationTransformer(new Wolverine.Http.Metadata.OperationStatusLinkTransformer());
         });
 #endif
 
