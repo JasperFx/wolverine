@@ -200,3 +200,217 @@ the JIT, so a CoreCLR probe proves nothing.
 - ILC substitutes `RuntimeFeature.IsDynamicCodeSupported` with `false` and removes the guarded branch, and
   the IL3050 analyzer honours the same guard — so guarding a reflective close with it both fixes the
   native image and lets the suppression be deleted rather than reworded (GH-4811).
+
+## Which gate: the candidates measured (2026-12-12, `main` at `d8ee2632c`)
+
+The second half of GH-4810: given the audit above, which CI-time gate would actually have caught this
+class? Every candidate below was measured or prototyped on current `main`, and every one is judged
+against the same historical list. The constraint throughout: no design may infer runtime behaviour by
+reading method bodies (IL, decompilation, or Roslyn body analysis). A gate may check **declared**
+structure, such as attributes, interfaces and call sites, or **observe** what actually ran.
+
+### Where each historical failure actually ran
+
+This table is what decides the analyzer question, and it comes straight from the stack traces in the
+issues, not from reasoning.
+
+| Bug | Failing operation | Entered from | In the issue's "policy" entry set? |
+|---|---|---|---|
+| #4752 | `CloseAndBuildAs` → `RegisterEventsFrame<T>` (constructor trimmed) | `AggregateHandling.Apply`, then a lambda passed to `UseReturnAction` and invoked synchronously | yes, but only if the analyzer knows when `UseReturnAction` calls its lambda |
+| #4778 site 1 | `CloseAndBuildAs` → `Applier<UpdatedAggregate>` | **`HttpChain` constructor** → `applyAttributesAndConfigureMethods` | **no** |
+| #4778 site 2 | `CloseAndBuildAs` → `FetchLatestByGuid<T>` | `IResponseAware.ConfigureResponse`, from the same constructor | **no** |
+| #4803 | `CloseAndBuildAs` → `ApplyAncillaryStoreFrame<T>`, `CreateTenantedDbContext<T>` | `IPersistenceFrameProvider.ApplyTransactionSupport` | yes |
+| #4805 blocker 1 | `EnrollAndFetchSagaStorageFrame<Guid, TSaga>`: value type, root inert | `SagaPersistenceChainPolicy.Apply` → a frame provider through its interface | yes, through interface dispatch |
+| #4805 blocker 2 | generic **virtual** method `SagaSchemaFor<TSaga, TId>`: not a reflective close at all | message handling, not startup | no |
+| fisher#384 | identity member trimmed; `MakeGenericMethod` → `BuildTypedProvider<TDoc, TId>` | Fisher's `StorageFor<T>`, another repository | no |
+| #4847 | `CloseAndBuildAs` → `EmptyMessageRouter<IAotFisherMarkerOp>` (interface argument, no `typeof` token) | **`WolverineRuntime.StartAsync`** → `PrepopulateRoutingCache` | **no** |
+| #4848 | `CloseAndBuildAs` → `EmptyMessageRouter<Guid>` (value type) | **`WolverineRuntime.StartAsync`** → `PrepopulateRoutingCache` | **no** |
+
+**The dividing line is not "policy versus codegen". It is "codegen versus everything else."** Four of
+the nine failures entered from a chain constructor or from runtime startup, which neither the issue's
+entry set nor the audit's includes. An analyzer built on "reachable from policy" would have missed them
+by definition. The codegen side is the small, well-bounded one: `ICodeFile.AssembleTypes` and what it
+alone reaches. Everything else runs in a native image, whatever its name.
+
+### The candidates
+
+#### 1. Roslyn analyzer: policy-reachable close without a root (issue sketch 1)
+
+- **Would have caught:** #4803 directly, and #4752 only with knowledge of when `UseReturnAction`
+  invokes its lambda: 2 of 9. #4805 blocker 1 passes the rule as written, because its close **had** an
+  `IAotRootSource` contribution; the root simply generated nothing. Flagging it would also mean knowing
+  whether the saga id is a value type, and at that call site it is a runtime `Type`. The rule misses
+  #4778, #4847 and #4848 by entry point, and #4805 blocker 2 and fisher#384 by kind.
+- **False positives today:** about 60. The audit's 62 policy-reachable "codegen-only" claims are mostly
+  safe (reference-type canonical sharing, or a closed type named in generated code). The analyzer flags
+  each one, because whether a site is safe depends on facts the analyzer cannot see.
+- **Cost:** high. It needs an interprocedural call graph across 6+ assemblies, through interface
+  dispatch and delegates, plus a maintained entry-point list, plus the class/interface/value-type rule
+  from the measurement comment.
+- **Body inference:** **yes**. Reachability through lambdas and interface dispatch is exactly "what a
+  method does at runtime". The same helper is on both sides of the line: the audit's table classes
+  "deferred `UseReturnAction` lambdas" as codegen, and #4752's stack shows one running inside a policy.
+- **Verdict:** not recommended. It is expensive, it can't see three of the four shapes that reached
+  users or CI, and it breaks the no-inference rule.
+
+#### 2. Suppression-claims test (issue sketch 2)
+
+- **Measured:** the corpus is growing. In the same eight projects as the audit, using the same phrase
+  list and walk, there were 290 suppressions and 90 reachability claims at `e91c4a4d1` (2026-10-04).
+  Today there are **448 and 101**, across 45 files. A text test can enforce the *wording* of a claim but
+  cannot check whether it is *true*: that needs candidate 1's reachability, or a runtime observation.
+- **Would have caught:** none on its own. Each historical site would have passed by using different
+  wording.
+- **Verdict:** not a gate. Correcting the false claims (recommendation 4 above) is still worth doing.
+
+#### 3. "Root emitted but not generated": `RootedTypes()` (issue sketch 3, as revised in its comments)
+
+- **Would have caught:** #4805 blocker 1, whose root existed and was inert. For the interface-argument
+  shape of #4847 it prevents rather than catches: it puts a `typeof` token on every rooted type. It
+  cannot see an **unrooted** close, and none of #4752, #4778, #4803, #4847 or #4848 was in the rooting
+  block when it failed.
+- **Cost:** moderate: both registry emitters, a shared verification helper, the five native smokes, and
+  regenerating the drift-gated pre-gen. **CI time:** seconds, inside the native lanes that already run.
+  **Body inference:** none.
+- **Verdict:** a sound complement to whatever gate is chosen, not the gate. Its design is already
+  settled in the issue comments.
+
+#### 4. Inert-root check over the emitted rooting block (new, static)
+
+Rule 1a says a `[DynamicDependency]` over a value-type instantiation generates nothing, so a check could
+refuse one at `codegen write` time.
+
+- **Measured:** the 18 committed generated files that carry rooting attributes name 9 generic
+  instantiations. Exactly one has a
+  value-type argument: `DatabaseSagaSchema<AotSaga, System.Guid>` in `Wolverine.AotSmoke.Saga`. That
+  root is inert, as rule 1a predicts, but harmless: the generated saga handlers name the same type in a
+  `new` expression, and that static reference is what ILC compiles. So a naive check has **one false
+  positive today**.
+- **Would have caught:** #4805 blocker 1 only. **Cost:** tiny. **Body inference:** none; it reads only
+  the emitted root list.
+- **Verdict:** too narrow to be the gate.
+
+#### 5. Close census: the JIT smokes run under an EventPipe type-load trace (new; prototyped)
+
+The bug class is a runtime fact: a generic is closed reflectively while a native image runs. So observe
+it, in a JIT run, which costs seconds where ILC costs minutes. The CoreCLR runtime emits
+`TypeLoadStart/Stop` events, and EventPipe records a managed stack for each one. A closed generic whose
+**first** load sits directly under `RuntimeType.MakeGenericType` or `MakeGenericMethod` was closed
+reflectively, and the stack names the calling member. The gate is a checked-in census of the known
+(open generic definition, calling member) pairs, each with a declared reason, such as "rooted by the
+registry (GH-4778)" or "named statically in generated code (GH-4805)". A new pair fails the gate. No
+source annotation is needed, nothing reads a method body, and nothing changes at runtime.
+
+- **Baseline today:** the five container-free smokes (Saga, Http, Fisher, Static, Publish) produce
+  **four Wolverine-owned pairs and one Fisher-owned pair**, after filtering BCL comparer creation
+  (`IEquatable<T>` / `IComparable<T>`) and DI, options and logging closes:
+
+  | Open generic | Closed at | Why it is safe today |
+  |---|---|---|
+  | `Applier<T>` | `Chain<,>.tryApplyResponseAware` | rooted by the handler and HTTP registries (GH-4778) |
+  | `HttpChain.Applier<T>` | `HttpChain.tryApplyAsEndpointMetadataProvider` | rooted by the HTTP registry (GH-4825, GH-4841) |
+  | `ISagaStorage<>`, `ISagaStorage<,>` | `LightweightSagaPersistenceFrameProvider.CanPersist` | a `Type` lookup only; the generated handler names the closed interface |
+  | `DatabaseSagaSchema<,>`, `IDatabaseSagaSchema<>`, `IDatabaseSagaSchema<,>` | `SqliteMessageStore.SagaSchemaCodegenFor` | named in generated code (GH-4805) |
+  | `Event<>`, `IEvent<>` (Fisher) | `FisherEventType.CompileWrapper` | Fisher's own, at append time |
+
+- **Proven on a reverted fix:** with GH-4805's fix reverted (the saga frame closed with `CloseAndBuildAs`
+  in the frame provider again, under its original "codegen time" suppression), the Saga smoke still
+  **passes** on CoreCLR. The census then reports a new pair,
+  `EnrollAndFetchSagaStorageFrame<System.Guid, AotSaga>` closed at startup from the frame provider,
+  in a two-second run. That is the exact failure the native lane needed an ILC publish to show.
+- **Would have caught,** given the shape in a JIT smoke: #4752, #4778 (both sites), #4803, #4805 blocker
+  1, #4847, #4848 and #4825's `HttpChain.Applier<Results<…>>`, whatever entered them, because the
+  census does not care whether the caller is a policy, a constructor or `StartAsync`. **It misses**
+  #4805 blocker 2 (a generic virtual method is not a reflective close), metadata-only trimming (#4825's
+  `findMethod` and `Envelope.Id`, fisher#384 stage 1), and #4825's globalization failure. Those stay
+  with the native lanes. `MakeGenericMethod` closes that never load a new *type* (fisher#384 stage 2)
+  would need the JIT keyword's method-load events as well, which were not measured.
+- **What it adds over the native lanes, which run the same scenarios:** every close is reported at
+  once, rather than one crash per publish. A close that passes natively only by luck, such as a
+  reference type carried by canonical sharing, is flagged before the luck runs out. Most important, a
+  new **shape** costs a handler in a JIT app instead of a native lane. That removes the issue's own
+  objection: "adding a lane per shape does not scale, and ILC takes minutes per lane."
+- **Cost:** a small trace reader (about 80 lines with `Microsoft.Diagnostics.Tracing.TraceEvent`), the
+  census file, and wiring into `CIAotSmoke`'s JIT section. **CI time:** about 1 s to collect and under
+  1 s to read per smoke on a developer Mac, on top of builds the JIT lanes already do.
+  **Body inference:** none. It observes what ran and checks it against a declared list.
+- **Known blind spot:** first-load attribution. A reflective close of a type that something else already
+  loaded fires no event. That is mostly the safe case, because a static reference means ILC compiles the
+  type too, but it is a blind spot.
+
+#### 6. A declared codegen-only guard, exercised on CoreCLR (new; switch measured)
+
+Write the codegen-only claim as code instead of a suppression: a site that truly runs only during code
+generation is guarded by `RuntimeFeature.IsDynamicCodeSupported` (the GH-4811 shape) and throws a named
+exception otherwise. ILC strips the branch, the analyzer honours the guard so the suppression is deleted,
+and a false claim becomes a test failure in a JIT run with dynamic code switched off.
+
+- **Measured:** CoreCLR honours
+  `System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported=false` from `runtimeconfig.json`
+  (`MakeGenericType` still works), and the Fisher, Saga and Http JIT smokes all **pass** with it off.
+  So the check is runnable today, without ILC.
+- **Would have caught:** false codegen-only claims at sites a smoke reaches: #4752 and #4803, both of
+  which carried one. It would not catch #4805 blocker 1, whose suppression made a rooting claim, or
+  #4778, #4847 and #4848, which made no codegen-only claim.
+- **Risk, and why it is a design call:** guarding a site whose claim is **false** but whose shape no
+  smoke covers turns today's "works by canonical sharing" into a named crash in a user's native image.
+  So the 101 claims must be split into true (guard) and false (reword as a rooting claim) **before**
+  any guard lands, which is the audit's ~62/~22/~11 split done per site.
+
+#### 7. A generic-virtual-method rule (new; measured, rejected)
+
+Aimed at #4805 blocker 2. The shipping assemblies declare **49** generic virtual or interface methods
+(41 in `Wolverine.dll`). Almost all are public API: `IMessageBus.InvokeAsync<T>`, `IPolicies`, `IChain`.
+A GVM fails only when it is dispatched from a context ILC cannot see, which no declaration shows.
+Not a gate; this shape stays with the native lanes.
+
+### Recommendation
+
+**The close census (5) is the gate, with `RootedTypes()` (3) as its complement.** The census is the only
+candidate that is indifferent to *where* a close is entered, needs no source annotation and no
+body inference, and runs in seconds. It is proven against a reverted historical fix and has a
+five-entry baseline today. `RootedTypes()` covers the half the census cannot judge, whether a root
+that does exist actually generates code, and it is already designed.
+
+**Not built here, because it needs these decisions from Jeremy:**
+
+1. **Accept an observed gate in place of a static one.** The census runs the smokes; it is not static
+   analysis. It is a CI-time check that needs no native image.
+2. **Tooling.** Either in-process EventPipe (`Microsoft.Diagnostics.NETCore.Client` plus `TraceEvent` as
+   build dependencies, a session on the smoke's own process) or the `dotnet-trace` global tool in CI.
+3. **The census file.** Its location (for example `build/aot-startup-closes.txt`), its key (open generic
+   definition plus calling member, as prototyped), one reason per entry, and whether the noise filter
+   for BCL comparers and `Microsoft.Extensions` DI/options/logging closes is hard-coded or listed.
+4. **Scope.** Run it on the five container-free smokes only, or also add a JIT-only "shape zoo" smoke,
+   which is where the coverage gain is. The zoo shapes no native lane has today: an `[AggregateHandler]`
+   / decider chain, an EF Core multi-tenanted `DbContext`, value-type and `IAsyncEnumerable<T>` returns,
+   and `int`/`long`/`string` saga ids.
+5. **Blocking or advisory,** and in which target. `CIAotSmoke`'s JIT section is the natural home.
+
+### Found along the way
+
+- **Unmeasured prediction, the next probe:** `DeciderFunctionAttribute.Modify` →
+  `AggregateHandling.DetermineAggregateIdAndVersion` → `DetermineVersionMember` closes JasperFx's
+  `AggregateVersioning<T>` over the **command** type with `CloseAndBuildAs`. That happens during attribute
+  application, so at startup under `TypeLoadMode.Static`. Its suppressions say "at codegen time" and
+  "codegen time only". **No native lane has an aggregate-handler chain**, so this close has never run in
+  a native image in CI. A reference-type command most likely survives through canonical sharing; a
+  `record struct` command would have no template. It is not filed, because it has not been measured in
+  a native image. It is the first shape a zoo smoke should carry.
+- The `DatabaseSagaSchema<AotSaga, System.Guid>` root in the Saga lane's rooting block is inert (rule 1a)
+  and redundant. The generated handler's `new` expression is what keeps that instantiation alive.
+
+### Reproducing the census
+
+```bash
+# one smoke; repeat per project. The smoke must already be built (Release, net10.0).
+dotnet-trace collect --providers "Microsoft-Windows-DotNETRuntime:0x8000000000:5" -o smoke.nettrace \
+  -- dotnet src/Testing/Wolverine.AotSmoke.Saga/bin/Release/net10.0/Wolverine.AotSmoke.Saga.dll
+```
+
+Then read it with `TraceLog.CreateFromEventPipeDataFile`. For every `TypeLoad/Stop` event whose
+`TypeName` is a generic instantiation, walk `CallStack()`. Keep the event only if a `MakeGenericType` or
+`MakeGenericMethod` frame appears with nothing but runtime or `System.*` frames above it, so the load was
+caused *by* the reflective call. Then report the first frame below it that is not `System.*`,
+`Microsoft.Extensions.*` or `JasperFx.Core.Reflection`. An `AssembleTypes` frame anywhere on the stack
+marks the close as codegen-time.
