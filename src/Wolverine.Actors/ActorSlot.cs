@@ -359,15 +359,15 @@ internal sealed class ActorActivation : IActorActivation
     }
 
     /// <summary>
-    ///     GH-6454. Called just before the actor's transaction commits: throws when the message's long-running step was
-    ///     interrupted, so nothing it did is committed
+    ///     Called just before the actor's transaction commits: throws when the message's long-running step was interrupted
+    ///     (GH-6454) or ran past its handler's explicit timeout (GH-6470), so nothing it did is committed
     /// </summary>
-    public void ThrowIfStepInterrupted()
+    public void CheckStepBeforeCommit()
     {
         ActorStep? step;
         lock (_locker) step = _step;
 
-        step?.ThrowIfInterrupted();
+        step?.CheckBeforeCommit();
     }
 
     /// <summary>

@@ -797,18 +797,24 @@ A long-running step isn't bound by the message execution timeout. `DefaultExecut
 doesn't apply to a handler that takes an `ActorStep`, so a step runs for as long as its work takes. These are the only
 things that stop it early, through `step.Cancellation`:
 
-| What | How the step ends |
-|------|-------------------|
-| `IActorRegistry.CancelStepAsync(actor)` | `Cancelled` |
-| The application stopping | `Interrupted` |
-| This node giving the actor's slot up, with the step still running once the drain (`opts.Durability.DrainTimeout`) gave up waiting for it | `Interrupted` |
-| An explicit `[MessageTimeout]` on the step's handler (or `ExecutionTimeoutInSeconds` on its chain) | `Failed`, with a `TimeoutException` |
+| What | How the step ends | What happens to its message <Badge type="tip" text="7.1" /> |
+|------|-------------------|-----------------------------|
+| `IActorRegistry.CancelStepAsync(actor)` | `Cancelled` | Completes normally if the handler returns quietly. The step is over |
+| The application stopping | `Interrupted` | Nothing commits. It runs again on the slot's next owner, without counting an attempt |
+| This node giving the actor's slot up, with the step still running once the drain (`opts.Durability.DrainTimeout`) gave up waiting for it | `Interrupted` | Nothing commits. It runs again on the slot's next owner, without counting an attempt |
+| An explicit `[MessageTimeout]` on the step's handler (or `ExecutionTimeoutInSeconds` on its chain) | `Failed`, with a `TimeoutException` | Nothing commits. It fails with a `TimeoutException` and goes through its error handling, which counts the attempt |
+
+The last column holds however the handler ended, whether it returned quietly on `step.IsCancellationRequested` or let
+the cancellation throw.
 
 `StopAsync()` and `PassivateAsync()` don't stop a running step. They're messages in the actor's mailbox, so they wait
 until the step is over.
 
 To put a limit on a step, put `[MessageTimeout]` on its handler. Nothing takes a timed-out step over, so it's reported
-as `Failed`, and the message goes through its error handling like any other failure:
+as `Failed`, and the message goes through its error handling like any other failure. Since 7.1 that's true even when the
+handler returns quietly once the timeout cancels it: Wolverine fails the message with a `TimeoutException` just before
+the actor's transaction would commit, so nothing the timed-out run did is saved
+([#6470](https://github.com/JasperFx/wolverine/issues/6470)):
 
 ```cs
 // This step gets 30 minutes, whatever DefaultExecutionTimeout says
@@ -843,7 +849,7 @@ Everything else ends a step as it did before:
 | What | The step's message |
 |------|--------------------|
 | `IActorRegistry.CancelStepAsync(actor)`, with the handler returning quietly | Completes normally. The step is over |
-| Running past an explicit `[MessageTimeout]`, with the handler letting the cancellation throw | Fails, reported with a `TimeoutException`, and goes through the error handling, which counts the attempt |
+| Running past an explicit `[MessageTimeout]`, however the handler ended | Nothing commits. It fails with a `TimeoutException` and goes through the error handling, which counts the attempt |
 | Any other exception | Goes through the error handling, which counts the attempt |
 
 Before 7.1 a handler that returned quietly on an interruption completed its message, so the step never ran again

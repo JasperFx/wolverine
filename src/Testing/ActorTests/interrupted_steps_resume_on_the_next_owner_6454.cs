@@ -70,6 +70,7 @@ public abstract class interrupted_steps_resume_on_the_next_owner_6454<TBackend> 
                 // Before GH-6454 an interrupted step that threw went through these like any failure, and counted an attempt
                 opts.OnException<OperationCanceledException>().Requeue(5);
                 opts.OnException<StepFailedException>().Requeue(5);
+                opts.OnException<TimeoutException>().Requeue(5);
 
                 opts.Services.AddSingleton<IActorProgressObserver>(_observer);
 
@@ -248,6 +249,9 @@ public abstract class interrupted_steps_resume_on_the_next_owner_6454<TBackend> 
 
         await Poll.UntilAsync(() => RetriedStepActor.Succeeded.ContainsKey(id), 60.Seconds());
 
+        // Set by the handler before its commit, so wait for the step's end to be published too
+        await waitForAnEndAsync(id, "retried-step", ActorProgressTransition.Completed);
+
         // Requeued by the error policy twice, counting an attempt each time
         RetriedStepActor.Attempts.Where(x => x.Id == id).Select(x => x.Attempt).ShouldBe([1, 2, 3]);
         transitionsOf(id, "retried-step").Where(x => x is not (ActorProgressTransition.Started or ActorProgressTransition.Progressed))
@@ -265,6 +269,9 @@ public abstract class interrupted_steps_resume_on_the_next_owner_6454<TBackend> 
         await host.MessageBus().SendAsync(new TimedOutStep(id));
 
         await Poll.UntilAsync(() => RetriedStepActor.Succeeded.ContainsKey(id), 60.Seconds());
+
+        // Set by the handler before its commit, so wait for the step's end to be published too
+        await waitForAnEndAsync(id, "retried-step", ActorProgressTransition.Completed);
 
         RetriedStepActor.Attempts.Where(x => x.Id == id).Select(x => x.Attempt).ShouldBe([1, 2, 3]);
 
@@ -288,6 +295,9 @@ public abstract class interrupted_steps_resume_on_the_next_owner_6454<TBackend> 
 
         await Poll.UntilAsync(() => RetriedStepActor.Succeeded.ContainsKey(id), 60.Seconds());
 
+        // Set by the handler before its commit, so wait for the step's end to be published too
+        await waitForAnEndAsync(id, "retried-step", ActorProgressTransition.Completed);
+
         // Every run started with a live token, not the one the earlier run's timeout cancelled
         var runs = RetriedStepActor.InlineRuns.Where(x => x.Id == id).ToArray();
         runs.Select(x => x.Attempt).ShouldBe([1, 2, 3]);
@@ -295,6 +305,68 @@ public abstract class interrupted_steps_resume_on_the_next_owner_6454<TBackend> 
 
         transitionsOf(id, "retried-step").Where(x => x is not (ActorProgressTransition.Started or ActorProgressTransition.Progressed))
             .ShouldBe([ActorProgressTransition.Failed, ActorProgressTransition.Failed, ActorProgressTransition.Completed]);
+    }
+
+    // GH-6470. A step whose handler returns quietly after its explicit [MessageTimeout] fails at its commit
+    [Fact]
+    public async Task a_step_that_returns_quietly_past_its_explicit_message_timeout_fails_and_saves_nothing()
+    {
+        var host = await startHostAsync();
+        var id = Guid.NewGuid();
+        await host.TrackActivity().IncludeExternalTransports().Timeout(30.Seconds())
+            .SendMessageAndWaitAsync(new StartRetriedStep(id));
+
+        await host.MessageBus().SendAsync(new QuietlyTimedOutStep(id));
+
+        await Poll.UntilAsync(() => RetriedStepActor.Succeeded.ContainsKey(id), 60.Seconds());
+
+        // Set by the handler before its commit, so wait for the step's end to be published too
+        await waitForAnEndAsync(id, "retried-step", ActorProgressTransition.Completed);
+
+        // Each quiet return was a TimeoutException the error policy requeued, counting an attempt
+        RetriedStepActor.Attempts.Where(x => x.Id == id).Select(x => x.Attempt).ShouldBe([1, 2, 3]);
+
+        var ends = _observer.Seen.Where(x => x.ActorUri == $"actor://retried-step/{id}")
+            .Where(x => x.Transition is not (ActorProgressTransition.Started or ActorProgressTransition.Progressed))
+            .ToArray();
+        ends.Select(x => x.Transition)
+            .ShouldBe([ActorProgressTransition.Failed, ActorProgressTransition.Failed, ActorProgressTransition.Completed]);
+        ends[0].ExceptionType.ShouldBe(typeof(TimeoutException).FullName);
+
+        // Only the run that finished saved the actor: the two timed-out runs committed nothing
+        await host.TrackActivity().IncludeExternalTransports().Timeout(30.Seconds())
+            .SendMessageAndWaitAsync(new CheckRetriedStep(id));
+        RetriedStepActor.CheckedRuns[id].ShouldBe(1);
+    }
+
+    // GH-6470. CancelStepAsync() still completes a step whose handler carries an explicit timeout
+    [Fact]
+    public async Task cancel_step_still_completes_a_step_with_an_explicit_message_timeout()
+    {
+        var host = await startHostAsync();
+        var id = Guid.NewGuid();
+        await host.TrackActivity().IncludeExternalTransports().Timeout(30.Seconds())
+            .SendMessageAndWaitAsync(new StartRetriedStep(id));
+
+        await host.MessageBus().SendAsync(new CancellableTimedStep(id));
+
+        var registry = host.Services.GetRequiredService<IActorRegistry>();
+        var actor = new Uri($"actor://retried-step/{id}");
+        await Poll.UntilAsync(() => registry.ProgressOf(actor)?.Processed >= 3, 30.Seconds());
+
+        (await registry.CancelStepAsync(actor, TestContext.Current.CancellationToken)).Outcome
+            .ShouldBe(ActorControlOutcome.Accepted);
+        await waitForAnEndAsync(id, "retried-step", ActorProgressTransition.Cancelled);
+
+        var envelopeId = RetriedStepActor.EnvelopeIds[id];
+        await Poll.UntilAsync(async () => await inboxStatusOfAsync(envelopeId) == EnvelopeStatus.Handled.ToString(),
+            30.Seconds());
+
+        // Its state was saved, and nothing ran it again
+        await host.TrackActivity().IncludeExternalTransports().Timeout(30.Seconds())
+            .SendMessageAndWaitAsync(new CheckRetriedStep(id));
+        RetriedStepActor.CheckedRuns[id].ShouldBe(1);
+        RetriedStepActor.Attempts.Count(x => x.Id == id).ShouldBe(1);
     }
 }
 
@@ -333,7 +405,7 @@ public class actor_step_hand_back_decision_6454
         var step = new ActorStep("actor://backfill/interrupted", null, null, host.GetRuntime(), CancellationToken.None);
         step.Interrupt();
 
-        Should.Throw<ActorStepInterruptedException>(() => step.ThrowIfInterrupted());
+        Should.Throw<ActorStepInterruptedException>(() => step.CheckBeforeCommit());
         step.HoldsMessage().ShouldBeTrue();
         await host.StopAsync(TestContext.Current.CancellationToken);
     }
@@ -358,7 +430,7 @@ public class actor_step_hand_back_decision_6454
 
         var cancelled = new ActorStep("actor://backfill/cancelled", null, null, host.GetRuntime(), CancellationToken.None);
         cancelled.Cancel();
-        cancelled.ThrowIfInterrupted();
+        cancelled.CheckBeforeCommit();
         cancelled.HoldsMessage().ShouldBeFalse();
 
         using var execution = new CancellationTokenSource();
@@ -366,6 +438,9 @@ public class actor_step_hand_back_decision_6454
             execution.Token);
         await execution.CancelAsync();
         timedOut.HoldsMessage().ShouldBeFalse();
+
+        // GH-6470. Not held, but it never commits either: the error policies decide
+        Should.Throw<TimeoutException>(() => timedOut.CheckBeforeCommit());
 
         await host.StopAsync(TestContext.Current.CancellationToken);
     }
@@ -378,7 +453,7 @@ public class actor_step_hand_back_decision_6454
         var step = new ActorStep("actor://backfill/late", null, null, host.GetRuntime(), CancellationToken.None);
 
         // Decided at the commit, before the interruption
-        step.ThrowIfInterrupted();
+        step.CheckBeforeCommit();
         step.Interrupt();
 
         step.HoldsMessage().ShouldBeFalse();
@@ -463,17 +538,78 @@ public class RetriedStepActor : Actor
 {
     public static readonly ConcurrentQueue<(Guid Id, int Attempt)> Attempts = new();
     public static readonly ConcurrentDictionary<Guid, int> Succeeded = new();
+    public static readonly ConcurrentDictionary<Guid, int> CheckedRuns = new();
+    public static readonly ConcurrentDictionary<Guid, Guid> EnvelopeIds = new();
 
     public static void Reset()
     {
         Attempts.Clear();
         Succeeded.Clear();
         InlineRuns.Clear();
+        CheckedRuns.Clear();
+        EnvelopeIds.Clear();
     }
 
     public Guid Id { get; set; }
 
+    // The runs of this actor's steps that were saved
+    public int Runs { get; set; }
+
     public static RetriedStepActor Start(StartRetriedStep command) => new() { Id = command.Id };
+
+    public void Handle(CheckRetriedStep command) => CheckedRuns[Id] = Runs;
+
+    // GH-6470. Gives up quietly when its explicit timeout cancels it, on its first two attempts. Before GH-6470 the
+    // quiet return reached the commit, which failed or not depending on whether the store used the cancelled token; an
+    // OperationCanceledException from there is dead lettered here, so only the TimeoutException from the check before
+    // the commit, which the host requeues, gets this step to its third attempt
+    [MessageTimeout(1)]
+    [MoveToErrorQueueOn(typeof(OperationCanceledException))]
+    public async Task Handle(QuietlyTimedOutStep command, ActorStep step, Envelope envelope)
+    {
+        Attempts.Enqueue((Id, envelope.Attempts));
+        Runs++;
+        step.Report(envelope.Attempts);
+
+        if (envelope.Attempts < 3)
+        {
+            try
+            {
+                await Task.Delay(30.Seconds(), step.Cancellation);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+
+        Succeeded[Id] = envelope.Attempts;
+    }
+
+    // GH-6470. Gives up quietly when CancelStepAsync() cancels it, well inside its explicit timeout
+    [MessageTimeout(60)]
+    public async Task Handle(CancellableTimedStep command, ActorStep step, Envelope envelope)
+    {
+        EnvelopeIds[Id] = envelope.Id;
+        Attempts.Enqueue((Id, envelope.Attempts));
+        Runs++;
+
+        for (var page = 0; page < 600; page++)
+        {
+            if (step.IsCancellationRequested) return;
+
+            try
+            {
+                await Task.Delay(100, step.Cancellation);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            step.Report(page + 1, 600);
+        }
+    }
 
     // Fails its first two attempts
     public Task Handle(FailingStep command, ActorStep step, Envelope envelope)
@@ -519,3 +655,9 @@ public record FailingStep(Guid Id);
 public record TimedOutStep(Guid Id);
 
 public record InlineRetriedTimedOutStep(Guid Id);
+
+public record QuietlyTimedOutStep(Guid Id);
+
+public record CancellableTimedStep(Guid Id);
+
+public record CheckRetriedStep(Guid Id);

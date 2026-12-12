@@ -302,16 +302,32 @@ public sealed class ActorStep
         }
     }
 
+    // GH-6470. Cancelled by the explicit execution timeout on its handler: the only cancellation left once an operator's
+    // CancelStepAsync(), a handover and the application stopping are ruled out
+    private bool wasTimedOut() =>
+        !_cancelledFromOutside && _cancellation.IsCancellationRequested && !_interrupted &&
+        !_runtimeCancellation.IsCancellationRequested;
+
+    internal const string TimedOutMessage =
+        "The long-running step ran past the execution timeout set on its handler, and was cancelled";
+
     /// <summary>
-    ///     GH-6454. Called just before the actor's transaction commits. An interrupted step throws here, so nothing the
-    ///     message did is committed (the inbox row's mark included) and the runtime hands the message to the slot's next
-    ///     owner without counting an attempt
+    ///     Called just before the actor's transaction commits, so nothing the message did is committed (the inbox row's
+    ///     mark included) when the step did not finish. GH-6454: an interrupted step throws here, and the runtime hands the
+    ///     message to the slot's next owner without counting an attempt. GH-6470: a step that ran past the explicit
+    ///     timeout on its handler throws a <see cref="TimeoutException" />, so the message goes through the error policies
+    ///     however the handler returned. A step cancelled with <see cref="IActorRegistry.CancelStepAsync" /> commits
     /// </summary>
-    internal void ThrowIfInterrupted()
+    internal void CheckBeforeCommit()
     {
         if (HoldsMessage())
         {
             throw new ActorStepInterruptedException(_progress.ActorUri);
+        }
+
+        if (wasTimedOut())
+        {
+            throw new TimeoutException(TimedOutMessage);
         }
     }
 
@@ -361,8 +377,7 @@ public sealed class ActorStep
 
             if (timedOut && failure is null or OperationCanceledException)
             {
-                failure = new TimeoutException(
-                    "The long-running step ran past the execution timeout set on its handler, and was cancelled");
+                failure = new TimeoutException(TimedOutMessage);
             }
 
             _progress = _progress with
