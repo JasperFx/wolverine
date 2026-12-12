@@ -8,6 +8,7 @@ using Wolverine.RDBMS;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Serialization;
 using Wolverine.Transports;
+using Wolverine.SqlServer.Util;
 
 namespace Wolverine.SqlServer.Transport;
 
@@ -16,7 +17,7 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
     private readonly CancellationTokenSource _cancellation = new();
     private readonly SqlServerQueue _queue;
     private readonly IReceiver _receiver;
-    private readonly string _connectionString;
+    private readonly DatabaseSettings _database;
     private readonly string? _databaseName;
     private readonly ILogger<SqlServerQueueListener> _logger;
     // GH-3236: the main poll loop runs on the shared BackgroundReceiveLoop (heartbeat + fault/hung detection).
@@ -55,24 +56,24 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
     public string? FenceDescription => _fence?.Description;
 
     public SqlServerQueueListener(SqlServerQueue queue, IWolverineRuntime runtime, IReceiver receiver)
-        : this(queue, runtime, receiver, queue.Parent.Settings.ConnectionString!, null)
+        : this(queue, runtime, receiver, queue.Parent.Settings, null)
     {
     }
 
     public SqlServerQueueListener(SqlServerQueue queue, IWolverineRuntime runtime, IReceiver receiver,
-        string connectionString, string? databaseName)
+        DatabaseSettings database, string? databaseName)
     {
         Address = SqlServerQueue.ToUri(queue.Name, databaseName);
         _queue = queue;
         _receiver = receiver;
-        _connectionString = connectionString ?? throw new ArgumentNullException(nameof(connectionString));
+        _database = database ?? throw new ArgumentNullException(nameof(database));
         _databaseName = databaseName;
         _logger = runtime.LoggerFactory.CreateLogger<SqlServerQueueListener>();
         _settings = runtime.DurabilitySettings;
         _pollingInterval = queue.PollingInterval ?? _settings.ScheduledJobPollingTime;
         _scheduledPollingInterval = queue.ScheduledMessagePollingInterval ?? _pollingInterval;
 
-        _sender = new SqlServerQueueSender(queue, connectionString, databaseName);
+        _sender = new SqlServerQueueSender(queue, database, databaseName);
 
         var queueTableIdentifier = queue.QueueTable.Identifier;
         var scheduledTableIdentifier = queue.ScheduledTable.Identifier;
@@ -84,7 +85,7 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
 
         if (_settings.FenceExclusiveDatabaseQueueListeners && queue.ListenerScope != ListenerScope.CompetingConsumers)
         {
-            _fence = new SqlServerQueueFence(queue, _connectionString, _logger, _settings.DrainTimeout);
+            _fence = new SqlServerQueueFence(queue, _database, _logger, _settings.DrainTimeout);
         }
     }
 
@@ -95,7 +96,7 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
     private void buildSql(SqlServerQueueLayout layout)
     {
         _tryPopMessagesDirectlySql = SqlServerQueueSql.TryPopDirectly(_queue, layout);
-        _durablePop = new SqlServerDurablePop(_queue, layout, _connectionString, Address);
+        _durablePop = new SqlServerDurablePop(_queue, layout, _database, Address);
         _moveScheduledToReadyQueueSql =
             SqlServerQueueSql.MoveScheduledToReadyQueue(_queue, layout, _settings.RecoveryBatchSize);
     }
@@ -206,10 +207,10 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
     {
         if (_queue.Parent.AutoProvision)
         {
-            await _queue.EnsureSchemaExists(_databaseName ?? string.Empty, _connectionString);
+            await _queue.EnsureSchemaExists(_databaseName ?? string.Empty, _database);
         }
 
-        buildSql(await _queue.ResolveLayoutAsync(_databaseName ?? string.Empty, _connectionString));
+        buildSql(await _queue.ResolveLayoutAsync(_databaseName ?? string.Empty, _database));
 
         _loop = new BackgroundReceiveLoop(Address, _logger, pollOnceAsync, _cancellation.Token, _pollingInterval)
         {
@@ -277,13 +278,13 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
 
     public Task<int> MoveScheduledToReadyQueueAsync(CancellationToken cancellationToken)
     {
-        return SqlServerQueueSql.MoveScheduledToReadyQueueAsync(_connectionString, _moveScheduledToReadyQueueSql,
+        return SqlServerQueueSql.MoveScheduledToReadyQueueAsync(_database, _moveScheduledToReadyQueueSql,
             _settings.Clock.GetUtcNow(), cancellationToken);
     }
 
     public async Task DeleteExpiredAsync(CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(_connectionString);
+        await using var conn = _database.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
         await using var cmd = conn.CreateCommand(_deleteExpiredSql);
         await cmd.ExecuteNonQueryAsync(cancellationToken);
@@ -362,7 +363,7 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
         var conn = fencedConnection;
         if (conn == null)
         {
-            conn = new SqlConnection(_connectionString);
+            conn = _database.CreateSqlConnection();
             await conn.OpenAsync(cancellationToken);
         }
 

@@ -8,6 +8,7 @@ using Wolverine.Runtime;
 using Wolverine.SqlServer.Persistence;
 using Wolverine.Transports;
 using MultiTenantedMessageStore = Wolverine.Persistence.Durability.MultiTenantedMessageStore;
+using Wolverine.SqlServer.Util;
 
 namespace Wolverine.SqlServer.Transport.NServiceBus;
 
@@ -110,7 +111,7 @@ public class NServiceBusSqlServerTransport : BrokerTransport<NServiceBusSqlServe
         }
 
         // de facto environment test
-        await using var conn = new SqlConnection(Settings.ConnectionString);
+        await using var conn = Settings.CreateSqlConnection();
         await conn.OpenAsync();
         await conn.CloseAsync();
     }
@@ -126,26 +127,35 @@ public class NServiceBusSqlServerTransport : BrokerTransport<NServiceBusSqlServe
     /// </summary>
     internal string ResolveConnectionString(IWolverineRuntime runtime)
     {
+        return ResolveSettings(runtime).ConnectionString!;
+    }
+
+    /// <summary>
+    /// The database settings of the NServiceBus queue tables, resolved like <see cref="ResolveConnectionString"/>.
+    /// GH-6397: when the queues share Wolverine's SQL Server message store, these carry its connection callback.
+    /// </summary>
+    internal DatabaseSettings ResolveSettings(IWolverineRuntime runtime)
+    {
         // An explicit connection string pins the interop queues to one database regardless of storage tenancy,
         // and is resolvable before ConnectAsync has run (e.g. from the Weasel command line).
         if (ConnectionString.IsNotEmpty())
         {
-            return ConnectionString!;
+            return Settings ?? new DatabaseSettings { ConnectionString = ConnectionString, SchemaName = SchemaName };
         }
 
         if (Settings is not null)
         {
-            return Settings.ConnectionString!;
+            return Settings;
         }
 
         if (runtime.Storage is SqlServerMessageStore store)
         {
-            return store.Settings.ConnectionString!;
+            return store.Settings;
         }
 
         if (runtime.Storage is MultiTenantedMessageStore mt && mt.Main is SqlServerMessageStore s)
         {
-            return s.Settings.ConnectionString!;
+            return s.Settings;
         }
 
         throw new InvalidOperationException(

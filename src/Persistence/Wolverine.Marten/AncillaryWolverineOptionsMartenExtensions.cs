@@ -53,6 +53,13 @@ public class AncillaryMartenIntegration
     ///     Wolverine does not dispose this data source; the caller owns it
     /// </summary>
     public NpgsqlDataSource? MainDataSource { get; set; }
+
+    /// <summary>
+    ///     GH-6397. Applied to the main database's <see cref="NpgsqlDataSource" /> when Wolverine builds it from
+    ///     <see cref="MainConnectionString" />, for example to call
+    ///     <see cref="NpgsqlDataSourceBuilder.UsePeriodicPasswordProvider" /> for rotating credentials
+    /// </summary>
+    public Action<NpgsqlDataSourceBuilder>? ConfigureDataSource { get; set; }
     
     /// <summary>
     /// Optionally override whether to automatically create message database schema objects. Defaults to <see cref="StoreOptions.AutoCreateSchemaObjects"/>.
@@ -125,7 +132,7 @@ public static class AncillaryWolverineOptionsMartenExtensions
                 return BuildSinglePostgresqlMessageStore<T>(integration.SchemaName, integration.AutoCreate, store, runtime, logger);
             }
 
-            return BuildMultiTenantedMessageDatabase<T>(integration.SchemaName, integration.AutoCreate, integration.MainConnectionString, integration.MainDataSource, store, runtime);
+            return BuildMultiTenantedMessageDatabase<T>(integration.SchemaName, integration.AutoCreate, integration.MainConnectionString, integration.MainDataSource, store, runtime, integration.ConfigureDataSource);
         });
 
         expression.Services.AddType(typeof(IDatabaseSource), typeof(MessageDatabaseDiscovery),
@@ -193,13 +200,13 @@ public static class AncillaryWolverineOptionsMartenExtensions
     }
 
     internal static NpgsqlDataSource findMasterDataSource(DocumentStore store,
-        DatabaseSettings masterSettings) 
+        DatabaseSettings masterSettings, Action<NpgsqlDataSourceBuilder>? configureDataSource = null)
     {
         if (store.Tenancy is ITenancyWithMasterDatabase m) return m.TenantDatabase.DataSource;
 
         if (masterSettings.DataSource != null) return (NpgsqlDataSource)masterSettings.DataSource;
 
-        if (masterSettings.ConnectionString.IsNotEmpty()) return NpgsqlDataSource.Create(masterSettings.ConnectionString);
+        if (masterSettings.ConnectionString.IsNotEmpty()) return MartenIntegration.BuildDataSource(masterSettings.ConnectionString, configureDataSource);
 
         throw new InvalidOperationException(
                    "There is no configured connectivity for the required master PostgreSQL message database");
@@ -210,7 +217,8 @@ public static class AncillaryWolverineOptionsMartenExtensions
         string? masterDatabaseConnectionString,
         NpgsqlDataSource? masterDataSource,
         DocumentStore store,
-        IWolverineRuntime runtime) where T : IDocumentStore
+        IWolverineRuntime runtime,
+        Action<NpgsqlDataSourceBuilder>? configureDataSource = null) where T : IDocumentStore
     {
         var mainSettings = new DatabaseSettings
         {
@@ -222,7 +230,7 @@ public static class AncillaryWolverineOptionsMartenExtensions
             DataSource = masterDataSource
         };
 
-        var dataSource = findMasterDataSource(store, mainSettings);
+        var dataSource = findMasterDataSource(store, mainSettings, configureDataSource);
 
         // Wolverine owns the master data source only when it built it from the connection string. One from
         // Marten's tenancy belongs to Marten, and MainDataSource belongs to the caller

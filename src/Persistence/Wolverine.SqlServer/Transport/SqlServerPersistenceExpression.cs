@@ -1,3 +1,4 @@
+using Microsoft.Data.SqlClient;
 using Wolverine.Configuration;
 using Wolverine.Transports;
 
@@ -31,6 +32,25 @@ public class SqlServerPersistenceExpression : BrokerExpression<SqlServerTranspor
     public SqlServerPersistenceExpression TransportSchemaName(string schemaName)
     {
         Transport.TransportSchemaName = schemaName;
+        return this;
+    }
+
+    /// <summary>
+    /// GH-6397. Configure every <see cref="SqlConnection"/> Wolverine creates for the SQL Server message store, its
+    /// tenant databases and this transport, before the connection is opened. Use this to set
+    /// <see cref="SqlConnection.AccessTokenCallback"/>. This is the same setting as
+    /// <c>ISqlServerBackedPersistence.ConfigureConnections()</c>, for <c>UseSqlServerPersistenceAndTransport()</c>
+    /// </summary>
+    /// <param name="configure">Applied to each connection right after it is created</param>
+    public SqlServerPersistenceExpression ConfigureConnections(Action<SqlConnection> configure)
+    {
+        if (Transport.Persistence == null)
+        {
+            throw new InvalidOperationException(
+                "This SQL Server transport is not attached to a SQL Server message store. Configure the connections on the message store with ISqlServerBackedPersistence.ConfigureConnections()");
+        }
+
+        Transport.Persistence.ConfigureConnections(configure);
         return this;
     }
 

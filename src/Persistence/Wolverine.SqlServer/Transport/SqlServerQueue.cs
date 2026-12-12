@@ -10,6 +10,7 @@ using Wolverine.RDBMS;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Serialization;
 using Wolverine.SqlServer.Persistence;
+using Wolverine.SqlServer.Util;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
 
@@ -102,7 +103,7 @@ public class SqlServerQueue : Endpoint, IBrokerQueue, IDatabaseBackedEndpoint, I
     ///     the layout it has, so a database may hold a classic table next to one created after the upgrade, and
     ///     each tenant database may differ. A table that does not exist yet is created from the configuration.
     /// </summary>
-    internal async Task<SqlServerQueueLayout> ResolveLayoutAsync(string identifier, string connectionString)
+    internal async Task<SqlServerQueueLayout> ResolveLayoutAsync(string identifier, DatabaseSettings settings)
     {
         if (_layouts.TryFind(identifier, out var known)) return known;
 
@@ -110,7 +111,7 @@ public class SqlServerQueue : Endpoint, IBrokerQueue, IDatabaseBackedEndpoint, I
         var ready = configured.Ready;
         var scheduled = configured.Scheduled;
 
-        await using var conn = new SqlConnection(connectionString);
+        await using var conn = settings.CreateSqlConnection();
         await conn.OpenAsync();
         try
         {
@@ -246,28 +247,28 @@ public class SqlServerQueue : Endpoint, IBrokerQueue, IDatabaseBackedEndpoint, I
         return _sender!.SendAsync(envelope);
     }
 
-    private async ValueTask forEveryDatabase(Func<string, string, Task> action)
+    private async ValueTask forEveryDatabase(Func<DatabaseSettings, string, Task> action)
     {
         if (Parent.Databases != null)
         {
             // Multi-tenant mode - iterate over all tenant databases
             foreach (var database in Parent.Databases.ActiveDatabases().OfType<SqlServerMessageStore>())
             {
-                await action(database.Settings.ConnectionString!, database.Identifier);
+                await action(database.Settings, database.Identifier);
             }
         }
         else
         {
-            // Single-tenant mode - use the transport's connection string
-            await action(Parent.Settings.ConnectionString!, Parent.Settings.SchemaName ?? "wolverine");
+            // Single-tenant mode - use the transport's database
+            await action(Parent.Settings, Parent.Settings.SchemaName ?? "wolverine");
         }
     }
 
     public ValueTask PurgeAsync(ILogger logger)
     {
-        return forEveryDatabase(async (connectionString, _) =>
+        return forEveryDatabase(async (settings, _) =>
         {
-            await using var conn = new SqlConnection(connectionString);
+            await using var conn = settings.CreateSqlConnection();
             await conn.OpenAsync();
 
             try
@@ -296,9 +297,9 @@ public class SqlServerQueue : Endpoint, IBrokerQueue, IDatabaseBackedEndpoint, I
     public async ValueTask<bool> CheckAsync()
     {
         var returnValue = true;
-        await forEveryDatabase(async (connectionString, _) =>
+        await forEveryDatabase(async (settings, _) =>
         {
-            await using var conn = new SqlConnection(connectionString);
+            await using var conn = settings.CreateSqlConnection();
             await conn.OpenAsync();
 
             try
@@ -319,9 +320,9 @@ public class SqlServerQueue : Endpoint, IBrokerQueue, IDatabaseBackedEndpoint, I
 
     public async ValueTask TeardownAsync(ILogger logger)
     {
-        await forEveryDatabase(async (connectionString, _) =>
+        await forEveryDatabase(async (settings, _) =>
         {
-            await using var conn = new SqlConnection(connectionString);
+            await using var conn = settings.CreateSqlConnection();
             await conn.OpenAsync();
 
             await QueueTable.Drop(conn);
@@ -340,16 +341,16 @@ public class SqlServerQueue : Endpoint, IBrokerQueue, IDatabaseBackedEndpoint, I
         await forEveryDatabase(applySchemaChangesAsync);
     }
 
-    internal async Task EnsureSchemaExists(string identifier, string connectionString)
+    internal async Task EnsureSchemaExists(string identifier, DatabaseSettings settings)
     {
         if (_checkedDatabases.Contains(identifier)) return;
 
-        await applySchemaChangesAsync(connectionString, identifier);
+        await applySchemaChangesAsync(settings, identifier);
     }
 
-    private async Task applySchemaChangesAsync(string connectionString, string identifier)
+    private async Task applySchemaChangesAsync(DatabaseSettings settings, string identifier)
     {
-        await using var conn = new SqlConnection(connectionString);
+        await using var conn = settings.CreateSqlConnection();
         await conn.OpenAsync();
 
         await QueueTable.ApplyChangesAsync(conn);
@@ -363,9 +364,9 @@ public class SqlServerQueue : Endpoint, IBrokerQueue, IDatabaseBackedEndpoint, I
     public async Task<long> CountAsync()
     {
         var count = 0L;
-        await forEveryDatabase(async (connectionString, _) =>
+        await forEveryDatabase(async (settings, _) =>
         {
-            await using var conn = new SqlConnection(connectionString);
+            await using var conn = settings.CreateSqlConnection();
             await conn.OpenAsync();
 
             try
@@ -385,9 +386,9 @@ public class SqlServerQueue : Endpoint, IBrokerQueue, IDatabaseBackedEndpoint, I
     public async Task<long> ScheduledCountAsync()
     {
         var count = 0L;
-        await forEveryDatabase(async (connectionString, _) =>
+        await forEveryDatabase(async (settings, _) =>
         {
-            await using var conn = new SqlConnection(connectionString);
+            await using var conn = settings.CreateSqlConnection();
             await conn.OpenAsync();
 
             try
@@ -442,13 +443,13 @@ WHEN NOT MATCHED THEN INSERT  ({DatabaseConstants.Id}, {DatabaseConstants.Body},
             $"delete from {QueueTable.Identifier} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= SYSDATETIMEOFFSET();delete from {ScheduledTable.Identifier} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= SYSDATETIMEOFFSET()";
 
         _tryPopMessagesDirectlySql = SqlServerQueueSql.TryPopDirectly(this);
-        _durablePop = new SqlServerDurablePop(this, Parent.Settings.ConnectionString!, Uri);
+        _durablePop = new SqlServerDurablePop(this, Parent.Settings, Uri);
     }
 
     public async Task SendAsync(Envelope envelope, CancellationToken cancellationToken)
     {
         buildTestSqlIfMissing();
-        await using var conn = new SqlConnection(Parent.Settings.ConnectionString);
+        await using var conn = Parent.Settings.CreateSqlConnection();
 
         if (envelope.IsScheduledForLater(Parent.Clock.GetUtcNow()))
         {
@@ -492,7 +493,7 @@ WHEN NOT MATCHED THEN INSERT  ({DatabaseConstants.Id}, {DatabaseConstants.Body},
 
     public async Task ScheduleMessageAsync(Envelope envelope, CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(Parent.Settings.ConnectionString);
+        await using var conn = Parent.Settings.CreateSqlConnection();
         await scheduleMessageAsync(envelope, cancellationToken, conn);
     }
 
@@ -511,14 +512,14 @@ WHEN NOT MATCHED THEN INSERT  ({DatabaseConstants.Id}, {DatabaseConstants.Body},
     public Task<int> MoveScheduledToReadyQueueAsync(CancellationToken cancellationToken)
     {
         buildTestSqlIfMissing();
-        return SqlServerQueueSql.MoveScheduledToReadyQueueAsync(Parent.Settings.ConnectionString!,
+        return SqlServerQueueSql.MoveScheduledToReadyQueueAsync(Parent.Settings,
             _moveScheduledToReadyQueueSql!, Parent.Clock.GetUtcNow(), cancellationToken);
     }
 
     public async Task DeleteExpiredAsync(CancellationToken cancellationToken)
     {
         buildTestSqlIfMissing();
-        await using var conn = new SqlConnection(Parent.Settings.ConnectionString);
+        await using var conn = Parent.Settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
         await using var cmd = conn.CreateCommand(_deleteExpiredSql!);
         await cmd.ExecuteNonQueryAsync(cancellationToken);
@@ -529,7 +530,7 @@ WHEN NOT MATCHED THEN INSERT  ({DatabaseConstants.Id}, {DatabaseConstants.Body},
         CancellationToken cancellationToken)
     {
         buildTestSqlIfMissing();
-        await using var conn = new SqlConnection(Parent.Settings.ConnectionString);
+        await using var conn = Parent.Settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         return await conn

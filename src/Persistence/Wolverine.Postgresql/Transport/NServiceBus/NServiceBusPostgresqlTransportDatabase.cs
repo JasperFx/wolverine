@@ -24,8 +24,10 @@ public class NServiceBusPostgresqlTransportDatabase : DatabaseBase<NpgsqlConnect
 
     internal static NpgsqlConnection BuildConnection(IWolverineRuntime runtime)
     {
+        // GH-6397. From the message store's data source rather than its bare connection string, so that a data
+        // source configured with a password provider is honored here too
         var transport = runtime.Options.NServiceBusPostgresqlTransport();
-        return new NpgsqlConnection(transport.ResolveConnectionString(runtime));
+        return transport.ResolveStore(runtime).NpgsqlDataSource.CreateConnection();
     }
 
     public NServiceBusPostgresqlTransportDatabase(IWolverineRuntime runtime) : base(

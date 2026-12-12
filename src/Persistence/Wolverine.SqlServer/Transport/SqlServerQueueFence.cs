@@ -1,7 +1,9 @@
 using System.Data;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
+using Wolverine.RDBMS;
 using Wolverine.RDBMS.Transport;
+using Wolverine.SqlServer.Util;
 
 namespace Wolverine.SqlServer.Transport;
 
@@ -18,12 +20,14 @@ namespace Wolverine.SqlServer.Transport;
 /// </summary>
 internal class SqlServerQueueFence : DatabaseQueueFence<SqlConnection>
 {
+    private readonly DatabaseSettings _database;
     private readonly string _connectionString;
 
-    public SqlServerQueueFence(SqlServerQueue queue, string connectionString, ILogger logger, TimeSpan releaseTimeout)
+    public SqlServerQueueFence(SqlServerQueue queue, DatabaseSettings database, ILogger logger, TimeSpan releaseTimeout)
         : base(queue.Name, logger, releaseTimeout)
     {
-        _connectionString = new SqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString;
+        _database = database;
+        _connectionString = new SqlConnectionStringBuilder(database.ConnectionString) { Pooling = false }.ConnectionString;
         Resource = ResourceFor(queue);
     }
 
@@ -44,7 +48,7 @@ internal class SqlServerQueueFence : DatabaseQueueFence<SqlConnection>
 
     protected override async Task<SqlConnection> openConnectionAsync(CancellationToken token)
     {
-        var connection = new SqlConnection(_connectionString);
+        var connection = _database.CreateSqlConnection(_connectionString);
         try
         {
             await connection.OpenAsync(token);

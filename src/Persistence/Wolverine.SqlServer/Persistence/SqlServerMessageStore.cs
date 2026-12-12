@@ -89,7 +89,7 @@ public partial class SqlServerMessageStore : MessageDatabase<SqlConnection>, ICo
         Justification = "DatabaseSagaSchema<,> closed over runtime saga / id types at startup; AOT consumers preserve via TrimmerRootDescriptor. See AOT guide / #2769.")]
     public SqlServerMessageStore(DatabaseSettings database, DurabilitySettings settings,
         ILogger<SqlServerMessageStore> logger, IEnumerable<SagaTableDefinition> sagaTypes)
-        : base(database, SqlClientFactory.Instance.CreateDataSource(database.ConnectionString!), settings, logger, new SqlServerMigrator(), SqlServerProvider.Instance)
+        : base(database, new SqlServerConnectionDataSource(database.ConnectionString!, database.ConfigureConnection), settings, logger, new SqlServerMigrator(), SqlServerProvider.Instance)
     {
         _findAtLargeEnvelopesSql =
             $"select top (@limit) {DatabaseConstants.IncomingFields} from {database.SchemaName}.{DatabaseConstants.IncomingTable} where owner_id = {TransportConstants.AnyNode} and status = '{EnvelopeStatus.Incoming}' and {DatabaseConstants.ReceivedAt} = @address";
@@ -98,7 +98,7 @@ public partial class SqlServerMessageStore : MessageDatabase<SqlConnection>, ICo
         // Use the Wolverine-owned SqlServerAdvisoryLock (not Weasel.SqlServer.AdvisoryLock)
         // so HasLock pings the held SQL session and detects KILL SPID / AlwaysOn
         // failover / network drops. See GH-2602.
-        AdvisoryLock = new SqlServerAdvisoryLock(() => new SqlConnection(database.ConnectionString),
+        AdvisoryLock = new SqlServerAdvisoryLock(() => database.CreateSqlConnection(),
             logger, Identifier);
 
         foreach (var sagaTableDefinition in sagaTypes)
@@ -744,7 +744,7 @@ group by o.name, ps.index_id, i.name";
 
         IReadOnlyList<Envelope> envelopes;
 
-        await using var conn = new SqlConnection(_settings.ConnectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
         try
         {

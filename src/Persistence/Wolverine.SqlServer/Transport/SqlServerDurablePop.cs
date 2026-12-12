@@ -2,6 +2,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using Wolverine.RDBMS;
 using Wolverine.Runtime.Serialization;
+using Wolverine.SqlServer.Util;
 
 namespace Wolverine.SqlServer.Transport;
 
@@ -22,7 +23,7 @@ internal record UnconfirmedPop(Guid[] Ids, int NodeNumber);
 /// </remarks>
 internal class SqlServerDurablePop
 {
-    private readonly string _connectionString;
+    private readonly DatabaseSettings _settings;
     private readonly string _popSql;
     private readonly string _popSqlByDestination;
     private readonly string _incomingTable;
@@ -30,14 +31,14 @@ internal class SqlServerDurablePop
     private readonly Uri _address;
     private UnconfirmedPop? _unconfirmedPop;
 
-    public SqlServerDurablePop(SqlServerQueue queue, string connectionString, Uri address)
-        : this(queue, queue.ConfiguredLayout, connectionString, address)
+    public SqlServerDurablePop(SqlServerQueue queue, DatabaseSettings settings, Uri address)
+        : this(queue, queue.ConfiguredLayout, settings, address)
     {
     }
 
-    public SqlServerDurablePop(SqlServerQueue queue, SqlServerQueueLayout layout, string connectionString, Uri address)
+    public SqlServerDurablePop(SqlServerQueue queue, SqlServerQueueLayout layout, DatabaseSettings settings, Uri address)
     {
-        _connectionString = connectionString;
+        _settings = settings;
         _address = address;
         _queueName = queue.Name;
         _popSql = SqlServerQueueSql.TryPopToInbox(queue, layout, address, MessageIdentity.IdOnly);
@@ -63,7 +64,7 @@ internal class SqlServerDurablePop
         var conn = fencedConnection;
         if (conn == null)
         {
-            conn = new SqlConnection(_connectionString);
+            conn = _settings.CreateSqlConnection();
             await conn.OpenAsync(cancellationToken);
         }
 
@@ -164,7 +165,7 @@ internal class SqlServerDurablePop
     {
         if (_unconfirmedPop is not { } pop) return;
 
-        await using var conn = new SqlConnection(_connectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         try

@@ -153,6 +153,27 @@ public class MartenIntegration : IWolverineExtension, IEventForwarding, Wolverin
     public NpgsqlDataSource? MasterDataSource { get; set; }
 
     /// <summary>
+    ///     GH-6397. Applied to the master database's <see cref="NpgsqlDataSource" /> when Wolverine builds it from
+    ///     <see cref="MainDatabaseConnectionString" />, for example to call
+    ///     <see cref="NpgsqlDataSourceBuilder.UsePeriodicPasswordProvider" /> for rotating credentials. The tenant
+    ///     databases' data sources belong to Marten's tenancy, and a <see cref="MasterDataSource" /> you supply is used
+    ///     as it is
+    /// </summary>
+    public Action<NpgsqlDataSourceBuilder>? ConfigureDataSource { get; set; }
+
+    /// <summary>
+    ///     GH-6397. The one place this integration builds a data source from a connection string
+    /// </summary>
+    internal static NpgsqlDataSource BuildDataSource(string connectionString, Action<NpgsqlDataSourceBuilder>? configure)
+    {
+        if (configure == null) return NpgsqlDataSource.Create(connectionString);
+
+        var builder = new NpgsqlDataSourceBuilder(connectionString);
+        configure(builder);
+        return builder.Build();
+    }
+
+    /// <summary>
     ///     GH-5141: Marten's session types, as Wolverine core's codegen sources need them
     /// </summary>
     internal static readonly DocumentSessionTypes SessionTypes = new()

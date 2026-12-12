@@ -71,6 +71,17 @@ public interface IPostgresqlBackedPersistence
     IPostgresqlBackedPersistence UseSagaSerializerOptions(JsonSerializerOptions options);
 
     /// <summary>
+    /// GH-6397. Configure every <see cref="NpgsqlDataSource"/> Wolverine builds from a connection string: the main
+    /// message store when it is configured with a connection string, and each tenant database found by connection
+    /// string (static, dynamic or master table tenancy). Use this to call
+    /// <see cref="NpgsqlDataSourceBuilder.UsePeriodicPasswordProvider"/> for rotating credentials such as Entra ID
+    /// or AWS IAM tokens. Data sources you pass to Wolverine yourself are left alone
+    /// </summary>
+    /// <param name="configure">Applied to each <see cref="NpgsqlDataSourceBuilder"/> before Wolverine builds it</param>
+    /// <returns></returns>
+    IPostgresqlBackedPersistence ConfigureDataSource(Action<NpgsqlDataSourceBuilder> configure);
+
+    /// <summary>
     /// Override the database schema name for the envelope storage tables (the transactional inbox/outbox).
     /// Default is "wolverine"
     /// </summary>
@@ -323,8 +334,15 @@ internal class PostgresqlBackedPersistence : IPostgresqlBackedPersistence, IWolv
         // PersistMessagesWithPostgresql(NpgsqlDataSource) belongs to the caller, and one taken from the container
         // belongs to the container (GH-5127)
         var ownsMainSource = DataSource == null;
-        var mainSource = DataSource ?? NpgsqlDataSource.Create(ConnectionString!);
+        var mainSource = DataSource ?? BuildDataSource(ConnectionString!);
         var logger = runtime.LoggerFactory.CreateLogger<PostgresqlMessageStore>();
+
+        if (ownsMainSource && DataSourceConfiguration != null)
+        {
+            // GH-6397. The saga storage opens its connections from the settings' data source when there is one,
+            // and from the bare connection string otherwise, which would skip the callback
+            settings.DataSource = mainSource;
+        }
 
         if (UseMasterTableTenancy)
         {
@@ -413,6 +431,27 @@ internal class PostgresqlBackedPersistence : IPostgresqlBackedPersistence, IWolv
     IPostgresqlBackedPersistence IPostgresqlBackedPersistence.OverrideAutoCreateResources(AutoCreate autoCreate)
     {
         AutoCreate = autoCreate;
+        return this;
+    }
+
+    /// <summary>
+    ///     GH-6397. Applied to every data source Wolverine builds from a connection string for this store
+    /// </summary>
+    internal Action<NpgsqlDataSourceBuilder>? DataSourceConfiguration { get; private set; }
+
+    /// <summary>
+    ///     GH-6397. The one place this provider builds an <see cref="NpgsqlDataSource"/> from a connection string
+    /// </summary>
+    internal NpgsqlDataSource BuildDataSource(string connectionString)
+    {
+        var builder = new NpgsqlDataSourceBuilder(connectionString);
+        DataSourceConfiguration?.Invoke(builder);
+        return builder.Build();
+    }
+
+    IPostgresqlBackedPersistence IPostgresqlBackedPersistence.ConfigureDataSource(Action<NpgsqlDataSourceBuilder> configure)
+    {
+        DataSourceConfiguration = configure ?? throw new ArgumentNullException(nameof(configure));
         return this;
     }
 

@@ -78,7 +78,7 @@ public class tenants_sharing_a_database_5817 : MultiTenancyContext
         };
         envelope.Data = runtime.Options.DefaultSerializer.Write(envelope);
 
-        var sender = new SqlServerQueueSender(queue, tenant1ConnectionString, red.Name);
+        var sender = new SqlServerQueueSender(queue, new Wolverine.RDBMS.DatabaseSettings { ConnectionString = tenant1ConnectionString }, red.Name);
         await sender.SendAsync(envelope, TestContext.Current.CancellationToken);
 
         // Twenty polling intervals of the listener that used to leak

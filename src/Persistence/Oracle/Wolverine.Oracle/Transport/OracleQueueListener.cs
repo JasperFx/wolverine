@@ -81,7 +81,7 @@ internal class OracleQueueListener : IListener, IFencedListener
 
         if (_settings.FenceExclusiveDatabaseQueueListeners && queue.ListenerScope != ListenerScope.CompetingConsumers)
         {
-            _fence = new OracleQueueFence(queue, dataSource.ConnectionString, _logger, _settings.DrainTimeout);
+            _fence = new OracleQueueFence(queue, dataSource, _logger, _settings.DrainTimeout);
         }
         useQueueOrdering(queue.Parent.EnableDeterministicQueueOrdering);
     }

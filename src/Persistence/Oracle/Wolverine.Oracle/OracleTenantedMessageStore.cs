@@ -56,7 +56,7 @@ internal class OracleTenantedMessageStore : ITenantedMessageSource, ITenantStore
 
     private OracleMessageStore buildTenantStoreForConnectionString(string connectionString)
     {
-        var dataSource = new OracleDataSource(connectionString);
+        var dataSource = _persistence.BuildDataSource(connectionString);
         var settings = new DatabaseSettings
         {
             // GH-4805. Tenant databases need the saga serializer options too -- a multi-tenanted
@@ -66,7 +66,9 @@ internal class OracleTenantedMessageStore : ITenantedMessageSource, ITenantStore
             ConnectionString = connectionString,
             Role = MessageStoreRole.Tenant,
             ScheduledJobLockId = _persistence.ScheduledJobLockId,
-            SchemaName = _persistence.EnvelopeStorageSchemaName
+            SchemaName = _persistence.EnvelopeStorageSchemaName,
+            // GH-6397. The saga storage opens its connections from this data source when it has a callback
+            DataSource = dataSource.IsConfigured ? dataSource : null
         };
 
         var store = new OracleMessageStore(settings, _runtime.Options.Durability, dataSource,

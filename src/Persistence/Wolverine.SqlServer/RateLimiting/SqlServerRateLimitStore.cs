@@ -4,6 +4,7 @@ using Weasel.Core;
 using Wolverine.RateLimiting;
 using Wolverine.RDBMS;
 using Wolverine.SqlServer.Schema;
+using Wolverine.SqlServer.Util;
 
 namespace Wolverine.SqlServer.RateLimiting;
 
@@ -15,14 +16,15 @@ public sealed class SqlServerRateLimitOptions
 
 public sealed class SqlServerRateLimitStore : IRateLimitStore
 {
-    private readonly string _connectionString;
+    private readonly DatabaseSettings _settings;
     private readonly string _qualifiedTable;
     private readonly SqlServerRateLimitOptions _options;
 
     public SqlServerRateLimitStore(DatabaseSettings settings, SqlServerRateLimitOptions options)
     {
         _options = options;
-        _connectionString = settings.ConnectionString ?? throw new InvalidOperationException("Connection string is required.");
+        if (settings.ConnectionString == null) throw new InvalidOperationException("Connection string is required.");
+        _settings = settings;
 
         var schemaName = _options.SchemaName ?? settings.SchemaName ?? "dbo";
         _qualifiedTable = new DbObjectName(schemaName, _options.TableName).QualifiedName;
@@ -31,7 +33,7 @@ public sealed class SqlServerRateLimitStore : IRateLimitStore
     public async ValueTask<RateLimitStoreResult> TryAcquireAsync(RateLimitStoreRequest request,
         CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(_connectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         await using var cmd = conn.CreateCommand();

@@ -43,7 +43,7 @@ public class queue_tables_new_only
             (await columnsAsync(queue.ScheduledTable)).ShouldContain("seq");
             (await queue.CheckAsync()).ShouldBeTrue();
 
-            var layout = await queue.ResolveLayoutAsync("check", queue.Parent.Settings.ConnectionString!);
+            var layout = await queue.ResolveLayoutAsync("check", queue.Parent.Settings);
             layout.Ready.ShouldBe(new SqlServerTableLayout(true, false));
             layout.Scheduled.ShouldBe(new SqlServerTableLayout(true, false));
 
@@ -106,7 +106,7 @@ public class queue_tables_new_only
             }
 
             // ...and the listener reads the table with the SQL for the layout it has
-            var layout = await upgradedQueue.ResolveLayoutAsync("check", upgradedQueue.Parent.Settings.ConnectionString!);
+            var layout = await upgradedQueue.ResolveLayoutAsync("check", upgradedQueue.Parent.Settings);
             layout.Ready.ShouldBe(new SqlServerTableLayout(false, hadQueueOrder));
             layout.Scheduled.ShouldBe(new SqlServerTableLayout(false, hadQueueOrder));
 
@@ -145,7 +145,7 @@ public class queue_tables_new_only
             (await columnsAsync(queue.QueueTable)).ShouldContain("seq");
             (await queue.CheckAsync()).ShouldBeTrue();
 
-            var layout = await queue.ResolveLayoutAsync("check", queue.Parent.Settings.ConnectionString!);
+            var layout = await queue.ResolveLayoutAsync("check", queue.Parent.Settings);
             layout.Ready.ShouldBe(new SqlServerTableLayout(true, false));
 
             await restored.StopAsync(ct);
@@ -176,7 +176,7 @@ public class queue_tables_new_only
             (await columnsAsync(queue.ScheduledTable)).ShouldNotContain("queue_order");
             (await queue.CheckAsync()).ShouldBeTrue();
 
-            var layout = await queue.ResolveLayoutAsync("check", queue.Parent.Settings.ConnectionString!);
+            var layout = await queue.ResolveLayoutAsync("check", queue.Parent.Settings);
             layout.Ready.ShouldBe(new SqlServerTableLayout(false, false));
             layout.Scheduled.ShouldBe(new SqlServerTableLayout(false, false));
 
@@ -204,7 +204,7 @@ public class queue_tables_new_only
             queue.Parent.EnableDeterministicQueueOrdering.ShouldBeFalse();
             (await columnsAsync(queue.QueueTable)).ShouldContain("seq");
 
-            var layout = await queue.ResolveLayoutAsync("check", queue.Parent.Settings.ConnectionString!);
+            var layout = await queue.ResolveLayoutAsync("check", queue.Parent.Settings);
             layout.Ready.ShouldBe(new SqlServerTableLayout(true, false));
 
             await host.StopAsync(ct);
@@ -232,7 +232,7 @@ public class queue_tables_new_only
             (await columnsAsync(queue.QueueTable)).ShouldContain("queue_order");
             (await columnsAsync(queue.QueueTable)).ShouldNotContain("seq");
 
-            var layout = await queue.ResolveLayoutAsync("check", queue.Parent.Settings.ConnectionString!);
+            var layout = await queue.ResolveLayoutAsync("check", queue.Parent.Settings);
             layout.Ready.ShouldBe(new SqlServerTableLayout(false, true));
 
             await host.StopAsync(ct);

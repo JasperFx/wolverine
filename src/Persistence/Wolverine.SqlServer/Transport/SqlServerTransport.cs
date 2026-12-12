@@ -9,6 +9,7 @@ using Wolverine.Runtime;
 using Wolverine.SqlServer.Persistence;
 using Wolverine.Transports;
 using MultiTenantedMessageStore = Wolverine.Persistence.Durability.MultiTenantedMessageStore;
+using Wolverine.SqlServer.Util;
 
 namespace Wolverine.SqlServer.Transport;
 
@@ -259,12 +260,18 @@ public class SqlServerTransport : BrokerTransport<SqlServerQueue>
         Settings = Storage.Settings;
 
         // This is de facto a little environment test
-        await using var conn = new SqlConnection(Settings.ConnectionString);
+        await using var conn = Settings.CreateSqlConnection();
         await conn.OpenAsync();
         await conn.CloseAsync();
     }
 
     internal DatabaseSettings Settings { get; set; }
+
+    /// <summary>
+    ///     GH-6397. The SQL Server persistence configuration this transport was registered with, if any. Its
+    ///     connection callback is applied to the connections this transport opens
+    /// </summary>
+    internal SqlServerBackedPersistence? Persistence { get; set; }
 
     internal SqlServerMessageStore Storage { get; set; } = null!;
 
@@ -279,7 +286,7 @@ public class SqlServerTransport : BrokerTransport<SqlServerQueue>
 
     public async Task<DateTimeOffset> SystemTimeAsync()
     {
-        await using var conn = new SqlConnection(Settings.ConnectionString);
+        await using var conn = Settings.CreateSqlConnection();
         await conn.OpenAsync();
 
         await using var cmd = conn.CreateCommand("select SYSDATETIMEOFFSET()");

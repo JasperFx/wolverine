@@ -8,6 +8,7 @@ using Weasel.Core.Migrations;
 using Weasel.SqlServer;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
+using Wolverine.SqlServer.Util;
 
 namespace Wolverine.SqlServer.Transport;
 
@@ -19,7 +20,7 @@ public class SqlServerTransportDatabase : DatabaseBase<SqlConnection>
     internal static SqlConnection BuildConnection(IWolverineRuntime runtime)
     {
         var transport = runtime.Options.SqlServerTransport();
-        return new SqlConnection(transport.Settings.ConnectionString);
+        return transport.Settings.CreateSqlConnection();
     }
 
     public SqlServerTransportDatabase(IWolverineRuntime runtime) : base(new MigrationLogger(runtime.LoggerFactory.CreateLogger<SqlServerTransportDatabase>()), JasperFx.AutoCreate.CreateOrUpdate, new SqlServerMigrator(), "Sql Server Messaging Transport", () => BuildConnection(runtime))

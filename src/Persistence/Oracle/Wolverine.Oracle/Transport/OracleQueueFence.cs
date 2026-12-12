@@ -36,13 +36,15 @@ BEGIN
   :handle := v_handle;
 END;";
 
-    private readonly string _connectionString;
+    private readonly OracleDataSource _dataSource;
     private string? _handle;
 
-    public OracleQueueFence(OracleQueue queue, string connectionString, ILogger logger, TimeSpan releaseTimeout)
+    public OracleQueueFence(OracleQueue queue, OracleDataSource dataSource, ILogger logger, TimeSpan releaseTimeout)
         : base(queue.Name, logger, releaseTimeout)
     {
-        _connectionString = new OracleConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString;
+        // GH-6397. The store's data source with pooling turned off, so the builder callback still applies
+        _dataSource = dataSource.WithConnectionString(
+            new OracleConnectionStringBuilder(dataSource.ConnectionString) { Pooling = false }.ConnectionString);
         LockName = LockNameFor(queue.QueueTable.Identifier.QualifiedName);
     }
 
@@ -68,7 +70,7 @@ END;";
 
     protected override async Task<OracleConnection> openConnectionAsync(CancellationToken token)
     {
-        var connection = new OracleConnection(_connectionString);
+        var connection = _dataSource.CreateConnection();
         try
         {
             await connection.OpenAsync(token);

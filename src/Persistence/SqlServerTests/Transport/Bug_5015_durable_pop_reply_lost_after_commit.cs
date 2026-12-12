@@ -81,7 +81,7 @@ public class Bug_5015_durable_pop_reply_lost_after_commit : IAsyncLifetime
         }.ConnectionString;
 
         var receiver = new DurableReceiver(_queue, _runtime, Substitute.For<IHandlerPipeline>());
-        _listener = new SqlServerQueueListener(_queue, _runtime, receiver, proxied, null);
+        _listener = new SqlServerQueueListener(_queue, _runtime, receiver, new Wolverine.RDBMS.DatabaseSettings { ConnectionString = proxied }, null);
     }
 
     public async ValueTask DisposeAsync()

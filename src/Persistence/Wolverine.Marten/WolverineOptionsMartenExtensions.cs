@@ -145,7 +145,7 @@ public static class WolverineOptionsMartenExtensions
             }
             
             return BuildMultiTenantedMessageDatabase(schemaName, integration.AutoCreate,
-                masterDatabaseConnectionString, masterDataSource, store, runtime, s);
+                masterDatabaseConnectionString, masterDataSource, store, runtime, s, integration.ConfigureDataSource);
         });
 
         if (integration.UseWolverineManagedEventSubscriptionDistribution)
@@ -282,7 +282,8 @@ public static class WolverineOptionsMartenExtensions
         DocumentStore store,
         IWolverineRuntime runtime,
         DatabaseSettings masterSettings,
-        IServiceProvider container)
+        IServiceProvider container,
+        Action<NpgsqlDataSourceBuilder>? configureDataSource = null)
     {
         if (store.Tenancy is ITenancyWithMasterDatabase m)
         {
@@ -296,7 +297,7 @@ public static class WolverineOptionsMartenExtensions
 
         if (masterSettings.ConnectionString.IsNotEmpty())
         {
-            return NpgsqlDataSource.Create(masterSettings.ConnectionString);
+            return MartenIntegration.BuildDataSource(masterSettings.ConnectionString, configureDataSource);
         }
 
         var source = container.GetService<NpgsqlDataSource>();
@@ -313,7 +314,8 @@ public static class WolverineOptionsMartenExtensions
         NpgsqlDataSource? masterDataSource,
         DocumentStore store,
         IWolverineRuntime runtime,
-        IServiceProvider serviceProvider)
+        IServiceProvider serviceProvider,
+        Action<NpgsqlDataSourceBuilder>? configureDataSource = null)
     {
         if (masterDataSource == null && masterDatabaseConnectionString.IsEmpty())
         {
@@ -327,10 +329,10 @@ public static class WolverineOptionsMartenExtensions
             AutoCreate = autoCreate ?? store.Options.AutoCreateSchemaObjects,
             Role = MessageStoreRole.Main,
             CommandQueuesEnabled = true,
-            DataSource = masterDataSource ?? NpgsqlDataSource.Create(masterDatabaseConnectionString!)
+            DataSource = masterDataSource ?? MartenIntegration.BuildDataSource(masterDatabaseConnectionString!, configureDataSource)
         };
 
-        var dataSource = findMasterDataSource(store, runtime, masterSettings, serviceProvider);
+        var dataSource = findMasterDataSource(store, runtime, masterSettings, serviceProvider, configureDataSource);
 
         // Wolverine owns the master data source only when it built it from the connection string. One from
         // Marten's tenancy belongs to Marten, and MasterDataSource belongs to the caller

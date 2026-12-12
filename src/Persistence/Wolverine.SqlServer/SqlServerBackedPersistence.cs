@@ -61,6 +61,16 @@ public interface ISqlServerBackedPersistence
     ISqlServerBackedPersistence UseSagaSerializerOptions(JsonSerializerOptions options);
 
     /// <summary>
+    /// GH-6397. Configure every <see cref="SqlConnection"/> Wolverine creates for this message store, its tenant
+    /// databases and the SQL Server messaging transport, before the connection is opened. Use this to set
+    /// <see cref="SqlConnection.AccessTokenCallback"/> so that each new physical connection asks for a fresh token,
+    /// for example from an Azure <c>TokenCredential</c>
+    /// </summary>
+    /// <param name="configure">Applied to each connection right after it is created</param>
+    /// <returns></returns>
+    ISqlServerBackedPersistence ConfigureConnections(Action<SqlConnection> configure);
+
+    /// <summary>
     /// Override the database schema name for the envelope storage tables (the transactional inbox/outbox).
     /// Default is "wolverine"
     /// </summary>
@@ -230,7 +240,8 @@ internal class SqlServerBackedPersistence : IWolverineExtension, ISqlServerBacke
         }
         else
         {
-            options.Services.AddSingleton(buildMainDatabaseSettings());
+            _containerSettings = buildMainDatabaseSettings();
+            options.Services.AddSingleton(_containerSettings);
         }
         options.CodeGeneration.AddPersistenceStrategy<LightweightSagaPersistenceFrameProvider>();
         options.CodeGeneration.Sources.Add(new DatabaseBackedPersistenceMarker());
@@ -322,7 +333,9 @@ internal class SqlServerBackedPersistence : IWolverineExtension, ISqlServerBacke
             // Propagate the AutoCreate override (see #2780).
             AutoCreate = AutoCreate,
             // GH-4805. The saga schemas read their serializer options from here and nowhere else.
-            SagaSerializerOptions = SagaSerializerOptions
+            SagaSerializerOptions = SagaSerializerOptions,
+            // GH-6397
+            ConfigureConnection = SqlServerConnections.Wrap(ConnectionConfiguration)
         };
     }
 
@@ -343,7 +356,11 @@ internal class SqlServerBackedPersistence : IWolverineExtension, ISqlServerBacke
         // Calling EnableMessageTransport() more than once, or alongside UseSqlServerPersistenceAndTransport(),
         // configures the one transport
         var existing = _options.Transports.OfType<SqlServerTransport>().FirstOrDefault();
-        if (existing != null) return existing;
+        if (existing != null)
+        {
+            if (existing.Persistence == null) AttachTransport(existing);
+            return existing;
+        }
 
         // Same database and schema as this message store, as UseSqlServerPersistenceAndTransport() does. The
         // transport rebinds to the message store's own settings when it connects at startup
@@ -361,6 +378,7 @@ internal class SqlServerBackedPersistence : IWolverineExtension, ISqlServerBacke
         }
 
         var transport = new SqlServerTransport(settings);
+        AttachTransport(transport);
 
         _options.Services.AddTransient<IDatabase, SqlServerTransportDatabase>();
         _options.Transports.Add(transport);
@@ -372,6 +390,45 @@ internal class SqlServerBackedPersistence : IWolverineExtension, ISqlServerBacke
     {
         AutoCreate = autoCreate;
         return this;
+    }
+
+    /// <summary>
+    ///     GH-6397. Applied to every connection Wolverine creates for this store, its tenant databases and the
+    ///     transport bound to it
+    /// </summary>
+    internal Action<SqlConnection>? ConnectionConfiguration { get; private set; }
+
+    // The DatabaseSettings registered in the container when the connection string is known at configuration time.
+    // Built before ConfigureConnections() can run, so it is updated there
+    private DatabaseSettings? _containerSettings;
+
+    // The messaging transport that uses this store's database
+    private SqlServerTransport? _transport;
+
+    /// <summary>
+    ///     GH-6397. The transport keeps its own settings until it connects and rebinds to the message store's, and
+    ///     those are what resource setup and the command line use, so they get the connection callback too
+    /// </summary>
+    internal void AttachTransport(SqlServerTransport transport)
+    {
+        _transport = transport;
+        transport.Persistence = this;
+        transport.Settings.ConfigureConnection ??= SqlServerConnections.Wrap(ConnectionConfiguration);
+    }
+
+    ISqlServerBackedPersistence ISqlServerBackedPersistence.ConfigureConnections(Action<SqlConnection> configure)
+    {
+        ConfigureConnections(configure);
+        return this;
+    }
+
+    internal void ConfigureConnections(Action<SqlConnection> configure)
+    {
+        ConnectionConfiguration = configure ?? throw new ArgumentNullException(nameof(configure));
+
+        var wrapped = SqlServerConnections.Wrap(configure);
+        if (_containerSettings != null) _containerSettings.ConfigureConnection = wrapped;
+        if (_transport != null) _transport.Settings.ConfigureConnection = wrapped;
     }
 
     ISqlServerBackedPersistence ISqlServerBackedPersistence.UseSagaSerializerOptions(JsonSerializerOptions options)

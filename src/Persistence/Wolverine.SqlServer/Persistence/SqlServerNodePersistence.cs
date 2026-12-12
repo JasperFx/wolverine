@@ -7,6 +7,7 @@ using Wolverine.RDBMS;
 using Wolverine.RDBMS.Durability;
 using Wolverine.Runtime.Agents;
 using Wolverine.Transports;
+using Wolverine.SqlServer.Util;
 using CommandExtensions = Weasel.Core.CommandExtensions;
 
 namespace Wolverine.SqlServer.Persistence;
@@ -49,7 +50,7 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
 
     public async Task ClearAllAsync(CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(_settings.ConnectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         await using var cmd = conn.CreateCommand($"delete from {_nodeTable}");
@@ -60,7 +61,7 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
 
     public async Task<int> PersistAsync(WolverineNode node, CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(_settings.ConnectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         var raw = await persistNode(conn, node, cancellationToken);
@@ -93,7 +94,7 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
 
     public async Task DeleteAsync(Guid nodeId, int assignedNodeNumber)
     {
-        await using (var conn = new SqlConnection(_settings.ConnectionString))
+        await using (var conn = _settings.CreateSqlConnection())
         {
             await conn.OpenAsync();
             await CommandExtensions.CreateCommand(conn, $"delete from {_nodeTable} where id = @id")
@@ -111,7 +112,7 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
     {
         var nodes = new List<WolverineNode>();
 
-        await using var conn = new SqlConnection(_settings.ConnectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         await using var cmd = conn.CreateCommand($"select {nodeColumns} from {_nodeTable};select {Id}, {NodeId}, {Started} from {_assignmentTable}");
@@ -171,7 +172,7 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
         }
 
         await using var batch = builder.Compile();
-        await using var conn = new SqlConnection(_settings.ConnectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
         batch.Connection = conn;
         await batch.ExecuteNonQueryAsync(cancellationToken);
@@ -183,7 +184,7 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
         var nodes = new List<WolverineNode>();
         var restrictions = new List<AgentRestriction>();
         
-        await using var conn = new SqlConnection(_settings.ConnectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
         
         await using var cmd = conn.CreateCommand(
@@ -230,7 +231,7 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
 
     public async Task OverwriteHealthCheckTimeAsync(Guid nodeId, DateTimeOffset lastHeartbeatTime)
     {
-        await using var conn = new SqlConnection(_settings.ConnectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync();
 
         await conn.CreateCommand($"update {_nodeTable} set health_check = @now where id = @id")
@@ -243,7 +244,7 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
 
     public async Task<WolverineNode?> LoadNodeAsync(Guid nodeId, CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(_settings.ConnectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         await using var cmd = CommandExtensions.CreateCommand(conn,
@@ -272,7 +273,7 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
 
     public async Task<bool> MarkHealthCheckAsync(WolverineNode node, CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(_settings.ConnectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         // GH-4593: the load advertisement rides the same single-statement heartbeat write, so the leader
@@ -298,7 +299,7 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
 
     public async Task ReregisterNodeAsync(WolverineNode node, CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(_settings.ConnectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         // node_number is an IDENTITY column, so an explicit value requires IDENTITY_INSERT. Preserve the
@@ -375,7 +376,7 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
 
     public async Task AssignAgentsAsync(Guid nodeId, IReadOnlyList<Uri> agents, CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(_settings.ConnectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         var builder = new BatchBuilder();
@@ -400,7 +401,7 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
 
     public async Task RemoveAssignmentAsync(Guid nodeId, Uri agentUri, CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(_settings.ConnectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         await conn.CreateCommand($"delete from {_assignmentTable} where id = @id and node_id = @node")
@@ -413,7 +414,7 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
 
     public async Task AddAssignmentAsync(Guid nodeId, Uri agentUri, CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(_settings.ConnectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         await conn.CreateCommand($"delete from {_assignmentTable} where id = @id;insert into {_assignmentTable} (id, node_id) values (@id, @node);")
@@ -426,7 +427,7 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
 
     public async Task<bool> TryClaimAssignmentAsync(Guid nodeId, Uri agentUri, CancellationToken cancellationToken)
     {
-        await using var conn = new SqlConnection(_settings.ConnectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
 
         // GH-4407: insert only if nobody owns the agent yet -- UPDLOCK/HOLDLOCK so two claimants can't both pass
@@ -470,7 +471,7 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
             };
         };
 
-        await using var conn = new SqlConnection(_settings.ConnectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync();
 
         var result = await conn.CreateCommand($"select top {count} node_number, event_name, timestamp, description from {_settings.SchemaName}.{DatabaseConstants.NodeRecordTableName} order by id desc")
@@ -485,7 +486,7 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
     {
         if (retainCount <= 0) return;
 
-        await using var conn = new SqlConnection(_settings.ConnectionString);
+        await using var conn = _settings.CreateSqlConnection();
         await conn.OpenAsync();
 
         await conn.CreateCommand(

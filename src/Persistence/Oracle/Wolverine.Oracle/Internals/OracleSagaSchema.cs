@@ -108,7 +108,10 @@ public class OracleSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : Sa
     {
         if (HasChecked || _settings.AutoCreate == AutoCreate.None) return;
 
-        await using var conn = new OracleConnection(_settings.ConnectionString);
+        // GH-6397. From the store's data source when it carries a builder callback
+        await using var conn = _settings.DataSource is OracleDataSource dataSource
+            ? dataSource.CreateConnection()
+            : new OracleConnection(_settings.ConnectionString);
         await conn.OpenAsync(cancellationToken);
 
         // The Oracle builder, not the default one: ODP.NET will not execute several statements from
