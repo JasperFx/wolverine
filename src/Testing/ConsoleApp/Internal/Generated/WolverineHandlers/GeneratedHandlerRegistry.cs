@@ -16,6 +16,11 @@ namespace Internal.Generated.WolverineHandlers
         {
             return System.Array.Empty<System.Type>();
         }
+
+        public override System.Type[] RootedTypes()
+        {
+            return new System.Type[] { typeof(ConsoleApp.MessageHandler), typeof(ConsoleApp.PongHandler), typeof(Wolverine.ComplianceTests.Compliance.Message1), typeof(Wolverine.ComplianceTests.Compliance.Message2), typeof(Wolverine.ComplianceTests.Compliance.Message3), typeof(Wolverine.ComplianceTests.Compliance.Message4), typeof(Wolverine.ComplianceTests.Compliance.Message5), typeof(Wolverine.ComplianceTests.Compliance.PongMessage) };
+        }
     }
 
     // END: GeneratedHandlerRegistry

@@ -16,6 +16,11 @@ namespace Internal.Generated.WolverineHandlers
         {
             return System.Array.Empty<System.Type>();
         }
+
+        public override System.Type[] RootedTypes()
+        {
+            return new System.Type[] { typeof(AotFisherHandler), typeof(AotFisherLookupHandler), typeof(AotFisherMarkerHandler), typeof(LookUpAotFisherPing), typeof(RecordAotFisherMarker), typeof(RecordAotFisherPing), typeof(IAotFisherMarkerOp), typeof(Wolverine.Fisher.IFisherOp) };
+        }
     }
 
     // END: GeneratedHandlerRegistry

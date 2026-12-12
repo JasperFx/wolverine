@@ -16,6 +16,11 @@ namespace Internal.Generated.WolverineHandlers
         {
             return System.Array.Empty<System.Type>();
         }
+
+        public override System.Type[] RootedTypes()
+        {
+            return System.Array.Empty<System.Type>();
+        }
     }
 
     // END: GeneratedHandlerRegistry

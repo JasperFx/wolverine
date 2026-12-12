@@ -16,6 +16,11 @@ namespace Internal.Generated.WolverineHandlers
         {
             return System.Array.Empty<System.Type>();
         }
+
+        public override System.Type[] RootedTypes()
+        {
+            return new System.Type[] { typeof(AotSaga), typeof(AdvanceAotSaga), typeof(StartAotSaga), typeof(Wolverine.Sqlite.Internals.DatabaseSagaSchema<AotSaga, System.Guid>) };
+        }
     }
 
     // END: GeneratedHandlerRegistry
