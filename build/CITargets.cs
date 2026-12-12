@@ -1802,25 +1802,17 @@ partial class Build
                 runNativeAotLane("Wolverine.AotSmoke.Marten", "aot-marten");
             });
 
-            // ─── AOT smoke #8 (GH-4825): the POLECAT twin, DELIBERATELY NOT RUN YET ───
+            // ─── AOT smoke #8 (GH-4825): the POLECAT-backed HTTP lane ───
             //
-            // src/Testing/Wolverine.AotSmoke.Polecat exists, builds with the solution, and its pre-gen is
-            // held to the codegen drift gate below -- but it is not run here, because it cannot pass for a
-            // reason outside this repository. Polecat's own DocumentStore constructor builds a provider for
-            // JasperFx's DeadLetterEvent, and DocumentMapping.BuildRawIdAccessors closes
-            // RawIdAccessors<DeadLetterEvent, Guid> with MethodInfo.MakeGenericMethod. GH-4805 measured
-            // that NO rooting mechanism makes ILC generate code for a value-type instantiation, so this is
-            // not something a [DynamicDependency] here can reach: today no Polecat application can be
-            // published with PublishAot at all, with or without Wolverine. Tracked as JasperFx/polecat#733.
-            //
-            // Now that the lanes aggregate instead of aborting, turning this on would no longer silence
-            // the seven above it -- so when polecat#733 is fixed, uncomment and delete this note.
-            //
-            //   lane(failures, "Wolverine.AotSmoke.Polecat", () =>
-            //   {
-            //       StartDockerServices("sqlserver");
-            //       runNativeAotLane("Wolverine.AotSmoke.Polecat", "aot-polecat");
-            //   });
+            // The SQL Server twin of the Marten lane. It was held back until JasperFx/polecat#733 (DocumentStore's
+            // constructor closing RawIdAccessors<DeadLetterEvent, Guid> with MakeGenericMethod, which no rooting can
+            // reach) shipped in Polecat 6.0.0. Turned on by GH-6447. Unlike the other lanes it is not built with
+            // InvariantGlobalization: SqlClient refuses to open a connection in that mode.
+            lane(failures, "Wolverine.AotSmoke.Polecat", () =>
+            {
+                StartDockerServices("sqlserver");
+                runNativeAotLane("Wolverine.AotSmoke.Polecat", "aot-polecat");
+            });
 
             if (failures.Count > 0)
             {
@@ -1941,9 +1933,8 @@ partial class Build
         // GH-4825. Their committed pre-gen is what the store-backed native lanes run, and the
         // rooting block is the part of that output this issue changed -- these three are the only
         // projects here whose emitted roots cover a side effect or an IEndpointMetadataProvider
-        // resource type at all. Polecat is in this list even though CIAotSmoke does not run its
-        // lane yet (see the comment there): a project whose output nothing regenerates is exactly
-        // how the committed pre-gen went stale by six files before this gate existed.
+        // resource type at all. A project whose output nothing regenerates is exactly how the
+        // committed pre-gen went stale by six files before this gate existed.
         "src/Testing/Wolverine.AotSmoke.Marten",
         "src/Testing/Wolverine.AotSmoke.Polecat",
         "src/Testing/Wolverine.AotSmoke.Fisher",
