@@ -124,7 +124,7 @@ public static IStorageAction<Todo> Delete([Entity] Todo todo)
 <!-- endSnippet -->
 
 
-### Rotating Credentials on the Master Database <Badge type="tip" text="7.1" />
+### Rotating Credentials on the Master Database <Badge type="tip" text="7.1" /> {#rotating-credentials-on-the-master-database}
 
 When Wolverine builds the master message database's data source from `MainDatabaseConnectionString`, `ConfigureDataSource`
 runs on its `NpgsqlDataSourceBuilder` first. Use it for credentials that rotate, such as Entra ID or AWS IAM tokens.
