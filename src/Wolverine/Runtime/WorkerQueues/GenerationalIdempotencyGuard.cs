@@ -79,8 +79,9 @@ internal class GenerationalIdempotencyGuard : IIncomingIdempotencyGuard
             _suppressedCounter = meter.CreateCounter<int>(MetricsConstants.DuplicatesSuppressed,
                 MetricsConstants.Messages,
                 "Number of duplicate deliveries dropped by the in-memory idempotency guard");
+            // GH-6448: it counts rotations, not messages
             _earlyRotationCounter = meter.CreateCounter<int>(MetricsConstants.IdempotencyEarlyRotation,
-                MetricsConstants.Messages,
+                MetricsConstants.Rotations,
                 "Number of generation rotations forced by the MaxTracked ceiling rather than by the window elapsing");
         }
 
