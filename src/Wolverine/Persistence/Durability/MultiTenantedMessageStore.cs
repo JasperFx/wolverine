@@ -18,7 +18,7 @@ using Wolverine.Transports;
 
 namespace Wolverine.Persistence.Durability;
 
-public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, IMessageOutbox, IMessageStoreAdmin,
+public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, IMessageInboxPerDatabaseRelease, IMessageOutbox, IMessageStoreAdmin,
     IDeadLetters, ISagaSupport, INodeAgentPersistence, IMessageInboxHeartbeat, IDeadLetterFaultStorage
 {
     private readonly ILogger _logger;
@@ -231,6 +231,7 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
         // those, which is the behavior this path has always had.
         if (ReferenceEquals(database, Main))
         {
+            await DeferredReleases.BeforeWriteAsync(database, envelope);
             await database.Inbox.StoreIncomingAsync(envelope);
             return;
         }
@@ -247,6 +248,7 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
 
         try
         {
+            await DeferredReleases.BeforeWriteAsync(database, envelope);
             await database.Inbox.StoreIncomingAsync(envelope);
             brake.Release();
         }
@@ -404,6 +406,7 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
             // those, which is the behavior this path has always had.
             if (ReferenceEquals(store, Main))
             {
+                await DeferredReleases.BeforeWriteAsync(store, batch);
                 await store.Inbox.StoreIncomingAsync(batch);
                 return;
             }
@@ -421,6 +424,7 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
 
             try
             {
+                await DeferredReleases.BeforeWriteAsync(store, batch);
                 await store.Inbox.StoreIncomingAsync(batch);
                 singleBrake.Release();
             }
@@ -471,6 +475,7 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
 
             try
             {
+                await DeferredReleases.BeforeWriteAsync(pair.Key, pair.Value);
                 await pair.Key.Inbox.StoreIncomingAsync(pair.Value);
                 brake?.Release();
 
@@ -671,6 +676,21 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
     Task IMessageInbox.ReleaseIncomingAsync(int ownerId, Uri receivedAt)
     {
         return executeOnAllAsync(d => d.Inbox.ReleaseIncomingAsync(ownerId, receivedAt));
+    }
+
+    /// <summary>
+    /// GH-6458. The rebuilt receivers' releases that could not be made in one of these databases, run before the next
+    /// inbox write there. Shared with every other inbox of the runtime by <see cref="MessageStoreCollection" />.
+    /// </summary>
+    internal DeferredInboxReleases DeferredReleases { get; set; } = new();
+
+    async Task<IReadOnlyList<IMessageStore>?> IMessageInboxPerDatabaseRelease.ReleaseIncomingPerDatabaseAsync(
+        int ownerId, Uri receivedAt)
+    {
+        var all = databases().ToArray();
+        if (all.Length < 2) return null;
+
+        return await DeferredInboxReleases.ReleaseEachAsync(DeferredReleases, all, ownerId, receivedAt, _logger);
     }
 
     Task<IReadOnlyList<Envelope>> IMessageOutbox.LoadOutgoingAsync(Uri destination)
