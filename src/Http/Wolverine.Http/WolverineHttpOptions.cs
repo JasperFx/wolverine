@@ -523,6 +523,12 @@ public class WolverineHttpOptions
     public bool ValidateOnlyRequests { get; set; }
 
     /// <summary>
+    ///     GH-6281. The default and maximum page size for <see cref="Paging.PageRequest" /> parameters, and the writer for
+    ///     an endpoint that takes one and returns an <c>IPagedList&lt;T&gt;</c>
+    /// </summary>
+    public Paging.PagingOptions Paging { get; } = new();
+
+    /// <summary>
     ///     GH-6278. RFC 9110 content negotiation for every endpoint, as
     ///     <see cref="ContentNegotiation.NegotiateMediaTypesAttribute" /> does for one: the <c>Accept</c> header picks
     ///     among an endpoint's <c>[Writes]</c> writers by quality, wildcards and structured suffixes, with a 406 when
