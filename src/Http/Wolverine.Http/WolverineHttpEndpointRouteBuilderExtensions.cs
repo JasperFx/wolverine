@@ -329,7 +329,7 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
         options.Endpoints.ApplyCorrelationIdHeaderToAllEndpoints = options.ApplyCorrelationIdHeaderToAllEndpoints;
         options.Endpoints.UserNameClaimType = options.UserNameClaimType;
         options.Endpoints.OpenApiNaming = options.OpenApiNaming;
-        options.Endpoints.UnionSharedStatusCodesRefusedBy = Resources.OpenApiGeneratorDetection.WithoutUnionOneOf(serviceProvider);
+        options.Endpoints.UnionSharedStatusCodesRefusedBy = Resources.OpenApiGeneratorDetection.WithoutUnionOneOf(serviceProvider, options.UnionOneOfFiltersRegistered);
         options.Endpoints.DiscoverEndpoints(options);
 
         // GH-6419. In TypeLoadMode.Static, the pre-built endpoint types are asserted (and the handlers built) when

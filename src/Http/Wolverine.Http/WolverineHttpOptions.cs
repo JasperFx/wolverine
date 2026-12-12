@@ -529,6 +529,15 @@ public class WolverineHttpOptions
     public Paging.PagingOptions Paging { get; } = new();
 
     /// <summary>
+    ///     GH-6413. Swashbuckle and NSwag describe one body per status code, so a union response with several cases on
+    ///     one status code is refused at startup while either is registered. Copy the <c>oneOf</c> filter for your
+    ///     generator from the HTTP endpoints guide ("Several bodies for one status code"), register it, and name the
+    ///     generator here to lift the refusal. Microsoft.AspNetCore.OpenApi needs nothing: Wolverine describes the cases
+    ///     itself
+    /// </summary>
+    public Resources.OpenApiGenerators UnionOneOfFiltersRegistered { get; set; }
+
+    /// <summary>
     ///     GH-6278. RFC 9110 content negotiation for every endpoint, as
     ///     <see cref="ContentNegotiation.NegotiateMediaTypesAttribute" /> does for one: the <c>Accept</c> header picks
     ///     among an endpoint's <c>[Writes]</c> writers by quality, wildcards and structured suffixes, with a 406 when
