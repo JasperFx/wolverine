@@ -2349,6 +2349,23 @@ For a deeper discussion of concurrency strategies in Wolverine, see the
 For a saga that hears back from a lot of parallel work at once, an [actor](/guide/durability/actors) or partitioned
 replies are a better fit than optimistic concurrency retries. See [Fan-Out, Fan-In and Sizing](/guide/durability/saga-fan-in).
 
+### One message at a time per saga <Badge type="tip" text="7.1" />
+
+There is no per-saga "sequential" switch, because two existing features already process one saga's messages one at a
+time, which is what a fan-in needs:
+
+- **Make the saga an actor.** Derive from `Actor` instead of `Saga` (`Actor : Saga`, so everything on this page still
+  applies). Wolverine runs each actor on one node, in a mailbox of its own, and handles every message it receives one
+  at a time, including replies and `Fault<T>`, with no partitioning setup in `Program.cs`. See
+  [Actors](/guide/durability/actors) and [Make the saga an actor](/guide/durability/saga-fan-in#make-the-saga-an-actor).
+- **Partition the saga's messages by saga id.** `UseInferredMessageGrouping()` groups a message by its saga identity
+  (or by the saga-id envelope header for a reply that has none). Add
+  [global partitioning](/guide/messaging/partitioning#global-partitioning) (`GlobalPartitioned(...)`) so that, across a
+  cluster, every message for one saga is handled by one node, one at a time. See
+  [Partition the replies by saga id](/guide/durability/saga-fan-in#partition-the-replies-by-saga-id).
+
+[Which one?](/guide/durability/saga-fan-in#which-one) compares the two.
+
 ### Optimistic Concurrency with Revisioning
 
 Every saga storage option Wolverine ships can catch a saga that was modified by another handler between load and
