@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Bobcat.EventModel;
 using JasperFx.Descriptors;
 using JasperFx.Events.EventModeling;
@@ -494,6 +495,25 @@ public class PendingSpecScaffolderTests : IDisposable
 
         File.ReadAllText(Path.Combine(specs, "Clinic.Specs.csproj")).ShouldContain("WolverineFx.Bobcat");
         File.ReadAllText(Path.Combine(specs, "TestSupport.cs")).ShouldContain("services.MartenDaemonModeIsSolo();");
+    }
+
+    [Fact]
+    public void the_spec_project_file_is_well_formed_xml_and_says_which_scaffold_wrote_it()
+    {
+        writeApp();
+
+        new PendingSpecScaffolder().Scaffold(request(declared(scheduling), output));
+
+        // GH-6461: an XML comment cannot hold "--", so naming the --pending-specs option in the project file's
+        // header made MSBuild refuse to load it: "An XML comment cannot contain '--', and '-' cannot be the last
+        // character."
+        var csproj = File.ReadAllText(Path.Combine(specs, "Clinic.Specs.csproj"));
+        Should.NotThrow(() => XDocument.Parse(csproj));
+        csproj.ShouldContain("Written by the pending-specs scaffold (WolverineFx.Bobcat.EventModel)");
+        csproj.ShouldNotContain("write-specs");
+
+        // The C# files have no such limit and keep the command as it is typed
+        File.ReadAllText(Path.Combine(specs, "AssemblyAttributes.cs")).ShouldContain("Written by `scaffold --pending-specs`");
     }
 
     [Fact]
