@@ -179,7 +179,9 @@ builder.UseWolverine(opts =>
 
 The PostgreSQL messaging transport and the NServiceBus and MassTransit interoperability transports open their
 connections from the message store's data source, so they pick this up too. EF Core `DbContext` connections and
-Marten's own data sources are configured in those libraries, not here.
+Marten's own data sources are configured in those libraries, not here. With Marten and a database per tenant, the
+master message database Wolverine builds from `MainDatabaseConnectionString` has its own
+[`ConfigureDataSource`](/guide/durability/marten/multi-tenancy#rotating-credentials-on-the-master-database).
 
 ## Optimizing the Message Store <Badge type="tip" text="5.3" />
 

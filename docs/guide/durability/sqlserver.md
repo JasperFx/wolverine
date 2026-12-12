@@ -301,7 +301,8 @@ The callback applies to connections Wolverine creates. It does not reach:
 
 * `DbContext` connections when you use EF Core. Configure those in your `UseSqlServer()` options.
 * The connections Weasel opens to create a missing tenant database, which EF Core multi-tenancy can ask for.
-* The Polecat integration, which takes its connection strings from Polecat.
+* The Polecat integration, which takes its connection strings from Polecat. It will follow once Polecat has a hook of
+  its own ([polecat#1206](https://github.com/JasperFx/polecat/issues/1206)).
 
 ## Sql Server Messaging Transport
 
