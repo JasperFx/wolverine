@@ -70,10 +70,43 @@ public class ReportJob : Saga, IOperationStatus<ReportResult>
 `Result` is written in every state, so a saga can report partial progress there while it runs.
 
 ::: warning
-The status endpoint reads the saga from its storage, and `MarkCompleted()` deletes it. A saga that calls
-`MarkCompleted()` answers `404` from then on. To keep reporting its result, a saga sets `Status` to `Completed` and
-keeps its state. It can schedule a timeout that cleans it up later.
+The status endpoint reads the saga from its storage, and `MarkCompleted()` deletes it, so the status endpoint would
+answer `404` from then on. A saga that should report its result once it's done either keeps its state without calling
+`MarkCompleted()`, or is [kept for a while after it completes](/guide/durability/sagas#keeping-completed-sagas) with
+`[RetainWhenCompleted]`. The status endpoint reads a retained saga like any other until the retention period ends.
 :::
+
+<!-- snippet: sample_operation_status_with_retained_saga -->
+<a id='snippet-sample_operation_status_with_retained_saga'></a>
+```cs
+// Retained for a day after it completes, so its status endpoint can still report the result
+[RetainWhenCompleted(Days = 1)]
+public class ExportJob : Saga, IOperationStatus<ExportResult>
+{
+    public Guid Id { get; set; }
+    public string File { get; set; } = null!;
+
+    public OperationState Status { get; set; } = OperationState.Running;
+    public ExportResult? Result { get; set; }
+    public ProblemDetails? Problem { get; set; }
+
+    public void Handle(ExportWritten message)
+    {
+        Status = OperationState.Completed;
+        Result = new ExportResult(File, message.Rows);
+        MarkCompleted();
+    }
+
+    public void Handle(ExportFailed message)
+    {
+        Status = OperationState.Failed;
+        Problem = new ProblemDetails { Title = "The export failed", Detail = message.Reason };
+        MarkCompleted();
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/operation_status_saga_storage_6284.cs#L152-L178' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_operation_status_with_retained_saga' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 ## Starting the Operation
 
@@ -115,8 +148,9 @@ Location: /reports/a1b2c3/status
 { "url": "/reports/a1b2c3/status", "id": "a1b2c3" }
 ```
 
-`AcceptedOperation<T>` is an `AcceptResponse`, so it also works as a case of a [union response](/guide/http/endpoints).
-A strong-typed identity is written into the route as its `Value`.
+`AcceptedOperation<T>` is an `AcceptResponse`. Wolverine finds it in the endpoint's declared response type, so return
+it directly or as the first item of a tuple, not as one case of a union response. A strong-typed identity is written
+into the route as its `Value`.
 
 ## The Status Route
 

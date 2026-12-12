@@ -149,6 +149,9 @@ public record ExportFailed(Guid Id, string Reason);
 
 public record ExportResult(string File, int Rows);
 
+#region sample_operation_status_with_retained_saga
+// Retained for a day after it completes, so its status endpoint can still report the result
+[RetainWhenCompleted(Days = 1)]
 public class ExportJob : Saga, IOperationStatus<ExportResult>
 {
     public Guid Id { get; set; }
@@ -162,14 +165,17 @@ public class ExportJob : Saga, IOperationStatus<ExportResult>
     {
         Status = OperationState.Completed;
         Result = new ExportResult(File, message.Rows);
+        MarkCompleted();
     }
 
     public void Handle(ExportFailed message)
     {
         Status = OperationState.Failed;
         Problem = new ProblemDetails { Title = "The export failed", Detail = message.Reason };
+        MarkCompleted();
     }
 }
+#endregion
 
 public static class ExportEndpoint
 {
