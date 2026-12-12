@@ -11,9 +11,12 @@
 
     <ItemGroup>
         <Compile Include="..\..\..\build\ServiceHeal.cs" Link="build\ServiceHeal.cs" />
+        <!-- GH-6465 -->
+        <Compile Include="..\..\..\build\StallPolicy.cs" Link="build\StallPolicy.cs" />
     </ItemGroup>
 
     <ItemGroup>
+        <PackageReference Include="Bobcat.Supervisor" />
         <PackageReference Include="Microsoft.NET.Test.Sdk" />
         <PackageReference Include="Shouldly" />
         <PackageReference Include="xunit.v3"/>
