@@ -174,9 +174,9 @@ internal static class UnionResponse
             throw new InvalidOperationException(
                 $"The union {unionType.FullNameInCode()} cannot be used as an HTTP response in this application: its cases {caseNames} " +
                 $"would all be written with status code {shared.Key}, and {refusedBy} cannot describe several bodies for one status code. " +
-                "Only Microsoft.AspNetCore.OpenApi (AddOpenApi()) describes them, as oneOf; support for Swashbuckle and NSwag is " +
-                "https://github.com/JasperFx/wolverine/issues/6413. Until then, mark each case type with a different [ProducesResponseType] " +
-                $"status code, or make them one case: a base type marked [ProducesResponseType({shared.Key})] with a [JsonDerivedType] " +
+                "Microsoft.AspNetCore.OpenApi (AddOpenApi()) describes them as oneOf by itself. For Swashbuckle or NSwag, copy the oneOf " +
+                "filter from the guide, register it, and set WolverineHttpOptions.UnionOneOfFiltersRegistered (GH-6413). Or mark each case " +
+                $"type with a different [ProducesResponseType] status code, or make them one case: a base type marked [ProducesResponseType({shared.Key})] with a [JsonDerivedType] " +
                 "for each body, which is written as whichever body it holds. " +
                 "See https://wolverinefx.net/guide/http/endpoints#several-bodies-for-one-status-code");
         }

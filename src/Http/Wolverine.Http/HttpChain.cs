@@ -115,6 +115,19 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
     internal string? UnionSharedStatusCodesRefusedBy => _parent.UnionSharedStatusCodesRefusedBy;
 
     /// <summary>
+    ///     GH-6413. For an endpoint that returns a union, the status codes that two or more cases share, each with the
+    ///     case types written on it. Empty for any other endpoint. This is what an OpenAPI filter needs to describe those
+    ///     cases as <c>oneOf</c>; see <see cref="WolverineHttpOptions.UnionOneOfFiltersRegistered" />
+    /// </summary>
+    public IReadOnlyDictionary<int, Type[]> UnionCasesSharingAStatusCode()
+    {
+        if (!Resources.UnionResponse.TryRead(ResourceType, out var cases)) return new Dictionary<int, Type[]>();
+
+        return Resources.UnionResponse.SharedStatusCodes(cases)
+            .ToDictionary(x => x.Key, x => x.Select(c => c.CaseType).ToArray());
+    }
+
+    /// <summary>
     ///     GH-6278. True when this endpoint negotiates media types per RFC 9110:
     ///     <see cref="NegotiateMediaTypesAttribute" /> on the method or class, or
     ///     <see cref="WolverineHttpOptions.NegotiateMediaTypes" />

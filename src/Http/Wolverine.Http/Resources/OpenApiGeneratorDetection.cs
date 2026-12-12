@@ -7,28 +7,31 @@ namespace Wolverine.Http.Resources;
 ///     GH-6406. Finds the OpenAPI generators registered in an application that cannot describe several union cases on
 ///     one status code. Microsoft.AspNetCore.OpenApi can, through <c>UnionSharedStatusResponseTransformer</c>.
 ///     Swashbuckle and NSwag would document only one of the cases, so while either is registered such a union is
-///     refused (GH-6413). Wolverine.Http references neither package, so they are found by type name.
+///     refused, unless the application registered its own filter and says so (GH-6413). Wolverine.Http references neither package, so they are found by type name.
 /// </summary>
 internal static class OpenApiGeneratorDetection
 {
     // The service each generator's registration method adds: AddSwaggerGen(), and AddOpenApiDocument() or
     // AddSwaggerDocument()
-    private static readonly (string ServiceTypeName, string Generator)[] _generators =
+    private static readonly (string ServiceTypeName, string Generator, OpenApiGenerators Flag)[] _generators =
     [
-        ("Swashbuckle.AspNetCore.Swagger.ISwaggerProvider", "Swashbuckle"),
-        ("NSwag.AspNetCore.OpenApiDocumentRegistration", "NSwag")
+        ("Swashbuckle.AspNetCore.Swagger.ISwaggerProvider", "Swashbuckle", OpenApiGenerators.Swashbuckle),
+        ("NSwag.AspNetCore.OpenApiDocumentRegistration", "NSwag", OpenApiGenerators.NSwag)
     ];
 
     /// <summary>
     ///     The names of the registered generators that cannot describe several cases on one status code, such as
-    ///     "Swashbuckle", or null when there are none
+    ///     "Swashbuckle", or null when there are none. A generator the application registered its own
+    ///     <c>oneOf</c> filter for (<see cref="WolverineHttpOptions.UnionOneOfFiltersRegistered" />, GH-6413) is left out
     /// </summary>
-    public static string? WithoutUnionOneOf(IServiceProvider services)
+    public static string? WithoutUnionOneOf(IServiceProvider services,
+        OpenApiGenerators filtersRegistered = OpenApiGenerators.None)
     {
         var isService = services.GetService<IServiceProviderIsService>();
         if (isService == null) return null;
 
         var found = _generators
+            .Where(generator => !filtersRegistered.HasFlag(generator.Flag))
             .Where(generator => findTypes(generator.ServiceTypeName).Any(isService.IsService))
             .Select(x => x.Generator)
             .ToArray();
@@ -57,4 +60,20 @@ internal static class OpenApiGeneratorDetection
             if (type != null) yield return type;
         }
     }
+}
+
+/// <summary>
+///     GH-6413. The OpenAPI generators that need an application's own filter to describe several union cases on one
+///     status code as <c>oneOf</c>. See <see cref="WolverineHttpOptions.UnionOneOfFiltersRegistered" />
+/// </summary>
+[Flags]
+public enum OpenApiGenerators
+{
+    None = 0,
+
+    /// <summary>Swashbuckle, with an <c>IOperationFilter</c> registered through <c>AddSwaggerGen()</c></summary>
+    Swashbuckle = 1,
+
+    /// <summary>NSwag, with an <c>IOperationProcessor</c> registered through <c>AddOpenApiDocument()</c></summary>
+    NSwag = 2
 }

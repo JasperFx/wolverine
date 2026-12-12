@@ -589,11 +589,133 @@ each a schema of its own under `components`, through an operation transformer th
 Only cases written as JSON can share a status code; a `string` or a `ProblemDetails` case on the same status code as
 another case is refused when the application starts.
 
-::: warning Swashbuckle and NSwag
-Swashbuckle and NSwag can't describe several bodies for one status code yet. Each would document only one of them,
-so while `AddSwaggerGen()`, `AddOpenApiDocument()` or `AddSwaggerDocument()` is registered, Wolverine refuses such a
-union when the application starts. Support for them is tracked for 7.1 in
-[GH-6413](https://github.com/JasperFx/wolverine/issues/6413). Until then, use the polymorphic case below.
+#### Swashbuckle and NSwag <Badge type="tip" text="7.1" /> {#several-bodies-swashbuckle-and-nswag}
+
+Out of the box, Swashbuckle and NSwag document only one body per status code. So while `AddSwaggerGen()`,
+`AddOpenApiDocument()` or `AddSwaggerDocument()` is registered, Wolverine refuses such a union when the application
+starts. To use one anyway, copy the filter for your generator into your application, register it, and tell Wolverine
+with `UnionOneOfFiltersRegistered`. Wolverine doesn't ship these filters in a package. `HttpChain.UnionCasesSharingAStatusCode()`
+gives a filter the same cases that Wolverine's own Microsoft.AspNetCore.OpenApi transformer uses.
+
+For Swashbuckle, an `IOperationFilter`:
+
+<!-- snippet: sample_swashbuckle_union_one_of_filter -->
+<a id='snippet-sample_swashbuckle_union_one_of_filter'></a>
+```cs
+// GH-6413. Describes the union cases that share a status code as oneOf, as
+// Wolverine does by itself for Microsoft.AspNetCore.OpenApi. Copy it into your
+// application, register it with AddSwaggerGen(), and set
+// opts.UnionOneOfFiltersRegistered in MapWolverineEndpoints()
+public class UnionOneOfOperationFilter : IOperationFilter
+{
+    public void Apply(OpenApiOperation operation, OperationFilterContext context)
+    {
+        if (operation.Responses is null ||
+            context.ApiDescription.ActionDescriptor is not WolverineActionDescriptor action)
+        {
+            return;
+        }
+
+        foreach (var (statusCode, caseTypes) in action.Chain.UnionCasesSharingAStatusCode())
+        {
+            if (!operation.Responses.TryGetValue(statusCode.ToString(), out var response) ||
+                response.Content is null)
+            {
+                continue;
+            }
+
+            var choices = caseTypes
+                .Select(type => context.SchemaGenerator.GenerateSchema(type, context.SchemaRepository))
+                .ToList();
+
+            foreach (var content in response.Content.Values)
+            {
+                if (content is OpenApiMediaType mediaType)
+                {
+                    mediaType.Schema = new OpenApiSchema { OneOf = choices };
+                }
+            }
+        }
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Compat.Tests/UnionOneOfOperationFilter.cs#L7-L44' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_swashbuckle_union_one_of_filter' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_registering_the_swashbuckle_union_one_of_filter -->
+<a id='snippet-sample_registering_the_swashbuckle_union_one_of_filter'></a>
+```cs
+services.AddEndpointsApiExplorer();
+services.AddSwaggerGen(x => x.OperationFilter<UnionOneOfOperationFilter>());
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Compat.Tests/union_one_of_filters_6413.cs#L45-L48' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_registering_the_swashbuckle_union_one_of_filter' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+For NSwag, an `IOperationProcessor`:
+
+<!-- snippet: sample_nswag_union_one_of_processor -->
+<a id='snippet-sample_nswag_union_one_of_processor'></a>
+```cs
+// GH-6413. Describes the union cases that share a status code as oneOf, as
+// Wolverine does by itself for Microsoft.AspNetCore.OpenApi. Copy it into your
+// application, add it to the document's OperationProcessors, and set
+// opts.UnionOneOfFiltersRegistered in MapWolverineEndpoints()
+public class UnionOneOfOperationProcessor : IOperationProcessor
+{
+    public bool Process(OperationProcessorContext context)
+    {
+        if (context is not AspNetCoreOperationProcessorContext aspNetCore ||
+            aspNetCore.ApiDescription.ActionDescriptor is not WolverineActionDescriptor action)
+        {
+            return true;
+        }
+
+        var responses = context.OperationDescription.Operation.Responses;
+        foreach (var (statusCode, caseTypes) in action.Chain.UnionCasesSharingAStatusCode())
+        {
+            if (!responses.TryGetValue(statusCode.ToString(), out var response)) continue;
+
+            var oneOf = new JsonSchema();
+            foreach (var caseType in caseTypes)
+            {
+                oneOf.OneOf.Add(context.SchemaGenerator.GenerateWithReferenceAndNullability<JsonSchema>(
+                    caseType.ToContextualType(), false, context.SchemaResolver));
+            }
+
+            foreach (var content in response.Content.Values)
+            {
+                content.Schema = oneOf;
+            }
+        }
+
+        return true;
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/NSwagDemonstrator/UnionOneOfOperationProcessor.cs#L10-L46' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_nswag_union_one_of_processor' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+```csharp
+builder.Services.AddOpenApiDocument(x => x.OperationProcessors.Add(new UnionOneOfOperationProcessor()));
+```
+
+Then lift the refusal for that generator in `MapWolverineEndpoints()`. Use `OpenApiGenerators.NSwag` for NSwag, or both
+flags if you register both:
+
+<!-- snippet: sample_union_one_of_filters_registered -->
+<a id='snippet-sample_union_one_of_filters_registered'></a>
+```cs
+// The filter above describes the shared status codes, so Wolverine
+// no longer refuses such a union while Swashbuckle is registered
+opts.UnionOneOfFiltersRegistered = OpenApiGenerators.Swashbuckle;
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Compat.Tests/union_one_of_filters_6413.cs#L52-L56' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_union_one_of_filters_registered' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+::: warning
+`UnionOneOfFiltersRegistered` is your word that the filter is registered. Wolverine doesn't check for it, so without
+the filter the document describes only one of the cases. Without either, use the polymorphic case below, which works
+with every generator.
 :::
 
 #### One polymorphic case
