@@ -155,8 +155,12 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
         foreach (var file in project.Files)
         {
-            // The project writer is write-specs' own, and says so in the files' headers
-            var content = file.Content.Replace("Written by `write-specs`", "Written by `scaffold --pending-specs`");
+            // The project writer is write-specs' own, and says so in the files' headers. An XML comment cannot hold
+            // "--", so an MSBuild file names the scaffold without the option's dashes, or MSBuild refuses to load it
+            var writtenBy = Path.GetExtension(file.Path) is ".csproj" or ".props" or ".targets"
+                ? "Written by the pending-specs scaffold"
+                : "Written by `scaffold --pending-specs`";
+            var content = file.Content.Replace("Written by `write-specs`", writtenBy);
             write(file.Path, content);
             files.Add(new ScaffoldFile(relative(file.Path), content));
             notices.Add(projectFile(Path.GetExtension(file.Path) == ".csproj"
