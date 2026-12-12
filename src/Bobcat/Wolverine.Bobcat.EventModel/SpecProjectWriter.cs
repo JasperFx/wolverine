@@ -441,10 +441,12 @@ public static class SpecProjectWriter
         var name = Path.GetFileName(csproj);
         if (solutions.Any(x => File.ReadAllText(x).Contains(name, StringComparison.OrdinalIgnoreCase))) return;
 
+        // Only the spec project: by default dotnet sln add also adds the projects it references, and on the .NET 11 SDK
+        // that fails when the solution already holds the application project (dotnet/sdk#53825, GH-6463)
         var solution = solutions[0];
         callouts.Add(projectCallout(ImportCalloutCodes.SpecProjectNotInSolution, solution,
             $"The spec project is not in {Path.GetFileName(solution)}, so building the solution does not build the specifications.",
-            $"dotnet sln \"{solution}\" add \"{csproj}\""));
+            $"dotnet sln \"{solution}\" add --include-references false \"{csproj}\""));
     }
 
     private static ImportCallout projectCallout(string code, string? file, string message, string? fix)
