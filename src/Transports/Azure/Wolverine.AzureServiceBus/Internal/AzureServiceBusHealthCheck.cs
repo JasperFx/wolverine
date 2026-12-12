@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Wolverine.Transports;
 
 namespace Wolverine.AzureServiceBus.Internal;
@@ -5,11 +7,18 @@ namespace Wolverine.AzureServiceBus.Internal;
 internal class AzureServiceBusHealthCheck : WolverineTransportHealthCheck
 {
     private readonly AzureServiceBusTransport _transport;
+    private readonly ILogger _logger;
 
-    public AzureServiceBusHealthCheck(AzureServiceBusTransport transport) => _transport = transport;
+    public AzureServiceBusHealthCheck(AzureServiceBusTransport transport, ILogger<AzureServiceBusHealthCheck>? logger = null)
+    {
+        _transport = transport;
+        _logger = logger ?? NullLogger<AzureServiceBusHealthCheck>.Instance;
+    }
 
     public override string TransportName => "Azure Service Bus";
-    public override string Protocol => "asb";
+
+    // GH-6445. A named broker's transport has its own scheme, which is what its endpoint URIs carry
+    public override string Protocol => _transport.Protocol;
 
     public override async Task<TransportHealthResult> CheckHealthAsync(CancellationToken cancellationToken = default)
     {
@@ -40,10 +49,15 @@ internal class AzureServiceBusHealthCheck : WolverineTransportHealthCheck
     public override async Task<long?> GetBrokerQueueDepthAsync(Uri endpointUri,
         CancellationToken cancellationToken = default)
     {
-        if (endpointUri.Scheme != "asb") return null;
+        // GH-6445. This transport's own scheme, so an endpoint on a named broker is answered by that broker's health check
+        if (!endpointUri.Scheme.Equals(_transport.Protocol, StringComparison.OrdinalIgnoreCase)) return null;
+
+        // Only a queue has a depth to read. Topics and subscriptions are asb://topic/...
+        if (!endpointUri.Host.Equals("queue", StringComparison.OrdinalIgnoreCase)) return null;
 
         var queueName = endpointUri.Segments.LastOrDefault()?.TrimEnd('/');
         if (string.IsNullOrEmpty(queueName)) return null;
+        queueName = Uri.UnescapeDataString(queueName);
 
         try
         {
@@ -51,9 +65,9 @@ internal class AzureServiceBusHealthCheck : WolverineTransportHealthCheck
             var runtimeProps = await managementClient.GetQueueRuntimePropertiesAsync(queueName, cancellationToken);
             return runtimeProps.Value.ActiveMessageCount;
         }
-        catch
+        catch (Exception e)
         {
-            // Queue may not exist, or it's a topic/subscription endpoint
+            _logger.LogWarning(e, "Unable to read the broker queue depth for {Uri} from Azure Service Bus", endpointUri);
             return null;
         }
     }

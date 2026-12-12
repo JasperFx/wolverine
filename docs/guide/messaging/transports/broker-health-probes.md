@@ -111,3 +111,7 @@ when the transport can't answer for that endpoint. <!-- Jeremy to review -->
 On RabbitMQ every `null` is logged with its reason: no connected connection (Debug), or the exception from the broker
 (Warning). The question is asked on whichever of the sending and listening connections is connected, and an endpoint
 on a [named broker](/guide/messaging/transports/rabbitmq/multiple-brokers) is answered by that broker. <!-- Jeremy to review -->
+
+Azure Service Bus and Amazon SQS also answer for an endpoint on a named broker <Badge type="tip" text="7.1" />, and
+log a failed read of the broker at Warning (and, on SQS, a client that isn't initialized yet at Debug). An Azure Service
+Bus topic or subscription endpoint has no queue depth, so it's `null`.

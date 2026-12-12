@@ -438,7 +438,7 @@ public class AmazonSqsTransport : BrokerTransport<AmazonSqsQueue>, IAsyncDisposa
 
     public override WolverineTransportHealthCheck BuildHealthCheck(IWolverineRuntime runtime)
     {
-        return new SqsHealthCheck(this);
+        return new SqsHealthCheck(this, runtime.LoggerFactory.CreateLogger<SqsHealthCheck>());
     }
 
     internal async Task CleanupOrphanedSystemQueuesAsync(IWolverineRuntime runtime)
