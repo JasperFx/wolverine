@@ -275,6 +275,27 @@ public abstract class interrupted_steps_resume_on_the_next_owner_6454<TBackend> 
             .ShouldBe([ActorProgressTransition.Failed, ActorProgressTransition.Failed, ActorProgressTransition.Completed]);
         ends[0].ExceptionType.ShouldBe(typeof(TimeoutException).FullName);
     }
+
+    [Fact]
+    public async Task a_step_retried_inline_gets_a_step_of_its_own_for_each_run()
+    {
+        var host = await startHostAsync();
+        var id = Guid.NewGuid();
+        await host.TrackActivity().IncludeExternalTransports().Timeout(30.Seconds())
+            .SendMessageAndWaitAsync(new StartRetriedStep(id));
+
+        await host.MessageBus().SendAsync(new InlineRetriedTimedOutStep(id));
+
+        await Poll.UntilAsync(() => RetriedStepActor.Succeeded.ContainsKey(id), 60.Seconds());
+
+        // Every run started with a live token, not the one the earlier run's timeout cancelled
+        var runs = RetriedStepActor.InlineRuns.Where(x => x.Id == id).ToArray();
+        runs.Select(x => x.Attempt).ShouldBe([1, 2, 3]);
+        runs.ShouldAllBe(x => !x.AlreadyCancelled);
+
+        transitionsOf(id, "retried-step").Where(x => x is not (ActorProgressTransition.Started or ActorProgressTransition.Progressed))
+            .ShouldBe([ActorProgressTransition.Failed, ActorProgressTransition.Failed, ActorProgressTransition.Completed]);
+    }
 }
 
 public class interrupted_steps_resume_on_the_next_owner_6454_on_postgresql
@@ -447,6 +468,7 @@ public class RetriedStepActor : Actor
     {
         Attempts.Clear();
         Succeeded.Clear();
+        InlineRuns.Clear();
     }
 
     public Guid Id { get; set; }
@@ -462,6 +484,20 @@ public class RetriedStepActor : Actor
 
         Succeeded[Id] = envelope.Attempts;
         return Task.CompletedTask;
+    }
+
+    // As TimedOutStep, retried inline. Each run must get a step whose token the earlier run's timeout did not cancel
+    public static readonly ConcurrentQueue<(Guid Id, int Attempt, bool AlreadyCancelled)> InlineRuns = new();
+
+    [MessageTimeout(1)]
+    [RetryNow(typeof(OperationCanceledException), 50, 50)]
+    public async Task Handle(InlineRetriedTimedOutStep command, ActorStep step, Envelope envelope)
+    {
+        InlineRuns.Enqueue((Id, envelope.Attempts, step.IsCancellationRequested));
+        step.Report(envelope.Attempts);
+        if (envelope.Attempts < 3) await Task.Delay(30.Seconds(), step.Cancellation);
+
+        Succeeded[Id] = envelope.Attempts;
     }
 
     // Runs past its explicit timeout on its first two attempts
@@ -481,3 +517,5 @@ public record StartRetriedStep(Guid Id);
 public record FailingStep(Guid Id);
 
 public record TimedOutStep(Guid Id);
+
+public record InlineRetriedTimedOutStep(Guid Id);
