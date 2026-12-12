@@ -333,7 +333,9 @@ public sealed class SpecProjectWriterTests : IDisposable
 
         result.Files.ShouldContain(x => x.Path == Path.Combine(_root, "global.json"));
         var callout = result.Callouts.Single(x => x.Code == ImportCalloutCodes.SpecProjectNotInSolution);
-        callout.Fix.ShouldBe($"dotnet sln \"{Path.Combine(_root, "Shelter.slnx")}\" add \"{Path.Combine(specs, "Shelter.Specs.csproj")}\"");
+        // GH-6463: only the spec project, since adding its reference to the app again fails on the .NET 11 SDK
+        callout.Fix.ShouldBe(
+            $"dotnet sln \"{Path.Combine(_root, "Shelter.slnx")}\" add --include-references false \"{Path.Combine(specs, "Shelter.Specs.csproj")}\"");
     }
 
     [Fact]
