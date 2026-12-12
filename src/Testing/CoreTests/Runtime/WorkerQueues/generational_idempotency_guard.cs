@@ -35,6 +35,26 @@ public class generational_idempotency_guard
     }
 
     [Fact]
+    public void the_early_rotation_counter_counts_rotations()
+    {
+        // GH-6448: the unit was Messages, but each measurement is one generation rotation
+        using var meter = new System.Diagnostics.Metrics.Meter("generational_idempotency_guard-6448");
+        var units = new Dictionary<string, string?>();
+        using var listener = new System.Diagnostics.Metrics.MeterListener();
+        listener.InstrumentPublished = (instrument, _) =>
+        {
+            if (instrument.Meter == meter) units[instrument.Name] = instrument.Unit;
+        };
+        listener.Start();
+
+        _ = new GenerationalIdempotencyGuard(new InMemoryIdempotencySettings(), MessageIdentity.IdOnly, () => theTime,
+            meter);
+
+        units[MetricsConstants.IdempotencyEarlyRotation].ShouldBe("Rotations");
+        units[MetricsConstants.DuplicatesSuppressed].ShouldBe(MetricsConstants.Messages);
+    }
+
+    [Fact]
     public void first_time_through_is_always_allowed()
     {
         var guard = guardFor();

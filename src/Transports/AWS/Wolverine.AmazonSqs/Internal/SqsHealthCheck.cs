@@ -1,3 +1,6 @@
+using JasperFx.Core;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Wolverine.Transports;
 
 namespace Wolverine.AmazonSqs.Internal;
@@ -5,11 +8,18 @@ namespace Wolverine.AmazonSqs.Internal;
 internal class SqsHealthCheck : WolverineTransportHealthCheck
 {
     private readonly AmazonSqsTransport _transport;
+    private readonly ILogger _logger;
 
-    public SqsHealthCheck(AmazonSqsTransport transport) => _transport = transport;
+    public SqsHealthCheck(AmazonSqsTransport transport, ILogger<SqsHealthCheck>? logger = null)
+    {
+        _transport = transport;
+        _logger = logger ?? NullLogger<SqsHealthCheck>.Instance;
+    }
 
     public override string TransportName => "Amazon SQS";
-    public override string Protocol => "sqs";
+
+    // GH-6445. A named broker's transport has its own scheme, which is what its endpoint URIs carry
+    public override string Protocol => _transport.Protocol;
 
     public override async Task<TransportHealthResult> CheckHealthAsync(CancellationToken cancellationToken = default)
     {
@@ -45,20 +55,34 @@ internal class SqsHealthCheck : WolverineTransportHealthCheck
     public override async Task<long?> GetBrokerQueueDepthAsync(Uri endpointUri,
         CancellationToken cancellationToken = default)
     {
-        if (endpointUri.Scheme != "sqs") return null;
+        // GH-6445. This transport's own scheme, so an endpoint on a named broker is answered by that broker's health check
+        if (!endpointUri.Scheme.Equals(_transport.Protocol, StringComparison.OrdinalIgnoreCase)) return null;
 
         var client = _transport.Client;
-        if (client == null) return null;
+        if (client == null)
+        {
+            _logger.LogDebug(
+                "Unable to read the broker queue depth for {Uri} because the Amazon SQS client is not initialized yet",
+                endpointUri);
+            return null;
+        }
 
-        var queueName = endpointUri.Segments.LastOrDefault()?.TrimEnd('/');
-        if (string.IsNullOrEmpty(queueName)) return null;
+        // GH-6445. An SQS endpoint is {protocol}://{queueName}, so the name is the authority, not a path segment.
+        // Match the endpoint by its URI rather than Uri.Host, which lower-cases the queue name
+        var queue = _transport.Queues.FirstOrDefault(x => x.Uri.OriginalString == endpointUri.OriginalString);
+        if (queue == null)
+        {
+            var queueName = endpointUri.OriginalString.Split("//").LastOrDefault()?.TrimEnd('/');
+            if (queueName.IsEmpty() || !_transport.Queues.TryFind(queueName!, out queue)) return null;
+        }
 
         try
         {
-            // Find the queue URL
-            var endpoint = _transport.Queues[queueName];
-            var queueUrl = endpoint?.QueueUrl;
-            if (queueUrl == null) return null;
+            var queueUrl = queue.QueueUrl;
+            if (queueUrl.IsEmpty())
+            {
+                queueUrl = (await client.GetQueueUrlAsync(queue.QueueName, cancellationToken)).QueueUrl;
+            }
 
             var response = await client.GetQueueAttributesAsync(
                 queueUrl,
@@ -71,9 +95,9 @@ internal class SqsHealthCheck : WolverineTransportHealthCheck
                 return count;
             }
         }
-        catch
+        catch (Exception e)
         {
-            // Queue may not exist or access denied
+            _logger.LogWarning(e, "Unable to read the broker queue depth for {Uri} from Amazon SQS", endpointUri);
         }
 
         return null;

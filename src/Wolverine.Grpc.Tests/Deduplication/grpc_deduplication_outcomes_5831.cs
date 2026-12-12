@@ -36,6 +36,9 @@ public class grpc_deduplication_outcomes_5831
 
         outcomes.All.Select(x => x.Outcome).ShouldBe(["claimed", "duplicate"]);
 
+        // GH-6448: capitalized like every other Wolverine unit
+        outcomes.Unit.ShouldBe("Calls");
+
         foreach (var outcome in outcomes.All)
         {
             // The gRPC names a client calls, from ServerCallContext.Method, not a .NET type name
@@ -102,6 +105,8 @@ public class grpc_deduplication_outcomes_5831
         private readonly MeterListener _listener;
         private readonly ConcurrentQueue<GrpcOutcome> _measurements = new();
 
+        public string? Unit { get; private set; }
+
         public GrpcOutcomeListener(IServiceProvider services)
         {
             var meter = services.GetRequiredService<IWolverineRuntime>().Meter;
@@ -113,6 +118,7 @@ public class grpc_deduplication_outcomes_5831
                     if (ReferenceEquals(instrument.Meter, meter) &&
                         instrument.Name == MetricsConstants.GrpcDeduplicationOutcomes)
                     {
+                        Unit = instrument.Unit;
                         listener.EnableMeasurementEvents(instrument);
                     }
                 }

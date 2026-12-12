@@ -135,7 +135,8 @@ internal sealed class FaultPublisher : IFaultPublisher
                 messageType.FullName, original.Id);
             _publishFailedCounter.Add(
                 1,
-                new KeyValuePair<string, object?>(MetricsConstants.MessageTypeKey, messageType.FullName ?? messageType.Name),
+                // GH-6448: the message type alias, as on every other instrument's wolverine.message.type tag
+                new KeyValuePair<string, object?>(MetricsConstants.MessageTypeKey, messageType.ToMessageTypeName()),
                 new KeyValuePair<string, object?>(MetricsConstants.ExceptionType, ex.GetType().FullName ?? ex.GetType().Name));
 
             activity?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);

@@ -16,15 +16,8 @@
         there), and HttpChain closing its own Applier<T> over a Results<Ok<T>, ProblemHttpResult> return
         type. A lane per store is what keeps a fix proven on one from silently not covering the others.
 
-        ⚠️ NOT RUN BY CIAotSmoke YET, and it would fail if it were. Polecat's DocumentStore constructor
-        builds a provider for JasperFx's DeadLetterEvent, and DocumentMapping.BuildRawIdAccessors closes
-        RawIdAccessors<DeadLetterEvent, Guid> with MethodInfo.MakeGenericMethod. GH-4805 measured that no
-        rooting mechanism makes ILC generate code for a VALUE-TYPE instantiation, so nothing in this
-        repository can reach it: today no Polecat application can be published with PublishAot at all,
-        with or without Wolverine. Tracked upstream as JasperFx/polecat#733, which this lane independently
-        confirmed. This project is committed, built with the solution and held to the
-        codegen drift gate so it cannot rot, and CIAotSmoke carries the one commented line that turns it
-        on once Polecat ships that fix.
+        Run by CIAotSmoke since GH-6447, once JasperFx/polecat#733 (MakeGenericMethod over a value-type
+        RawIdAccessors in DocumentStore's constructor) shipped in Polecat 6.0.0.
 
         Needs the sqlserver service from docker-compose.yml (SQL Server 2025, port 1434).
 
@@ -34,7 +27,10 @@
         -->
         <PublishAot>true</PublishAot>
         <StripSymbols>false</StripSymbols>
-        <InvariantGlobalization>true</InvariantGlobalization>
+        <!-- GH-6447: unlike the other native lanes, not invariant. Microsoft.Data.SqlClient refuses to open a
+             connection in globalization-invariant mode ("Globalization Invariant Mode is not supported"), so a
+             SQL Server application can't turn it on. -->
+        <InvariantGlobalization>false</InvariantGlobalization>
 
         <!-- Runtime behaviour of a native image is what this asserts; mirrors the other native lanes. -->
         <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>

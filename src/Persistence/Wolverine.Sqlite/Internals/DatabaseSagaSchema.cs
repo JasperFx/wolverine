@@ -10,6 +10,7 @@ using Weasel.Core.Migrations;
 using Weasel.Sqlite;
 using Weasel.Sqlite.Tables;
 using Wolverine;
+using Wolverine.Persistence.Sagas;
 using Wolverine.RDBMS;
 using Wolverine.RDBMS.Sagas;
 
@@ -173,7 +174,8 @@ public class DatabaseSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : 
 
         if (id == null || EqualityComparer<TId>.Default.Equals(id, default!))
         {
-            throw new InvalidOperationException("Saga id cannot be null or empty");
+            // GH-6446: the same exception as the other lightweight saga stores, linked to its error reference page
+            throw new LightweightSagaStorageException("saga");
         }
 
         await tx.CreateCommand(_insertSql)
