@@ -3,6 +3,7 @@ using Shouldly;
 using Weasel.Sqlite;
 using Weasel.Sqlite.Tables;
 using Wolverine;
+using Wolverine.Persistence.Sagas;
 using Wolverine.RDBMS;
 using Wolverine.RDBMS.Sagas;
 using Wolverine.Sqlite.Internals;
@@ -65,7 +66,8 @@ public class saga_storage_operations : SqliteContext, IAsyncLifetime
     }
 
     [Fact]
-    public async Task get_an_invalid_operation_exception_for_missing_id()
+    // GH-6446: the same LightweightSagaStorageException (an ArgumentOutOfRangeException) as the other lightweight stores
+    public async Task get_a_lightweight_saga_storage_exception_for_missing_id()
     {
         await using var conn = await _dataSource.OpenConnectionAsync(TestContext.Current.CancellationToken);
         await using var db = await conn.BeginTransactionAsync(TestContext.Current.CancellationToken);
@@ -76,7 +78,7 @@ public class saga_storage_operations : SqliteContext, IAsyncLifetime
             Name = "Xavier Worthy",
         };
 
-        await Should.ThrowAsync<InvalidOperationException>(async () =>
+        await Should.ThrowAsync<LightweightSagaStorageException>(async () =>
         {
             await _theSchema.InsertAsync(saga, db, CancellationToken.None);
         });

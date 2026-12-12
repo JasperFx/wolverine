@@ -1,7 +1,7 @@
 # AOT Publishing
 
 ::: info
-The per-file annotation pass in [the AOT-pillar tracking issue](https://github.com/JasperFx/wolverine/issues/2746) is done, and core `WolverineFx` and most of the packages around it (Wolverine.HTTP, the message stores, Marten, Polecat, Fisher, EF Core, gRPC, actors and the main transports among them) are built with `IsAotCompatible=true`. CI publishes real Native AOT binaries for plain messaging, Wolverine.HTTP, a SQLite-backed saga, Marten and Fisher and runs them on every change; see [the native AOT lanes](#the-native-aot-lanes). Polecat is the one store without a lane yet. <!-- Jeremy to review -->
+The per-file annotation pass in [the AOT-pillar tracking issue](https://github.com/JasperFx/wolverine/issues/2746) is done, and core `WolverineFx` and most of the packages around it (Wolverine.HTTP, the message stores, Marten, Polecat, Fisher, EF Core, gRPC, actors and the main transports among them) are built with `IsAotCompatible=true`. CI publishes real Native AOT binaries for plain messaging, Wolverine.HTTP, a SQLite-backed saga, Marten, Polecat and Fisher and runs them on every change; see [the native AOT lanes](#the-native-aot-lanes). <!-- Jeremy to review -->
 :::
 
 Wolverine 6.0 introduces first-class support for publishing applications with [Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) (`dotnet publish /p:PublishAot=true`) and aggressive trimming. The story is two-part:
@@ -142,8 +142,10 @@ Native AOT binaries and runs them, because a startup crash in a native image nev
 | `Wolverine.AotSmoke.Saga` | A SQLite-backed host drives a saga, so a persistence-composed chain runs in a native image |
 | `Wolverine.AotSmoke.Marten` | A Marten-backed Wolverine.HTTP host starts a stream through `IStartStream` and returns `Results<Ok<T>, ProblemHttpResult>` |
 | `Wolverine.AotSmoke.Fisher` | The same endpoint and handler shapes against Fisher |
+| `Wolverine.AotSmoke.Polecat` <Badge type="tip" text="7.1" /> | The same endpoint and handler shapes against Polecat and SQL Server |
 
-`Wolverine.AotSmoke.Polecat` is the Polecat twin. It is built with the solution, but CI doesn't run it yet.
+The Polecat lane is the one not built with `InvariantGlobalization`: Microsoft.Data.SqlClient refuses to open a
+connection in globalization-invariant mode, so a SQL Server application can't turn it on.
 
 ### `Wolverine.AI.AotSmoke`
 

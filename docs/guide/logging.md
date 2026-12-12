@@ -1198,7 +1198,7 @@ which sets Wolverine users up for being able to export their system’s performa
 | wolverine.messages.succeeded | Counter | `Messages` | Number of messages successfully processed |
 | wolverine.dead_letter_queue | Counter | `Messages` | Number of messages moved to dead letter queues |
 | wolverine.effective.time | Histogram | `Milliseconds` | Effective time between a message being sent and being completely handled in milliseconds. Right now this works between Wolverine to Wolverine application sending and from NServiceBus applications sending to Wolverine applications through Wolverine’s NServiceBus interoperability. |
-| wolverine.execution.failure | Counter | `Messages` | Number of message execution failures. Tagged by exception type |
+| wolverine.execution.failure | Counter | `Messages` | Number of message execution failures. Tagged by `exception.type`, the exception's full type name <Badge type="tip" text="7.1" /> |
 | wolverine.messages.received | Counter | `Messages` | Number of messages received from external transports |
 | wolverine.inbox.count | [Observable Gauge](https://opentelemetry.io/docs/specs/otel/metrics/api/#asynchronous-gauge) | `Messages` | Current number of persisted incoming (inbox) messages. Tagged by `source` and `database` (the message database's name; RavenDB and Cosmos DB stores leave it off) only |
 | wolverine.outbox.count | Observable Gauge | `Messages` | Current number of persisted outgoing (outbox) messages. Tagged by `source` and `database` (the message database's name; RavenDB and Cosmos DB stores leave it off) only |
@@ -1217,15 +1217,15 @@ which sets Wolverine users up for being able to export their system’s performa
 | wolverine.actors.steps.ended <Badge type="tip" text="7.0" /> | Counter | `Steps` | Long-running actor steps that ended, by how they ended. Tagged by `wolverine.actor.alias`, `wolverine.actor.step.transition` and `source` only |
 | wolverine.deduplication.outcomes | Counter | `Messages` | Number of messages handled by a `[Deduplicated]` handler, by outcome: `claimed` or `duplicate`. Tagged by `wolverine.deduplication.outcome`, `wolverine.message.type`, `wolverine.message.handler` and `source` only. See [Logical Message Deduplication](/guide/durability/idempotency#metrics-and-tracing) |
 | wolverine.http.deduplication.outcomes | Counter | `Requests` | Number of requests to a `[Deduplicated]` or `[DeduplicatedWithResponse]` endpoint, by outcome: `claimed`, `replayed`, `mismatched`, `in_progress` or `duplicate`. Tagged by `wolverine.deduplication.outcome`, `http.route`, `http.request.method` and `source` only. See [Idempotency Keys](/guide/http/deduplication#metrics-and-tracing) |
-| wolverine.grpc.deduplication.outcomes | Counter | `calls` | Number of calls to a `[Deduplicated]` gRPC method, by outcome: `claimed` or `duplicate`. Tagged by `wolverine.deduplication.outcome`, `rpc.service`, `rpc.method` and `source` only. See [gRPC deduplication](/guide/grpc/deduplication#metrics-and-tracing) |
-| wolverine.fault_publish.failures | Counter | `Messages` | Number of automatic `Fault<T>` publishes that failed (logged and swallowed). Tagged by `wolverine.message.type` and `exception.type` only |
+| wolverine.grpc.deduplication.outcomes | Counter | `Calls` <Badge type="tip" text="7.1" /> | Number of calls to a `[Deduplicated]` gRPC method, by outcome: `claimed` or `duplicate`. Tagged by `wolverine.deduplication.outcome`, `rpc.service`, `rpc.method` and `source` only. See [gRPC deduplication](/guide/grpc/deduplication#metrics-and-tracing) |
+| wolverine.fault_publish.failures | Counter | `Messages` | Number of automatic `Fault<T>` publishes that failed (logged and swallowed). Tagged by `wolverine.message.type` (the message type alias <Badge type="tip" text="7.1" />) and `exception.type` only |
 | wolverine.database.connection.count | Observable Gauge | `Connections` | Connections currently open on a database server. Tagged by `source` and `server` only. See [Connection Budgets](/guide/durability/connection-budgets) |
 | wolverine.database.connection.budget | Observable Gauge | `Connections` | Connection budget for a database server, omitted when unknown. Tagged by `source` and `server` only |
 | wolverine.leases.renewed | Counter | `Messages` | Number of broker leases renewed while an envelope waited in a [native ack](/guide/messaging/listeners#native-ack-endpoints) execution lane. Tagged by `message.destination` only |
 | wolverine.leases.lost | Counter | `Messages` | Number of broker leases lost on an unsettled envelope. Tagged by `message.destination` and `lease.loss.stage` (`not-started` or `executing`) only |
 | wolverine.lease.ceiling_reached | Counter | `Messages` | Number of envelopes that hit the maximum lease extension and stopped being renewed. Tagged by `message.destination` only |
 | wolverine.duplicates.suppressed | Counter | `Messages` | Number of duplicate deliveries dropped by the [in-memory idempotency guard](/guide/messaging/listeners#in-memory-idempotency-guard). Tagged by `message.destination` only |
-| wolverine.idempotency.early_rotation | Counter | `Messages` | Number of in-memory idempotency guard rotations forced by its `maxTracked` ceiling rather than by the window elapsing. Tagged by `message.destination` only |
+| wolverine.idempotency.early_rotation | Counter | `Rotations` <Badge type="tip" text="7.1" /> | Number of in-memory idempotency guard rotations forced by its `maxTracked` ceiling rather than by the window elapsing. Tagged by `message.destination` only |
 | wolverine.recurring.occurrences_skipped | Counter | `Messages` | Number of occurrences of a `SkipWhileRunning()` [recurring schedule](/guide/messaging/recurring) skipped because the previous occurrence was still running. Tagged by `schedule.name` only |
 
 All of these are published on the single `Wolverine` meter. Every tag listed for an observable gauge is on each
@@ -1262,7 +1262,9 @@ so latency and failures can be read per actor type and message type. The actor's
 the handling span as `wolverine.actor.id`. The actor runtime's own instruments are listed in the
 [actors guide](/guide/durability/actors#metrics-and-tracing).
 
-The `wolverine.execution.failure` instrument additionally carries an `exception.type` tag. You can attach your
+The `wolverine.execution.failure` instrument additionally carries an `exception.type` tag. Since 7.1 it's the
+exception's full type name (`System.InvalidOperationException`), following OpenTelemetry's `exception.type`
+convention and matching the other instruments that carry it; 7.0 and earlier used the short name. You can attach your
 own per-message tags with [`Envelope.SetMetricsTag`](#additional-metrics-tags).
 
 ::: tip The `schedule.name` tag <Badge type="tip" text="6.38" />

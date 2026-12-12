@@ -27,6 +27,10 @@ public class MetricsConstants
     public const string Requests = "Requests";
     public const string Connections = "Connections";
 
+    // GH-6448: the units of the gRPC deduplication outcomes and of the idempotency guard's early rotations
+    public const string Calls = "Calls";
+    public const string Rotations = "Rotations";
+
     public const string InboxCount = "wolverine.inbox.count";
     public const string OutboxCount = "wolverine.outbox.count";
     public const string ScheduledCount = "wolverine.scheduled.count";

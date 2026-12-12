@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Wolverine;
+using Wolverine.Attributes;
 using Wolverine.ErrorHandling;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Serialization.Encryption;
@@ -416,6 +417,50 @@ public class FaultPublisherTests
 
         observed.ShouldBe(1);
     }
+
+    [Fact]
+    public async Task a_failed_fault_publish_is_tagged_with_the_message_type_alias_and_full_exception_name()
+    {
+        // GH-6448: wolverine.message.type is the message type alias, as on every other instrument
+        var policy = new FaultPublishingPolicy { GlobalMode = FaultPublishingMode.DlqOnly };
+        var lifecycle = Substitute.For<IEnvelopeLifecycle>();
+        var meter = new System.Diagnostics.Metrics.Meter("FaultPublisherTests-tags-6448");
+
+        var runtime = Substitute.For<IWolverineRuntime>();
+        var router = Substitute.For<Wolverine.Runtime.Routing.IMessageRouter>();
+        runtime.RoutingFor(Arg.Any<Type>()).Returns(router);
+        router
+            .RouteForPublish(Arg.Any<object>(), Arg.Any<DeliveryOptions?>())
+            .Returns(new[] { new Envelope() });
+
+        var tags = new Dictionary<string, object?>();
+        using var listener = new System.Diagnostics.Metrics.MeterListener();
+        listener.InstrumentPublished = (instrument, l) =>
+        {
+            if (instrument.Meter == meter && instrument.Name == MetricsConstants.FaultPublishFailures)
+                l.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<int>((_, _, measured, _) =>
+        {
+            foreach (var tag in measured) tags[tag.Key] = tag.Value;
+        });
+        listener.Start();
+
+        var publisher = new FaultPublisher(policy, runtime, NullLogger<FaultPublisher>.Instance, meter);
+
+        lifecycle.Envelope.Returns(EnvelopeFor(new Foo6448("a")));
+        lifecycle
+            .When(x => x.PublishAsync(Arg.Any<object>(), Arg.Any<DeliveryOptions?>()))
+            .Do(_ => throw new InvalidOperationException("transport down"));
+
+        await publisher.PublishIfEnabledAsync(lifecycle, new Exception(), FaultTrigger.MovedToErrorQueue, activity: null);
+
+        tags[MetricsConstants.MessageTypeKey].ShouldBe("fault-6448");
+        tags[MetricsConstants.ExceptionType].ShouldBe(typeof(InvalidOperationException).FullName);
+    }
+
+    [MessageIdentity("fault-6448")]
+    private record Foo6448(string Name);
 
     [Fact]
     public async Task resolves_redaction_from_policy_and_passes_flags_to_ExceptionInfo()

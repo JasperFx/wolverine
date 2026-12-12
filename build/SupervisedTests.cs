@@ -239,9 +239,8 @@ partial class Build
 
         // The observability the retired shell watchdog (build/ci-memory-sampler.sh,
         // GH-4083/GH-4089) approximated from outside the process, now the supervisor's own
-        // facts (Bobcat 0.8.0, JasperFx/bobcat#145-#150). All report-only — none of these
-        // ever fails or kills anything:
-        // - a TEST in flight past five minutes is named immediately. Five minutes is the
+        // facts (Bobcat 0.8.0, JasperFx/bobcat#145-#150). Report-only, except the stall action:
+        // - a TEST in flight past five minutes is named immediately (and, since GH-6465, killed and retried). Five minutes is the
         //   watchdog's own calibration ("a healthy suite is never idle for five minutes"),
         //   and per-test in-flight time replaces both its idle heuristic and the per-target
         //   deadline table that heavy suites kept having to opt out of.
@@ -255,7 +254,9 @@ partial class Build
         // the ledger's PeakWorkerRssMb is null ("unmeasured") and the "peak worker RSS" line is not printed.
         // The stall threshold and heartbeat are not diagnostics of that kind -- they are what names a wedged
         // test in the log of a job that never finishes -- so they stay on.
-        supervisor.StallThreshold = TimeSpan.FromMinutes(5);
+        // GH-6465: and since 7.1 a stalled test is killed and retried alone, then failed if it stalls again,
+        // instead of running until the CI job's cap. See build/StallPolicy.cs.
+        StallPolicy.Apply(supervisor);
         supervisor.HeartbeatInterval = TimeSpan.FromSeconds(30);
         if (!ciDiagnosticsOff) supervisor.ResourceSampleInterval = TimeSpan.FromSeconds(15);
 
@@ -359,12 +360,17 @@ partial class Build
         foreach (var fault in results.WorkerFaults)
             Log.Error("  [WORKER FAULT] {Fault}", fault);
 
-        // Report-only, like everything else the stall threshold does: a test that exceeded five
+        // A test that exceeded five
         // minutes and then passed is still worth a line — a green run is exactly where a
         // creeping slowdown would otherwise go unnoticed.
         foreach (var stalled in results.StalledTests)
             Log.Warning("  [STALLED] {Test} — {Seconds}s in flight on lane {Lane}",
                 stalled.DisplayName, (int)stalled.InFlight.TotalSeconds, stalled.Worker.Lane);
+
+        // GH-6465. A run that only stayed green because a wedged worker was killed must say so
+        foreach (var kill in results.StallKills)
+            Log.Warning("  [STALL KILL] {Test} — worker killed {Seconds}s in flight and the test retried alone",
+                kill.DisplayName, (int)kill.InFlight.TotalSeconds);
 
         // GH-4109. Report the top THREE, and do not call them retainers.
         //

@@ -24,7 +24,7 @@ public sealed class GrpcDeduplicationOutcomes
     public GrpcDeduplicationOutcomes(IWolverineRuntime runtime)
     {
         _serviceName = runtime.Options.ServiceName;
-        _outcomes = runtime.Meter.CreateCounter<int>(MetricsConstants.GrpcDeduplicationOutcomes, "calls",
+        _outcomes = runtime.Meter.CreateCounter<int>(MetricsConstants.GrpcDeduplicationOutcomes, MetricsConstants.Calls,
             "Number of calls to [Deduplicated] gRPC methods, by how they ended: claimed or duplicate");
     }
 

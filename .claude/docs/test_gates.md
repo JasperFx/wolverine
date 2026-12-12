@@ -16,7 +16,8 @@ BOBCAT_RUN_TAG={plan}/{node} ./build.sh <Target> --framework net10.0
 - The target builds the test projects it runs, starts the Docker services it needs (see
   [Docker services](#docker-services)), and runs each project through Bobcat's supervisor
   (`build/SupervisedTests.cs`): Microsoft.Testing.Platform workers, a fresh-process retry within a
-  budget, stall detection, a heartbeat, and the `[Trait("Category", "Flaky")]` exclusion. That is
+  budget, stall detection (since GH-6465 a test stalled 5 minutes is killed and retried alone, and failed if it
+stalls again; `build/StallPolicy.cs`), a heartbeat, and the `[Trait("Category", "Flaky")]` exclusion. That is
   the same run CI does; the GitHub workflows call the same targets.
 - `--framework net10.0` matches CI (`.nuke/parameters.json`). Projects that only target net10.0
   (the Alba-based suites, Polecat) pick net10.0 on their own.

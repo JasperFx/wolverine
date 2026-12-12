@@ -267,7 +267,9 @@ public sealed partial class WolverineRuntime : IMessageTracker
 
             if (_failureCounter.Enabled)
             {
-                tags.Add(MetricsConstants.ExceptionType, exception.GetType().Name);
+                // GH-6448: the full name, as OpenTelemetry's exception.type convention and the fault publish and actor
+                // load failure counters have it
+                tags.Add(MetricsConstants.ExceptionType, exception.GetType().FullName ?? exception.GetType().Name);
                 _failureCounter.Add(1, tags);
             }
         }

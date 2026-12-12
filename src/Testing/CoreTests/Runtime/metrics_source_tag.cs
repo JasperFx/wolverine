@@ -127,7 +127,8 @@ public class metrics_source_tag : IAsyncLifetime
         failures.ShouldNotBeEmpty();
         foreach (var tags in failures)
         {
-            tags[MetricsConstants.ExceptionType].ShouldBe(nameof(InvalidOperationException));
+            // GH-6448: the full name, as OpenTelemetry's exception.type convention has it
+            tags[MetricsConstants.ExceptionType].ShouldBe(typeof(InvalidOperationException).FullName);
             tags[MetricsConstants.MessageTypeKey].ShouldBe(typeof(MetricFail).ToMessageTypeName());
         }
 

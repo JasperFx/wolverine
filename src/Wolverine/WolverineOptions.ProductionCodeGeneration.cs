@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Reflection;
 using JasperFx;
 using JasperFx.CodeGeneration;
 using Microsoft.Extensions.DependencyInjection;
@@ -115,11 +117,25 @@ public sealed partial class WolverineOptions
         "xunit", "nunit", "MSTest", "TUnit", "testhost", "ReSharperTestRunner", "Microsoft.Testing.Platform"
     ];
 
-    private static bool isRunningUnderATestRunner()
+    private static bool isRunningUnderATestRunner() => IsTestFrameworkLoaded(AppDomain.CurrentDomain.GetAssemblies());
+
+    internal static bool IsTestFrameworkLoaded(IEnumerable<Assembly> assemblies)
     {
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+        foreach (var assembly in assemblies)
         {
-            var name = assembly.GetName().Name;
+            string? name;
+            try
+            {
+                name = assembly.GetName().Name;
+            }
+            catch (CultureNotFoundException)
+            {
+                // GH-6459. Under Native AOT the loaded assemblies include satellite resource assemblies (SqlClient's
+                // "cs", "de", ...), and building their AssemblyName throws under InvariantGlobalization. A satellite
+                // assembly is never a test framework.
+                continue;
+            }
+
             if (name != null && TestFrameworkAssemblyPrefixes.Any(x => name.StartsWith(x, StringComparison.OrdinalIgnoreCase)))
             {
                 return true;

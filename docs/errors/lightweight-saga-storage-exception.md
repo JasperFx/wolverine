@@ -2,7 +2,7 @@
 
 `Wolverine.Persistence.Sagas.LightweightSagaStorageException` in the `WolverineFx` package.
 
-The lightweight saga storage was asked to save a saga that has no id: "You must define the saga id when using the lightweight saga storage". The lightweight storage keeps each saga as a JSON row keyed by its id, in a table per saga type in the PostgreSQL, SQL Server, MySQL or Oracle message store, so a saga without one can't be stored. It is an `ArgumentOutOfRangeException`, as this error always was, so code that caught that type still catches it.
+The lightweight saga storage was asked to save a saga that has no id: "You must define the saga id when using the lightweight saga storage". The lightweight storage keeps each saga as a JSON row keyed by its id, in a table per saga type in the PostgreSQL, SQL Server, MySQL, Oracle or SQLite message store, so a saga without one can't be stored. It is an `ArgumentOutOfRangeException`, as this error always was, so code that caught that type still catches it.
 
 The usual causes:
 
