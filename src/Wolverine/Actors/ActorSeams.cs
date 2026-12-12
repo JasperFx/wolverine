@@ -143,6 +143,13 @@ internal interface IActorActivation
     bool RetainEventSourced(Saga saga, long version);
 
     void Evict();
+
+    /// <summary>
+    ///     GH-6454. Whether the message running now ran a long-running step that the application stopping or a handover
+    ///     interrupted. Such a message is never completed, however its handler returned: it is handed to the slot's next
+    ///     owner without counting an attempt. Decided once, so a step that got past its commit is never held afterwards
+    /// </summary>
+    bool HoldsInterruptedStep();
 }
 
 /// <summary>

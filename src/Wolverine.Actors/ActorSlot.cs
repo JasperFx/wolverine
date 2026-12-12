@@ -310,12 +310,24 @@ internal sealed class ActorActivation : IActorActivation
 
     public ActorStep BeginStep(Wolverine.Runtime.MessageContext context, CancellationToken cancellation)
     {
+        // One step per run of the handler. GH-6454: a step still here is an earlier run of this same message that an
+        // inline retry is running again. That run failed and is over, so it ends here, and the retry gets a step of its
+        // own: a token its earlier timeout did not cancel, and its own decision on whether an interruption holds the
+        // message
+        ActorStep? previous;
         lock (_locker)
         {
-            // One step per message: a handler asking twice gets the same one
+            previous = _step;
+            _step = null;
+        }
+
+        previous?.End(false, null);
+
+        lock (_locker)
+        {
             // GH-6452. The application's cancellation interrupts the step; the handler's token, cancelled otherwise only
             // by an explicit timeout on the handler, times it out
-            return _step ??= new ActorStep(ActorUri, this, context.Envelope, context.Runtime,
+            return _step = new ActorStep(ActorUri, this, context.Envelope, context.Runtime,
                 context.Runtime.Cancellation, cancellation);
         }
     }
@@ -332,6 +344,30 @@ internal sealed class ActorActivation : IActorActivation
         if (step == null) return false;
         step.Interrupt();
         return true;
+    }
+
+    /// <summary>
+    ///     GH-6454. Whether the message running now ran a long-running step that was interrupted, so the runtime must not
+    ///     complete it however its handler returned
+    /// </summary>
+    public bool HoldsInterruptedStep()
+    {
+        ActorStep? step;
+        lock (_locker) step = _step;
+
+        return step?.HoldsMessage() ?? false;
+    }
+
+    /// <summary>
+    ///     Called just before the actor's transaction commits: throws when the message's long-running step was interrupted
+    ///     (GH-6454) or ran past its handler's explicit timeout (GH-6470), so nothing it did is committed
+    /// </summary>
+    public void CheckStepBeforeCommit()
+    {
+        ActorStep? step;
+        lock (_locker) step = _step;
+
+        step?.CheckBeforeCommit();
     }
 
     /// <summary>
