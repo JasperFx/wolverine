@@ -107,6 +107,13 @@ internal interface IActorsRuntime
     ///     GH-6410. Whether a delivered reminder's message is still running on this node
     /// </summary>
     bool HasRemindersInFlight();
+
+    /// <summary>
+    ///     GH-6284. The latest progress of this actor's long-running step, from the node that owns its slot, as
+    ///     <c>IActorRegistry.ProgressAsync()</c> reports it. Null when the actor never ran a step there or the owning
+    ///     node could not be asked. Read by the generated HTTP status endpoint of an actor
+    /// </summary>
+    Task<ActorProgress?> ProgressOfAsync(Saga actor, string? tenantId, CancellationToken token);
 }
 
 /// <summary>

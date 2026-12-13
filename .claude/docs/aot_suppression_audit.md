@@ -398,7 +398,7 @@ All five were decided as recommended and are on the PR that follows this section
   the BCL and `Microsoft.Extensions` closing for themselves (DI, reflection-mode System.Text.Json,
   compiled `Regex`, comparer creation) are not Wolverine's to list.
 - **The zoo:** `src/Testing/Wolverine.AotSmoke.Zoo`, JIT-only and drift-gated. It confirmed the
-  `AggregateVersioning<TCommand>` prediction below on CoreCLR, and a native publish confirmed it (GH-6478). A handler returning `int` or `long` is not a
+  `AggregateVersioning<TCommand>` prediction below on CoreCLR, and a native publish confirmed it (GH-6478, since fixed; the census line went with the fix). A handler returning `int` or `long` is not a
   shape at all: discovery has always excluded a method returning a primitive.
 - **`RootedTypes()`:** on both generated registries, emitted from the same list as the
   `[DynamicDependency]` companion. The native smokes check it with `AotRootVerification.Verify`.
@@ -407,19 +407,18 @@ All five were decided as recommended and are on the PR that follows this section
 
 ### Found along the way
 
-- **Confirmed and filed as GH-6478** (it started as the prediction below): with an `[AggregateHandler]` chain added
-  to the Fisher native lane, a **reference-type** command crashed the image at startup with
-  `MissingMethodException` on `AggregateVersioning<TCommand>`'s constructor, and the publish reported no
-  warnings. It is worse than predicted: canonical sharing does not save it, because the constructor itself
-  is trimmed. The census lists the close against the issue until it is fixed. The original prediction:
-  `DeciderFunctionAttribute.Modify` →
-  `AggregateHandling.DetermineAggregateIdAndVersion` → `DetermineVersionMember` closes JasperFx's
-  `AggregateVersioning<T>` over the **command** type with `CloseAndBuildAs`. That happens during attribute
-  application, so at startup under `TypeLoadMode.Static`. Its suppressions say "at codegen time" and
-  "codegen time only". **No native lane has an aggregate-handler chain**, so this close has never run in
-  a native image in CI. A reference-type command most likely survives through canonical sharing; a
-  `record struct` command would have no template. It is not filed, because it has not been measured in
-  a native image. It is the first shape a zoo smoke should carry.
+- **Measured and fixed (GH-6478):** `DeciderFunctionAttribute.Modify` →
+  `AggregateHandling.DetermineAggregateIdAndVersion` → `DetermineVersionMember` closed JasperFx's
+  `AggregateVersioning<T>` over the **command** type with `CloseAndBuildAs`, only to read `VersionMember`.
+  That happens during attribute application, so at startup under `TypeLoadMode.Static`, and its
+  suppressions ("at codegen time", "codegen time only") were false. The prediction that a reference-type
+  command would survive through canonical sharing was **wrong**: a native image with one reference-type
+  `[AggregateHandler]` chain died in `WolverineRuntime.StartAsync` with `MissingMethodException` (the
+  constructor was trimmed; the publish printed no warning). Fixed by de-genericizing, not rooting: the
+  version member is metadata about the command type, so `DetermineVersionMember` now finds it directly by
+  `AggregateVersioning<T>`'s own rules and constructs nothing, which also covers `record struct` commands
+  no root could reach. CoreTests' `finding_the_command_version_member_6478` holds the two to the same
+  answer shape by shape; CIAotSmoke's Fisher lane runs a decider chain natively.
 - The `DatabaseSagaSchema<AotSaga, System.Guid>` root in the Saga lane's rooting block is inert (rule 1a)
   and redundant. The generated handler's `new` expression is what keeps that instantiation alive.
 

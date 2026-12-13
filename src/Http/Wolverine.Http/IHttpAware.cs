@@ -115,6 +115,12 @@ public record CreationResponse<T>(string Url, T Value) : CreationResponse(Url);
 /// </summary>
 public record AcceptResponse(string Url) : IHttpAware
 {
+    /// <summary>
+    ///     The <c>Location</c> of the accepted request. Virtual so <see cref="AcceptedOperation{TOperation}" /> can
+    ///     fill it in from its generated status endpoint (GH-6284)
+    /// </summary>
+    public virtual string Url { get; init; } = Url;
+
     public static void PopulateMetadata(MethodInfo method, EndpointBuilder builder)
     {
         builder.RemoveStatusCodeResponse(200);

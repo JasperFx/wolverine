@@ -27,8 +27,6 @@ namespace Wolverine.Persistence.EventSourcing;
 /// </remarks>
 internal record AggregateHandling(IDataRequirement Requirement)
 {
-    private static readonly Type _versioningBaseType = typeof(AggregateVersioning<>);
-
     public required Type AggregateType { get; init; }
     public required Variable AggregateId { get; init; }
 
@@ -607,16 +605,43 @@ internal record AggregateHandling(IDataRequirement Requirement)
     }
 
 
-    [UnconditionalSuppressMessage("Trimming", "IL2026",
-        Justification = "CloseAndBuildAs closes AggregateVersioning<> over the model type at codegen time. AOT consumers pre-generate via TypeLoadMode.Static. See docs/guide/aot.md.")]
-    [UnconditionalSuppressMessage("AOT", "IL3050",
-        Justification = "CloseAndBuildAs uses MakeGenericType at codegen time only. AOT consumers pre-generate via TypeLoadMode.Static. See docs/guide/aot.md.")]
-    internal static MemberInfo? DetermineVersionMember(Type aggregateType)
+    /// <summary>
+    ///     The member of <paramref name="commandType" /> that carries the expected aggregate version: the first
+    ///     <c>int</c> or <c>long</c> member marked with an <see cref="IVersionAttribute" />, otherwise the first one
+    ///     named <c>Version</c> (any case) that is not marked <see cref="JasperFxIgnoreAttribute" />. Writable
+    ///     properties are considered before fields.
+    /// </summary>
+    /// <remarks>
+    ///     GH-6478. This used to construct JasperFx's <see cref="AggregateVersioning{T}" /> over the command type
+    ///     with <c>CloseAndBuildAs</c>, only to read <see cref="IAggregateVersioning.VersionMember" /> off it. It
+    ///     runs while <c>[AggregateHandler]</c> / <c>[DeciderFunction]</c> is applied to a chain, which is startup
+    ///     under <c>TypeLoadMode.Static</c> too, and in a Native AOT image the closed type's constructor was trimmed,
+    ///     so every decider chain crashed the host with a <see cref="MissingMethodException" />. The version member
+    ///     is metadata about the command type, so it is now found directly, by the rules
+    ///     <see cref="AggregateVersioning{T}" />'s constructor applies, and nothing is constructed. CoreTests'
+    ///     <c>finding_the_command_version_member</c> holds the two to the same answer for every shape, and
+    ///     CIAotSmoke's Fisher lane runs a decider chain in a native image.
+    /// </remarks>
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Handler/command/model types come from handler discovery, which already roots them. GetProperties/GetFields over the command type, the same reflection TryDetermineAggregateIdMember does on it.")]
+    internal static MemberInfo? DetermineVersionMember(Type commandType)
     {
-        // The first arg doesn't matter
-        var versioning =
-            _versioningBaseType.CloseAndBuildAs<IAggregateVersioning>(AggregationScope.SingleStream, aggregateType);
-        return versioning.VersionMember;
+        var bindingFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+        var props = commandType.GetProperties(bindingFlags)
+            .Where(x => x.CanWrite)
+            .Where(x => x.PropertyType == typeof(int) || x.PropertyType == typeof(long))
+            .OfType<MemberInfo>();
+
+        var fields = commandType.GetFields(bindingFlags)
+            .Where(x => x.FieldType == typeof(int) || x.FieldType == typeof(long))
+            .OfType<MemberInfo>();
+
+        var members = props.Concat(fields).ToArray();
+
+        return members.FirstOrDefault(x => x.GetCustomAttributes().OfType<IVersionAttribute>().Any())
+               ?? members.FirstOrDefault(x =>
+                   x.Name.EqualsIgnoreCase("version") && !x.HasAttribute<JasperFxIgnoreAttribute>());
     }
 
     internal static void StoreDeferredMiddlewareVariable(IChain chain, string parameterName, Variable variable)

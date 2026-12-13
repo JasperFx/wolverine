@@ -354,6 +354,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                         {text: 'Publishing Messages', link: '/guide/http/messaging'},
                         {text: 'Uploading Files', link: '/guide/http/files'},
                         {text: 'Integration with Sagas', link: '/guide/http/sagas'},
+                        {text: 'Long-Running Operations', link: '/guide/http/operation-status'},
                         {text: 'Integration with Marten', link: '/guide/http/marten'},
                         {text: 'Integration with Polecat', link: '/guide/http/polecat'},
                         {text: 'Integration with Fisher', link: '/guide/http/fisher'},

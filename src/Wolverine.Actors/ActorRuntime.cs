@@ -381,6 +381,17 @@ internal sealed class ActorRuntime : IActorsRuntime
     /// <inheritdoc />
     public bool HasRemindersInFlight() => AllSlots().Any(x => x.Reminders.AnyInFlight);
 
+    // GH-6284. The default status of an actor's HTTP status endpoint
+    public Task<ActorProgress?> ProgressOfAsync(Saga actor, string? tenantId, CancellationToken token)
+    {
+        var type = TypeFor(actor.GetType());
+        var id = type?.IdOf(actor);
+        if (type == null || id == null) return Task.FromResult<ActorProgress?>(null);
+
+        var registry = (IActorRegistry)Runtime.Services.GetService(typeof(IActorRegistry))!;
+        return registry.ProgressAsync(new Uri(type.IdentityFor(id, tenantId)), token);
+    }
+
     /// <summary>
     ///     GH-6256. Record an actor in the registry after its first successful commit on this node. Never throws: the
     ///     message already succeeded, and a failed write is tried again by the actor's next message

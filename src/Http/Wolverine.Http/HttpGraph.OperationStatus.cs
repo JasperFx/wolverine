@@ -1,0 +1,170 @@
+using System.Diagnostics.CodeAnalysis;
+using JasperFx.CodeGeneration.Frames;
+using JasperFx.Core.Reflection;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing.Patterns;
+using Wolverine.Actors;
+using Wolverine.Configuration;
+using Wolverine.Http.Runtime;
+
+namespace Wolverine.Http;
+
+public partial class HttpGraph
+{
+    /// <summary>
+    ///     GH-6284. Map the status endpoint of every endpoint that returns <see cref="AcceptedOperation{TOperation}" />.
+    ///     After every policy, so the starting route is final, and the new chains get the same middleware and policies
+    ///     as any other
+    /// </summary>
+    private void addOperationStatusEndpoints(WolverineHttpOptions wolverineHttpOptions, RoutePrefixPolicy routePrefixPolicy)
+    {
+        var statusChains = new List<HttpChain>();
+        foreach (var start in _chains.ToArray())
+        {
+            if (!start.TryFindAcceptedOperation(out var operationType)) continue;
+
+            var statusChain = buildOperationStatusChain(start, operationType, routePrefixPolicy);
+            statusChains.Add(statusChain);
+        }
+
+        if (statusChains.Count == 0) return;
+
+        wolverineHttpOptions.Middleware.Apply(statusChains, Rules, Container);
+        foreach (var chain in statusChains)
+        {
+            chain.ResolveMissingResponseBody(wolverineHttpOptions);
+            chain.ResolveMissingResponseBodyProblem();
+            chain.ResolveConditionalRequests(wolverineHttpOptions);
+        }
+
+        foreach (var policy in _options.Policies.OfType<IChainPolicy>()) policy.Apply(statusChains, Rules, Container);
+        foreach (var policy in wolverineHttpOptions.Policies) policy.Apply(statusChains, Rules, Container);
+
+        _chains.AddRange(statusChains);
+    }
+
+    [UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "The status endpoint is closed over the saga types the starting endpoints name, which the generated code roots; AOT consumers run pre-generated handlers via TypeLoadMode.Static.")]
+    private HttpChain buildOperationStatusChain(HttpChain start, Type operationType,
+        RoutePrefixPolicy routePrefixPolicy)
+    {
+        var configuration = start.Method.Method.GetCustomAttributes(typeof(OperationStatusEndpointAttribute), true)
+            .OfType<OperationStatusEndpointAttribute>().FirstOrDefault() ?? new OperationStatusEndpointAttribute();
+
+        var startRoute = start.RoutePattern?.RawText ?? throw new InvalidOperationException(
+            $"Endpoint {start} returns {start.ResourceType!.ShortNameInCode()} but has no route");
+
+        if (!operationType.CanBeCastTo<Saga>())
+        {
+            throw new InvalidOperationException(
+                $"Endpoint {startRoute} returns {start.ResourceType!.ShortNameInCode()}, but {operationType.FullNameInCode()} is not a saga or an actor. Only a saga or an actor has a status to report");
+        }
+
+        var statusInterface = operationType.FindInterfaceThatCloses(typeof(IOperationStatus<>));
+        Type endpointType;
+        if (statusInterface != null)
+        {
+            var resultType = statusInterface.GetGenericArguments()[0];
+            endpointType = typeof(OperationStatusEndpoint<,>).MakeGenericType(operationType, resultType);
+        }
+        else if (ActorTypes.IsActorType(operationType))
+        {
+            endpointType = typeof(ActorOperationStatusEndpoint<>).MakeGenericType(operationType);
+        }
+        else
+        {
+            throw new InvalidOperationException(
+                $"Endpoint {startRoute} returns {start.ResourceType!.ShortNameInCode()}, but saga {operationType.FullNameInCode()} does not implement {typeof(IOperationStatus<>).Name.Replace("`1", "")}<TResult>, which says how its state maps to the answers of its status endpoint");
+        }
+
+        var route = statusRouteFor(start, startRoute, configuration, routePrefixPolicy);
+
+        if (ChainFor("GET", route) is { } existing)
+        {
+            throw new InvalidOperationException(
+                $"The status endpoint of {startRoute} would be GET {route}, which is already mapped to {existing}. Give it another route with [{nameof(OperationStatusEndpointAttribute).Replace("Attribute", "")}(\"...\")]");
+        }
+
+        var method = new MethodCall(endpointType, endpointType.GetMethod("Get")!);
+        var chain = new HttpChain(method, this, "GET", route)
+        {
+            DisplayName = $"Status of {operationType.FullNameInCode()} started by {startRoute}",
+            OperationStatusOf = start
+        };
+
+        chain.UseGeneratedOperationId($"OperationStatus:{start.OperationId}",
+            OpenApiNameHint.For("GetStatusOf", operationType));
+        chain.Metadata.WithMetadata(new OperationStatusSettings(configuration.RetryAfterSeconds));
+
+        if (configuration.InheritAuthorization)
+        {
+            // The starting endpoint is built first, and its built metadata has every source of its authorization:
+            // attributes, conventions and policies
+            chain.Finally(builder =>
+            {
+                var startMetadata = start.Endpoint?.Metadata;
+                if (startMetadata == null) return;
+
+                foreach (var item in startMetadata)
+                {
+                    if (item is IAuthorizeData or IAllowAnonymous or AuthorizationPolicy or IAuthorizationRequirementData)
+                    {
+                        builder.Metadata.Add(item);
+                    }
+                }
+            });
+        }
+
+        start.OperationStatusChain = chain;
+        start.Metadata.WithMetadata(new OperationStatusLink(chain));
+
+        return chain;
+    }
+
+    private static string statusRouteFor(HttpChain start, string startRoute,
+        OperationStatusEndpointAttribute configuration, RoutePrefixPolicy routePrefixPolicy)
+    {
+        var startPattern = RoutePatternFactory.Parse(startRoute);
+
+        string route;
+        if (configuration.Route is { } explicitRoute)
+        {
+            route = explicitRoute;
+            var prefix = routePrefixPolicy.DeterminePrefix(start);
+            if (prefix != null)
+            {
+                route = $"/{prefix.Trim('/')}/{route.TrimStart('/')}";
+            }
+        }
+        else
+        {
+            if (startPattern.GetParameter(OperationStatusLink.IdParameter) != null)
+            {
+                throw new InvalidOperationException(
+                    $"Endpoint {startRoute} returns an AcceptedOperation, and its route already has an '{{{OperationStatusLink.IdParameter}}}' parameter, so the default status route {startRoute}/{{{OperationStatusLink.IdParameter}}}/status would have it twice. Give the status endpoint its own route with [OperationStatusEndpoint(\"...\")]");
+            }
+
+            route = $"{startRoute.TrimEnd('/')}/{{{OperationStatusLink.IdParameter}}}/status";
+        }
+
+        var pattern = RoutePatternFactory.Parse(route);
+        if (pattern.GetParameter(OperationStatusLink.IdParameter) == null)
+        {
+            throw new InvalidOperationException(
+                $"The status route {route} of endpoint {startRoute} must have an '{{{OperationStatusLink.IdParameter}}}' parameter for the identity of the saga or actor");
+        }
+
+        foreach (var parameter in pattern.Parameters)
+        {
+            if (parameter.Name == OperationStatusLink.IdParameter) continue;
+            if (startPattern.GetParameter(parameter.Name) == null)
+            {
+                throw new InvalidOperationException(
+                    $"The status route {route} of endpoint {startRoute} has a '{parameter.Name}' parameter that the starting route does not have, so its Location could not be written");
+            }
+        }
+
+        return route;
+    }
+}
