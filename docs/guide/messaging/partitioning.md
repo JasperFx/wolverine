@@ -875,6 +875,34 @@ A couple of transport-specific notes:
 * **Azure Service Bus** -- the broker's native [session identifiers](/guide/messaging/transports/azureservicebus/session-identifiers) provide strictly ordered, per-session processing with a single queue and may be a simpler alternative if you are exclusively on Azure Service Bus. Global partitioning is the transport-agnostic option that behaves the same way across every broker in the table above.
 * **PostgreSQL / Sql Server** -- the database queues need no extra infrastructure at all; each shard is just another pair of tables in the database you already have. They are inherently durable, which suits global partitioning since the topology defaults every slot to `EndpointMode.Durable`. The Sql Server shard queues additionally opt into the [`seq`-clustered high-throughput table layout](/guide/durability/sqlserver#optimizing-queue-throughput) by default. The leader's assignment is what keeps a slot on one node; to have the database enforce that too, so a hung node cannot go on polling a slot the leader has moved, see [fencing exclusive database queues](/guide/messaging/exclusive-node-processing#fencing-exclusive-database-queues). <!-- Jeremy to review -->
 
+### One Slot Transport per Topology <Badge type="tip" text="7.1" />
+
+A global partitioned topology has exactly one slot transport: every message it publishes or re-routes goes to that
+transport's slots. Calling a second `UseSharded...()` method on the same topology -- say `UseShardedRabbitQueues()`
+and then `UseShardedAzureServiceBusQueues()` -- throws at configuration time, naming both transports. Before 7.1 the
+second call silently replaced the first, so all traffic went to whichever transport was declared last while the
+first transport's slots kept listening for messages nothing sent them.
+
+To partition on more than one transport, declare one `GlobalPartitioned()` topology per transport, and give each
+one the handler types it runs with `HandledBy()`, as in
+[One Message Type in Several Topologies](#one-message-type-in-several-topologies):
+
+```csharp
+opts.MessagePartitioning.GlobalPartitioned(topology =>
+{
+    topology.UseShardedRabbitQueues("shipping", 4);
+    topology.Message<OrderPlaced>();
+    topology.HandledBy<ShippingHandler>();
+});
+
+opts.MessagePartitioning.GlobalPartitioned(topology =>
+{
+    topology.UseShardedAzureServiceBusQueues("billing", 4);
+    topology.Message<OrderPlaced>();
+    topology.HandledBy<BillingHandler>();
+});
+```
+
 ### Example with RabbitMQ
 
 <!-- snippet: sample_global_partitioned_with_rabbit_mq -->
@@ -985,6 +1013,60 @@ done by the node agent framework, which needs a message store to persist node re
 -- that is, `DurabilityMode.Balanced`. A host with no message store at all runs in `DurabilityMode.Solo`,
 where *every* node starts *every* listener, so a multi-node storage-free deployment has to assign slots to
 nodes itself (each node listening only to the slots it owns). Single-node deployments are unaffected.
+:::
+
+### Bounding Re-Routes <Badge type="tip" text="7.1" />
+
+A message that matches a global partitioned topology but arrives on some *other* listener -- an ordinary queue, a
+subscription, anything that is not one of the topology's own slots -- is re-routed: Wolverine publishes it on to
+its slot and only then settles the original delivery. That re-route runs on the receiving listener's own receive
+path, so while its send waits, the listener takes in nothing else.
+
+The send is bounded by `ReRouteTimeout()`, **10 seconds by default**. When the send to the slot has not completed
+in time, Wolverine:
+
+1. defers the source message, so the broker redelivers it and nothing is lost;
+2. logs a warning that names the slot endpoint, its address and its transport, which is usually the first sign
+   that the slot transport is unreachable;
+3. defers later re-routes to **any slot on that transport** at once, without trying the send, for as long again as
+   the timeout. A slot transport that does not answer is nearly always down as a whole, so it costs the listener
+   one timeout rather than one per message or one per slot. Every listener in the application shares that
+   cool-down, slots on other transports are not affected, and it ends early if the timed-out send completes after
+   all.
+
+```csharp
+opts.MessagePartitioning
+    .ByMessage<IOrderCommand>(x => x.OrderId)
+    .GlobalPartitioned(topology =>
+    {
+        topology.UseShardedRabbitQueues("orders", 5);
+        topology.MessagesImplementing<IOrderCommand>();
+
+        // Give a slow slot transport longer before the source message is deferred
+        topology.ReRouteTimeout(30.Seconds());
+
+        // Or wait for the send however long it takes, as before 7.1
+        // topology.ReRouteTimeout(Timeout.InfiniteTimeSpan);
+    });
+```
+
+A send that **fails** is treated the same way: the source message is deferred, never acknowledged, and the error
+is logged. Slots that send inline -- `ProcessInParallelWithNativeAcks()` slots, and inline endpoints generally --
+used to hand a failed send to a background retry and acknowledge the source anyway, which left the only copy of
+the message in memory. The re-route now sends once and defers the source when that send fails; durable slots
+were never exposed, because the outbox holds the message before the source is settled.
+
+::: warning A timed-out send is abandoned, not cancelled
+Transports' sends cannot be cancelled once started, so a send that times out keeps running in the background. If
+it completes later, the slot receives the message twice -- once from that send and once when the deferred source
+is redelivered and re-routed. Delivery is at-least-once either way, and the handlers on a global partitioned
+topology should already tolerate a duplicate. Wolverine logs it when an abandoned send completes.
+:::
+
+::: tip
+Deferring a message usually means the broker requeues it at once, so while a slot transport is down a re-routed
+message can come straight back and be deferred again until the transport answers. Check slot transports at
+startup if you can, so an unreachable one is reported before messages start bouncing.
 :::
 
 ### Excluding Message Types <Badge type="tip" text="6.25" />
