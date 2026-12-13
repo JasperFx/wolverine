@@ -19,7 +19,7 @@ namespace Internal.Generated.WolverineHandlers
 
         public override System.Type[] RootedTypes()
         {
-            return new System.Type[] { typeof(AotFisherHandler), typeof(AotFisherLookupHandler), typeof(AotFisherMarkerHandler), typeof(LookUpAotFisherPing), typeof(RecordAotFisherMarker), typeof(RecordAotFisherPing), typeof(IAotFisherMarkerOp), typeof(Wolverine.Fisher.IFisherOp) };
+            return new System.Type[] { typeof(AotFisherAccountHandler), typeof(AotFisherHandler), typeof(AotFisherLookupHandler), typeof(AotFisherMarkerHandler), typeof(AotFisherDeposit), typeof(LookUpAotFisherPing), typeof(RecordAotFisherMarker), typeof(RecordAotFisherPing), typeof(IAotFisherMarkerOp), typeof(Wolverine.Fisher.IFisherOp) };
         }
     }
 
