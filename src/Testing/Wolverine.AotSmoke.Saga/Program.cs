@@ -73,6 +73,28 @@ try
 {
     await host.StartAsync();
 
+    // GH-4810. Every type the generated registries root has to have survived ILC. RootedTypes() names them with
+    // typeof tokens in a method this line calls BY NAME, so it stays alive without reflection -- the roots type
+    // itself is invisible to reflection in a native image -- and a root that was emitted but never generated
+    // (a [DynamicDependency] over a value-type instantiation, GH-4805) fails here instead of in production.
+    var rooted = new Internal.Generated.WolverineHandlers.GeneratedHandlerRegistry().RootedTypes()
+        .ToArray();
+    if (rooted.Length == 0)
+    {
+        await Console.Error.WriteLineAsync(
+            "FAIL: the generated registries root nothing, so the check below would pass vacuously. Regenerate the pre-gen with `codegen write`.");
+        return 1;
+    }
+
+    var unrooted = Wolverine.Configuration.AotRootVerification.Verify(rooted);
+    if (unrooted.Count > 0)
+    {
+        await Console.Error.WriteLineAsync(
+            $"FAIL: {unrooted.Count} of {rooted.Length} rooted types did not survive ILC:{Environment.NewLine}  " +
+            string.Join(Environment.NewLine + "  ", unrooted));
+        return 1;
+    }
+
     var bus = host.Services.GetRequiredService<IMessageBus>();
     var id = Guid.NewGuid();
 

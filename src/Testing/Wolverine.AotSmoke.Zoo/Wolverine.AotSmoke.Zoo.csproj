@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <IsPackable>false</IsPackable>
+
+        <!--
+        GH-4810. The SHAPE ZOO for the startup close census. JIT-only, deliberately: it is never published
+        as a native image.
+
+        Every bug in the AOT reflective-generics class needed a specific SHAPE present before it fired — a
+        Guid-keyed saga, a response-aware endpoint, a multi-tenanted DbContext, a handler returning a value
+        type — and a native lane per shape does not scale, because ILC costs minutes per lane. The census
+        (build/StartupCloseCensus.cs) turns that around: it runs a smoke on CoreCLR under an EventPipe
+        type-load trace and reports every generic the application closes reflectively, so a new shape costs
+        a handler here and a second of CI, not a native lane.
+
+        So this project carries the shapes no native lane has:
+          - an [AggregateHandler] (decider) chain, on an ancillary Fisher store;
+          - an EF Core DbContext with Wolverine-managed multi-tenancy, over SQLite files;
+          - lightweight sagas keyed by int, long and string;
+          - handlers returning decimal, Guid, a user struct and IAsyncEnumerable<T>.
+        A new shape belongs here when a native lane would be the only other way to see it.
+
+        TypeLoadMode.Static with committed pre-gen, like every AOT smoke: the Static attach path is the one a
+        native image takes, and it applies the chain policies at startup. Refresh it FROM THIS PROJECT'S
+        DIRECTORY (a console host writes relative to the working directory):
+
+          dotnet run -f net10.0 codegen write
+
+        and commit the result; CICodegenDrift holds it to that.
+        -->
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\..\Persistence\Wolverine.Sqlite\Wolverine.Sqlite.csproj" />
+        <ProjectReference Include="..\..\Persistence\Wolverine.EntityFrameworkCore\Wolverine.EntityFrameworkCore.csproj" />
+        <ProjectReference Include="..\..\Persistence\Wolverine.Fisher\Wolverine.Fisher.csproj" />
+        <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    </ItemGroup>
+
+</Project>

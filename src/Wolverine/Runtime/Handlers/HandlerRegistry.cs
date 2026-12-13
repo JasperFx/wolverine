@@ -37,6 +37,21 @@ public abstract class HandlerRegistry
     ///     no such message types (handler-derived message types are still resolved from the handler graph).
     /// </summary>
     public abstract Type[] MessageTypes();
+
+    /// <summary>
+    ///     Every type the emitted <c>AotRoots</c> companion names with <c>[DynamicDependency]</c>, as real
+    ///     <c>typeof(...)</c> tokens in a method body. Empty for a registry generated before GH-4810.
+    /// </summary>
+    /// <remarks>
+    ///     GH-4810. Two jobs, both of which the attribute alone cannot do. A <c>typeof</c> token gives ILC a type
+    ///     handle for the argument, which the attribute demonstrably does not for an interface (measured on
+    ///     GH-4847's marker op). And a native smoke can call this BY NAME and check that each rooted instantiation
+    ///     really has code (<see cref="Wolverine.Configuration.AotRootVerification" />): the roots type itself is
+    ///     invisible to reflection inside a native image, so a check that walked its attributes would read zero
+    ///     roots and pass. A <c>[DynamicDependency]</c> over a value-type instantiation is accepted and generates
+    ///     nothing (GH-4805), and this is how that becomes a failure instead of a crash in production.
+    /// </remarks>
+    public virtual Type[] RootedTypes() => [];
 }
 
 /// <summary>
@@ -137,10 +152,18 @@ internal class HandlerRegistryCodeFile : ICodeFile
         // generated type to the in-memory assembly then would only confuse the loader.
         //
         // AddAotRoots is a no-op for `--language fsharp` (the F# compiler does not honour
-        // ModuleInitializerAttribute), so there is no language branching to do here.
+        // ModuleInitializerAttribute); RootedTypes() below follows it.
         if (DynamicCodeBuilder.WithinCodegenCommand)
         {
             assembly.AddAotRoots(AotRootsTypeName, buildAotRoots(assembly.Namespace));
+
+            // GH-4810. The same roots as typeof tokens in a real method, for the two reasons on
+            // HandlerRegistry.RootedTypes(). C# only, like the companion above.
+            if (assembly.TargetLanguage == CodegenLanguage.csharp)
+            {
+                _generatedType.MethodFor(nameof(HandlerRegistry.RootedTypes))
+                    .Frames.Add(new WriteTypeArrayFrame(rootedTypes().ToArray()));
+            }
         }
     }
 
@@ -159,11 +182,24 @@ internal class HandlerRegistryCodeFile : ICodeFile
             yield return AttributeArg.TypeNamed($"{generatedNamespace}.{typeName}");
         }
 
+        foreach (var type in rootedTypes())
+        {
+            yield return AttributeArg.Type(type);
+        }
+    }
+
+    /// <summary>
+    ///     The types <see cref="buildAotRoots" /> names, other than the generated siblings it can only name in
+    ///     code. Also emitted as <see cref="HandlerRegistry.RootedTypes" /> (GH-4810), so the attribute and the
+    ///     method can never disagree.
+    /// </summary>
+    private IEnumerable<Type> rootedTypes()
+    {
         // The handler classes. The generated code calls them directly, but handler-method selection walks
         // them with GetMethods(), and that needs metadata a direct call does not preserve.
         foreach (var handlerType in _handlerTypes)
         {
-            yield return AttributeArg.Type(handlerType);
+            yield return handlerType;
         }
 
         // The message types themselves: MessageRouterBase's constructor walks each one with
@@ -176,7 +212,7 @@ internal class HandlerRegistryCodeFile : ICodeFile
         // returning Guid died in PrepopulateRoutingCache no matter what this block said.
         foreach (var messageType in _routedMessageTypes)
         {
-            yield return AttributeArg.Type(messageType);
+            yield return messageType;
         }
 
         // GH-4778. Chain.tryApplyResponseAware closes Applier<T> over the chain's IResponseAware return
@@ -187,7 +223,7 @@ internal class HandlerRegistryCodeFile : ICodeFile
         // MessageRouter<T>.
         foreach (var responseAwareType in _responseAwareTypes)
         {
-            yield return AttributeArg.Type(responseAwareType);
+            yield return responseAwareType;
             yield return closedGenericRoot(typeof(Applier<>), responseAwareType);
         }
 
@@ -199,7 +235,7 @@ internal class HandlerRegistryCodeFile : ICodeFile
         // InvalidSideEffectException naming Wolverine.Marten.IStartStream before the host ever starts.
         foreach (var sideEffectType in _sideEffectTypes)
         {
-            yield return AttributeArg.Type(sideEffectType);
+            yield return sideEffectType;
         }
 
         // GH-4765. Already-closed types, named by the frames that were built from them -- no
@@ -208,7 +244,7 @@ internal class HandlerRegistryCodeFile : ICodeFile
         // rooted: this file cannot reference one, and the frames can.
         foreach (var rootType in _contributedRootTypes)
         {
-            yield return AttributeArg.Type(rootType);
+            yield return rootType;
         }
     }
 
@@ -227,10 +263,10 @@ internal class HandlerRegistryCodeFile : ICodeFile
             "Only reached from `codegen write`, which runs on CoreCLR behind DynamicCodeBuilder.WithinCodegenCommand and never in a native image. Emitting these roots is exactly what removes the need for a native image to close these generics at runtime.")]
     [UnconditionalSuppressMessage("Trimming", "IL2055",
         Justification =
-            "Applier<T> constrains T to IResponseAware, and its argument comes from Chain.ReturnVariablesOfType(typeof(IResponseAware)) -- a CanBeCastTo filter against that very interface -- so the constraint holds by construction. The closed type is only ever named inside an emitted [DynamicDependency]; it is never instantiated here.")]
-    private static AttributeArg closedGenericRoot(Type openType, Type argument)
+            "Applier<T> constrains T to IResponseAware, and its argument comes from Chain.ReturnVariablesOfType(typeof(IResponseAware)) -- a CanBeCastTo filter against that very interface -- so the constraint holds by construction. The closed type is only ever named in the emitted roots ([DynamicDependency] and RootedTypes()); it is never instantiated here.")]
+    private static Type closedGenericRoot(Type openType, Type argument)
     {
-        return AttributeArg.Type(openType.MakeGenericType(argument));
+        return openType.MakeGenericType(argument);
     }
 
     Task<bool> ICodeFile.AttachTypes(GenerationRules rules, Assembly assembly, IServiceProvider? services,

@@ -11,6 +11,11 @@ namespace Internal.Generated.WolverineHandlers
         {
             return new System.Type[] { typeof(AotHttpResponseAwareEndpoint) };
         }
+
+        public override System.Type[] RootedTypes()
+        {
+            return new System.Type[] { typeof(AotHttpResponseAwareEndpoint), typeof(AotHttpResponseMarker), typeof(Wolverine.Configuration.Applier<AotHttpResponseMarker>) };
+        }
     }
 
     // END: GeneratedHttpEndpointRegistry

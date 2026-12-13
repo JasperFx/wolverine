@@ -17,6 +17,10 @@
          weaker question than the suite depends on, and only an AdminClient can ask the real one. -->
     <PackageReference Include="Confluent.Kafka" />
     <PackageReference Include="Microsoft.Data.SqlClient" />
+    <!-- GH-4810: the startup close census (build/StartupCloseCensus.cs) attaches an in-process EventPipe
+         session to each AOT smoke and reads the trace back, so CI needs no dotnet-trace global tool. -->
+    <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" />
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" />
     <PackageReference Include="MySqlConnector" />
     <PackageReference Include="Npgsql" />
     <PackageReference Include="Nuke.Common" />

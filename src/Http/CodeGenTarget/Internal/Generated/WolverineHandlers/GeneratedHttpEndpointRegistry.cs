@@ -11,6 +11,11 @@ namespace Internal.Generated.WolverineHandlers
         {
             return new System.Type[] { typeof(ExampleHandler) };
         }
+
+        public override System.Type[] RootedTypes()
+        {
+            return new System.Type[] { typeof(ExampleHandler) };
+        }
     }
 
     // END: GeneratedHttpEndpointRegistry

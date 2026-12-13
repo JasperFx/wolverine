@@ -16,6 +16,11 @@ namespace Internal.Generated.WolverineHandlers
         {
             return System.Array.Empty<System.Type>();
         }
+
+        public override System.Type[] RootedTypes()
+        {
+            return new System.Type[] { typeof(AotPublishPingHandler), typeof(AotPublishResponseAwareHandler), typeof(AotPublishPing), typeof(AotPublishResponseAwarePing), typeof(AotPublishResponseMarker), typeof(Wolverine.Configuration.Applier<AotPublishResponseMarker>) };
+        }
     }
 
     // END: GeneratedHandlerRegistry

@@ -11,6 +11,11 @@ namespace Internal.Generated.WolverineHandlers
         {
             return new System.Type[] { typeof(AotMartenEndpoints) };
         }
+
+        public override System.Type[] RootedTypes()
+        {
+            return new System.Type[] { typeof(AotMartenEndpoints), typeof(Wolverine.Marten.IMartenOp), typeof(Wolverine.Marten.IStartStream), typeof(Microsoft.AspNetCore.Http.HttpResults.Results<Microsoft.AspNetCore.Http.HttpResults.Ok<AotPing>, Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>), typeof(Wolverine.Http.HttpChain.Applier<Microsoft.AspNetCore.Http.HttpResults.Results<Microsoft.AspNetCore.Http.HttpResults.Ok<AotPing>, Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>>) };
+        }
     }
 
     // END: GeneratedHttpEndpointRegistry

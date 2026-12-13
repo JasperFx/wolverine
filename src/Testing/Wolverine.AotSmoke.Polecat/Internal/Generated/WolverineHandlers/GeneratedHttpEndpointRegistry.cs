@@ -11,6 +11,11 @@ namespace Internal.Generated.WolverineHandlers
         {
             return new System.Type[] { typeof(AotPolecatEndpoints) };
         }
+
+        public override System.Type[] RootedTypes()
+        {
+            return new System.Type[] { typeof(AotPolecatEndpoints), typeof(Wolverine.Polecat.IPolecatOp), typeof(Wolverine.Polecat.IStartStream), typeof(Microsoft.AspNetCore.Http.HttpResults.Results<Microsoft.AspNetCore.Http.HttpResults.Ok<AotPolecatPing>, Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>), typeof(Wolverine.Http.HttpChain.Applier<Microsoft.AspNetCore.Http.HttpResults.Results<Microsoft.AspNetCore.Http.HttpResults.Ok<AotPolecatPing>, Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>>) };
+        }
     }
 
     // END: GeneratedHttpEndpointRegistry
