@@ -144,7 +144,7 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
                     "Deferring globally partitioned message {MessageType} ({EnvelopeId}) without re-routing it to {Destination}: a re-route on the {Transport} transport timed out recently, and re-routes to any slot on it are deferred at once until {Until}",
                     envelope.MessageType, envelope.Id, cooling, transportNameFor(cooling), until);
 
-                await listener.DeferAsync(envelope);
+                await deferUntilAsync(listener, envelope, until);
                 return true;
             }
 
@@ -171,8 +171,8 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
                 var remaining = timeout - clock.GetElapsedTime(started);
                 if (!await completesWithinAsync(task, remaining, clock))
                 {
-                    abandonTimedOutSend(task, envelope, destination, agent, timeout, clock);
-                    await listener.DeferAsync(envelope);
+                    var coolsUntil = abandonTimedOutSend(task, envelope, destination, agent, timeout, clock);
+                    await deferUntilAsync(listener, envelope, coolsUntil);
                     return true;
                 }
 
@@ -272,17 +272,19 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
         return false;
     }
 
-    private void abandonTimedOutSend(Task sending, Envelope source, Uri? destination, ISendingAgent? agent,
+    // Returns the end of the cool-down it started, which is when the deferred source is worth trying again
+    private DateTimeOffset abandonTimedOutSend(Task sending, Envelope source, Uri? destination, ISendingAgent? agent,
         TimeSpan timeout, TimeProvider clock)
     {
         var transport = transportNameFor(destination);
         var endpointName = agent?.Endpoint?.EndpointName ?? destination?.ToString() ?? "unknown";
         var messageType = source.MessageType ?? source.Message?.GetType().Name ?? "unknown";
 
+        var coolsUntil = clock.GetUtcNow().Add(timeout);
         var key = transportKeyFor(destination);
         if (key != null)
         {
-            _coolDowns.Start(key, clock.GetUtcNow().Add(timeout));
+            _coolDowns.Start(key, coolsUntil);
         }
 
         _logger.LogWarning(
@@ -292,6 +294,73 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
             messageType, source.Id, endpointName, destination, transport, timeout, transport, timeout, transport);
 
         _ = observeAbandonedSendAsync(sending, destination, messageType, source.Id);
+
+        return coolsUntil;
+    }
+
+    /// <summary>
+    /// GH-6482. Defer a source that cannot be re-routed before <paramref name="until" />, the end of the cool-down,
+    /// without handing it straight back. A plain <see cref="IChannelCallback.DeferAsync" /> on RabbitMQ puts it back on
+    /// the queue at once, so it bounced between the broker and this listener until the cool-down ended.
+    /// </summary>
+    /// <remarks>
+    /// A listener with native scheduled redelivery redelivers it at <paramref name="until" />. A listener whose
+    /// deliveries can be held (<see cref="ISupportDelayedRequeue" />) keeps it unsettled until then and defers it after.
+    /// Every other listener defers it at once, as before. Not the durable inbox's scheduled retry: a scheduled inbox
+    /// envelope is enqueued straight into the receiver behind this interceptor, so it would be handled on this node
+    /// instead of being re-routed to its slot.
+    /// </remarks>
+    private async ValueTask deferUntilAsync(IListener listener, Envelope envelope, DateTimeOffset until)
+    {
+        var clock = _runtime.DurabilitySettings.Clock;
+        var delay = until - clock.GetUtcNow();
+
+        if (delay > TimeSpan.Zero)
+        {
+            if (capabilityOf<ISupportNativeScheduling>(listener, envelope) is { NativeSchedulingEnabled: true } native)
+            {
+                await native.MoveToScheduledUntilAsync(envelope, until);
+                return;
+            }
+
+            if (capabilityOf<ISupportDelayedRequeue>(listener, envelope) != null)
+            {
+                _ = holdThenDeferAsync(listener, envelope, delay, clock);
+                return;
+            }
+        }
+
+        await listener.DeferAsync(envelope);
+    }
+
+    // The listener handed to the receiver, or the one the envelope says it came in on when that is a wrapper
+    private static T? capabilityOf<T>(IListener listener, Envelope envelope) where T : class
+    {
+        return listener as T ?? envelope.Listener as T;
+    }
+
+    private async Task holdThenDeferAsync(IListener listener, Envelope envelope, TimeSpan delay, TimeProvider clock)
+    {
+        try
+        {
+            await Task.Delay(delay, clock, _runtime.Cancellation).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Shutting down: hand the delivery back now rather than hold it while the listener stops
+        }
+
+        try
+        {
+            await listener.DeferAsync(envelope).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            // The broker still has the unsettled delivery and redelivers it once the listener's channel goes away
+            _logger.LogWarning(e,
+                "Failed to defer globally partitioned message {MessageType} ({EnvelopeId}) after holding it for a re-route cool-down",
+                envelope.MessageType, envelope.Id);
+        }
     }
 
     // The transport's send takes no cancellation token, so a send that timed out keeps running. Watch it so its

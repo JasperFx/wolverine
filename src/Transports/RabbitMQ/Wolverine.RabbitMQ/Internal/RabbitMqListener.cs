@@ -231,7 +231,11 @@ internal class RabbitMqInteropFriendlyCallback : IChannelCallback, ISupportDeadL
     public bool NativeDeadLetterQueueEnabled => true;
 }
 
-internal class RabbitMqListener : RabbitMqChannelAgent, IListener, ISupportDeadLetterQueue, ISupportMultipleConsumers
+// GH-6482: ISupportDelayedRequeue -- DeferAsync puts a delivery straight back on the queue, so a source deferred during
+// a global partitioning re-route cool-down is held unacked until the cool-down ends instead. The prefetch bounds how
+// many are held, and RabbitMQ does not take an unacked delivery back before its consumer timeout (30 minutes by default).
+internal class RabbitMqListener : RabbitMqChannelAgent, IListener, ISupportDeadLetterQueue, ISupportMultipleConsumers,
+    ISupportDelayedRequeue
 {
     private readonly IChannelCallback _callback;
     private readonly CancellationToken _cancellation = CancellationToken.None;
