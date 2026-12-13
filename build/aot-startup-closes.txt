@@ -26,6 +26,7 @@ Wolverine.RDBMS.Sagas.IDatabaseSagaSchema`2 | Wolverine.Sqlite.SqliteMessageStor
 Wolverine.EntityFrameworkCore.Internals.CreateTenantedDbContext`1 | Wolverine.EntityFrameworkCore.Codegen.EFCorePersistenceFrameProvider.createTenantedDbContext | GH-4803: closed over the application's DbContext (a reference type, so canonical code) while the transactional policy is applied, and rooted by the frame itself through IAotRootSource, which names the closed type and IDbContextBuilder<T> in the emitted rooting block.
 
 # ── Event sourcing (the zoo's [AggregateHandler] chain) ──
+System.Threading.Tasks.Task`1 | JasperFx.Events.Aggregation.CreateMethodCollection..ctor | Closes a Type only (Task<TAggregate>), compared against a Create method's return type; nothing is instantiated from it. For a reference-type aggregate the shared Task<__Canon> template builds the handle natively: the Fisher native lane runs this close since GH-6478's fix added a decider chain to it, and passed. A value-type aggregate would have no template; that is unmeasured.
 JasperFx.Events.IEventStream`1 | Wolverine.Persistence.EventSourcing.Codegen.LoadAggregateFrame..ctor | Closes a Type only, to type the frame's stream variable; the generated handler calls FetchForWriting<TAggregate>, whose return type is the same closed interface, so ILC compiles it from that static reference.
 
 # ── Fisher (JasperFx/fisher), not Wolverine ──
