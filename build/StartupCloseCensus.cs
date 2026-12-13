@@ -290,8 +290,8 @@ static class StartupCloseCensus
     }
 
     /// <summary>
-    ///     Compare what the smokes did with the census. Returns the failures; an empty list is a pass. Entries
-    ///     nothing observed are logged, not failed: first-load attribution means a change elsewhere can hide one.
+    ///     Compare what the smokes did with the census. Returns the failures; an empty list is a pass. A close that
+    ///     is not listed fails, and so does a listed entry that no smoke observed.
     /// </summary>
     public static IReadOnlyList<string> Compare(IReadOnlyList<SmokeCensus> runs, IReadOnlyList<CensusEntry> census)
     {
@@ -331,10 +331,16 @@ static class StartupCloseCensus
                 $"      e.g. {first.Close.ClosedType}{(first.Close.UnderCodegen ? " (under AssembleTypes)" : "")}, in {smokes}");
         }
 
+        // A stale entry fails too. It pre-approves a close that no longer happens, so if that close ever comes
+        // back -- the fix for a NOT SAFE entry reverted, say -- the census would pass it in silence. The set of
+        // observed pairs has been identical run to run (first-load attribution is deterministic for a given
+        // smoke), so this does not flake; if a smoke stops exercising a shape, the answer is to restore the
+        // shape or delete the entry, not to keep an approval nothing checks.
         foreach (var entry in census.Where(x => !observedKeys.Contains(key(x.OpenGeneric, x.Caller))))
         {
-            Log.Warning("{File}:{Line} was not observed in any smoke this run: {Open} | {Caller}", CensusFile,
-                entry.Line, entry.OpenGeneric, entry.Caller);
+            failures.Add(
+                $"STALE census entry, {CensusFile}:{entry.Line}: {entry.OpenGeneric} | {entry.Caller} was not observed in any smoke. " +
+                "Delete it if the close is gone; if a smoke stopped exercising that shape, restore the shape.");
         }
 
         return failures;

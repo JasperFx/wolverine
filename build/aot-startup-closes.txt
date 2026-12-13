@@ -4,7 +4,8 @@
 #
 # CIAotSmoke's "Startup close census" lane (build/StartupCloseCensus.cs; locally `./build.sh AotCloseCensus`)
 # runs the container-free smokes and the shape zoo on CoreCLR under an EventPipe type-load trace, and FAILS on
-# any pair not listed here. A pair belongs here only once it is safe: de-genericized away (preferred), guarded
+# any pair not listed here -- and on any entry here that no smoke observed, because a stale entry would let that
+# close come back unnoticed. A pair belongs here only once it is safe: de-genericized away (preferred), guarded
 # by RuntimeFeature.IsDynamicCodeSupported, or rooted so that ILC really generates the instantiation -- and a
 # [DynamicDependency] over a value-type instantiation generates nothing. See .claude/docs/aot_suppression_audit.md.
 #
