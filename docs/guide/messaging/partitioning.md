@@ -1025,7 +1025,8 @@ path, so while its send waits, the listener takes in nothing else.
 The send is bounded by `ReRouteTimeout()`, **10 seconds by default**. When the send to the slot has not completed
 in time, Wolverine:
 
-1. defers the source message, so the broker redelivers it and nothing is lost;
+1. defers the source message, so the broker redelivers it and nothing is lost (see
+   [When a deferred source comes back](#when-a-deferred-source-comes-back) for when);
 2. logs a warning that names the slot endpoint, its address and its transport, which is usually the first sign
    that the slot transport is unreachable;
 3. defers later re-routes to **any slot on that transport** at once, without trying the send, for as long again as
@@ -1063,11 +1064,21 @@ is redelivered and re-routed. Delivery is at-least-once either way, and the hand
 topology should already tolerate a duplicate. Wolverine logs it when an abandoned send completes.
 :::
 
-::: tip
-Deferring a message usually means the broker requeues it at once, so while a slot transport is down a re-routed
-message can come straight back and be deferred again until the transport answers. Check slot transports at
-startup if you can, so an unreachable one is reported before messages start bouncing.
-:::
+#### When a deferred source comes back
+
+A source message deferred during a cool-down is not worth trying again before the cool-down ends, so where the
+listener it arrived on can wait, Wolverine hands it back for then rather than at once:
+
+| Listener | What happens to the deferred source |
+|----------|-------------------------------------|
+| Azure Service Bus, Redis streams, Pulsar with a retry letter topic | Natively scheduled for redelivery when the cool-down ends |
+| RabbitMQ | Held unacknowledged until the cool-down ends, then deferred. The listener's prefetch bounds how many are held, so a listener whose prefetch is full of held messages takes in nothing else until they go back |
+| Any other transport | Deferred at once, which for most brokers means it is redelivered at once |
+
+On RabbitMQ a deferral used to put the message straight back on the queue, so while a slot transport was down a
+re-routed message bounced between the broker and the listener, and was deferred over and over, until the cool-down
+ended. A failed send starts no cool-down, so its source is still deferred at once. Check slot transports at startup
+if you can, so an unreachable one is reported before messages are deferred at all.
 
 ### Excluding Message Types <Badge type="tip" text="6.25" />
 
