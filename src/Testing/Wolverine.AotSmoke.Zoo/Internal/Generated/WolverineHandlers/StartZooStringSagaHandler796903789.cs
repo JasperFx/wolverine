@@ -14,10 +14,10 @@ namespace Internal.Generated.WolverineHandlers
 
             // Application-specific Open Telemetry auditing
             Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)?.SetTag("Id", startZooStringSaga.Id);
-            Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)?.SetTag("message.handler", "ZooStringSaga");
-            Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)?.SetTag("handler.type", "ZooStringSaga");
             await using var sagaStorageOfStringValueAndZooStringSaga = await Wolverine.Persistence.Sagas.SagaSupport<string, ZooStringSaga>.EnrollAndFetchSagaStorage(context);
             var sagaStorageOfStringValueAndZooStringSaga_Slim = sagaStorageOfStringValueAndZooStringSaga;
+            Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)?.SetTag("message.handler", "ZooStringSaga");
+            Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)?.SetTag("handler.type", "ZooStringSaga");
             
             // The actual message execution
             var outgoing1 = ZooStringSaga.Start(startZooStringSaga);
