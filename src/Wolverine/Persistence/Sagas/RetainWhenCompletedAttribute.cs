@@ -57,13 +57,28 @@ public static class SagaRetention
 
     /// <summary>
     ///     How long completed instances of <paramref name="sagaType" /> are kept: the saga type's own
-    ///     <see cref="RetainWhenCompletedAttribute" />, else <see cref="DurabilitySettings.CompletedSagaRetention" />.
-    ///     Null when they are deleted on completion. This does not check whether the saga's storage supports
-    ///     retention.
+    ///     <see cref="RetainWhenCompletedAttribute" />, else <see cref="DurabilitySettings.CompletedSagaRetention" />,
+    ///     else a retention implied by something that reads the saga after it completes, such as the status endpoint
+    ///     of Wolverine.Http's <c>AcceptedOperation&lt;TSaga&gt;</c> (GH-6483). Null when they are deleted on
+    ///     completion. This does not check whether the saga's storage supports retention.
     /// </summary>
     public static TimeSpan? For(Type sagaType, WolverineOptions options)
     {
-        return ExplicitFor(sagaType) ?? options.Durability.CompletedSagaRetention;
+        return ExplicitFor(sagaType) ?? GlobalOrImpliedFor(sagaType, options);
+    }
+
+    /// <summary>
+    ///     GH-6483. The retention of <paramref name="sagaType" /> that does not come from the saga type itself:
+    ///     <see cref="DurabilitySettings.CompletedSagaRetention" />, else an implied retention. Either one only applies
+    ///     where the saga's storage supports retention.
+    /// </summary>
+    internal static TimeSpan? GlobalOrImpliedFor(Type sagaType, WolverineOptions? options)
+    {
+        if (options == null) return null;
+
+        if (options.Durability.CompletedSagaRetention is { } global) return global;
+
+        return options.Durability.ImpliedSagaRetention.TryGetValue(sagaType, out var implied) ? implied : null;
     }
 
     /// <summary>
@@ -78,7 +93,7 @@ public static class SagaRetention
         Justification = "Walks the saga type's base classes up to Saga. Saga types come from handler discovery, which roots them.")]
     public static void AssertCompletedAtIsNotHidden(Type sagaType, WolverineOptions? options)
     {
-        var retention = ExplicitFor(sagaType) ?? options?.Durability.CompletedSagaRetention;
+        var retention = ExplicitFor(sagaType) ?? GlobalOrImpliedFor(sagaType, options);
         if (retention == null) return;
 
         for (var type = sagaType; type != null && type != typeof(Saga); type = type.BaseType)

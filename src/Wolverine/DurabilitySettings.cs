@@ -1,4 +1,5 @@
-﻿using JasperFx.Core;
+﻿using System.Collections.Concurrent;
+using JasperFx.Core;
 using JasperFx.Descriptors;
 using JasperFx.MultiTenancy;
 using Wolverine.Persistence;
@@ -610,6 +611,32 @@ public class DurabilitySettings : IDescribeMyself
     ///     <see cref="IPolicies.RetainCompletedSagas" />.
     /// </summary>
     public TimeSpan? CompletedSagaRetention { get; set; }
+
+    /// <summary>
+    ///     GH-6483. Saga types whose completed instances are kept because something else in the application reads
+    ///     them after they complete, such as the generated status endpoint of Wolverine.Http's
+    ///     <c>AcceptedOperation&lt;TSaga&gt;</c>. The weakest source of retention: a saga type's own
+    ///     <see cref="RetainWhenCompletedAttribute" /> and <see cref="CompletedSagaRetention" /> both win over it, and
+    ///     like the global policy it only applies where the saga's storage supports retention.
+    /// </summary>
+    internal ConcurrentDictionary<Type, TimeSpan> ImpliedSagaRetention { get; } = new();
+
+    /// <summary>
+    ///     GH-6483. Keep the completed instances of <paramref name="sagaType" /> for <paramref name="retention" />
+    ///     unless the saga type sets its own retention or <see cref="CompletedSagaRetention" /> is set. Called by
+    ///     integrations that read a saga after it completes, before Wolverine generates the saga's handlers.
+    /// </summary>
+    internal void ImplySagaRetention(Type sagaType, TimeSpan retention)
+    {
+        if (retention <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(retention), retention,
+                $"The implied retention of saga type {sagaType.FullName} must be positive");
+        }
+
+        // Two endpoints may imply retention for the same saga type: keep the longer period
+        ImpliedSagaRetention.AddOrUpdate(sagaType, retention, (_, existing) => existing >= retention ? existing : retention);
+    }
 
     /// <summary>
     ///     GH-5572. How often the node agent that deletes retained, completed sagas past their retention period runs

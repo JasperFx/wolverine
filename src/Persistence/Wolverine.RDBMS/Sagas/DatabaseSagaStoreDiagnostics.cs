@@ -79,6 +79,11 @@ public sealed class DatabaseSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
     {
         if (!sagaIndex().TryGetValue(sagaTypeName, out var definition)) return null;
 
+        // GH-6492: the id column is typed (uuid, integer, bigint on PostgreSQL), so the identity is bound as the saga's
+        // own id type. A caller may hand over its string form; one that does not parse cannot match a row
+        var id = readableIdentity(identity, idTypeOf(definition));
+        if (id is null) return null;
+
         var database = await sagaDatabaseForAsync(tenantId).ConfigureAwait(false);
         var conn = database.DataSource.CreateConnection();
         await conn.OpenAsync(ct).ConfigureAwait(false);
@@ -91,19 +96,14 @@ public sealed class DatabaseSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
                 $"select {DatabaseConstants.Body}, {DatabaseConstants.Version} from {qualified} where {DatabaseConstants.Id} = {prefix}id";
             var p = cmd.CreateParameter();
             p.ParameterName = "id";
-
-            // GH-5558: Oracle keeps a Guid id as RAW(16), the bytes of Guid.ToByteArray()
-            p.Value = isOracle(conn) && idTypeOf(definition) == typeof(Guid) &&
-                      Guid.TryParse(identity?.ToString(), out var guid)
-                ? guid.ToByteArray()
-                : identity?.ToString() ?? (object)DBNull.Value;
+            p.Value = identityParameterValue(conn, id);
             cmd.Parameters.Add(p);
 
             await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
             if (!await reader.ReadAsync(ct).ConfigureAwait(false)) return null;
 
             var body = readBody(reader, 0);
-            return buildInstance(definition, identity!, body);
+            return buildInstance(definition, id, body);
         }
         catch (DbException e) when (isMissingTableException(e))
         {
@@ -280,8 +280,34 @@ public sealed class DatabaseSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
         }
     }
 
-    private static object? coerceIdentity(object identity, Type idType)
+    private static bool isColumnTypedId(Type idType)
+        => idType == typeof(Guid) || idType == typeof(int) || idType == typeof(long) || idType == typeof(string);
+
+    /// <summary>
+    /// The identity as the saga's id type for a read. A Guid, int, long or string id is coerced (null when the identity
+    /// does not parse); any other id type is passed through and bound by its string form, as it always was
+    /// </summary>
+    private static object? readableIdentity(object? identity, Type idType)
     {
+        if (identity is null) return null;
+        return isColumnTypedId(idType) ? coerceIdentity(identity, idType) : identity;
+    }
+
+    /// <summary>
+    /// Binds the id the way each database's own saga schema does in its LoadAsync: SQLite keeps every id as TEXT or
+    /// INTEGER and binds its string form, Oracle keeps a Guid id as RAW(16), the bytes of Guid.ToByteArray() (GH-5558),
+    /// and PostgreSQL, SQL Server and MySQL bind the typed value (GH-6492)
+    /// </summary>
+    private static object identityParameterValue(DbConnection conn, object id)
+    {
+        if (isSqlite(conn) || !isColumnTypedId(id.GetType())) return id.ToString()!;
+        if (id is Guid guid && isOracle(conn)) return guid.ToByteArray();
+        return id;
+    }
+
+    private static object? coerceIdentity(object? identity, Type idType)
+    {
+        if (identity is null) return null;
         if (identity.GetType() == idType) return identity;
 
         try

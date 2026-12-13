@@ -523,6 +523,25 @@ public class WolverineHttpOptions
     public bool ValidateOnlyRequests { get; set; }
 
     /// <summary>
+    ///     GH-6483. How long a completed saga that backs a generated operation status endpoint (an endpoint that returns
+    ///     <see cref="AcceptedOperation{TOperation}" />) is kept, so the status endpoint can still report its result or
+    ///     problem instead of answering 404. One day by default. The saga is kept with Wolverine's saga retention
+    ///     (GH-5572): it is marked completed and a node agent deletes it once the period has passed.
+    /// </summary>
+    /// <remarks>
+    ///     <c>[RetainWhenCompleted]</c> on the saga type and <c>opts.Policies.RetainCompletedSagas()</c> both win over
+    ///     this. It only applies where the saga's storage supports retention; for a saga kept in memory Wolverine logs a
+    ///     warning at startup that the status endpoint answers 404 once the operation completes. Null turns the implied
+    ///     retention off, so a completed saga is deleted right away as it was in Wolverine 7.0.
+    /// </remarks>
+    public TimeSpan? OperationStatusRetention { get; set; } = DefaultOperationStatusRetention;
+
+    /// <summary>
+    ///     GH-6483. The default of <see cref="OperationStatusRetention" />: one day
+    /// </summary>
+    public static readonly TimeSpan DefaultOperationStatusRetention = TimeSpan.FromDays(1);
+
+    /// <summary>
     ///     GH-6281. The default and maximum page size for <see cref="Paging.PageRequest" /> parameters, and the writer for
     ///     an endpoint that takes one and returns an <c>IPagedList&lt;T&gt;</c>
     /// </summary>
