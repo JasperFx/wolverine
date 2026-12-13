@@ -21,6 +21,8 @@ public class GlobalPartitionedMessageTopology : IPartitionedTopology
     private readonly List<Type> _exclusions = new();
     private readonly HashSet<string> _messageTypeNames = new(StringComparer.OrdinalIgnoreCase);
     private PartitionedMessageTopology? _externalTopology;
+    private readonly List<PartitionedMessageTopology> _listenOnlyTopologies = new();
+    private bool _allowListenOnlySlots;
     private LocalPartitionedMessageTopology? _localTopology;
     private EndpointMode _mode = EndpointMode.Durable;
     private bool _nativeAcks;
@@ -30,7 +32,17 @@ public class GlobalPartitionedMessageTopology : IPartitionedTopology
         _options = options;
     }
 
+    /// <summary>
+    /// The slot set this topology publishes and re-routes to: the last UseSharded...() call
+    /// </summary>
     internal PartitionedMessageTopology? ExternalTopology => _externalTopology;
+
+    /// <summary>
+    /// GH-6499. The slot sets of earlier UseSharded...() calls under <see cref="AllowListenOnlySlots"/>, in declaration
+    /// order. They listen and run messages in the same partitions as <see cref="ExternalTopology"/>, but nothing is
+    /// ever published or re-routed to them
+    /// </summary>
+    internal IReadOnlyList<PartitionedMessageTopology> ListenOnlyTopologies => _listenOnlyTopologies;
     internal LocalPartitionedMessageTopology? LocalTopology => _localTopology;
 
     /// <summary>
@@ -48,6 +60,35 @@ public class GlobalPartitionedMessageTopology : IPartitionedTopology
     /// GH-6480. The bound on a re-route's send, <see cref="Timeout.InfiniteTimeSpan"/> for none
     /// </summary>
     internal TimeSpan ReRouteTimeoutLimit => _reRouteTimeout;
+
+    /// <summary>
+    /// Let this topology listen on the slots of more than one transport. Without it, a second UseSharded...() call on
+    /// one topology is refused. With it, each later call makes the slot set before it <b>listen-only</b>, and the last
+    /// call is the slot set this topology publishes and re-routes to.
+    /// </summary>
+    /// <remarks>
+    /// <para>GH-6499. The case this exists for is an application that other services publish to directly on more than
+    /// one transport -- a CritterWatch console whose monitored services each send to their own broker's slots -- and
+    /// that runs the same handlers whichever transport a message arrived on. A listen-only slot set:</para>
+    /// <list type="bullet">
+    /// <item>keeps listening exactly as the publish target's slots do: an exclusive listener per slot across the
+    /// cluster, and slot <i>i</i> bridged into the same companion local queue <i>i</i> as slot <i>i</i> of every other
+    /// set, so a group's messages run in the same partition whichever transport they arrived on;</item>
+    /// <item>is never published or re-routed to. Messages this application publishes, and messages re-routed from a
+    /// listener outside the topology, go only to the last set's slots, and the re-route cool-down
+    /// (<see cref="ReRouteTimeout"/>) is kept for that transport.</item>
+    /// </list>
+    /// <para>Every slot set must have the same number of slots, because slot <i>i</i> of each one is partition
+    /// <i>i</i>. Under <see cref="ProcessInParallelWithNativeAcks"/> there is no companion local queue to bridge into:
+    /// each listen-only slot settles its own deliveries and shards by group id right there, as the publish target's
+    /// slots do, and the slot counts must still match.</para>
+    /// <para>Call this before the second UseSharded...() call.</para>
+    /// </remarks>
+    public GlobalPartitionedMessageTopology AllowListenOnlySlots()
+    {
+        _allowListenOnlySlots = true;
+        return this;
+    }
 
     /// <summary>
     /// Bound how long a message that arrives on a listener outside this topology -- and so has to be re-routed to
@@ -149,18 +190,22 @@ public class GlobalPartitionedMessageTopology : IPartitionedTopology
         // here -- drop it rather than leaving queues nothing routes to.
         _localTopology = null;
 
+        // ...and so may the bridge, if a UseSharded...() call ran first and tagged its slots. GH-6499: with listen-only
+        // slot sets that ordering is the likelier one, and every set has to settle its own deliveries
+        foreach (var slot in allExternalSlots())
+        {
+            slot.GlobalPartitionLocalQueueUri = null;
+        }
+
         applyMode();
         return this;
     }
 
     private void applyMode()
     {
-        if (_externalTopology != null)
+        foreach (var slot in allExternalSlots())
         {
-            foreach (var slot in _externalTopology.Slots)
-            {
-                slot.Mode = _mode;
-            }
+            slot.Mode = _mode;
         }
 
         if (_localTopology != null)
@@ -193,19 +238,28 @@ public class GlobalPartitionedMessageTopology : IPartitionedTopology
 
     internal void SetExternalTopology(PartitionedMessageTopology topology, string baseName)
     {
-        // GH-6480 follow-up. A global partitioned topology has exactly one slot transport. A second UseSharded...()
-        // call used to replace the first silently, so every published and re-routed message went to whichever
-        // transport was declared last, while the earlier transport's slots still listened for traffic nothing sent
         if (_externalTopology != null)
         {
-            var existing = describeSlots(_externalTopology);
-            var replacement = describeSlots(topology);
-            throw new InvalidOperationException(
-                $"This global partitioned topology already has its slots on {existing}, and a second sharded endpoint call "
-                + $"would replace them with {replacement}. A global partitioned topology has exactly one slot transport: "
-                + "every message it publishes or re-routes goes to that transport's slots. Call one UseSharded...() method per "
-                + "topology. To partition on more than one transport, declare one GlobalPartitioned() topology per transport and "
-                + "give each one the handler types it runs with HandledBy() (GH-5916).");
+            // GH-6480 follow-up. A second UseSharded...() call used to replace the first silently, so every published
+            // and re-routed message went to whichever transport was declared last while the earlier slots still
+            // listened. It is refused unless the application says the earlier slots are meant to listen only (GH-6499)
+            if (!_allowListenOnlySlots)
+            {
+                var existing = describeSlots(_externalTopology);
+                var replacement = describeSlots(topology);
+                throw new InvalidOperationException(
+                    $"This global partitioned topology already has its slots on {existing}, and a second sharded endpoint call "
+                    + $"would replace them with {replacement}. A global partitioned topology publishes and re-routes to exactly one "
+                    + "slot set. If this application must also LISTEN on the earlier slots, because other services publish to them "
+                    + $"directly, call {nameof(AllowListenOnlySlots)}() on the topology before the second UseSharded...() call: every "
+                    + "earlier slot set then listens only, and the last one is the publish and re-route target (GH-6499). "
+                    + "To partition on more than one transport with different handlers, declare one GlobalPartitioned() topology "
+                    + "per transport and give each one the handler types it runs with HandledBy() (GH-5916).");
+            }
+
+            assertCanListenAlongside(topology);
+
+            _listenOnlyTopologies.Add(_externalTopology);
         }
 
         _externalTopology = topology;
@@ -229,13 +283,63 @@ public class GlobalPartitionedMessageTopology : IPartitionedTopology
         // Tag each external slot endpoint with its companion local queue URI. ListeningAgent wires the
         // GlobalPartitionedReceiverBridge off exactly this property, so leaving it null on a native-ack
         // topology is what keeps the bridge out of the picture -- there is no separate opt-out there.
-        // Only tag if slot counts match; mismatches will be caught by AssertValidity()
+        // Only tag if slot counts match; mismatches will be caught by AssertValidity().
+        //
+        // GH-6499. A listen-only slot set was tagged the same way when it was declared, so slot i of every set
+        // bridges into companion queue i. Only the publish target's slots are left unmarked as listen-only.
         if (_localTopology != null && topology.Slots.Count == _localTopology.Slots.Count)
         {
             for (var i = 0; i < topology.Slots.Count; i++)
             {
                 topology.Slots[i].GlobalPartitionLocalQueueUri = _localTopology.Slots[i].Uri;
             }
+        }
+
+        foreach (var listenOnly in _listenOnlyTopologies)
+        {
+            foreach (var slot in listenOnly.Slots)
+            {
+                slot.IsListenOnlyGlobalPartitionSlot = true;
+            }
+        }
+    }
+
+    private void assertCanListenAlongside(PartitionedMessageTopology topology)
+    {
+        // GH-6499. Slot i of every set is partition i, so a group has to hash to the same index on each of them
+        var publishTarget = _externalTopology!;
+        if (topology.Slots.Count != publishTarget.Slots.Count)
+        {
+            throw new InvalidOperationException(
+                $"Every slot set of a global partitioned topology must have the same number of slots, because slot i of each one "
+                + $"runs in partition i. {describeSlots(publishTarget)} has {publishTarget.Slots.Count} slots, but "
+                + $"{describeSlots(topology)} has {topology.Slots.Count}. Give every UseSharded...() call on this topology the same "
+                + "number of slots.");
+        }
+
+        var declared = allExternalSlots().Select(x => x.Uri).ToHashSet();
+        var repeated = topology.Slots.FirstOrDefault(x => declared.Contains(x.Uri));
+        if (repeated != null)
+        {
+            throw new InvalidOperationException(
+                $"The slot endpoint {repeated.Uri} is already one of this global partitioned topology's slots. Each UseSharded...() "
+                + "call on one topology must declare a different slot set.");
+        }
+    }
+
+    /// <summary>
+    /// The slots of the publish target and of every listen-only slot set
+    /// </summary>
+    private IEnumerable<Endpoint> allExternalSlots()
+    {
+        foreach (var listenOnly in _listenOnlyTopologies)
+        {
+            foreach (var slot in listenOnly.Slots) yield return slot;
+        }
+
+        if (_externalTopology != null)
+        {
+            foreach (var slot in _externalTopology.Slots) yield return slot;
         }
     }
 
@@ -321,8 +425,9 @@ public class GlobalPartitionedMessageTopology : IPartitionedTopology
         if (_localTopology != null && _localTopology.Slots.Contains(endpoint)) return true;
 
         // An external slot normally bridges into its companion queue, but under native acks (GH-3709), or when the
-        // "external" topology is itself made of local queues, the slot runs the message right there
-        return _externalTopology != null && _externalTopology.Slots.Contains(endpoint);
+        // "external" topology is itself made of local queues, the slot runs the message right there. GH-6499: that is
+        // as true of a listen-only slot set as of the publish target's
+        return allExternalSlots().Contains(endpoint);
     }
 
     bool IPartitionedTopology.TryMatch(Type messageType, IWolverineRuntime runtime, out IMessageRoute? route) =>
@@ -435,6 +540,17 @@ public class GlobalPartitionedMessageTopology : IPartitionedTopology
         {
             throw new InvalidOperationException(
                 $"The external topology has {_externalTopology.Slots.Count} slots but the local topology has {_localTopology.Slots.Count} slots. These must match for global partitioning.");
+        }
+
+        // GH-6499. SetExternalTopology already refuses a listen-only set whose count differs from the publish target's,
+        // so this is only reachable if LocalQueues() changed the companion topology afterward
+        foreach (var listenOnly in _listenOnlyTopologies)
+        {
+            if (listenOnly.Slots.Count != _localTopology.Slots.Count)
+            {
+                throw new InvalidOperationException(
+                    $"The listen-only slot set {listenOnly.Uri} has {listenOnly.Slots.Count} slots but the local topology has {_localTopology.Slots.Count} slots. These must match for global partitioning.");
+            }
         }
     }
 

@@ -561,9 +561,13 @@ public class EndpointCollection : IEndpointCollection
             return slotUri;
         }
 
+        // GH-6499. With listen-only slot sets, slot i of several transports bridges into the same companion queue.
+        // The publish target's slot answers for it, since that is where this application sends the partition's messages
         slotUri = localQueueUri.Scheme == TransportConstants.Local
             ? _options.Transports.AllEndpoints()
-                .FirstOrDefault(x => x.GlobalPartitionLocalQueueUri == localQueueUri)?.Uri
+                .Where(x => x.GlobalPartitionLocalQueueUri == localQueueUri)
+                .OrderBy(x => x.IsListenOnlyGlobalPartitionSlot ? 1 : 0)
+                .FirstOrDefault()?.Uri
             : null;
 
         _globalPartitionSlots = _globalPartitionSlots.AddOrUpdate(localQueueUri, slotUri);

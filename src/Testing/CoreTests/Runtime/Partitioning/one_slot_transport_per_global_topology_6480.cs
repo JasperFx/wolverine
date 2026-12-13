@@ -39,6 +39,9 @@ public class one_slot_transport_per_global_topology_6480
         ex.Message.ShouldContain("Stub transport");
         ex.Message.ShouldContain("GlobalPartitioned()");
         ex.Message.ShouldContain("HandledBy()");
+
+        // GH-6499. The opt-in for listening on more than one transport's slots
+        ex.Message.ShouldContain(nameof(GlobalPartitionedMessageTopology.AllowListenOnlySlots) + "()");
     }
 
     [Fact]

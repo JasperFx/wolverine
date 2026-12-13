@@ -1092,6 +1092,13 @@ public abstract class Endpoint : ICircuitParameters, IDescribesProperties
     internal Uri? GlobalPartitionLocalQueueUri { get; set; }
 
     /// <summary>
+    /// GH-6499. Set on the slots of a global partitioned topology's listen-only slot sets
+    /// (<c>GlobalPartitionedMessageTopology.AllowListenOnlySlots()</c>): they listen, and bridge into the same companion
+    /// queues as the publish target's slots, but nothing is published or re-routed to them
+    /// </summary>
+    internal bool IsListenOnlyGlobalPartitionSlot { get; set; }
+
+    /// <summary>
     /// GH-3867. Set when a <c>BatchMessagesOf</c> definition executes its assembled batches on this
     /// endpoint. Such a queue is its own cascade target: the messages it executes are absorbed into
     /// a batching channel and the resulting batch is enqueued right back onto it. With a bounded
