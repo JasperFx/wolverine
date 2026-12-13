@@ -134,7 +134,7 @@ public class DescribeEventModelCommand : JasperFxAsyncCommand<DescribeEventModel
             _ = host.Services.GetServices<ICodeFileCollection>().ToArray();
 
             var set = await WolverineEventModelExport.AssembleSetAsync(host.Services);
-            if (!WolverineEventModelExport.TryLinkSpecifications(ref set, input.SpecsFlag, input.ModelFlag))
+            if (!WolverineEventModelExport.TryLinkSpecifications(ref set, input.SpecsFlag, input.ModelFlag, out var specificationsRead))
             {
                 return false;
             }
@@ -157,8 +157,8 @@ public class DescribeEventModelCommand : JasperFxAsyncCommand<DescribeEventModel
 
             var filter = new EventModelReportFilter(input.ChapterFlag, input.DomainFlag, input.HotspotsOnlyFlag);
 
-            // GH-6488: without --specs the report says so, rather than read as an application with no specifications
-            var specificationAssembliesRead = input.SpecsFlag.Count > 0;
+            // GH-6488: when --specs linked nothing (not given, or no assembly carried a manifest) the report says so,
+            // rather than read as an application with no specifications
             string? text = null;
             if (input.Exporting)
             {
@@ -168,7 +168,7 @@ public class DescribeEventModelCommand : JasperFxAsyncCommand<DescribeEventModel
             }
             else if (input.OutFlag.IsNotEmpty() || Console.IsOutputRedirected)
             {
-                text = EventModelReport.Plain(model, filter, specificationAssembliesRead);
+                text = EventModelReport.Plain(model, specificationsRead, filter);
             }
 
             if (input.OutFlag.IsNotEmpty())
@@ -187,7 +187,7 @@ public class DescribeEventModelCommand : JasperFxAsyncCommand<DescribeEventModel
             }
             else
             {
-                EventModelReport.Write(AnsiConsole.Console, model, filter, specificationAssembliesRead);
+                EventModelReport.Write(AnsiConsole.Console, model, specificationsRead, filter);
             }
 
             return true;

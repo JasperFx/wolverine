@@ -179,6 +179,17 @@ public class event_model_specs_5004
         report.ShouldContain("Chapter | Slices | Implemented | Specified | Hotspots");
     }
 
+    // GH-6488 follow-up: --specs naming only an assembly with no manifest links nothing, so the notice still shows
+    [Fact]
+    public async Task describe_event_model_with_only_a_manifestless_assembly_still_says_none_were_read()
+    {
+        var (succeeded, report) = await describeAsync(typeof(ShouldlyConfiguration).Assembly.Location);
+
+        succeeded.ShouldBeTrue();
+        report.ShouldContain("No specification assemblies were read");
+        report.ShouldContain("Chapter | Slices | Implemented | Specified (declared links only) | Hotspots");
+    }
+
     [Fact]
     public void a_selected_model_is_the_only_one_linked()
     {
