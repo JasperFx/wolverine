@@ -955,9 +955,16 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
                 // slot popped out of its shard queue table (GH-4288 stamps those at the slot's address). The
                 // companion queue's drain on a handoff (GH-4777) can only release addresses it knows about, so
                 // tell it the slot's -- before the restart below, so a rebuilt receiver carries it too.
+                //
+                // GH-6502. With listen-only slot sets (GH-6499), slot i of several transports bridges into this one
+                // companion queue. Its slot address is always the publish target's slot, whichever of them starts first
+                // or last, and every listen-only slot's address is released alongside it: rows that arrived through a
+                // listen-only slot are written at that slot's own address.
                 if (localQueue is DurableLocalQueue durableCompanion)
                 {
-                    durableCompanion.PartitionSlotUri = Endpoint.Uri;
+                    var publishTarget = Endpoint.PublishTargetSlot ?? Endpoint;
+                    durableCompanion.SetPartitionSlots(publishTarget.Uri,
+                        publishTarget.ListenOnlySlots.Select(x => x.Uri).ToArray());
                 }
 
                 // GH-4777. A previous loss of this slot drained the companion queue's receiver, and
@@ -980,7 +987,7 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
                 // GH-6255. A slot of the actor topology: this node now owns the slot's actors. A resume of a listener
                 // that never gave the slot up changes nothing
-                if (localQueue is IListenerCircuit { Endpoint.ActorSlot: { } actorSlot })
+                if (!Endpoint.IsListenOnlyGlobalPartitionSlot && localQueue is IListenerCircuit { Endpoint.ActorSlot: { } actorSlot })
                 {
                     await actorSlot.AcquiredAsync(_runtime);
                 }
@@ -1133,6 +1140,10 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         // global partitioned topology.
         if (Endpoint.GlobalPartitionLocalQueueUri == null) return;
 
+        // GH-6501. A listen-only slot runs on the same node as the publish target's slot with its index, and that slot's
+        // listener owns the companion queue's recovery. A second loop over the same companion queue would race it
+        if (Endpoint.IsListenOnlyGlobalPartitionSlot) return;
+
         // A buffered companion queue writes no inbox rows, so there is nothing for a sweep to find.
         if (_runtime.Endpoints.AgentForLocalQueue(Endpoint.GlobalPartitionLocalQueueUri) is not IListenerCircuit
             { Endpoint.Mode: EndpointMode.Durable } companion) return;
@@ -1185,6 +1196,11 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         // Null outside a global partitioned topology, and on a native-ack topology, which has no companion
         // queue to drain.
         if (Endpoint.GlobalPartitionLocalQueueUri == null) return;
+
+        // GH-6501. A listen-only slot is stopped just before the publish target's slot with its index, by the same
+        // agent, and that slot's stop drains the companion queue. Draining it here would leave the publish target's
+        // slot bridging into a drained queue until it stopped too
+        if (Endpoint.IsListenOnlyGlobalPartitionSlot) return;
 
         // Deliberately only the durable queue. A buffered companion queue holds nothing durably, so draining it
         // would discard its backlog rather than hand it over -- see the note on this in the GH-4777 tests.

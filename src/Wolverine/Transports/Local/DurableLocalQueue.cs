@@ -272,6 +272,31 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
         }
     }
 
+    private IReadOnlyList<Uri> _listenOnlySlotUris = [];
+
+    /// <summary>
+    /// GH-6502. The addresses of the listen-only slots (GH-6499) that bridge into this companion queue beside
+    /// <see cref="PartitionSlotUri"/>. A row that arrived through one of them is written at its address, so a drain
+    /// releases them too
+    /// </summary>
+    internal IReadOnlyList<Uri> ListenOnlySlotUris => _listenOnlySlotUris;
+
+    /// <summary>
+    /// GH-6502. Set the slot addresses this companion queue releases on a drain: always the publish target's slot,
+    /// plus every listen-only slot with the same index. Each slot's listener sets the same values, so the order they
+    /// start in makes no difference
+    /// </summary>
+    internal void SetPartitionSlots(Uri publishTargetSlot, IReadOnlyList<Uri> listenOnlySlots)
+    {
+        _listenOnlySlotUris = listenOnlySlots;
+        if (_receiver != null)
+        {
+            _receiver.AlsoReleaseIncomingAtListenOnlySlots = listenOnlySlots;
+        }
+
+        PartitionSlotUri = publishTargetSlot;
+    }
+
     public ValueTask StartAsync()
     {
         return startAsync(CircuitBreakerResetReason.ExplicitStart);
@@ -331,7 +356,8 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
 
         var receiver = new DurableReceiver(Endpoint, _runtime, Pipeline, Block<Envelope>.Unbounded)
         {
-            AlsoReleaseIncomingAt = _partitionSlotUri
+            AlsoReleaseIncomingAt = _partitionSlotUri,
+            AlsoReleaseIncomingAtListenOnlySlots = _listenOnlySlotUris
         };
 
         // Counts as working at this address before the queue can claim a row for it, and waits out a blanket release

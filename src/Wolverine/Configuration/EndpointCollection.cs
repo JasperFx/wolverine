@@ -396,6 +396,9 @@ public class EndpointCollection : IEndpointCollection
 
         return allEndpoints
             .Where(x => x is { IsListener: true, ListenerScope: ListenerScope.Exclusive } and not LocalQueue)
+            // GH-6501. A listen-only global partition slot has no agent of its own: it follows the publish target's
+            // slot with the same index, whose agent starts and stops it on the same node
+            .Where(x => !x.IsListenOnlyGlobalPartitionSlot)
             .ToList();
     }
 

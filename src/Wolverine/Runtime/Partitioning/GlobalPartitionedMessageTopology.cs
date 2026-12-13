@@ -71,9 +71,12 @@ public class GlobalPartitionedMessageTopology : IPartitionedTopology
     /// one transport -- a CritterWatch console whose monitored services each send to their own broker's slots -- and
     /// that runs the same handlers whichever transport a message arrived on. A listen-only slot set:</para>
     /// <list type="bullet">
-    /// <item>keeps listening exactly as the publish target's slots do: an exclusive listener per slot across the
-    /// cluster, and slot <i>i</i> bridged into the same companion local queue <i>i</i> as slot <i>i</i> of every other
-    /// set, so a group's messages run in the same partition whichever transport they arrived on;</item>
+    /// <item>listens on the same node as the publish target's slots: ownership is per slot index (GH-6501), so the
+    /// node that owns slot <i>i</i> of the publish target also listens on slot <i>i</i> of every listen-only set, and a
+    /// handoff moves them together. Slot <i>i</i> of every set is bridged into the same companion local queue
+    /// <i>i</i>, so a group's messages run in one partition, on one node, whichever transport they arrived on;</item>
+    /// <item>is drained with the publish target's slot: the companion queue's drain-on-handoff releases rows at the
+    /// publish target's slot address and at every listen-only slot's address (GH-6502);</item>
     /// <item>is never published or re-routed to. Messages this application publishes, and messages re-routed from a
     /// listener outside the topology, go only to the last set's slots, and the re-route cool-down
     /// (<see cref="ReRouteTimeout"/>) is kept for that transport.</item>
@@ -295,11 +298,30 @@ public class GlobalPartitionedMessageTopology : IPartitionedTopology
             }
         }
 
+        linkListenOnlySlotsToThePublishTarget();
+    }
+
+    /// <summary>
+    /// GH-6501. Slot i of every listen-only set follows slot i of the publish target: one exclusive-listener agent per
+    /// slot index, so the node that owns partition i listens on slot i of every transport. Recomputed on every call,
+    /// because each call moves the publish target
+    /// </summary>
+    private void linkListenOnlySlotsToThePublishTarget()
+    {
+        foreach (var slot in allExternalSlots())
+        {
+            slot.PublishTargetSlot = null;
+            slot.ListenOnlySlots.Clear();
+        }
+
+        var target = _externalTopology!;
         foreach (var listenOnly in _listenOnlyTopologies)
         {
-            foreach (var slot in listenOnly.Slots)
+            for (var i = 0; i < listenOnly.Slots.Count; i++)
             {
-                slot.IsListenOnlyGlobalPartitionSlot = true;
+                var slot = listenOnly.Slots[i];
+                slot.PublishTargetSlot = target.Slots[i];
+                target.Slots[i].ListenOnlySlots.Add(slot);
             }
         }
     }

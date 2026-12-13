@@ -1092,11 +1092,23 @@ public abstract class Endpoint : ICircuitParameters, IDescribesProperties
     internal Uri? GlobalPartitionLocalQueueUri { get; set; }
 
     /// <summary>
-    /// GH-6499. Set on the slots of a global partitioned topology's listen-only slot sets
-    /// (<c>GlobalPartitionedMessageTopology.AllowListenOnlySlots()</c>): they listen, and bridge into the same companion
-    /// queues as the publish target's slots, but nothing is published or re-routed to them
+    /// GH-6499 / GH-6501. On a slot of a global partitioned topology's listen-only slot set
+    /// (<c>GlobalPartitionedMessageTopology.AllowListenOnlySlots()</c>), the publish target's slot with the same index.
+    /// The listen-only slot bridges into the same companion queue, is never published or re-routed to, and has no
+    /// exclusive-listener agent of its own: it starts and stops with this slot's agent, on the same node
     /// </summary>
-    internal bool IsListenOnlyGlobalPartitionSlot { get; set; }
+    internal Endpoint? PublishTargetSlot { get; set; }
+
+    /// <summary>
+    /// GH-6501. On a publish target's slot, the listen-only slots with the same index on every other slot set. Its
+    /// exclusive-listener agent starts and stops them with it
+    /// </summary>
+    internal List<Endpoint> ListenOnlySlots { get; } = new();
+
+    /// <summary>
+    /// GH-6499. True on the slots of a global partitioned topology's listen-only slot sets
+    /// </summary>
+    internal bool IsListenOnlyGlobalPartitionSlot => PublishTargetSlot != null;
 
     /// <summary>
     /// GH-3867. Set when a <c>BatchMessagesOf</c> definition executes its assembled batches on this

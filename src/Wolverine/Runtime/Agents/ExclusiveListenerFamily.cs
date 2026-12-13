@@ -33,6 +33,13 @@ internal class ExclusiveListenerAgent : IAgent
     {
         await _runtime.Endpoints.StartListenerAsync(_endpoint, cancellationToken);
 
+        // GH-6501. The listen-only slots with this slot's index follow it onto this node, after it, so the companion
+        // queue they bridge into is running again before anything arrives through them
+        foreach (var listenOnly in _endpoint.ListenOnlySlots)
+        {
+            await _runtime.Endpoints.StartListenerAsync(listenOnly, cancellationToken);
+        }
+
         // GH-3604: the family hands out ONE cached agent instance per endpoint for the life of the runtime,
         // so a restart lands on the very object a previous StopAsync() marked Stopped. Without resetting the
         // status here, a node that has ever given this listener up runs it but reports it as not running --
@@ -43,6 +50,13 @@ internal class ExclusiveListenerAgent : IAgent
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // GH-6501. The listen-only slots stop taking in messages first. Only then does this slot stop, and its stop is
+        // what drains the companion queue they all bridge into, so nothing reaches that queue after the drain
+        foreach (var listenOnly in _endpoint.ListenOnlySlots)
+        {
+            await _runtime.Endpoints.StopListenerAsync(listenOnly, cancellationToken);
+        }
+
         await _runtime.Endpoints.StopListenerAsync(_endpoint, cancellationToken);
         Status = AgentStatus.Stopped;
     }
@@ -55,7 +69,9 @@ internal class ExclusiveListenerAgent : IAgent
     /// Human-readable description for monitoring tools — see
     /// <see cref="IAgent.Description"/>.
     /// </summary>
-    public string Description => $"Exclusive listener for {_endpoint.Uri} — only one node at a time holds the listening role for this endpoint, so the cluster avoids competing consumers.";
+    public string Description => _endpoint.ListenOnlySlots.Count == 0
+        ? $"Exclusive listener for {_endpoint.Uri} — only one node at a time holds the listening role for this endpoint, so the cluster avoids competing consumers."
+        : $"Exclusive listener for {_endpoint.Uri} and the listen-only global partition slots {_endpoint.ListenOnlySlots.Select(x => x.Uri.ToString()).Join(", ")} — only one node at a time holds the listening role for this slot index on every transport, so the cluster avoids competing consumers.";
 
     public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context,
         CancellationToken cancellationToken = default)
@@ -65,25 +81,37 @@ internal class ExclusiveListenerAgent : IAgent
             return Task.FromResult(HealthCheckResult.Unhealthy($"Agent {Uri} is {Status}"));
         }
 
-        var listeningAgent = _runtime.Endpoints.FindListeningAgent(_endpoint.Uri);
+        // GH-6501. The listen-only slots this agent runs count too; the first one that is not healthy speaks for all
+        foreach (var listenOnly in _endpoint.ListenOnlySlots)
+        {
+            var health = listenerHealth(listenOnly);
+            if (health.Status != HealthStatus.Healthy) return Task.FromResult(health);
+        }
+
+        return Task.FromResult(listenerHealth(_endpoint));
+    }
+
+    private HealthCheckResult listenerHealth(Endpoint endpoint)
+    {
+        var listeningAgent = _runtime.Endpoints.FindListeningAgent(endpoint.Uri);
         if (listeningAgent == null)
         {
-            return Task.FromResult(HealthCheckResult.Healthy());
+            return HealthCheckResult.Healthy();
         }
 
         // GH-6331: a fenced database queue listener without its lock is not polling, whatever its status says
-        if (listeningAgent.FenceHealth(_endpoint.EndpointName) is { } fenceHealth)
+        if (listeningAgent.FenceHealth(endpoint.EndpointName) is { } fenceHealth)
         {
-            return Task.FromResult(fenceHealth);
+            return fenceHealth;
         }
 
-        return Task.FromResult(listeningAgent.Status switch
+        return listeningAgent.Status switch
         {
-            ListeningStatus.TooBusy => HealthCheckResult.Degraded($"Listener {_endpoint.EndpointName} is too busy"),
-            ListeningStatus.Paused => HealthCheckResult.Degraded($"Listener {_endpoint.EndpointName} is administratively paused and will not self-resume"),
-            ListeningStatus.GloballyLatched => HealthCheckResult.Unhealthy($"Listener {_endpoint.EndpointName} is globally latched"),
+            ListeningStatus.TooBusy => HealthCheckResult.Degraded($"Listener {endpoint.EndpointName} is too busy"),
+            ListeningStatus.Paused => HealthCheckResult.Degraded($"Listener {endpoint.EndpointName} is administratively paused and will not self-resume"),
+            ListeningStatus.GloballyLatched => HealthCheckResult.Unhealthy($"Listener {endpoint.EndpointName} is globally latched"),
             _ => HealthCheckResult.Healthy()
-        });
+        };
     }
 }
 

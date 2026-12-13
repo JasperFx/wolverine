@@ -933,28 +933,28 @@ opts.MessagePartitioning.GlobalPartitioned(topology =>
 
 A listen-only slot set:
 
-* **listens exactly as the publish target's slots do.** Each slot is an exclusive listener, held by one node of the
-  cluster at a time, and slot *i* of every transport is bridged into the same companion local queue *i*. A group's
-  messages therefore run in the same partition on this node whichever transport they arrived on.
+* **listens on the same node as the publish target's slots.** Ownership is per slot *index*: only the publish
+  target's slots have exclusive-listener agents, and the node the leader gives slot *i* to listens on slot *i* of
+  every transport. A handoff moves all of them together. Slot *i* of every transport is bridged into the same
+  companion local queue *i*, so a group's messages run in one partition, on one node, whichever transport they
+  arrived on.
 * **is never published or re-routed to.** Messages the application publishes, and messages
   [re-routed](#bounding-re-routes) from a listener outside the topology, go only to the last set's slots. The
   re-route cool-down applies to that transport.
+* **is drained with the publish target's slot.** When a node gives up slot *i*, the listen-only slots stop taking in
+  messages first, then the publish target's slot stops and drains the companion queue. The drain releases what it
+  did not finish at the companion queue's address, at the publish target's slot address and at every listen-only
+  slot's address. A message that arrived through a listen-only slot is stored at that slot's address, so it is
+  handed over too. Which listener happens to start first or last makes no difference to these addresses.
 
 Every slot set must have the **same number of slots**, because slot *i* of each one is partition *i*. A mismatch
 throws at configuration time, naming both slot sets, and so does declaring the same slot set twice.
 
 With [native acks](#native-ack-global-partitioning) there is no companion local queue to bridge into, so each
 listen-only slot does what the publish target's slots do: it shards by group id right there and settles its own
-broker deliveries. The slot counts must still match. Call `ProcessInParallelWithNativeAcks()` before or after the
-`UseSharded...()` calls.
-
-::: warning One partition, several exclusive listeners
-Each transport's slot *i* is an exclusive listener of its own, and Wolverine does not keep the slots with the same
-index on one node. In a cluster, RabbitMQ's slot 2 and SQS's slot 2 can be held by different nodes, and a group whose
-messages arrive on both transports can then run on two nodes at once. Within one transport, a group's messages stay
-in order. A group should usually arrive on only one transport, as it does when each service publishes to its own
-broker.
-:::
+broker deliveries. They still follow the publish target's slot with their index onto one node, so a group is never
+processed on two nodes at once. The slot counts must still match. Call `ProcessInParallelWithNativeAcks()` before or
+after the `UseSharded...()` calls.
 
 If each transport's messages need *different* handlers, declare one topology per transport with `HandledBy()`
 instead, as shown above.
