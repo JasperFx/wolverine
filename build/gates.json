@@ -789,6 +789,7 @@
         "src/Testing/Wolverine.AotSmoke.Marten/",
         "src/Testing/Wolverine.AotSmoke.Polecat/",
         "src/Testing/Wolverine.AotSmoke.Fisher/",
+        "src/Testing/Wolverine.AotSmoke.Zoo/",
         "src/Http/CodeGenTarget/",
         "src/Http/StaticCodeGenDemonstrator/",
         "src/Http/DeepMiddlewareUsage/"
