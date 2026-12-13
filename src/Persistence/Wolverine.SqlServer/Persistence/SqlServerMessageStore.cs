@@ -89,7 +89,7 @@ public partial class SqlServerMessageStore : MessageDatabase<SqlConnection>, ICo
         Justification = "DatabaseSagaSchema<,> closed over runtime saga / id types at startup; AOT consumers preserve via TrimmerRootDescriptor. See AOT guide / #2769.")]
     public SqlServerMessageStore(DatabaseSettings database, DurabilitySettings settings,
         ILogger<SqlServerMessageStore> logger, IEnumerable<SagaTableDefinition> sagaTypes)
-        : base(database, new SqlServerConnectionDataSource(database.ConnectionString!, database.ConfigureConnection), settings, logger, new SqlServerMigrator(), SqlServerProvider.Instance)
+        : base(database, new SqlServerConnectionDataSource(database.ConnectionString!, database.ConfigureConnection), settings, logger, new ConnectionConfiguringSqlServerMigrator(database.ConfigureConnection), SqlServerProvider.Instance)
     {
         _findAtLargeEnvelopesSql =
             $"select top (@limit) {DatabaseConstants.IncomingFields} from {database.SchemaName}.{DatabaseConstants.IncomingTable} where owner_id = {TransportConstants.AnyNode} and status = '{EnvelopeStatus.Incoming}' and {DatabaseConstants.ReceivedAt} = @address";
