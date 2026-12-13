@@ -133,6 +133,52 @@ public class event_model_specs_5004
         output.ToString().ShouldContain(missing);
     }
 
+    // describe-event-model --out, so the plain report lands in a file whatever the test host does with standard output
+    private static async Task<(bool Succeeded, string Report)> describeAsync(params string[] specs)
+    {
+        var report = Path.Combine(Path.GetTempPath(), $"describe-5004-{Guid.NewGuid():N}.txt");
+        var input = new DescribeEventModelInput { HostBuilder = hostBuilder(), OutFlag = report, SpecsFlag = specs.ToList() };
+
+        var output = new StringWriter();
+        var original = Console.Out;
+        Console.SetOut(output);
+
+        try
+        {
+            var succeeded = await new DescribeEventModelCommand().Execute(input);
+            return (succeeded, File.Exists(report) ? (await File.ReadAllTextAsync(report)).ReplaceLineEndings("\n") : "");
+        }
+        finally
+        {
+            Console.SetOut(original);
+            File.Delete(report);
+        }
+    }
+
+    // GH-6488: without --specs, describe-event-model says that it read no specification assembly
+    [Fact]
+    public async Task describe_event_model_without_specs_says_it_read_no_spec_assembly()
+    {
+        var (succeeded, report) = await describeAsync();
+
+        succeeded.ShouldBeTrue();
+        report.ShouldContain("No specification assemblies were read, so Specified and UnclaimedRule count only the specifications declared in the model. Pass --specs <built spec assembly> to link the others.");
+        report.ShouldContain("Chapter | Slices | Implemented | Specified (declared links only) | Hotspots");
+        report.ShouldNotContain("spec: Scheduling a visit/books the slot");
+    }
+
+    // GH-6488: with --specs, the report is as it was
+    [Fact]
+    public async Task describe_event_model_with_specs_has_no_notice()
+    {
+        var (succeeded, report) = await describeAsync(specAssembly);
+
+        succeeded.ShouldBeTrue();
+        report.ShouldContain("spec: Scheduling a visit/books the slot");
+        report.ShouldNotContain("No specification assemblies were read");
+        report.ShouldContain("Chapter | Slices | Implemented | Specified | Hotspots");
+    }
+
     [Fact]
     public void a_selected_model_is_the_only_one_linked()
     {
