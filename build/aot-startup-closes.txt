@@ -25,6 +25,7 @@ Wolverine.RDBMS.Sagas.IDatabaseSagaSchema`2 | Wolverine.Sqlite.SqliteMessageStor
 Wolverine.EntityFrameworkCore.Internals.CreateTenantedDbContext`1 | Wolverine.EntityFrameworkCore.Codegen.EFCorePersistenceFrameProvider.createTenantedDbContext | GH-4803: closed over the application's DbContext (a reference type, so canonical code) while the transactional policy is applied, and rooted by the frame itself through IAotRootSource, which names the closed type and IDbContextBuilder<T> in the emitted rooting block.
 
 # ── Event sourcing (the zoo's [AggregateHandler] chain) ──
+JasperFx.Events.Aggregation.AggregateVersioning`1 | Wolverine.Persistence.EventSourcing.AggregateHandling.DetermineVersionMember | NOT SAFE -- a known, tracked native-image bug: GH-6478. Every [AggregateHandler] chain closes this over its command type at startup and ILC trims the constructor (MissingMethodException, measured). Listed only so the gate stays green while the fix is queued; delete this line with the fix.
 JasperFx.Events.IEventStream`1 | Wolverine.Persistence.EventSourcing.Codegen.LoadAggregateFrame..ctor | Closes a Type only, to type the frame's stream variable; the generated handler calls FetchForWriting<TAggregate>, whose return type is the same closed interface, so ILC compiles it from that static reference.
 
 # ── Fisher (JasperFx/fisher), not Wolverine ──

@@ -387,9 +387,32 @@ that does exist actually generates code, and it is already designed.
    and `int`/`long`/`string` saga ids.
 5. **Blocking or advisory,** and in which target. `CIAotSmoke`'s JIT section is the natural home.
 
+### Built (GH-4810, after the decisions above were made)
+
+All five were decided as recommended and are on the PR that follows this section:
+
+- **The census:** `build/StartupCloseCensus.cs`, an in-process EventPipe session on each smoke, started
+  suspended so the trace sees the host from its first type load. The checked-in list is
+  `build/aot-startup-closes.txt`. It runs blocking in `CIAotSmoke`'s JIT section, and `./build.sh
+  AotCloseCensus` runs it alone in about 25 s. Noise is decided by which library made the reflective call:
+  the BCL and `Microsoft.Extensions` closing for themselves (DI, reflection-mode System.Text.Json,
+  compiled `Regex`, comparer creation) are not Wolverine's to list.
+- **The zoo:** `src/Testing/Wolverine.AotSmoke.Zoo`, JIT-only and drift-gated. It confirmed the
+  `AggregateVersioning<TCommand>` prediction below on CoreCLR, and a native publish confirmed it (GH-6478). A handler returning `int` or `long` is not a
+  shape at all: discovery has always excluded a method returning a primitive.
+- **`RootedTypes()`:** on both generated registries, emitted from the same list as the
+  `[DynamicDependency]` companion. The native smokes check it with `AotRootVerification.Verify`.
+- **Proven:** with GH-4805's fix reverted, every smoke still exits 0 and the census fails on
+  `EnrollAndFetchSagaStorageFrame<Guid, …>` in both the Saga smoke and the zoo.
+
 ### Found along the way
 
-- **Unmeasured prediction, the next probe:** `DeciderFunctionAttribute.Modify` →
+- **Confirmed and filed as GH-6478** (it started as the prediction below): with an `[AggregateHandler]` chain added
+  to the Fisher native lane, a **reference-type** command crashed the image at startup with
+  `MissingMethodException` on `AggregateVersioning<TCommand>`'s constructor, and the publish reported no
+  warnings. It is worse than predicted: canonical sharing does not save it, because the constructor itself
+  is trimmed. The census lists the close against the issue until it is fixed. The original prediction:
+  `DeciderFunctionAttribute.Modify` →
   `AggregateHandling.DetermineAggregateIdAndVersion` → `DetermineVersionMember` closes JasperFx's
   `AggregateVersioning<T>` over the **command** type with `CloseAndBuildAs`. That happens during attribute
   application, so at startup under `TypeLoadMode.Static`. Its suppressions say "at codegen time" and
