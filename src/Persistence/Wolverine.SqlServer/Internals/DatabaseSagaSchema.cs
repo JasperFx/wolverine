@@ -95,7 +95,7 @@ public class DatabaseSagaSchema<TId, TSaga> : IDatabaseSagaSchema<TId, TSaga> wh
 
         if (migration.Difference != SchemaPatchDifference.None)
         {
-            await new SqlServerMigrator().ApplyAllAsync(conn, migration, _settings.AutoCreate, ct: cancellationToken);
+            await new ConnectionConfiguringSqlServerMigrator(_settings.ConfigureConnection).ApplyAllAsync(conn, migration, _settings.AutoCreate, ct: cancellationToken);
         }
 
         HasChecked = true;

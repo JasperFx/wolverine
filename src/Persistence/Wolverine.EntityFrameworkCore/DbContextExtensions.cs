@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Weasel.EntityFrameworkCore;
+using Wolverine.RDBMS;
 
 namespace Wolverine.EntityFrameworkCore;
 
@@ -38,6 +39,17 @@ public static class WolverineDbContextExtensions
         {
             await using var credConn = (DbConnection)Activator.CreateInstance(conn.GetType(), dbContextConnStr)!;
             await migrator!.EnsureDatabaseExistsAsync(credConn, ct).ConfigureAwait(false);
+            return;
+        }
+
+        // GH-6497. Token authentication: neither connection string carries a login, because the credentials live on
+        // the connections (SqlConnection.AccessTokenCallback, AccessToken or Credential) and the SQL Server
+        // persistence's ConfigureConnections() callback puts them there. Wolverine's migrator applies that callback to
+        // the connections it opens from derived connection strings, so let it create the database. EF Core's own
+        // creator below would build its connection to master from the connection string alone and could not log in.
+        if (migrator is IConfiguresMigratorConnections { AppliesConnectionCallback: true })
+        {
+            await migrator.EnsureDatabaseExistsAsync(conn, ct).ConfigureAwait(false);
             return;
         }
 

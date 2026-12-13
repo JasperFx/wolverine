@@ -23,7 +23,7 @@ public class SqlServerTransportDatabase : DatabaseBase<SqlConnection>
         return transport.Settings.CreateSqlConnection();
     }
 
-    public SqlServerTransportDatabase(IWolverineRuntime runtime) : base(new MigrationLogger(runtime.LoggerFactory.CreateLogger<SqlServerTransportDatabase>()), JasperFx.AutoCreate.CreateOrUpdate, new SqlServerMigrator(), "Sql Server Messaging Transport", () => BuildConnection(runtime))
+    public SqlServerTransportDatabase(IWolverineRuntime runtime) : base(new MigrationLogger(runtime.LoggerFactory.CreateLogger<SqlServerTransportDatabase>()), JasperFx.AutoCreate.CreateOrUpdate, new ConnectionConfiguringSqlServerMigrator(runtime.Options.SqlServerTransport().Settings.ConfigureConnection), "Sql Server Messaging Transport", () => BuildConnection(runtime))
     {
         _transport = runtime.Options.SqlServerTransport();
         _runtime = runtime;

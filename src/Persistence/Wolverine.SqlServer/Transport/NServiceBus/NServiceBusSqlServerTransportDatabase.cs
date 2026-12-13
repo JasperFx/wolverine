@@ -31,7 +31,9 @@ public class NServiceBusSqlServerTransportDatabase : DatabaseBase<SqlConnection>
 
     public NServiceBusSqlServerTransportDatabase(IWolverineRuntime runtime) : base(
         new MigrationLogger(runtime.LoggerFactory.CreateLogger<NServiceBusSqlServerTransportDatabase>()),
-        AutoCreate.CreateOrUpdate, new SqlServerMigrator(), "NServiceBus Sql Server Interop",
+        AutoCreate.CreateOrUpdate,
+        new ConnectionConfiguringSqlServerMigrator(runtime.Options.NServiceBusSqlServerTransport().ResolveSettings(runtime).ConfigureConnection),
+        "NServiceBus Sql Server Interop",
         () => BuildConnection(runtime))
     {
         _transport = runtime.Options.NServiceBusSqlServerTransport();

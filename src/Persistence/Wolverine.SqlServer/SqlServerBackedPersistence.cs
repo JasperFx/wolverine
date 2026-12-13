@@ -252,7 +252,10 @@ internal class SqlServerBackedPersistence : IWolverineExtension, ISqlServerBacke
             .Singleton<ITenantPartitioningProviderFactory, Wolverine.SqlServer.MultiTenancy.
                 SqlServerTenantPartitioningProviderFactory>());
 
-        options.Services.AddSingleton<Migrator, SqlServerMigrator>();
+        // GH-6497. EF Core tenancy creates a missing tenant database through this migrator, so the connections it
+        // opens itself carry the ConfigureConnections() callback. Read when resolved, after configuration is done
+        options.Services.AddSingleton<Migrator>(_ =>
+            new ConnectionConfiguringSqlServerMigrator(SqlServerConnections.Wrap(ConnectionConfiguration)));
         
         options.Services.AddSingleton<IMessageStore>(s => BuildMessageStore(s.GetRequiredService<IWolverineRuntime>()));
 

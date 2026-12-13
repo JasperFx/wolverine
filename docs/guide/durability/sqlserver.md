@@ -297,10 +297,14 @@ builder.UseWolverine(opts =>
 If you use `UseSqlServerPersistenceAndTransport()`, call `ConfigureConnections()` on the expression it returns. It is
 the same setting.
 
-The callback applies to connections Wolverine creates. It does not reach:
+The callback applies to connections Wolverine creates. It does not reach `DbContext` connections when you use EF Core.
+Configure those in your `UseSqlServer()` options.
 
-* `DbContext` connections when you use EF Core. Configure those in your `UseSqlServer()` options.
-* The connections Weasel opens to create a missing tenant database, which EF Core multi-tenancy can ask for.
+From Wolverine 7.1, the callback also reaches the connections opened to create a missing tenant database, which EF Core
+multi-tenancy can ask for: the admin connection to `master`, the re-check after a failed `CREATE DATABASE`, and the wait
+for the new database to accept logins. Wolverine hands it to Weasel's `SqlServerMigrator.ConfigureConnection` (Weasel
+10.0.3). When none of the connection strings carries a login, EF Core multi-tenancy creates the database this way rather
+than through EF Core's own database creator, which builds its `master` connection from the connection string alone.
 
 With Polecat, configure the callback on the Polecat store instead, with `ConfigureConnections()` on its `StoreOptions`
 (Polecat 6.1). From Wolverine 7.1, `IntegrateWithWolverine()` applies the store's callback to the message stores it builds
