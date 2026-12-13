@@ -1735,6 +1735,14 @@ partial class Build
             // regression it exists to catch.
             lane(failures, "Wolverine.AI.AotSmoke", () => runJitAotSmoke("Wolverine.AI.AotSmoke"));
 
+            // ─── GH-4810: the startup close census ───
+            //
+            // The JIT half's real gate. Runs every container-free smoke plus the JIT-only shape zoo under an
+            // in-process EventPipe trace and fails on any generic closed reflectively at startup that
+            // build/aot-startup-closes.txt does not list with a reason. Seconds, not ILC minutes, and every
+            // close is reported at once -- the native lanes below only ever show the first one that crashes.
+            lane(failures, "Startup close census", runStartupCloseCensus);
+
             // ─── GH-6393: ReadyToRun on net11.0, with runtime-async ───
             //
             // Wolverine's net11.0 assemblies are compiled with runtime-async, which JasperFx, Marten, Polecat and
@@ -1865,6 +1873,68 @@ partial class Build
     }
 
     /// <summary>
+    ///     GH-4810. The smokes the startup close census runs: every AOT smoke that boots without a container,
+    ///     plus <c>Wolverine.AotSmoke.Zoo</c>, which exists only to carry shapes no native lane has.
+    /// </summary>
+    static string[] CloseCensusSmokes =>
+    [
+        "Wolverine.AotSmoke.Static",
+        "Wolverine.AotSmoke.Publish",
+        "Wolverine.AotSmoke.Http",
+        "Wolverine.AotSmoke.Saga",
+        "Wolverine.AotSmoke.Fisher",
+        "Wolverine.AotSmoke.Zoo"
+    ];
+
+    /// <summary>
+    ///     GH-4810. Runs <see cref="CloseCensusSmokes" /> under the startup close census on their own, without
+    ///     the native lanes: <c>./build.sh AotCloseCensus</c>.
+    /// </summary>
+    Target AotCloseCensus => _ => _
+        .Executes(runStartupCloseCensus);
+
+    /// <summary>
+    ///     GH-4810. Build each census smoke on CoreCLR, run it under an in-process EventPipe session, and compare
+    ///     the reflective closes it performed with <c>build/aot-startup-closes.txt</c>. See
+    ///     <see cref="StartupCloseCensus" />.
+    /// </summary>
+    void runStartupCloseCensus()
+    {
+        var census = StartupCloseCensus.ReadCensus(RootDirectory / StartupCloseCensus.CensusFile);
+        var traces = TemporaryDirectory / "aot-close-census";
+        var runs = new List<StartupCloseCensus.SmokeCensus>();
+
+        foreach (var smoke in CloseCensusSmokes)
+        {
+            var project = RootDirectory / "src" / "Testing" / smoke / $"{smoke}.csproj";
+            DotNet($"build {project} --configuration {Configuration} --framework net10.0");
+
+            var dll = RootDirectory / "src" / "Testing" / smoke / "bin" / Configuration.ToString() / "net10.0" / $"{smoke}.dll";
+            var run = StartupCloseCensus.Run(smoke, dll, RootDirectory, traces);
+            runs.Add(run);
+
+            Log.Information("{Smoke}: exit {ExitCode}, {Loads} generic type loads, {Closes} reflective closes at Critter Stack call sites",
+                smoke, run.ExitCode, run.GenericTypeLoads, run.Closes.Count);
+            foreach (var close in run.Closes)
+            {
+                Log.Information("    {Open} | {Caller}   ({Closed})", close.OpenGeneric, close.Caller, close.ClosedType);
+            }
+        }
+
+        var failures = StartupCloseCensus.Compare(runs, census);
+        if (failures.Count > 0)
+        {
+            throw new Exception(
+                $"The startup close census failed:{Environment.NewLine}" +
+                string.Join(Environment.NewLine, failures.Select(x => "  " + x)) +
+                $"{Environment.NewLine}{Environment.NewLine}{StartupCloseCensus.Guidance}");
+        }
+
+        Log.Information("The startup close census matches {File} across {Count} smokes", StartupCloseCensus.CensusFile,
+            runs.Count);
+    }
+
+    /// <summary>
     ///     GH-6393. Publish Wolverine.AotSmoke.ReadyToRun for net11.0 with PublishReadyToRun and run it. The
     ///     publish fails if crossgen2 rejects a Wolverine assembly; the run asserts the images really are
     ///     ReadyToRun with runtime-async methods in them.
@@ -1964,6 +2034,9 @@ partial class Build
         "src/Testing/Wolverine.AotSmoke.Marten",
         "src/Testing/Wolverine.AotSmoke.Polecat",
         "src/Testing/Wolverine.AotSmoke.Fisher",
+        // GH-4810. The startup close census's shape zoo runs on this committed pre-gen in TypeLoadMode.Static,
+        // so a stale tree would have the census observe generated code nobody has regenerated.
+        "src/Testing/Wolverine.AotSmoke.Zoo",
         "src/Http/CodeGenTarget",
         "src/Http/StaticCodeGenDemonstrator",
         "src/Http/DeepMiddlewareUsage"

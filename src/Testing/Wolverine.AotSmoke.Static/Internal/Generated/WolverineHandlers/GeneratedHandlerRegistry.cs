@@ -16,6 +16,11 @@ namespace Internal.Generated.WolverineHandlers
         {
             return System.Array.Empty<System.Type>();
         }
+
+        public override System.Type[] RootedTypes()
+        {
+            return new System.Type[] { typeof(AotSmokeHandler), typeof(AotSmokeMessage) };
+        }
     }
 
     // END: GeneratedHandlerRegistry

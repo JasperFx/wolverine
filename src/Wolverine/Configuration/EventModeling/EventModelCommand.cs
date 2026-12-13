@@ -158,12 +158,22 @@ public static class WolverineEventModelExport
     /// </summary>
     internal static bool TryLinkSpecifications(ref EventModelSetDescriptor set, IReadOnlyList<string>? specAssemblyPaths,
         string? modelName)
+        => TryLinkSpecifications(ref set, specAssemblyPaths, modelName, out _);
+
+    /// <summary>
+    ///     As above. GH-6488: <paramref name="specificationsRead" /> is true only when at least one specification
+    ///     came out of the <c>--specs</c> assemblies, so an assembly with no manifest still counts as nothing read.
+    /// </summary>
+    internal static bool TryLinkSpecifications(ref EventModelSetDescriptor set, IReadOnlyList<string>? specAssemblyPaths,
+        string? modelName, out bool specificationsRead)
     {
+        specificationsRead = false;
         if (specAssemblyPaths is not { Count: > 0 }) return true;
 
         try
         {
             var specifications = LoadSpecifications(specAssemblyPaths, Console.WriteLine);
+            specificationsRead = specifications.Count > 0;
             set = LinkSpecifications(set, specifications, modelName);
             return true;
         }

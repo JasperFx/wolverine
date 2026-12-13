@@ -1,0 +1,34 @@
+# GH-4810. The startup close census: every generic that a Static-mode AOT smoke closes REFLECTIVELY
+# (MakeGenericType / MakeGenericMethod, usually through CloseAndBuildAs) while it runs, by open generic
+# definition and the Critter Stack member that closed it, with the reason that close is safe in a native image.
+#
+# CIAotSmoke's "Startup close census" lane (build/StartupCloseCensus.cs; locally `./build.sh AotCloseCensus`)
+# runs the container-free smokes and the shape zoo on CoreCLR under an EventPipe type-load trace, and FAILS on
+# any pair not listed here -- and on any entry here that no smoke observed, because a stale entry would let that
+# close come back unnoticed. A pair belongs here only once it is safe: de-genericized away (preferred), guarded
+# by RuntimeFeature.IsDynamicCodeSupported, or rooted so that ILC really generates the instantiation -- and a
+# [DynamicDependency] over a value-type instantiation generates nothing. See .claude/docs/aot_suppression_audit.md.
+#
+# Format: open generic | calling member | reason
+
+# ── Response-aware and endpoint-metadata appliers ──
+Wolverine.Configuration.Applier`1 | Wolverine.Configuration.Chain`2.tryApplyResponseAware | Applier<T> dispatches a static abstract IResponseAware member, so it cannot be de-genericized; the handler and HTTP registries root Applier<T> for every response-aware return type they see (GH-4778), and RootedTypes() checks in each native lane that the root produced code.
+Wolverine.Http.HttpChain+Applier`1 | Wolverine.Http.HttpChain.tryApplyAsEndpointMetadataProvider | Same shape for IEndpointMetadataProvider return and resource types: the HTTP registry roots HttpChain.Applier<T> for every type HttpChain recorded (GH-4825, GH-4841), checked natively by RootedTypes().
+
+# ── Lightweight saga storage (Wolverine.Sqlite here; every relational store has the same two sites) ──
+Wolverine.Persistence.Sagas.ISagaStorage`1 | Wolverine.Persistence.Sagas.LightweightSagaPersistenceFrameProvider.CanPersist | Closes a Type only, to name the saga storage service; nothing is instantiated, and the generated saga handler names the same closed interface statically, which is what ILC compiles.
+Wolverine.Persistence.Sagas.ISagaStorage`2 | Wolverine.Persistence.Sagas.LightweightSagaPersistenceFrameProvider.CanPersist | As above, for the (id, saga) form; the generated handler's EnrollAndFetchSagaStorage<TId, TSaga> call names it statically, value-type ids included.
+Wolverine.Sqlite.Internals.DatabaseSagaSchema`2 | Wolverine.Sqlite.SqliteMessageStore.SagaSchemaCodegenFor | GH-4805: the Type is closed only so generated code can construct the schema by name -- `new DatabaseSagaSchema<TSaga, TId>(...)` in the generated handler is the static reference ILC compiles, value-type ids included.
+Wolverine.RDBMS.Sagas.IDatabaseSagaSchema`1 | Wolverine.Sqlite.SqliteMessageStore.SagaSchemaCodegenFor | The interface the closed DatabaseSagaSchema<,> above implements, loaded with it; covered by the same static reference.
+Wolverine.RDBMS.Sagas.IDatabaseSagaSchema`2 | Wolverine.Sqlite.SqliteMessageStore.SagaSchemaCodegenFor | The interface the closed DatabaseSagaSchema<,> above implements, loaded with it; covered by the same static reference.
+
+# ── EF Core (the zoo's multi-tenanted DbContext) ──
+Wolverine.EntityFrameworkCore.Internals.CreateTenantedDbContext`1 | Wolverine.EntityFrameworkCore.Codegen.EFCorePersistenceFrameProvider.createTenantedDbContext | GH-4803: closed over the application's DbContext (a reference type, so canonical code) while the transactional policy is applied, and rooted by the frame itself through IAotRootSource, which names the closed type and IDbContextBuilder<T> in the emitted rooting block.
+
+# ── Event sourcing (the zoo's [AggregateHandler] chain) ──
+System.Threading.Tasks.Task`1 | JasperFx.Events.Aggregation.CreateMethodCollection..ctor | Closes a Type only (Task<TAggregate>), compared against a Create method's return type; nothing is instantiated from it. For a reference-type aggregate the shared Task<__Canon> template builds the handle natively: the Fisher native lane runs this close since GH-6478's fix added a decider chain to it, and passed. A value-type aggregate cannot reach it: Marten, Polecat and Fisher all refuse one before startup gets here (class constraints, the evolver generator, projection registration), measured on GH-6490. Only reference types close this.
+JasperFx.Events.IEventStream`1 | Wolverine.Persistence.EventSourcing.Codegen.LoadAggregateFrame..ctor | Closes a Type only, to type the frame's stream variable; the generated handler calls FetchForWriting<TAggregate>, whose return type is the same closed interface, so ILC compiles it from that static reference.
+
+# ── Fisher (JasperFx/fisher), not Wolverine ──
+JasperFx.Events.Event`1 | Fisher.Events.FisherEventType.CompileWrapper | Fisher wraps each appended event in Event<T> for its registered event types; Fisher's own AOT story, exercised natively by the Fisher lane, which registers the event types it appends.
+JasperFx.Events.IEvent`1 | Fisher.Events.FisherEventType.CompileWrapper | The interface Event<T> implements, loaded with it; same as above.

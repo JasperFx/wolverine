@@ -29,6 +29,13 @@ public abstract class HttpEndpointRegistry
     /// </summary>
     public abstract Type[] EndpointTypes();
 
+    /// <summary>
+    ///     Every type the emitted <c>HttpAotRoots</c> companion names with <c>[DynamicDependency]</c>, as real
+    ///     <c>typeof(...)</c> tokens. Empty for a registry generated before GH-4810. See
+    ///     <see cref="Wolverine.Runtime.Handlers.HandlerRegistry.RootedTypes" /> for why both exist.
+    /// </summary>
+    public virtual Type[] RootedTypes() => [];
+
     // Locates the pre-generated HttpEndpointRegistry subclass in the application assembly and returns
     // its captured endpoint types. The single-assembly ExportedTypes walk is far cheaper than endpoint
     // discovery's multi-assembly scan + convention filtering.
@@ -158,6 +165,13 @@ internal class HttpEndpointRegistryCodeFile : ICodeFile
         if (AsCodegenCommand || DynamicCodeBuilder.WithinCodegenCommand)
         {
             assembly.AddAotRoots(AotRootsTypeName, buildAotRoots(assembly.Namespace));
+
+            // GH-4810. The same roots as typeof tokens in a real method; see HandlerRegistry.RootedTypes().
+            if (assembly.TargetLanguage == CodegenLanguage.csharp)
+            {
+                _generatedType.MethodFor(nameof(HttpEndpointRegistry.RootedTypes))
+                    .Frames.Add(new Wolverine.Runtime.Handlers.WriteTypeArrayFrame(rootedTypes().ToArray()));
+            }
         }
     }
 
@@ -179,17 +193,30 @@ internal class HttpEndpointRegistryCodeFile : ICodeFile
             yield return AttributeArg.TypeNamed($"{generatedNamespace}.{typeName}");
         }
 
+        foreach (var type in rootedTypes())
+        {
+            yield return AttributeArg.Type(type);
+        }
+    }
+
+    /// <summary>
+    ///     The types <see cref="buildAotRoots" /> names, other than the generated siblings it can only name in
+    ///     code. Also emitted as <see cref="HttpEndpointRegistry.RootedTypes" /> (GH-4810), so the attribute and
+    ///     the method can never disagree.
+    /// </summary>
+    private IEnumerable<Type> rootedTypes()
+    {
         // TryLoad walks ExportedTypes to find the registry and then Activator.CreateInstance's it, and
         // endpoint-method selection walks the endpoint types with GetMethods() -- metadata a direct call
         // does not preserve.
         foreach (var endpointType in _endpointTypes)
         {
-            yield return AttributeArg.Type(endpointType);
+            yield return endpointType;
         }
 
         foreach (var responseAwareType in _responseAwareTypes)
         {
-            yield return AttributeArg.Type(responseAwareType);
+            yield return responseAwareType;
             yield return closedApplierRoot(responseAwareType);
         }
 
@@ -199,7 +226,7 @@ internal class HttpEndpointRegistryCodeFile : ICodeFile
         // the method but not the metadata GetMethod needs.
         foreach (var sideEffectType in _sideEffectTypes)
         {
-            yield return AttributeArg.Type(sideEffectType);
+            yield return sideEffectType;
         }
 
         // GH-4825. HttpChain.Applier<T> -- NOT the Wolverine.Configuration.Applier<T> above. It invokes
@@ -208,7 +235,7 @@ internal class HttpEndpointRegistryCodeFile : ICodeFile
         // case is the plainest one imaginable: an endpoint returning Results<Ok<T>, ProblemHttpResult>.
         foreach (var metadataProviderType in _metadataProviderTypes)
         {
-            yield return AttributeArg.Type(metadataProviderType);
+            yield return metadataProviderType;
             yield return closedMetadataApplierRoot(metadataProviderType);
         }
 
@@ -217,7 +244,7 @@ internal class HttpEndpointRegistryCodeFile : ICodeFile
         // image, and these types never need it.
         foreach (var rootType in _contributedRootTypes)
         {
-            yield return AttributeArg.Type(rootType);
+            yield return rootType;
         }
     }
 
@@ -231,10 +258,10 @@ internal class HttpEndpointRegistryCodeFile : ICodeFile
             "Only reached from `codegen write`, which runs on CoreCLR behind DynamicCodeBuilder.WithinCodegenCommand and never in a native image. Emitting this root is exactly what removes the need for a native image to close the generic at runtime.")]
     [UnconditionalSuppressMessage("Trimming", "IL2055",
         Justification =
-            "HttpChain.Applier<T> constrains T to IEndpointMetadataProvider, and the arguments are the types HttpChain itself closed it over -- each one past a CanBeCastTo test against that very interface -- so the constraint holds by construction. The closed type is only ever named inside an emitted [DynamicDependency]; it is never instantiated here.")]
-    private static AttributeArg closedMetadataApplierRoot(Type metadataProviderType)
+            "HttpChain.Applier<T> constrains T to IEndpointMetadataProvider, and the arguments are the types HttpChain itself closed it over -- each one past a CanBeCastTo test against that very interface -- so the constraint holds by construction. The closed type is only ever named in the emitted roots ([DynamicDependency] and RootedTypes()); it is never instantiated here.")]
+    private static Type closedMetadataApplierRoot(Type metadataProviderType)
     {
-        return AttributeArg.Type(typeof(HttpChain.Applier<>).MakeGenericType(metadataProviderType));
+        return typeof(HttpChain.Applier<>).MakeGenericType(metadataProviderType);
     }
 
     /// <summary>
@@ -248,10 +275,10 @@ internal class HttpEndpointRegistryCodeFile : ICodeFile
             "Only reached from `codegen write`, which runs on CoreCLR behind DynamicCodeBuilder.WithinCodegenCommand and never in a native image. Emitting this root is exactly what removes the need for a native image to close the generic at runtime.")]
     [UnconditionalSuppressMessage("Trimming", "IL2055",
         Justification =
-            "Applier<T> constrains T to IResponseAware, and the argument comes from HttpChain.ReturnVariablesOfType(typeof(IResponseAware)) -- a CanBeCastTo filter against that very interface -- so the constraint holds by construction. The closed type is only ever named inside an emitted [DynamicDependency]; it is never instantiated here.")]
-    private static AttributeArg closedApplierRoot(Type responseAwareType)
+            "Applier<T> constrains T to IResponseAware, and the argument comes from HttpChain.ReturnVariablesOfType(typeof(IResponseAware)) -- a CanBeCastTo filter against that very interface -- so the constraint holds by construction. The closed type is only ever named in the emitted roots ([DynamicDependency] and RootedTypes()); it is never instantiated here.")]
+    private static Type closedApplierRoot(Type responseAwareType)
     {
-        return AttributeArg.Type(typeof(Applier<>).MakeGenericType(responseAwareType));
+        return typeof(Applier<>).MakeGenericType(responseAwareType);
     }
 
     Task<bool> ICodeFile.AttachTypes(GenerationRules rules, Assembly assembly, IServiceProvider? services,

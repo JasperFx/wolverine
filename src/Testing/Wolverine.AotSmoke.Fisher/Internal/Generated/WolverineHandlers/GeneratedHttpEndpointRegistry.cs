@@ -11,6 +11,11 @@ namespace Internal.Generated.WolverineHandlers
         {
             return new System.Type[] { typeof(AotFisherEndpoints) };
         }
+
+        public override System.Type[] RootedTypes()
+        {
+            return new System.Type[] { typeof(AotFisherEndpoints), typeof(Wolverine.Fisher.IFisherOp), typeof(Wolverine.Fisher.IStartStream), typeof(Microsoft.AspNetCore.Http.HttpResults.Results<Microsoft.AspNetCore.Http.HttpResults.Ok<AotFisherPing>, Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>), typeof(Wolverine.Http.HttpChain.Applier<Microsoft.AspNetCore.Http.HttpResults.Results<Microsoft.AspNetCore.Http.HttpResults.Ok<AotFisherPing>, Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>>) };
+        }
     }
 
     // END: GeneratedHttpEndpointRegistry
