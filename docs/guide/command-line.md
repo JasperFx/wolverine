@@ -566,13 +566,20 @@ and no database is touched (more under [Publishing to a monitor](#publishing-to-
 See [Hotspots](https://shared-libs.jasperfx.net/event-modeling/hotspots) in the JasperFx documentation for what each
 kind of hotspot means.
 
-One kind is not in that report: an `IncompleteInformation` hotspot, a field of a view or an emitted event that comes
-from nowhere the model can see, is computed on the model rather than kept on a slice, so `event-model` writes it in the
-model's `incompleteInformation` array and `describe-event-model` does not print it. See
+A slice's hotspots are the ones stored on it and the ones JasperFx computes on every read:
+- a `PatternViolation`, a role the slice's pattern rules out, such as a Query that emits;
+- the rule findings and inferred hints under [Rules, questions and inferred hints](#rules-questions-and-inferred-hints);
+- an `IncompleteInformation` hotspot, a field of a view or an emitted event that comes from nowhere the model can see.
+
+The last one is computed on the model rather than kept on a slice. `event-model` writes it in the model's
+`incompleteInformation` array, and `describe-event-model` prints it under the slice it is about. See
 [A field from nowhere is a question](https://shared-libs.jasperfx.net/event-modeling/hotspots#a-field-from-nowhere-is-a-question).
 
+The report treats every kind alike. The slice's hotspot lines list them all, `--hotspots-only` keeps a slice that has
+any of them, and the summary's `Hotspots` column counts them all.
+
 <!-- Jeremy to review -->
-Labels are not in that report either. A type or a field with an
+Labels are not in that report. A type or a field with an
 [`[EventModelLabel]`](https://shared-libs.jasperfx.net/event-modeling/declaring#labels-in-the-domain-language) carries
 its label on the JSON descriptor, for a canvas to show. `describe-event-model`, the Mermaid diagram and the EM Spec JSON
 keep the code's names: the report is for the developers, and `critterstack import-event-model` turns a board's titles

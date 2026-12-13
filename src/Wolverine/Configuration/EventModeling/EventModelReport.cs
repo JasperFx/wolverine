@@ -15,8 +15,9 @@ public sealed record EventModelReportFilter(string? Chapter = null, string? Doma
         => model.Slices
             .Where(x => Chapter is null || string.Equals(x.Chapter, Chapter, StringComparison.OrdinalIgnoreCase))
             .Where(x => Domain is null || string.Equals(x.Domain, Domain, StringComparison.OrdinalIgnoreCase))
-            // GH-6047: an inferred hint or a rule finding is an open question too, though neither is in Hotspots
-            .Where(x => !HotspotsOnly || x.Hotspots.Count > 0 || x.InferredHintHotspots.Count > 0 || x.RuleHotspots.Count > 0);
+            // GH-6486: the same open items the report prints under the slice, so a pattern violation or a field
+            // from nowhere keeps a slice too, though neither is in Hotspots
+            .Where(x => !HotspotsOnly || EventModelReport.HotspotsOf(x, model).Count > 0);
 }
 
 /// <summary>
@@ -253,15 +254,35 @@ public static class EventModelReport
             }
         }
 
-        // GH-4975: a Query that writes (jasperfx#1003) is computed, never stored, so it is read apart
-        // GH-6047: the rule findings (jasperfx#1307) and the inferred hints (jasperfx#1308) are computed beside
-        // Hotspots rather than kept in it, so they are read apart too; a question is a Prose hotspot said as one
-        var hotspots = slice.Hotspots.Concat(slice.PatternViolations).Concat(slice.RuleHotspots).Concat(slice.InferredHintHotspots)
+        // A question is a Prose hotspot said as one
+        var hotspots = HotspotsOf(slice, model)
             .Select(x => $"{(x.IsQuestion ? "Question" : x.Origin.ToString())}: {x.Text}").ToList();
         return new SliceReport(slice.Domain is { Length: > 0 } domain ? domain : NoDomain,
             slice.Chapter is { Length: > 0 } chapter ? chapter : NoChapter, heading, facts, hotspots,
             slice.HandlerType is not null || projections.Count > 0, slice.Specifications.Count > 0);
     }
+
+    /// <summary>
+    ///     GH-6486. Everything still open on <paramref name="slice" />: the report prints these under the slice,
+    ///     colours the slice by them and counts them in the summary, and <c>--hotspots-only</c> keeps the slice for
+    ///     them. Besides the stored <see cref="EventModelSliceDescriptor.Hotspots" />, they are what JasperFx computes
+    ///     on every read rather than keeps there:
+    ///     <list type="bullet">
+    ///         <item>
+    ///             the slice's pattern violations, such as a Query that writes (GH-4975, jasperfx#1003);
+    ///         </item>
+    ///         <item>
+    ///             its rule findings and inferred hints (GH-6047, jasperfx#1307 and #1308);
+    ///         </item>
+    ///         <item>
+    ///             the fields of its views and emitted events that come from nowhere the model can see (jasperfx#1299).
+    ///             Only the model carries the shapes, so the model computes those.
+    ///         </item>
+    ///     </list>
+    /// </summary>
+    internal static IReadOnlyList<HotspotDescriptor> HotspotsOf(EventModelSliceDescriptor slice, EventModelDescriptor model)
+        => slice.Hotspots.Concat(slice.PatternViolations).Concat(slice.RuleHotspots).Concat(slice.InferredHintHotspots)
+            .Concat(model.IncompleteInformationFor(slice)).ToList();
 
     /// <summary>
     ///     GH-6372. The projections that implement a <see cref="SlicePattern.View" /> slice: its
