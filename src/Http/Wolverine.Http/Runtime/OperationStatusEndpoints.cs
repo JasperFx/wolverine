@@ -17,7 +17,7 @@ public static class OperationStatusEndpoint<TOperation, TResult> where TOperatio
     public static ProblemDetails Validate(TOperation operation) => OperationStatusResponses.ProblemFor(operation);
 
     public static OperationStatusResponse<TResult> Get([Entity(OperationStatusLink.IdParameter)] TOperation operation,
-        HttpContext context) => OperationStatusResponses.ResponseFor(operation, context);
+        HttpContext context) => OperationStatusResponses.ResponseFor(operation, context, (operation as Saga)?.CompletedAt);
 }
 
 /// <summary>
@@ -41,7 +41,7 @@ public static class ActorOperationStatusEndpoint<TActor> where TActor : Saga
     public static ProblemDetails Validate(ActorOperationStatus status) => OperationStatusResponses.ProblemFor(status);
 
     public static OperationStatusResponse<ActorProgress> Get([Entity(OperationStatusLink.IdParameter)] TActor actor,
-        ActorOperationStatus status, HttpContext context) => OperationStatusResponses.ResponseFor(status, context);
+        ActorOperationStatus status, HttpContext context) => OperationStatusResponses.ResponseFor(status, context, actor.CompletedAt);
 }
 
 internal static class OperationStatusResponses
@@ -55,16 +55,27 @@ internal static class OperationStatusResponses
         return problem;
     }
 
+    /// <param name="completedAt">
+    ///     GH-6483. <see cref="Saga.CompletedAt" /> of a retained saga. A saga that has completed is never reported as
+    ///     still running, even if its own status was not moved on when it called <c>MarkCompleted()</c>, so a client
+    ///     does not poll it until the retention period ends
+    /// </param>
     public static OperationStatusResponse<TResult> ResponseFor<TResult>(IOperationStatus<TResult> operation,
-        HttpContext context)
+        HttpContext context, DateTimeOffset? completedAt = null)
     {
-        if (operation.Status == OperationState.Running)
+        var status = operation.Status;
+        if (status == OperationState.Running && completedAt.HasValue)
+        {
+            status = OperationState.Completed;
+        }
+
+        if (status == OperationState.Running)
         {
             var settings = context.GetEndpoint()?.Metadata.GetMetadata<OperationStatusSettings>();
             context.Response.Headers.RetryAfter = settings?.RetryAfter ??
                                                   OperationStatusSettings.DefaultRetryAfterSeconds.ToString();
         }
 
-        return new OperationStatusResponse<TResult>(operation.Status, operation.Result);
+        return new OperationStatusResponse<TResult>(status, operation.Result);
     }
 }

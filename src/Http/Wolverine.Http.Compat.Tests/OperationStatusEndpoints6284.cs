@@ -35,7 +35,8 @@ public class ReportJob : Saga, IOperationStatus<ReportResult>
         Status = OperationState.Completed;
         Result = new ReportResult(Pages);
 
-        // Not MarkCompleted(): the status endpoint reads the saga, so it stays to report its result
+        // Not MarkCompleted(): these sagas are kept in memory, which cannot keep a completed saga for its status
+        // endpoint. With durable saga storage, call MarkCompleted() and the saga is still kept for a while
     }
 
     public void Handle(FailReport message)

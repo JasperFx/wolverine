@@ -1640,6 +1640,13 @@ public partial class WolverineRuntime
         check();
     }
 
+    /// <summary>
+    ///     GH-6483. Run <paramref name="action" /> when Wolverine starts, once the message handlers are compiled, or right
+    ///     away if Wolverine has already got that far. Shares the timing of <see cref="AssertPreBuiltTypesOnStartup" />,
+    ///     so it never runs for a command that does not start the host. An exception from it fails the start.
+    /// </summary>
+    internal void RunOnStartupAfterHandlersAreCompiled(Action action) => AssertPreBuiltTypesOnStartup(action);
+
     private void runPreBuiltTypeChecks()
     {
         Action[] checks;

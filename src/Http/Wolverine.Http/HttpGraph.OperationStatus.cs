@@ -4,9 +4,12 @@ using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.Extensions.Logging;
 using Wolverine.Actors;
 using Wolverine.Configuration;
 using Wolverine.Http.Runtime;
+using Wolverine.Persistence;
+using Wolverine.Persistence.Sagas;
 
 namespace Wolverine.Http;
 
@@ -26,6 +29,8 @@ public partial class HttpGraph
 
             var statusChain = buildOperationStatusChain(start, operationType, routePrefixPolicy);
             statusChains.Add(statusChain);
+
+            implyRetentionOf(operationType, statusChain, wolverineHttpOptions);
         }
 
         if (statusChains.Count == 0) return;
@@ -42,6 +47,63 @@ public partial class HttpGraph
         foreach (var policy in wolverineHttpOptions.Policies) policy.Apply(statusChains, Rules, Container);
 
         _chains.AddRange(statusChains);
+    }
+
+    // GH-6483. The saga or actor type each generated status endpoint reads, and the status route, for the startup warning
+    private readonly Dictionary<Type, string> _operationTypes = new();
+
+    /// <summary>
+    ///     GH-6483. A status endpoint reads its saga after the saga completes, so the saga type keeps its completed
+    ///     instances for <see cref="WolverineHttpOptions.OperationStatusRetention" />, unless it sets its own retention.
+    ///     Registered while the endpoints are mapped, before Wolverine generates the saga's handlers.
+    /// </summary>
+    private void implyRetentionOf(Type operationType, HttpChain statusChain, WolverineHttpOptions wolverineHttpOptions)
+    {
+        _operationTypes.TryAdd(operationType, statusChain.RoutePattern!.RawText!);
+
+        if (wolverineHttpOptions.OperationStatusRetention is not { } retention) return;
+
+        if (retention <= TimeSpan.Zero)
+        {
+            throw new InvalidOperationException(
+                $"{nameof(WolverineHttpOptions)}.{nameof(WolverineHttpOptions.OperationStatusRetention)} must be a positive period, or null to delete a completed saga right away. It is {retention}");
+        }
+
+        _options.Durability.ImplySagaRetention(operationType, retention);
+    }
+
+    /// <summary>
+    ///     GH-6483. Called when Wolverine starts, once the message handlers are known: warns about every saga type
+    ///     behind a status endpoint whose completed instances cannot be kept by its storage (sagas kept in memory), so
+    ///     its status endpoint answers 404 once the operation completes. Never throws.
+    /// </summary>
+    internal void WarnAboutOperationStatusThatCannotOutliveCompletion(ILogger logger)
+    {
+        if (_operationTypes.Count == 0) return;
+
+        foreach (var (operationType, route) in _operationTypes)
+        {
+            try
+            {
+                // Retention turned off on purpose: nothing to warn about
+                if (SagaRetention.For(operationType, _options) == null) continue;
+
+                var chain = _options.HandlerGraph.SagaChains().FirstOrDefault(x => x.SagaType == operationType);
+                if (chain == null) continue;
+
+                var provider = Rules.GetPersistenceProviders(chain, Container);
+                if (provider.SagaRetentionSupportFor(operationType, Container) == SagaRetentionSupport.Supported) continue;
+
+                logger.LogWarning(
+                    "Saga type {SagaType} backs the operation status endpoint GET {Route}, but its storage ({Storage}) cannot keep completed sagas, so the status endpoint answers 404 once the operation completes. Keep the saga in a store that supports saga retention (the lightweight database saga tables, Marten, Polecat, Fisher, EF Core, RavenDB or CosmosDB) for the status endpoint to report its result",
+                    operationType.FullNameInCode(), route, provider.GetType().FullNameInCode());
+            }
+            catch (Exception e)
+            {
+                logger.LogDebug(e, "Could not tell whether the storage of saga type {SagaType} keeps completed sagas",
+                    operationType.FullNameInCode());
+            }
+        }
     }
 
     [UnconditionalSuppressMessage("AOT", "IL3050",

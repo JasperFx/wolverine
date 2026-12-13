@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Matching;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Wolverine.Configuration;
 using JasperFx.Events;
@@ -336,6 +337,12 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
         // Wolverine starts, not here: this runs before RunJasperFxCommands() has chosen a command, and help,
         // describe-routing, openapi and the other commands that never serve a request do not need them
         runtime.AssertPreBuiltTypesOnStartup(options.Endpoints.AssertPreBuiltTypesAndBuildHandlers);
+
+        // GH-6483. Once Wolverine knows the message handlers, say which status endpoints cannot outlive their operation
+        var endpointGraph = options.Endpoints;
+        runtime.RunOnStartupAfterHandlersAreCompiled(() =>
+            endpointGraph.WarnAboutOperationStatusThatCannotOutliveCompletion(
+                serviceProvider.GetRequiredService<ILogger<HttpGraph>>()));
 
         runtime.Options.Parts.Add(options.Endpoints);
 

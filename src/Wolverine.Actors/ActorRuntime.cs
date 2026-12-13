@@ -120,9 +120,9 @@ internal sealed class ActorRuntime : IActorsRuntime
                     IdleTimeout = typeOptions.IdleTimeout,
                     ExpectProgressWithin = typeOptions.ExpectProgressWithin ?? actorOptions.ExpectProgressWithin,
 
-                    // GH-5632. Explicit, or as long as the actor type keeps its completed saga state
-                    KeepCompletedFor = typeOptions.KeepCompletedFor ?? SagaRetention.ExplicitFor(chain.SagaType) ??
-                        options.Durability.CompletedSagaRetention
+                    // GH-5632. Explicit, or as long as the actor type keeps its completed saga state, which includes
+                    // the retention a status endpoint implies (GH-6483)
+                    KeepCompletedFor = typeOptions.KeepCompletedFor ?? SagaRetention.For(chain.SagaType, options)
                 };
                 types[chain.SagaType] = type;
 

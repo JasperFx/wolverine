@@ -32,10 +32,13 @@ public enum OperationState
 ///     endpoint answers.
 /// </summary>
 /// <remarks>
-///     The status endpoint reads the saga from its storage, so a saga that calls <c>MarkCompleted()</c> is deleted and
-///     its status endpoint answers 404 from then on. A saga whose result should be readable keeps its state and
-///     reports <see cref="OperationState.Completed" /> instead. An actor that does not implement this interface reports
-///     the progress of its long-running step (<see cref="ActorProgress" />).
+///     The status endpoint reads the saga from its storage. A saga that backs a status endpoint keeps its completed
+///     instances for <see cref="WolverineHttpOptions.OperationStatusRetention" /> (one day by default) after it calls
+///     <c>MarkCompleted()</c>, unless it sets its own retention with <c>[RetainWhenCompleted]</c> or
+///     <c>opts.Policies.RetainCompletedSagas()</c>, so the status endpoint still reports its result or problem. A
+///     completed saga is reported as completed even if it still says it is running. Once the saga is deleted, or if its
+///     storage cannot keep completed sagas (sagas kept in memory), the status endpoint answers 404. An actor that does
+///     not implement this interface reports the progress of its long-running step (<see cref="ActorProgress" />).
 /// </remarks>
 /// <typeparam name="TResult">The result of the operation, written in the status endpoint's body</typeparam>
 public interface IOperationStatus<out TResult>

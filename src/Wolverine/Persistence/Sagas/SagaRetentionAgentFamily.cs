@@ -111,6 +111,9 @@ internal class SagaRetentionAgentFamily : IStaticAgentFamily
     {
         if (_runtime.Options.Durability.CompletedSagaRetention.HasValue) return true;
 
+        // GH-6483: the saga types a Wolverine.Http status endpoint reads after they complete
+        if (!_runtime.Options.Durability.ImpliedSagaRetention.IsEmpty) return true;
+
         return _runtime.Options.HandlerGraph.SagaChains()
             .Select(x => x.SagaType)
             .Distinct()
