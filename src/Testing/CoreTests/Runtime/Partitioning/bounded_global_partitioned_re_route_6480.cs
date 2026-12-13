@@ -58,18 +58,26 @@ public class bounded_global_partitioned_re_route_6480
             Substitute.For<IMessageTracker>(), _runtime.DurabilitySettings, _runtime, null);
     }
 
-    private void routeTo(ISendingAgent agent)
+    private void routeTo(ISendingAgent agent) => routeBy(_ => agent);
+
+    // Picks the slot agent per message, so one test can send to more than one slot
+    private void routeBy(Func<GlobalTestMessage, ISendingAgent> slotFor)
     {
         var router = Substitute.For<IMessageRouter>();
         router.RouteForPublish(Arg.Any<object>(), Arg.Any<DeliveryOptions?>())
-            .Returns(call => new[]
+            .Returns(call =>
             {
-                new Envelope(call.Arg<object>())
+                var message = call.Arg<object>();
+                var agent = slotFor((GlobalTestMessage)message);
+                return new[]
                 {
-                    Sender = agent,
-                    Destination = agent.Destination,
-                    Status = EnvelopeStatus.Outgoing
-                }
+                    new Envelope(message)
+                    {
+                        Sender = agent,
+                        Destination = agent.Destination,
+                        Status = EnvelopeStatus.Outgoing
+                    }
+                };
             });
 
         _runtime.Routers[typeof(GlobalTestMessage)] = router;
@@ -160,6 +168,54 @@ public class bounded_global_partitioned_re_route_6480
 
         // One warning for the timeout, not one per deferred message
         _logs.Entries.Count(x => x.Level == LogLevel.Warning).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task after_a_timeout_re_routes_to_every_slot_on_that_transport_defer_at_once()
+    {
+        // A slot transport that does not answer is a connection-level problem, so one timeout cools every slot on
+        // it rather than leaving each slot to time out in turn
+        var hung = new HangingSender(new Uri("stub://slot1"));
+        var healthy = new GatedSender(new Uri("stub://slot2"));
+        healthy.Open();
+        var hungAgent = slotAgent(hung);
+        var healthyAgent = slotAgent(healthy);
+        routeBy(m => m.Id == "1" ? hungAgent : healthyAgent);
+
+        var interceptor = interceptorFor(TimeSpan.FromSeconds(2));
+
+        await within(interceptor.ReceivedAsync(_listener, incoming(new GlobalTestMessage("1"))));
+
+        var second = incoming(new GlobalTestMessage("2"));
+        var watch = Stopwatch.StartNew();
+        await within(interceptor.ReceivedAsync(_listener, second));
+        watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(1));
+
+        healthy.Attempts.ShouldBe(0);
+        await _listener.Received(1).DeferAsync(second);
+        await _listener.DidNotReceive().CompleteAsync(second);
+    }
+
+    [Fact]
+    public async Task a_timeout_does_not_cool_a_different_transport()
+    {
+        var hung = new HangingSender(new Uri("stub://slot1"));
+        var elsewhere = new GatedSender(new Uri("othertransport://slot1"));
+        elsewhere.Open();
+        var hungAgent = slotAgent(hung);
+        var elsewhereAgent = slotAgent(elsewhere);
+        routeBy(m => m.Id == "1" ? hungAgent : elsewhereAgent);
+
+        var interceptor = interceptorFor(TimeSpan.FromSeconds(2));
+
+        await within(interceptor.ReceivedAsync(_listener, incoming(new GlobalTestMessage("1"))));
+
+        var second = incoming(new GlobalTestMessage("2"));
+        await within(interceptor.ReceivedAsync(_listener, second));
+
+        elsewhere.Attempts.ShouldBe(1);
+        await _listener.Received(1).CompleteAsync(second);
+        await _listener.DidNotReceive().DeferAsync(second);
     }
 
     [Fact]

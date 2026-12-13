@@ -54,8 +54,8 @@ public class GlobalPartitionedMessageTopology : IPartitionedTopology
     /// its slot -- may wait for that send. The re-route runs on the receiving listener's own receive path, so
     /// while it waits that listener takes in nothing else. When the send has not completed in time, Wolverine
     /// defers (requeues) the source message so the broker redelivers it, logs a warning naming the slot endpoint
-    /// and its transport, and for the same length of time defers later re-routes to that slot at once rather than
-    /// letting each of them wait out the timeout again. The default is <see cref="DefaultReRouteTimeout"/>.
+    /// and its transport, and for the same length of time defers later re-routes to any slot on that transport at once,
+    /// rather than letting each of them wait out the timeout again. The default is <see cref="DefaultReRouteTimeout"/>.
     /// </summary>
     /// <remarks>
     /// <para>Pass <see cref="Timeout.InfiniteTimeSpan"/> to wait for the send however long it takes, which is the
@@ -193,6 +193,21 @@ public class GlobalPartitionedMessageTopology : IPartitionedTopology
 
     internal void SetExternalTopology(PartitionedMessageTopology topology, string baseName)
     {
+        // GH-6480 follow-up. A global partitioned topology has exactly one slot transport. A second UseSharded...()
+        // call used to replace the first silently, so every published and re-routed message went to whichever
+        // transport was declared last, while the earlier transport's slots still listened for traffic nothing sent
+        if (_externalTopology != null)
+        {
+            var existing = describeSlots(_externalTopology);
+            var replacement = describeSlots(topology);
+            throw new InvalidOperationException(
+                $"This global partitioned topology already has its slots on {existing}, and a second sharded endpoint call "
+                + $"would replace them with {replacement}. A global partitioned topology has exactly one slot transport: "
+                + "every message it publishes or re-routes goes to that transport's slots. Call one UseSharded...() method per "
+                + "topology. To partition on more than one transport, declare one GlobalPartitioned() topology per transport and "
+                + "give each one the handler types it runs with HandledBy() (GH-5916).");
+        }
+
         _externalTopology = topology;
 
         // GH-3709. A native-ack topology has no companion local topology and no bridge: the slot's own
@@ -222,6 +237,13 @@ public class GlobalPartitionedMessageTopology : IPartitionedTopology
                 topology.Slots[i].GlobalPartitionLocalQueueUri = _localTopology.Slots[i].Uri;
             }
         }
+    }
+
+    private string describeSlots(PartitionedMessageTopology topology)
+    {
+        var scheme = topology.Slots.FirstOrDefault()?.Uri.Scheme ?? topology.Uri.Scheme;
+        var transport = _options.Transports.ForScheme(scheme)?.Name ?? scheme;
+        return $"the {transport} transport ({topology.Uri})";
     }
 
     /// <summary>
