@@ -987,6 +987,58 @@ where *every* node starts *every* listener, so a multi-node storage-free deploym
 nodes itself (each node listening only to the slots it owns). Single-node deployments are unaffected.
 :::
 
+### Bounding Re-Routes <Badge type="tip" text="7.1" />
+
+A message that matches a global partitioned topology but arrives on some *other* listener -- an ordinary queue, a
+subscription, anything that is not one of the topology's own slots -- is re-routed: Wolverine publishes it on to
+its slot and only then settles the original delivery. That re-route runs on the receiving listener's own receive
+path, so while its send waits, the listener takes in nothing else.
+
+The send is bounded by `ReRouteTimeout()`, **10 seconds by default**. When the send to the slot has not completed
+in time, Wolverine:
+
+1. defers the source message, so the broker redelivers it and nothing is lost;
+2. logs a warning that names the slot endpoint, its address and its transport, which is usually the first sign
+   that the slot transport is unreachable;
+3. defers later re-routes to that same slot at once, without trying the send, for as long again as the timeout,
+   so a slot transport that is down costs the listener one timeout rather than one per message. Every listener
+   in the application shares that cool-down, and it ends early if the timed-out send completes after all.
+
+```csharp
+opts.MessagePartitioning
+    .ByMessage<IOrderCommand>(x => x.OrderId)
+    .GlobalPartitioned(topology =>
+    {
+        topology.UseShardedRabbitQueues("orders", 5);
+        topology.MessagesImplementing<IOrderCommand>();
+
+        // Give a slow slot transport longer before the source message is deferred
+        topology.ReRouteTimeout(30.Seconds());
+
+        // Or wait for the send however long it takes, as before 7.1
+        // topology.ReRouteTimeout(Timeout.InfiniteTimeSpan);
+    });
+```
+
+A send that **fails** is treated the same way: the source message is deferred, never acknowledged, and the error
+is logged. Slots that send inline -- `ProcessInParallelWithNativeAcks()` slots, and inline endpoints generally --
+used to hand a failed send to a background retry and acknowledge the source anyway, which left the only copy of
+the message in memory. The re-route now sends once and defers the source when that send fails; durable slots
+were never exposed, because the outbox holds the message before the source is settled.
+
+::: warning A timed-out send is abandoned, not cancelled
+Transports' sends cannot be cancelled once started, so a send that times out keeps running in the background. If
+it completes later, the slot receives the message twice -- once from that send and once when the deferred source
+is redelivered and re-routed. Delivery is at-least-once either way, and the handlers on a global partitioned
+topology should already tolerate a duplicate. Wolverine logs it when an abandoned send completes.
+:::
+
+::: tip
+Deferring a message usually means the broker requeues it at once, so while a slot transport is down a re-routed
+message can come straight back and be deferred again until the transport answers. Check slot transports at
+startup if you can, so an unreachable one is reported before messages start bouncing.
+:::
+
 ### Excluding Message Types <Badge type="tip" text="6.25" />
 
 `Except<T>()` carves a message type -- or a whole family, when given an interface or base class --

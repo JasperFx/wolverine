@@ -30,6 +30,11 @@ public class MessagePartitioningRules
     internal List<GlobalPartitionedMessageTopology> GlobalPartitionedTopologies { get; } = new();
 
     /// <summary>
+    /// GH-6480. The slot endpoints a global-partitioned re-route recently timed out on, shared by every listener
+    /// </summary>
+    internal ReRouteCoolDowns ReRouteCoolDowns { get; } = new();
+
+    /// <summary>
     /// Every partitioned topology, sharded ones first and then global ones, which is the order routing visits them in
     /// </summary>
     internal IEnumerable<IPartitionedTopology> AllTopologies =>
