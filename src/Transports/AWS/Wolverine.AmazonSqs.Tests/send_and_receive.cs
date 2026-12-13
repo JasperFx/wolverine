@@ -7,6 +7,12 @@ namespace Wolverine.AmazonSqs.Tests;
 
 public class send_and_receive : IAsyncLifetime
 {
+    // GH-6484: a queue of its own for every test. Each test builds a new host, and the host the previous test just
+    // stopped can still have a long-poll receive open (WaitTimeSeconds) on the same queue. LocalStack does not notice
+    // the cancelled request and hands it the next test's message, which then stays invisible for the whole
+    // visibility timeout: two minutes per test on a shared queue name.
+    private readonly string _queueName = "send_and_receive_" + Guid.NewGuid().ToString("N");
+
     private IHost _host = null!;
 
     public async ValueTask InitializeAsync()
@@ -17,9 +23,9 @@ public class send_and_receive : IAsyncLifetime
                 opts.UseAmazonSqsTransportLocally()
                     .AutoProvision().AutoPurgeOnStartup();
 
-                opts.ListenToSqsQueue("send_and_receive");
+                opts.ListenToSqsQueue(_queueName);
 
-                opts.PublishAllMessages().ToSqsQueue("send_and_receive").MessageBatchMaxDegreeOfParallelism(5);
+                opts.PublishAllMessages().ToSqsQueue(_queueName).MessageBatchMaxDegreeOfParallelism(5);
             }).StartAsync();
     }
 
