@@ -38,19 +38,16 @@ public class end_to_end_with_named_broker
 
         });
 
-        ColorHandler.Received = new();
+        ColorHandler.Received = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        _ = Task.Run(async () =>
+        // GH-6484: a few messages, sent and awaited. This used to start 10,000 inline sends on a task nothing waited
+        // for, which went on sending to LocalStack after the test had finished and both hosts were gone
+        for (var i = 0; i < 5; i++)
         {
-            for (int i = 0; i < 10000; i++)
-            {
-                await publisher.SendAsync(new ColorChosen { Name = "blue" });
-            }
-        }, TestContext.Current.CancellationToken);
-        
+            await publisher.SendAsync(new ColorChosen { Name = "blue" });
+        }
 
-
-        await ColorHandler.Received.Task.TimeoutAfterAsync(10000);        
+        await ColorHandler.Received.Task.TimeoutAfterAsync(10000);
     }
     
 }
@@ -73,5 +70,9 @@ public class ColorHandler
         Received.TrySetResult(true);
     }
 
-    public static TaskCompletionSource<bool> Received { get; set; } = new();
+    // GH-6484: continuations run asynchronously. TrySetResult above used to run the rest of the test on this
+    // handler's own call stack, and the test disposes the receiver host, whose listener drain then waited on this
+    // same handler: the test sat out three 30 second drain timeouts on every run
+    public static TaskCompletionSource<bool> Received { get; set; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
 }

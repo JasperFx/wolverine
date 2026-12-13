@@ -12,6 +12,7 @@ using Wolverine.Configuration;
 using Wolverine.Fisher.Codegen;
 using Wolverine.Fisher.Requirements;
 using Wolverine.Persistence;
+using Wolverine.Persistence.DocumentStores;
 using Wolverine.Persistence.Codegen;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime;
@@ -134,7 +135,9 @@ internal partial class FisherPersistenceFrameProvider : IPersistenceFrameProvide
     {
         if (chain is SagaChain)
         {
-            return true;
+            // GH-6476: not every saga. An ancillary Fisher store registers this provider too, and in a host whose
+            // main message store is relational an unrouted saga belongs to that store's lightweight saga storage
+            return this.ClaimsSagaOf(chain, container);
         }
 
         if (chain.ReturnVariablesOfType<IFisherOp>().Any()) return true;

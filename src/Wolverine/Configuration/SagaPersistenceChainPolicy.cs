@@ -3,6 +3,7 @@ using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using Wolverine.Persistence;
+using Wolverine.Persistence.DocumentStores;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Handlers;
@@ -45,6 +46,9 @@ internal class SagaPersistenceChainPolicy : IChainPolicy
     {
         foreach (var provider in providers)
         {
+            // GH-6476: an ancillary document store's provider leaves an unrouted saga to the main store
+            if (!provider.MayPersistSagaOf(chain, container)) continue;
+
             if (provider.CanPersist(saga.VariableType, container, out var serviceType))
             {
                 chain.AddDependencyType(serviceType);

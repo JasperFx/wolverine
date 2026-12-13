@@ -14,7 +14,6 @@ using Microsoft.Extensions.Hosting;
 using Wolverine;
 using Wolverine.EntityFrameworkCore;
 using Wolverine.Fisher;
-using Wolverine.Persistence.Sagas;
 using Wolverine.Sqlite;
 
 var isCli = args.Length > 0 && args[0] is "codegen" or "describe" or "help" or "?";
@@ -58,9 +57,6 @@ builder.UseWolverine(opts =>
         })
         .ApplyAllDatabaseChangesOnStartup()
         .IntegrateWithWolverine();
-
-    // Registered AFTER the Fisher store on purpose: see ZooSagasStayLightweight.
-    opts.Services.AddSingleton<IWolverineExtension, ZooSagasStayLightweight>();
 
     opts.Policies.AutoApplyTransactions();
 
@@ -202,23 +198,6 @@ static async Task<bool> eventually(Func<bool> condition)
 {
     for (var i = 0; i < 100 && !condition(); i++) await Task.Delay(100);
     return condition();
-}
-
-/// <summary>
-///     Keeps the sagas on the lightweight SQLite saga storage of the main message store, which is the shape this
-///     smoke exists to carry. An ancillary Fisher store inserts <c>FisherPersistenceFrameProvider</c> FIRST among
-///     the persistence strategies, and its <c>CanPersist</c> claims every type, so without this every saga here
-///     is routed to a main Fisher store that does not exist and <c>codegen write</c> fails with an unresolvable
-///     <c>OutboxedSessionFactory</c>. Remove this once GH-6476 is fixed.
-/// </summary>
-public class ZooSagasStayLightweight : IWolverineExtension
-{
-    public void Configure(WolverineOptions options)
-    {
-        var providers = options.CodeGeneration.PersistenceProviders();
-        providers.RemoveAll(x => x is LightweightSagaPersistenceFrameProvider);
-        providers.Insert(0, new LightweightSagaPersistenceFrameProvider());
-    }
 }
 
 // ── Value-type returns ──

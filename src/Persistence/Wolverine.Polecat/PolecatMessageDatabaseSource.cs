@@ -80,7 +80,8 @@ internal class PolecatMessageDatabaseSource : TenantedMessageDatabaseSource<Pole
             Role = MessageStoreRole.Tenant,
             AutoCreate = AutoCreate,
             CommandQueuesEnabled = false,
-            ConnectionString = database.ConnectionString
+            ConnectionString = database.ConnectionString,
+            ConfigureConnection = PolecatConnectionCallback.For(_store)
         };
 
         var sagaTypes = Runtime.Services.GetServices<SagaTableDefinition>();

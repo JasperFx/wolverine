@@ -123,9 +123,12 @@
     <PackageVersion Include="Lamar.Microsoft.DependencyInjection" Version="16.0.0" />
     <PackageVersion Include="Marten" Version="10.0.1" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.1" />
-    <!-- Polecat 6.0.0-rc.3 serves mapped natural keys and starts a new stream for an unknown natural key on
-         FetchForWriting (polecat#1150), as Marten does. Wolverine.Polecat reads the mapped keys (GH-5901). -->
-    <PackageVersion Include="Polecat" Version="6.0.0" />
+    <!-- Polecat 6.1 adds StoreOptions.ConfigureConnections() and its ConnectionConfiguration getter (polecat#1206),
+         which Wolverine.Polecat hands on to the message stores it builds (GH-6474), and
+         PolecatDatabase.ExistingTableForAsync() (polecat#1204), which the saga storage probe now asks instead of
+         rebuilding Polecat's table naming rule. Since 6.0.0-rc.3 Polecat serves mapped natural keys and starts a new
+         stream for an unknown natural key on FetchForWriting (polecat#1150), which Wolverine.Polecat reads (GH-5901). -->
+    <PackageVersion Include="Polecat" Version="6.1.0" />
     <!-- Fisher 2.0.0-rc.3 starts a new stream for an unknown natural key on FetchForWriting (fisher#695), as Marten
          and Polecat do, so Wolverine.Fisher no longer catches UnknownNaturalKeyException (GH-5948). -->
     <PackageVersion Include="Fisher" Version="2.0.0" />

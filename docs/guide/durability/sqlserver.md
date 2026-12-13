@@ -301,8 +301,27 @@ The callback applies to connections Wolverine creates. It does not reach:
 
 * `DbContext` connections when you use EF Core. Configure those in your `UseSqlServer()` options.
 * The connections Weasel opens to create a missing tenant database, which EF Core multi-tenancy can ask for.
-* The Polecat integration, which takes its connection strings from Polecat. It will follow once Polecat has a hook of
-  its own ([polecat#1206](https://github.com/JasperFx/polecat/issues/1206)).
+
+With Polecat, configure the callback on the Polecat store instead, with `ConfigureConnections()` on its `StoreOptions`
+(Polecat 6.1). From Wolverine 7.1, `IntegrateWithWolverine()` applies the store's callback to the message stores it builds
+for that store too, including the master and per-tenant stores of a database-per-tenant store and an ancillary store's:
+
+```cs
+builder.Services.AddPolecat(opts =>
+    {
+        // No user or password in the connection string
+        opts.ConnectionString = "Server=tcp:myserver.database.windows.net;Database=orders;Encrypt=True";
+        opts.ConfigureConnections(connection =>
+        {
+            connection.AccessTokenCallback = async (_, cancellation) =>
+            {
+                var token = await credential.GetTokenAsync(scopes, cancellation);
+                return new SqlAuthenticationToken(token.Token, token.ExpiresOn);
+            };
+        });
+    })
+    .IntegrateWithWolverine();
+```
 
 ## Sql Server Messaging Transport
 

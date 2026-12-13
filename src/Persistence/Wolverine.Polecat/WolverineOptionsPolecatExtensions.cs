@@ -314,7 +314,8 @@ public static class WolverineOptionsPolecatExtensions
             AutoCreate = AutoCreate.CreateOrUpdate,
             Role = MessageStoreRole.Main,
             ScheduledJobLockId = $"{schemaName}:scheduled-jobs".GetDeterministicHashCode(),
-            ConnectionString = store.Options.ConnectionString
+            ConnectionString = store.Options.ConnectionString,
+            ConfigureConnection = PolecatConnectionCallback.For(store)
         };
 
         var sagaTypes = runtime.Services.GetServices<SagaTableDefinition>();
@@ -346,7 +347,8 @@ public static class WolverineOptionsPolecatExtensions
             AutoCreate = AutoCreate.CreateOrUpdate,
             Role = MessageStoreRole.Main,
             CommandQueuesEnabled = true,
-            ConnectionString = connectionString
+            ConnectionString = connectionString,
+            ConfigureConnection = PolecatConnectionCallback.For(store)
         };
 
         var sagaTypes = runtime.Services.GetServices<SagaTableDefinition>();
