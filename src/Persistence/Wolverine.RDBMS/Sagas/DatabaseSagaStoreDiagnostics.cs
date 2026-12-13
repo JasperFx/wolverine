@@ -7,6 +7,7 @@ using JasperFx.Descriptors;
 using JasperFx.Documents;
 using Microsoft.Extensions.DependencyInjection;
 using Wolverine.Configuration.Capabilities;
+using Wolverine.Persistence;
 using Wolverine.Persistence.Durability;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime;
@@ -747,41 +748,38 @@ public sealed class DatabaseSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
             if (lightweight is not null)
             {
                 var container = _runtime.Options.HandlerGraph.Container;
-                var sagaTypes = _runtime.Options.HandlerGraph.SagaChains() // GH-5133: includes Separated saga chains
-                    .Select(c => c.SagaType)
-                    .Distinct();
+                var sagaChains = _runtime.Options.HandlerGraph.SagaChains() // GH-5133: includes Separated saga chains
+                    .GroupBy(c => c.SagaType);
 
-                foreach (var sagaType in sagaTypes)
+                foreach (var group in sagaChains)
                 {
+                    var sagaType = group.Key;
                     if (index.ContainsKey(sagaType.FullName!)) continue;
 
                     // Mirror the runtime's frame-provider precedence:
                     // Marten / EF Core / RavenDB register first (via
                     // InsertFirstPersistenceStrategy), then the
                     // lightweight RDBMS provider. The first provider
-                    // whose CanPersist returns true wins at runtime -
-                    // so we only own a saga here if the lightweight
-                    // provider is that first winner. Without this
-                    // check, a host wiring Marten or EF Core alongside
-                    // a Postgres / SQL Server message store would see
-                    // every saga listed twice (once per diagnostic).
+                    // that takes the saga wins at runtime - so we only
+                    // own a saga here if the lightweight provider is
+                    // that first winner. Without this check, a host
+                    // wiring Marten or EF Core alongside a Postgres /
+                    // SQL Server message store would see every saga
+                    // listed twice (once per diagnostic). GH-6476: an
+                    // ancillary document store does not take a saga
+                    // that is not routed to it.
                     Wolverine.Persistence.IPersistenceFrameProvider? firstOwner = null;
-                    foreach (var p in providers)
+                    try
                     {
-                        try
-                        {
-                            if (p.CanPersist(sagaType, container, out _))
-                            {
-                                firstOwner = p;
-                                break;
-                            }
-                        }
-                        catch
-                        {
-                            // CanPersist may probe DI for a session/
-                            // context - if resolution throws, treat
-                            // the provider as not-applicable.
-                        }
+                        var chain = group.FirstOrDefault(c => c.DetermineAncillaryStoreType() != null) ?? group.First();
+                        _runtime.Options.CodeGeneration.TryFindSagaPersistenceFrameProvider(container, sagaType, chain,
+                            out firstOwner);
+                    }
+                    catch
+                    {
+                        // CanPersist may probe DI for a session/
+                        // context - if resolution throws, treat
+                        // the provider as not-applicable.
                     }
                     if (!ReferenceEquals(firstOwner, lightweight)) continue;
 

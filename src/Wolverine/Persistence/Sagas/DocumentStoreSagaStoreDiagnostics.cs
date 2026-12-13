@@ -547,13 +547,15 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
                 Type idType;
                 try
                 {
+                    var chain = group.FirstOrDefault(c => c.DetermineAncillaryStoreType() != null) ?? group.First();
+
                     // The same precedence the saga chain's codegen uses: selective providers first, then the
-                    // catch-all document stores in registration order.
-                    if (!rules.TryFindPersistenceFrameProvider(container, sagaType, out owner)) continue;
+                    // catch-all document stores in registration order, and a document store only takes a saga that
+                    // belongs to it (GH-6476)
+                    if (!rules.TryFindSagaPersistenceFrameProvider(container, sagaType, chain, out owner)) continue;
                     if (owner.GetType() != _providerType) continue;
 
                     // GH-5799: and the same store the saga chain's codegen writes to
-                    var chain = group.FirstOrDefault(c => c.DetermineAncillaryStoreType() != null) ?? group.First();
                     if (!ownsStore(chain.DetermineAncillaryStoreType(), container)) continue;
 
                     idType = owner.DetermineSagaIdType(sagaType, chain, container);

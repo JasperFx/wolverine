@@ -1,6 +1,7 @@
 using JasperFx;
 using JasperFx.CodeGeneration;
 using Wolverine.Configuration;
+using Wolverine.Persistence.DocumentStores;
 using Wolverine.Persistence.EventSourcing;
 using Wolverine.Runtime;
 
@@ -99,6 +100,27 @@ public static class GenerationRulesExtensions
             }
         }
 
+        return false;
+    }
+
+    /// <summary>
+    ///     <see cref="TryFindPersistenceFrameProvider" /> for the saga of <paramref name="chain" />: the same
+    ///     precedence, except that a document store provider does not take a saga that belongs to another store.
+    ///     GH-6476.
+    /// </summary>
+    internal static bool TryFindSagaPersistenceFrameProvider(this GenerationRules rules, IServiceContainer container,
+        Type sagaType, IChain chain, out IPersistenceFrameProvider provider)
+    {
+        foreach (var candidate in rules.OrderedPersistenceProviders())
+        {
+            if (!candidate.MayPersistSagaOf(chain, container)) continue;
+            if (!candidate.CanPersist(sagaType, container, out _)) continue;
+
+            provider = candidate;
+            return true;
+        }
+
+        provider = default!;
         return false;
     }
 
