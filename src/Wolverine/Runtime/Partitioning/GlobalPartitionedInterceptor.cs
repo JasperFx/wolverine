@@ -141,8 +141,8 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
             if (timeout != Timeout.InfiniteTimeSpan && tryFindCoolingDestination(outgoing, out var cooling, out var until))
             {
                 _logger.LogDebug(
-                    "Deferring globally partitioned message {MessageType} ({EnvelopeId}) without re-routing it: a re-route to {Destination} timed out recently, and re-routes to it are deferred at once until {Until}",
-                    envelope.MessageType, envelope.Id, cooling, until);
+                    "Deferring globally partitioned message {MessageType} ({EnvelopeId}) without re-routing it to {Destination}: a re-route on the {Transport} transport timed out recently, and re-routes to any slot on it are deferred at once until {Until}",
+                    envelope.MessageType, envelope.Id, cooling, transportNameFor(cooling), until);
 
                 await listener.DeferAsync(envelope);
                 return true;
@@ -242,12 +242,25 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
         return bound ?? GlobalPartitionedMessageTopology.DefaultReRouteTimeout;
     }
 
+    // GH-6480 follow-up: the cool-down is per TRANSPORT, keyed by the destination's scheme, which is one per
+    // transport instance (a named broker has its own). A slot transport that does not answer is nearly always a
+    // connection-level problem, so one timeout should spare every slot on it, not just the one that timed out
+    private static string? transportKeyFor(Uri? destination) => destination?.Scheme;
+
+    private string transportNameFor(Uri? destination)
+    {
+        return destination == null
+            ? "unknown"
+            : _runtime.Options.Transports.ForScheme(destination.Scheme)?.Name ?? destination.Scheme;
+    }
+
     private bool tryFindCoolingDestination(List<Envelope> outgoing, out Uri? destination, out DateTimeOffset until)
     {
         var now = _runtime.DurabilitySettings.Clock.GetUtcNow();
         foreach (var outbound in outgoing)
         {
-            if (outbound.Destination != null && _coolDowns.IsCoolingDown(outbound.Destination, now, out until))
+            var key = transportKeyFor(outbound.Destination);
+            if (key != null && _coolDowns.IsCoolingDown(key, now, out until))
             {
                 destination = outbound.Destination;
                 return true;
@@ -262,22 +275,21 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
     private void abandonTimedOutSend(Task sending, Envelope source, Uri? destination, ISendingAgent? agent,
         TimeSpan timeout, TimeProvider clock)
     {
-        var transport = destination == null
-            ? "unknown"
-            : _runtime.Options.Transports.ForScheme(destination.Scheme)?.Name ?? destination.Scheme;
+        var transport = transportNameFor(destination);
         var endpointName = agent?.Endpoint?.EndpointName ?? destination?.ToString() ?? "unknown";
         var messageType = source.MessageType ?? source.Message?.GetType().Name ?? "unknown";
 
-        if (destination != null)
+        var key = transportKeyFor(destination);
+        if (key != null)
         {
-            _coolDowns.Start(destination, clock.GetUtcNow().Add(timeout));
+            _coolDowns.Start(key, clock.GetUtcNow().Add(timeout));
         }
 
         _logger.LogWarning(
             "Re-routing globally partitioned message {MessageType} ({EnvelopeId}) to slot endpoint {Endpoint} at {Destination} on the {Transport} transport did not complete within {Timeout}. "
-            + "The source message was deferred so the broker redelivers it, and re-routes to {Destination} are deferred at once for the next {Timeout}. "
+            + "The source message was deferred so the broker redelivers it, and re-routes to any slot on the {Transport} transport are deferred at once for the next {Timeout}. "
             + "Check that the {Transport} transport is reachable; GlobalPartitionedMessageTopology.ReRouteTimeout() changes the bound",
-            messageType, source.Id, endpointName, destination, transport, timeout, destination, timeout, transport);
+            messageType, source.Id, endpointName, destination, transport, timeout, transport, timeout, transport);
 
         _ = observeAbandonedSendAsync(sending, destination, messageType, source.Id);
     }
@@ -292,9 +304,10 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
             await sending.ConfigureAwait(false);
 #pragma warning restore VSTHRD003
 
-            if (destination != null)
+            var key = transportKeyFor(destination);
+            if (key != null)
             {
-                _coolDowns.End(destination);
+                _coolDowns.End(key);
             }
 
             _logger.LogInformation(

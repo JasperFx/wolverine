@@ -875,6 +875,34 @@ A couple of transport-specific notes:
 * **Azure Service Bus** -- the broker's native [session identifiers](/guide/messaging/transports/azureservicebus/session-identifiers) provide strictly ordered, per-session processing with a single queue and may be a simpler alternative if you are exclusively on Azure Service Bus. Global partitioning is the transport-agnostic option that behaves the same way across every broker in the table above.
 * **PostgreSQL / Sql Server** -- the database queues need no extra infrastructure at all; each shard is just another pair of tables in the database you already have. They are inherently durable, which suits global partitioning since the topology defaults every slot to `EndpointMode.Durable`. The Sql Server shard queues additionally opt into the [`seq`-clustered high-throughput table layout](/guide/durability/sqlserver#optimizing-queue-throughput) by default. The leader's assignment is what keeps a slot on one node; to have the database enforce that too, so a hung node cannot go on polling a slot the leader has moved, see [fencing exclusive database queues](/guide/messaging/exclusive-node-processing#fencing-exclusive-database-queues). <!-- Jeremy to review -->
 
+### One Slot Transport per Topology <Badge type="tip" text="7.1" />
+
+A global partitioned topology has exactly one slot transport: every message it publishes or re-routes goes to that
+transport's slots. Calling a second `UseSharded...()` method on the same topology -- say `UseShardedRabbitQueues()`
+and then `UseShardedAzureServiceBusQueues()` -- throws at configuration time, naming both transports. Before 7.1 the
+second call silently replaced the first, so all traffic went to whichever transport was declared last while the
+first transport's slots kept listening for messages nothing sent them.
+
+To partition on more than one transport, declare one `GlobalPartitioned()` topology per transport, and give each
+one the handler types it runs with `HandledBy()`, as in
+[One Message Type in Several Topologies](#one-message-type-in-several-topologies):
+
+```csharp
+opts.MessagePartitioning.GlobalPartitioned(topology =>
+{
+    topology.UseShardedRabbitQueues("shipping", 4);
+    topology.Message<OrderPlaced>();
+    topology.HandledBy<ShippingHandler>();
+});
+
+opts.MessagePartitioning.GlobalPartitioned(topology =>
+{
+    topology.UseShardedAzureServiceBusQueues("billing", 4);
+    topology.Message<OrderPlaced>();
+    topology.HandledBy<BillingHandler>();
+});
+```
+
 ### Example with RabbitMQ
 
 <!-- snippet: sample_global_partitioned_with_rabbit_mq -->
@@ -1000,9 +1028,11 @@ in time, Wolverine:
 1. defers the source message, so the broker redelivers it and nothing is lost;
 2. logs a warning that names the slot endpoint, its address and its transport, which is usually the first sign
    that the slot transport is unreachable;
-3. defers later re-routes to that same slot at once, without trying the send, for as long again as the timeout,
-   so a slot transport that is down costs the listener one timeout rather than one per message. Every listener
-   in the application shares that cool-down, and it ends early if the timed-out send completes after all.
+3. defers later re-routes to **any slot on that transport** at once, without trying the send, for as long again as
+   the timeout. A slot transport that does not answer is nearly always down as a whole, so it costs the listener
+   one timeout rather than one per message or one per slot. Every listener in the application shares that
+   cool-down, slots on other transports are not affected, and it ends early if the timed-out send completes after
+   all.
 
 ```csharp
 opts.MessagePartitioning
