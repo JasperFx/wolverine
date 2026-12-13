@@ -1,4 +1,5 @@
 using System.Reflection;
+using JasperFx.Core;
 using Wolverine.Configuration;
 using Wolverine.Runtime.Routing;
 using Wolverine.Util;
@@ -7,7 +8,15 @@ namespace Wolverine.Runtime.Partitioning;
 
 public class GlobalPartitionedMessageTopology : IPartitionedTopology
 {
+    /// <summary>
+    /// GH-6480. How long a re-route of a message that arrived on a listener outside this topology may wait for
+    /// its send to the slot before Wolverine gives up, defers the source message and logs a warning, unless
+    /// <see cref="ReRouteTimeout"/> changes it
+    /// </summary>
+    public static readonly TimeSpan DefaultReRouteTimeout = 10.Seconds();
+
     private readonly WolverineOptions _options;
+    private TimeSpan _reRouteTimeout = DefaultReRouteTimeout;
     private readonly List<Subscription> _subscriptions = new();
     private readonly List<Type> _exclusions = new();
     private readonly HashSet<string> _messageTypeNames = new(StringComparer.OrdinalIgnoreCase);
@@ -34,6 +43,40 @@ public class GlobalPartitionedMessageTopology : IPartitionedTopology
     /// GH-6255. The mode of the slots and their companion local queues, Durable unless <see cref="Mode"/> changed it
     /// </summary>
     internal EndpointMode SlotMode => _mode;
+
+    /// <summary>
+    /// GH-6480. The bound on a re-route's send, <see cref="Timeout.InfiniteTimeSpan"/> for none
+    /// </summary>
+    internal TimeSpan ReRouteTimeoutLimit => _reRouteTimeout;
+
+    /// <summary>
+    /// Bound how long a message that arrives on a listener outside this topology -- and so has to be re-routed to
+    /// its slot -- may wait for that send. The re-route runs on the receiving listener's own receive path, so
+    /// while it waits that listener takes in nothing else. When the send has not completed in time, Wolverine
+    /// defers (requeues) the source message so the broker redelivers it, logs a warning naming the slot endpoint
+    /// and its transport, and for the same length of time defers later re-routes to that slot at once rather than
+    /// letting each of them wait out the timeout again. The default is <see cref="DefaultReRouteTimeout"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>Pass <see cref="Timeout.InfiniteTimeSpan"/> to wait for the send however long it takes, which is the
+    /// behaviour before 7.1.</para>
+    /// <para>A transport's own send cannot be cancelled, so a send that times out is abandoned rather than stopped.
+    /// If it completes later, the message reaches the slot twice: once from the abandoned send and once when the
+    /// deferred source is redelivered and re-routed. Delivery stays at-least-once; handlers on a global partitioned
+    /// topology should already tolerate a duplicate.</para>
+    /// </remarks>
+    /// <param name="timeout">Greater than zero, or <see cref="Timeout.InfiniteTimeSpan"/></param>
+    public GlobalPartitionedMessageTopology ReRouteTimeout(TimeSpan timeout)
+    {
+        if (timeout != Timeout.InfiniteTimeSpan && timeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(timeout), timeout,
+                "The re-route timeout must be greater than zero, or Timeout.InfiniteTimeSpan to wait for the send however long it takes");
+        }
+
+        _reRouteTimeout = timeout;
+        return this;
+    }
 
     /// <summary>
     /// Opt the partitioned slots — the external endpoints AND their companion local queues — out of

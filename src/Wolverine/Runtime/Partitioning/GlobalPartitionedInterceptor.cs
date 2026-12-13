@@ -3,6 +3,7 @@ using JasperFx.Core;
 using Microsoft.Extensions.Logging;
 using Wolverine.Runtime.WorkerQueues;
 using Wolverine.Transports;
+using Wolverine.Transports.Sending;
 
 namespace Wolverine.Runtime.Partitioning;
 
@@ -17,6 +18,11 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
     private readonly IWolverineRuntime _runtime;
     private readonly List<GlobalPartitionedMessageTopology> _topologies;
     private readonly ILogger _logger;
+    private readonly ReRouteCoolDowns _coolDowns;
+
+    // GH-6480. Every topology's bound when they all share one, which is nearly always, so the per-message lookup
+    // is skipped
+    private readonly TimeSpan? _uniformReRouteTimeout;
 
     public GlobalPartitionedInterceptor(IReceiver inner, IWolverineRuntime runtime)
     {
@@ -24,6 +30,15 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
         _runtime = runtime;
         _topologies = runtime.Options.MessagePartitioning.GlobalPartitionedTopologies;
         _logger = runtime.LoggerFactory.CreateLogger<GlobalPartitionedInterceptor>();
+        _coolDowns = runtime.Options.MessagePartitioning.ReRouteCoolDowns;
+
+        var timeouts = _topologies.Select(x => x.ReRouteTimeoutLimit).Distinct().ToArray();
+        _uniformReRouteTimeout = timeouts.Length switch
+        {
+            0 => GlobalPartitionedMessageTopology.DefaultReRouteTimeout,
+            1 => timeouts[0],
+            _ => null
+        };
     }
 
     public IHandlerPipeline Pipeline => _inner.Pipeline;
@@ -111,11 +126,61 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
                 GroupId = envelope.GroupId,
             };
 
-            var bus = new RouteBus(_runtime, envelope);
+            // GH-6480. Route through the bus exactly as before -- correlation, metadata rules and all -- but
+            // capture the routed envelopes instead of letting the bus send them, so the sends below can be
+            // bounded and the warning on a timeout can name where each one was going.
+            var bus = new RouteBus(_runtime, envelope) { CapturedOutgoing = new List<Envelope>() };
 
             using var activity = StartReRouteActivity(envelope);
 
             await bus.PublishAsync(envelope.Message!, options);
+
+            var outgoing = bus.CapturedOutgoing;
+            var timeout = reRouteTimeoutFor(envelope);
+
+            if (timeout != Timeout.InfiniteTimeSpan && tryFindCoolingDestination(outgoing, out var cooling, out var until))
+            {
+                _logger.LogDebug(
+                    "Deferring globally partitioned message {MessageType} ({EnvelopeId}) without re-routing it: a re-route to {Destination} timed out recently, and re-routes to it are deferred at once until {Until}",
+                    envelope.MessageType, envelope.Id, cooling, until);
+
+                await listener.DeferAsync(envelope);
+                return true;
+            }
+
+            var clock = _runtime.DurabilitySettings.Clock;
+            var started = clock.GetTimestamp();
+
+            foreach (var outbound in outgoing)
+            {
+                // Captured before the send starts: a successful inline send may hand a pooled envelope back to the
+                // pool, which resets it, and a send that times out is still running when the warning is written
+                var destination = outbound.Destination;
+                var agent = outbound.Sender;
+
+                var sending = sendAsync(outbound);
+                if (sending.IsCompletedSuccessfully) continue;
+
+                if (timeout == Timeout.InfiniteTimeSpan)
+                {
+                    await sending;
+                    continue;
+                }
+
+                var task = sending.AsTask();
+                var remaining = timeout - clock.GetElapsedTime(started);
+                if (!await completesWithinAsync(task, remaining, clock))
+                {
+                    abandonTimedOutSend(task, envelope, destination, agent, timeout, clock);
+                    await listener.DeferAsync(envelope);
+                    return true;
+                }
+
+                // Completed in time, but possibly faulted: GH-6480's other half. Throwing here is what lets the
+                // catch below defer the source instead of acking it
+                await task;
+            }
+
             await listener.CompleteAsync(envelope);
             return true;
         }
@@ -125,6 +190,122 @@ internal class GlobalPartitionedInterceptor : IReceiver, IHasQueueDepth, IReceiv
                 envelope.MessageType ?? envelope.Message?.GetType().Name ?? "unknown");
             await listener.DeferAsync(envelope);
             return true;
+        }
+    }
+
+    /// <summary>
+    /// GH-6480. The source delivery is acked once this returns, so a send that failed has to throw here rather than
+    /// be handed to a background retry. An inline sending agent (NativeAck and Inline slots) is asked to send once
+    /// and throw on failure. A durable agent has already written the envelope to the outbox when its
+    /// StoreAndForwardAsync returns, which is the guarantee the ack needs; a buffered agent never offered one.
+    /// </summary>
+    private static ValueTask sendAsync(Envelope outbound)
+    {
+        return outbound.Sender is InlineSendingAgent inline
+            ? new ValueTask(inline.SendOrThrowAsync(outbound))
+            : outbound.StoreAndForwardAsync();
+    }
+
+    private static async Task<bool> completesWithinAsync(Task sending, TimeSpan remaining, TimeProvider clock)
+    {
+        if (remaining <= TimeSpan.Zero) return sending.IsCompleted;
+
+        using var cancellation = new CancellationTokenSource();
+#pragma warning disable VSTHRD003 // the send was started by TryReRouteAsync for exactly this wait
+        var winner = await Task.WhenAny(sending, Task.Delay(remaining, clock, cancellation.Token));
+#pragma warning restore VSTHRD003
+        if (winner != sending) return false;
+
+        await cancellation.CancelAsync();
+        return true;
+    }
+
+    private TimeSpan reRouteTimeoutFor(Envelope envelope)
+    {
+        if (_uniformReRouteTimeout.HasValue) return _uniformReRouteTimeout.Value;
+
+        // Topologies with different bounds that both claim this message: the most patient one wins, so a topology
+        // that opted out of the bound is never cut short by another one's
+        TimeSpan? bound = null;
+        foreach (var topology in _topologies)
+        {
+            var matches = envelope.Message != null
+                ? topology.Matches(envelope.Message.GetType())
+                : topology.MatchesByMessageTypeName(envelope.MessageType);
+            if (!matches) continue;
+
+            var limit = topology.ReRouteTimeoutLimit;
+            if (limit == Timeout.InfiniteTimeSpan) return limit;
+            if (bound == null || limit > bound) bound = limit;
+        }
+
+        return bound ?? GlobalPartitionedMessageTopology.DefaultReRouteTimeout;
+    }
+
+    private bool tryFindCoolingDestination(List<Envelope> outgoing, out Uri? destination, out DateTimeOffset until)
+    {
+        var now = _runtime.DurabilitySettings.Clock.GetUtcNow();
+        foreach (var outbound in outgoing)
+        {
+            if (outbound.Destination != null && _coolDowns.IsCoolingDown(outbound.Destination, now, out until))
+            {
+                destination = outbound.Destination;
+                return true;
+            }
+        }
+
+        destination = null;
+        until = default;
+        return false;
+    }
+
+    private void abandonTimedOutSend(Task sending, Envelope source, Uri? destination, ISendingAgent? agent,
+        TimeSpan timeout, TimeProvider clock)
+    {
+        var transport = destination == null
+            ? "unknown"
+            : _runtime.Options.Transports.ForScheme(destination.Scheme)?.Name ?? destination.Scheme;
+        var endpointName = agent?.Endpoint?.EndpointName ?? destination?.ToString() ?? "unknown";
+        var messageType = source.MessageType ?? source.Message?.GetType().Name ?? "unknown";
+
+        if (destination != null)
+        {
+            _coolDowns.Start(destination, clock.GetUtcNow().Add(timeout));
+        }
+
+        _logger.LogWarning(
+            "Re-routing globally partitioned message {MessageType} ({EnvelopeId}) to slot endpoint {Endpoint} at {Destination} on the {Transport} transport did not complete within {Timeout}. "
+            + "The source message was deferred so the broker redelivers it, and re-routes to {Destination} are deferred at once for the next {Timeout}. "
+            + "Check that the {Transport} transport is reachable; GlobalPartitionedMessageTopology.ReRouteTimeout() changes the bound",
+            messageType, source.Id, endpointName, destination, transport, timeout, destination, timeout, transport);
+
+        _ = observeAbandonedSendAsync(sending, destination, messageType, source.Id);
+    }
+
+    // The transport's send takes no cancellation token, so a send that timed out keeps running. Watch it so its
+    // failure is not an unobserved task exception, and so a late success ends the cool-down early
+    private async Task observeAbandonedSendAsync(Task sending, Uri? destination, string messageType, Guid sourceId)
+    {
+        try
+        {
+#pragma warning disable VSTHRD003 // the abandoned send, started by TryReRouteAsync; watching it is the point
+            await sending.ConfigureAwait(false);
+#pragma warning restore VSTHRD003
+
+            if (destination != null)
+            {
+                _coolDowns.End(destination);
+            }
+
+            _logger.LogInformation(
+                "A re-route of globally partitioned message {MessageType} ({EnvelopeId}) to {Destination} completed after it had timed out. The source was deferred, so the slot may receive this message twice",
+                messageType, sourceId, destination);
+        }
+        catch (Exception e)
+        {
+            _logger.LogWarning(e,
+                "A re-route of globally partitioned message {MessageType} ({EnvelopeId}) to {Destination} failed after it had timed out. The source was deferred and is re-routed again when it is redelivered",
+                messageType, sourceId, destination);
         }
     }
 

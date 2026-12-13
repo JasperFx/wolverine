@@ -19,6 +19,7 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable
     private readonly DurabilitySettings _settings;
     private readonly IWolverineRuntime? _runtime;
     private readonly SendingFailurePolicies? _sendingFailurePolicies;
+    private readonly Func<Envelope, CancellationToken, Task> _send;
 
     public InlineSendingAgent(ILogger logger, ISender sender, Endpoint endpoint, IMessageTracker messageLogger,
         DurabilitySettings settings) : this(logger, sender, endpoint, messageLogger, settings, null, null)
@@ -35,14 +36,15 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable
         Endpoint = endpoint;
         _runtime = runtime;
         _sendingFailurePolicies = sendingFailurePolicies;
+        _send = RetryHandlerResolver(endpoint);
 
         if (settings.UseSyncRetryBlock)
         {
-            _sending = new RetryBlockSync<Envelope>(RetryHandlerResolver(endpoint), logger, _settings.Cancellation);
+            _sending = new RetryBlockSync<Envelope>(_send, logger, _settings.Cancellation);
         }
         else
         {
-            _sending = new RetryBlock<Envelope>(RetryHandlerResolver(endpoint), logger, _settings.Cancellation);
+            _sending = new RetryBlock<Envelope>(_send, logger, _settings.Cancellation);
         }
     }
 
@@ -97,6 +99,43 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable
     public ValueTask StoreAndForwardAsync(Envelope envelope)
     {
         return EnqueueOutgoingAsync(envelope);
+    }
+
+    /// <summary>
+    /// GH-6480. Send this envelope once, right now, and throw if the send fails, instead of handing a failed first
+    /// attempt to the retry block. <see cref="EnqueueOutgoingAsync"/> posts to a retry block whose
+    /// <c>PostAsync</c> returns normally when the first attempt fails and retries in the background (and drops
+    /// the envelope after its last attempt). That is the right shape for an ordinary send, and the wrong one for
+    /// a caller that settles something else on the strength of the send: the global-partitioned re-route acks
+    /// its SOURCE delivery once this returns, so a failure swallowed here acked the source while the only copy
+    /// of the message was in this process's memory. Throwing lets that caller defer the source instead.
+    /// </summary>
+    /// <remarks>
+    /// A sending failure policy that takes the exception still decides what happens to the envelope, exactly as
+    /// it does for an ordinary send, and this then returns normally. A refusal by the destination
+    /// (GH-4955) throws, as it does from <see cref="EnqueueOutgoingAsync"/>.
+    /// </remarks>
+    internal async Task SendOrThrowAsync(Envelope envelope)
+    {
+        setDefaults(envelope);
+
+        // GH-5196. A message for a tenant id the transport does not know is dead lettered, never sent
+        var unknownTenant = UnknownBrokerTenants.Check(Sender, envelope);
+        if (unknownTenant != null)
+        {
+            await UnknownBrokerTenants.DeadLetterAsync(_runtime, envelope, unknownTenant, _logger);
+            return;
+        }
+
+        await _send(envelope, _settings.Cancellation).ConfigureAwait(false);
+
+        if (_rejections.TryGetValue(envelope, out var rejection))
+        {
+            _rejections.Remove(envelope);
+            ExceptionDispatchInfo.Capture(rejection).Throw();
+        }
+
+        LastMessageSentAt = DateTimeOffset.UtcNow;
     }
 
     public Endpoint Endpoint { get; }
