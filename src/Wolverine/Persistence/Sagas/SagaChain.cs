@@ -428,7 +428,7 @@ public partial class SagaChain : HandlerChain
         SagaRetention.AssertCompletedAtIsNotHidden(SagaType, options);
 
         var explicitRetention = SagaRetention.ExplicitFor(SagaType);
-        var retention = explicitRetention ?? options?.Durability.CompletedSagaRetention;
+        var retention = explicitRetention ?? SagaRetention.GlobalOrImpliedFor(SagaType, options);
         if (retention == null) return null;
 
         switch (frameProvider.SagaRetentionSupportFor(SagaType, container))
@@ -440,7 +440,8 @@ public partial class SagaChain : HandlerChain
                 throw new InvalidSagaException(
                     $"Saga type {SagaType.FullNameInCode()} is marked with [{nameof(RetainWhenCompletedAttribute)}], but its storage ({frameProvider.GetType().FullNameInCode()}) cannot retain completed sagas. Retention works with the lightweight database saga tables, Marten, Polecat, Fisher, EF Core, RavenDB and CosmosDB.");
 
-            // The global policy only applies where it can, and a saga kept in memory does not outlive the process anyway
+            // The global policy and an implied retention (GH-6483) only apply where they can, and a saga kept in
+            // memory does not outlive the process anyway
             default:
                 return null;
         }

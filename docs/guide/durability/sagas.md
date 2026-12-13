@@ -1107,6 +1107,10 @@ opts.Policies.RetainCompletedSagas(3.Days());
 
 The attribute takes `Days`, `Hours` and `Minutes`, adds them up, and wins over the global policy for that saga type.
 
+A saga type that backs a Wolverine.Http [operation status endpoint](/guide/http/operation-status#reading-the-result-after-the-operation-completes)
+(an endpoint that returns `AcceptedOperation<TSaga>`) is retained without either, for one day by default, so the status
+endpoint can still report the operation's result. The attribute and the global policy both win over that period.
+
 A retained saga that completes is saved with `Saga.CompletedAt` set to the time it completed, and `IsCompleted()`
 returns true for it. From then on Wolverine treats it like a saga that no longer exists:
 

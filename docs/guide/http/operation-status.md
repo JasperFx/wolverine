@@ -42,7 +42,8 @@ public class ReportJob : Saga, IOperationStatus<ReportResult>
         Status = OperationState.Completed;
         Result = new ReportResult(Pages);
 
-        // Not MarkCompleted(): the status endpoint reads the saga, so it stays to report its result
+        // Not MarkCompleted(): these sagas are kept in memory, which cannot keep a completed saga for its status
+        // endpoint. With durable saga storage, call MarkCompleted() and the saga is still kept for a while
     }
 
     public void Handle(FailReport message)
@@ -57,7 +58,7 @@ public class ReportJob : Saga, IOperationStatus<ReportResult>
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Compat.Tests/OperationStatusEndpoints6284.cs#L14-L52' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_operation_status_saga' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Compat.Tests/OperationStatusEndpoints6284.cs#L14-L53' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_operation_status_saga' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 | `Status`    | The status endpoint answers                                                                          |
@@ -65,16 +66,84 @@ public class ReportJob : Saga, IOperationStatus<ReportResult>
 | `Running`   | `200` with `{ "status": "Running", "result": ... }` and a `Retry-After` header                       |
 | `Completed` | `200` with `{ "status": "Completed", "result": ... }`, the result inline                              |
 | `Failed`    | the saga's `Problem` as `application/problem+json`, with its own `Status`, or `500` when that is not set |
-| unknown id  | `404`                                                                                                |
+| unknown id  | `404`, also once a completed saga is deleted after [the retention period](#reading-the-result-after-the-operation-completes) |
 
 `Result` is written in every state, so a saga can report partial progress there while it runs.
 
-::: warning
-The status endpoint reads the saga from its storage, and `MarkCompleted()` deletes it, so the status endpoint would
-answer `404` from then on. A saga that should report its result once it's done either keeps its state without calling
-`MarkCompleted()`, or is [kept for a while after it completes](/guide/durability/sagas#keeping-completed-sagas) with
-`[RetainWhenCompleted]`. The status endpoint reads a retained saga like any other until the retention period ends.
-:::
+### Reading the Result After the Operation Completes
+
+The status endpoint reads the saga from its storage, and a saga normally disappears as soon as it calls
+`MarkCompleted()`. So that a polling client sees "running, running, completed with the result" rather than
+"running, running, `404`", a saga type that backs a status endpoint keeps its completed instances for **one day** by
+default. Wolverine uses the same [saga retention](/guide/durability/sagas#keeping-completed-sagas) that
+`[RetainWhenCompleted]` turns on: the completed saga is saved with `Saga.CompletedAt` set, and a node agent deletes it
+once the period has passed. There is no extra table or row, and you don't need to put anything on the saga:
+
+<!-- snippet: sample_operation_status_with_implied_retention -->
+<a id='snippet-sample_operation_status_with_implied_retention'></a>
+```cs
+// No [RetainWhenCompleted]: because ImportEndpoint returns AcceptedOperation<ImportJob>, a completed ImportJob is kept
+// for WolverineHttpOptions.OperationStatusRetention (one day by default) so its status endpoint can report the result
+public class ImportJob : Saga, IOperationStatus<ImportResult>
+{
+    public Guid Id { get; set; }
+    public string File { get; set; } = null!;
+
+    public OperationState Status { get; set; } = OperationState.Running;
+    public ImportResult? Result { get; set; }
+    public ProblemDetails? Problem { get; set; }
+
+    public void Handle(ImportFinished message)
+    {
+        Status = OperationState.Completed;
+        Result = new ImportResult(File, message.Rows);
+        MarkCompleted();
+    }
+
+    public void Handle(ImportFailed message)
+    {
+        Status = OperationState.Failed;
+        Problem = new ProblemDetails { Title = "The import failed", Detail = message.Reason, Status = 422 };
+        MarkCompleted();
+    }
+
+    public void Handle(ImportAbandoned message)
+    {
+        // Status is left as it was: the status endpoint still reports a completed saga as completed
+        MarkCompleted();
+    }
+
+    // A message for an import that already completed comes here, never to Handle()
+    public static void NotFound(ImportFinished message)
+    {
+        ImportJobLog.LateFinishes.Enqueue(message.Id);
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/operation_status_retention_6483.cs#L385-L423' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_operation_status_with_implied_retention' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Until the saga is deleted, its status endpoint answers with its final `Completed` result or `Failed` problem. A saga
+with `CompletedAt` set is reported as `Completed`, without a `Retry-After` header, even if its own `Status` still says
+`Running`, so a client never polls a finished operation until the period runs out. Once the saga is deleted, the status
+endpoint answers `404`, as it does for an id it never knew.
+
+Change the period, or turn the implied retention off, when you map the endpoints:
+
+```cs
+app.MapWolverineEndpoints(opts =>
+{
+    // Keep completed operations for a week
+    opts.OperationStatusRetention = TimeSpan.FromDays(7);
+
+    // Or delete a completed saga right away, as Wolverine 7.0 did
+    // opts.OperationStatusRetention = null;
+});
+```
+
+A saga type's own retention always wins over this: `[RetainWhenCompleted]` on the saga type, or
+`opts.Policies.RetainCompletedSagas()` for every saga type. Here the export is kept for a day by its own attribute,
+whatever `OperationStatusRetention` says:
 
 <!-- snippet: sample_operation_status_with_retained_saga -->
 <a id='snippet-sample_operation_status_with_retained_saga'></a>
@@ -108,6 +177,21 @@ public class ExportJob : Saga, IOperationStatus<ExportResult>
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/operation_status_saga_storage_6284.cs#L152-L178' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_operation_status_with_retained_saga' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+A completed saga that is still kept is treated as a saga that no longer exists, exactly as with any retained saga:
+
+* A later message for it goes to the saga's `NotFound` method for that message type, never to `Handle`, so a late or
+  duplicate message cannot change the result the status endpoint reports. Without a `NotFound` method, the message
+  fails with `UnknownSagaException`, as it would for a deleted saga.
+* A message that would start the saga with the id of a completed one is logged and not handled.
+* Starting a new operation over HTTP with the id of a completed one that is still kept fails, because the saga is
+  inserted and that id is taken. Give every operation a new id, such as a new `Guid`, and this never comes up.
+
+::: warning
+Retention needs a saga storage that can keep completed sagas: the lightweight database tables, Marten, Polecat, Fisher,
+EF Core, RavenDB or CosmosDB. A saga kept in memory is still deleted when it completes, so its status endpoint answers
+`404` from then on. Wolverine logs a warning at startup for every status endpoint whose saga is stored that way.
+:::
+
 ## Starting the Operation
 
 Return `AcceptedOperation<TOperation>` with the identity of the saga or actor, as the response or the first item of a
@@ -136,7 +220,7 @@ public static class ReportEndpoints
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Compat.Tests/OperationStatusEndpoints6284.cs#L54-L74' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_accepted_operation_endpoint' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Compat.Tests/OperationStatusEndpoints6284.cs#L55-L75' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_accepted_operation_endpoint' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 `POST /reports` answers:
