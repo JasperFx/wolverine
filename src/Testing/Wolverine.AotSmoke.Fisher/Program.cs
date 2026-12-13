@@ -56,7 +56,8 @@ builder.Host.UseWolverine(opts =>
     opts.Discovery.DisableConventionalDiscovery()
         .IncludeType(typeof(AotFisherHandler))
         .IncludeType(typeof(AotFisherMarkerHandler))
-        .IncludeType(typeof(AotFisherLookupHandler));
+        .IncludeType(typeof(AotFisherLookupHandler))
+        .IncludeType(typeof(AotFisherAccountHandler));
 
     opts.Policies.AutoApplyTransactions();
 
@@ -133,6 +134,20 @@ try
         return 1;
     }
 
+    // GH-6478. An [AggregateHandler] (decider) chain over a REFERENCE-TYPE command. The host has already proved
+    // the half that matters by starting at all: applying the attribute used to close JasperFx's
+    // AggregateVersioning<TCommand> with CloseAndBuildAs, whose constructor ILC trims, so this host died in
+    // WolverineRuntime.StartAsync with a MissingMethodException. The deposit is the vacuity guard: the chain
+    // really loads the stream, runs the decider and appends what it returned.
+    var accountId = Guid.NewGuid();
+    await using (var session = app.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+    {
+        session.Events.StartStream<AotFisherAccount>(accountId, new AotFisherDeposited(10m));
+        await session.SaveChangesAsync();
+    }
+
+    await app.Services.GetRequiredService<IMessageBus>().InvokeAsync(new AotFisherDeposit(accountId, 5m));
+
     // Vacuity guard: a 201 only proves the endpoint ran. The side effects must actually have run -- the
     // Http lane booted clean having discovered ZERO endpoints before its own guard was added.
     await using (var session = app.Services.GetRequiredService<IDocumentStore>().LightweightSession())
@@ -142,6 +157,14 @@ try
         {
             await Console.Error.WriteLineAsync(
                 $"FAIL: expected the endpoint's IStartStream to append 1 event, found {events.Count}.");
+            return 1;
+        }
+
+        var deposits = await session.Events.FetchStreamAsync(accountId);
+        if (deposits.Count != 2)
+        {
+            await Console.Error.WriteLineAsync(
+                $"FAIL: expected the [AggregateHandler] chain to append a second event to the account stream, found {deposits.Count} event(s).");
             return 1;
         }
 
@@ -163,7 +186,7 @@ try
     await app.StopAsync();
 
     Console.WriteLine(
-        "OK: Native AOT Fisher HTTP boot + IStartStream + Results<Ok<T>, ProblemHttpResult> + handler IFisherOp + member-less marker side effect + Guid-returning handler smoke passed.");
+        "OK: Native AOT Fisher HTTP boot + IStartStream + Results<Ok<T>, ProblemHttpResult> + handler IFisherOp + member-less marker side effect + Guid-returning handler + [AggregateHandler] decider smoke passed.");
     return 0;
 }
 catch (Exception e)
@@ -256,6 +279,36 @@ public static class AotFisherLookupHandler
     }
 }
 
+public record AotFisherDeposited(decimal Amount);
+
+/// <summary>
+///     GH-6478. A reference-type command for the [AggregateHandler] chain below. Its aggregate id is found by the
+///     {AggregateName}Id convention, and it has no version member, which is the ordinary shape.
+/// </summary>
+public record AotFisherDeposit(Guid AotFisherAccountId, decimal Amount);
+
+public class AotFisherAccount
+{
+    public Guid Id { get; set; }
+    public decimal Balance { get; set; }
+
+    public void Apply(AotFisherDeposited e) => Balance += e.Amount;
+}
+
+/// <summary>
+///     GH-6478. The decider workflow. Applying [AggregateHandler] looks for the command's version member while the
+///     chain is configured, which happens at startup under TypeLoadMode.Static whether or not the code is
+///     pre-generated. That lookup used to construct AggregateVersioning&lt;AotFisherDeposit&gt; reflectively.
+/// </summary>
+[AggregateHandler]
+public static class AotFisherAccountHandler
+{
+    public static AotFisherDeposited Handle(AotFisherDeposit command, AotFisherAccount account)
+    {
+        return new AotFisherDeposited(command.Amount);
+    }
+}
+
 public static class AotFisherEndpoints
 {
     // (IResult, IStartStream?) from an HTTP endpoint -- the shape that threw
@@ -278,4 +331,6 @@ public static class AotFisherEndpoints
 [JsonSerializable(typeof(AotFisherOrderPlaced))]
 [JsonSerializable(typeof(AotFisherPing))]
 [JsonSerializable(typeof(AotFisherOrder))]
+[JsonSerializable(typeof(AotFisherDeposited))]
+[JsonSerializable(typeof(AotFisherAccount))]
 internal partial class AotFisherJsonContext : JsonSerializerContext;

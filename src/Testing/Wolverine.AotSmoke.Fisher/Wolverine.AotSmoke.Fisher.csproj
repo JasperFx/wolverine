@@ -28,6 +28,12 @@
         PrepopulateRoutingCache the first time it had one. The routers are non-generic now; the handler
         stays so the shape is published on every run.
 
+        GH-6478 added an [AggregateHandler] (decider) chain over a reference-type command, the first in any
+        native lane. Applying the attribute closed JasperFx's AggregateVersioning<TCommand> with
+        CloseAndBuildAs to find the command's version member; ILC trimmed the constructor and the host died
+        at startup with a MissingMethodException, with no warning from the publish. The lookup constructs
+        nothing now, and this lane asserts the decider really appended its event.
+
         Cheapest store-backed lane in the repo: a SQLite file, no server, nothing from docker-compose.
 
         Refresh the committed pre-gen FROM THIS PROJECT'S DIRECTORY:
