@@ -416,6 +416,9 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
 
         foreach (var policy in wolverineHttpOptions.Policies) policy.Apply(_chains, Rules, Container);
 
+        // GH-6284. The generated status endpoints, once the starting routes are final
+        addOperationStatusEndpoints(wolverineHttpOptions, routePrefixPolicy);
+
         // GH-4156 / GH-6419. The pre-built types are NOT asserted here: MapWolverineEndpoints() runs in Program.cs,
         // before RunJasperFxCommands() hands over to the command, and most commands (help, describe-routing,
         // openapi, ...) never need the generated code. MapWolverineEndpoints() hands

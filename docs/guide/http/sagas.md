@@ -92,3 +92,9 @@ the endpoint with `[SagaIsResponseOnly]` and Wolverine will skip the saga persis
 [SagaIsResponseOnly]
 public static async Task<Reservation> Post3(StartReservation start, IMessageBus bus) { ... }
 ```
+
+## Reporting a Saga's Status over HTTP <Badge type="tip" text="7.1" />
+
+An endpoint that starts a long-running saga can answer `202 Accepted` with a `Location` at a status endpoint that
+Wolverine generates. Return `AcceptedOperation<TSaga>` and have the saga implement `IOperationStatus<TResult>`. See
+[Long-Running Operations and Status Endpoints](/guide/http/operation-status).

@@ -791,6 +791,37 @@ configuration at the top of this page. Pinning one actor to one node isn't suppo
 file from shared storage, not from one node's local disk, or you can [pin the import type's own slots](#pinning-and-pausing-a-slot)
 to the node that has the disk.
 
+### Polling a step over HTTP <Badge type="tip" text="7.1" />
+
+An HTTP endpoint that starts an actor can return `AcceptedOperation<TActor>`. It answers `202 Accepted` with a
+`Location` at a status endpoint that Wolverine generates. By default, that endpoint reports the actor's latest
+`ActorProgress`:
+
+* `Running` until the step completes;
+* `Completed` once it has;
+* `Failed` if the step fails or is cancelled.
+
+An actor that implements `IOperationStatus<TResult>` reports its own status instead. See
+[Long-Running Operations and Status Endpoints](/guide/http/operation-status#actors).
+
+<!-- snippet: sample_actor_operation_status_endpoint -->
+<a id='snippet-sample_actor_operation_status_endpoint'></a>
+```cs
+public static class ActorOperationEndpoints
+{
+    // The cascaded starting message starts the actor in its own slot
+    [WolverinePost("/imports")]
+    public static (AcceptedOperation<ImportJobActor>, StartImportJob) StartImport(StartImportJob command) =>
+        (new AcceptedOperation<ImportJobActor>(command.Id), command);
+
+    [WolverinePost("/shipments")]
+    public static (AcceptedOperation<ShipmentActor>, StartShipment) StartShipment(StartShipment command) =>
+        (new AcceptedOperation<ShipmentActor>(command.Id), command);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/ActorTests/Marten/actor_operation_status_6284.cs#L179-L192' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_actor_operation_status_endpoint' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
 ### What bounds a step <Badge type="tip" text="7.0.1" /> {#what-bounds-a-step}
 
 A long-running step isn't bound by the message execution timeout. `DefaultExecutionTimeout` (60 seconds by default)
