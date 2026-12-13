@@ -54,11 +54,18 @@ public static class EventModelReport
     }
 
     /// <summary>
-    ///     The model as plain indented text, for a terminal that is not one. GH-6488: pass
-    ///     <c>specificationAssembliesRead: false</c> when no specification assembly was linked, and the report says so
-    ///     above its summary and heads the Specified column "Specified (declared links only)".
+    ///     The model as plain indented text, for a terminal that is not one.
     /// </summary>
-    public static string Plain(EventModelDescriptor model, EventModelReportFilter? filter = null, bool specificationAssembliesRead = true)
+    public static string Plain(EventModelDescriptor model, EventModelReportFilter? filter = null)
+        => Plain(model, true, filter);
+
+    /// <summary>
+    ///     The model as plain indented text, for a terminal that is not one. GH-6488: pass
+    ///     <c>specificationAssembliesRead: false</c> when no specification was linked from a specification assembly,
+    ///     and the report says so above its summary and heads the Specified column "Specified (declared links only)".
+    ///     A separate overload so the 7.0 <c>(model, filter)</c> signature keeps binary compatibility.
+    /// </summary>
+    public static string Plain(EventModelDescriptor model, bool specificationAssembliesRead, EventModelReportFilter? filter = null)
     {
         var slices = Slices(model, filter);
         var writer = new StringWriter();
@@ -98,10 +105,16 @@ public static class EventModelReport
     }
 
     /// <summary>
-    ///     The model as a Spectre.Console tree and a summary table, for a terminal. <c>specificationAssembliesRead</c>
-    ///     as for <see cref="Plain" />.
+    ///     The model as a Spectre.Console tree and a summary table, for a terminal.
     /// </summary>
-    public static void Write(IAnsiConsole console, EventModelDescriptor model, EventModelReportFilter? filter = null, bool specificationAssembliesRead = true)
+    public static void Write(IAnsiConsole console, EventModelDescriptor model, EventModelReportFilter? filter = null)
+        => Write(console, model, true, filter);
+
+    /// <summary>
+    ///     The model as a Spectre.Console tree and a summary table, for a terminal. <c>specificationAssembliesRead</c>
+    ///     as for <see cref="Plain(EventModelDescriptor, bool, EventModelReportFilter?)" />.
+    /// </summary>
+    public static void Write(IAnsiConsole console, EventModelDescriptor model, bool specificationAssembliesRead, EventModelReportFilter? filter = null)
     {
         var slices = Slices(model, filter);
         var tree = new Tree($"[bold]Event Model '{Markup.Escape(model.Name)}'[/]: {slices.Count} slice(s)");
