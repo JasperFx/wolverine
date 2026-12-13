@@ -31,6 +31,14 @@ public static class EventModelReport
     private const string NoDomain = "(no domain)";
     private const string NoChapter = "(no chapter)";
 
+    /// <summary>
+    ///     GH-6488. What the report says above its summary when the caller read no specification assembly, as
+    ///     <c>describe-event-model</c> without <c>--specs</c>. A slice can still carry the specifications its
+    ///     declaration links with <c>LinksToSpecification</c>, so the report is not empty of them: it counts only those.
+    /// </summary>
+    internal const string NoSpecificationAssemblies =
+        "No specification assemblies were read, so Specified and UnclaimedRule count only the specifications declared in the model. Pass --specs <built spec assembly> to link the others.";
+
     /// <summary>One slice, as the lines the report shows for it.</summary>
     public sealed record SliceReport(string Domain, string Chapter, string Heading, IReadOnlyList<string> Facts,
         IReadOnlyList<string> Hotspots, bool Implemented, bool Specified);
@@ -45,8 +53,12 @@ public static class EventModelReport
             .ToList();
     }
 
-    /// <summary>The model as plain indented text, for a terminal that is not one.</summary>
-    public static string Plain(EventModelDescriptor model, EventModelReportFilter? filter = null)
+    /// <summary>
+    ///     The model as plain indented text, for a terminal that is not one. GH-6488: pass
+    ///     <c>specificationAssembliesRead: false</c> when no specification assembly was linked, and the report says so
+    ///     above its summary and heads the Specified column "Specified (declared links only)".
+    /// </summary>
+    public static string Plain(EventModelDescriptor model, EventModelReportFilter? filter = null, bool specificationAssembliesRead = true)
     {
         var slices = Slices(model, filter);
         var writer = new StringWriter();
@@ -75,12 +87,21 @@ public static class EventModelReport
         }
 
         writer.WriteLine();
-        foreach (var line in summary(slices)) writer.WriteLine(line);
+        if (!specificationAssembliesRead)
+        {
+            writer.WriteLine(NoSpecificationAssemblies);
+            writer.WriteLine();
+        }
+
+        foreach (var line in summary(slices, specificationAssembliesRead)) writer.WriteLine(line);
         return writer.ToString();
     }
 
-    /// <summary>The model as a Spectre.Console tree and a summary table, for a terminal.</summary>
-    public static void Write(IAnsiConsole console, EventModelDescriptor model, EventModelReportFilter? filter = null)
+    /// <summary>
+    ///     The model as a Spectre.Console tree and a summary table, for a terminal. <c>specificationAssembliesRead</c>
+    ///     as for <see cref="Plain" />.
+    /// </summary>
+    public static void Write(IAnsiConsole console, EventModelDescriptor model, EventModelReportFilter? filter = null, bool specificationAssembliesRead = true)
     {
         var slices = Slices(model, filter);
         var tree = new Tree($"[bold]Event Model '{Markup.Escape(model.Name)}'[/]: {slices.Count} slice(s)");
@@ -109,7 +130,13 @@ public static class EventModelReport
         console.Write(tree);
         console.WriteLine();
 
-        var table = new Table().AddColumns("Chapter", "Slices", "Implemented", "Specified", "Hotspots");
+        if (!specificationAssembliesRead)
+        {
+            console.WriteLine(NoSpecificationAssemblies);
+            console.WriteLine();
+        }
+
+        var table = new Table().AddColumns("Chapter", "Slices", "Implemented", specifiedColumn(specificationAssembliesRead), "Hotspots");
         foreach (var chapter in slices.GroupBy(x => x.Chapter))
         {
             table.AddRow(Markup.Escape(chapter.Key), chapter.Count().ToString(), chapter.Count(x => x.Implemented).ToString(),
@@ -119,9 +146,13 @@ public static class EventModelReport
         console.Write(table);
     }
 
-    private static IEnumerable<string> summary(IReadOnlyList<SliceReport> slices)
+    // GH-6488: without a spec assembly only the declared links can be counted, and the column says so
+    private static string specifiedColumn(bool specificationAssembliesRead)
+        => specificationAssembliesRead ? "Specified" : "Specified (declared links only)";
+
+    private static IEnumerable<string> summary(IReadOnlyList<SliceReport> slices, bool specificationAssembliesRead)
     {
-        yield return "Chapter | Slices | Implemented | Specified | Hotspots";
+        yield return $"Chapter | Slices | Implemented | {specifiedColumn(specificationAssembliesRead)} | Hotspots";
         foreach (var chapter in slices.GroupBy(x => x.Chapter))
         {
             yield return $"{chapter.Key} | {chapter.Count()} | {chapter.Count(x => x.Implemented)} | {chapter.Count(x => x.Specified)} | {chapter.Sum(x => x.Hotspots.Count)}";

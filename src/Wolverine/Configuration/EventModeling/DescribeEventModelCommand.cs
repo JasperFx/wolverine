@@ -156,6 +156,9 @@ public class DescribeEventModelCommand : JasperFxAsyncCommand<DescribeEventModel
             }
 
             var filter = new EventModelReportFilter(input.ChapterFlag, input.DomainFlag, input.HotspotsOnlyFlag);
+
+            // GH-6488: without --specs the report says so, rather than read as an application with no specifications
+            var specificationAssembliesRead = input.SpecsFlag.Count > 0;
             string? text = null;
             if (input.Exporting)
             {
@@ -165,7 +168,7 @@ public class DescribeEventModelCommand : JasperFxAsyncCommand<DescribeEventModel
             }
             else if (input.OutFlag.IsNotEmpty() || Console.IsOutputRedirected)
             {
-                text = EventModelReport.Plain(model, filter);
+                text = EventModelReport.Plain(model, filter, specificationAssembliesRead);
             }
 
             if (input.OutFlag.IsNotEmpty())
@@ -184,7 +187,7 @@ public class DescribeEventModelCommand : JasperFxAsyncCommand<DescribeEventModel
             }
             else
             {
-                EventModelReport.Write(AnsiConsole.Console, model, filter);
+                EventModelReport.Write(AnsiConsole.Console, model, filter, specificationAssembliesRead);
             }
 
             return true;

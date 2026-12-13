@@ -693,6 +693,19 @@ dotnet run -- event-model --specs ../Orders.Specs/bin/Debug/net10.0/Orders.Specs
 Several spec assemblies go after a single `--specs`. A path that does not exist fails the command; an assembly
 with no manifest is reported and skipped.
 
+Without `--specs`, no spec assembly is read, and a slice carries only the specifications its declaration links with
+`LinksToSpecification`. `describe-event-model` says so in one line above its summary and heads the summary's column
+`Specified (declared links only)`:
+
+```
+No specification assemblies were read, so Specified and UnclaimedRule count only the specifications declared in the model. Pass --specs <built spec assembly> to link the others.
+
+Chapter | Slices | Implemented | Specified (declared links only) | Hotspots
+```
+
+The `UnclaimedRule` hotspots keep their text, so a rule that only a specification in an unread assembly claims still
+shows as unclaimed. `event-model` writes the model as it is, with no notice.
+
 A specification can carry its *body* <Badge type="tip" text="7.0" /> -- the example it states: the events given,
 the one act (a message received or published, an HTTP request, a query, time passing, the scheduled messages
 executing) and the outcomes (events, a read model, a message sent or scheduled, a refusal, a consistency boundary,
