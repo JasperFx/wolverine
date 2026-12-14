@@ -36,8 +36,8 @@ public static class SagaQueryCriteria
 
     /// <summary>
     /// GH-5558. Split the tenant off <paramref name="options" /> for a query that can scope to a tenant, such as
-    /// <see cref="ISagaIdleDiagnostics" />, or a document store's
-    /// <see cref="ISagaStoreDiagnostics.QuerySagasAsync(string, DocumentQueryOptions, CancellationToken)" /> (GH-6514).
+    /// <see cref="ISagaIdleDiagnostics" />, or <see cref="ISagaStoreDiagnostics.QuerySagasAsync(string, DocumentQueryOptions, CancellationToken)" />
+    /// on a storage that can scope to a tenant (GH-6514, GH-6540).
     /// The tenant comes back normalized: null for the default tenant.
     /// </summary>
     public static (string? TenantId, DocumentQueryOptions Options) TakeTenant(DocumentQueryOptions options)
