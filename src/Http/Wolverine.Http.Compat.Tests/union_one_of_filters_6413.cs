@@ -19,14 +19,15 @@ public class union_one_of_filters_6413
     {
         var services = new ServiceCollection();
         services.AddSwaggerGen();
-        var provider = services.BuildServiceProvider();
+        using var provider = services.BuildServiceProvider();
+        var registered = OpenApiGeneratorDetection.Registered(provider).ShouldNotBeNull();
 
-        OpenApiGeneratorDetection.WithoutUnionOneOf(provider, OpenApiGenerators.Swashbuckle).ShouldBeNull();
-        OpenApiGeneratorDetection.WithoutUnionOneOf(provider, OpenApiGenerators.Swashbuckle | OpenApiGenerators.NSwag)
+        OpenApiGeneratorDetection.WithoutUnionOneOf(registered, OpenApiGenerators.Swashbuckle).ShouldBeNull();
+        OpenApiGeneratorDetection.WithoutUnionOneOf(registered, OpenApiGenerators.Swashbuckle | OpenApiGenerators.NSwag)
             .ShouldBeNull();
 
         // Naming a different generator lifts nothing
-        OpenApiGeneratorDetection.WithoutUnionOneOf(provider, OpenApiGenerators.NSwag).ShouldBe("Swashbuckle");
+        OpenApiGeneratorDetection.WithoutUnionOneOf(registered, OpenApiGenerators.NSwag).ShouldBe("Swashbuckle");
     }
 
     [Fact]

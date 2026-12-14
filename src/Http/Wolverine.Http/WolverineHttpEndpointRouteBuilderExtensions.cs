@@ -330,7 +330,13 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
         options.Endpoints.ApplyCorrelationIdHeaderToAllEndpoints = options.ApplyCorrelationIdHeaderToAllEndpoints;
         options.Endpoints.UserNameClaimType = options.UserNameClaimType;
         options.Endpoints.OpenApiNaming = options.OpenApiNaming;
-        options.Endpoints.UnionSharedStatusCodesRefusedBy = Resources.OpenApiGeneratorDetection.WithoutUnionOneOf(serviceProvider, options.UnionOneOfFiltersRegistered);
+        var registered = Resources.OpenApiGeneratorDetection.Registered(serviceProvider);
+        options.Endpoints.UnionSharedStatusCodesRefusedBy = Resources.OpenApiGeneratorDetection.WithoutUnionOneOf(
+            registered.GetValueOrDefault(), options.UnionOneOfFiltersRegistered);
+#if NET11_0_OR_GREATER
+        // NSwag 14 emits QUERY in a 3.0 document. Every generator on the host shares ApiExplorer.
+        options.Endpoints.DescribeQuery = registered.HasValue && !registered.Value.HasFlag(Resources.OpenApiGenerators.NSwag);
+#endif
         options.Endpoints.DiscoverEndpoints(options);
 
         // GH-6419. In TypeLoadMode.Static, the pre-built endpoint types are asserted (and the handlers built) when

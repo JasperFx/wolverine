@@ -1,9 +1,7 @@
 using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Wolverine.Http.Resources;
 
 namespace Wolverine.Http;
 
@@ -12,19 +10,11 @@ internal class WolverineApiDescriptionProvider : IApiDescriptionProvider
     private readonly WolverineHttpOptions _options;
     private readonly ILogger<WolverineApiDescriptionProvider> _logger;
 
-    // Swashbuckle 10 rejects QUERY and fails generation for the entire document.
-    private readonly bool _omitQuery = true;
-
     public WolverineApiDescriptionProvider(WolverineHttpOptions options,
-        ILogger<WolverineApiDescriptionProvider> logger, IServiceProvider services)
+        ILogger<WolverineApiDescriptionProvider> logger)
     {
         _options = options;
         _logger = logger;
-#if NET11_0_OR_GREATER
-        // NSwag 14 writes QUERY as a standard operation in a 3.0 document. All generators share ApiExplorer.
-        _omitQuery = services.GetService<IServiceProviderIsService>() is not { } registrations ||
-                     OpenApiGeneratorDetection.HasNSwag(registrations);
-#endif
     }
 
     public void OnProvidersExecuting(ApiDescriptionProviderContext context)
@@ -56,7 +46,7 @@ internal class WolverineApiDescriptionProvider : IApiDescriptionProvider
 
             foreach (var httpMethod in chain.HttpMethods)
             {
-                if (_omitQuery && string.Equals(httpMethod, "QUERY", StringComparison.OrdinalIgnoreCase))
+                if (!graph.DescribeQuery && string.Equals(httpMethod, "QUERY", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }

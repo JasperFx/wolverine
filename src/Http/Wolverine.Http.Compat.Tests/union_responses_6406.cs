@@ -166,7 +166,9 @@ public class union_responses_6406_with_swashbuckle
         var services = new ServiceCollection();
         services.AddSwaggerGen();
 
-        OpenApiGeneratorDetection.WithoutUnionOneOf(services.BuildServiceProvider()).ShouldBe("Swashbuckle");
+        using var provider = services.BuildServiceProvider();
+        var registered = OpenApiGeneratorDetection.Registered(provider).ShouldNotBeNull();
+        OpenApiGeneratorDetection.WithoutUnionOneOf(registered).ShouldBe("Swashbuckle");
     }
 
     [Fact]
@@ -175,7 +177,9 @@ public class union_responses_6406_with_swashbuckle
         var services = new ServiceCollection();
         services.AddOpenApi();
 
-        OpenApiGeneratorDetection.WithoutUnionOneOf(services.BuildServiceProvider()).ShouldBeNull();
+        using var provider = services.BuildServiceProvider();
+        var registered = OpenApiGeneratorDetection.Registered(provider).ShouldNotBeNull();
+        OpenApiGeneratorDetection.WithoutUnionOneOf(registered).ShouldBeNull();
     }
 }
 
