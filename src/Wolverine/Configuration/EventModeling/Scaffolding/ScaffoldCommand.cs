@@ -144,6 +144,7 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                 : options.ApplicationAssembly?.GetName().Name ?? "App";
             var resolveType = TypeResolver.For(options, model);
             var wolverineHttp = await mapsWolverineHttpEndpointsAsync(host.Services);
+            var streamIdentity = StreamIdentityOf(host.Services);
 
             var plan = SliceScaffolder.Plan(model, new SliceScaffoldOptions
             {
@@ -154,7 +155,8 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                 MultiStreamProjectionBase = multiStreamProjectionBaseOf(host.Services),
                 WolverineHttp = wolverineHttp,
                 StrongTypedIds = input.StrongTypedIdsFlag,
-                RegisteredTagTypes = RegisteredTagTypesOf(host.Services)
+                RegisteredTagTypes = RegisteredTagTypesOf(host.Services),
+                StreamIdentity = streamIdentity
             });
 
             // What only writing the files finds out, reported like any other notice
@@ -227,6 +229,7 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                     ResolveType = resolveType,
                     WolverineHttp = wolverineHttp,
                     Store = storeOf(host.Services),
+                    StreamIdentity = streamIdentity,
                     DryRun = input.DryRunFlag
                 });
 
@@ -463,6 +466,22 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
             "Fisher" => "fisher",
             _ => null
         };
+
+    // GH-6531: how the host's event store keys its streams, so a stream nothing else names an identity for is keyed the
+    // way the store will key it. Null when the host has no event store, or one that cannot say
+    internal static JasperFx.Events.StreamIdentity? StreamIdentityOf(IServiceProvider services)
+    {
+        if (services.GetServices<JasperFx.Events.IEventStore>().FirstOrDefault() is not { } store) return null;
+
+        try
+        {
+            return store.StreamIdentity;
+        }
+        catch (NotSupportedException)
+        {
+            return null;
+        }
+    }
 
     // GH-6379: the tag types the host's event stores register already, so the register-dcb-tags notice leaves them
     // out. Null when the host has no event store that exposes its registry, and the notice then lists every tag type

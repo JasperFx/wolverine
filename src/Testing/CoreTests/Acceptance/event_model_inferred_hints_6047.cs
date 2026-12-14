@@ -228,7 +228,7 @@ public class event_model_inferred_hints_6047
                                  rule: A cancelled appointment stays cancelled  (no examples)
                                  examples with no rule: ConfirmAppointment/twice
                                  question: Can a volunteer confirm their own home check?
-                           """);
+                           """.ReplaceLineEndings("\n"));
 
         // The question is a Prose hotspot said as one; the rule nobody has an example for is a rule hotspot
         text.ShouldContain("! Question: Can a volunteer confirm their own home check?");

@@ -806,6 +806,8 @@ public class event_model_emspec_6007
 
         succeeded.ShouldBeTrue(output);
         // GH-6084: the host logs to standard error while an export is on standard output (Bug_6084_describe_event_model_export_alone)
+        // GH-6522: the console writes the platform's line endings, \r\n on Windows
+        output = output.ReplaceLineEndings("\n");
         var json = output[output.IndexOf("{\n", StringComparison.Ordinal)..];
         var export = JsonNode.Parse(json)!.AsObject();
         titles(slice(export, "RenameThing"), "commands").ShouldBe(["RenameThing"]);

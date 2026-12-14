@@ -528,7 +528,7 @@ dotnet run -- event-model --json ./out.json --name Orders
 | `-n`, `--name <model>` | Which of the application's Event Models to export, when it hosts more than one. Without it, several models are folded into one, with a `ModelCollapse` hotspot and a line saying so |
 | `--format json\|mermaid\|emspec` | The descriptor (the default), a [Mermaid diagram](#drawing-the-model-as-a-mermaid-diagram) or [EM Spec JSON](#writing-the-model-as-em-spec-json) |
 | `-o`, `--output <file>` | The file to write, whatever the format; `event-model.json`, `event-model.mmd` or `event-model.emspec.json` by default |
-| `-u`, `--url <url>` | [Publish](#publishing-to-a-monitor) the descriptor to a monitor with an HTTP PUT, instead of or as well as writing it. The console's address is enough: a URL with no path gets `/api/event-model` |
+| `-u`, `--url <url>` | [Publish](#publishing-to-a-monitor) the descriptor to a monitor with an HTTP PUT, instead of or as well as writing it. The console's address is enough: a URL with no path, or the canvas page's `/event-model`, gets `/api/event-model` |
 | `--specs <dll> [<dll> ...]` | [Link slices to their specifications](#linking-slices-to-their-specifications) from built spec assemblies |
 
 Every `EventModelDefinition` subclass in the application's assemblies is registered for you (GH-4916), from the
@@ -1078,8 +1078,10 @@ dotnet watch run -- event-model --url http://localhost:5525
 
 `--url` takes the console's address, as the browser shows it. A URL with no path gets the console's Event Model
 endpoint, `/api/event-model`, the way Bobcat's `watch-event-model` and `import-event-model` add it, so the command
-above PUTs to `http://localhost:5525/api/event-model`. A URL with a path is used as given, so the endpoint's full URL
-works too.
+above PUTs to `http://localhost:5525/api/event-model`. So does the canvas page's own URL,
+`http://localhost:5525/event-model`, which is what the browser shows while the canvas is open. Any other URL with a
+path is used as given, so the endpoint's full URL works too, and it is the one to give for a console served under a
+base path, such as `https://host/bobcat/api/event-model`.
 
 The two flags compose. `--url` on its own publishes and writes nothing; add `--json` and you get both, with
 the file and the request body byte-for-byte identical:
@@ -1092,7 +1094,8 @@ dotnet run -- event-model --url http://localhost:5525 --json ./out.json  # publi
 Wolverine takes **no reference on the monitor** -- apart from that default path, this is an HTTP PUT to whatever
 URL you name, so anything that accepts the descriptor works. A monitor that is down fails with a one-line message
 and a non-zero exit rather than a stack trace, because under `dotnet watch` a console you have not started yet is
-the ordinary case and must not look like a crash. A 404 from a URL with a path says what `--url` has to name.
+the ordinary case and must not look like a crash. A 404 from a URL with a path says what `--url` has to name, keeping
+the path you gave, so a console under `https://host/bobcat` is pointed at `https://host/bobcat/api/event-model`.
 
 ::: tip
 Note that the rebuild has to come from `dotnet watch`, not from a `--watch` flag on the command. The command's
@@ -1400,7 +1403,7 @@ style, so the same code runs on the in-memory prototyping store, Marten, Polecat
 | an aggregate or view that **already exists** | the `Apply` methods it is missing, added to the end of its class |
 | a single-stream `View` <Badge type="tip" text="7.0" /> | an `EDIT` notice (`register-view-projection`) to register the view with the event store, `opts.Projections.Snapshot<T>(SnapshotLifecycle.Async)`; the slice stays declared-only until a projection of the view is registered, so the notice comes back on every run until then. A `View` that declares neither and folds only events DCB slices append is a multi-stream view instead, with an `IdentityFromTag<TTag>()` hint <!-- Jeremy to review --> |
 | any other role declared **by name** | a `public record` stub to give fields |
-| `--strong-typed-ids`, or `model.Aggregate<T>().IdentifiedBy<TId>()` | a `public readonly record struct TId(Guid Value) : IParsable<TId>` with a `System.Text.Json` converter that writes the bare Guid, threaded through the aggregate's `Id`, its commands, stream starts and queries; a declared identity wins over the flag, an aggregate class that already exists keeps its own `Id` (with a notice), and a `string` identity is a natural key the command carries. A stream start reads it from the member the aggregate handler workflow reads a stream id from at runtime: `[Identity]`, then `{Aggregate}Id` or `Id`, then the one member of the aggregate's strong-typed id. A command with none of them gets a TODO and a `missing-stream-id-member` warning |
+| `--strong-typed-ids`, or `model.Aggregate<T>().IdentifiedBy<TId>()` | a `public readonly record struct TId(Guid Value) : IParsable<TId>` with a `System.Text.Json` converter that writes the bare Guid, threaded through the aggregate's `Id`, its commands, stream starts and queries; a declared identity wins over the flag, an aggregate class that already exists keeps its own `Id` (with a notice), and a `string` identity, a stream keyed by a string, is a key the command carries. With neither a declared identity nor an aggregate class with an `Id`, an event store configured with `StreamIdentity.AsString` keys the stream by a string too, ahead of the flag (with a `store-keys-streams-by-string` notice when the flag is on) <Badge type="tip" text="7.2" />. A stream start reads the key from the member the aggregate handler workflow reads a stream id from at runtime: `[Identity]`, then `{Aggregate}Id`, then `Id`, each only when its type is the stream id's, then the one member of the stream's strong-typed id, found by its type even before the aggregate class is written. A command with none of them gets a TODO and a `missing-stream-id-member` warning |
 | a command or event declared **by name** | a command stub carries the stream it identifies as `Id`, or `{Aggregate}Id` each when it identifies several; an event carries ids only in a multi-stream or DCB slice |
 | `.Refuses("Course is full")` <Badge type="tip" text="7.0" /> | one guard per reason in the handler skeleton, the message in place: in an HTTP endpoint's `Validate`, `if (courseIsFull) return new ProblemDetails { Detail = "Course is full", Status = 400 };`; in a message handler's `Handle`, `if (courseIsFull) throw new InvalidOperationException("Course is full");`. Each `courseIsFull` is a local set to `false` with a TODO, because the rule is the one thing the model cannot say |
 
@@ -1531,9 +1534,10 @@ each pattern gets the shape that command gives it:
 | A query | `WhenReading<T>` at the route the `[WolverineGet]` skeleton gets, or `WhenReceived` of the query message |
 
 A stream a specification arranges gets a local for its id: `var theAppointment = Guid.CreateVersion7();`, or a string
-such as `var theCustomer = "customer-1";` when the application keys the stream by a natural key. That is read as
+such as `var theCustomer = "customer-1";` when the application keys the stream by a string. That is read as
 `scaffold` reads it for the handler: the `IdentifiedBy<TId>()` the model declares for the aggregate, else the `Id` of
-the aggregate's class, with a strong-typed id over a string counting as a string.
+the aggregate's class, with a strong-typed id over a string counting as a string, else the event store's own
+`StreamIdentity`, so a store configured with `StreamIdentity.AsString` arranges a string.
 
 No step names a value or a member, because a declaration has none to give, and that is why every one is written
 `[BobcatSpec(Pending = true)]`: it compiles, it is reported skipped as pending rather than failing, and Bobcat's
