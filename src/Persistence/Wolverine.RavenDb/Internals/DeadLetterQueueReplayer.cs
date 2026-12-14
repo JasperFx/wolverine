@@ -138,6 +138,7 @@ public class DeadLetterQueueReplayer : BackgroundService
             var envelope = EnvelopeSerializer.Deserialize(letter.Body);
             envelope.Status = EnvelopeStatus.Incoming;
             envelope.OwnerId = 0;
+            envelope.Attempts = 0;
             var incoming = new IncomingMessage(envelope, _messageStore);
             await session.StoreAsync(incoming, token);
             session.Delete(letter);

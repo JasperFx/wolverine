@@ -8,6 +8,7 @@ using Shouldly;
 using Wolverine;
 using Wolverine.Attributes;
 using Wolverine.ComplianceTests;
+using Wolverine.Persistence.Durability.DeadLetterManagement;
 using Wolverine.RavenDb;
 using Wolverine.RavenDb.Internals;
 using Wolverine.Runtime.Serialization;
@@ -147,6 +148,7 @@ public class DeadLetterReplayTests(DatabaseFixture fixture)
             var incoming = await waitForIncoming(store, messages.IdentityFor(backlog));
             incoming.Status.ShouldBe(EnvelopeStatus.Incoming);
             incoming.OwnerId.ShouldBe(0);
+            incoming.Attempts.ShouldBe(0);
             incoming.Read().Data.ShouldBe(new byte[] { 9, 8, 7 });
             (await messages.DeadLetters.DeadLetterEnvelopeByIdAsync(backlog.Id)).ShouldBeNull();
             await first.StopAsync(token);
@@ -159,22 +161,32 @@ public class DeadLetterReplayTests(DatabaseFixture fixture)
         await second.StopAsync(token);
     }
 
-    [Fact]
-    public async Task TheRecoveredMessageReachesTheHandlerWithTheEditedBody()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("edited")]
+    public async Task ReplayStartsAtAttemptOneWithTheRequestedBody(string? replacement)
     {
         using var store = fixture.StartRavenStore();
         var messages = new RavenDbMessageStore(store, new WolverineOptions());
         var envelope = new Envelope(new ReplayMessage("original"))
         {
+            Attempts = 3,
             Destination = new Uri("stub://inbox"),
             ContentType = EnvelopeConstants.JsonContentType,
             Data = JsonSerializer.SerializeToUtf8Bytes(new ReplayMessage("original"))
         };
         await messages.Inbox.MoveToDeadLetterStorageAsync(envelope, new InvalidOperationException());
-        await messages.DeadLetters.EditAndReplayAsync(envelope.Id,
-            JsonSerializer.SerializeToUtf8Bytes(new ReplayMessage("edited")), token);
+        if (replacement == null)
+        {
+            await messages.DeadLetters.ReplayMatchingAsync(new DeadLetterEnvelopeQuery([envelope.Id]), token);
+        }
+        else
+        {
+            await messages.DeadLetters.EditAndReplayAsync(envelope.Id,
+                JsonSerializer.SerializeToUtf8Bytes(new ReplayMessage(replacement)), token);
+        }
 
-        var handled = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handled = new TaskCompletionSource<(string Value, int Attempts)>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
@@ -188,7 +200,9 @@ public class DeadLetterReplayTests(DatabaseFixture fixture)
                 opts.Discovery.DisableConventionalDiscovery().IncludeType(typeof(ReplayMessageHandler));
             }).StartAsync(token);
 
-        (await handled.Task.WaitAsync(TimeSpan.FromSeconds(15), token)).ShouldBe("edited");
+        var result = await handled.Task.WaitAsync(TimeSpan.FromSeconds(15), token);
+        result.Value.ShouldBe(replacement ?? "original");
+        result.Attempts.ShouldBe(1);
         await host.StopAsync(token);
     }
 
@@ -338,8 +352,9 @@ public record ReplayMessage(string Value);
 [WolverineIgnore]
 public static class ReplayMessageHandler
 {
-    public static void Handle(ReplayMessage message, TaskCompletionSource<string> handled)
+    public static void Handle(ReplayMessage message, Envelope envelope,
+        TaskCompletionSource<(string Value, int Attempts)> handled)
     {
-        handled.TrySetResult(message.Value);
+        handled.TrySetResult((message.Value, envelope.Attempts));
     }
 }
