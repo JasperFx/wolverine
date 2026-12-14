@@ -1184,6 +1184,66 @@ public class event_model_scaffold_4832
         result.Files.Single(x => x.RelativePath == Path.Combine("Features", "Ticket.cs")).Code.ShouldContain("public TicketCode Id { get; set; }");
     }
 
+    // GH-6505: a natural key named in the domain's own words, StationId for a ChargingStation stream. The scaffold finds
+    // the member the way the aggregate handler workflow does at runtime: [Identity], then {Aggregate}Id or Id, then the
+    // one member of the aggregate's strong-typed id
+    [Fact]
+    public void a_natural_key_stream_start_reads_the_member_marked_identity()
+    {
+        var result = plan(declared(m => m.Command<RegisterChargingStation>().TriggeredBy(TriggerKind.MessageHandler)
+            .StartsStream<ChargingStation>().Emits<ChargingStationRegistered>()));
+        var code = result.Files.Single(x => x.RelativePath.EndsWith("RegisterChargingStation.cs")).Code;
+
+        code.ShouldContain("//     var id = command.StationId;");
+        code.ShouldContain("//     return Storage.StartStream<ChargingStation>(id, new ChargingStationRegistered(...));");
+        code.ShouldNotContain("ChargingStationId");
+        result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.MissingStreamIdMember);
+
+        ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void the_member_marked_identity_wins_over_a_member_named_id_as_it_does_at_runtime()
+    {
+        var result = plan(declared(m => m.Command<RegisterChargingStationWithId>().TriggeredBy(TriggerKind.MessageHandler)
+            .StartsStream<ChargingStation>().Emits<ChargingStationRegistered>()));
+        var code = result.Files.Single(x => x.RelativePath.EndsWith("RegisterChargingStationWithId.cs")).Code;
+
+        code.ShouldContain("//     var id = command.StationId;");
+        result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.MissingStreamIdMember);
+    }
+
+    [Fact]
+    public void a_strong_typed_natural_key_is_found_by_its_type_as_it_is_at_runtime()
+    {
+        var result = plan(declared(m => m.Command<AssignLocker>().TriggeredBy(TriggerKind.MessageHandler)
+            .StartsStream<Locker>().Emits<LockerAssigned>()));
+        var code = result.Files.Single(x => x.RelativePath.EndsWith("AssignLocker.cs")).Code;
+
+        code.ShouldContain("//     var id = command.Code;");
+        code.ShouldContain("//     return Storage.StartStream<Locker>(id.Value, new LockerAssigned(...));");
+        result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.MissingStreamIdMember);
+
+        ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void a_natural_key_no_member_carries_is_a_warning_that_names_identity()
+    {
+        var result = plan(declared(m => m.Command<RegisterChargingStationByName>().TriggeredBy(TriggerKind.MessageHandler)
+            .StartsStream<ChargingStation>().Emits<ChargingStationRegistered>()));
+        var code = result.Files.Single(x => x.RelativePath.EndsWith("RegisterChargingStationByName.cs")).Code;
+
+        var warning = result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.MissingStreamIdMember);
+        warning.Kind.ShouldBe(ScaffoldNoticeKind.Warning);
+        warning.Message.ShouldContain("[Identity]");
+        warning.Message.ShouldContain("ChargingStationId");
+        code.ShouldContain("[Identity]");
+
+        // The skeleton is guidance in comments, so it still compiles
+        ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
+    }
+
     [Fact]
     public void a_declared_identity_by_name_is_written_even_without_the_flag()
     {
@@ -1423,6 +1483,31 @@ public record SeatReserved;
 
 // GH-4883: a strong-typed natural key
 public readonly record struct TicketCode(string Value);
+
+// GH-6505: a stream identified by a string, whose commands name the key in the domain's own words
+public class ChargingStation
+{
+    public string Id { get; set; } = "";
+}
+
+public record RegisterChargingStation([property: JasperFx.Identity] string StationId, string OperatorId, string Name);
+
+public record RegisterChargingStationWithId(string Id, [property: JasperFx.Identity] string StationId);
+
+public record RegisterChargingStationByName(string StationName);
+
+public record ChargingStationRegistered(string StationId);
+
+public readonly record struct LockerCode(string Value);
+
+public class Locker
+{
+    public LockerCode Id { get; set; }
+}
+
+public record AssignLocker(LockerCode Code, string Owner);
+
+public record LockerAssigned(LockerCode Code);
 
 public class SeatAvailability
 {

@@ -447,15 +447,25 @@ internal record AggregateHandling(IDataRequirement Requirement)
     [UnconditionalSuppressMessage("Trimming", "IL2070",
         Justification = "Handler/command/model types come from handler discovery, which already roots them; this is the dynamic codegen path. See docs/guide/aot.md.")]
     internal static MemberInfo? TryDetermineAggregateIdMember(Type aggregateType, Type commandType)
+        => TryDetermineAggregateIdMember(aggregateType.Name, aggregateType, commandType);
+
+    /// <summary>
+    ///     The same rule by the aggregate's name, for the <c>scaffold</c> command, which writes code against a command
+    ///     before the aggregate's class may exist (GH-6505). Without <paramref name="aggregateType" /> there is no
+    ///     strong typed id to look for, so only <c>[Identity]</c> and the two names apply.
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Handler/command/model types come from handler discovery, which already roots them; this is the dynamic codegen path. See docs/guide/aot.md.")]
+    internal static MemberInfo? TryDetermineAggregateIdMember(string aggregateName, Type? aggregateType, Type commandType)
     {
-        var conventionalMemberName = $"{aggregateType.Name}Id";
+        var conventionalMemberName = $"{aggregateName}Id";
 
         // Fall back: if the aggregate uses a strong typed ID, look for a single
         // property of that exact type on the command
         return commandType.GetMembers().FirstOrDefault(IsMarkedAsIdentity)
                ?? commandType.GetMembers().FirstOrDefault(x =>
                    x.Name.EqualsIgnoreCase(conventionalMemberName) || x.Name.EqualsIgnoreCase("Id"))
-               ?? TryFindStrongTypedIdMember(aggregateType, commandType);
+               ?? (aggregateType is null ? null : TryFindStrongTypedIdMember(aggregateType, commandType));
     }
 
     /// <summary>
