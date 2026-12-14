@@ -10,6 +10,12 @@ namespace Wolverine.Http.Compat.Tests;
 
 public record CompatDto(string Name);
 
+public static class QueryEndpoint
+{
+    [WolverineQuery("/compat/search")]
+    public static CompatDto Search(CompatDto query) => query;
+}
+
 public class CompatForm
 {
     public string? Name { get; set; }

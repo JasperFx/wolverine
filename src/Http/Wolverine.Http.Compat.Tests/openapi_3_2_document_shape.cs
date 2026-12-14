@@ -4,6 +4,8 @@ using Alba;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi;
+using Swashbuckle.AspNetCore.Swagger;
+using Wolverine.Http.Resources;
 using Wolverine.Http.Commands;
 
 namespace Wolverine.Http.Compat.Tests;
@@ -53,6 +55,59 @@ public class openapi_3_2_document_shape : IAsyncLifetime
     }
 
     [Fact]
+    public async Task swashbuckle_describes_query_on_net11()
+    {
+        await using var host = await CompatHost.For(
+            configureServices: services =>
+            {
+                services.AddEndpointsApiExplorer();
+                services.AddSwaggerGen(options => options.OperationFilter<UnionOneOfOperationFilter>());
+            },
+            configureHttp: options => options.UnionOneOfFiltersRegistered = OpenApiGenerators.Swashbuckle);
+
+        var document = host.Services.GetRequiredService<ISwaggerProvider>().GetSwagger("v1");
+        document.Paths["/compat/search"].Operations!.ContainsKey(HttpMethod.Query).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task a_host_with_nswag_omits_query_from_both_documents()
+    {
+        await using var host = await CompatHost.For(
+            configureServices: services =>
+            {
+                services.AddOpenApi(options => options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_2);
+                services.AddOpenApiDocument();
+            },
+            configureApp: app =>
+            {
+                app.MapOpenApi();
+                app.UseOpenApi();
+            },
+            configureHttp: options => options.UnionOneOfFiltersRegistered = OpenApiGenerators.NSwag);
+
+        foreach (var url in new[] { "/openapi/v1.json", "/swagger/v1/swagger.json" })
+        {
+            using var document = JsonDocument.Parse(await host.GetAsText(url));
+            var paths = document.RootElement.GetProperty("paths");
+            paths.TryGetProperty("/compat/csrf/get", out _).ShouldBeTrue();
+            paths.TryGetProperty("/compat/search", out _).ShouldBeFalse();
+        }
+    }
+
+    [Theory]
+    [InlineData("v1", "query")]
+    [InlineData("v31", "QUERY")]
+    public async Task query_retains_its_request_and_response(string document, string method)
+    {
+        using var json = JsonDocument.Parse(await _host.GetAsText($"/openapi/{document}.json"));
+        var path = json.RootElement.GetProperty("paths").GetProperty("/compat/search");
+        var operation = method == "query" ? path.GetProperty(method) :
+            path.GetProperty("x-oai-additionalOperations").GetProperty(method);
+        operation.GetProperty("requestBody").GetProperty("content").TryGetProperty("application/json", out _).ShouldBeTrue();
+        operation.GetProperty("responses").GetProperty("200").GetProperty("content").TryGetProperty("application/json", out _).ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task every_wolverine_operation_is_described_the_same_as_in_3_1()
     {
         var v32 = await _host.GetAsText("/openapi/v1.json");
@@ -77,7 +132,8 @@ public class openapi_3_2_document_shape : IAsyncLifetime
         var list = new List<string>();
         foreach (var path in document.RootElement.GetProperty("paths").EnumerateObject())
         {
-            foreach (var operation in path.Value.EnumerateObject())
+            foreach (var operation in path.Value.EnumerateObject().SelectMany(property =>
+                         property.Name == "x-oai-additionalOperations" ? property.Value.EnumerateObject().ToArray() : [property]))
             {
                 var content = operation.Value.TryGetProperty("requestBody", out var body)
                     ? string.Join(",", body.GetProperty("content").EnumerateObject().Select(x => x.Name))

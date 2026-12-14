@@ -229,13 +229,12 @@ endpoint that reads the database free of transactional middleware, take Marten's
 when using EF Core.
 :::
 
-::: warning OpenAPI limitation
-`QUERY` only became a first-class operation in **OpenAPI 3.2**. The OpenAPI 3.1 document produced by the
-Swashbuckle / `Microsoft.OpenApi` stack cannot represent it, so -- matching ASP.NET Core's own behavior on
-OpenAPI 3.1 -- Wolverine **gracefully omits `QUERY` endpoints from the generated OpenAPI document** rather
-than break generation for the rest of the application. The endpoints are fully routable and functional;
-they are simply not described in the OpenAPI 3.1 output. First-class OpenAPI documentation can follow once
-the underlying OpenAPI stack emits 3.2.
+::: tip OpenAPI documents
+On .NET 11, Microsoft.AspNetCore.OpenApi describes a `QUERY` endpoint under `query` in OpenAPI 3.2
+and under `x-oai-additionalOperations.QUERY` in OpenAPI 3.1. On .NET 10, Wolverine leaves the
+endpoint out of ApiExplorer because Swashbuckle 10 rejects this verb. Wolverine also omits it when
+NSwag is registered: NSwag 14 writes a `query` operation in an OpenAPI 3.0 document. This applies to
+every document on a mixed-generator host because they share ApiExplorer. The route works on both targets.
 :::
 
 ## The Current Time <Badge type="tip" text="6.28" />
