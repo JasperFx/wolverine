@@ -41,18 +41,29 @@ internal partial class PolecatPersistenceFrameProvider : IPersistenceFrameProvid
 
     public Type DetermineSagaIdType(Type sagaType, IServiceContainer container)
     {
-        var idProp = sagaType.GetProperty("Id", BindingFlags.Public | BindingFlags.Instance);
-        if (idProp == null) return typeof(Guid);
+        // GH-6552: the member Polecat maps as the identity -- [Identity], else Id -- rather than a property named Id
+        // only, so a document keyed by [Identity] public string Code reports string, not the Guid default
+        var idMember = identityMemberOf(sagaType);
+        if (idMember == null) return typeof(Guid);
 
-        // GH-3942: unwrap Nullable<T>, so the two stores agree on an aggregate's id type.
-        // Marten answers with the *configured document id type*, which is never nullable. Reflecting
-        // the property verbatim answered Nullable<AlertId> for `public AlertId? Id { get; set; }`,
-        // and WriteModelAttribute.FindIdentity treats that as non-primitive -- so it skipped the
-        // IdentifiedBy<T> escape hatch entirely and went looking for a Nullable<AlertId> member on
-        // the message, which exists nowhere. Every such chain failed to build under Polecat while
-        // the identical source worked under Marten.
-        return Nullable.GetUnderlyingType(idProp.PropertyType) ?? idProp.PropertyType;
+        var idType = idMember is PropertyInfo property ? property.PropertyType : ((FieldInfo)idMember).FieldType;
+
+        // GH-3942: unwrap Nullable<T>, so the stores agree on an aggregate's id type.
+        // For `public AlertId? Id { get; set; }` the member verbatim is Nullable<AlertId>, which
+        // WriteModelAttribute.FindIdentity treats as non-primitive, so it skipped the IdentifiedBy<T> escape hatch and
+        // went looking for a Nullable<AlertId> member on the message that exists nowhere.
+        return Nullable.GetUnderlyingType(idType) ?? idType;
     }
+
+    /// <summary>
+    ///     GH-6552. The member Polecat maps as the identity of <paramref name="entityType" />: an <c>[Identity]</c>
+    ///     member, else <c>Id</c>, by JasperFx's shared document identity convention.
+    /// </summary>
+    public MemberInfo? DetermineIdentityMember(Type entityType, IChain chain, IServiceContainer container)
+        => identityMemberOf(entityType);
+
+    private static MemberInfo? identityMemberOf(Type entityType)
+        => JasperFx.DocumentIdentity.FindIdMember(entityType, _ => true);
 
     /// <inheritdoc />
     /// <remarks>

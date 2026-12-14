@@ -82,6 +82,33 @@ mechanism, this would be using `IDocumentSession.LoadAsync<Todo2>(id)` to load t
 you were using EF Core and had an `Todo2DbContext` service registered in your system, it would
 be using `Todo2DbContext.FindAsync<Todo2>(id)`. 
 
+### Finding the identity value
+
+With no name given, as in `[Entity] Todo2 todo`, Wolverine looks for the identity value in the route values, the query
+string and the members of the message or request body, trying these names in order and using the first one it finds:
+
+1. `{EntityType}Id`, such as `Todo2Id`
+2. `Id`
+3. The member the store maps as the entity's identity <Badge type="tip" text="7.2" />. That's an `[Identity]` member on a
+   Marten, Polecat or Fisher document, or the configured identity on a Marten mapping, or the single primary key property
+   of an EF Core entity, such as `HasKey(x => x.BookingId)`.
+
+Each name counts only for a value of the entity's identity type, so a `string BookingId` on the message is passed over
+for a document keyed by a `Guid`. Name the value in the attribute, as in `[Entity("bookingId")]`, when none of these fit.
+
+```cs
+public class BookingLookup
+{
+    // Marten, Polecat and Fisher all map this as the identity
+    [Identity] public Guid BookingId { get; set; }
+    public int RoomNumber { get; set; }
+}
+
+// Found by the route value named for the mapped identity, with no name spelled out
+[WolverineGet("/api/bookings/{bookingId}/room")]
+public static BookingLookup Get([Entity] BookingLookup lookup) => lookup;
+```
+
 The same attribute works against a document stored as an Amazon S3 object, once its type is
 registered with `UseAmazonS3Persistence()` -- see the [Amazon S3 integration](/guide/durability/amazon-s3) --
 or as an Azure blob, once its type is registered with `UseAzureBlobStoragePersistence()` -- see the

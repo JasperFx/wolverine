@@ -131,6 +131,15 @@ public abstract class WolverineParameterAttribute : Attribute
     }
 
     protected bool tryFindIdentityVariable(IChain chain, ParameterInfo parameter, Type idType, out Variable variable)
+        => tryFindIdentityVariable(chain, parameter, idType, null, out variable);
+
+    /// <summary>
+    ///     Find the value to load an entity by: the attribute's argument name, then <c>{Type}Id</c>, then <c>Id</c>, and
+    ///     last (GH-6552) <paramref name="identityMemberName" />, the member the store maps as the entity's identity.
+    ///     Every name counts only for a value of <paramref name="idType" />.
+    /// </summary>
+    protected bool tryFindIdentityVariable(IChain chain, ParameterInfo parameter, Type idType,
+        string? identityMemberName, out Variable variable)
     {
         if (ArgumentName.IsNotEmpty())
         {
@@ -146,6 +155,14 @@ public abstract class WolverineParameterAttribute : Attribute
         }
         
         if (chain.TryFindVariable("Id", ValueSource, idType, out variable))
+        {
+            return true;
+        }
+
+        // GH-6552: the store's own name for the identity, such as [Identity] public Guid BookingId on BookingLookup,
+        // so a message or route carrying bookingId loads it with no name spelled out. Type-checked like every step
+        // above: a bookingId of another type is passed over. Last, so nothing that resolved before resolves differently.
+        if (identityMemberName.IsNotEmpty() && chain.TryFindVariable(identityMemberName, ValueSource, idType, out variable))
         {
             return true;
         }
