@@ -82,7 +82,9 @@ public interface ISagaStoreDiagnostics
     /// A storage that cannot honour a criterion throws <see cref="DocumentCriteriaNotSupportedException"/>;
     /// it never returns an unfiltered page. An unknown saga type reads as an empty page. Default-implemented
     /// so that a storage built against an older Wolverine still loads: the default throws
-    /// <see cref="NotSupportedException"/>.
+    /// <see cref="NotSupportedException"/>. GH-6514: the document stores (Marten, Polecat, Fisher) honour
+    /// <see cref="DocumentQueryOptions.TenantId"/>, reading the tenant's sagas where
+    /// <see cref="ReadSagaAsync(string, object, string?, CancellationToken)"/> reads them; the other storages refuse it.
     /// </remarks>
     Task<SagaQueryResult> QuerySagasAsync(string sagaTypeName, DocumentQueryOptions options, CancellationToken ct)
         => throw new NotSupportedException($"{GetType().FullName} does not support querying saga instances.");
