@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using ImTools;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
@@ -27,6 +28,15 @@ internal class ConjoinedTenantSource<T> : IDynamicTenantSource<string> where T :
     private readonly object _locker = new();
     private ITenantDatabaseRegistry? _registry;
     private ImHashMap<string, string> _active = ImHashMap<string, string>.Empty;
+
+    // GH-6526. _active and the disabled tenants change only under _ledger.SyncRoot, and a refresh never applies what it
+    // read from the tenants table over a tenant an add, disable, enable or remove changed after that read began
+    private readonly TenantChangeLedger _ledger = new();
+
+    /// <summary>
+    ///     GH-6526. This host's disabled tenants, which every context it builds is pinned to
+    /// </summary>
+    internal ConjoinedDisabledTenants Disabled { get; } = new();
 
     public ConjoinedTenantSource(IServiceProvider serviceProvider, ILogger<ConjoinedTenantSource<T>> logger)
     {
@@ -81,7 +91,7 @@ internal class ConjoinedTenantSource<T> : IDynamicTenantSource<string> where T :
     public ValueTask<string> FindAsync(string tenantId)
     {
         tenantId = options.Durability.TenantIdStyle.MaybeCorrectTenantId(tenantId);
-        if (ConjoinedTenancy.IsTenantDisabled(typeof(T), tenantId))
+        if (Disabled.Contains(tenantId))
         {
             // GH-4586: the tenant is registered, it was switched off -- say which
             throw new DisabledTenantException(tenantId);
@@ -93,17 +103,50 @@ internal class ConjoinedTenantSource<T> : IDynamicTenantSource<string> where T :
 
     public async Task RefreshAsync()
     {
+        var version = _ledger.Version;
         var assignments = await registry.LoadAllTenantConnectionStrings();
-        var active = ImHashMap<string, string>.Empty;
-        foreach (var assignment in assignments)
+        var connectionString = sharedConnectionString;
+
+        lock (_ledger.SyncRoot)
         {
-            active = active.AddOrUpdate(assignment.TenantId, sharedConnectionString);
+            var active = ImHashMap<string, string>.Empty;
+            foreach (var assignment in assignments)
+            {
+                if (_ledger.ChangedSince(assignment.TenantId, version)) continue;
+                active = active.AddOrUpdate(assignment.TenantId, connectionString);
+            }
+
+            // A tenant added, or removed, since this read began keeps what that operation left
+            foreach (var tenantId in _ledger.ChangedSince(version))
+            {
+                if (_active.TryFind(tenantId, out var current)) active = active.AddOrUpdate(tenantId, current);
+            }
+
+            _active = active;
         }
 
-        _active = active;
+        await refreshDisabledAsync();
+    }
 
+    private async Task<IReadOnlyList<string>> refreshDisabledAsync()
+    {
+        var version = _ledger.Version;
         var disabled = await registry.LoadDisabledTenantIdsAsync();
-        ConjoinedTenancy.SetDisabledTenants(typeof(T), disabled);
+
+        lock (_ledger.SyncRoot)
+        {
+            var fresh = disabled.ToImmutableHashSet();
+
+            // GH-6526: a tenant disabled or enabled since this read began keeps what that operation set
+            foreach (var tenantId in _ledger.ChangedSince(version))
+            {
+                fresh = Disabled.Contains(tenantId) ? fresh.Add(tenantId) : fresh.Remove(tenantId);
+            }
+
+            Disabled.Replace(fresh);
+        }
+
+        return disabled;
     }
 
     public IReadOnlyList<string> AllActive()
@@ -128,8 +171,14 @@ internal class ConjoinedTenantSource<T> : IDynamicTenantSource<string> where T :
 
         // Empty connection string marks a conjoined (shared database) tenant record
         await registry.AddTenantRecordAsync(tenantId, string.Empty);
-        _active = _active.AddOrUpdate(tenantId, sharedConnectionString);
-        ConjoinedTenancy.SetTenantDisabled(typeof(T), tenantId, false);
+        var connectionString = sharedConnectionString;
+
+        lock (_ledger.SyncRoot)
+        {
+            _active = _active.AddOrUpdate(tenantId, connectionString);
+            Disabled.Enable(tenantId);
+            _ledger.RecordChange(tenantId);
+        }
 
         if (partitions != null)
         {
@@ -156,22 +205,37 @@ internal class ConjoinedTenantSource<T> : IDynamicTenantSource<string> where T :
     {
         tenantId = options.Durability.TenantIdStyle.MaybeCorrectTenantId(tenantId);
         await registry.SetTenantDisabledAsync(tenantId, true);
-        ConjoinedTenancy.SetTenantDisabled(typeof(T), tenantId, true);
+
+        lock (_ledger.SyncRoot)
+        {
+            Disabled.Disable(tenantId);
+            _ledger.RecordChange(tenantId);
+        }
     }
 
     public async Task EnableTenantAsync(string tenantId)
     {
         tenantId = options.Durability.TenantIdStyle.MaybeCorrectTenantId(tenantId);
         await registry.SetTenantDisabledAsync(tenantId, false);
-        ConjoinedTenancy.SetTenantDisabled(typeof(T), tenantId, false);
+
+        lock (_ledger.SyncRoot)
+        {
+            Disabled.Enable(tenantId);
+            _ledger.RecordChange(tenantId);
+        }
     }
 
     public async Task RemoveTenantAsync(string tenantId)
     {
         tenantId = options.Durability.TenantIdStyle.MaybeCorrectTenantId(tenantId);
         await registry.DeleteTenantRecordAsync(tenantId);
-        _active = _active.Remove(tenantId);
-        ConjoinedTenancy.SetTenantDisabled(typeof(T), tenantId, false);
+
+        lock (_ledger.SyncRoot)
+        {
+            _active = _active.Remove(tenantId);
+            Disabled.Enable(tenantId);
+            _ledger.RecordChange(tenantId);
+        }
 
         if (partitions != null)
         {
@@ -182,8 +246,6 @@ internal class ConjoinedTenantSource<T> : IDynamicTenantSource<string> where T :
 
     public async Task<IReadOnlyList<string>> AllDisabledAsync()
     {
-        var disabled = await registry.LoadDisabledTenantIdsAsync();
-        ConjoinedTenancy.SetDisabledTenants(typeof(T), disabled);
-        return disabled;
+        return await refreshDisabledAsync();
     }
 }
