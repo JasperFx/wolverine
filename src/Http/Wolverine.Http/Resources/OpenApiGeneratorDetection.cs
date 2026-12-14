@@ -1,52 +1,43 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Wolverine.Http.Resources;
 
 /// <summary>
-///     Finds optional OpenAPI generators registered by the host.
+///     GH-6406. Finds the OpenAPI generators registered in an application that cannot describe several union cases on
+///     one status code. Microsoft.AspNetCore.OpenApi can, through <c>UnionSharedStatusResponseTransformer</c>.
+///     Swashbuckle and NSwag would document only one of the cases, so while either is registered such a union is
+///     refused, unless the application registered its own filter and says so (GH-6413). Wolverine.Http references neither package, so they are found by type name.
 /// </summary>
 internal static class OpenApiGeneratorDetection
 {
+    private const string NSwagRegistration = "NSwag.AspNetCore.OpenApiDocumentRegistration";
+
     // The service each generator's registration method adds: AddSwaggerGen(), and AddOpenApiDocument() or
     // AddSwaggerDocument()
     private static readonly (string ServiceTypeName, string Generator, OpenApiGenerators Flag)[] _generators =
     [
         ("Swashbuckle.AspNetCore.Swagger.ISwaggerProvider", "Swashbuckle", OpenApiGenerators.Swashbuckle),
-        ("NSwag.AspNetCore.OpenApiDocumentRegistration", "NSwag", OpenApiGenerators.NSwag)
+        (NSwagRegistration, "NSwag", OpenApiGenerators.NSwag)
     ];
 
-    // Null means this container cannot report registrations.
-    public static OpenApiGenerators? Registered(IServiceProvider services)
-    {
-        var isService = services.GetService<IServiceProviderIsService>();
-        if (isService == null) return null;
-
-        var registered = OpenApiGenerators.None;
-        var assemblies = AppDomain.CurrentDomain.GetAssemblies();
-        foreach (var generator in _generators)
-        {
-            if (findTypes(generator.ServiceTypeName, assemblies).Any(isService.IsService))
-            {
-                registered |= generator.Flag;
-            }
-        }
-
-        return registered;
-    }
+    public static bool HasNSwag(IServiceProviderIsService services)
+        => findTypes(NSwagRegistration).Any(services.IsService);
 
     /// <summary>
     ///     The names of the registered generators that cannot describe several cases on one status code, such as
     ///     "Swashbuckle", or null when there are none. A generator the application registered its own
     ///     <c>oneOf</c> filter for (<see cref="WolverineHttpOptions.UnionOneOfFiltersRegistered" />, GH-6413) is left out
     /// </summary>
-    public static string? WithoutUnionOneOf(OpenApiGenerators registered,
+    public static string? WithoutUnionOneOf(IServiceProvider services,
         OpenApiGenerators filtersRegistered = OpenApiGenerators.None)
     {
-        var withoutFilter = registered & ~filtersRegistered;
+        var isService = services.GetService<IServiceProviderIsService>();
+        if (isService == null) return null;
+
         var found = _generators
-            .Where(generator => withoutFilter.HasFlag(generator.Flag))
+            .Where(generator => !filtersRegistered.HasFlag(generator.Flag))
+            .Where(generator => findTypes(generator.ServiceTypeName).Any(isService.IsService))
             .Select(x => x.Generator)
             .ToArray();
 
@@ -54,10 +45,10 @@ internal static class OpenApiGeneratorDetection
     }
 
     [UnconditionalSuppressMessage("Trimming", "IL2026",
-        Justification = "Looks for Swashbuckle or NSwag service types by name to determine generator capabilities at startup. A trimmed application that lost the type does not have that generator registered either.")]
-    private static IEnumerable<Type> findTypes(string fullName, Assembly[] assemblies)
+        Justification = "Looks for Swashbuckle or NSwag service types by name only to decide whether to refuse a union at startup. A trimmed application that lost the type does not have that generator registered either.")]
+    private static IEnumerable<Type> findTypes(string fullName)
     {
-        foreach (var assembly in assemblies)
+        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
         {
             if (assembly.IsDynamic) continue;
 

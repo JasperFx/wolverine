@@ -1,7 +1,9 @@
 using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Wolverine.Http.Resources;
 
 namespace Wolverine.Http;
 
@@ -10,11 +12,17 @@ internal class WolverineApiDescriptionProvider : IApiDescriptionProvider
     private readonly WolverineHttpOptions _options;
     private readonly ILogger<WolverineApiDescriptionProvider> _logger;
 
+    private readonly bool _omitQuery = true;
+
     public WolverineApiDescriptionProvider(WolverineHttpOptions options,
-        ILogger<WolverineApiDescriptionProvider> logger)
+        ILogger<WolverineApiDescriptionProvider> logger, IServiceProviderIsService? registrations = null)
     {
         _options = options;
         _logger = logger;
+#if NET11_0_OR_GREATER
+        // NSwag 14 emits QUERY in a 3.0 document. All generators share ApiExplorer.
+        _omitQuery = registrations == null || OpenApiGeneratorDetection.HasNSwag(registrations);
+#endif
     }
 
     public void OnProvidersExecuting(ApiDescriptionProviderContext context)
@@ -46,7 +54,7 @@ internal class WolverineApiDescriptionProvider : IApiDescriptionProvider
 
             foreach (var httpMethod in chain.HttpMethods)
             {
-                if (!graph.DescribeQuery && string.Equals(httpMethod, "QUERY", StringComparison.OrdinalIgnoreCase))
+                if (_omitQuery && string.Equals(httpMethod, "QUERY", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }

@@ -1,7 +1,10 @@
 #if NET11_0_OR_GREATER
+using System.ComponentModel.Design;
 using System.Text.Json;
 using Alba;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Mvc.ApiExplorer;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi;
 using Swashbuckle.AspNetCore.Swagger;
@@ -67,6 +70,22 @@ public class openapi_3_2_document_shape : IAsyncLifetime
 
         var document = host.Services.GetRequiredService<ISwaggerProvider>().GetSwagger("v1");
         document.Paths["/compat/search"].Operations!.ContainsKey(HttpMethod.Query).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void query_is_omitted_when_the_container_cannot_report_registrations()
+    {
+        using var services = new ServiceContainer();
+        services.AddService(typeof(WolverineHttpOptions), _host.Services.GetRequiredService<WolverineHttpOptions>());
+        services.AddService(typeof(ILogger<WolverineApiDescriptionProvider>),
+            _host.Services.GetRequiredService<ILogger<WolverineApiDescriptionProvider>>());
+
+        var provider = ActivatorUtilities.CreateInstance<WolverineApiDescriptionProvider>(services);
+        var context = new ApiDescriptionProviderContext([]);
+        provider.OnProvidersExecuting(context);
+
+        context.Results.ShouldContain(x => x.RelativePath == "compat/csrf/get");
+        context.Results.ShouldNotContain(x => x.HttpMethod == "QUERY");
     }
 
     [Fact]

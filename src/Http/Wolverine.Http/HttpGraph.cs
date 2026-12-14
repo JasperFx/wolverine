@@ -116,8 +116,6 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
     /// </summary>
     internal string? UnionSharedStatusCodesRefusedBy { get; set; }
 
-    internal bool DescribeQuery { get; set; }
-
     /// <summary>
     /// GH-6275. Mirrors <see cref="WolverineHttpOptions.MissingResourceBody"/>, transferred before endpoint
     /// discovery like <see cref="RejectUnparseableQueryValues"/>, because entity loads decide their stop frames
