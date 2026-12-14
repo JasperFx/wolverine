@@ -685,6 +685,19 @@ public static class SliceScaffolder
         return match.Success ? match.Groups[1].Value : null;
     }
 
+    /// <summary>
+    ///     GH-6509. The raw type of an aggregate's stream id, which a store's <c>StartStream</c> and a specification's
+    ///     <c>GivenEvents</c> take, read the way the scaffold reads the stream's identity (GH-4883): the
+    ///     <c>IdentifiedBy&lt;TId&gt;()</c> the model declares, else the <c>Id</c> of the aggregate class that already exists,
+    ///     unwrapped when it is a strong-typed id. <see cref="string" /> is a natural key the command carries; the answer is
+    ///     <see cref="Guid" /> when nothing says otherwise, including a declared identity type the scaffold writes itself.
+    ///     <c>scaffold --pending-specs</c> asks it, so a specification arranges the stream the way its handler starts it.
+    /// </summary>
+    public static Type StreamKeyOf(EventModelDescriptor model, TypeDescriptor aggregate, Func<TypeDescriptor, Type?> resolveType)
+        => ScaffoldContext.KnownIdentityOf(model, aggregate, resolveType).Type is { } type
+            ? ScaffoldContext.RawIdentityOf(type)
+            : typeof(Guid);
+
     private static string[] Split(this string text, Func<char, bool> separator)
     {
         var words = new List<string>();
@@ -1204,13 +1217,15 @@ public static class SliceScaffolder
             if (_identities.TryGetValue(aggregate.Name, out var known)) return known;
 
             Identity identity;
-            if (_model.Aggregates.FirstOrDefault(x => EventModelSliceDescriptor.SameType(x.Type, aggregate))?.IdentityType is { } declared)
+            var (declared, existing, type) = KnownIdentityOf(_model, aggregate, _options.ResolveType);
+            if (declared is not null)
             {
-                identity = identityFrom(declared, aggregate);
+                // A declared identity type the application does not have yet is one the scaffold writes
+                identity = type is null ? written(declared.Name, aggregate) : identityFrom(type);
             }
-            else if (_options.ResolveType(aggregate) is { } existing && idPropertyOf(existing) is { } idType)
+            else if (existing is not null && type is not null)
             {
-                identity = identityFrom(idType);
+                identity = identityFrom(type);
 
                 // GH-4883: the flag never contradicts a class that already exists, but it says so
                 if (_options.StrongTypedIds && !identity.Strong)
@@ -1233,20 +1248,40 @@ public static class SliceScaffolder
             return identity;
         }
 
-        private Identity identityFrom(TypeDescriptor declared, TypeDescriptor aggregate)
+        /// <summary>
+        ///     What the application already says an aggregate's stream identity is (GH-4883), in the order
+        ///     <see cref="identityOf" /> reads it: the <see cref="AggregateDescriptor.IdentityType" /> the model carries
+        ///     (<c>Declared</c>, and <c>Type</c> its CLR type when one exists), else the aggregate class that already exists
+        ///     (<c>Existing</c>, and <c>Type</c> the type of its <c>Id</c>). <c>Type</c> is null when neither names one.
+        ///     <see cref="SliceScaffolder.StreamKeyOf" /> reads the same, so a pending specification arranges a stream the way
+        ///     the handler skeleton starts it (GH-6509).
+        /// </summary>
+        internal static (TypeDescriptor? Declared, Type? Existing, Type? Type) KnownIdentityOf(EventModelDescriptor model,
+            TypeDescriptor aggregate, Func<TypeDescriptor, Type?> resolveType)
         {
-            // The raw identity types by name, whatever a resolver makes of the BCL
-            var raw = declared.FullName switch
+            if (model.Aggregates.FirstOrDefault(x => EventModelSliceDescriptor.SameType(x.Type, aggregate))?.IdentityType is { } declared)
             {
-                "System.Guid" => typeof(Guid),
-                "System.String" => typeof(string),
-                "System.Int32" => typeof(int),
-                "System.Int64" => typeof(long),
-                _ => null
-            };
+                // The raw identity types by name, whatever a resolver makes of the BCL
+                var raw = declared.FullName switch
+                {
+                    "System.Guid" => typeof(Guid),
+                    "System.String" => typeof(string),
+                    "System.Int32" => typeof(int),
+                    "System.Int64" => typeof(long),
+                    _ => null
+                };
 
-            return (raw ?? _options.ResolveType(declared)) is { } type ? identityFrom(type) : written(declared.Name, aggregate);
+                return (declared, null, raw ?? resolveType(declared));
+            }
+
+            return resolveType(aggregate) is { } existing ? (null, existing, idPropertyOf(existing)) : (null, null, null);
         }
+
+        /// <summary>The raw Guid or string a strong-typed id wraps, or the type itself when it is not one.</summary>
+        [UnconditionalSuppressMessage("Trimming", "IL2070",
+            Justification = "CLI scaffold path, run against a built-but-not-started host; never dispatch.")]
+        internal static Type RawIdentityOf(Type type)
+            => isStrongTypedId(type) ? type.GetProperty("Value", BindingFlags.Public | BindingFlags.Instance)!.PropertyType : type;
 
         [UnconditionalSuppressMessage("Trimming", "IL2070",
             Justification = "CLI scaffold path, run against a built-but-not-started host; never dispatch.")]

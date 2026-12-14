@@ -308,6 +308,122 @@ public class PendingSpecScaffolderTests : IDisposable
         code.ShouldContain("await WhenReceived(Specify<FindCalendar>());");
     }
 
+    // ---------------------------------------------------------------- GH-6509: a stream keyed by a natural key
+
+    internal static void practitioners(EventModelBuilder m)
+    {
+        m.Slice("RegisterPractitioner").InChapter("Staff").TriggeredBy(TriggerKind.MessageHandler)
+            .Command<RegisterPractitioner>().StartsStream<Practitioner>().Emits<PractitionerRegistered>();
+
+        m.Slice("SuspendPractitioner").InChapter("Staff").TriggeredBy(TriggerKind.MessageHandler)
+            .Command<SuspendPractitioner>().Against<Practitioner>().Emits<PractitionerSuspended>()
+            .Refuses("The practitioner is already suspended");
+    }
+
+    internal static void rooms(EventModelBuilder m)
+    {
+        m.Aggregate<Room>().IdentifiedBy<RoomCode>();
+
+        m.Slice("OpenRoom").InChapter("Rooms").TriggeredBy(TriggerKind.MessageHandler)
+            .Command<OpenRoom>().StartsStream<Room>().Emits<RoomOpened>();
+
+        m.Slice("CloseRoom").InChapter("Rooms").TriggeredBy(TriggerKind.MessageHandler)
+            .Command<CloseRoom>().Against<Room>().Emits<RoomClosed>();
+    }
+
+    [Fact]
+    public void the_stream_key_is_the_identity_scaffold_reads_unwrapped()
+    {
+        var model = declared(m =>
+        {
+            scheduling(m);
+            practitioners(m);
+            rooms(m);
+        });
+
+        Type keyOf(string aggregate)
+            => SliceScaffolder.StreamKeyOf(model, model.Slices.SelectMany(x => x.AggregateTypes).First(x => x.Name == aggregate), resolve);
+
+        // The class's own Id, a declared strong-typed id over a string, and a Guid
+        keyOf("Practitioner").ShouldBe(typeof(string));
+        keyOf("Room").ShouldBe(typeof(string));
+        keyOf("Appointment").ShouldBe(typeof(Guid));
+
+        PendingSpecScaffolder.StringKeyedStreams(model, resolve).ShouldBe(["Practitioner", "Room"], ignoreOrder: true);
+    }
+
+    [Fact]
+    public void a_stream_keyed_by_a_string_is_arranged_with_a_string_and_not_a_minted_guid()
+    {
+        var code = fileOf(plan(practitioners), "SuspendPractitioner").ReplaceLineEndings("\n");
+
+        code.ShouldNotContain("Guid.CreateVersion7()");
+        code.ShouldContain(
+            """
+                public async Task suspend_practitioner()
+                {
+                    var thePractitioner = "practitioner-1";
+
+                    await GivenEvents<Practitioner>(thePractitioner, Specify<PractitionerRegistered>());
+
+                    await WhenReceived(Specify<SuspendPractitioner>());
+
+                    ThenEvents(typeof(PractitionerSuspended));
+                }
+            """.ReplaceLineEndings("\n"));
+
+        // The refusal's specification arranges the same stream the same way
+        code.ShouldContain(
+            """
+                public async Task the_practitioner_is_already_suspended()
+                {
+                    var thePractitioner = "practitioner-1";
+            """.ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public void a_stream_keyed_by_a_declared_strong_typed_id_over_a_string_is_arranged_with_a_string()
+    {
+        var code = fileOf(plan(rooms), "CloseRoom");
+
+        code.ShouldNotContain("Guid.CreateVersion7()");
+        code.ShouldContain("var theRoom = \"room-1\";");
+        code.ShouldContain("await GivenEvents<Room>(theRoom, Specify<RoomOpened>());");
+    }
+
+    [Fact]
+    public void a_view_and_a_query_over_a_string_keyed_stream_read_it_by_the_string()
+    {
+        var result = plan(m =>
+        {
+            practitioners(m);
+            m.Slice("PractitionerRoster").Pattern(SlicePattern.View).Produces<PractitionerRoster>().From<PractitionerRegistered>();
+            m.Slice("GetPractitioner").Pattern(SlicePattern.Query).TriggeredBy(TriggerKind.Http).Reads<Practitioner>();
+        });
+
+        var view = fileOf(result, "PractitionerRoster");
+        view.ShouldNotContain("Guid.CreateVersion7()");
+        view.ShouldContain("var thePractitioner = \"practitioner-1\";");
+        view.ShouldContain("await ThenReadModel<PractitionerRoster>(thePractitioner);");
+
+        var query = fileOf(result, "GetPractitioner");
+        query.ShouldNotContain("Guid.CreateVersion7()");
+        query.ShouldContain("var response = await WhenReading<Practitioner>(\"/api/practitioner/{id}\", thePractitioner);");
+    }
+
+    [Fact]
+    public void a_guid_stream_beside_a_string_keyed_one_keeps_its_minted_guid()
+    {
+        var result = plan(m =>
+        {
+            scheduling(m);
+            practitioners(m);
+        });
+
+        fileOf(result, "ConfirmAppointment").ShouldContain("var theAppointment = Guid.CreateVersion7();");
+        fileOf(result, "SuspendPractitioner").ShouldContain("var thePractitioner = \"practitioner-1\";");
+    }
+
     // ---------------------------------------------------------------- what gets nothing
 
     [Fact]
