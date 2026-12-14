@@ -24,7 +24,12 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
     // Named broker + broker-per-tenant (GH-3307): listener bookkeeping is per-managed-client rather than
     // transport-global, because each tenant runs on its own IManagedMqttClient and messages received on a
     // tenant connection must resolve to that tenant's (tenant-id stamping) listener, not the default one.
-    private readonly Dictionary<IManagedMqttClient, ClientListenerGroup> _clientGroups = new();
+    // GH-6527. Copy-on-write: startup inserts a group per client while the receive threads of tenant clients that are
+    // already connected look theirs up (and insert it, the first time)
+    private ImHashMap<IManagedMqttClient, ClientListenerGroup> _clientGroups =
+        ImHashMap<IManagedMqttClient, ClientListenerGroup>.Empty;
+
+    private readonly object _clientGroupsLock = new();
     private ILogger<MqttTransport> _logger = null!;
 
     // GH-6396: refreshes the default connection's JWT, both on the period and before every reconnect
@@ -117,13 +122,16 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
 
     private ClientListenerGroup groupFor(IManagedMqttClient client)
     {
-        if (!_clientGroups.TryGetValue(client, out var group))
-        {
-            group = new ClientListenerGroup();
-            _clientGroups[client] = group;
-        }
+        if (_clientGroups.TryFind(client, out var group)) return group;
 
-        return group;
+        lock (_clientGroupsLock)
+        {
+            if (_clientGroups.TryFind(client, out group)) return group;
+
+            group = new ClientListenerGroup();
+            _clientGroups = _clientGroups.AddOrUpdate(client, group);
+            return group;
+        }
     }
 
     protected override IEnumerable<MqttTopic> endpoints()
@@ -329,7 +337,7 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
         _listenersAreUp = true;
 
         // Every group was created while connecting and subscribing, all of which is finished by now
-        var clients = _clientGroups.Keys.ToArray();
+        var clients = _clientGroups.Enumerate().Select(x => x.Key).ToArray();
 
         foreach (var client in clients)
         {
@@ -482,7 +490,9 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
             return listener is not null;
         }
 
-        listener = (group.Listeners.FirstOrDefault(x => x.TopicName == topicName) ?? group.Listeners.FirstOrDefault(x =>
+        // GH-6527: the listeners this lookup saw, so the memo is only written if they are still the current ones
+        var listeners = Volatile.Read(ref group.Listeners);
+        listener = (listeners.FirstOrDefault(x => x.TopicName == topicName) ?? listeners.FirstOrDefault(x =>
             MqttTopicFilterComparer.Compare(topicName, x.TopicName) == MqttTopicFilterCompareResult.IsMatch))!;
 
         // GH-4802: only a HIT is memoized. Caching the miss meant that one message arriving in the
@@ -491,7 +501,17 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
         // for the life of the process. That turned a timing race into total, silent loss on one topic.
         if (listener is null) return false;
 
-        group.TopicListeners = group.TopicListeners.AddOrUpdate(topicName, listener);
+        // GH-6527. Memoized under HeldLock, the lock SubscribeToTopicAsync replaces the listeners and clears the memo
+        // under, and only if the listeners did not change since the lookup above. The MQTTnet receive thread could
+        // otherwise find a stopped listener in the old array and write it into the memo just after a restarted
+        // listener cleared it, memoizing the stopped listener for good (GH-5770 again).
+        lock (group.HeldLock)
+        {
+            if (ReferenceEquals(group.Listeners, listeners))
+            {
+                group.TopicListeners = group.TopicListeners.AddOrUpdate(topicName, listener);
+            }
+        }
 
         return true;
     }

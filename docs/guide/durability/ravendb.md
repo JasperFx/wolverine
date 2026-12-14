@@ -87,18 +87,54 @@ acknowledged checkpoint. Nodes with the Messaging workload participate unless th
 One worker moves batches to the inbox while the others wait for the connection to become free.
 Inbox recovery then dispatches the messages to handlers.
 
-The worker saves each inbox insert and dead letter deletion together. A failed batch is retried and can
-delay later messages. Check the replay logs for repeated failures, such as a malformed message body.
-Handlers should tolerate redelivery.
+The worker saves each inbox insert and dead letter deletion together. A replayed message comes back
+into the inbox with no attempts and no scheduled time, so it runs straight away with a fresh retry
+budget, the same as with the other message stores. Handlers should tolerate redelivery.
 
-Wolverine leaves disabled subscriptions disabled and fails startup if the reserved name has a different
-query or archive policy. After correcting the subscription or enabling it in RavenDB Studio, restart
-the affected hosts. If someone advanced the checkpoint past a message, clear its `Replayable` flag,
-save the change, then mark the message for replay again.
+A dead letter that cannot be replayed does not hold up the rest of its batch. When its stored envelope
+cannot be read, or its inbox identity is still in use (a handled message kept for idempotency, or the
+same message in flight), Wolverine logs it, leaves it in the dead letter queue and clears its
+`Replayable` flag. Once the problem is fixed, mark it for replay again.
 
-When upgrading from a version that created unnamed subscriptions, old and new workers can overlap.
-After the old hosts stop, inspect the database's subscriptions in RavenDB Studio. Remove only tasks
-you have confirmed belonged to the retired workers. Wolverine leaves these tasks in place.
+The worker retries every other failure with a growing delay: a batch that fails to save, RavenDB being
+unreachable, or the subscription being deleted or disabled while the host runs. A deleted subscription
+is created again. None of these stop replay until the host restarts.
+
+Wolverine leaves a disabled subscription disabled. When the reserved name has a different query or
+archive policy, Wolverine logs an error and skips replay rather than overwriting the subscription, since
+the name may belong to something else and two Wolverine versions would otherwise keep rewriting it.
+Neither fails host startup. The worker keeps checking, so replay starts on its own once the subscription
+is enabled, corrected or deleted in RavenDB Studio. While it waits, and while it retries a failure, the
+RavenDB durability agent's health check reports Degraded. `RavenDbDeadLetterReplayHealth` is registered
+in the container and can also be added as a health check of its own. If someone advanced the
+checkpoint past a message, clear its `Replayable` flag, save the change, then mark the message for
+replay again.
+
+Retries, and the RavenDB subscription worker itself, can be tuned:
+
+```cs
+opts.ConfigureRavenDbDeadLetterReplay(replay =>
+{
+    // The first retry waits this long, doubling up to MaxRetryDelay
+    replay.RetryDelay = 5.Seconds();
+    replay.MaxRetryDelay = 1.Minutes();
+
+    // The worker reconnects on its own for MaxErroneousPeriod before handing a failure to Wolverine
+    replay.ConfigureWorker = worker => worker.MaxDocsPerBatch = 100;
+});
+```
+
+Versions before 7.2 created a new unnamed subscription on every host start. Once every host runs 7.2 or
+later, opt in to removing them at startup:
+
+```cs
+opts.ConfigureRavenDbDeadLetterReplay(replay => replay.RemoveLegacySubscriptionsOnStartup = true);
+```
+
+or remove them on demand with `await documentStore.RemoveLegacyWolverineReplaySubscriptionsAsync()`.
+Either deletes only subscriptions whose query is Wolverine's replay query, whose name is not
+`WolverineDeadLetterReplay`, and that have no connected client, so an old host still running keeps its
+subscription.
 
 ## Saga Persistence
 

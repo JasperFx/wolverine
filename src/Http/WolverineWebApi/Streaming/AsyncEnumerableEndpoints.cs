@@ -54,6 +54,45 @@ public static class AsyncEnumerableEndpoints
     public static IAsyncEnumerable<PriceTick> TicksAsPlainEvents(int count) => Ticks(count);
     #endregion
 
+    #region sample_stream_server_sent_events_keep_alive
+    // A quiet feed. Whenever 15 seconds pass without an event, a ": keep-alive"
+    // comment is written so proxies and EventSource clients keep the stream open
+    [StreamResponse(StreamFormat.ServerSentEvents, KeepAliveSeconds = 15)]
+    [WolverineGet("/stream/alerts")]
+    public static async IAsyncEnumerable<SseItem<PriceTick>> Alerts(
+        [EnumeratorCancellation] CancellationToken cancellation = default)
+    {
+        while (!cancellation.IsCancellationRequested)
+        {
+            // Wait for the next price alert, however long that takes
+            await Task.Delay(TimeSpan.FromMinutes(1), cancellation);
+            yield return new SseItem<PriceTick>(new PriceTick("CRTR", 100), "alert");
+        }
+    }
+    #endregion
+
+    // GH-6548: one event, an idle gap, then another. With a one second keep-alive the gap is filled with comments
+    [StreamResponse(KeepAliveSeconds = 1)]
+    [WolverineGet("/stream/keep-alive")]
+    public static async IAsyncEnumerable<SseItem<PriceTick>> WithAnIdleGap(int gapMilliseconds,
+        [EnumeratorCancellation] CancellationToken cancellation = default)
+    {
+        yield return new SseItem<PriceTick>(new PriceTick("CRTR", 1), "tick");
+        await Task.Delay(gapMilliseconds, cancellation);
+        yield return new SseItem<PriceTick>(new PriceTick("CRTR", 2), "tick");
+    }
+
+    // The same for plain items written as Server-Sent Events
+    [StreamResponse(StreamFormat.ServerSentEvents, KeepAliveSeconds = 1)]
+    [WolverineGet("/stream/keep-alive/plain")]
+    public static async IAsyncEnumerable<PriceTick> PlainWithAnIdleGap(int gapMilliseconds,
+        [EnumeratorCancellation] CancellationToken cancellation = default)
+    {
+        yield return new PriceTick("CRTR", 1);
+        await Task.Delay(gapMilliseconds, cancellation);
+        yield return new PriceTick("CRTR", 2);
+    }
+
     // Never ends on its own: only the client going away stops it
     [StreamResponse]
     [WolverineGet("/stream/forever")]

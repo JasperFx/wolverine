@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using SharedPersistenceModels.Items;
 using Shouldly;
+using Wolverine;
 using Wolverine.EntityFrameworkCore.Internals;
 using Wolverine.Persistence.Durability;
 using Wolverine.RDBMS;
@@ -19,6 +20,9 @@ public class tenanted_db_context_builders_report_a_tenant_without_a_database
     {
         var runtime = Substitute.For<IWolverineRuntime>();
         runtime.LoggerFactory.Returns(NullLoggerFactory.Instance);
+
+        // GH-6529: the builders refuse a deregistered tenant, which they learn from the options
+        runtime.Options.Returns(new WolverineOptions());
 
         var database = Substitute.For<IMessageDatabase>();
         database.Settings.Returns(new DatabaseSettings());

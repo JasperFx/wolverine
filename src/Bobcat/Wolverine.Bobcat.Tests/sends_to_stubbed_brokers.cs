@@ -6,8 +6,8 @@ using Wolverine.Util;
 
 namespace Wolverine.Bobcat.Tests.StubbedBrokers;
 
-// GH-6517. A specification host stubs its brokers, so nothing a broker would deliver ever comes back, and the specs set
-// IncludeExternalTransports = false so that an act does not wait for it. What the act sent to a broker is then judged
+// GH-6517. A specification host stubs its brokers, so nothing a broker would deliver ever comes back. These specs set
+// IncludeExternalTransports = false (GH-6543: the default works too, see below). What the act sent to a broker is judged
 // by ThenMessageSent and ThenMessageSentExternally, and what it scheduled for one by ThenMessageScheduled. Up to 7.1.1
 // the tracked session recorded every send to a broker as scheduled: the sent steps did not see it, ThenMessageScheduled
 // and ThenNoMessageSent passed on it, and WhenScheduledMessagesAreExecuted sent it again. A message scheduled for a
@@ -155,5 +155,41 @@ public class sends_to_stubbed_brokers : WolverineSpec
         Should.Throw<SpecificationFailedException>(() => ThenMessageSentExternally<RemindCarrier>());
         Should.Throw<SpecificationFailedException>(() => ThenMessageSent<RemindCarrier>())
             .Message.ShouldContain("Expected a RemindCarrier to be sent, but none was (one was SCHEDULED for later: use ThenMessageScheduled).");
+    }
+}
+
+// GH-6543. On the default settings (IncludeExternalTransports = true) a send to a stubbed broker is complete as soon as it
+// is sent, so the act does not wait out its Timeout for a delivery that never comes
+[Collection(nameof(StubbedBrokersCollection))]
+public class sends_to_stubbed_brokers_on_the_default_settings : WolverineSpec
+{
+    public sends_to_stubbed_brokers_on_the_default_settings(StubbedBrokersHost app) : base(app.Host)
+    {
+    }
+
+    [Fact]
+    public async Task a_message_sent_to_a_broker_is_sent()
+    {
+        IncludeExternalTransports.ShouldBeTrue();
+
+        var id = Guid.NewGuid();
+        await WhenReceived(new DispatchOrder(id));
+
+        ThenHandled<DispatchOrder>();
+        ThenMessageSent<NotifyCarrier>();
+        ThenMessageSentExternally<NotifyCarrier>();
+        ThenMessageSent(new NotifyCarrier(id));
+        ThenNoMessageScheduled<NotifyCarrier>();
+        ThenMessageScheduled<ChaseOrder>(1.Hours());
+    }
+
+    [Fact]
+    public async Task a_message_scheduled_for_a_broker_is_scheduled()
+    {
+        var id = Guid.NewGuid();
+        await WhenReceived(new ArmCarrierReminder(id));
+
+        ThenMessageScheduled<RemindCarrier>(1.Hours());
+        ThenMessageScheduled(new RemindCarrier(id));
     }
 }

@@ -83,6 +83,38 @@ internal static class BrokerAcceptedSend
         return result;
     }
 
+    /// <summary>
+    ///     GH-6562. <see cref="SendToBrokerAsync(ISender, IReadOnlyList{Envelope})" />, but given up on after
+    ///     <paramref name="timeout" />: a send still running then is abandoned rather than awaited, and every one of its
+    ///     envelopes counts as not accepted, so the caller leaves their outbox rows for a later durability pass. The
+    ///     abandoned send may still reach the broker. With no timeout this is the same as the overload without one
+    /// </summary>
+    public static async Task<InlineSendResult> SendToBrokerAsync(this ISender sender, IReadOnlyList<Envelope> envelopes,
+        TimeSpan? timeout, TimeProvider clock)
+    {
+        if (timeout is not { } bound) return await sender.SendToBrokerAsync(envelopes).ConfigureAwait(false);
+
+        var send = sender.SendToBrokerAsync(envelopes);
+        try
+        {
+            return await send.WaitAsync(bound, clock).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // Nothing awaits the abandoned send any more, so observe a failure it reports later
+            _ = send.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+            // A fresh result: the abandoned send keeps writing to its own. What it accepted so far is unknown here, so
+            // nothing counts as accepted and every row stays for the pass
+            var timedOut = new InlineSendResult();
+            var exception = new TimeoutException(
+                $"The broker did not accept the inline send of {envelopes.Count} message(s) to {sender.Destination} within the Durability.InlineSendTimeout of {bound}");
+            foreach (var envelope in envelopes) timedOut.Fail(envelope, exception);
+            return timedOut;
+        }
+    }
+
     // A TenantedSender forwards SendAsync to the tenant's own sender, which for a BatchedSender only queues the
     // envelope in memory, so the tenant's sender has to be the one that sends
     internal static ISender BrokerSenderFor(ISender sender, Envelope envelope)

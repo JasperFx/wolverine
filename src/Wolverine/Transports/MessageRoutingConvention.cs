@@ -358,10 +358,7 @@ public abstract class MessageRoutingConvention<[DynamicallyAccessedMembers(Dynam
                 // duplicated against the conventional broker exchange. See the MessageRoutingTests
                 // regression that motivated splitting Subscription.ForType from
                 // Subscription.ForConventionalType.
-                if (!endpoint.Subscriptions.Any(s => s.Matches(messageType)))
-                {
-                    endpoint.Subscriptions.Add(Subscription.ForConventionalType(messageType));
-                }
+                endpoint.TryAddConventionalSubscription(messageType);
 
                 if (firstTime)
                 {
@@ -376,10 +373,7 @@ public abstract class MessageRoutingConvention<[DynamicallyAccessedMembers(Dynam
             foreach (var (additionalConfiguration, additional) in
                      FindOrCreateAdditionalSubscribers(corrected, transport, messageType, runtime))
             {
-                if (!additional.Subscriptions.Any(s => s.Matches(messageType)))
-                {
-                    additional.Subscriptions.Add(Subscription.ForConventionalType(messageType));
-                }
+                additional.TryAddConventionalSubscription(messageType);
 
                 if (firstTime)
                 {

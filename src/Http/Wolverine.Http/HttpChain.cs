@@ -1095,6 +1095,9 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
             {
                 Metadata.Accepts(RequestType, false, "application/json");
             }
+
+            // GH-6565. Described when the endpoint is built, see describeProblemDetailsContinuations()
+            _readsJsonBody = !IsFormData;
         }
         else if (FileParameters.Any())
         {

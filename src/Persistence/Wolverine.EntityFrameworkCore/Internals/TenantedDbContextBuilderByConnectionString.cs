@@ -39,6 +39,10 @@ public class TenantedDbContextBuilderByConnectionString<T> : IDbContextBuilder<T
     private readonly IServiceProvider _serviceProvider;
     private readonly MultiTenantedMessageStore _store;
     private ImHashMap<string, string> _connectionStrings = ImHashMap<string, string>.Empty;
+
+    // GH-6529. Writes to _connectionStrings happen under this lock, and so does forgetting a deregistered tenant, so a lookup
+    // racing the deregistration can't cache the tenant again afterward
+    private readonly object _cacheLock = new();
     private readonly IDomainEventScraper[] _domainScrapers;
 
     // Going to assume that it's wolverine enabled here!
@@ -48,6 +52,10 @@ public class TenantedDbContextBuilderByConnectionString<T> : IDbContextBuilder<T
     {
         _serviceProvider = serviceProvider;
         _store = store;
+
+        // GH-6529. A deregistered tenant's connection string must not outlive it here: a readmitted tenant can come back
+        // with another one, and until then the tenant must be refused rather than handed its old database
+        store.OnTenantEvicted(forgetTenant);
         _domainScrapers = domainScrapers.ToArray();
 
         _configuration = configuration;
@@ -182,9 +190,21 @@ public class TenantedDbContextBuilderByConnectionString<T> : IDbContextBuilder<T
         return dbContext;
     }
 
+    private void forgetTenant(string tenantId)
+    {
+        lock (_cacheLock)
+        {
+            _connectionStrings = _connectionStrings.Remove(tenantId);
+        }
+    }
+
     private async Task<string> findConnectionString(string? tenantId)
     {
         tenantId ??= StorageConstants.DefaultTenantId;
+
+        // GH-6529: refused the same way the message store refuses it, whatever is cached
+        _store.RemovedTenants.AssertNotRemoved(tenantId);
+
         if (_connectionStrings.TryFind(tenantId, out var connectionString))
         {
             return connectionString;
@@ -207,7 +227,11 @@ public class TenantedDbContextBuilderByConnectionString<T> : IDbContextBuilder<T
                 $"Unable to find a database connection string for tenant '{tenantId}'");
         }
 
-        _connectionStrings = _connectionStrings.AddOrUpdate(tenantId, connectionString);
+        lock (_cacheLock)
+        {
+            _store.RemovedTenants.AssertNotRemoved(tenantId);
+            _connectionStrings = _connectionStrings.AddOrUpdate(tenantId, connectionString);
+        }
 
         return connectionString;
     }

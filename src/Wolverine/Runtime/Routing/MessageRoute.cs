@@ -116,6 +116,11 @@ public class MessageRoute : IMessageRoute, IMessageInvoker
 
     public Uri Uri => _endpoint.Uri;
 
+    /// <summary>
+    ///     GH-6566. The endpoint this route sends to
+    /// </summary>
+    internal Endpoint Endpoint => _endpoint;
+
     public Type MessageType { get; }
 
     public bool IsLocal { get; }

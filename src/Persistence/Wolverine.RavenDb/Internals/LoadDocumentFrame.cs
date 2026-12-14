@@ -24,6 +24,11 @@ internal class LoadDocumentFrame : AsyncFrame
 
     public Variable Saga { get; }
 
+    // GH-6572. An [Entity] document is loaded by this frame as well as a saga, so the comment says which
+    private string loadComment => Saga.VariableType.CanBeCastTo<Saga>()
+        ? "Try to load the existing saga document"
+        : "Try to load the entity document";
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _session = chain.FindVariable(typeof(IAsyncDocumentSession));
@@ -36,7 +41,7 @@ internal class LoadDocumentFrame : AsyncFrame
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.WriteLine("");
-        writer.WriteComment("Try to load the existing saga document");
+        writer.WriteComment(loadComment);
         writer.Write(
             $"var {Saga.Usage} = await {_session!.Usage}.LoadAsync<{Saga.VariableType.FullNameInCode()}>({_sagaId.Usage}, {_cancellation!.Usage}).ConfigureAwait(false);");
         

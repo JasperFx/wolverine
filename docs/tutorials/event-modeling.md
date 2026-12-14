@@ -849,12 +849,13 @@ as JSON, or pushes it straight to a monitor, without needing a running system:
 
 ```bash
 dotnet run -- event-model --json ./event-model.json
-dotnet watch run -- event-model --url http://localhost:5525/api/event-model
+dotnet watch run -- event-model --url http://localhost:5525
 ```
 
 <!-- Jeremy to review: rechecked against critterstack 1.0.0-alpha.1 (GH-6417), not yet against 1.0.0: it binds 5525, a bobcat ui started after it stands aside, 5526/5527 are retired -->
 
-`--url` is just an HTTP PUT of the model to whatever URL you name, so Wolverine takes no dependency on the monitor. The
+`--url` takes the console's address, and PUTs the model to its Event Model endpoint, `/api/event-model`; the endpoint's
+full URL works too. It is just an HTTP PUT, so Wolverine takes no dependency on the monitor. The
 second form, under `dotnet watch`, republishes the model every time you recompile, which makes for a very tight design
 loop on the Event Model canvas of Bobcat's free [`bobcat ui`](https://bobcat.jasperfx.net/bobcat-ui#the-event-model-canvas)
 at `http://localhost:5525/event-model`. The canvas draws each slice's examples in a strip under the slice, straight

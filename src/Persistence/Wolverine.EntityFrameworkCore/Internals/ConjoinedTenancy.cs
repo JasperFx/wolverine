@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using ImTools;
 using JasperFx;
@@ -30,7 +31,9 @@ public static class ConjoinedTenancy
     /// </summary>
     public const string TenantOrdinalPropertyName = "TenantOrdinal";
 
-    private static readonly ConditionalWeakTable<DbContext, string> _tenants = new();
+    // GH-6526. Each context is pinned to its tenant id and to the disabled tenants of the host that built it, so one
+    // host disabling a tenant never refuses another host's writes in the same process
+    private static readonly ConditionalWeakTable<DbContext, PinnedTenant> _tenants = new();
 
     private static ImHashMap<Type, ConjoinedTenancyOptions> _optionsByContextType =
         ImHashMap<Type, ConjoinedTenancyOptions>.Empty;
@@ -66,32 +69,14 @@ public static class ConjoinedTenancy
         return _partitioningByContextType.TryFind(contextType, out var partitioning) ? partitioning : null;
     }
 
-    private static ImHashMap<Type, ImHashMap<string, bool>> _disabledTenantsByContextType =
-        ImHashMap<Type, ImHashMap<string, bool>>.Empty;
-
-    internal static void SetDisabledTenants(Type contextType, IEnumerable<string> disabledTenantIds)
+    /// <summary>
+    ///     GH-4586. Whether the tenant this context works for was switched off, according to the host that built the
+    ///     context. A context Wolverine did not build has no tenant of its own, so nothing to refuse.
+    /// </summary>
+    internal static bool IsTenantDisabled(DbContext context, string tenantId)
     {
-        var map = ImHashMap<string, bool>.Empty;
-        foreach (var tenantId in disabledTenantIds)
-        {
-            map = map.AddOrUpdate(tenantId, true);
-        }
-
-        _disabledTenantsByContextType = _disabledTenantsByContextType.AddOrUpdate(contextType, map);
-    }
-
-    internal static void SetTenantDisabled(Type contextType, string tenantId, bool disabled)
-    {
-        _disabledTenantsByContextType.TryFind(contextType, out var map);
-        map ??= ImHashMap<string, bool>.Empty;
-        map = disabled ? map.AddOrUpdate(tenantId, true) : map.Remove(tenantId);
-        _disabledTenantsByContextType = _disabledTenantsByContextType.AddOrUpdate(contextType, map);
-    }
-
-    internal static bool IsTenantDisabled(Type contextType, string tenantId)
-    {
-        return _disabledTenantsByContextType.TryFind(contextType, out var map)
-               && map.TryFind(tenantId, out var disabled) && disabled;
+        return _tenants.TryGetValue(context, out var pinned) && pinned.Disabled != null &&
+               pinned.Disabled.Contains(tenantId);
     }
 
     internal static bool IsPartitionedEntity(Microsoft.EntityFrameworkCore.Metadata.IReadOnlyEntityType entityType)
@@ -123,9 +108,10 @@ public static class ConjoinedTenancy
         return IsPartitionedEntity(entityType) && entityType.ClrType.CanBeCastTo<Saga>();
     }
 
-    internal static void Pin(DbContext context, string? tenantId)
+    internal static void Pin(DbContext context, string? tenantId, ConjoinedDisabledTenants? disabled = null)
     {
-        _tenants.AddOrUpdate(context, tenantId.IsDefaultTenant() ? StorageConstants.DefaultTenantId : tenantId!);
+        _tenants.AddOrUpdate(context,
+            new PinnedTenant(tenantId.IsDefaultTenant() ? StorageConstants.DefaultTenantId : tenantId!, disabled));
     }
 
     /// <summary>
@@ -135,6 +121,28 @@ public static class ConjoinedTenancy
     /// </summary>
     public static string TenantIdOf(DbContext context)
     {
-        return _tenants.TryGetValue(context, out var tenantId) ? tenantId : StorageConstants.DefaultTenantId;
+        return _tenants.TryGetValue(context, out var pinned) ? pinned.TenantId : StorageConstants.DefaultTenantId;
     }
+}
+
+internal sealed record PinnedTenant(string TenantId, ConjoinedDisabledTenants? Disabled);
+
+/// <summary>
+///     GH-6526. The disabled tenants of one conjoined DbContext type in one host. It used to be a process-wide static,
+///     so two hosts in one process (tests, or several apps in one process) shared it, and its read-modify-write
+///     updates could lose a disable.
+/// </summary>
+internal sealed class ConjoinedDisabledTenants
+{
+    private ImmutableHashSet<string> _tenantIds = ImmutableHashSet<string>.Empty;
+
+    public bool Contains(string tenantId) => Volatile.Read(ref _tenantIds).Contains(tenantId);
+
+    public IReadOnlySet<string> Snapshot => Volatile.Read(ref _tenantIds);
+
+    public void Disable(string tenantId) => ImmutableInterlocked.Update(ref _tenantIds, x => x.Add(tenantId));
+
+    public void Enable(string tenantId) => ImmutableInterlocked.Update(ref _tenantIds, x => x.Remove(tenantId));
+
+    public void Replace(ImmutableHashSet<string> tenantIds) => Volatile.Write(ref _tenantIds, tenantIds);
 }

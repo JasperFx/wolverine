@@ -56,4 +56,12 @@ public sealed class StreamResponseAttribute : Attribute
     }
 
     public StreamFormat Format { get; } = StreamFormat.Auto;
+
+    /// <summary>
+    ///     GH-6548. Server-Sent Events only: write a <c>: keep-alive</c> comment line whenever no event has been written
+    ///     for this many seconds, so proxies, load balancers and <c>EventSource</c> clients do not drop an idle stream.
+    ///     Zero, the default, sends none. Comments stop when the client goes away. Comments are not events, so this
+    ///     changes neither the status codes nor the content type the endpoint is described with.
+    /// </summary>
+    public int KeepAliveSeconds { get; set; }
 }

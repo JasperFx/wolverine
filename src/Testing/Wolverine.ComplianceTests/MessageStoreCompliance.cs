@@ -1604,6 +1604,82 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
         deadLetter.Replayable.ShouldBeTrue();
     }
 
+    /// <summary>
+    /// GH-6545. A replayed dead letter starts over: it comes back into the inbox as an incoming message owned by
+    /// any node, with no attempts (so the retry policy gets a fresh budget) and no scheduled time (so it runs now,
+    /// instead of being rescheduled for a time left over from the failed run). Every store moves replayable dead
+    /// letters in the background -- the relational durability agent, the CosmosDB durability agent, the RavenDB
+    /// subscription -- so this waits for the inbox row to show up
+    /// </summary>
+    [Fact]
+    public async Task a_replayed_dead_letter_returns_with_no_attempts_and_no_scheduled_time()
+    {
+        var envelope = await deadLetterWithAttemptsAndAFutureScheduledTime();
+
+        await thePersistence.DeadLetters.ReplayMatchingAsync(new DeadLetterEnvelopeQuery([envelope.Id]),
+            CancellationToken.None);
+
+        var replayed = await waitForReplayedIncomingAsync(envelope);
+        replayed.Status.ShouldBe(EnvelopeStatus.Incoming);
+        replayed.OwnerId.ShouldBe(TransportConstants.AnyNode);
+        replayed.Attempts.ShouldBe(0);
+        replayed.ScheduledTime.ShouldBeNull();
+        replayed.Data.ShouldBe(envelope.Data);
+    }
+
+    /// <summary>
+    /// GH-6545. The same through EditAndReplayAsync
+    /// </summary>
+    [Fact]
+    public async Task an_edited_and_replayed_dead_letter_returns_with_no_attempts_and_no_scheduled_time()
+    {
+        var envelope = await deadLetterWithAttemptsAndAFutureScheduledTime();
+
+        var newBody = new byte[] { 6, 5, 4, 5, 6 };
+        await thePersistence.DeadLetters.EditAndReplayAsync(envelope.Id, newBody, CancellationToken.None);
+
+        var replayed = await waitForReplayedIncomingAsync(envelope);
+        replayed.Status.ShouldBe(EnvelopeStatus.Incoming);
+        replayed.OwnerId.ShouldBe(TransportConstants.AnyNode);
+        replayed.Attempts.ShouldBe(0);
+        replayed.ScheduledTime.ShouldBeNull();
+        replayed.Data.ShouldBe(newBody);
+    }
+
+    private async Task<Envelope> deadLetterWithAttemptsAndAFutureScheduledTime()
+    {
+        var envelope = ObjectMother.Envelope();
+
+        // Nothing listens here, so the durability agent's inbox recovery leaves the replayed row for the test to read
+        envelope.Destination = UnlistenedInboxDestination();
+        envelope.Status = EnvelopeStatus.Incoming;
+        envelope.Attempts = 3;
+        envelope.ScheduledTime = DateTimeOffset.UtcNow.AddDays(1);
+
+        await thePersistence.Inbox.StoreIncomingAsync(envelope);
+        await thePersistence.Inbox.MoveToDeadLetterStorageAsync(envelope, new DivideByZeroException("Boom"));
+
+        return envelope;
+    }
+
+    private async Task<Envelope> waitForReplayedIncomingAsync(Envelope envelope)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(60);
+        while (true)
+        {
+            var incoming = (await thePersistence.Admin.AllIncomingAsync()).FirstOrDefault(x => x.Id == envelope.Id);
+            if (incoming != null) return incoming;
+
+            if (DateTimeOffset.UtcNow > deadline)
+            {
+                throw new TimeoutException(
+                    $"The replayed dead letter {envelope.Id} never reached the inbox. Is this store's replay mover running?");
+            }
+
+            await Task.Delay(250);
+        }
+    }
+
     [Fact]
     public async Task query_scheduled_messages()
     {

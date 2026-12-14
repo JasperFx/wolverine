@@ -133,12 +133,15 @@ public sealed class DatabaseSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
 
     /// <summary>
     /// The lightweight tables hold the saga as an opaque JSON body with no <c>IQueryable</c> over it, so
-    /// only paging, a total count and ordering by id are answered; a filter or an ordering is refused.
+    /// only paging, a total count and ordering by id are answered; a filter or an ordering is refused. GH-6540: a tenant
+    /// is answered from the tenant's own database under database-per-tenant message storage, and refused otherwise,
+    /// because a lightweight saga table has no tenant column.
     /// </summary>
     public SagaQueryCapabilities GetQueryCapabilities(string sagaTypeName)
         => sagaIndex().ContainsKey(sagaTypeName)
             ? SagaQueryCapabilities.PagingOnly(
                 "Lightweight saga storage keeps the saga as an opaque JSON body, so it can page and count and order by identity, but cannot filter or order on saga members. Use a storage with a queryable saga model (Marten, EF Core, RavenDB) for that.")
+                with { CanScopeToTenant = _runtime.Storage is MultiTenantedMessageStore }
             : SagaQueryCapabilities.None;
 
     public Task<SagaQueryResult> QuerySagasAsync(string sagaTypeName, DocumentQueryOptions options, CancellationToken ct)
@@ -149,16 +152,20 @@ public sealed class DatabaseSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
     public async Task<SagaQueryResult> QuerySagasAsync(string sagaTypeName, DocumentQueryOptions options,
         bool includeCompleted, CancellationToken ct)
     {
-        var (pageNumber, pageSize) = SagaQueryCriteria.Page(options);
-        SagaQueryCriteria.RefuseCriteria(options, GetQueryCapabilities(sagaTypeName));
+        // GH-6540: a tenant's sagas are read in the tenant's own database under database-per-tenant message storage, as
+        // the reads, completions, counts and idle queries already are, and a tenant is refused on any other message store
+        var (tenantId, rest) = SagaQueryCriteria.TakeTenant(options);
+        var (pageNumber, pageSize) = SagaQueryCriteria.Page(rest);
+        SagaQueryCriteria.RefuseCriteria(rest, GetQueryCapabilities(sagaTypeName));
         if (!sagaIndex().TryGetValue(sagaTypeName, out var definition))
             return SagaQueryResult.Empty(pageNumber, pageSize);
 
-        var conn = _database.DataSource.CreateConnection();
+        var database = await databaseForAsync(SagaTermination.TenantOf(tenantId)).ConfigureAwait(false);
+        var conn = database.DataSource.CreateConnection();
         await conn.OpenAsync(ct).ConfigureAwait(false);
         try
         {
-            var table = qualifyTableName(definition.TableName);
+            var table = qualifyTableName(database, definition.TableName);
 
             long total;
             await using (var countCmd = conn.CreateCommand())

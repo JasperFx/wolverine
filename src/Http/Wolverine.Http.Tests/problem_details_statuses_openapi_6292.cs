@@ -82,14 +82,18 @@ public class problem_details_statuses_openapi_6292 : IntegrationContext
     {
         documentsAProblem(OperationType.Post, "/problems/declared-status", "409");
 
-        var (_, operation) = FindOpenApiDocument(OperationType.Post, "/problems/declared-status");
-        operation.Responses!.ContainsKey("400").ShouldBeFalse();
+        // GH-6565: the one 400 left is what an unreadable JSON body answers. The Validate method adds no default 400
+        // beside it
+        var produces = producesFor("/problems/declared-status");
+        produces.Count(x => x.StatusCode == 400).ShouldBe(1);
+        produces.Single(x => x.StatusCode == 400).ShouldBeOfType<ProducesProblemDetailsResponseTypeMetadata>();
     }
 
     [Fact]
     public void response_metadata_on_a_before_method_is_part_of_the_endpoint()
     {
-        producesFor("/problems/declared-status/before").ShouldNotContain(x => x.StatusCode == 400);
+        // GH-6565: the one 400 is what an unreadable JSON body answers; the Before method adds none
+        producesFor("/problems/declared-status/before").Count(x => x.StatusCode == 400).ShouldBe(1);
 
         var (_, operation) = FindOpenApiDocument(OperationType.Post, "/problems/declared-status/before");
         operation.Responses!.ContainsKey("403").ShouldBeTrue();

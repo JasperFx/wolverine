@@ -22,6 +22,11 @@ internal class LoadDocumentFrame : AsyncFrame
 
     public Variable Saga { get; }
 
+    // GH-6572. An [Entity] document is loaded by this frame as well as a saga, so the comment says which
+    private string loadComment => Saga.VariableType.CanBeCastTo<Saga>()
+        ? "Try to load the existing saga document from CosmosDB"
+        : "Try to load the entity document from CosmosDB";
+
     /// <summary>
     ///     The partition the document lives in: its own, keyed by the saga id, when the application opted into
     ///     <see cref="CosmosDbConfiguration.PartitionSagasById" /> — otherwise CosmosDB's single "undefined"
@@ -80,7 +85,7 @@ internal class LoadDocumentFrame : AsyncFrame
         var etag = EtagVariableName(Saga);
 
         writer.WriteLine("");
-        writer.WriteComment("Try to load the existing saga document from CosmosDB");
+        writer.WriteComment(loadComment);
         writer.Write(
             $"{Saga.VariableType.FullNameInCode()} {Saga.Usage} = default;");
 
@@ -118,7 +123,7 @@ internal class LoadDocumentFrame : AsyncFrame
         var etag = EtagVariableName(Saga);
 
         writer.BlankLine();
-        writer.WriteComment("Try to load the existing saga document from CosmosDB");
+        writer.WriteComment(loadComment);
         // Declare as mutable so it can be assigned in either the try or the with branch.
         writer.Write($"let mutable {Saga.FSharpUsage} = Unchecked.defaultof<{Saga.VariableType.FSharpName()}>");
 

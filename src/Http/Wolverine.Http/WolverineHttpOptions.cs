@@ -857,8 +857,9 @@ public class WolverineHttpOptions : Wolverine.ErrorHandling.IWithFailurePolicies
     /// </para>
     /// </summary>
     /// <param name="filter">
-    /// Which chains the mapping applies to. Defaults to the transactional chains -- the only ones that
-    /// commit a unit of work, and so the only ones that can raise a commit-time concurrency failure.
+    /// Which chains the mapping applies to. Defaults to <see cref="ConflictMapping.IsTransactionalOrRelaysToHandlers" />:
+    /// the transactional chains, which commit a unit of work, plus the endpoints that relay to message handlers through
+    /// <c>IMessageBus</c> (GH-6549), whose handlers' concurrency failures come back out of <c>InvokeAsync()</c>.
     /// </param>
     /// <param name="toProblemDetails">
     /// Optional factory that builds the ProblemDetails for the exception instead of the default, whose
@@ -868,7 +869,7 @@ public class WolverineHttpOptions : Wolverine.ErrorHandling.IWithFailurePolicies
     public void MapConcurrencyFailuresToConflict(Func<HttpChain, bool>? filter = null,
         Func<Exception, ProblemDetails>? toProblemDetails = null)
     {
-        filter ??= ConflictMapping.IsTransactional;
+        filter ??= ConflictMapping.IsTransactionalOrRelaysToHandlers;
         if (toProblemDetails != null) ConflictProblemDetailsFactory = toProblemDetails;
 
         // GH-5195: an explicit call replaces the 7.0 default mapping rather than adding a second one
@@ -880,7 +881,7 @@ public class WolverineHttpOptions : Wolverine.ErrorHandling.IWithFailurePolicies
 
     /// <summary>
     /// GH-5195. Opt out of the Wolverine 7.0 default that maps concurrency failures onto a 409 ProblemDetails
-    /// on the transactional chains, so they escape as unhandled exceptions (a 500) as they did in 6.x.
+    /// on the transactional chains and the endpoints relaying through IMessageBus, so they escape as unhandled exceptions (a 500) as they did in 6.x.
     /// <c>WolverineOptions.RestoreV6Defaults()</c> does the same. An explicit
     /// <see cref="MapConcurrencyFailuresToConflict"/> call (or a store's variant of it) still applies.
     /// </summary>

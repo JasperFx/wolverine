@@ -17,7 +17,7 @@ Wolverine's default `TypeLoadMode.Dynamic` (and `Auto`) configurations compile h
 - Emits and JIT-compiles new types at runtime -- fundamentally incompatible with Native AOT
 - Reflects over handler / saga / middleware types in ways the trimmer can't follow statically
 
-`TypeLoadMode.Static` shifts all of that to build time. Production binaries published with `Static` mode + pre-generated code do **not** carry Roslyn at all, start faster, and pass `dotnet publish /p:PublishAot=true` without `IL2026` / `IL3050` warnings outside the explicitly-annotated runtime-codegen surface.
+`TypeLoadMode.Static` shifts all of that to build time. Production binaries published with `Static` mode + pre-generated code do **not** carry Roslyn at all and start faster. The publish itself is not warning-free: Marten, Weasel, JasperFx and their own dependencies report trim and AOT warnings for code paths the trimmer cannot prove safe, and `IL2026` / `IL3050` are among them. See [what the warnings mean](#the-trim-and-aot-warnings-of-a-publish) for where they come from, how to list them, and the part Wolverine guarantees.
 
 ## Walkthrough
 
@@ -54,17 +54,124 @@ builder.Host.UseWolverine(opts =>
 
 ### 3. Publish AOT
 
-Reference `PublishAot` in your csproj or pass it on the command line:
+Set `PublishAot` for the configuration you publish, **not unconditionally**:
 
-```bash
-dotnet publish -c Release /p:PublishAot=true
+```xml
+<PropertyGroup>
+  <!-- The trim and AOT analyzers over your own code, in every configuration -->
+  <IsAotCompatible>true</IsAotCompatible>
+</PropertyGroup>
+
+<!-- Native AOT only for the configuration that is published -->
+<PropertyGroup Condition="'$(Configuration)' == 'Release'">
+  <PublishAot>true</PublishAot>
+</PropertyGroup>
 ```
 
-A clean AOT-published Wolverine app in `Static` mode emits **no** `IL2026` / `IL3050` warnings from Wolverine itself today against the AOT-clean *subset* of the surface (`Envelope`, `WolverineOptions`, `DeliveryOptions`, the scheduling helpers -- what the [`Wolverine.AotSmoke`](https://github.com/JasperFx/wolverine/tree/main/src/Testing/Wolverine.AotSmoke) regression-guard project exercises).
+```bash
+dotnet publish -c Release
+```
 
 ::: warning
-Until the [AOT-pillar tracking issue (#2746)](https://github.com/JasperFx/wolverine/issues/2746) is fully closed out, Wolverine APIs outside the AOT-clean subset above may emit IL warnings under `PublishAot=true`. The warnings are informative -- they tell you which Wolverine APIs require dynamic code / aren't trim-safe. The Static-mode runtime path avoids most of them; the rest get annotated as the pillar work progresses.
+Set unconditionally, `PublishAot` also writes `IsDynamicCodeSupported=false` into the runtimeconfig that `dotnet run`
+uses, so the JIT process believes it is a native image. JasperFx then refuses to compile code at runtime
+(`PlatformNotSupportedException` from its type loader), which breaks `TypeLoadMode.Dynamic` in development and
+`dotnet run -- codegen write`, the very command that produces the code the native binary needs. The JasperFx
+[AOT guide](https://shared-libs.jasperfx.net/codegen/aot) recommends the same Release-only setting. Keep
+`WolverineFx.RuntimeCompilation` (Roslyn) out of the published binary the same way, with a Debug-only reference.
 :::
+
+### The trim and AOT warnings of a publish <Badge type="tip" text="7.2" />
+
+A Native AOT publish of a Wolverine application is **not** warning-free, and a clean publish is not the proof that it
+works; running the binary is (see [the native AOT lanes](#the-native-aot-lanes)). By default ILC rolls each assembly's
+warnings into one `IL2104` ("Assembly 'X' produced trim warnings"), so a Wolverine.HTTP and Marten application reports a
+few dozen. To see every warning with the member it comes from, publish with `TrimmerSingleWarn` off:
+
+```bash
+dotnet publish -c Release -p:TrimmerSingleWarn=false
+```
+
+For the Marten-backed native lane in Wolverine's own CI that is about 280 distinct warnings (`IL2026`, `IL3050`,
+`IL2070`, `IL2075`, `IL2111`, `IL3000` and others), every one of them from a dependency: Marten, Weasel, JasperFx,
+FastExpressionCompiler, System.Linq.Dynamic.Core or the .NET runtime's own libraries. They mark code paths the trimmer
+cannot prove safe, not paths the application reaches.
+
+What Wolverine guarantees is narrower and enforced: **no trim or AOT warning originates in Wolverine's own source or in
+the `Internal.Generated` code `codegen write` adds to your application.** Since 7.2 a strict `CIAotSmoke` lane publishes
+the Marten lane with `TrimmerSingleWarn=false` and fails on any such warning, listing the dependencies' warnings without
+failing on them. Before it, the generated `HttpAotRoots` raised `IL2111` once per endpoint in every Wolverine.HTTP
+publish ([#6567](https://github.com/JasperFx/wolverine/issues/6567)).
+
+So do not turn trim warnings into errors for the whole publish; the dependencies' warnings would fail it. Turn the
+analyzers on for your own code with `IsAotCompatible`, and suppress the JasperFx command line's two on an explicit
+`Main`, as [below](#the-command-line-in-an-aot-binary).
+
+## JSON in a Native AOT application <Badge type="tip" text="7.2" />
+
+A Native AOT publish turns reflection-based System.Text.Json off (`JsonSerializerIsReflectionEnabledByDefault` is
+`false`), so every type that crosses a JSON boundary needs source generated metadata, usually one
+`JsonSerializerContext` handed to each serializer that reads or writes it:
+
+```csharp
+[JsonSerializable(typeof(PlaceOrder))]           // a request body
+[JsonSerializable(typeof(Order))]                // a response body, and a Marten document or snapshot
+[JsonSerializable(typeof(OrderPlaced))]          // a Marten event
+[JsonSerializable(typeof(NotifyCustomer))]       // a message that is sent, persisted or received
+internal partial class OrdersJsonContext : JsonSerializerContext;
+
+// Wolverine.HTTP request and response bodies
+builder.Services.ConfigureHttpJsonOptions(o =>
+    o.SerializerOptions.TypeInfoResolverChain.Insert(0, OrdersJsonContext.Default));
+
+// Marten documents and events
+opts.UseSystemTextJsonForSerialization(configure: o => o.TypeInfoResolverChain.Insert(0, OrdersJsonContext.Default));
+
+// Wolverine message bodies: the durable inbox and outbox, and every transport
+opts.UseSystemTextJsonForSerialization(OrdersJsonContext.Default);
+```
+
+For the HTTP JSON options that means every request body an endpoint reads, and every resource it writes as JSON,
+`CreationResponse<T>` and `AcceptResponse` included. Wolverine.HTTP also writes some shapes of its own: the
+`ProblemDetails` of a malformed body's 400 (with a `long` line number and byte position in its extensions), and the
+`ProblemDetails` of a `Validate` method (with a `string[]` of errors for an `IEnumerable<string>` one).
+
+Your context does not have to name those. `AddWolverineHttp()` appends an internal source generated context to the
+**end** of the HTTP JSON options' resolver chain, after your own, so your context still answers first for any type both
+know. It covers the `ProblemDetails` shapes Wolverine.HTTP writes (`ProblemDetails`, `ValidationProblemDetails`,
+`HttpValidationProblemDetails`, and the `long`, `int`, `string`, `string[]` values in their extensions), `AcceptResponse`,
+and `CreationResponse<T>` over `Guid`, `int`, `long` and `string`. Before 7.2, a malformed, empty or wrong-typed body
+answered 500 with an empty body in a native image, because writing its 400 needed metadata for `System.Int64`.
+<Badge type="tip" text="7.2" />
+
+A type missing from a context used to fail at runtime, on the first request or message that needed it -- in the
+native binary only, since the JIT can fall back to reflection. **Since 7.2, an application in `TypeLoadMode.Static` with
+reflection-based System.Text.Json off refuses to start instead** (`MissingJsonTypeInfoException`), and the error lists
+every missing type, which serializer was asked for it and where it is used:
+
+```text
+Wolverine is loading pre-generated code (TypeLoadMode.Static) with reflection-based System.Text.Json turned off, ...
+
+  The HTTP JSON options (ConfigureHttpJsonOptions):
+    - NativeAotOrders.Orders.PlaceOrder: the request body of POST /orders
+
+  Wolverine's System.Text.Json message serializer:
+    - NativeAotOrders.Orders.NotifyCustomer: sent to local://notifycustomer/
+```
+
+The check asks each serializer's resolver chain exactly as System.Text.Json will, so any context in that chain counts,
+including one Wolverine.HTTP adds there itself. It covers HTTP request and response bodies and the `ProblemDetails`
+shapes above, and the message types Wolverine sends, persists in a durable local queue, or receives on one of the
+application's own external listeners with its System.Text.Json serializer. Messages handled only in memory need no
+metadata and are not checked, nor are Wolverine's own message types. It does nothing in any other mode, so a JIT
+process in development is unaffected. To start anyway:
+
+```csharp
+builder.Host.UseWolverine(opts =>
+{
+    opts.AssertAllJsonTypeInfoExists = false;
+});
+```
 
 ## The command line in an AOT binary
 
@@ -138,9 +245,10 @@ Native AOT binaries and runs them, because a startup crash in a native image nev
 | Project | What the native binary proves |
 | --- | --- |
 | `Wolverine.AotSmoke.Publish` | A host boots through the ordinary `UseWolverine()` path with pre-generated code and dispatches a message to its handler |
-| `Wolverine.AotSmoke.Http` | Wolverine.HTTP boots under `CreateSlimBuilder` through `MapWolverineEndpoints()` and serves a request |
+| `Wolverine.AotSmoke.Http` | Wolverine.HTTP boots under `CreateSlimBuilder` through `MapWolverineEndpoints()` and serves a request, and a malformed, empty or wrong-typed JSON body answers a 400 ProblemDetails, not a 500 <Badge type="tip" text="7.2" /> |
 | `Wolverine.AotSmoke.Saga` | A SQLite-backed host drives a saga, so a persistence-composed chain runs in a native image |
-| `Wolverine.AotSmoke.Marten` | A Marten-backed Wolverine.HTTP host starts a stream through `IStartStream` and returns `Results<Ok<T>, ProblemHttpResult>` |
+| `Wolverine.AotSmoke.Marten` | A Marten-backed Wolverine.HTTP host starts a stream through `IStartStream` and returns `Results<Ok<T>, ProblemHttpResult>`; since 7.2 also `[WriteAggregate]` and `[ReadAggregate]` over an inline snapshot, `Validate` returning `ProblemDetails` or `IEnumerable<string>`, malformed, empty and wrong-typed bodies answering 400, `[Entity]`, `CreationResponse<T>` and `AcceptResponse`, and a cascade through a durable local queue with a source generated serializer |
+| Strict warnings <Badge type="tip" text="7.2" /> | The Marten lane's publish, made with `TrimmerSingleWarn=false`, has no trim or AOT warning whose origin is Wolverine's own source or its `Internal.Generated` code. Warnings from dependencies are listed, not failed on |
 | `Wolverine.AotSmoke.Fisher` | The same endpoint and handler shapes against Fisher |
 | `Wolverine.AotSmoke.Polecat` <Badge type="tip" text="7.1" /> | The same endpoint and handler shapes against Polecat and SQL Server |
 
@@ -181,6 +289,38 @@ root each attribute-applied middleware type's public methods yourself, on any me
 [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods, typeof(MyMiddleware))]
 public static void RootMiddleware() { }
 ```
+
+## Checking your own native image <Badge type="tip" text="7.1" />
+
+`codegen write` roots the generated code for the trimmer: next to `GeneratedHandlerRegistry` and Wolverine.HTTP's
+`GeneratedHttpEndpointRegistry` it writes an `AotRoots` / `HttpAotRoots` class whose `[DynamicDependency]` attributes
+keep the handlers, endpoint classes, message types and the closed generic types Wolverine builds at startup. Each
+registry also lists those types in `RootedTypes()`, and `AotRootVerification.Verify()` checks, from inside the running
+native image, that each one really survived ILC. That matters because the failure it looks for produces no warning at
+publish: a `[DynamicDependency]` over a value-type instantiation is accepted and simply generates no code, and the first
+sign used to be a production crash.
+
+Wolverine's native lanes run this check; an application can run the same self-check, for example from a smoke test of
+its published binary or a hidden diagnostics command:
+
+```csharp
+var rooted = new Internal.Generated.WolverineHandlers.GeneratedHandlerRegistry().RootedTypes()
+    .Concat(new Internal.Generated.WolverineHandlers.GeneratedHttpEndpointRegistry().RootedTypes())
+    .ToArray();
+
+var unrooted = Wolverine.Configuration.AotRootVerification.Verify(rooted);
+if (unrooted.Count > 0)
+{
+    Console.Error.WriteLine($"{unrooted.Count} rooted types did not survive ILC:");
+    foreach (var problem in unrooted) Console.Error.WriteLine("  " + problem);
+    return 1;
+}
+```
+
+Name the generated registries directly, as above. The rooting class itself is invisible to reflection in a native
+image, and calling `RootedTypes()` by name is what keeps the list alive without reflection. An empty list means the
+check would pass vacuously, usually because `codegen write` has not been run. `Verify()` is meant for smoke tests and
+self-checks, not for a production request path.
 
 ## Cold-start side benefit
 
@@ -234,7 +374,7 @@ If you're moving an existing Wolverine app to AOT:
 2. Run `dotnet run -- codegen write` locally; verify the `Internal/Generated/` folder gets populated and the files compile
 3. Add `opts.CodeGeneration.TypeLoadMode = TypeLoadMode.Static;` to your `UseWolverine` configuration
 4. Run your existing test suite -- same behavior, just no runtime codegen
-5. Add `/p:PublishAot=true` to your `dotnet publish` command, fix any remaining IL warnings (or accept them with `<NoWarn>`) and ship
+5. Set `PublishAot` for Release only, add every type that crosses a JSON boundary to a source generated context (the startup check names any you miss), publish with `-c Release`, run the native binary against every endpoint and message, and ship. Read the trim warnings with `TrimmerSingleWarn=false`, but expect the dependencies' warnings to remain
 
 If a handler type changes between releases, re-run `codegen write` and commit the regenerated files. Add the regeneration step to your CI pipeline (or pre-commit hook) so the pre-generated code never drifts from the source handlers.
 

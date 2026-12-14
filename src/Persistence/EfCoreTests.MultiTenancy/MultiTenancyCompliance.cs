@@ -1,3 +1,4 @@
+using Wolverine.Persistence.Sagas;
 using Alba;
 using IntegrationTests;
 using JasperFx;
@@ -526,6 +527,30 @@ public abstract class MultiTenancyCompliance : IAsyncLifetime, IWolverineExtensi
         result.Terminated.ShouldBeTrue();
 
         (await sagas.ReadSagaAsync(sagaType, command.Id, "red", TestContext.Current.CancellationToken)).ShouldBeNull();
+    }
+
+    // GH-6540. A tenant's sagas are queried in the tenant's own database, as they are read and completed
+    [Fact]
+    public async Task query_a_tenants_sagas()
+    {
+        var command = new StartOrder(Guid.NewGuid().ToString());
+
+        await theHost.Scenario(x =>
+        {
+            x.Post.Json(command).ToUrl("/orders/start").QueryString("tenant", "red");
+            x.StatusCodeShouldBe(204);
+        });
+
+        var sagas = theHost.GetRuntime().SagaStorage;
+        var sagaType = typeof(Order).FullName!;
+
+        sagas.GetQueryCapabilities(sagaType).CanScopeToTenant.ShouldBeTrue();
+
+        // Paging only: some of these fixtures keep the saga in the lightweight tables, which cannot filter on Id
+        var red = await sagas.QuerySagasAsync(sagaType,
+            new JasperFx.Documents.DocumentQueryOptions(1, SagaQueryCriteria.MaxPageSize) { TenantId = "red" },
+            TestContext.Current.CancellationToken);
+        red.Instances.Select(x => x.Identity.ToString()).ShouldContain(command.Id);
     }
 
     [Fact]

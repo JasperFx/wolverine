@@ -139,6 +139,11 @@
     <PackageVersion Include="Fisher" Version="2.0.0" />
     <PackageVersion Include="Microsoft.Azure.Cosmos" Version="3.63.2" />
     <PackageVersion Include="Marten.AspNetCore" Version="10.1.0" />
+    <!-- GH-6581: the Polecat and Fisher JSON streaming results (StreamOne<T>, StreamMany<T>, StreamAggregate<T>) as
+         Wolverine.HTTP return values. Referenced by PolecatTests and FisherTests only: unlike Wolverine.Http.Marten,
+         neither WolverineFx.Http.Polecat nor WolverineFx.Http.Fisher needs anything from them. -->
+    <PackageVersion Include="Polecat.AspNetCore" Version="6.1.0" />
+    <PackageVersion Include="Fisher.AspNetCore" Version="2.0.0" />
     <PackageVersion Include="Marten.Newtonsoft" Version="10.1.0" />
     <PackageVersion Include="MemoryPack" Version="1.21.3" />
     <PackageVersion Include="MessagePack" Version="3.1.12" />

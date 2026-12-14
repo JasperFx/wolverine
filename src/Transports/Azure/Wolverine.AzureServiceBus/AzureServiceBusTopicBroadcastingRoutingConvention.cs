@@ -26,15 +26,9 @@ public class AzureServiceBusTopicBroadcastingRoutingConvention : MessageRoutingC
             ? identifier
             : transport.SanitizeIdentifier(_subscriptionNameSource(messageType));
 
-        var subscription =
-            transport.Subscriptions.FirstOrDefault(x =>
-                x.Topic.TopicName == identifier && x.SubscriptionName == subscriptionName);
-
-        if (subscription == null)
-        {
-            subscription = new AzureServiceBusSubscription(transport, topic, subscriptionName);
-            transport.Subscriptions.Add(subscription);
-        }
+        var subscription = transport.FindOrAddSubscription(
+            x => x.Topic.TopicName == identifier && x.SubscriptionName == subscriptionName,
+            () => new AzureServiceBusSubscription(transport, topic, subscriptionName));
 
         return (new AzureServiceBusSubscriptionListenerConfiguration(subscription), subscription);
     }
@@ -50,15 +44,9 @@ public class AzureServiceBusTopicBroadcastingRoutingConvention : MessageRoutingC
             ? transport.MaybeCorrectName(handlerType.FullName!)
             : transport.SanitizeIdentifier(_subscriptionNameSource(handlerType));
 
-        var subscription =
-            transport.Subscriptions.FirstOrDefault(x =>
-                x.Topic.TopicName == topicName && x.SubscriptionName == subscriptionName);
-
-        if (subscription == null)
-        {
-            subscription = new AzureServiceBusSubscription(transport, topic, subscriptionName);
-            transport.Subscriptions.Add(subscription);
-        }
+        var subscription = transport.FindOrAddSubscription(
+            x => x.Topic.TopicName == topicName && x.SubscriptionName == subscriptionName,
+            () => new AzureServiceBusSubscription(transport, topic, subscriptionName));
 
         return (new AzureServiceBusSubscriptionListenerConfiguration(subscription), subscription);
     }

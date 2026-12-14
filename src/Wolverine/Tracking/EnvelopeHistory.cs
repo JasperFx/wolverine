@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Wolverine.Transports;
+using Wolverine.Transports.Sending;
 
 namespace Wolverine.Tracking;
 
@@ -162,6 +163,13 @@ internal class EnvelopeHistory
                         record.IsComplete = true;
 
                         record.TryUseInnerFromScheduledEnvelope();
+                    }
+
+                    // GH-6543. Sent through a stubbed transport (StubAllExternalTransports()), so it is never received:
+                    // complete as soon as it is sent
+                    if (NullSender.SendsNowhere(record.Envelope!.Sender))
+                    {
+                        record.IsComplete = true;
                     }
 
                     // This can be out of order with Rabbit MQ *somehow*, so:

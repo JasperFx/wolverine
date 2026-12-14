@@ -166,7 +166,7 @@ public static class EmlangSpecWriter
 
     /// <inheritdoc cref="WriteSkeletons(ImportedEventModel, IReadOnlyDictionary{CuratedSlice, IReadOnlyList{ScenarioModel}}, IReadOnlyList{string}, string, string?, string?)"/>
     /// <param name="stringKeyedStreams">
-    /// GH-6509: the streams, by aggregate name, that the application keys by a string: a natural key the command carries,
+    /// GH-6509: the streams, by aggregate name, that the application keys by a string: a key the command carries,
     /// which a specification cannot mint as a Guid. Each is arranged with a string literal (<c>"order-1"</c>); every other
     /// stream keeps its <c>Guid.CreateVersion7()</c>. <c>scaffold --pending-specs</c> reads them as <c>scaffold</c> does
     /// (<see cref="SliceScaffolder.StreamKeyOf"/>).
@@ -674,7 +674,7 @@ public static class EmlangSpecWriter
 
         /// <summary>
         /// The primitive a stream's key is minted as when no strong-typed identifier types it: <c>string</c> for a stream the
-        /// application keys by a natural key (GH-6509), else <c>Guid</c>.
+        /// application keys by a string (GH-6509), else <c>Guid</c>.
         /// </summary>
         public string StreamKeyOf(string stream) => StringKeyedStreams.Contains(stream) ? "string" : "Guid";
 
@@ -1755,9 +1755,10 @@ public static class EmlangSpecWriter
 
             if (_nothingEmitted)
             {
-                // dcb.events' "then nothing": accepted, and nothing appended
+                // dcb.events' "then nothing": accepted, and nothing appended -- by the cascade, too, for an
+                // automation, whose events come from the command its trigger caused (GH-6556)
                 _lines.Add("ThenTheActSucceeded();");
-                _lines.Add("ThenNoEvents();");
+                _lines.Add(_trigger is not null ? "ThenNothingCaused();" : "ThenNoEvents();");
             }
 
             // An automation's events are appended by the command its trigger caused, so they are read from the
@@ -1809,6 +1810,12 @@ public static class EmlangSpecWriter
             {
                 // A refusal appends nothing, and neither does an act the model expects nothing from
                 _lines.Add("ThenNoEvents();");
+            }
+            else if (acted && _views.Count == 0 && _caused.Count == 0 && !_nothingEmitted && _trigger is not null)
+            {
+                // GH-6556: an automation whose "then" is empty. Its events would be appended by the command its trigger
+                // caused, never by the trigger's own handler, so "nothing" is judged with the cascade included
+                _lines.Add("ThenNothingCaused();");
             }
 
             // The command an automation's trigger caused it to issue
@@ -2107,7 +2114,7 @@ public static class EmlangSpecWriter
             var owner = stream ?? "Stream";
             if (_streams.TryGetValue(owner, out var minted)) return minted;
 
-            // GH-6509: a stream the application keys by a natural key gets a string, as its handler starts it
+            // GH-6509: a stream the application keys by a string gets a string, as its handler starts it
             var variable = mint(owner, _context.Ids.IdOf(owner) ?? (stream is null ? "Guid" : _context.StreamKeyOf(owner)));
             _streams[owner] = variable;
             return variable;

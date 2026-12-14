@@ -315,6 +315,74 @@ public class DurabilitySettings : IDescribeMyself
     internal static readonly TimeSpan DefaultOutboxStaleTime = TimeSpan.FromHours(1);
 
     /// <summary>
+    /// GH-6562. Only used under <see cref="DurabilityMode.ServerlessWithOutbox"/>: how long a request waits for the
+    /// broker to accept the messages it sends inline after its transaction commits, or after it writes the outbox row
+    /// of a send with no transaction. A send that takes longer is given up on, so the request returns, and its outbox
+    /// row is left for the next durability pass to send. The abandoned send may still reach the broker, in which case
+    /// the pass sends that message a second time, which at-least-once delivery allows.
+    /// </summary>
+    /// <remarks>
+    /// Defaults to 10 seconds under ServerlessWithOutbox, or to half of <see cref="OutboxStaleTime"/> when that is
+    /// shorter. A value set explicitly has to be greater than zero and shorter than <see cref="OutboxStaleTime"/>, so
+    /// that a pass never sends a row while the request that wrote it is still waiting on its send, and Wolverine refuses
+    /// to start otherwise. An explicit null turns the timeout off, and a request then waits as long as the broker's client
+    /// library takes to fail. Ignored in every other durability mode.
+    /// </remarks>
+    public TimeSpan? InlineSendTimeout
+    {
+        get
+        {
+            if (_inlineSendTimeoutSet) return _inlineSendTimeout;
+            if (Mode != DurabilityMode.ServerlessWithOutbox) return null;
+
+            var half = OutboxStaleTime is { } stale ? stale / 2 : ServerlessWithOutboxDefaultInlineSendTimeout;
+            return half < ServerlessWithOutboxDefaultInlineSendTimeout ? half : ServerlessWithOutboxDefaultInlineSendTimeout;
+        }
+        set
+        {
+            _inlineSendTimeout = value;
+            _inlineSendTimeoutSet = true;
+        }
+    }
+
+    private TimeSpan? _inlineSendTimeout;
+    private bool _inlineSendTimeoutSet;
+
+    internal static readonly TimeSpan ServerlessWithOutboxDefaultInlineSendTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// GH-6562. The <see cref="InlineSendTimeout"/> in force: none outside <see cref="DurabilityMode.ServerlessWithOutbox"/>
+    /// </summary>
+    internal TimeSpan? EffectiveInlineSendTimeout =>
+        Mode == DurabilityMode.ServerlessWithOutbox ? InlineSendTimeout : null;
+
+    /// <summary>
+    /// GH-6562. Refuse an <see cref="InlineSendTimeout"/> that is not greater than zero, or that a durability pass could
+    /// outrun: one at or above <see cref="OutboxStaleTime"/>. Called at startup
+    /// </summary>
+    internal void ValidateInlineSendTimeout()
+    {
+        if (Mode != DurabilityMode.ServerlessWithOutbox || InlineSendTimeout is not { } timeout) return;
+
+        if (timeout <= TimeSpan.Zero)
+        {
+            throw new InvalidOperationException(
+                $"Durability.{nameof(InlineSendTimeout)} is {timeout}, but it has to be greater than zero. Set it to null " +
+                "to wait on inline sends without a timeout.");
+        }
+
+        if (OutboxStaleTime is { } stale && timeout >= stale)
+        {
+            throw new InvalidOperationException(
+                $"Durability.{nameof(InlineSendTimeout)} is {timeout}, which is not shorter than " +
+                $"Durability.{nameof(OutboxStaleTime)} ({stale}). Under {nameof(DurabilityMode.ServerlessWithOutbox)} a " +
+                "durability pass sends an outbox row once it is older than OutboxStaleTime, so it could send a message " +
+                "that the request which wrote it is still waiting to send. Make InlineSendTimeout shorter than " +
+                "OutboxStaleTime.");
+        }
+    }
+
+    /// <summary>
     /// The owner id stamped onto outgoing envelopes when they are written to the outbox. Under
     /// <see cref="DurabilityMode.ServerlessWithOutbox"/> there is no node record to own them, so they are
     /// written as owned by any node (0) from the start

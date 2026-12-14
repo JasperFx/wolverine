@@ -3,6 +3,7 @@ using JasperFx;
 using JasperFx.CommandLine;
 using Microsoft.Extensions.Hosting;
 using Spectre.Console;
+using Wolverine.Runtime;
 using Wolverine.Tracking;
 
 namespace Wolverine.Kafka.Internals;
@@ -85,14 +86,16 @@ public class KafkaReplayCommand : JasperFxAsyncCommand<KafkaReplayInput>
         options.DisableAllExternalListeners = true;
         options.Durability.StartedBesideTheRunningApplication = true;
 
-        await host.StartAsync(token);
+        // GH-6561. Only the Wolverine runtime: the command runs beside the application, and starting the whole host
+        // would start its web server too, on the port the running application already holds
+        await host.StartWolverineOnlyAsync(token);
         try
         {
             return await host.ReplayKafkaTopicAsync(request, brokerName, token);
         }
         finally
         {
-            await host.StopAsync(CancellationToken.None);
+            await host.StopWolverineOnlyAsync(CancellationToken.None);
         }
     }
 

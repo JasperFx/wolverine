@@ -134,11 +134,26 @@ internal sealed class EFCoreSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
     }
 
     public SagaQueryCapabilities GetQueryCapabilities(string sagaTypeName)
-        => sagaIndex().ContainsKey(sagaTypeName)
-            ? DocumentQueryCriteria.IsAvailable
-                ? SagaQueryCapabilities.Full
-                : SagaQueryCapabilities.PagingOnly("Saga filters and orderings need runtime code generation, which is unavailable in a Native AOT process.")
-            : SagaQueryCapabilities.None;
+    {
+        if (!sagaIndex().TryGetValue(sagaTypeName, out var pair)) return SagaQueryCapabilities.None;
+
+        var capabilities = DocumentQueryCriteria.IsAvailable
+            ? SagaQueryCapabilities.Full
+            : SagaQueryCapabilities.PagingOnly("Saga filters and orderings need runtime code generation, which is unavailable in a Native AOT process.");
+
+        // GH-6540: a tenant is scoped through the tenant's DbContext under Wolverine-managed multi-tenancy
+        return capabilities with { CanScopeToTenant = isMultiTenanted(pair.dbContextType) };
+    }
+
+    /// <summary>
+    /// GH-6540. Whether Wolverine-managed multi-tenancy builds <paramref name="dbContextType" /> for a tenant
+    /// (<see cref="IDbContextBuilder{T}" />), so that a tenant's sagas are read through the tenant's own DbContext.
+    /// </summary>
+    private bool isMultiTenanted(Type dbContextType)
+    {
+        using var scope = _services.CreateScope();
+        return scope.ServiceProvider.GetService(typeof(IDbContextBuilder<>).MakeGenericType(dbContextType)) is not null;
+    }
 
     public Task<SagaQueryResult> QuerySagasAsync(string sagaTypeName, DocumentQueryOptions options, CancellationToken ct)
     {
@@ -148,20 +163,32 @@ internal sealed class EFCoreSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
     public async Task<SagaQueryResult> QuerySagasAsync(string sagaTypeName, DocumentQueryOptions options,
         bool includeCompleted, CancellationToken ct)
     {
-        var (pageNumber, pageSize) = SagaQueryCriteria.Page(options);
-        SagaQueryCriteria.RefuseCriteria(options, GetQueryCapabilities(sagaTypeName));
+        // GH-6540: a tenant's sagas are read through the tenant's DbContext, as the reads, completions and counts already
+        // are, and a tenant is refused for a DbContext that is not multi-tenanted
+        var (tenantId, rest) = SagaQueryCriteria.TakeTenant(options);
+        var (pageNumber, pageSize) = SagaQueryCriteria.Page(rest);
+        SagaQueryCriteria.RefuseCriteria(rest, GetQueryCapabilities(sagaTypeName));
         if (!sagaIndex().TryGetValue(sagaTypeName, out var pair))
             return SagaQueryResult.Empty(pageNumber, pageSize);
 
+        var tenant = SagaTermination.TenantOf(tenantId);
+        if (tenant != null && !isMultiTenanted(pair.dbContextType))
+        {
+            throw new DocumentCriteriaNotSupportedException(nameof(DocumentQueryOptions.TenantId),
+                $"{pair.dbContextType.FullNameInCode()} is not multi-tenanted, so there is no DbContext for tenant '{tenant}' to query its sagas in");
+        }
+
         using var scope = _services.CreateScope();
-        var dbContext = (DbContext)scope.ServiceProvider.GetRequiredService(pair.dbContextType);
+        await using var tenanted = await TenantDbContext.ForAsync(scope, pair.dbContextType, tenant, ct)
+            .ConfigureAwait(false);
+        var dbContext = tenanted.Context;
 
         var helper = typeof(EFCoreSagaStoreDiagnostics)
             .GetMethod(nameof(querySagasAsync), BindingFlags.Instance | BindingFlags.NonPublic)!
             .MakeGenericMethod(pair.sagaType);
 
         var task = (Task<SagaQueryResult>)helper
-            .Invoke(this, [dbContext, pair.sagaType, options, includeCompleted, pageNumber, pageSize, ct])!;
+            .Invoke(this, [dbContext, pair.sagaType, rest, includeCompleted, pageNumber, pageSize, ct])!;
         return await task.ConfigureAwait(false);
     }
 
