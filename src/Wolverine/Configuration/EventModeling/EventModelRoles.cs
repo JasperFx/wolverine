@@ -696,6 +696,16 @@ public static class EventModelRoles
             {
                 roles.AddRead(parameterType);
             }
+            else if (parameter.HasAttribute<ReadDcbModelAttribute>())
+            {
+                // GH-6587. [ReadDcbModel] folds its model from the events the tag query matches, for reading only:
+                // no boundary is opened, so it is a read like [ReadModel], never a BoundaryModel. A parameter taking
+                // the matched IReadOnlyList<IEvent> reads events rather than a model, so it names nothing here.
+                if (parameterType != typeof(IReadOnlyList<IEvent>))
+                {
+                    roles.AddRead(Nullable.GetUnderlyingType(parameterType) ?? parameterType);
+                }
+            }
             else if (parameter.HasAttribute<EntityAttribute>())
             {
                 // A loaded entity is a read model the slice reads FROM. GH-4419 routes it to ReadsFrom

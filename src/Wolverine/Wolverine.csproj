@@ -58,6 +58,11 @@
     <ItemGroup>
         <PackageReference Include="JasperFx" />
         <PackageReference Include="JasperFx.Events" />
+        <!-- JasperFx 3.25.0 (jasperfx#1417) moved the text predicates and orderings behind DocumentQueryCriteria
+             (System.Linq.Dynamic.Core) into JasperFx.DynamicLinq. The saga explorer's filters and orderings, and the
+             default ordering of a saga listing, need it, so Wolverine keeps deploying it as it did through JasperFx
+             3.24. Dropping it for Native AOT applications is a separate decision. -->
+        <PackageReference Include="JasperFx.DynamicLinq" />
         <!-- JasperFx.RuntimeCompiler (Roslyn) is intentionally NOT referenced by core
              WolverineFx. It ships only in the opt-in WolverineFx.RuntimeCompilation package
              so TypeLoadMode.Static / AOT apps don't carry Roslyn. See #2876. -->

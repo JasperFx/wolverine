@@ -878,7 +878,7 @@ group by o.name, ps.index_id, i.name";
             SubjectUri = SubjectUri
         };
         
-        descriptor.TenantIds.AddRange(TenantIds);
+        descriptor.TenantIds.AddRange(TenantIdsSnapshot);
 
         descriptor.Properties.Add(OptionsValue.Read(builder, x => x.ApplicationName));
         descriptor.Properties.Add(OptionsValue.Read(builder, x => x.Enlist));

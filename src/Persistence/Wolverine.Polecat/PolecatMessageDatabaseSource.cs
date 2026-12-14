@@ -98,10 +98,7 @@ internal class PolecatMessageDatabaseSource : TenantedMessageDatabaseSource<Pole
         };
 
         // GH-6533: the tenants this database holds, which the saga count and retention sweeps visit by tenant id
-        foreach (var tenantId in database.TenantIds)
-        {
-            if (!store.TenantIds.Contains(tenantId)) store.TenantIds.Add(tenantId);
-        }
+        foreach (var tenantId in database.TenantIds) store.AddTenantId(tenantId);
 
         return store;
     }

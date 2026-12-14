@@ -19,7 +19,7 @@ namespace Wolverine.Fisher.Persistence.Sagas;
 internal static class FisherSagaTenancy
 {
     // Every tenant whose data the file holds, as Fisher records them on the database (fisher#698)
-    private static IEnumerable<string> tenantsOf(FisherDatabase database) => database.TenantIds;
+    private static IEnumerable<string> tenantsOf(FisherDatabase database) => database.TenantIdsSnapshot;
 
     /// <summary>
     ///     GH-6535. Whether the store has a default tenant to read without naming one: a single database does, and a store
