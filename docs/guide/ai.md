@@ -2,7 +2,8 @@
 
 ::: tip
 `WolverineFx.AI` is all about **one shot** calls to an LLM. Multi-turn, tool calling agents are a completely
-separate concern that's being designed separately in [GH-4226](https://github.com/JasperFx/wolverine/issues/4226).
+separate concern, covered in [Durable AI Agents](/guide/ai-agents) and still being designed in
+[GH-4226](https://github.com/JasperFx/wolverine/issues/4226).
 :::
 
 ## An LLM Call is Just a Message
@@ -612,6 +613,7 @@ the same either way.
 
 ## What's Not Here
 
-* **Agents, tools, and model loops.** That's tier 2, and it's tracked in [GH-4226](https://github.com/JasperFx/wolverine/issues/4226).
+* **Agents, tools, and model loops.** That's tier 2, tracked in [GH-4226](https://github.com/JasperFx/wolverine/issues/4226).
+  Until it ships, [Durable AI Agents](/guide/ai-agents) shows how to build one on Microsoft.Extensions.AI and a saga.
 * **Embedding generation.** `IEmbeddingGenerator<,>` is the obvious seam for event store integrations, but that's
   separate adapter work.

@@ -35,6 +35,8 @@
         <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
         <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
         <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+        <!-- SagaWorkflows/HybridAgentRun.cs: FunctionInvokingChatClient lives in the full package -->
+        <PackageReference Include="Microsoft.Extensions.AI" />
     </ItemGroup>
 
 </Project>
