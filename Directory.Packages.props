@@ -90,7 +90,10 @@
     <PackageVersion Include="JsonSchema.Net" Version="9.7.0" />
   </ItemGroup>
   <ItemGroup>
-    <!-- JasperFx 3.24.2 (jasperfx#1405): the event source generator reports JFXEVT020 for a value-type aggregate
+    <!-- JasperFx 3.25.0 (jasperfx#1412, closes jasperfx#1410 / #1411): the event model words an emitted event's
+         IncompleteInformation question as "comes from none of the slice's sources", and a View counts the read models it
+         reads as sources (GH-6519).
+         JasperFx 3.24.2 (jasperfx#1405): the event source generator reports JFXEVT020 for a value-type aggregate
          instead of emitting an evolver that does not compile.
          Marten 10.1.0 (marten#6165, #6273): DateTime members keep their Kind in LINQ object projections, and queued
          SQL no longer runs a runtime schema check for StorageFeatures. It ships on JasperFx 3.24.1 and Weasel 10.0.1,
@@ -115,16 +118,16 @@
          of the rc.4 stores; 3.20.1 (jasperfx#1325) holds a per-identity rebuild requested before the shard's first
          commit is recorded instead of refusing it. JasperFx 3.19 (jasperfx#1307, #1308): Example Mapping (rules and questions) and .Inferred() hints on the
          event-model descriptor, GH-6047. 3.18 (jasperfx#1300) brought specification bodies, GH-6019 -->
-    <PackageVersion Include="JasperFx" Version="3.24.2" />
-    <PackageVersion Include="JasperFx.Events" Version="3.24.2" />
-    <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.24.2" />
-    <PackageVersion Include="JasperFx.Events.InMemory" Version="3.24.2" />
+    <PackageVersion Include="JasperFx" Version="3.25.0" />
+    <PackageVersion Include="JasperFx.Events" Version="3.25.0" />
+    <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.25.0" />
+    <PackageVersion Include="JasperFx.Events.InMemory" Version="3.25.0" />
     <!-- RuntimeCompiler is on its own line (the Roslyn compiler package), not the JasperFx one:
          6.0.0 goes with JasperFx 3.0 (net10.0;net11.0, Roslyn 5.9). 5.0.1 was jasperfx#1086,
          AssemblyGenerator sharing one Roslyn MetadataReference per assembly path across
          compilations instead of re-reading every referenced PE image into native memory each time. -->
     <PackageVersion Include="JasperFx.RuntimeCompiler" Version="6.0.0" />
-    <PackageVersion Include="JasperFx.SourceGenerator" Version="3.24.2" />
+    <PackageVersion Include="JasperFx.SourceGenerator" Version="3.25.0" />
     <PackageVersion Include="Lamar.Microsoft.DependencyInjection" Version="16.0.0" />
     <PackageVersion Include="Marten" Version="10.1.0" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.1" />
@@ -339,6 +342,8 @@
          opens itself (the admin connection to master, the re-check and the wait in EnsureDatabaseExistsAsync).
          Wolverine.SqlServer hands it the ConfigureConnections() callback, so EF Core tenancy can create a missing
          tenant database under token authentication (GH-6497). -->
+    <!-- Weasel 10.1.0 (weasel#941, #943): DatabaseBase.TenantIds is [Obsolete] in favour of AddTenantId, RemoveTenantId
+         and TenantIdsSnapshot, which the RDBMS message stores now use (GH-6537). -->
     <!-- Weasel 10.0.2 (weasel#934, #935): the in-process migration lock timeout is a
          Weasel.Core.Migrations.MigrationLockTimeoutException (a TimeoutException subtype), which the opt-in
          transient database failure rules match (GH-6440). -->
@@ -346,13 +351,13 @@
          is not a constant, such as the (datetime('now')) of the 7.0 inbox and outbox timestamp columns, on
          a table that has rows, so Weasel.Sqlite now rebuilds the table for that change itself. That
          retired Wolverine.Sqlite's own RebuildingTableDelta workaround (GH-6210, GH-6262). -->
-    <PackageVersion Include="Weasel.Core" Version="10.0.3" />
-    <PackageVersion Include="Weasel.EntityFrameworkCore" Version="10.0.3" />
-    <PackageVersion Include="Weasel.MySql" Version="10.0.3" />
-    <PackageVersion Include="Weasel.Oracle" Version="10.0.3" />
-    <PackageVersion Include="Weasel.Postgresql" Version="10.0.3" />
-    <PackageVersion Include="Weasel.SqlServer" Version="10.0.3" />
-    <PackageVersion Include="Weasel.Sqlite" Version="10.0.3" />
+    <PackageVersion Include="Weasel.Core" Version="10.1.0" />
+    <PackageVersion Include="Weasel.EntityFrameworkCore" Version="10.1.0" />
+    <PackageVersion Include="Weasel.MySql" Version="10.1.0" />
+    <PackageVersion Include="Weasel.Oracle" Version="10.1.0" />
+    <PackageVersion Include="Weasel.Postgresql" Version="10.1.0" />
+    <PackageVersion Include="Weasel.SqlServer" Version="10.1.0" />
+    <PackageVersion Include="Weasel.Sqlite" Version="10.1.0" />
     <!-- The eighth Weasel package, and the only one nothing referenced directly. Marten, Polecat and
          Fisher each request the Weasel.Storage matching their own Weasel line, which trails the
          version pinned for the seven siblings — so before this pin the solution ran Weasel.Storage
@@ -360,7 +365,7 @@
          siblings whenever that line moves. Wolverine.Marten/.Polecat/.Fisher/.ClaimCheck.Marten
          reference it directly so the pin actually wins; without transitive pinning a PackageVersion
          on its own would be inert here, since nothing else references it. -->
-    <PackageVersion Include="Weasel.Storage" Version="10.0.3" />
+    <PackageVersion Include="Weasel.Storage" Version="10.1.0" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
     <!-- xUnit v3. Test projects use xunit.v3 and must set <OutputType>Exe</OutputType>.
          Shared/base-class libraries that are referenced by test projects (notably
