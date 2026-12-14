@@ -14,12 +14,14 @@ using Wolverine.Tracking;
 using Wolverine.Transports;
 using Xunit;
 
-namespace PostgresqlTests.Transport;
+namespace Wolverine.RabbitMQ.Tests;
 
 /// <summary>
 /// GH-6499, end to end on two real transports from the test docker: sharded RabbitMQ queues that only listen, and
 /// sharded PostgreSQL queues that this application publishes and re-routes to. It stands in for a CritterWatch console
 /// whose monitored services send straight to their own transport's slots.
+/// Lives in this suite rather than PostgresqlTests because it needs a RabbitMQ broker, which the CIPostgresql
+/// lane does not start; CIRabbitMQ starts RabbitMQ and PostgreSQL both.
 /// </summary>
 public class listen_only_slot_sets_on_two_transports_6499 : IAsyncLifetime
 {

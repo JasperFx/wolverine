@@ -17,14 +17,15 @@ using Wolverine.Transports;
 using Wolverine.Transports.Local;
 using Xunit;
 
-namespace PostgresqlTests.Transport;
+namespace Wolverine.RabbitMQ.Tests;
 
 /// <summary>
 /// GH-6501, in a real Balanced cluster: two hosts in one process sharing one message store, with listen-only
 /// RabbitMQ slots and PostgreSQL slots as the publish target. The node that owns partition i has to listen on slot i
 /// of BOTH transports, and a handoff has to move both together.
 /// </summary>
-[Collection("Postgresql")]
+// No [Collection] here: NoParallelization.cs puts every class in this assembly into ONE collection, and a named
+// collection would opt this class back out of it and run it beside the rest of the suite (see GH-5736)
 public class slot_index_ownership_in_a_cluster_6501 : IAsyncLifetime
 {
     private const string Schema = "idx6501";
@@ -200,7 +201,8 @@ public class slot_index_ownership_in_a_cluster_6501 : IAsyncLifetime
 /// address is the publish target's slot whatever order the slots' listeners start in, every listen-only slot's
 /// address is released beside it, and a drain-on-handoff hands back a row this node owns at the listen-only slot
 /// </summary>
-[Collection("Postgresql")]
+// No [Collection] here: NoParallelization.cs puts every class in this assembly into ONE collection, and a named
+// collection would opt this class back out of it and run it beside the rest of the suite (see GH-5736)
 public class companion_queue_slot_address_with_two_transports_6502 : IAsyncLifetime
 {
     private const int SlotCount = 2;
