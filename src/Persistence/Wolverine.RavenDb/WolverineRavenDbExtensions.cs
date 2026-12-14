@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Operations;
 using Raven.Client.Documents.Queries;
@@ -55,6 +56,9 @@ public static class WolverineRavenDbExtensions
             s => s.GetRequiredService<ScopedRavenDocumentSessionHolder>().Session,
             s => s.GetRequiredService<IDocumentStore>().OpenAsyncSession());
 
+        // GH-6545. One health instance shared by the replay worker and the RavenDB durability agent's health check
+        options.Services.TryAddSingleton<RavenDbDeadLetterReplayHealth>();
+        options.Services.AddOptions<RavenDbDeadLetterReplayOptions>();
         options.Services.AddHostedService<DeadLetterQueueReplayer>();
         options.CodeGeneration.ReferenceAssembly(typeof(WolverineRavenDbExtensions).Assembly);
 
@@ -69,6 +73,32 @@ public static class WolverineRavenDbExtensions
                 s.GetRequiredService<IDocumentStore>()));
 
         return options;
+    }
+
+    /// <summary>
+    /// GH-6545. Configure the RavenDB dead letter replay worker, for example to opt in to deleting the unnamed
+    /// replay subscriptions that Wolverine versions before 7.2 left behind
+    /// </summary>
+    /// <param name="options"></param>
+    /// <param name="configure"></param>
+    /// <returns></returns>
+    public static WolverineOptions ConfigureRavenDbDeadLetterReplay(this WolverineOptions options,
+        Action<RavenDbDeadLetterReplayOptions> configure)
+    {
+        options.Services.Configure(configure);
+        return options;
+    }
+
+    /// <summary>
+    /// GH-6545. Delete the unnamed dead letter replay subscriptions that Wolverine versions before 7.2 created on
+    /// every host start: each subscription whose query is Wolverine's replay query, whose name is not
+    /// <see cref="RavenDbDeadLetterReplayOptions.SubscriptionName" />, and that has no connected client. Run this
+    /// once every host runs 7.2 or later, so no older host is still using one. Returns the names deleted
+    /// </summary>
+    public static Task<IReadOnlyList<string>> RemoveLegacyWolverineReplaySubscriptionsAsync(this IDocumentStore store,
+        CancellationToken token = default)
+    {
+        return DeadLetterQueueReplayer.RemoveLegacySubscriptionsAsync(store, token);
     }
 
     public static async Task DeleteAllAsync<T>(this IDocumentStore store, string? collectionName = null)
