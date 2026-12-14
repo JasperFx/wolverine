@@ -320,8 +320,9 @@ dotnet run -- wolverine-diagnostics codegen-preview --handler MyApp.Orders.Creat
 # Short message type name (fuzzy match)
 dotnet run -- wolverine-diagnostics codegen-preview --handler CreateOrder
 
-# Handler class name
+# Handler class name, short or fully-qualified
 dotnet run -- wolverine-diagnostics codegen-preview --handler CreateOrderHandler
+dotnet run -- wolverine-diagnostics codegen-preview --handler MyApp.Orders.CreateOrderHandler
 ```
 
 **Preview an HTTP endpoint** (requires Wolverine.HTTP; format: `"METHOD /path"`):
