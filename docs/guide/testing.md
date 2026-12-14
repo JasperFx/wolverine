@@ -964,6 +964,10 @@ can easily be confusing for testing and have occasionally caused trouble for Wol
 Wolverine now tracks any scheduled messages a little separately under an `ITrackedSession.Scheduled` collection, and any message that is
 scheduled for later execution or delivery is automatically interpreted as "complete" in the tracked session.
 
+A message sent to an external transport is not a scheduled message. When the tracked session does not track external transports
+(no `IncludeExternalTransports()` and no `AlsoTrack()`), it does not wait for that message, and it lists it under `ITrackedSession.Sent`
+only. In Wolverine 7.1.1 and earlier it was listed under `Scheduled` as well, and replaying the scheduled messages sent it again.
+
 You can also force the "tracked session" to immediately "replay" any scheduled messages tracked in the original session by:
 
 1. Invoking any messages that were scheduled for local execution

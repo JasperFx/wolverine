@@ -1761,8 +1761,15 @@ public partial class WolverineScenario : CritterStackScenario
 
     // A message the act scheduled: once each, however many records a transport made of scheduling it
     private static IEnumerable<Envelope> scheduledIn(ITrackedSession session)
-        => session.Scheduled.RecordsInOrder().Select(x => x.Envelope).OfType<Envelope>().Where(x => x.Message is not null)
+        => session.Scheduled.RecordsInOrder().Select(x => x.Envelope).OfType<Envelope>().Select(scheduledMessageOf)
+            .Where(x => x.Message is not null)
             .Distinct(ReferenceEqualityComparer.Instance).Cast<Envelope>();
+
+    // GH-6517: a message scheduled for a transport that cannot schedule it natively is held by the local durable queue
+    // in a wrapper, which a session that does not track external transports records as it is. The message the act
+    // scheduled, and its destination, are the ones inside
+    private static Envelope scheduledMessageOf(Envelope envelope)
+        => envelope.MessageType == Transports.TransportConstants.ScheduledEnvelope && envelope.Message is Envelope inner ? inner : envelope;
 
     private IEnumerable<Envelope> sentOf(Type messageType)
         => LastAct.Session is { } session ? sentIn(session, LastAct.OwnMessages).Where(x => messageType.IsInstanceOfType(x.Message)) : [];

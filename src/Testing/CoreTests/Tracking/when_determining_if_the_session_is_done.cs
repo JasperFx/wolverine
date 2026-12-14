@@ -86,6 +86,34 @@ public class when_determining_if_the_session_is_done : IDisposable
         history.IsComplete().ShouldBeTrue();
     }
 
+    // GH-6517: complete, so the session does not wait for it, but sent, not scheduled
+    [Fact]
+    public void sending_an_envelope_that_is_not_local_is_not_scheduled_in_a_locally_tracked_session()
+    {
+        var history = new EnvelopeHistory(env1.Id);
+        env1.Destination = "tcp://localhost:4444".ToUri();
+
+        var record = new EnvelopeRecord(MessageEventType.Sent, env1, 110, null);
+        history.RecordLocally(record);
+
+        record.IsComplete.ShouldBeTrue();
+        record.WasScheduled.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void sending_a_scheduled_envelope_that_is_not_local_is_scheduled_in_a_locally_tracked_session()
+    {
+        var history = new EnvelopeHistory(env1.Id);
+        env1.Destination = "tcp://localhost:4444".ToUri();
+        env1.Status = EnvelopeStatus.Scheduled;
+
+        var record = new EnvelopeRecord(MessageEventType.Sent, env1, 110, null);
+        history.RecordLocally(record);
+
+        record.IsComplete.ShouldBeTrue();
+        record.WasScheduled.ShouldBeTrue();
+    }
+
     [Theory]
     [InlineData(new[] { MessageEventType.Sent }, false)]
     [InlineData(new[] { MessageEventType.Received }, false)]
