@@ -46,9 +46,26 @@
         <StripSymbols>false</StripSymbols>
         <InvariantGlobalization>true</InvariantGlobalization>
 
-        <!-- Runtime behaviour of a native image is what this asserts; mirrors Wolverine.AotSmoke.Http. -->
+    </PropertyGroup>
+
+    <!-- Runtime behaviour of a native image is what an ordinary publish asserts; mirrors Wolverine.AotSmoke.Http. -->
+    <PropertyGroup Condition="'$(WolverineAotStrictWarnings)' != 'true'">
         <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
         <NoWarn>$(NoWarn);IL2026;IL2046;IL2055;IL2065;IL2067;IL2070;IL2072;IL2075;IL2087;IL2090;IL2091;IL2104;IL2111;IL3000;IL3050;IL3051;IL3053</NoWarn>
+    </PropertyGroup>
+
+    <!--
+    GH-6569. The strict lane: CIAotSmoke publishes this project with -p:WolverineAotStrictWarnings=true. Every trim and AOT
+    warning is reported, one per member rather than one IL2104 per assembly (TrimmerSingleWarn=false), and none of them
+    fails the publish here: the build target reads them, fails on any whose origin is Wolverine's own source or the
+    Internal.Generated code it writes, and only lists the rest, which come from dependencies (JasperFx, Marten, Weasel,
+    System.Linq.Dynamic.Core, ...). The suppression above is what hid GH-6567's IL2111 and GH-6568's two wrongly coded
+    suppressions until a user published.
+    -->
+    <PropertyGroup Condition="'$(WolverineAotStrictWarnings)' == 'true'">
+        <SuppressTrimAnalysisWarnings>false</SuppressTrimAnalysisWarnings>
+        <TrimmerSingleWarn>false</TrimmerSingleWarn>
+        <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     </PropertyGroup>
 
     <ItemGroup>
