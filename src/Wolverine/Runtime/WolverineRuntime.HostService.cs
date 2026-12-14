@@ -500,6 +500,10 @@ public partial class WolverineRuntime
                 Options.HandlerGraph.DropFaultRepliesTheApplicationAlreadySubscribesTo(this);
             }
 
+            // GH-6575. Checks that need the message routing, such as Wolverine.Http's deferral of a request to a durable
+            // local queue. Before the runtime reports itself started, so a failed check fails the start
+            runChecksAfterRoutingIsKnown();
+
             await Observer.RuntimeIsFullyStarted();
             _hasStarted = true;
             _fullyStarted.TrySetResult();
@@ -1646,6 +1650,52 @@ public partial class WolverineRuntime
     ///     so it never runs for a command that does not start the host. An exception from it fails the start.
     /// </summary>
     internal void RunOnStartupAfterHandlersAreCompiled(Action action) => AssertPreBuiltTypesOnStartup(action);
+
+    private readonly List<Action> _routingChecks = new();
+    private bool _routingChecksHaveRun;
+
+    /// <summary>
+    ///     GH-6575. Run <paramref name="check" /> when Wolverine starts, once the messaging transports have started and the
+    ///     message routing is known, or right away if Wolverine has already got that far. An exception from it fails the
+    ///     start. Never runs for a command that does not start the host.
+    /// </summary>
+    internal void RunOnStartupAfterRoutingIsKnown(Action check)
+    {
+        lock (_routingChecks)
+        {
+            if (!_routingChecksHaveRun)
+            {
+                _routingChecks.Add(check);
+                return;
+            }
+        }
+
+        check();
+    }
+
+    private void runChecksAfterRoutingIsKnown()
+    {
+        Action[] checks;
+        lock (_routingChecks)
+        {
+            _routingChecksHaveRun = true;
+            checks = _routingChecks.ToArray();
+        }
+
+        try
+        {
+            foreach (var check in checks) check();
+        }
+        catch (Exception)
+        {
+            lock (_routingChecks)
+            {
+                _routingChecksHaveRun = false;
+            }
+
+            throw;
+        }
+    }
 
     private void runPreBuiltTypeChecks()
     {
