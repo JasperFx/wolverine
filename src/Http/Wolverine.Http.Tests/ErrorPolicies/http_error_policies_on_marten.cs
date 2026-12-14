@@ -152,6 +152,7 @@ public class http_error_policies_on_marten : IAsyncLifetime
     {
         IScenarioResult? result = null;
         var tracked = await theHost.TrackActivity()
+            .Timeout(TimeSpan.FromSeconds(30))
             .WithCorrelationId(correlationId)
             .DoNotAssertOnExceptionsDetected()
             .IncludeExternalTransports()

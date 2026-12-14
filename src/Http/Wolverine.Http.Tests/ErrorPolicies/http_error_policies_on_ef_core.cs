@@ -172,6 +172,7 @@ public class http_error_policies_on_ef_core : IAsyncLifetime
         Volatile.Write(ref ConcurrentCounterWriter.Remaining, concurrentWrites);
 
         return await theHost.TrackActivity()
+            .Timeout(TimeSpan.FromSeconds(30))
             .DoNotAssertOnExceptionsDetected()
             .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
             {
