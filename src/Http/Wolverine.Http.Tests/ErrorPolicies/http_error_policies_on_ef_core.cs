@@ -64,6 +64,8 @@ public static class ConcurrentCounterWriter
     public static int Remaining;
 }
 
+// [WolverineIgnore]: it needs its store at discovery, so only the host built for it maps it
+[WolverineIgnore]
 public static class IncrementErrorPolicyCounterEndpoint
 {
     [RetryNow(typeof(DbUpdateConcurrencyException), 0, 0)]
@@ -134,8 +136,12 @@ public class http_error_policies_on_ef_core : IAsyncLifetime
 
         theHost = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
             opts.CustomizeHttpEndpointDiscovery(q =>
+            {
+                q.Includes.WithCondition("The EF Core error policy endpoint",
+                    type => type == typeof(IncrementErrorPolicyCounterEndpoint));
                 q.Excludes.WithCondition("Not the EF Core error policy endpoint",
-                    type => type != typeof(IncrementErrorPolicyCounterEndpoint)))));
+                    type => type != typeof(IncrementErrorPolicyCounterEndpoint));
+            })));
 
         await ((IHost)theHost).ResetResourceState();
     }

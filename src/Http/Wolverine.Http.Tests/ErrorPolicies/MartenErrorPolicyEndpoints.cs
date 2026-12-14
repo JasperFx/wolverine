@@ -49,6 +49,8 @@ public static class HallBooking
 
 public record BookHallSeat(HallId Hall, string Guest);
 
+// [WolverineIgnore]: it needs its store at discovery, so only the host built for it maps it
+[WolverineIgnore]
 public static class BookHallSeatEndpoint
 {
     public static EventTagQuery Load(BookHallSeat command) => HallBooking.Boundary(command.Hall);
@@ -115,6 +117,8 @@ public class Tally
 
 public record IncrementTally(Guid TallyId);
 
+// [WolverineIgnore]: it needs its store at discovery, so only the host built for it maps it
+[WolverineIgnore]
 public static class IncrementTallyEndpoint
 {
     // A plain optimistic concurrency failure on one stream: a JasperFx ConcurrencyException
