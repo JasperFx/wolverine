@@ -1,7 +1,9 @@
 using System.Net;
 using System.Text;
 using JasperFx.Events.EventModeling;
+using Microsoft.Extensions.Hosting;
 using Shouldly;
+using Wolverine;
 using Wolverine.Configuration.EventModeling;
 using Xunit;
 
@@ -95,6 +97,112 @@ public class event_model_publish_url_4146
         output.ToString().ShouldContain("Could not reach the monitor");
     }
 
+    // ---- GH-6507: the console's own address is enough ----
+
+    [Theory]
+    [InlineData("http://localhost:5525", "http://localhost:5525/api/event-model")]
+    [InlineData("http://localhost:5525/", "http://localhost:5525/api/event-model")]
+    [InlineData("https://monitor.example.com", "https://monitor.example.com/api/event-model")]
+    [InlineData("http://localhost:5525/?branch=release", "http://localhost:5525/api/event-model?branch=release")]
+    public void a_url_without_a_path_goes_to_the_consoles_event_model_endpoint(string url, string expected)
+    {
+        // What the browser shows, and what bobcat watch-event-model and import-event-model take. Bobcat adds
+        // /api/event-model to it; the PUT to the bare address answered 404.
+        EventModelCommand.EndpointOf(new Uri(url)).ToString().ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("http://localhost:5525/api/event-model")]
+    [InlineData("http://localhost:5525/api/event-model/specs")]
+    [InlineData("http://localhost:5525/api/event-model?branch=release")]
+    [InlineData("http://127.0.0.1:4000/event-model")]
+    public void a_url_with_a_path_is_used_as_given(string url)
+    {
+        // The endpoint itself (what bobcat watch-event-model passes), a named source under it, or any other
+        // endpoint that takes the descriptor
+        EventModelCommand.EndpointOf(new Uri(url)).ToString().ShouldBe(url);
+    }
+
+    [Fact]
+    public async Task the_consoles_address_alone_publishes_to_its_event_model_endpoint()
+    {
+        await using var monitor = new StubMonitor();
+
+        var output = new StringWriter();
+        var original = Console.Out;
+        Console.SetOut(output);
+
+        bool succeeded;
+        try
+        {
+            var input = new EventModelInput { HostBuilder = hostBuilder(), UrlFlag = monitor.BaseUrl.ToString() };
+            succeeded = await new EventModelCommand().Execute(input);
+        }
+        finally
+        {
+            Console.SetOut(original);
+        }
+
+        succeeded.ShouldBeTrue(output.ToString());
+        monitor.Path.ShouldBe("/api/event-model");
+        output.ToString().ShouldContain($"to {monitor.BaseUrl}api/event-model?");
+    }
+
+    [Fact]
+    public async Task a_404_says_what_the_url_has_to_name()
+    {
+        await using var monitor = new StubMonitor(HttpStatusCode.NotFound);
+
+        var output = new StringWriter();
+        var original = Console.Out;
+        Console.SetOut(output);
+
+        bool succeeded;
+        try
+        {
+            succeeded = await invokePublishAsync(new EventModelDescriptor("Lost", []), monitor.Url);
+        }
+        finally
+        {
+            Console.SetOut(original);
+        }
+
+        succeeded.ShouldBeFalse();
+        output.ToString().ShouldContain("HTTP 404");
+        output.ToString().ShouldContain(
+            $"--url takes the console's address, such as {monitor.BaseUrl.ToString().TrimEnd('/')}, or the full URL of its Event Model endpoint, such as {monitor.BaseUrl}api/event-model.");
+    }
+
+    [Fact]
+    public async Task a_404_from_the_event_model_endpoint_gets_no_hint_about_the_path()
+    {
+        // The path is already the endpoint's, so the hint would only repeat what was given
+        await using var monitor = new StubMonitor(HttpStatusCode.NotFound);
+
+        var output = new StringWriter();
+        var original = Console.Out;
+        Console.SetOut(output);
+
+        try
+        {
+            await invokePublishAsync(new EventModelDescriptor("Lost", []), new Uri(monitor.BaseUrl, "api/event-model"));
+        }
+        finally
+        {
+            Console.SetOut(original);
+        }
+
+        output.ToString().ShouldContain("HTTP 404");
+        output.ToString().ShouldNotContain("--url takes");
+    }
+
+    private static IHostBuilder hostBuilder() => Host.CreateDefaultBuilder()
+        .UseWolverine(opts =>
+        {
+            opts.ServiceName = "event-model-url";
+            opts.Discovery.DisableConventionalDiscovery();
+        });
+
     private static Task<bool> invokePublishAsync(EventModelDescriptor model, Uri monitor)
     {
         var method = typeof(EventModelCommand)
@@ -121,6 +229,7 @@ public class event_model_publish_url_4146
         public StubMonitor(HttpStatusCode status = HttpStatusCode.NoContent, string? responseBody = null)
         {
             var port = unusedPort();
+            BaseUrl = new Uri($"http://127.0.0.1:{port}/");
             Url = new Uri($"http://127.0.0.1:{port}/event-model");
             _listener.Prefixes.Add($"http://127.0.0.1:{port}/");
             _listener.Start();
@@ -129,6 +238,7 @@ public class event_model_publish_url_4146
             {
                 var context = await _listener.GetContextAsync();
                 Method = context.Request.HttpMethod;
+                Path = context.Request.Url?.AbsolutePath;
                 ContentType = context.Request.ContentType;
                 using (var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8))
                 {
@@ -146,8 +256,12 @@ public class event_model_publish_url_4146
             });
         }
 
+        /// <summary>The console's own address, with no path.</summary>
+        public Uri BaseUrl { get; }
+
         public Uri Url { get; }
         public string? Method { get; private set; }
+        public string? Path { get; private set; }
         public string? ContentType { get; private set; }
         public string? Body { get; private set; }
 

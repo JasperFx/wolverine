@@ -528,7 +528,7 @@ dotnet run -- event-model --json ./out.json --name Orders
 | `-n`, `--name <model>` | Which of the application's Event Models to export, when it hosts more than one. Without it, several models are folded into one, with a `ModelCollapse` hotspot and a line saying so |
 | `--format json\|mermaid\|emspec` | The descriptor (the default), a [Mermaid diagram](#drawing-the-model-as-a-mermaid-diagram) or [EM Spec JSON](#writing-the-model-as-em-spec-json) |
 | `-o`, `--output <file>` | The file to write, whatever the format; `event-model.json`, `event-model.mmd` or `event-model.emspec.json` by default |
-| `-u`, `--url <url>` | [Publish](#publishing-to-a-monitor) the descriptor to a monitor with an HTTP PUT, instead of or as well as writing it |
+| `-u`, `--url <url>` | [Publish](#publishing-to-a-monitor) the descriptor to a monitor with an HTTP PUT, instead of or as well as writing it. The console's address is enough: a URL with no path gets `/api/event-model` |
 | `--specs <dll> [<dll> ...]` | [Link slices to their specifications](#linking-slices-to-their-specifications) from built spec assemblies |
 
 Every `EventModelDefinition` subclass in the application's assemblies is registered for you (GH-4916), from the
@@ -1073,21 +1073,26 @@ a free command line tool on NuGet (`dotnet tool install -g critterstack`, on the
 runtime), serves the same canvas on the same port, and `bobcat ui` stands aside for it when it is running.
 
 ```bash
-dotnet watch run -- event-model --url http://localhost:5525/api/event-model
+dotnet watch run -- event-model --url http://localhost:5525
 ```
+
+`--url` takes the console's address, as the browser shows it. A URL with no path gets the console's Event Model
+endpoint, `/api/event-model`, the way Bobcat's `watch-event-model` and `import-event-model` add it, so the command
+above PUTs to `http://localhost:5525/api/event-model`. A URL with a path is used as given, so the endpoint's full URL
+works too.
 
 The two flags compose. `--url` on its own publishes and writes nothing; add `--json` and you get both, with
 the file and the request body byte-for-byte identical:
 
 ```bash
-dotnet run -- event-model --url http://localhost:5525/api/event-model       # publish only
-dotnet run -- event-model --url http://localhost:5525/api/event-model --json ./out.json  # publish and write
+dotnet run -- event-model --url http://localhost:5525       # publish only
+dotnet run -- event-model --url http://localhost:5525 --json ./out.json  # publish and write
 ```
 
-Wolverine takes **no reference on the monitor** -- this is an HTTP PUT to whatever URL you name, so anything
-that accepts the descriptor works. A monitor that is down fails with a one-line message and a non-zero exit
-rather than a stack trace, because under `dotnet watch` a console you have not started yet is the ordinary
-case and must not look like a crash.
+Wolverine takes **no reference on the monitor** -- apart from that default path, this is an HTTP PUT to whatever
+URL you name, so anything that accepts the descriptor works. A monitor that is down fails with a one-line message
+and a non-zero exit rather than a stack trace, because under `dotnet watch` a console you have not started yet is
+the ordinary case and must not look like a crash. A 404 from a URL with a path says what `--url` has to name.
 
 ::: tip
 Note that the rebuild has to come from `dotnet watch`, not from a `--watch` flag on the command. The command's
