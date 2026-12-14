@@ -211,11 +211,9 @@ public static class EventModelSliceAlignment
     ///     the slice carries the handler only as a descriptor.
     /// </summary>
     [UnconditionalSuppressMessage("Trimming", "IL2026",
-        Justification = "Diagnostic path only (describe-event-model); the handler types are rooted by handler discovery.")]
+        Justification = "Diagnostic only. Reached at runtime in a native image too (the service capabilities assemble the Event Model for CritterWatch), but it only reads [SlicePattern] off a handler or endpoint type that handler discovery roots. Should the trimmer drop the type or its attribute, the code declaration is missed and the declared model's pattern applies; nothing fails.")]
     [UnconditionalSuppressMessage("Trimming", "IL2075",
-        Justification = "Diagnostic path only (describe-event-model); the handler types are rooted by handler discovery.")]
-    [UnconditionalSuppressMessage("Trimming", "IL2057",
-        Justification = "Diagnostic path only (describe-event-model); the handler types are rooted by handler discovery.")]
+        Justification = "Diagnostic only. Reached at runtime in a native image too (the service capabilities assemble the Event Model for CritterWatch), but it only reads [SlicePattern] off a handler or endpoint type that handler discovery roots. Should the trimmer drop the type or its attribute, the code declaration is missed and the declared model's pattern applies; nothing fails.")]
     public static bool DeclaresPatternInCode(EventModelSliceDescriptor slice)
     {
         if (slice.HandlerType is not { } descriptor) return false;
