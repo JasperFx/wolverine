@@ -10,8 +10,9 @@ using Wolverine.Tracking;
 namespace Wolverine.Bobcat.Tests.ResetClearsPersistedEnvelopes;
 
 // GH-6555: a message scheduled to a local queue is durable, so a timer one specification armed stayed in the inbox
-// after ResetAsync and fired during a later specification, whose act then waited on it. ResetAsync now clears
-// Wolverine's persisted envelopes as well as the event stores.
+// after ResetAsync and fired during a later specification, or a later run, whose act then waited on it. ResetAsync now
+// clears Wolverine's persisted envelopes as well as the event stores. (That a session ignores a leftover which fires
+// anyway is CoreTests' ignoring_envelopes_from_before_the_session_6555.)
 
 public record ArmLeftoverTimer(Guid Id);
 public record LeftoverTimerFired(Guid Id);
@@ -24,7 +25,7 @@ public class FiredTimers
 public static class LeftoverTimerHandlers
 {
     public static Task Handle(ArmLeftoverTimer command, IMessageContext bus)
-        => bus.ScheduleAsync(new LeftoverTimerFired(command.Id), 1500.Milliseconds()).AsTask();
+        => bus.ScheduleAsync(new LeftoverTimerFired(command.Id), 1.Hours()).AsTask();
 
     public static void Handle(LeftoverTimerFired message, FiredTimers fired) => fired.Ids.Add(message.Id);
 }
@@ -47,10 +48,7 @@ public sealed class LeftoverTimerHost : IAsyncLifetime
                     })
                     .IntegrateWithWolverine();
 
-                // Poll for due scheduled messages quickly, so a leftover timer would fire within the next act
                 opts.Durability.Mode = DurabilityMode.Solo;
-                opts.Durability.ScheduledJobFirstExecution = 0.Seconds();
-                opts.Durability.ScheduledJobPollingTime = 100.Milliseconds();
 
                 opts.Services.AddSingleton(Fired);
                 opts.Discovery.DisableConventionalDiscovery().IncludeType(typeof(LeftoverTimerHandlers));
@@ -68,7 +66,7 @@ public sealed class LeftoverTimerHost : IAsyncLifetime
 public class reset_clears_persisted_envelopes(LeftoverTimerHost app) : WolverineSpec(app.Host), IClassFixture<LeftoverTimerHost>
 {
     [Fact]
-    public async Task a_timer_one_specification_armed_never_fires_in_the_next()
+    public async Task a_timer_one_specification_armed_is_gone_after_the_reset()
     {
         var id = Guid.NewGuid();
 
@@ -89,10 +87,8 @@ public class reset_clears_persisted_envelopes(LeftoverTimerHost app) : Wolverine
 
         await ResetAsync(TestContext.Current.CancellationToken);
 
-        // The next one runs well past the moment the timer was due
-        await WhenTracked("time goes by", () => Task.Delay(3.Seconds()));
-
-        app.Fired.Ids.ShouldNotContain(id);
-        LastAct.Session.ShouldNotBeNull().AllRecordsInOrder().ShouldNotContain(x => x.Message is LeftoverTimerFired);
+        // Nothing is left for the durability agent to fire during a later specification, or a later run
+        (await storage.Admin.AllIncomingAsync()).ShouldNotContain(x => x.MessageType != null && x.MessageType.Contains(nameof(LeftoverTimerFired)));
+        (await storage.Admin.FetchCountsAsync()).Scheduled.ShouldBe(0);
     }
 }
