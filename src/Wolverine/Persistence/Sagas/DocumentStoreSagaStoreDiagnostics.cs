@@ -178,21 +178,28 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
     public async Task<SagaQueryResult> QuerySagasAsync(string sagaTypeName, DocumentQueryOptions options,
         bool includeCompleted, CancellationToken ct)
     {
-        var (pageNumber, pageSize) = SagaQueryCriteria.Page(options);
-        SagaQueryCriteria.RefuseCriteria(options, GetQueryCapabilities(sagaTypeName));
+        // GH-6514: a tenant's sagas are queried with a session for that tenant, as ReadSagaAsync (GH-6336) and
+        // CountSagasAsync (GH-6426) read them: the tenant's own database under database-per-tenant tenancy, the
+        // tenant's rows under conjoined tenancy. A store with a database per tenant has no default tenant, so without
+        // this its sagas could not be listed at all. AllTenants is still refused
+        var (tenantId, rest) = SagaQueryCriteria.TakeTenant(options);
+        var tenant = SagaTermination.TenantOf(tenantId);
+
+        var (pageNumber, pageSize) = SagaQueryCriteria.Page(rest);
+        SagaQueryCriteria.RefuseCriteria(rest, GetQueryCapabilities(sagaTypeName));
         if (!sagaIndex().TryGetValue(sagaTypeName, out var entry))
         {
             return SagaQueryResult.Empty(pageNumber, pageSize);
         }
 
-        await using var session = _sessions.QuerySession();
+        await using var session = tenant == null ? _sessions.QuerySession() : _sessions.QuerySession(tenant);
 
         var helper = typeof(DocumentStoreSagaStoreDiagnostics)
             .GetMethod(nameof(querySagasAsync), BindingFlags.Static | BindingFlags.NonPublic)!
             .MakeGenericMethod(entry.SagaType);
 
         var task = (Task<SagaQueryResult>)helper.Invoke(null,
-            [session, entry.SagaType, options, includeCompleted, pageNumber, pageSize, ct])!;
+            [session, entry.SagaType, rest, includeCompleted, pageNumber, pageSize, ct])!;
         return await task.ConfigureAwait(false);
     }
 
