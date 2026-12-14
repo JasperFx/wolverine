@@ -192,9 +192,14 @@ public class EntityAttribute : WolverineParameterAttribute, IDataRequirement
         // looking for an identity member that has that type on the message.
         var idType = provider.DetermineSagaIdType(parameter.ParameterType, chain, container);
 
-        if (!tryFindIdentityVariable(chain, parameter, idType, out var identity))
+        // GH-6552: the member the store maps as the identity is the last name tried
+        var identityMember = provider.DetermineIdentityMember(parameter.ParameterType, chain, container);
+        if (!tryFindIdentityVariable(chain, parameter, idType, identityMember?.Name, out var identity))
         {
-            throw new InvalidEntityLoadUsageException(this, parameter, idType, null);
+            var explanation = identityMember == null
+                ? null
+                : $" It also looked for '{identityMember.Name}', the member the store maps as the identity of {parameter.ParameterType.NameInCode()}.";
+            throw new InvalidEntityLoadUsageException(this, parameter, idType, explanation);
         }
 
         if (identity.Creator != null)

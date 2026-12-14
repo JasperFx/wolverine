@@ -7,16 +7,13 @@ using Xunit;
 
 namespace CoreTests.Acceptance.EventModel6373;
 
-// GH-6373: a message handler's slice is promoted to Automation when another message handler of the application
-// produces its message, and the HotelManagement sample found that the promotion depended on the SHAPE the producer
-// returned the message in: four commands fed one at a time came out Automation, and RollAvailability, fed as an
-// IEnumerable<RollAvailability>, came out with no pattern. These pin the rule, in the order it applies:
+// GH-6373: a message handler's slice was promoted to Automation when another message handler of the application
+// produced its message, and the HotelManagement sample found that the promotion depended on the SHAPE the producer
+// returned the message in. GH-6553 then dropped the promotion altogether: Automation is only ever declared, never
+// inferred. These pin that a producer's return shape no longer matters, because no shape promotes anything:
 //
-//   1. a TimeoutMessage or a cron-scheduled message is an Automation, from the trigger
-//   2. a listener on a named external system makes a Translation, from the trigger
-//   3. [SlicePattern] on the handler method, else on the handler type
-//   4. another message handler produces the message, in any return shape: Automation
-//   5. otherwise no pattern: the code cannot say
+//   1. [SlicePattern] on the handler method, else on the handler type, always wins
+//   2. otherwise a message handler is a Command, whoever produces its message and however it is returned
 public class slice_pattern_inference_6373
 {
     private static HandlerChain chainFor<THandler>(System.Linq.Expressions.Expression<Action<THandler>> expression)
@@ -62,23 +59,23 @@ public class slice_pattern_inference_6373
     [InlineData(nameof(FedAsList))]
     [InlineData(nameof(FedAsAsyncSequence))]
     [InlineData(nameof(FedInTuple))]
-    public void a_message_another_handler_produces_is_an_automation_whatever_shape_it_is_returned_in(string message)
+    public void a_message_another_handler_produces_is_a_command_whatever_shape_it_is_returned_in(string message)
     {
-        patternOf(message).ShouldBe(SlicePattern.Automation);
+        // GH-6553: a producer is not evidence of an Automation any more
+        patternOf(message).ShouldBe(SlicePattern.Command);
     }
 
     [Fact]
-    public void a_message_nobody_in_the_model_produces_has_no_pattern()
+    public void a_message_nobody_in_the_model_produces_is_a_command()
     {
-        patternOf(nameof(StartSingle)).ShouldBeNull();
-        patternOf(nameof(StartSequence)).ShouldBeNull();
+        patternOf(nameof(StartSingle)).ShouldBe(SlicePattern.Command);
+        patternOf(nameof(StartSequence)).ShouldBe(SlicePattern.Command);
     }
 
     [Fact]
-    public void a_message_put_in_outgoing_messages_is_not_evidence()
+    public void a_message_put_in_outgoing_messages_is_a_command_too()
     {
-        // OutgoingMessages is untyped: what goes in it is built in the method body, which is never read
-        patternOf(nameof(FedThroughOutgoingMessages)).ShouldBeNull();
+        patternOf(nameof(FedThroughOutgoingMessages)).ShouldBe(SlicePattern.Command);
     }
 
     [Fact]

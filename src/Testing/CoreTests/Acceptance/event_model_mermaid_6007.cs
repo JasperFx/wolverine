@@ -246,7 +246,8 @@ public class event_model_mermaid_6007
             output.ShouldContain("as a Mermaid eventmodeling diagram to");
             var text = (await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken)).ReplaceLineEndings("\n");
             text.ShouldStartWith("---\ntitle: \"mermaid-6007\"\n---\neventmodeling\n");
-            text.ShouldContain("%% RenameThing (no pattern)\n    rf 01 cmd RenameThing\n");
+            // GH-6553: an undeclared message handler is a Command
+            text.ShouldContain("%% RenameThing (Command)\n    rf 01 cmd RenameThing\n");
             Directory.GetFiles(directory).Select(Path.GetFileName).ShouldBe([EventModelInput.DefaultMermaidFile]);
         }
         finally

@@ -85,9 +85,18 @@ internal sealed class HttpEventModelSource : IEventModelDefinitionSource
             }
         }
 
+        // GH-6553: a pattern an endpoint declares with [SlicePattern] always wins, so the outbound relay rule below
+        // does not turn a declared Command into a Translation
+        var declaredPatterns = new Dictionary<string, SlicePattern>(StringComparer.Ordinal);
+        foreach (var chain in chainList.Where(x => x.RoutePattern is not null))
+        {
+            if (EventModelRoles.DeclaredPatternOf(chain) is { } declared) declaredPatterns.TryAdd(seedFor(chain).SliceName, declared);
+        }
+
         // GH-3989: an endpoint publishing to a named external system puts that system on the far end
         // of the HTTP slice too; HTTP chains have no listener, so only outbound edges apply
-        return WolverineEventModelSource.ApplyExternalSystems(model, options, knownTypes: knownTypes, includeInbound: false);
+        return WolverineEventModelSource.ApplyExternalSystems(model, options, knownTypes: knownTypes, includeInbound: false,
+            declaredPatterns: declaredPatterns);
     }
 
     /// <summary>Describe every routed HTTP chain as an Event Model slice, without endpoint-derived external systems.</summary>

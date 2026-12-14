@@ -1,4 +1,7 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using JasperFx.Descriptors;
+using Wolverine.Persistence.EventSourcing;
 using JasperFx.Events.EventModeling;
 
 namespace Wolverine.Configuration.EventModeling;
@@ -131,6 +134,104 @@ public static class EventModelSliceAlignment
         }
 
         return changed ? current : descriptors;
+    }
+
+    /// <summary>
+    ///     GH-6553. A slice pattern that a declared Event Model gives a slice always wins: every higher-rung slice of
+    ///     the same name takes the declared <see cref="EventModelSliceDescriptor.Pattern" />. The derived rung
+    ///     outranks a declaration everywhere else (the code is what ships), but the pattern is <em>why</em> a message
+    ///     arrives -- a person asked, or the system reacted -- which a handler signature cannot know and the board
+    ///     can. Left to the merge, a board's <c>Automation&lt;T&gt;()</c> lost to the code's default
+    ///     <see cref="SlicePattern.Command" /> and minted a disagreement hotspot that only <c>[SlicePattern]</c> on
+    ///     the handler could silence.
+    /// </summary>
+    /// <remarks>
+    ///     Run after <see cref="AlignSliceNames" />, so the slices are matched by their final names. Only the
+    ///     <see cref="EventModelProvenance.Declared" /> rung declares a model; when two declared models disagree on a
+    ///     slice's pattern nothing is aligned and the merge reports the disagreement between them. A pattern the code
+    ///     itself declares with <see cref="SlicePatternAttribute" /> is a declaration too, so it is not overwritten
+    ///     either: when it disagrees with the board, the merge still raises the disagreement, which is how a stale
+    ///     attribute shows up.
+    /// </remarks>
+    public static IReadOnlyList<EventModelDescriptor> AlignDeclaredPatterns(IReadOnlyList<EventModelDescriptor> descriptors)
+        => AlignDeclaredPatterns(descriptors, DeclaresPatternInCode);
+
+    /// <summary>
+    ///     <see cref="AlignDeclaredPatterns(IReadOnlyList{EventModelDescriptor})" />, with the test for "the code
+    ///     declares this slice's pattern itself" supplied by the caller.
+    /// </summary>
+    public static IReadOnlyList<EventModelDescriptor> AlignDeclaredPatterns(IReadOnlyList<EventModelDescriptor> descriptors,
+        Func<EventModelSliceDescriptor, bool> declaresPatternInCode)
+    {
+        if (descriptors.Count < 2) return descriptors;
+
+        var declared = new Dictionary<string, SlicePattern?>(StringComparer.Ordinal);
+        foreach (var slice in descriptors.SelectMany(x => x.Slices))
+        {
+            if ((slice.Provenance ?? EventModelProvenance.Declared) != EventModelProvenance.Declared) continue;
+            if (slice.Pattern is not { } pattern) continue;
+
+            // two declarations that disagree are left to the merge: null marks the name as contested
+            declared[slice.Name] = declared.TryGetValue(slice.Name, out var existing) && existing != pattern ? null : pattern;
+        }
+
+        if (declared.Count == 0) return descriptors;
+
+        var current = descriptors.ToArray();
+        var changed = false;
+
+        for (var i = 0; i < current.Length; i++)
+        {
+            var slices = current[i].Slices.ToList();
+            var touched = false;
+
+            for (var j = 0; j < slices.Count; j++)
+            {
+                var slice = slices[j];
+                if ((slice.Provenance ?? EventModelProvenance.Declared) == EventModelProvenance.Declared) continue;
+                if (!declared.TryGetValue(slice.Name, out var pattern) || pattern is null || slice.Pattern == pattern) continue;
+                if (declaresPatternInCode(slice)) continue;
+
+                slices[j] = slice with { Pattern = pattern };
+                touched = true;
+            }
+
+            if (!touched) continue;
+            current[i] = current[i] with { Slices = slices };
+            changed = true;
+        }
+
+        return changed ? current : descriptors;
+    }
+
+    /// <summary>
+    ///     GH-6553. Whether the handler or endpoint behind a derived slice declares its pattern with
+    ///     <see cref="SlicePatternAttribute" />, on its <see cref="EventModelSliceDescriptor.HandlerMethod" /> or its
+    ///     <see cref="EventModelSliceDescriptor.HandlerType" />. Read by reflection off the loaded assemblies, because
+    ///     the slice carries the handler only as a descriptor.
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "Diagnostic only. Reached at runtime in a native image too (the service capabilities assemble the Event Model for CritterWatch), but it only reads [SlicePattern] off a handler or endpoint type that handler discovery roots. Should the trimmer drop the type or its attribute, the code declaration is missed and the declared model's pattern applies; nothing fails.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "Diagnostic only. Reached at runtime in a native image too (the service capabilities assemble the Event Model for CritterWatch), but it only reads [SlicePattern] off a handler or endpoint type that handler discovery roots. Should the trimmer drop the type or its attribute, the code declaration is missed and the declared model's pattern applies; nothing fails.")]
+    public static bool DeclaresPatternInCode(EventModelSliceDescriptor slice)
+    {
+        if (slice.HandlerType is not { } descriptor) return false;
+
+        var type = AppDomain.CurrentDomain.GetAssemblies()
+            .Where(x => string.Equals(x.GetName().Name, descriptor.AssemblyName, StringComparison.Ordinal))
+            .Select(x => x.GetType(descriptor.FullName))
+            .FirstOrDefault(x => x is not null);
+        if (type is null) return false;
+
+        if (slice.HandlerMethod is { } methodName &&
+            type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance)
+                .Any(x => x.Name == methodName && x.IsDefined(typeof(SlicePatternAttribute), true)))
+        {
+            return true;
+        }
+
+        return type.IsDefined(typeof(SlicePatternAttribute), true);
     }
 
     /// <summary>What two slices on different rungs can agree on, most specific first.</summary>

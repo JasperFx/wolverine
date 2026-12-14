@@ -67,6 +67,24 @@ internal partial class MartenPersistenceFrameProvider : IPersistenceFrameProvide
         return idTypeFrom(sagaType, ResolveStore(chain, container));
     }
 
+    /// <summary>
+    ///     GH-6552. The member Marten maps as the identity of <paramref name="entityType" />, on the store this chain
+    ///     writes to: <c>[Identity]</c>, a configured <c>Identity(x =&gt; x.Code)</c>, or the conventional <c>Id</c>.
+    /// </summary>
+    public MemberInfo? DetermineIdentityMember(Type entityType, IChain chain, IServiceContainer container)
+    {
+        try
+        {
+            return ResolveStore(chain, container).Options.FindOrResolveDocumentType(entityType).IdMember;
+        }
+        catch (Exception)
+        {
+            // Diagnostic only: a type Marten cannot map as a document has no identity member to offer, and the load
+            // frame reports the real problem
+            return null;
+        }
+    }
+
     private static Type idTypeFrom(Type sagaType, IDocumentStore store)
     {
         return store.Options.FindOrResolveDocumentType(sagaType).IdType;

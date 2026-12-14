@@ -111,8 +111,8 @@ public class declaring_sends_and_schedules_6409 : IAsyncLifetime
         model.Slices.Single(x => x.Name == nameof(PayInvoice)).PublishedMessages.Select(x => x.Name)
             .ShouldBe([nameof(InvoiceReceiptRequested), nameof(InvoiceFollowUp)]);
 
-        // A declared message is evidence that its handler reacts to another slice
-        model.Slices.Single(x => x.Name == nameof(InvoiceFollowUp)).Pattern.ShouldBe(SlicePattern.Automation);
+        // GH-6553: a declared message is no longer evidence of an Automation; only a declared pattern is
+        model.Slices.Single(x => x.Name == nameof(InvoiceFollowUp)).Pattern.ShouldBe(SlicePattern.Command);
     }
 
     private const string KitchenTicketFlow = """
