@@ -193,6 +193,8 @@ public static class PolecatRoomHoldReleasedHandler
 
 public record PolecatCompensatedBookRoom(RoomId Room, string Title);
 
+// [WolverineIgnore]: its own OnCommitFailed needs a transaction, so only the host built for it maps it
+[WolverineIgnore]
 public static class PolecatCompensatedBookRoomEndpoint
 {
     public static EventTagQuery Load(PolecatCompensatedBookRoom command) => PolecatRoomBooking.Boundary(command.Room);

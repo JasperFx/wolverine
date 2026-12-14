@@ -194,6 +194,8 @@ public static class FisherRoomHoldReleasedHandler
 
 public record FisherCompensatedBookRoom(RoomId Room, string Title);
 
+// [WolverineIgnore]: its own OnCommitFailed needs a transaction, so only the host built for it maps it
+[WolverineIgnore]
 public static class FisherCompensatedBookRoomEndpoint
 {
     public static EventTagQuery Load(FisherCompensatedBookRoom command) => FisherRoomBooking.Boundary(command.Room);
