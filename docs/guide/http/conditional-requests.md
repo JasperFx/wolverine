@@ -81,6 +81,15 @@ public async Task a_matching_if_none_match_is_a_304()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/conditional_requests_6273.cs#L45-L60' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_testing_if_none_match' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+### Streaming results answer for themselves <Badge type="tip" text="7.2" />
+
+The JSON streaming results of `Marten.AspNetCore`, `Polecat.AspNetCore` and `Fisher.AspNetCore` -- `StreamOne<T>`,
+`StreamAggregate<T>` and the rest -- write their own `ETag` and answer a matching `If-None-Match` with their own `304`,
+and advertise that `304` in OpenAPI. Wolverine recognizes them by their `EmitETag` property and leaves conditional
+requests to them, so `[ConditionalRequest]` on such an endpoint (or `ConditionalRequestsOnAllEndpoints`) is accepted
+and adds nothing: no second ETag, and no second `304` in the description. See
+[Streaming JSON Responses](/guide/http/marten#streaming-json-responses).
+
 ## Writes
 
 <!-- Jeremy to review -->

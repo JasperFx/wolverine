@@ -47,13 +47,13 @@ public class PushReceiver : IHandlerPipeline
 {
     private readonly WolverineRuntime _runtime;
     private readonly ILogger<PushReceiver> _logger;
-    private readonly LightweightCache<Type, IExecutor> _executors;
+    private readonly InlineHandlerTypeExecutors _executors;
 
     public PushReceiver(IWolverineRuntime runtime, Uri address, bool deduplicateWithInbox = false)
     {
         _runtime = (WolverineRuntime)runtime;
         _logger = runtime.LoggerFactory.CreateLogger<PushReceiver>();
-        _executors = new LightweightCache<Type, IExecutor>(type => ((IExecutorFactory)_runtime).BuildFor(type));
+        _executors = new InlineHandlerTypeExecutors(_runtime);
         Address = address;
         DeduplicateWithInbox = deduplicateWithInbox;
     }
@@ -85,6 +85,15 @@ public class PushReceiver : IHandlerPipeline
     public async Task<PushReceiveOutcome> ReceiveAsync(Envelope envelope, CancellationToken cancellation)
     {
         envelope.Destination ??= Address;
+
+        // A message type with several handler types has no single chain to run a received envelope in, and there is
+        // no local queue here to relay it to. Each handler type gets a copy of its own instead, which is claimed,
+        // retried and dead-lettered on its own, as it would be on that handler type's local queue
+        // GH-6583. Handler types sticky to the endpoint this was pushed to run there alone, as on a listener
+        if (_executors.ExpandIfSeveralHandlerTypes(envelope, envelope.Destination) is { } copies)
+        {
+            return await receiveCopiesAsync(envelope, copies, cancellation).ConfigureAwait(false);
+        }
 
         // There is no listening endpoint to supply the serializer, so go by the content type
         if (envelope.Message == null && envelope.Serializer == null)
@@ -147,6 +156,29 @@ public class PushReceiver : IHandlerPipeline
         }
 
         return outcome;
+    }
+
+    // Every copy runs, whatever became of the ones before it: the handler types are independent of each other, as they
+    // are on their own local queues. The broker is asked to redeliver when any copy asks for it. The redelivery expands
+    // into the same copy ids, so with DeduplicateWithInbox only the copies that asked for it run again
+    private async Task<PushReceiveOutcome> receiveCopiesAsync(Envelope envelope, IReadOnlyList<Envelope> copies,
+        CancellationToken cancellation)
+    {
+        var outcome = PushReceiveOutcome.Duplicate;
+        var retry = false;
+        foreach (var copy in copies)
+        {
+            var received = await ReceiveAsync(copy, cancellation).ConfigureAwait(false);
+            if (received == PushReceiveOutcome.Retry) retry = true;
+            else if (received == PushReceiveOutcome.Acknowledged) outcome = PushReceiveOutcome.Acknowledged;
+        }
+
+        if (!retry) return outcome;
+
+        _logger.LogInformation(
+            "A handler type of pushed message {EnvelopeId} ({MessageType}) received at {Address} asked for a retry, so the broker is asked to redeliver the message",
+            envelope.Id, envelope.MessageType, Address);
+        return PushReceiveOutcome.Retry;
     }
 
     /// <summary>
@@ -341,7 +373,7 @@ public class PushReceiver : IHandlerPipeline
         }
 
         // An unhandled message type gets a NoHandlerExecutor, which answers with the missing handler policy
-        var executor = _executors[envelope.Message!.GetType()];
+        var executor = _executors.For(envelope);
         return await executor.ExecuteAsync(context, cancellation).ConfigureAwait(false);
     }
 }

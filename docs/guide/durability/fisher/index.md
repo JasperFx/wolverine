@@ -162,6 +162,13 @@ method on the aggregate type itself throws `Wolverine.Fisher.UnknownAggregateExc
 [What Happens When the Stream Is Missing](/guide/durability/marten/event-sourcing.html#what-happens-when-the-stream-is-missing)
 for the details and the ways to handle a missing stream yourself.
 
+### Reading a DCB Model <Badge type="tip" text="7.2" />
+
+`[ReadDcbModel]` works against Fisher as it does against Marten and Polecat: a GET endpoint or query handler reads the
+model through Fisher's `AggregateByTagsAsync<T>()` (and the matching events through `QueryByTagsAsync()`) with the same
+`Load()` method returning an `EventTagQuery`, with no transaction and a 404 when nothing matches. See
+[Reading a boundary without writing](/guide/handlers/persistence#read-dcb-model).
+
 ### Implied DCB Tags <Badge type="tip" text="7.0" />
 
 A `[DcbModel]` handler works against Fisher as it does against Marten and Polecat, and so do implied tags. With Fisher 2,

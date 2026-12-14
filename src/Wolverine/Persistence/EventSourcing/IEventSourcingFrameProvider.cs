@@ -113,6 +113,36 @@ public interface IEventSourcingFrameProvider
             $"{nameof(IEventSourcingFrameProvider)}.{nameof(BuildLoadBoundaryFrame)}.");
 
     /// <summary>
+    /// GH-6574. Build the frame that reads a Dynamic Consistency Boundary model <b>without</b> opening it for writing —
+    /// the store's <c>AggregateByTagsAsync&lt;T&gt;</c> call over the <see cref="EventTagQuery"/> the handler's
+    /// <c>Load()</c>/<c>Before()</c> method produced. Must create exactly one variable of <paramref name="modelType"/>,
+    /// null when no event matches the query.
+    /// </summary>
+    /// <remarks>
+    /// Optional, on the same terms as <see cref="BuildLoadBoundaryFrame"/>: a store that has not implemented it reports
+    /// that from <c>[ReadDcbModel]</c> rather than failing at codegen with something obscure.
+    /// </remarks>
+    Frame BuildAggregateByTagsFrame(Type modelType)
+        => throw new NotSupportedException(
+            $"The {StoreName} integration does not support reading a Dynamic Consistency Boundary model. " +
+            $"[{nameof(ReadDcbModelAttribute).Replace("Attribute", "")}] requires " +
+            $"{nameof(IEventSourcingFrameProvider)}.{nameof(BuildAggregateByTagsFrame)}.");
+
+    /// <summary>
+    /// GH-6574. Build the frame that reads the events a Dynamic Consistency Boundary's tag query matches — the store's
+    /// <c>QueryByTagsAsync</c> call. Must create exactly one variable of type
+    /// <c>IReadOnlyList&lt;JasperFx.Events.IEvent&gt;</c>.
+    /// </summary>
+    /// <remarks>
+    /// Optional, on the same terms as <see cref="BuildAggregateByTagsFrame"/>.
+    /// </remarks>
+    Frame BuildQueryByTagsFrame()
+        => throw new NotSupportedException(
+            $"The {StoreName} integration does not support reading the events of a Dynamic Consistency Boundary. " +
+            $"[{nameof(ReadDcbModelAttribute).Replace("Attribute", "")}] requires " +
+            $"{nameof(IEventSourcingFrameProvider)}.{nameof(BuildQueryByTagsFrame)}.");
+
+    /// <summary>
     /// Build the frame that reads a stream's <see cref="JasperFx.Events.StreamState"/> — the store's
     /// <c>FetchStreamStateAsync</c> call. Must create exactly one variable of type
     /// <c>JasperFx.Events.StreamState</c>.

@@ -115,12 +115,89 @@ public class event_model_publish_url_4146
     [InlineData("http://localhost:5525/api/event-model")]
     [InlineData("http://localhost:5525/api/event-model/specs")]
     [InlineData("http://localhost:5525/api/event-model?branch=release")]
-    [InlineData("http://127.0.0.1:4000/event-model")]
+    [InlineData("http://127.0.0.1:4000/hooks/event-model")]
+    [InlineData("https://host/bobcat")]
     public void a_url_with_a_path_is_used_as_given(string url)
     {
         // The endpoint itself (what bobcat watch-event-model passes), a named source under it, or any other
         // endpoint that takes the descriptor
         EventModelCommand.EndpointOf(new Uri(url)).ToString().ShouldBe(url);
+    }
+
+    // ---- GH-6523: the canvas page's own URL, which is what the browser shows ----
+
+    [Theory]
+    [InlineData("http://localhost:5525/event-model", "http://localhost:5525/api/event-model")]
+    [InlineData("http://localhost:5525/event-model/", "http://localhost:5525/api/event-model")]
+    [InlineData("http://localhost:5525/event-model?branch=release", "http://localhost:5525/api/event-model?branch=release")]
+    public void the_canvas_page_url_goes_to_the_consoles_event_model_endpoint(string url, string expected)
+    {
+        EventModelCommand.EndpointOf(new Uri(url)).ToString().ShouldBe(expected);
+    }
+
+    [Fact]
+    public async Task the_canvas_page_url_publishes_to_the_event_model_endpoint()
+    {
+        await using var monitor = new StubMonitor();
+
+        var output = new StringWriter();
+        var original = Console.Out;
+        Console.SetOut(output);
+
+        bool succeeded;
+        try
+        {
+            // StubMonitor.Url is the canvas page, http://127.0.0.1:{port}/event-model
+            var input = new EventModelInput { HostBuilder = hostBuilder(), UrlFlag = monitor.Url.ToString() };
+            succeeded = await new EventModelCommand().Execute(input);
+        }
+        finally
+        {
+            Console.SetOut(original);
+        }
+
+        succeeded.ShouldBeTrue(output.ToString());
+        monitor.Path.ShouldBe("/api/event-model");
+    }
+
+    [Theory]
+    [InlineData("http://localhost:5525/event-model",
+        "--url takes the console's address, such as http://localhost:5525, or the full URL of its Event Model endpoint, such as http://localhost:5525/api/event-model.")]
+    [InlineData("https://host/bobcat",
+        "--url takes the full URL of the Event Model endpoint of a console served under a base path, such as https://host/bobcat/api/event-model.")]
+    [InlineData("https://host/bobcat/event-model",
+        "--url takes the full URL of the Event Model endpoint of a console served under a base path, such as https://host/bobcat/api/event-model.")]
+    [InlineData("https://host/bobcat/api/event-model/specs",
+        "--url takes the full URL of the Event Model endpoint of a console served under a base path, such as https://host/bobcat/api/event-model.")]
+    [InlineData("http://localhost:5525/api/event-model", null)]
+    [InlineData("https://host/bobcat/api/event-model/", null)]
+    public void the_404_hint_keeps_the_consoles_base_path(string url, string? expected)
+    {
+        EventModelCommand.NotFoundHintFor(new Uri(url)).ShouldBe(expected);
+    }
+
+    [Fact]
+    public async Task a_404_from_a_console_under_a_base_path_suggests_its_own_endpoint()
+    {
+        await using var monitor = new StubMonitor(HttpStatusCode.NotFound);
+        var underBasePath = new Uri(monitor.BaseUrl, "bobcat");
+
+        var output = new StringWriter();
+        var original = Console.Out;
+        Console.SetOut(output);
+
+        try
+        {
+            await invokePublishAsync(new EventModelDescriptor("Lost", []), underBasePath);
+        }
+        finally
+        {
+            Console.SetOut(original);
+        }
+
+        output.ToString().ShouldContain("HTTP 404");
+        output.ToString().ShouldContain($"such as {monitor.BaseUrl}bobcat/api/event-model.");
+        output.ToString().ShouldNotContain($"such as {monitor.BaseUrl.ToString().TrimEnd('/')},");
     }
 
     [Fact]

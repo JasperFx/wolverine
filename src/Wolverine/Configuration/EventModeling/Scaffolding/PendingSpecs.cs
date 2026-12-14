@@ -61,6 +61,13 @@ public sealed class PendingSpecRequest
     /// <summary>The application's event store -- <c>marten</c>, <c>polecat</c> or <c>fisher</c> -- or null when it is none of them.</summary>
     public string? Store { get; init; }
 
+    /// <summary>
+    ///     GH-6531. How the application's event store keys its streams, as the scaffold read it
+    ///     (<see cref="SliceScaffoldOptions.StreamIdentity" />), so a specification arranges a stream the way its handler
+    ///     starts it. Null when the store is not known.
+    /// </summary>
+    public JasperFx.Events.StreamIdentity? StreamIdentity { get; init; }
+
     /// <summary><c>--dry-run</c>: report what would be written and write nothing.</summary>
     public bool DryRun { get; init; }
 }

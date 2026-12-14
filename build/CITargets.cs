@@ -1811,10 +1811,46 @@ partial class Build
             // HttpChain+Applier<T> closed over a Results<Ok<T>, ProblemHttpResult> return type, and Marten
             // unable to find Envelope.Id. The lane asserts the stream really was started, so a host that
             // boots while silently dropping the side effect still fails.
+            //
+            // GH-6569. Also the shapes of a real Native AOT application that no lane had -- [WriteAggregate] and
+            // [ReadAggregate] over an inline snapshot, Validate, malformed bodies, [Entity], CreationResponse<T> and
+            // AcceptResponse, a cascade through a durable local queue with a source generated serializer -- and it is
+            // published with every trim and AOT warning reported, for the strict lane below.
+            IReadOnlyCollection<Output> strictPublish = null;
             lane(failures, "Wolverine.AotSmoke.Marten", () =>
             {
                 StartDockerServices("postgresql");
-                runNativeAotLane("Wolverine.AotSmoke.Marten", "aot-marten");
+                strictPublish = publishNativeAotLane("Wolverine.AotSmoke.Marten", "aot-marten",
+                    "-p:WolverineAotStrictWarnings=true");
+                runNativeAotBinary("Wolverine.AotSmoke.Marten", "aot-marten");
+            });
+
+            // ─── GH-6569: the strict lane ───
+            //
+            // Every native lane suppresses trim analysis, so ILC's verdict on Wolverine's own code was never read: the
+            // IL2111 the generated HttpAotRoots raised once per endpoint (GH-6567) and two suppressions naming the
+            // wrong IL code (GH-6568) shipped in every Wolverine.Http publish and were found by a user. This reads the
+            // Marten lane's publish, made with TrimmerSingleWarn=false so each warning names its member, and fails on
+            // any warning whose origin is Wolverine's source or the Internal.Generated code it writes. Warnings from
+            // dependencies (JasperFx, Marten, Weasel, System.Linq.Dynamic.Core, ...) and the smoke application's own
+            // code are listed, not failed on.
+            lane(failures, "Strict trim/AOT warnings (Wolverine.AotSmoke.Marten publish)", () =>
+            {
+                if (strictPublish == null)
+                {
+                    throw new Exception("The Wolverine.AotSmoke.Marten publish did not complete, so there are no warnings to read");
+                }
+
+                var classified = AotWarnings.Classify(strictPublish.Select(x => x.Text),
+                    (RootDirectory / "src").ToString().TrimEnd('/', '\\') + "/");
+                var description = AotWarnings.Describe(classified);
+                Log.Information("Strict trim/AOT warnings:{NewLine}{Description}", Environment.NewLine, description);
+
+                if (classified.Wolverine.Count > 0)
+                {
+                    throw new Exception(
+                        $"{classified.Wolverine.Count} trim/AOT warning(s) originate in Wolverine's own source or generated code:{Environment.NewLine}{description}");
+                }
             });
 
             // ─── AOT smoke #8 (GH-4825): the POLECAT-backed HTTP lane ───
@@ -1959,12 +1995,26 @@ partial class Build
     /// </summary>
     void runNativeAotLane(string projectName, string outputFolder)
     {
+        publishNativeAotLane(projectName, outputFolder);
+        runNativeAotBinary(projectName, outputFolder);
+    }
+
+    /// <summary>
+    ///     Publish one <c>src/Testing/&lt;name&gt;</c> project as a REAL native image, returning the publish output
+    ///     (GH-6569: the strict lane reads its warnings).
+    /// </summary>
+    IReadOnlyCollection<Output> publishNativeAotLane(string projectName, string outputFolder, string extraArguments = "")
+    {
         var project = RootDirectory / "src" / "Testing" / projectName / $"{projectName}.csproj";
         var output = RootDirectory / "src" / "Testing" / projectName / "bin" / outputFolder;
 
-        DotNet(
-            $"publish {project} --configuration {Configuration} --framework net10.0 --use-current-runtime --output {output}");
+        return DotNet(
+            $"publish {project} --configuration {Configuration} --framework net10.0 --use-current-runtime --output {output} {extraArguments}".TrimEnd());
+    }
 
+    void runNativeAotBinary(string projectName, string outputFolder)
+    {
+        var output = RootDirectory / "src" / "Testing" / projectName / "bin" / outputFolder;
         var binaryName = EnvironmentInfo.IsWin ? $"{projectName}.exe" : projectName;
         ProcessTasks.StartProcess(output / binaryName, workingDirectory: RootDirectory)
             .AssertZeroExitCode();

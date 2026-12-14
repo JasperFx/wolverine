@@ -109,7 +109,7 @@ type GET_fsharp_points_view_id(wolverineHttpOptions: Wolverine.Http.WolverineHtt
                 match System.Guid.TryParse(Id_rawValue, System.Globalization.CultureInfo.InvariantCulture) with
                     | true, Id ->
                         
-                        // Try to load the existing saga document
+                        // Try to load the entity document
                         let! view = documentSession.LoadAsync<Wolverine.Http.FSharpContracts.PointsView>(Id, httpContext.RequestAborted)
                         // 404 if this required object is null
                         if isNull (box view) then
@@ -148,7 +148,7 @@ type GET_fsharp_points_view_id_problem(wolverineHttpOptions: Wolverine.Http.Wolv
                 match System.Guid.TryParse(Id_rawValue, System.Globalization.CultureInfo.InvariantCulture) with
                     | true, Id ->
                         
-                        // Try to load the existing saga document
+                        // Try to load the entity document
                         let! view = documentSession.LoadAsync<Wolverine.Http.FSharpContracts.PointsView>(Id, httpContext.RequestAborted)
                         // Write ProblemDetails if this required object is null
                         if isNull (box view) then

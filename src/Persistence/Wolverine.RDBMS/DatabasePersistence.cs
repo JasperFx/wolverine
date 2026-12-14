@@ -213,10 +213,12 @@ public static class DatabasePersistence
         var rawUri = await reader.GetFieldValueAsync<string>(7, cancellation);
         envelope.Destination = new Uri(rawUri);
 
-        if (!await reader.IsDBNullAsync(4, cancellation))
-        {
-            envelope.ScheduledTime = await reader.GetFieldValueAsync<DateTimeOffset>(4, cancellation);
-        }
+        // GH-6545. The execution_time column is the authority, not the scheduled time serialized in the body. A
+        // replayed dead letter is copied into the inbox body and all, with execution_time cleared, and a scheduled
+        // time left in its body from the failed run had the recovered message rescheduled instead of run
+        envelope.ScheduledTime = await reader.IsDBNullAsync(4, cancellation)
+            ? null
+            : await reader.GetFieldValueAsync<DateTimeOffset>(4, cancellation);
 
         envelope.Attempts = await reader.GetFieldValueAsync<int>(5, cancellation);
 

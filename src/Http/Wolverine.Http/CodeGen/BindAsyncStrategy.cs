@@ -117,7 +117,7 @@ internal class BindAsyncFrame : AsyncFrame
     {
         var declaringType = _bindAsync.DeclaringType!.FullNameInCode();
         var arguments = _bindAsync.GetParameters().Length == 2
-            ? $"httpContext, {typeof(HttpHandler).FullNameInCode()}.{nameof(HttpHandler.EndpointParameter)}(typeof({_handlerType.FullNameInCode()}), {_methodName.ToStringLiteral()}, {_position})"
+            ? $"httpContext, {typeof(HttpEndpointParameters).FullNameInCode()}.{nameof(HttpEndpointParameters.Find)}(typeof({_handlerType.FullNameInCode()}), {_methodName.ToStringLiteral()}, {_position})"
             : "httpContext";
 
         writer.WriteComment($"GH-6276: bind '{_parameterName}' with its static BindAsync()");
@@ -130,8 +130,9 @@ internal class BindAsyncFrame : AsyncFrame
     public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
     {
         var handler = typeof(HttpHandler).FSharpName();
+        var parameters = typeof(HttpEndpointParameters).FSharpName();
         var arguments = _bindAsync.GetParameters().Length == 2
-            ? $"httpContext, {handler}.{nameof(HttpHandler.EndpointParameter)}(typeof<{_handlerType.FSharpName()}>, {_methodName.ToStringLiteral()}, {_position})"
+            ? $"httpContext, {parameters}.{nameof(HttpEndpointParameters.Find)}(typeof<{_handlerType.FSharpName()}>, {_methodName.ToStringLiteral()}, {_position})"
             : "httpContext";
 
         writer.WriteComment($"GH-6276: bind '{_parameterName}' with its static BindAsync()");

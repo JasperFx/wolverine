@@ -171,18 +171,8 @@ public class AzureServiceBusTopic : AzureServiceBusEndpoint, IMassTransitInterop
 
     public AzureServiceBusSubscription FindOrCreateSubscription(string subscriptionName)
     {
-        var existing =
-            Parent.Subscriptions.FirstOrDefault(x => x.SubscriptionName == subscriptionName && x.Topic == this);
-
-        if (existing != null)
-        {
-            return existing;
-        }
-
-        var subscription = new AzureServiceBusSubscription(Parent, this, subscriptionName);
-        Parent.Subscriptions.Add(subscription);
-
-        return subscription;
+        return Parent.FindOrAddSubscription(x => x.SubscriptionName == subscriptionName && x.Topic == this,
+            () => new AzureServiceBusSubscription(Parent, this, subscriptionName));
     }
 
     public override bool IsPartitioned { get => Options.EnablePartitioning; }

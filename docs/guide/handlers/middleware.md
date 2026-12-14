@@ -135,10 +135,101 @@ Here's the conventions:
 
 | Lifecycle                                                | Method Names                |
 |----------------------------------------------------------|-----------------------------|
-| Before the Handler(s)                                    | `Before`, `BeforeAsync`, `Load`, `LoadAsync`, `Validate`, `ValidateAsync` |
+| Before the Handler(s)                                    | `Before`, `BeforeAsync`, `Load`, `LoadAsync`, `Validate`, `ValidateAsync`, `Authorize`, `AuthorizeAsync` |
 | After the Handler(s)                                     | `After`, `AfterAsync`, `PostProcess`, `PostProcessAsync` |
 | After the transactional commit                           | `AfterCommit`, `AfterCommitAsync` |
 | In `finally` blocks after the Handlers & "After" methods | `Finally`, `FinallyAsync`   |
+
+### `Before`, `Validate` and `Authorize` are the same thing <Badge type="tip" text="7.2" /> {#before-validate-and-authorize}
+
+`Before`, `Validate` and `Authorize` (and `BeforeAsync`, `ValidateAsync` and `AuthorizeAsync`) are interchangeable. They
+are three names for one convention, and the only difference between them is the intent the name signals to whoever
+reads your code. Wolverine finds them the same way, accepts the same arguments and the same return values
+(`HandlerContinuation`, `ProblemDetails` or `IResult` on HTTP, tuples, cascading messages), runs them in the order you
+declare them alongside each other and alongside `Load`, and generates the same code for them. They work on the handler
+class itself, on a middleware type, and from a policy.
+
+In particular, `Authorize` adds no authorization behaviour of its own: nothing is refused unless the method refuses it,
+and there is no automatic 401 or 403. Whatever the method returns is what happens, exactly as it would from `Validate`.
+The one thing `Validate` and `Authorize` do that `Before` does not is treat a returned list of messages
+(`IEnumerable<string>`, `string[]`, `ValidationOutcome`) as a validation failure; that predates `Authorize`, and
+`Authorize` follows `Validate` there.
+
+A `Before` method:
+
+<!-- snippet: sample_before_method_as_a_check -->
+<a id='snippet-sample_before_method_as_a_check'></a>
+```cs
+public static class BeforeCheckedReportEndpoint
+{
+    public static ProblemDetails Before(ClaimsPrincipal user) => user.IsInRole("auditor")
+        ? WolverineContinue.NoProblems
+        : new ProblemDetails { Status = 403, Detail = "Only an auditor may read this report" };
+
+    [WolverineGet("/authorize-convention/before")]
+    public static ApprovedReport Get() => new("Quarterly");
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/AuthorizeConventionEndpoints.cs#L19-L31' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_before_method_as_a_check' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The same check named `Validate`:
+
+<!-- snippet: sample_validate_method_as_a_check -->
+<a id='snippet-sample_validate_method_as_a_check'></a>
+```cs
+public static class ValidateCheckedReportEndpoint
+{
+    public static ProblemDetails Validate(ClaimsPrincipal user) => user.IsInRole("auditor")
+        ? WolverineContinue.NoProblems
+        : new ProblemDetails { Status = 403, Detail = "Only an auditor may read this report" };
+
+    [WolverineGet("/authorize-convention/validate")]
+    public static ApprovedReport Get() => new("Quarterly");
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/AuthorizeConventionEndpoints.cs#L33-L45' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_validate_method_as_a_check' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+And named `Authorize`, which is only a clearer name for a check on who is calling:
+
+<!-- snippet: sample_authorize_method_as_a_check -->
+<a id='snippet-sample_authorize_method_as_a_check'></a>
+```cs
+public static class AuthorizeCheckedReportEndpoint
+{
+    // Exactly what Before or Validate would do. A 403 here is this method's choice, not a Wolverine default
+    public static ProblemDetails Authorize(ClaimsPrincipal user) => user.IsInRole("auditor")
+        ? WolverineContinue.NoProblems
+        : new ProblemDetails { Status = 403, Detail = "Only an auditor may read this report" };
+
+    [WolverineGet("/authorize-convention/authorize")]
+    public static ApprovedReport Get() => new("Quarterly");
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/AuthorizeConventionEndpoints.cs#L47-L60' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_authorize_method_as_a_check' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The same on a message handler:
+
+<!-- snippet: sample_authorize_method_on_a_message_handler -->
+<a id='snippet-sample_authorize_method_on_a_message_handler'></a>
+```cs
+public record AuthorizedOrder(string User);
+
+public static class AuthorizedOrderHandler
+{
+    // Exactly what a method named Before or Validate would do; the name only says what it is for
+    public static HandlerContinuation Authorize(AuthorizedOrder order)
+        => order.User == "admin" ? HandlerContinuation.Continue : HandlerContinuation.Stop;
+
+    public static void Handle(AuthorizedOrder order) => Handled = true;
+
+    public static bool Handled { get; set; }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Acceptance/authorize_method_convention_6582.cs#L121-L136' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_authorize_method_on_a_message_handler' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 ## "After" is before the commit {#after-vs-after-commit}
 

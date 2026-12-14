@@ -9,12 +9,12 @@ namespace Internal.Generated.WolverineHandlers
     {
         public override System.Type[] EndpointTypes()
         {
-            return new System.Type[] { typeof(AotHttpResponseAwareEndpoint) };
+            return new System.Type[] { typeof(AotHttpResponseAwareEndpoint), typeof(AotOrderEndpoint) };
         }
 
         public override System.Type[] RootedTypes()
         {
-            return new System.Type[] { typeof(AotHttpResponseAwareEndpoint), typeof(AotHttpResponseMarker), typeof(Wolverine.Configuration.Applier<AotHttpResponseMarker>) };
+            return new System.Type[] { typeof(AotHttpResponseAwareEndpoint), typeof(AotOrderEndpoint), typeof(AotHttpResponseMarker), typeof(Wolverine.Configuration.Applier<AotHttpResponseMarker>) };
         }
     }
 
@@ -28,8 +28,10 @@ namespace Internal.Generated.WolverineHandlers
     {
         [global::System.Runtime.CompilerServices.ModuleInitializer]
         [global::System.Diagnostics.CodeAnalysis.DynamicDependency(global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.All, typeof(global::Internal.Generated.WolverineHandlers.GeneratedHttpEndpointRegistry))]
+        [global::System.Diagnostics.CodeAnalysis.DynamicDependency(global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.All, typeof(global::Internal.Generated.WolverineHandlers.POST_aot_orders))]
         [global::System.Diagnostics.CodeAnalysis.DynamicDependency(global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.All, typeof(global::Internal.Generated.WolverineHandlers.POST_aot_response_aware))]
         [global::System.Diagnostics.CodeAnalysis.DynamicDependency(global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.All, typeof(AotHttpResponseAwareEndpoint))]
+        [global::System.Diagnostics.CodeAnalysis.DynamicDependency(global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.All, typeof(AotOrderEndpoint))]
         [global::System.Diagnostics.CodeAnalysis.DynamicDependency(global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.All, typeof(AotHttpResponseMarker))]
         [global::System.Diagnostics.CodeAnalysis.DynamicDependency(global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.All, typeof(global::Wolverine.Configuration.Applier<AotHttpResponseMarker>))]
         public static void Pin()

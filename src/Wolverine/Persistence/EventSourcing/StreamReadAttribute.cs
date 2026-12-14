@@ -65,49 +65,8 @@ public abstract class StreamReadAttribute : WolverineParameterAttribute
             return rules.FindEventSourcingFrameProvider(container, AggregateType);
         }
 
-        // 2. The chain was routed to an ancillary store by [Storage(typeof(IMyStore))]. Reading the
-        //    primary store's events from a handler explicitly pointed at a secondary one would be wrong
-        //    in a way nothing downstream could detect
-        if (chain.AncillaryStoreType is { } storeType)
-        {
-            var ancillary = container.GetAllInstances<IAncillaryStoreFrameProvider>()
-                .FirstOrDefault(x => x.Matches(storeType));
-
-            if (ancillary?.EventSourcing is { } fromStore)
-            {
-                return fromStore;
-            }
-
-            throw new InvalidOperationException(
-                $"This handler is routed to the ancillary store '{storeType.FullNameInCode()}', but no registered " +
-                $"Wolverine persistence integration owns that store as an event store. [{Label()}] cannot determine " +
-                "which event store to read from.");
-        }
-
-        // 3. One integration registered, so there is nothing to be ambiguous about
-        var providers = rules.OrderedPersistenceProviders()
-            .OfType<IEventSourcingFrameProvider>()
-            .ToArray();
-
-        if (providers.Length == 1)
-        {
-            return providers[0];
-        }
-
-        if (providers.Length == 0)
-        {
-            throw new InvalidOperationException(
-                $"[{Label()}] requires an event store integration. Add Wolverine.Marten, Wolverine.Polecat, or " +
-                "another integration that implements IEventSourcingFrameProvider, and register it with " +
-                "IntegrateWithWolverine().");
-        }
-
-        throw new InvalidOperationException(
-            $"[{Label()}] cannot tell which of {providers.Length} registered event store integrations " +
-            $"({providers.Select(x => x.StoreName).Join(", ")}) this stream belongs to, because the parameter type " +
-            "is store-agnostic and carries no aggregate type. Say which one by setting AggregateType — " +
-            $"[{Label()}(AggregateType = typeof(MyAggregate))] — or route the handler to a specific store with " +
-            "[Storage(typeof(IMyStore))].");
+        // 2 and 3: the ancillary store the chain was routed to, else the one registered integration
+        return EventSourcingProviderResolution.ResolveWithoutAModelType(chain, rules, container, Label());
     }
 
     private string Label() => GetType().Name.Replace("Attribute", "");

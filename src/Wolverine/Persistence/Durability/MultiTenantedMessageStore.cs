@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using ImTools;
 using JasperFx;
@@ -26,6 +27,18 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
     private readonly IWolverineRuntime _runtime;
 
     private ImHashMap<string, IMessageStore> _byTenant = ImHashMap<string, IMessageStore>.Empty;
+
+    // GH-6526. Every write to _byTenant, _brakes and _resolutionBrakes happens under this lock, and so does
+    // EvictTenant(), so an in-flight lookup or brake can never put an evicted tenant's store or brake back
+    private readonly object _cacheLock = new();
+
+    // GH-6526. Stores evicted because their tenant was deregistered, so a write still holding one can't cache a brake
+    // for it again
+    private ImHashMap<IMessageStore, bool> _evictedStores = ImHashMap<IMessageStore, bool>.Empty;
+
+    // GH-6529. Called with the tenant id whenever a tenant is evicted, so caches outside this store (the EF Core
+    // tenanted DbContext builders) can forget it too
+    private ImmutableArray<Action<string>> _evictionListeners = ImmutableArray<Action<string>>.Empty;
     private bool _initialized;
 
 
@@ -281,10 +294,20 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
             return brake;
         }
 
-        brake = new TenantWriteBrake(_runtime.DurabilitySettings.TenantWriteBrakeCycle);
-        _brakes = _brakes.AddOrUpdate(store, brake);
+        lock (_cacheLock)
+        {
+            if (_brakes.TryFind(store, out brake)) return brake;
 
-        return brake;
+            brake = new TenantWriteBrake(_runtime.DurabilitySettings.TenantWriteBrakeCycle);
+
+            // A write that resolved the store before its tenant was evicted still gets a brake, just not a cached one
+            if (!_evictedStores.Contains(store))
+            {
+                _brakes = _brakes.AddOrUpdate(store, brake);
+            }
+
+            return brake;
+        }
     }
 
     // GH-5218. The GH-4659 brake above is keyed on the RESOLVED store, so it can never engage for a tenant
@@ -301,10 +324,20 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
             return brake;
         }
 
-        brake = new TenantWriteBrake(_runtime.DurabilitySettings.TenantWriteBrakeCycle);
-        _resolutionBrakes = _resolutionBrakes.AddOrUpdate(tenantId, brake);
+        lock (_cacheLock)
+        {
+            if (_resolutionBrakes.TryFind(tenantId, out brake)) return brake;
 
-        return brake;
+            brake = new TenantWriteBrake(_runtime.DurabilitySettings.TenantWriteBrakeCycle);
+
+            // GH-6526: never cache one again for a deregistered tenant
+            if (!_runtime.Options.RemovedTenants.Contains(tenantId))
+            {
+                _resolutionBrakes = _resolutionBrakes.AddOrUpdate(tenantId, brake);
+            }
+
+            return brake;
+        }
     }
 
     /// <summary>
@@ -1144,7 +1177,15 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
             try
             {
                 await assignment.Value.Admin.MigrateAsync(overrideAutoCreate);
-                _byTenant = _byTenant.AddOrUpdate(assignment.TenantId, assignment.Value);
+
+                lock (_cacheLock)
+                {
+                    // GH-6526: not for a tenant deregistered while its database migrated
+                    if (!_runtime.Options.RemovedTenants.Contains(assignment.TenantId))
+                    {
+                        _byTenant = _byTenant.AddOrUpdate(assignment.TenantId, assignment.Value);
+                    }
+                }
             }
             catch (Exception e)
             {
@@ -1361,19 +1402,48 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
     /// </summary>
     internal void EvictTenant(string tenantId, IReadOnlyList<IMessageStore> orphaned)
     {
-        _byTenant = _byTenant.Remove(tenantId);
-        _resolutionBrakes = _resolutionBrakes.Remove(tenantId);
-
-        foreach (var store in orphaned)
+        lock (_cacheLock)
         {
-            foreach (var entry in _byTenant.Enumerate().Where(x => ReferenceEquals(x.Value, store)).ToArray())
-            {
-                _byTenant = _byTenant.Remove(entry.Key);
-            }
+            _byTenant = _byTenant.Remove(tenantId);
+            _resolutionBrakes = _resolutionBrakes.Remove(tenantId);
 
-            _brakes = _brakes.Remove(store);
+            foreach (var store in orphaned)
+            {
+                foreach (var entry in _byTenant.Enumerate().Where(x => ReferenceEquals(x.Value, store)).ToArray())
+                {
+                    _byTenant = _byTenant.Remove(entry.Key);
+                }
+
+                _brakes = _brakes.Remove(store);
+                _evictedStores = _evictedStores.AddOrUpdate(store, true);
+            }
+        }
+
+        foreach (var listener in _evictionListeners)
+        {
+            try
+            {
+                listener(tenantId);
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Error while forgetting deregistered tenant {TenantId}", tenantId);
+            }
         }
     }
+
+    /// <summary>
+    ///     GH-6529. Be told of every tenant <see cref="EvictTenant" /> forgets, to forget it in a cache of your own
+    /// </summary>
+    internal void OnTenantEvicted(Action<string> listener)
+    {
+        ImmutableInterlocked.Update(ref _evictionListeners, x => x.Add(listener));
+    }
+
+    /// <summary>
+    ///     GH-6529. The tenants deregistered from this process
+    /// </summary>
+    internal RemovedTenants RemovedTenants => _runtime.Options.RemovedTenants;
 
     public async ValueTask<IMessageStore> GetDatabaseAsync(string? tenantId)
     {
@@ -1407,8 +1477,13 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
             await store.Admin.MigrateAsync();
         }
 
-        _runtime.Options.RemovedTenants.AssertNotRemoved(tenantId!);
-        _byTenant = _byTenant.AddOrUpdate(tenantId!, store!);
+        lock (_cacheLock)
+        {
+            // GH-6526: under the lock EvictTenant takes, so a lookup racing a deregistration either loses its store
+            // to the eviction or is refused here, and never puts the store back afterward
+            _runtime.Options.RemovedTenants.AssertNotRemoved(tenantId!);
+            _byTenant = _byTenant.AddOrUpdate(tenantId!, store!);
+        }
 
         return store!;
     }

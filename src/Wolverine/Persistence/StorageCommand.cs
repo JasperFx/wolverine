@@ -123,7 +123,9 @@ public class StorageCommand : JasperFxAsyncCommand<StorageInput>
             return false;
         }
 
-        await host.StartAsync();
+        // GH-6561. Only the Wolverine runtime: starting the host would start the web server too, which binds a port the
+        // pass never uses and fails beside a live instance of the application
+        await host.StartWolverineOnlyAsync();
 
         try
         {
@@ -172,7 +174,7 @@ public class StorageCommand : JasperFxAsyncCommand<StorageInput>
         }
         finally
         {
-            await host.StopAsync();
+            await host.StopWolverineOnlyAsync();
         }
     }
 }

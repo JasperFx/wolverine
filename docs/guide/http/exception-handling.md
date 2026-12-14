@@ -259,6 +259,48 @@ opts.MapMartenConcurrencyFailuresToConflict(chain => chain.Method.HandlerType ==
 `IDocumentSession` under `opts.Policies.AutoApplyTransactions()`. The mapping is applied after the chain policies
 have run, so its filter sees the same settled `chain.IsTransactional` as the OpenAPI metadata. <Badge type="tip" text="7.0" />
 
+The default filter, `ConflictMapping.IsTransactionalOrRelaysToHandlers`, also covers an endpoint that takes
+`IMessageBus` or `IMessageContext` and is not a `GET` or `QUERY`. <Badge type="tip" text="7.2" /> Such an endpoint commits
+nothing itself, but when it relays to a handler with `bus.InvokeAsync()`, a concurrency failure in that handler's
+transaction comes back out of `InvokeAsync()`. Before 7.2 that answered 500; it is now the same 409 ProblemDetails,
+and the endpoint's OpenAPI description lists the 409. Pass `ConflictMapping.IsTransactional` as the filter for the
+7.0 behaviour. A `GET` or `QUERY` endpoint that only reads is not transactional under `AutoApplyTransactions()` from
+7.2, so it gets no 409 either; see
+[Read-only HTTP Endpoints](/guide/durability/marten/transactional-middleware#read-only-http-endpoints).
+
+```csharp
+public static class ClaimEndpoint
+{
+    // Not transactional itself: the ClaimSlot handler commits, and its ConcurrencyException
+    // (or DcbConcurrencyException) comes back out of InvokeAsync() as a 409 ProblemDetails
+    [WolverinePost("/slots/claim")]
+    public static Task Post(ClaimSlot command, IMessageBus bus) => bus.InvokeAsync(command);
+}
+```
+
+### Retrying a Concurrency Failure Before Answering 409
+
+Often the better answer to a lost race is to try again with fresh state. `InvokeAsync()` honors the handler's error
+handling policies, so a retry policy on the handler runs the whole handler again -- reloading the aggregate or the
+DCB boundary -- before the exception reaches the endpoint. Only when the retries are spent does the endpoint answer
+409:
+
+```csharp
+builder.Host.UseWolverine(opts =>
+{
+    // Retry a handler that lost an optimistic concurrency race, with a growing and randomized
+    // pause so that competing requests spread out. DcbConcurrencyException derives from
+    // ConcurrencyException, so a DCB boundary conflict is retried too
+    opts.OnException<ConcurrencyException>()
+        .RetryWithCooldown(50.Milliseconds(), 100.Milliseconds(), 250.Milliseconds())
+        .WithFullJitter();
+});
+```
+
+To retry only some handlers, put the policy on the handler instead, with
+`[RetryNow(typeof(ConcurrencyException), 50, 100, 250)]` or in a `static void Configure(HandlerChain chain)` method.
+Keep the cooldowns short: the HTTP request is waiting on them.
+
 ::: warning
 A filter you pass to `AddMiddleware()` yourself still runs *before* the chain policies, so
 `chain => chain.IsTransactional` there misses the chains `AutoApplyTransactions()` makes transactional. To key your
@@ -309,7 +351,10 @@ A `null` `Status` is filled in as 409.
 
 * `JasperFx.ConcurrencyException` and everything deriving from it, including
   `JasperFx.Events.StreamLockedException`, which `FetchForExclusiveWriting` throws on a contended stream (a
-  `ConcurrencyException` since JasperFx 3.0)
+  `ConcurrencyException` since JasperFx 3.0), and `JasperFx.Events.DcbConcurrencyException`, which a
+  [Dynamic Consistency Boundary](/guide/durability/marten/event-sourcing#dynamic-consistency-boundary-dcb) commit throws when another request appended
+  an event matching its tag query first. `DcbConcurrencyException` derives from `ConcurrencyException`, so it needs
+  nothing of its own
 * `JasperFx.Events.ExistingStreamIdCollisionException`, which `StartStream` throws when the stream id is already
   taken <Badge type="tip" text="7.0" />
 * `JasperFx.Events.DuplicateNaturalKeyException`, a second stream claiming a natural key that another stream already

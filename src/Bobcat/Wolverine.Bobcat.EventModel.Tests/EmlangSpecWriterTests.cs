@@ -485,6 +485,33 @@ public class EmlangSpecWriterTests
     }
 
     [Fact]
+    public void an_automation_example_with_an_empty_then_says_nothing_is_caused()
+    {
+        // GH-6556: the automation's events would come from the command its trigger caused, never the trigger's own
+        // handler, so "then: nothing" is judged with the cascade included
+        var code = EmlangSpecWriterTests.code(
+            """
+            slices:
+              Send receipt:
+                steps:
+                  - e: Order / Payment confirmed
+                  - c: Send receipt
+                  - e: Receipt sent
+                tests:
+                  Nothing to send:
+                    when:
+                      - c: Send receipt
+                        props:
+                          order id: order-1
+                    then: []
+            """);
+
+        code.ShouldContain("await WhenReceived(Specify<PaymentConfirmed>());");
+        code.ShouldContain("ThenNothingCaused();");
+        code.ShouldNotContain("ThenNoEvents();");
+    }
+
+    [Fact]
     public void a_field_only_an_unattached_example_names_is_still_on_the_stub()
     {
         // A slice with no steps segments into nothing, so its tests attach to no slice and their

@@ -190,7 +190,13 @@ public static class WolverineOptionsPolecatExtensions
                 StorageProbe = Wolverine.Polecat.Persistence.Sagas.PolecatSagaStorageProbe.For(
                     s.GetRequiredService<IDocumentStore>()),
                 // GH-6513: off for database-per-tenant, so there is no default tenant to count
-                HasDefaultTenant = s.GetRequiredService<IDocumentStore>().Options.DefaultTenantUsageEnabled
+                HasDefaultTenant = s.GetRequiredService<IDocumentStore>().Options.DefaultTenantUsageEnabled,
+                // GH-6540: a named tenant is refused where the store cannot scope to it. GH-6534: conjoined tenants are
+                // counted and swept one by one
+                ScopesTenants = Wolverine.Polecat.Persistence.Sagas.PolecatSagaTenancy.ScopesTenants(
+                    s.GetRequiredService<IDocumentStore>()),
+                KnownTenants = Wolverine.Polecat.Persistence.Sagas.PolecatSagaTenancy.KnownTenants(
+                    s.GetRequiredService<IDocumentStore>())
             });
 
         // GH-3365: do NOT bridge the primary store to the store-agnostic JasperFx.Events.IEventStore

@@ -18,6 +18,8 @@
              this one already does, and because a Polecat endpoint type in the shared HTTP test assembly
              would be scanned by every other host in it. -->
         <PackageReference Include="Alba" />
+        <!-- GH-6581: the store's JSON streaming results as Wolverine.HTTP endpoint return values -->
+        <PackageReference Include="Polecat.AspNetCore" />
 
         <PackageReference Include="Shouldly" />
         <PackageReference Include="xunit.v3"/>

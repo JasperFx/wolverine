@@ -18,6 +18,7 @@ using Wolverine.Runtime.Serialization;
 using Wolverine.Runtime.WorkerQueues;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
+using Wolverine.Util;
 
 namespace Wolverine.Configuration;
 
@@ -501,7 +502,21 @@ public abstract class Endpoint : ICircuitParameters, IDescribesProperties
     [ChildDescription]
     public CircuitBreakerOptions? CircuitBreakerOptions { get; set; }
 
-    public IList<Subscription> Subscriptions { get; } = new List<Subscription>();
+    // GH-6524. Copy-on-write: a routing convention adds a conventional subscription on the first publish of a message
+    // type while ExplicitRouting, DurabilityPassInbox and endpoint policies read the subscriptions of every endpoint
+    // on other threads, and two conventions can write the same endpoint
+    private readonly CopyOnWriteList<Subscription> _subscriptions = new();
+
+    public IList<Subscription> Subscriptions => _subscriptions;
+
+    /// <summary>
+    /// GH-6524. Add the conventional subscription for <paramref name="messageType"/> unless a subscription already
+    /// matches it, as one atomic step across every convention writing to this endpoint
+    /// </summary>
+    internal bool TryAddConventionalSubscription(Type messageType)
+    {
+        return _subscriptions.AddIfMissing(s => s.Matches(messageType), Subscription.ForConventionalType(messageType));
+    }
 
 
     /// <summary>
@@ -1063,6 +1078,15 @@ public abstract class Endpoint : ICircuitParameters, IDescribesProperties
     }
 
     /// <summary>
+    /// GH-6560. True when the durability mode never starts a listener, so nothing this endpoint's listener would do at
+    /// runtime can happen: <see cref="DurabilityMode.Serverless"/>, <see cref="DurabilityMode.ServerlessWithOutbox"/> and
+    /// <see cref="DurabilityMode.MediatorOnly"/>. Messages pushed to the application, or recovered by a durability pass,
+    /// are handled without one. Known once the endpoint has compiled
+    /// </summary>
+    protected internal bool listenersNeverStart => Runtime?.Options.Durability.Mode is DurabilityMode.Serverless
+        or DurabilityMode.ServerlessWithOutbox or DurabilityMode.MediatorOnly;
+
+    /// <summary>
     /// GH-5809. The warning counterpart of <see cref="validateModeConfiguration"/>: transport-specific configuration
     /// that will work, but not in the way the user is likely to expect. Checked over the same final, compiled state at
     /// bootstrap for every listening endpoint. Return one message per problem; each is logged as a warning and the
@@ -1183,7 +1207,9 @@ public abstract class Endpoint : ICircuitParameters, IDescribesProperties
         // Compile must be called before CreateSender so that delayed configuration
         // (like InteropWithCloudEvents) is applied before the sender calls BuildMapper()
         Compile(runtime);
-        var sender = runtime.Options.ExternalTransportsAreStubbed ? new NullSender(Uri) : CreateSender(runtime);
+        var sender = runtime.Options.ExternalTransportsAreStubbed
+            ? new NullSender(Uri, runtime.Options.StubbedSends)
+            : CreateSender(runtime);
         return runtime.Endpoints.CreateSendingAgent(replyUri, sender, this);
     }
 

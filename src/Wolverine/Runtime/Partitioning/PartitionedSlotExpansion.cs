@@ -376,6 +376,21 @@ public class UnknownPartitionedHandlerTypeException : Exception
         HelpLink = WolverineErrorReference.For("unknown-partitioned-handler-type-exception");
     }
 
+    /// <summary>
+    /// GH-6583. A copy run inline, by the push receiver or a durability pass, that names a handler type which does not
+    /// handle its message type here
+    /// </summary>
+    internal UnknownPartitionedHandlerTypeException(Envelope envelope, string handlerType, MessageHandlerGroup group)
+        : base($"Envelope {envelope.Id} of message type {group.MessageType.FullNameInCode()} is a copy for handler type " +
+               $"'{handlerType}' (header '{EnvelopeConstants.PartitionedHandlerTypeKey}'), but that handler type does " +
+               $"not handle it here. The handler types that do are {group.DescribeHandlerTypes()}. The handler type was " +
+               "probably renamed or removed after the copy was made. Replay it once the handler type is back, or delete it.")
+    {
+        HandlerType = handlerType;
+        MessageType = group.MessageType;
+        HelpLink = WolverineErrorReference.For("unknown-partitioned-handler-type-exception");
+    }
+
     /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6437).</summary>
     public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 

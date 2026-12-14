@@ -46,7 +46,7 @@ namespace Internal.Generated.WolverineHandlers
             }
 
             
-            // Try to load the existing saga document
+            // Try to load the entity document
             var counter_Id = await documentSession.LoadAsync<Wolverine.Http.Tests.Bugs.Counter>(Id, httpContext.RequestAborted).ConfigureAwait(false);
             // 404 if this required object is null
             if (counter_Id == null)

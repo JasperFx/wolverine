@@ -366,10 +366,10 @@ public class EndpointCollection : IEndpointCollection
             return agent;
         }
 
-        agent = GetOrBuildSendingAgent($"local://{queueName}".ToUri());
-        _localSenders = _localSenders.AddOrUpdate(queueName, agent);
-
-        return agent;
+        // GH-6528. No write to _localSenders here: GetOrBuildSendingAgent() already registers a durable or buffered
+        // local queue under _channelLock, and an unlocked read-then-write from here could overwrite a queue that
+        // another thread had just registered, so DrainAsync() and LatchAllReceivers() would skip it at shutdown
+        return GetOrBuildSendingAgent($"local://{queueName}".ToUri());
     }
 
     public ISendingAgent? AgentForLocalQueue(Uri uri)
@@ -898,11 +898,15 @@ public class EndpointCollection : IEndpointCollection
 
     internal void StoreSendingAgent(ISendingAgent agent)
     {
-        _senders = _senders.AddOrUpdate(agent.Destination, agent);
-
-        if (agent is DurableLocalQueue || agent is BufferedLocalQueue)
+        // GH-6528. Under the same lock as GetOrBuildSendingAgent(), so neither write can lose the other's
+        lock (_channelLock)
         {
-            _localSenders = _localSenders.AddOrUpdate(LocalTransport.QueueName(agent.Destination), agent);
+            _senders = _senders.AddOrUpdate(agent.Destination, agent);
+
+            if (agent is DurableLocalQueue || agent is BufferedLocalQueue)
+            {
+                _localSenders = _localSenders.AddOrUpdate(LocalTransport.QueueName(agent.Destination), agent);
+            }
         }
     }
 

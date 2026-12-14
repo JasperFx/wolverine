@@ -178,6 +178,11 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
         {
             JsonSerializerOptions = aspNetCoreJsonOptions(serviceProvider)
         });
+
+        // GH-6565. The ProblemDetails shapes Wolverine.Http writes, for an application whose JSON options carry only
+        // its own source generated context (Native AOT). Post-configured onto the END of the chain, so the
+        // application's resolvers still answer first
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<JsonOptions>, WolverineHttpJsonOptionsSetup>());
         // NewtonsoftHttpSerialization moved to the WolverineFx.Http.Newtonsoft
         // companion package in 6.0. The package's AddWolverineHttpNewtonsoft()
         // service-collection extension registers the singleton on demand; only
@@ -349,6 +354,12 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
 
         // GH-6575. A deferral to a message needs the message's handler and a durable local queue, known once routing is
         runtime.RunOnStartupAfterRoutingIsKnown(() => endpointGraph.AssertErrorPolicyContinuations(runtime));
+        // GH-6566. In Static mode with reflection-based System.Text.Json off, every type the endpoints read and write
+        // as JSON is part of Wolverine's startup check. Asked of the options the endpoints really use, resolved then,
+        // so every resolver added to them by then counts
+        var jsonOptions = options.JsonSerializerOptions;
+        runtime.AddJsonTypeInfoRequirements(assertion =>
+            endpointGraph.AddJsonTypeInfoRequirements(assertion, jsonOptions.Value));
 
         runtime.Options.Parts.Add(options.Endpoints);
 

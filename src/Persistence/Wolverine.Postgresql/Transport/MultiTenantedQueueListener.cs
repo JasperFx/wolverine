@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using ImTools;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
@@ -75,6 +76,19 @@ public class MultiTenantedQueueListener : IListener, ITenantDatabaseListener, IF
 
     private async Task startListening(PostgresqlMessageStore store)
     {
+        await _listenerLock.WaitAsync(_cancellation.Token);
+        try
+        {
+            await startListeningLockedAsync(store);
+        }
+        finally
+        {
+            _listenerLock.Release();
+        }
+    }
+
+    private async Task startListeningLockedAsync(PostgresqlMessageStore store)
+    {
         // GH-5817. Tenant ids that share one database each get their own tenant store, and every one of those
         // stores answers to the same name (the database URI). A queue listener is per database, so the second
         // store's listener would only replace the first in this map, and stop/dispose would never reach the
@@ -102,7 +116,14 @@ public class MultiTenantedQueueListener : IListener, ITenantDatabaseListener, IF
     // GH-5840. Store instances whose tenant was deregistered. The refresh loop above can be holding one from
     // before the removal, so starting a listener checks this. By reference: a readmitted tenant is a new store
     // with the same name, and that one is listened to again.
-    private readonly HashSet<object> _removedStores = new(ReferenceEqualityComparer.Instance);
+    private ImmutableHashSet<object> _removedStores =
+        ImmutableHashSet<object>.Empty.WithComparer(ReferenceEqualityComparer.Instance);
+
+    // GH-6526. Every start and stop of a database's listener runs under this one lock. The activator loop and the
+    // stop-and-hand-over path of a removed tenant both check the map and then act, so without it one database could
+    // get two listeners (the orphan polling forever), or a stopped listener could stay in the map and keep a
+    // readmitted database from ever being listened to again.
+    private readonly SemaphoreSlim _listenerLock = new(1, 1);
 
     // GH-5840. The store each database's listener was started through, so a removed tenant's store hands its
     // database's listener over only when it is the one that started it
@@ -110,32 +131,40 @@ public class MultiTenantedQueueListener : IListener, ITenantDatabaseListener, IF
 
     private bool isRemoved(IMessageStore store)
     {
-        lock (_removedStores) return _removedStores.Contains(store);
+        return Volatile.Read(ref _removedStores).Contains(store);
     }
 
     async ValueTask<bool> ITenantDatabaseListener.StopListeningToDatabaseAsync(IMessageStore store, IMessageStore? replacement)
     {
         if (store is not PostgresqlMessageStore) return false;
 
-        lock (_removedStores) _removedStores.Add(store);
+        ImmutableInterlocked.Update(ref _removedStores, x => x.Add(store));
 
-        if (!_listeners.TryFind(store.Name, out var listener)) return false;
-
-        // Another store still covers this database: leave a listener some other store started alone
-        if (replacement != null && (!_listenerStores.TryFind(store.Name, out var startedBy) || !ReferenceEquals(startedBy, store)))
+        await _listenerLock.WaitAsync();
+        try
         {
-            return false;
+            if (!_listeners.TryFind(store.Name, out var listener)) return false;
+
+            // Another store still covers this database: leave a listener some other store started alone
+            if (replacement != null && (!_listenerStores.TryFind(store.Name, out var startedBy) || !ReferenceEquals(startedBy, store)))
+            {
+                return false;
+            }
+
+            await stopListenerAsync(store.Name, listener);
+            _logger.LogInformation("Stopped message listening for queue {QueueName} on database {Database} of a removed tenant", _queue.Name, store.Name);
+
+            if (replacement is PostgresqlMessageStore other)
+            {
+                await startListeningLockedAsync(other);
+            }
+
+            return true;
         }
-
-        await stopListenerAsync(store.Name, listener);
-        _logger.LogInformation("Stopped message listening for queue {QueueName} on database {Database} of a removed tenant", _queue.Name, store.Name);
-
-        if (replacement is PostgresqlMessageStore other)
+        finally
         {
-            await startListening(other);
+            _listenerLock.Release();
         }
-
-        return true;
     }
 
     private async Task stopListenerAsync(string databaseName, IListener listener)

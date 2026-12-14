@@ -117,10 +117,11 @@ public class PubsubPushEnvelopeMapper : IPushEnvelopeMapper
                 continue;
             }
 
-            // Prefer the listening endpoint, as a topic endpoint that only publishes has a subscription name too
+            // Prefer the listening or push-received endpoint (GH-6563), as a topic endpoint that only publishes has a
+            // subscription name too
             var endpoint = transport.Topics.Concat(transport.Subscriptions)
                 .Where(x => x.Server.Subscription.Name.SubscriptionId == subscriptionId)
-                .OrderByDescending(x => x.IsListener)
+                .OrderByDescending(x => x.IsListener || x.IsPushReceived)
                 .FirstOrDefault();
 
             if (endpoint != null)

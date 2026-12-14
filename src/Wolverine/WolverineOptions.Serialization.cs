@@ -50,6 +50,24 @@ public sealed partial class WolverineOptions
     public int MaxIncomingTcpFrameSize { get; set; } = WireProtocol.DefaultMaxFrameSize;
 
     /// <summary>
+    ///     GH-6566. In <see cref="JasperFx.CodeGeneration.TypeLoadMode.Static" /> with reflection-based System.Text.Json
+    ///     turned off (<see cref="JsonSerializer.IsReflectionEnabledByDefault" /> is false, as in every Native AOT
+    ///     publish), fail at startup with a <see cref="MissingJsonTypeInfoException" /> listing every type that
+    ///     Wolverine reads or writes as JSON and that has no <c>JsonTypeInfo</c> in the resolvers configured for it:
+    ///     Wolverine.Http request and response bodies, the ProblemDetails shapes Wolverine.Http writes, and message
+    ///     types sent, persisted or received with the <see cref="SystemTextJsonSerializer" />. Without the check each
+    ///     one fails at runtime instead, on the first request or message that needs it. Default <c>true</c>; does
+    ///     nothing in any other mode.
+    /// </summary>
+    public bool AssertAllJsonTypeInfoExists { get; set; } = true;
+
+    /// <summary>
+    ///     Testing hook for <see cref="AssertAllJsonTypeInfoExists" />: run the check whatever the code generation mode
+    ///     and <see cref="JsonSerializer.IsReflectionEnabledByDefault" /> are, which a JIT test host cannot change
+    /// </summary>
+    internal bool AssertJsonTypeInfoInAnyModeForTesting { get; set; }
+
+    /// <summary>
     ///     Override or get the default message serializer for the application. The default is
     ///     <see cref="SystemTextJsonSerializer"/> (wired in the <see cref="WolverineOptions"/>
     ///     constructor via <see cref="UseSystemTextJsonForSerialization(Action{JsonSerializerOptions}?)"/>). To restore the
