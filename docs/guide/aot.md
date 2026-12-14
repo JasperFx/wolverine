@@ -136,6 +136,14 @@ For the HTTP JSON options that means every request body an endpoint reads, and e
 `ProblemDetails` of a malformed body's 400 (with a `long` line number and byte position in its extensions), and the
 `ProblemDetails` of a `Validate` method (with a `string[]` of errors for an `IEnumerable<string>` one).
 
+Your context does not have to name those. `AddWolverineHttp()` appends an internal source generated context to the
+**end** of the HTTP JSON options' resolver chain, after your own, so your context still answers first for any type both
+know. It covers the `ProblemDetails` shapes Wolverine.HTTP writes (`ProblemDetails`, `ValidationProblemDetails`,
+`HttpValidationProblemDetails`, and the `long`, `int`, `string`, `string[]` values in their extensions), `AcceptResponse`,
+and `CreationResponse<T>` over `Guid`, `int`, `long` and `string`. Before 7.2, a malformed, empty or wrong-typed body
+answered 500 with an empty body in a native image, because writing its 400 needed metadata for `System.Int64`.
+<Badge type="tip" text="7.2" />
+
 A type missing from a context used to fail at runtime, on the first request or message that needed it -- in the
 native binary only, since the JIT can fall back to reflection. **Since 7.2, an application in `TypeLoadMode.Static` with
 reflection-based System.Text.Json off refuses to start instead** (`MissingJsonTypeInfoException`), and the error lists
@@ -340,23 +348,6 @@ The fallback is safe rather than loud: if no `GeneratedHandlerRegistry` is prese
 ::: tip
 Regenerating during `codegen write` always performs a fresh scan, so the registry can never perpetuate a stale handler set -- add the regeneration step to CI alongside the rest of your pre-generated code.
 :::
-
-## JSON in a Native AOT Wolverine.HTTP Application <Badge type="tip" text="7.2" />
-
-A Native AOT application gives ASP.NET Core's JSON options its own source generated `JsonSerializerContext`, and that
-context has to name every type that crosses the wire: request bodies, resources, messages. It does **not** have to
-name the shapes Wolverine.HTTP writes on its own -- the `ProblemDetails` of a malformed body's 400, a conflict's 409 or
-a validation failure, the `long` and `string[]` values those put in `ProblemDetails.Extensions`, `AcceptResponse`, and
-`CreationResponse<T>` over `Guid`, `int`, `long` and `string`. `AddWolverineHttp()` appends an internal source generated
-context for those to the **end** of the HTTP JSON options' resolver chain, after your own, so your context still
-answers first for any type both know. Before 7.2, a body that failed to parse answered 500 with an empty body in a
-native image, because writing its 400 needed metadata for `System.Int64`.
-
-```csharp
-builder.Services.ConfigureHttpJsonOptions(o =>
-    // Your types only: Wolverine.HTTP's ProblemDetails shapes are already covered
-    o.SerializerOptions.TypeInfoResolverChain.Insert(0, OrdersJsonContext.Default));
-```
 
 ## Validation and AOT
 
