@@ -11,18 +11,16 @@ namespace Wolverine.Http.Resources;
 /// </summary>
 internal static class OpenApiGeneratorDetection
 {
-    private const string NSwagRegistration = "NSwag.AspNetCore.OpenApiDocumentRegistration";
-
     // The service each generator's registration method adds: AddSwaggerGen(), and AddOpenApiDocument() or
     // AddSwaggerDocument()
     private static readonly (string ServiceTypeName, string Generator, OpenApiGenerators Flag)[] _generators =
     [
         ("Swashbuckle.AspNetCore.Swagger.ISwaggerProvider", "Swashbuckle", OpenApiGenerators.Swashbuckle),
-        (NSwagRegistration, "NSwag", OpenApiGenerators.NSwag)
+        ("NSwag.AspNetCore.OpenApiDocumentRegistration", "NSwag", OpenApiGenerators.NSwag)
     ];
 
     public static bool HasNSwag(IServiceProviderIsService services)
-        => findTypes(NSwagRegistration).Any(services.IsService);
+        => findTypes("NSwag.AspNetCore.OpenApiDocumentRegistration").Any(services.IsService);
 
     /// <summary>
     ///     The names of the registered generators that cannot describe several cases on one status code, such as
