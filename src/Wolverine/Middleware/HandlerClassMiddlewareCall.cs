@@ -9,7 +9,7 @@ using Wolverine.Configuration;
 namespace Wolverine.Middleware;
 
 /// <summary>
-///     GH-6554. A convention middleware method (<c>Load</c>, <c>Before</c>, <c>Validate</c>, <c>After</c>,
+///     GH-6554. A convention middleware method (<c>Load</c>, <c>Before</c>, <c>Validate</c>, <c>Authorize</c>, <c>After</c>,
 ///     <c>Finally</c>, <c>OnException</c> and their <c>Async</c> forms, or a method marked with one of the
 ///     <c>[Wolverine*]</c> middleware attributes) found on a handler or endpoint class and applied to one of the
 ///     chains of that class.
@@ -94,7 +94,7 @@ public class HandlerClassMiddlewareMismatchException : UnResolvableVariableExcep
 
         return
             $"The middleware method {middleware} does not fit {target}: Wolverine could not resolve its parameter of type " +
-            $"{dependencyType.FullNameInCode()}{named} there. A Load, Before, Validate, After, Finally or OnException method " +
+            $"{dependencyType.FullNameInCode()}{named} there. A Load, Before, Validate, Authorize, After, Finally or OnException method " +
             "(or one marked [WolverineBefore], [WolverineAfter] and the like) on a handler or endpoint class applies to " +
             $"every handler and endpoint in that class, not only to the one it was written for. Move {method.Name}() and " +
             $"the handler or endpoint it belongs to into a class of their own: use one handler or endpoint per class " +

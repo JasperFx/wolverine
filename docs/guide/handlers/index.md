@@ -411,7 +411,7 @@ public static class ShipOrderHandler
 <!-- endSnippet -->
 
 ::: warning One handler per class when it uses middleware methods
-A `Before`, `Load`, `Validate`, `After`, `Finally` or `OnException` method (or a method marked `[WolverineBefore]`,
+A `Before`, `Load`, `Validate`, `Authorize`, `After`, `Finally` or `OnException` method (or a method marked `[WolverineBefore]`,
 `[WolverineAfter]` and the like) on a handler class applies to **every** handler in that class, not only to the one it was
 written for. Wolverine doesn't filter these methods by message type. So a `LoadAsync(GuestLeftHotel e)` next to a
 `Handle(ReviewGuestRosterRow row)` is woven into the `ReviewGuestRosterRow` handler too, where nothing can supply a
