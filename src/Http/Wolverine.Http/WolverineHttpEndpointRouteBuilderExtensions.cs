@@ -224,6 +224,9 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
 
             // GH-6284. The 202 of an AcceptedOperation links to its generated status endpoint
             options.AddOperationTransformer(new Wolverine.Http.Metadata.OperationStatusLinkTransformer());
+
+            // GH-6575. The 202 of a request deferred to a durable message carries a Location header
+            options.AddOperationTransformer(new Wolverine.Http.Metadata.DeferredToMessageLocationTransformer());
         });
 #endif
 
@@ -349,6 +352,8 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
             endpointGraph.WarnAboutOperationStatusThatCannotOutliveCompletion(
                 serviceProvider.GetRequiredService<ILogger<HttpGraph>>()));
 
+        // GH-6575. A deferral to a message needs the message's handler and a durable local queue, known once routing is
+        runtime.RunOnStartupAfterRoutingIsKnown(() => endpointGraph.AssertErrorPolicyContinuations(runtime));
         // GH-6566. In Static mode with reflection-based System.Text.Json off, every type the endpoints read and write
         // as JSON is part of Wolverine's startup check. Asked of the options the endpoints really use, resolved then,
         // so every resolver added to them by then counts

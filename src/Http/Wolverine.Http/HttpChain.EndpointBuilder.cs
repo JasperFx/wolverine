@@ -165,6 +165,12 @@ public partial class HttpChain : IEndpointConventionBuilder
             requestDelegate = HttpHandler.RecheckDeduplicatedRefusals(requestDelegate);
         }
 
+        // GH-6575. Outermost, so each retry runs the whole endpoint again, deduplication checks included
+        if (ErrorPolicies != null)
+        {
+            requestDelegate = HttpErrorPolicyExecution.Wrap(requestDelegate, this);
+        }
+
         var builder = new RouteEndpointBuilder(requestDelegate, RoutePattern!, Order)
         {
             DisplayName = DisplayName,

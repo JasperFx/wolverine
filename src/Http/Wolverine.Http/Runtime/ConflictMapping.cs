@@ -88,6 +88,44 @@ public static class ConcurrencyExceptionMiddleware
 }
 
 /// <summary>
+/// GH-6575. <see cref="ConcurrencyExceptionMiddleware" /> for an endpoint with error policies: every conflict is
+/// caught only when the error policies have nothing to do about it. An exception a policy will retry, defer to a
+/// message, answer differently or let propagate escapes the endpoint to the policies instead, and the 409 is the
+/// answer once they are done with it. The same methods otherwise, so an endpoint without error policies keeps the
+/// plain middleware and the code generated for it does not change.
+/// </summary>
+public static class ConcurrencyExceptionMiddlewareYieldingToErrorPolicies
+{
+    public static ProblemDetails OnException(ConcurrencyException ex, WolverineHttpOptions options)
+        => ConflictMapping.ToProblemDetails(ex, options);
+
+    public static bool OnExceptionFilter(ConcurrencyException ex) => HttpErrorPolicyExecution.ShouldHandleInEndpoint(ex);
+
+    public static ProblemDetails OnException(StreamLockedException ex, WolverineHttpOptions options)
+        => ConflictMapping.ToProblemDetails(ex, options);
+
+    public static bool OnExceptionFilter(StreamLockedException ex) => HttpErrorPolicyExecution.ShouldHandleInEndpoint(ex);
+
+    public static ProblemDetails OnException(ExistingStreamIdCollisionException ex, WolverineHttpOptions options)
+        => ConflictMapping.ToProblemDetails(ex, options);
+
+    public static bool OnExceptionFilter(ExistingStreamIdCollisionException ex) =>
+        HttpErrorPolicyExecution.ShouldHandleInEndpoint(ex);
+
+    public static ProblemDetails OnException(DuplicateNaturalKeyException ex, WolverineHttpOptions options)
+        => ConflictMapping.ToProblemDetails(ex, options);
+
+    public static bool OnExceptionFilter(DuplicateNaturalKeyException ex) =>
+        HttpErrorPolicyExecution.ShouldHandleInEndpoint(ex);
+
+    public static ProblemDetails OnException(AggregateException ex, WolverineHttpOptions options)
+        => ConflictMapping.ToProblemDetails(ex, options);
+
+    public static bool OnExceptionFilter(AggregateException ex) =>
+        ConflictMapping.IsConflict(ex) && HttpErrorPolicyExecution.ShouldHandleInEndpoint(ex);
+}
+
+/// <summary>
 /// GH-4512. The one place a conflict ProblemDetails is shaped.
 /// </summary>
 public static class ConflictMapping
@@ -181,9 +219,23 @@ public class ConflictProblemPolicy : IHttpPolicy
         // GH-6013: AddType's parameter is annotated for the trimmer, so this typeof() keeps the OnException methods
         // in a native image. Moving the registration here from WolverineHttpOptions.AddMiddleware had dropped the
         // annotation that GH-5195 put on that path, and every native Wolverine.Http app refused the type at startup.
-        var middleware = new MiddlewarePolicy();
-        middleware.AddType(typeof(ConcurrencyExceptionMiddleware));
-        middleware.Apply(matching, rules, container);
+        // GH-6575. An endpoint with error policies gets the variant that leaves a conflict its policies will act on
+        // to escape the endpoint, so a retry or a deferral to a message comes before the 409
+        var plain = matching.Where(x => !x.MayUseErrorPolicies()).ToArray();
+        if (plain.Length > 0)
+        {
+            var middleware = new MiddlewarePolicy();
+            middleware.AddType(typeof(ConcurrencyExceptionMiddleware));
+            middleware.Apply(plain, rules, container);
+        }
+
+        var yielding = matching.Where(x => x.MayUseErrorPolicies()).ToArray();
+        if (yielding.Length > 0)
+        {
+            var middleware = new MiddlewarePolicy();
+            middleware.AddType(typeof(ConcurrencyExceptionMiddlewareYieldingToErrorPolicies));
+            middleware.Apply(yielding, rules, container);
+        }
 
         foreach (var chain in matching)
         {

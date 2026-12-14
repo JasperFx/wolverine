@@ -11,6 +11,13 @@ pause message processing on a single listening endpoint in the case of a high ra
 
 ## Error Handling Rules
 
+::: tip
+The same rules apply to Wolverine.Http endpoints <Badge type="tip" text="7.2" />. Only the actions that mean something
+for a request are used: retries, `Discard()` (let the exception propagate) and the HTTP responses. The other actions
+are passed over. Rules in `MapWolverineEndpoints()` and on the endpoint itself take precedence over these. See
+[Error Policies on HTTP Endpoints](/guide/http/exception-handling#error-policies-on-http-endpoints).
+:::
+
 ::: warning
 When using `IMessageBus.InvokeAsync()` to execute a message inline, only the "Retry" and "Retry With Cooldown" error policies
 are applied to the execution **automatically**. In other words, Wolverine will attempt to use retries inside the call to `InvokeAsync()` as

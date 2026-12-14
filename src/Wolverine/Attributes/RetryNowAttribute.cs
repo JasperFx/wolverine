@@ -10,7 +10,7 @@ namespace Wolverine.Attributes;
 ///     whenever processing encounters the designated exception type
 ///     with a specified number of cooldown periods before being moved to a dead letter queue
 /// </summary>
-public class RetryNowAttribute : ModifyHandlerChainAttribute
+public class RetryNowAttribute : ModifyHandlerChainAttribute, IFailurePolicyAttribute
 {
     private readonly int[] _cooldownTimeInMilliseconds;
     private readonly Type _exceptionType;
@@ -22,6 +22,14 @@ public class RetryNowAttribute : ModifyHandlerChainAttribute
     }
 
     public override void Modify(HandlerChain chain, GenerationRules rules)
+    {
+        Configure(chain);
+    }
+
+    /// <summary>
+    ///     GH-6575. Also applies to a Wolverine.Http endpoint, where the request is retried inline
+    /// </summary>
+    public void Configure(IWithFailurePolicies chain)
     {
         chain.OnExceptionOfType(_exceptionType)
             .RetryWithCooldown(_cooldownTimeInMilliseconds.Select(x => x.Milliseconds()).ToArray());
