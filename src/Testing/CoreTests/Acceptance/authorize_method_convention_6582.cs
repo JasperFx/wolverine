@@ -112,6 +112,9 @@ public class authorize_method_convention_6582
     {
         using var host = await startHost();
 
+        // The chain's middleware is only woven in when it is compiled, which the first message does
+        await host.InvokeMessageAndWaitAsync(new AuthorizedOrder("admin"));
+
         var chain = host.Services.GetRequiredService<HandlerGraph>().ChainFor<AuthorizedOrder>()!;
         chain.Middleware.OfType<MethodCall>()
             .ShouldContain(x => x.Method.Name == "Authorize" && x.HandlerType == typeof(AuthorizedOrderHandler));
