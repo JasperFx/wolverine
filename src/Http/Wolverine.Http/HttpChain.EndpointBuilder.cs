@@ -215,6 +215,9 @@ public partial class HttpChain : IEndpointConventionBuilder
         return Endpoint!;
     }
 
+    // GH-6565. Set by applyMetadata() for an endpoint that reads a JSON request body
+    private bool _readsJsonBody;
+
     /// <summary>
     ///     The OpenAPI responses of the <c>Validate</c>, <c>Before</c> and middleware methods. A method returning
     ///     <see cref="ProblemDetails" /> is described as a 400 problem unless it says otherwise.
@@ -269,6 +272,14 @@ public partial class HttpChain : IEndpointConventionBuilder
         if (hasProblemDetailsContinuation && isPatchDocument(RequestType) && !declaresStatus(builder, 422))
         {
             builder.Metadata.Add(new ProducesProblemDetailsResponseTypeMetadata(StatusCodes.Status422UnprocessableEntity));
+        }
+
+        // GH-6565. A malformed, empty or wrong-typed request body is answered with a 400 ProblemDetails ("Invalid JSON
+        // format"), in a Native AOT application as well now, so the document says so. Last, and only when nothing
+        // above described a 400 already, so the endpoint carries one 400 whatever the reasons for it
+        if (_readsJsonBody && !declaresStatus(builder, StatusCodes.Status400BadRequest))
+        {
+            builder.Metadata.Add(new ProducesProblemDetailsResponseTypeMetadata());
         }
     }
 

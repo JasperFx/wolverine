@@ -1,6 +1,7 @@
 // AOT smoke test #4 (GH-4778) — see the csproj header for the full story. Boots Wolverine.Http inside a
 // REAL Native AOT binary, through MapWolverineEndpoints, with an endpoint whose return type implements
-// IResponseAware, then serves one request. Exit 0 only on boot + a 204 from that endpoint.
+// IResponseAware, then serves one request. Exit 0 only on boot + a 204 from that endpoint, and (GH-6565) a 400
+// ProblemDetails for a malformed, an empty and a wrong-typed JSON body.
 //
 // `codegen write` refreshes the committed pre-gen under Internal/Generated/ — run it under plain
 // `dotnet run`, never from the native binary.
@@ -34,6 +35,12 @@ builder.Host.UseWolverine(opts =>
 });
 
 builder.Services.AddWolverineHttp();
+
+// GH-6565. What a Native AOT application does: its own source generated context in front of the chain. It names the
+// request body type and nothing else, so the ProblemDetails of a malformed body's 400 rely on the context
+// Wolverine.Http appends behind it
+builder.Services.ConfigureHttpJsonOptions(o =>
+    o.SerializerOptions.TypeInfoResolverChain.Insert(0, AotSmokeJsonContext.Default));
 
 // Port 0: an ephemeral port, so the lane cannot collide with anything else on a CI runner.
 builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -98,7 +105,40 @@ try
     using var client = new HttpClient();
     var response = await client.PostAsync($"{address}/aot/response-aware", content: null);
 
+    // GH-6565. A malformed, empty or wrong-typed JSON body answered 500 with an empty body in a native image,
+    // because writing the 400 needed JsonTypeInfo for the long line number in ProblemDetails.Extensions
+    var bodyFailures = new List<string>();
+    var wellFormed = await postJsonAsync(client, $"{address}/aot/orders", "{\"customer\":\"Jeremy\",\"total\":10}");
+    if (wellFormed.StatusCode != System.Net.HttpStatusCode.NoContent)
+    {
+        bodyFailures.Add($"a well formed body answered {(int)wellFormed.StatusCode}, expected 204");
+    }
+
+    foreach (var (name, body) in new[]
+             {
+                 ("malformed", "{\"customer\":"),
+                 ("empty", ""),
+                 ("wrong-typed", "{\"total\":\"abc\"}")
+             })
+    {
+        var probe = await postJsonAsync(client, $"{address}/aot/orders", body);
+        var text = await probe.Content.ReadAsStringAsync();
+        if (probe.StatusCode != System.Net.HttpStatusCode.BadRequest
+            || probe.Content.Headers.ContentType?.MediaType != "application/problem+json"
+            || string.IsNullOrWhiteSpace(text))
+        {
+            bodyFailures.Add(
+                $"the {name} body answered {(int)probe.StatusCode} ({probe.Content.Headers.ContentType?.MediaType ?? "no content type"}) with '{text}', expected a 400 ProblemDetails");
+        }
+    }
+
     await app.StopAsync();
+
+    if (bodyFailures.Count > 0)
+    {
+        await Console.Error.WriteLineAsync("FAIL: " + string.Join(Environment.NewLine + "FAIL: ", bodyFailures));
+        return 1;
+    }
 
     // 204, not 200: an IResponseAware declares that it owns its own response, and this one deliberately
     // writes nothing, so Wolverine has no resource to write and says so. The status is asserted only to
@@ -111,7 +151,7 @@ try
         return 1;
     }
 
-    Console.WriteLine("OK: Native AOT HTTP boot + response-aware endpoint smoke passed.");
+    Console.WriteLine("OK: Native AOT HTTP boot + response-aware endpoint + malformed body smoke passed.");
     return 0;
 }
 catch (Exception e)
@@ -119,6 +159,11 @@ catch (Exception e)
     await Console.Error.WriteLineAsync("FAIL: Native AOT HTTP smoke crashed:");
     await Console.Error.WriteLineAsync(e.ToString());
     return 1;
+}
+
+static Task<HttpResponseMessage> postJsonAsync(HttpClient client, string url, string body)
+{
+    return client.PostAsync(url, new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
 }
 
 /// <summary>
@@ -150,3 +195,26 @@ public static class AotHttpResponseAwareEndpoint
     [WolverinePost("/aot/response-aware")]
     public static AotHttpResponseMarker Post() => new();
 }
+
+/// <summary>
+///     GH-6565. The JSON body the malformed-body probes post to
+/// </summary>
+public record AotPlaceOrder(string Customer, decimal Total);
+
+public static class AotOrderEndpoint
+{
+    [WolverinePost("/aot/orders")]
+    [EmptyResponse]
+    public static void Post(AotPlaceOrder command)
+    {
+        // Nothing to do: reading the body is what the probes exercise
+    }
+}
+
+/// <summary>
+///     GH-6565. The application's own context, as in a real Native AOT application. It deliberately names no long,
+///     string[] or ProblemDetails.
+/// </summary>
+[System.Text.Json.Serialization.JsonSourceGenerationOptions(System.Text.Json.JsonSerializerDefaults.Web)]
+[System.Text.Json.Serialization.JsonSerializable(typeof(AotPlaceOrder))]
+internal partial class AotSmokeJsonContext : System.Text.Json.Serialization.JsonSerializerContext;

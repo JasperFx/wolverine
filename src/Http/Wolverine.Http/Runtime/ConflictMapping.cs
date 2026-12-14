@@ -134,6 +134,20 @@ public static class ConflictMapping
     /// so are the only ones that can raise a commit-time concurrency failure in the first place.
     /// </summary>
     public static bool IsTransactional(HttpChain chain) => chain.IsTransactional;
+
+    /// <summary>
+    /// GH-6549. The default set of chains the mapping applies to: the transactional chains, plus the endpoints that
+    /// relay to message handlers through <see cref="Wolverine.IMessageBus" /> or <see cref="Wolverine.IMessageContext" />,
+    /// such as <c>bus.InvokeAsync()</c> to a handler under <c>AutoApplyTransactions()</c>. The endpoint commits
+    /// nothing itself, but the handler's concurrency failure comes back out of <c>InvokeAsync()</c>. A GET or QUERY
+    /// endpoint that is not transactional is left out, as a read has nothing to conflict over (GH-6571).
+    /// </summary>
+    public static bool IsTransactionalOrRelaysToHandlers(HttpChain chain)
+    {
+        if (chain.IsTransactional) return true;
+
+        return !chain.IsReadOnlyEndpoint() && chain.RelaysThroughMessageBus();
+    }
 }
 
 /// <summary>

@@ -355,6 +355,11 @@ await host.StartAsync();
 
 With this option, you will no longer need to decorate handler methods with the `[Transactional]` attribute.
 
+A Wolverine.HTTP `GET` or `QUERY` endpoint that only reads -- no cascaded messages, side effects or storage actions, and
+no `IMessageBus` -- is left out, even when it takes a `DbContext`, so it gets no `SaveChangesAsync()` and no outbox
+flush. See [Read-only HTTP Endpoints](/guide/durability/marten/transactional-middleware#read-only-http-endpoints).
+<Badge type="tip" text="7.2" />
+
 ::: tip
 If an auto-transaction handler depends on **more than one** `DbContext` type, Wolverine cannot infer
 which one owns the transaction and will fail fast at startup. See

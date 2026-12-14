@@ -138,7 +138,7 @@ Native AOT binaries and runs them, because a startup crash in a native image nev
 | Project | What the native binary proves |
 | --- | --- |
 | `Wolverine.AotSmoke.Publish` | A host boots through the ordinary `UseWolverine()` path with pre-generated code and dispatches a message to its handler |
-| `Wolverine.AotSmoke.Http` | Wolverine.HTTP boots under `CreateSlimBuilder` through `MapWolverineEndpoints()` and serves a request |
+| `Wolverine.AotSmoke.Http` | Wolverine.HTTP boots under `CreateSlimBuilder` through `MapWolverineEndpoints()` and serves a request, and a malformed, empty or wrong-typed JSON body answers a 400 ProblemDetails, not a 500 <Badge type="tip" text="7.2" /> |
 | `Wolverine.AotSmoke.Saga` | A SQLite-backed host drives a saga, so a persistence-composed chain runs in a native image |
 | `Wolverine.AotSmoke.Marten` | A Marten-backed Wolverine.HTTP host starts a stream through `IStartStream` and returns `Results<Ok<T>, ProblemHttpResult>` |
 | `Wolverine.AotSmoke.Fisher` | The same endpoint and handler shapes against Fisher |
@@ -208,6 +208,23 @@ The fallback is safe rather than loud: if no `GeneratedHandlerRegistry` is prese
 ::: tip
 Regenerating during `codegen write` always performs a fresh scan, so the registry can never perpetuate a stale handler set -- add the regeneration step to CI alongside the rest of your pre-generated code.
 :::
+
+## JSON in a Native AOT Wolverine.HTTP Application <Badge type="tip" text="7.2" />
+
+A Native AOT application gives ASP.NET Core's JSON options its own source generated `JsonSerializerContext`, and that
+context has to name every type that crosses the wire: request bodies, resources, messages. It does **not** have to
+name the shapes Wolverine.HTTP writes on its own -- the `ProblemDetails` of a malformed body's 400, a conflict's 409 or
+a validation failure, the `long` and `string[]` values those put in `ProblemDetails.Extensions`, `AcceptResponse`, and
+`CreationResponse<T>` over `Guid`, `int`, `long` and `string`. `AddWolverineHttp()` appends an internal source generated
+context for those to the **end** of the HTTP JSON options' resolver chain, after your own, so your context still
+answers first for any type both know. Before 7.2, a body that failed to parse answered 500 with an empty body in a
+native image, because writing its 400 needed metadata for `System.Int64`.
+
+```csharp
+builder.Services.ConfigureHttpJsonOptions(o =>
+    // Your types only: Wolverine.HTTP's ProblemDetails shapes are already covered
+    o.SerializerOptions.TypeInfoResolverChain.Insert(0, OrdersJsonContext.Default));
+```
 
 ## Validation and AOT
 
