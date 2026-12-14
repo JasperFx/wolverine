@@ -41,6 +41,7 @@ public class fsharp_reads_6411
                     .IncludeType(typeof(FsRequireDocHandler))
                     .IncludeType(typeof(FsRequireDocBesideOthersHandler))
                     .IncludeType(typeof(FsRequireDocsBesideOthersHandler))
+                    .IncludeType(typeof(FsShowDocHandler))
                     .IncludeType(typeof(FsShipment));
             })
             .Build();
@@ -132,6 +133,17 @@ public class fsharp_reads_6411
         code.ShouldContain("documentSession.Delete<FisherTests.FsShipment>(");
     }
 
+    // GH-6572. The same load frame reads an [Entity], and the comment says so rather than calling it a saga
+    [Fact]
+    public void an_entity_load_is_not_commented_as_a_saga()
+    {
+        var code = generateFSharp(typeof(ShowFsDoc));
+
+        code.ShouldContain("// Try to load the entity document");
+        code.ShouldNotContain("saga document");
+        code.ShouldContain("documentSession.LoadAsync<FisherTests.FsDoc>(");
+    }
+
     [Fact]
     public void a_new_saga_is_inserted()
     {
@@ -218,6 +230,16 @@ public static class FsRequireDocsBesideOthersHandler
     }
 
     public static void Handle(RequireFsDocsBesideOthers command, [All] IReadOnlyList<FsOtherDoc> others)
+    {
+    }
+}
+
+public record ShowFsDoc(Guid FsDocId);
+
+[WolverineIgnore]
+public static class FsShowDocHandler
+{
+    public static void Handle(ShowFsDoc query, [Entity] FsDoc doc)
     {
     }
 }

@@ -41,6 +41,11 @@ internal class LoadDocumentFrame : AsyncFrame
 
     public Variable Saga { get; }
 
+    // GH-6572. An [Entity] document is loaded by this frame as well as a saga, so the comment says which
+    private string loadComment => Saga.VariableType.CanBeCastTo<Saga>()
+        ? "Try to load the existing saga document"
+        : "Try to load the entity document";
+
     /// <summary>
     ///     GH-6258. Resolve an actor: the copy its slot keeps in memory, or else the stored document
     /// </summary>
@@ -68,7 +73,7 @@ internal class LoadDocumentFrame : AsyncFrame
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.WriteLine("");
-        writer.WriteComment("Try to load the existing saga document");
+        writer.WriteComment(loadComment);
 
         // For StronglyTypedId, unwrap to the underlying value (e.g., sagaId.Value)
         var idExpression = _valuePropertyName != null
@@ -105,7 +110,7 @@ internal class LoadDocumentFrame : AsyncFrame
     public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.WriteLine("");
-        writer.WriteComment("Try to load the existing saga document");
+        writer.WriteComment(loadComment);
 
         var idExpression = _valuePropertyName != null
             ? $"{_sagaId.FSharpUsage}.{_valuePropertyName}"

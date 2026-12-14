@@ -93,7 +93,11 @@ public static class AncillaryWolverineOptionsFisherExtensions
                 "Fisher",
                 typeof(T))
             {
-                StorageProbe = Wolverine.Fisher.Persistence.Sagas.FisherSagaStorageProbe.For(s.GetRequiredService<T>())
+                StorageProbe = Wolverine.Fisher.Persistence.Sagas.FisherSagaStorageProbe.For(s.GetRequiredService<T>()),
+                // GH-6535 / GH-6540
+                HasDefaultTenant = Wolverine.Fisher.Persistence.Sagas.FisherSagaTenancy.HasDefaultTenant(s.GetRequiredService<T>()),
+                ScopesTenants = Wolverine.Fisher.Persistence.Sagas.FisherSagaTenancy.ScopesTenants(s.GetRequiredService<T>()),
+                KnownTenants = Wolverine.Fisher.Persistence.Sagas.FisherSagaTenancy.KnownTenants(s.GetRequiredService<T>())
             });
 
         expression.Services.AddSingleton<AncillaryMessageStore>(s =>

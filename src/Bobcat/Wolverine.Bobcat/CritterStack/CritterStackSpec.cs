@@ -317,6 +317,10 @@ public abstract class CritterStackSpec
     [EventModelOutcome(OutcomeKind.NothingEmitted)]
     public void ThenNoEvents() => Scenario.ThenNoEvents();
 
+    /// <inheritdoc cref="CritterStackScenario.ThenNothingCaused" />
+    [EventModelOutcome(OutcomeKind.NothingEmitted)]
+    public void ThenNothingCaused() => Scenario.ThenNothingCaused();
+
     /// <inheritdoc cref="CritterStackScenario.TheEvent{T}" />
     [EventModelRole(SliceRole.Event, nameof(T))]
     public T TheEvent<T>() => Scenario.TheEvent<T>();

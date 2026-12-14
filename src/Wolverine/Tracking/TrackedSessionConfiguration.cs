@@ -183,6 +183,20 @@ public class TrackedSessionConfiguration
     }
 
     /// <summary>
+    /// GH-6555. Ignore every envelope sent before this session started -- such as a durable scheduled message an
+    /// earlier test, or an earlier run, left in the inbox, which the durability agent recovers and runs while this
+    /// session is open -- and everything its handling cascades into. Without it the session waits on that work and
+    /// reports it as its own. An envelope this session's own work sends is never ignored, nor is a scheduled message
+    /// the session plays through <see cref="ITrackedSession.PlayScheduledMessagesAsync(TimeSpan)" />, which is sent
+    /// anew.
+    /// </summary>
+    public TrackedSessionConfiguration IgnoreEnvelopesFromBeforeTheSession()
+    {
+        Session.IgnoreEnvelopesFromBeforeTheSession();
+        return this;
+    }
+
+    /// <summary>
     ///     Track activity across an additional Wolverine application
     /// </summary>
     /// <param name="host"></param>

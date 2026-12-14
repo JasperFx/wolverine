@@ -22,7 +22,13 @@ internal enum InboxExecutionOutcome
     /// <summary>
     ///     Nothing settled the row, so it is left as it was for a later pass
     /// </summary>
-    Failed
+    Failed,
+
+    /// <summary>
+    ///     The row's message type has several handler types, so the row was replaced by one incoming row per handler
+    ///     type, which the pass runs next
+    /// </summary>
+    Expanded
 }
 
 /// <summary>
@@ -37,14 +43,14 @@ internal class DurabilityPassInboxExecutor : IHandlerPipeline
     private readonly WolverineRuntime _runtime;
     private readonly IMessageStore _store;
     private readonly ILogger _logger;
-    private readonly LightweightCache<Type, IExecutor> _executors;
+    private readonly InlineHandlerTypeExecutors _executors;
 
     public DurabilityPassInboxExecutor(IWolverineRuntime runtime, IMessageStore store, ILogger logger)
     {
         _runtime = (WolverineRuntime)runtime;
         _store = store;
         _logger = logger;
-        _executors = new LightweightCache<Type, IExecutor>(type => ((IExecutorFactory)_runtime).BuildFor(type));
+        _executors = new InlineHandlerTypeExecutors(_runtime);
     }
 
     public async Task<InboxExecutionOutcome> ExecuteAsync(Envelope envelope, CancellationToken token,
@@ -56,6 +62,11 @@ internal class DurabilityPassInboxExecutor : IHandlerPipeline
         if (forwardExternalDestinations && isForExternalEndpoint(envelope))
         {
             return await forwardAsync(envelope).ConfigureAwait(false);
+        }
+
+        if (_executors.ExpandIfSeveralHandlerTypes(envelope) is { } copies)
+        {
+            return await expandAsync(envelope, copies).ConfigureAwait(false);
         }
 
         if (envelope.Message == null && envelope.Serializer == null)
@@ -180,6 +191,67 @@ internal class DurabilityPassInboxExecutor : IHandlerPipeline
         return InboxExecutionOutcome.Settled;
     }
 
+    // A message type with several handler types has no single chain to run the row in, and there are no local queues in
+    // this mode to relay it to. The row is replaced by one incoming row per handler type, owned by any node, which the
+    // pass then runs like any other: each one is retried, rescheduled or dead-lettered on its own, as it would be on that
+    // handler type's local queue. The copies are stored before the original is retired, and their ids are derived from
+    // the original's, so a pass that dies in between expands the original again into the rows it already stored
+    private async Task<InboxExecutionOutcome> expandAsync(Envelope envelope, IReadOnlyList<Envelope> copies)
+    {
+        var inbox = envelope.Store!.Inbox;
+
+        // GH-6583. The original is "executed" by turning it into its copies, which message tracking has to see, as it
+        // does for a partitioned slot's expansion (PartitionedGroupExecutor). Otherwise a tracked session waits on the
+        // original for good and never learns of the copies the pass runs next
+        var tracker = _runtime.MessageTracking;
+        tracker.ExecutionStarted(envelope);
+
+        try
+        {
+            foreach (var copy in copies)
+            {
+                copy.Store = envelope.Store;
+                copy.Status = EnvelopeStatus.Incoming;
+                copy.OwnerId = TransportConstants.AnyNode;
+                copy.ScheduledTime = null;
+
+                if (copy.Data == null || copy.Data.Length == 0)
+                {
+                    var serializer = envelope.Serializer ?? _runtime.Options.DetermineSerializer(envelope);
+                    copy.Serializer = serializer;
+                    copy.Data = serializer.Write(copy);
+                }
+
+                try
+                {
+                    await inbox.StoreIncomingAsync(copy).ConfigureAwait(false);
+                }
+                catch (DuplicateIncomingEnvelopeException)
+                {
+                    // Stored by an earlier pass that did not get to retire the original
+                }
+            }
+
+            await inbox.MarkIncomingEnvelopeAsHandledAsync(envelope).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            tracker.ExecutionFinished(envelope, e);
+            _logger.LogError(e,
+                "Unable to replace inbox message {EnvelopeId} ({MessageType}) with one row per handler type in a durability pass. It is left in the inbox for a later pass",
+                envelope.Id, envelope.MessageType);
+            return InboxExecutionOutcome.Failed;
+        }
+
+        foreach (var copy in copies) tracker.Sent(copy);
+        tracker.ExecutionFinished(envelope);
+
+        // The original is done with: its row is marked handled, and the copies carry on
+        tracker.MessageSucceeded(envelope);
+
+        return InboxExecutionOutcome.Expanded;
+    }
+
     // Retries from the error policies (RetryNow, RetryWithCooldown) come back through here by way of the
     // channel's Pipeline, so they get the same inline flush as the first attempt
     Task IHandlerPipeline.InvokeAsync(Envelope envelope, IChannelCallback channel)
@@ -263,7 +335,7 @@ internal class DurabilityPassInboxExecutor : IHandlerPipeline
         }
 
         // An unhandled message type gets a NoHandlerExecutor, which answers with the missing handler policy
-        var executor = _executors[envelope.Message!.GetType()];
+        var executor = _executors.For(envelope);
         return await executor.ExecuteAsync(context, token).ConfigureAwait(false);
     }
 }

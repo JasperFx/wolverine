@@ -301,9 +301,33 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
                 _logger.LogError(e, "Error trying to resume sending to {Destination} after pause", Destination);
 
                 // Fall back to the circuit watcher to keep trying
-                _circuitWatcher ??= new CircuitWatcher(this, _settings.Cancellation);
+                await startCircuitWatcherAsync();
             }
         }, TaskScheduler.Default);
+    }
+
+    // GH-6528. Under the same lock as the failure path in MarkFailedAsync and the clean up in MarkSuccessAsync, so a
+    // resume failing after a pause and a failing send can't each start a watcher and leak one of them pinging forever
+    private async Task startCircuitWatcherAsync()
+    {
+        try
+        {
+            await _failureCountLock.WaitAsync(_settings.Cancellation);
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        {
+            // Shutting down, nothing to watch
+            return;
+        }
+
+        try
+        {
+            _circuitWatcher ??= new CircuitWatcher(this, _settings.Cancellation);
+        }
+        finally
+        {
+            _failureCountLock.Release();
+        }
     }
 
     protected virtual Task drainOtherAsync()

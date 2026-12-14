@@ -222,7 +222,8 @@ internal class DurabilityPassRunner
                 // Done, stuck, or out of time. A step that reports work left but got nothing done this
                 // time is not called again until the next pass, unless it excluded the rows that failed:
                 // then the next call reaches the rows behind them, up to MaxExcludedIds
-                if (result.Remaining <= 0 || (result.Processed <= 0 && result.NewlyExcluded <= 0)) break;
+                // GH-6583: an expansion into one row per handler type is progress too, as the next call runs the rows
+                if (result.Remaining <= 0 || (result.Processed <= 0 && result.NewlyExcluded <= 0 && !result.Expanded)) break;
 
                 if (context.HasExpired)
                 {

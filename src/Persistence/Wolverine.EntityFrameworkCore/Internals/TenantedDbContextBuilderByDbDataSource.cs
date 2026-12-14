@@ -38,6 +38,10 @@ public class TenantedDbContextBuilderByDbDataSource<T> : IDbContextBuilder<T> wh
     private readonly MultiTenantedMessageStore _store;
     private ImHashMap<string, DbDataSource> _dataSources = ImHashMap<string, DbDataSource>.Empty;
 
+    // GH-6529. Writes to _dataSources happen under this lock, and so does forgetting a deregistered tenant, so a lookup
+    // racing the deregistration can't cache the tenant again afterward
+    private readonly object _cacheLock = new();
+
     // Going to assume that it's wolverine enabled here!
     public TenantedDbContextBuilderByDbDataSource(IServiceProvider serviceProvider, MultiTenantedMessageStore store,
         Action<DbContextOptionsBuilder<T>, DbDataSource, TenantId> configuration,
@@ -45,6 +49,10 @@ public class TenantedDbContextBuilderByDbDataSource<T> : IDbContextBuilder<T> wh
     {
         _serviceProvider = serviceProvider;
         _store = store;
+
+        // GH-6529. A deregistered tenant's data source must not outlive it here: a readmitted tenant can come back
+        // with another one, and until then the tenant must be refused rather than handed its old database
+        store.OnTenantEvicted(forgetTenant);
         
         _configuration = configuration;
         _domainScrapers = domainScrapers.ToArray();
@@ -249,9 +257,21 @@ public class TenantedDbContextBuilderByDbDataSource<T> : IDbContextBuilder<T> wh
             });
     }
 
+    private void forgetTenant(string tenantId)
+    {
+        lock (_cacheLock)
+        {
+            _dataSources = _dataSources.Remove(tenantId);
+        }
+    }
+
     private async Task<DbDataSource> findDataSource(string? tenantId)
     {
         tenantId ??= StorageConstants.DefaultTenantId;
+
+        // GH-6529: refused the same way the message store refuses it, whatever is cached
+        _store.RemovedTenants.AssertNotRemoved(tenantId);
+
         if (_dataSources.TryFind(tenantId, out var dataSource))
         {
             return dataSource;
@@ -273,7 +293,11 @@ public class TenantedDbContextBuilderByDbDataSource<T> : IDbContextBuilder<T> wh
             throw new InvalidOperationException($"Unable to find a DbDataSource for tenant '{tenantId}'");
         }
 
-        _dataSources = _dataSources.AddOrUpdate(tenantId, dataSource);
+        lock (_cacheLock)
+        {
+            _store.RemovedTenants.AssertNotRemoved(tenantId);
+            _dataSources = _dataSources.AddOrUpdate(tenantId, dataSource);
+        }
 
         return dataSource;
     }

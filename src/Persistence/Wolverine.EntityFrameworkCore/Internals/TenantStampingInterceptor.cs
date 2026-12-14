@@ -36,7 +36,7 @@ public class TenantStampingInterceptor : SaveChangesInterceptor
 
         var contextTenantId = ConjoinedTenancy.TenantIdOf(context);
 
-        if (ConjoinedTenancy.IsTenantDisabled(context.GetType(), contextTenantId))
+        if (ConjoinedTenancy.IsTenantDisabled(context, contextTenantId))
         {
             // GH-4586: the tenant is registered, it was switched off -- say which
             throw new DisabledTenantException(contextTenantId);

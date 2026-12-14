@@ -176,4 +176,18 @@ public partial class WolverineOptions : IAsyncDisposable
     {
         ExternalTransportsAreStubbed = true;
     }
+
+    /// <summary>
+    ///     GH-6564. <see cref="StubAllExternalTransports()" />, and say what the sends to particular stubbed endpoints do:
+    ///     fail or hang instead of being accepted, to test what happens when a broker is down. Switch them at runtime with
+    ///     <see cref="Wolverine.Tracking.StubbedSendExtensions.SimulateSendFailures" /> and
+    ///     <see cref="Wolverine.Tracking.StubbedSendExtensions.RestoreSends" />
+    /// </summary>
+    public void StubAllExternalTransports(Action<Wolverine.Tracking.StubbedTransportOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+
+        ExternalTransportsAreStubbed = true;
+        configure(new Wolverine.Tracking.StubbedTransportOptions(StubbedSends));
+    }
 }

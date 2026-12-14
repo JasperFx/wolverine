@@ -37,6 +37,9 @@ public class ConjoinedDbContextBuilder<T> : IDbContextBuilder<T> where T : DbCon
     private readonly Lazy<DbContextOptions<T>> _options;
     private readonly IServiceProvider _serviceProvider;
 
+    // GH-6526. This host's disabled tenants, from the tenant source registered alongside conjoined tenancy
+    private readonly Lazy<ConjoinedDisabledTenants?> _disabledTenants;
+
     public ConjoinedDbContextBuilder(IServiceProvider serviceProvider, IMessageDatabase database,
         Action<DbContextOptionsBuilder<T>, ConnectionString> configuration,
         IEnumerable<IDomainEventScraper> domainScrapers)
@@ -65,6 +68,8 @@ public class ConjoinedDbContextBuilder<T> : IDbContextBuilder<T> where T : DbCon
     {
         _serviceProvider = serviceProvider;
         _database = database;
+        _disabledTenants = new Lazy<ConjoinedDisabledTenants?>(
+            () => serviceProvider.GetService<ConjoinedTenantSource<T>>()?.Disabled);
         _domainScrapers = domainScrapers.ToArray();
 
         var optionsType = typeof(DbContextOptions<T>);
@@ -161,7 +166,7 @@ public class ConjoinedDbContextBuilder<T> : IDbContextBuilder<T> where T : DbCon
     private T build(string? tenantId)
     {
         var dbContext = _constructor(_options.Value);
-        ConjoinedTenancy.Pin(dbContext, tenantId);
+        ConjoinedTenancy.Pin(dbContext, tenantId, _disabledTenants.Value);
         return dbContext;
     }
 

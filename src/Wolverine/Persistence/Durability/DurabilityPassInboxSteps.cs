@@ -55,29 +55,41 @@ public abstract class InboxDurabilityPassStep : IDurabilityPassStep
         _executor ??= new DurabilityPassInboxExecutor(context.Runtime, _store, _logger);
 
         var settled = 0;
+        var failed = 0;
+        var expanded = false;
         foreach (var envelope in page)
         {
-            if (await _executor.ExecuteAsync(envelope, token, forwardsExternalDestinations) == InboxExecutionOutcome.Settled)
+            switch (await _executor.ExecuteAsync(envelope, token, forwardsExternalDestinations))
             {
-                settled++;
-            }
-            else
-            {
-                _failed.Add(envelope.Id);
+                case InboxExecutionOutcome.Settled:
+                    settled++;
+                    break;
+
+                case InboxExecutionOutcome.Expanded:
+                    // Replaced by one row per handler type, which a later page of this pass runs and counts. GH-6583:
+                    // not counted here as well, or the pass report counts the message once more than it ran
+                    expanded = true;
+                    break;
+
+                default:
+                    _failed.Add(envelope.Id);
+                    failed++;
+                    break;
             }
         }
 
         // Past the cap, the failed rows are counted as left too rather than sending a longer id list
         var excluded = _failed.Count > DurabilityPassContext.MaxExcludedIds ? [] : _failed.ToArray();
-        var remaining = page.Count < context.BatchSize ? 0 : await countAsync(context, excluded, token);
+        var remaining = page.Count < context.BatchSize && !expanded ? 0 : await countAsync(context, excluded, token);
         _remaining = remaining;
 
         _logger.LogInformation(
             "Durability pass step '{Step}' executed {Settled} inbox message(s) from {Store} and left {Failed} that failed",
-            Name, settled, _store.Uri, page.Count - settled);
+            Name, settled, _store.Uri, failed);
 
         var result = buildResult(settled, remaining);
-        result.NewlyExcluded = page.Count - settled;
+        result.NewlyExcluded = failed;
+        result.Expanded = expanded;
         return result;
     }
 }

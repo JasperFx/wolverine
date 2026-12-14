@@ -422,6 +422,13 @@ public sealed partial class WolverineRuntime : IMessageTracker
         ActiveSession?.Record(MessageEventType.Discarded, envelope, _serviceName, _uniqueNodeId);
     }
 
+    /// <summary>GH-6557. The discard records the exception its message failed with</summary>
+    public void DiscardedEnvelope(Envelope envelope, Exception exception)
+    {
+        _undeliverable(Logger, envelope.GetMessageTypeName(), envelope.Id, null);
+        ActiveSession?.Record(MessageEventType.Discarded, envelope, _serviceName, _uniqueNodeId, exception);
+    }
+
     public void Requeued(Envelope envelope)
     {
         Logger.LogInformation("Requeue for message {Id} of message type {MessageType}", envelope.Id, envelope.MessageType);

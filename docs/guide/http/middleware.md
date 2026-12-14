@@ -10,6 +10,69 @@ just a couple differences:
 
 The `[Middleware]` attribute from message handlers works on HTTP endpoint methods. 
 
+## Before, Validate and Authorize <Badge type="tip" text="7.2" /> {#before-validate-and-authorize}
+
+`Before`, `Validate` and `Authorize` (and their `Async` forms) are interchangeable on an HTTP endpoint, just as they are
+on a [message handler](/guide/handlers/middleware#before-validate-and-authorize). They differ only in the name you pick
+to say what the method is for: discovery, arguments, return values (`ProblemDetails`, `IResult`, `HandlerContinuation`,
+tuples), ordering and the generated code are the same.
+
+`Authorize` has no special status code. A refusal is whatever the method returns, so a `ProblemDetails` with
+`Status = 403` is a 403 because the method chose it, as it would be from `Validate`. The OpenAPI description is the one
+the same method would produce under the name `Validate` or `Before`: Wolverine adds no 401 or 403 for you. ASP.NET Core's
+`[Authorize]` attribute and authorization policies are unaffected and still run before the endpoint is reached; an
+`Authorize` method is for the checks that need the request or the data, such as "is this caller the owner of this
+order".
+
+<!-- snippet: sample_before_method_as_a_check -->
+<a id='snippet-sample_before_method_as_a_check'></a>
+```cs
+public static class BeforeCheckedReportEndpoint
+{
+    public static ProblemDetails Before(ClaimsPrincipal user) => user.IsInRole("auditor")
+        ? WolverineContinue.NoProblems
+        : new ProblemDetails { Status = 403, Detail = "Only an auditor may read this report" };
+
+    [WolverineGet("/authorize-convention/before")]
+    public static ApprovedReport Get() => new("Quarterly");
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/AuthorizeConventionEndpoints.cs#L19-L31' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_before_method_as_a_check' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_validate_method_as_a_check -->
+<a id='snippet-sample_validate_method_as_a_check'></a>
+```cs
+public static class ValidateCheckedReportEndpoint
+{
+    public static ProblemDetails Validate(ClaimsPrincipal user) => user.IsInRole("auditor")
+        ? WolverineContinue.NoProblems
+        : new ProblemDetails { Status = 403, Detail = "Only an auditor may read this report" };
+
+    [WolverineGet("/authorize-convention/validate")]
+    public static ApprovedReport Get() => new("Quarterly");
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/AuthorizeConventionEndpoints.cs#L33-L45' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_validate_method_as_a_check' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_authorize_method_as_a_check -->
+<a id='snippet-sample_authorize_method_as_a_check'></a>
+```cs
+public static class AuthorizeCheckedReportEndpoint
+{
+    // Exactly what Before or Validate would do. A 403 here is this method's choice, not a Wolverine default
+    public static ProblemDetails Authorize(ClaimsPrincipal user) => user.IsInRole("auditor")
+        ? WolverineContinue.NoProblems
+        : new ProblemDetails { Status = 403, Detail = "Only an auditor may read this report" };
+
+    [WolverineGet("/authorize-convention/authorize")]
+    public static ApprovedReport Get() => new("Quarterly");
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/AuthorizeConventionEndpoints.cs#L47-L60' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_authorize_method_as_a_check' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
 
 ## Conditional Endpoint Continuations
 
@@ -347,7 +410,8 @@ opts.ApplyCorrelationIdHeaderToAllEndpoints = true;
 <!-- endSnippet -->
 
 With that setting on, Wolverine applies the header right where each endpoint creates its message context, before
-any event store session is opened from it. It is on by default from Wolverine 7.0. Set it to `false`, or call
+any event store session is opened from it, and `RequestIdMiddleware` is not added on top of that, so the call appears
+once in the generated code <Badge type="tip" text="7.2" />. It is on by default from Wolverine 7.0. Set it to `false`, or call
 `opts.RestoreV6Defaults()` in `UseWolverine`, for the 6.x behavior.
 
 ## Required Inputs

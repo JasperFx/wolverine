@@ -104,7 +104,7 @@ internal static class EfCoreOpTenancy
     /// </summary>
     internal static void AssertTenantIsEnabled(DbContext dbContext, string tenantId)
     {
-        if (ConjoinedTenancy.IsTenantDisabled(dbContext.GetType(), tenantId))
+        if (ConjoinedTenancy.IsTenantDisabled(dbContext, tenantId))
         {
             throw new DisabledTenantException(tenantId);
         }

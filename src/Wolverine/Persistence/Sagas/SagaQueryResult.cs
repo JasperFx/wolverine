@@ -25,6 +25,14 @@ public record SagaQueryResult(IReadOnlyList<SagaInstanceState> Instances, long T
 /// <param name="Reason">Why something is unavailable, for display.</param>
 public record SagaQueryCapabilities(bool CanQuery, bool CanFilter, bool CanOrder, string? Reason = null)
 {
+    /// <summary>
+    /// GH-6540. Whether <see cref="DocumentQueryOptions.TenantId" /> scopes the query to one tenant's sagas: a tenant's
+    /// own database under database-per-tenant storage, or a tenant's rows under conjoined tenancy. When false, a named
+    /// tenant is refused with <see cref="DocumentCriteriaNotSupportedException" />, never answered with every tenant's
+    /// sagas, so a monitoring tool offers a tenant picker only where this is true.
+    /// </summary>
+    public bool CanScopeToTenant { get; init; }
+
     /// <summary>A storage that does not implement <c>QuerySagasAsync</c>, or does not own the saga type.</summary>
     public static SagaQueryCapabilities None { get; } =
         new(false, false, false, "This saga storage does not support querying saga instances.");

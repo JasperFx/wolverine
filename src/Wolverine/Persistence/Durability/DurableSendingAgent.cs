@@ -375,7 +375,8 @@ internal class DurableSendingAgent : SendingAgent
     private async Task sendInlineAsync(Envelope envelope)
     {
         // The grouped send never throws, and tells a send that failed apart from one that never can succeed
-        var result = await _sender.SendToBrokerAsync([envelope]);
+        // GH-6562. Bounded by InlineSendTimeout, so a broker that does not answer cannot hold the request
+        var result = await _sender.SendToBrokerAsync([envelope], _settings.EffectiveInlineSendTimeout, _settings.Clock);
 
         if (!result.WasAccepted(envelope))
         {

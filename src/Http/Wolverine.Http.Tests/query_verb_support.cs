@@ -50,10 +50,9 @@ public class query_verb_support : IntegrationContext
     [Fact]
     public void query_endpoint_is_not_wrapped_in_transactional_middleware()
     {
-        // Wolverine's middleware rules are dependency-based, not verb-based. This endpoint stays
-        // non-transactional under AutoApplyTransactions because it takes no persistence dependency
-        // (IDocumentSession/DbContext), and outbox-free because it takes no IMessageBus/MessageContext —
-        // NOT because QUERY is a safe verb. See the two tests below for the flip side.
+        // No persistence dependency and no IMessageBus/MessageContext, so nothing to commit and no outbox.
+        // From 7.2 (GH-6571) a QUERY that only reads skips AutoApplyTransactions even WITH a session; see
+        // the two tests below.
         var chain = HttpChains.Chains.Single(x => x.RoutePattern!.RawText == "/search");
         chain.RequiresOutbox().ShouldBeFalse();
         chain.IsTransactional.ShouldBeFalse();
@@ -62,9 +61,9 @@ public class query_verb_support : IntegrationContext
     [Fact]
     public void query_endpoint_with_document_session_is_transactional()
     {
-        // The dependency-based rule cuts both ways: an IDocumentSession dependency attracts
-        // AutoApplyTransactions on a QUERY endpoint exactly as it would on a POST. There is no
-        // verb-based exemption, and this pins that no verb-based special case sneaks in later.
+        // GH-6571. A QUERY that only reads is left out of AutoApplyTransactions, so this endpoint, which
+        // writes an audit document through its session without returning a side effect, opts back in
+        // with [Transactional]
         var chain = HttpChains.Chains.Single(x => x.RoutePattern!.RawText == "/search/audited");
         chain.IsTransactional.ShouldBeTrue();
         chain.RequiresOutbox().ShouldBeFalse();
