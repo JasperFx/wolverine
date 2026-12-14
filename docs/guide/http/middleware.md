@@ -10,6 +10,17 @@ just a couple differences:
 
 The `[Middleware]` attribute from message handlers works on HTTP endpoint methods. 
 
+::: warning One endpoint per class when it uses middleware methods
+A `Before`, `Load`, `Validate`, `Authorize`, `After` or `Finally` method (or a method marked `[WolverineBefore]`, `[WolverineAfter]` and
+the like) on an endpoint class applies to **every** endpoint in that class, the same as on a
+[message handler class](/guide/handlers/#compound-handlers). So a `Load(SettleFolio command)` written for the `POST` is
+also woven into a `GET` in the same class, where there's no `SettleFolio` to give it. Whenever an endpoint class uses
+these methods, put each endpoint in its own class. When one doesn't fit, code generation fails with a
+`HandlerClassMiddlewareMismatchException` <Badge type="tip" text="7.2" /> naming the middleware method and the endpoint it
+doesn't fit. `[WolverineBefore(MiddlewareScoping.HttpEndpoints)]` only separates HTTP endpoints from message handlers, not
+one endpoint from another.
+:::
+
 ## Before, Validate and Authorize <Badge type="tip" text="7.2" /> {#before-validate-and-authorize}
 
 `Before`, `Validate` and `Authorize` (and their `Async` forms) are interchangeable on an HTTP endpoint, just as they are

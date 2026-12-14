@@ -115,10 +115,14 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
         var knownTypes = new Dictionary<string, Type>(StringComparer.Ordinal);
         var shapeTypes = new List<Type>();
         var scheduledBy = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var declaredPatterns = new Dictionary<string, SlicePattern>(StringComparer.Ordinal);
 
         foreach (var (chain, slice) in DescribedSlices(options, domains, derivation))
         {
             slices.Add(slice);
+
+            // GH-6553: a declared [SlicePattern] always wins, so no trigger-derived rewrite below may replace it
+            if (EventModelRoles.DeclaredPatternOf(chain) is { } declared) declaredPatterns.TryAdd(slice.Name, declared);
 
             knownTypes.TryAdd(chain.MessageType.FullName!, chain.MessageType);
             foreach (var call in chain.Handlers)
@@ -164,7 +168,7 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
         };
         model = ApplyScheduledMessages(model, scheduledBy);
         model = ApplyGrpcTriggers(model, grpc);
-        model = ApplyExternalSystems(model, options, stickyEndpoints, knownTypes, includeInbound: true);
+        model = ApplyExternalSystems(model, options, stickyEndpoints, knownTypes, includeInbound: true, declaredPatterns);
         model = ApplyExternalEvents(model, options, stickyEndpoints);
 
         // GH-4425: stamped LAST, after every rewrite above, so none of them can drop it.
@@ -300,10 +304,8 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
         return slice with
         {
             TriggerKind = TriggerKind.JobScheduler,
-            // GH-6373: a cron schedule is the textbook Automation, from the trigger, exactly as a TimeoutMessage is
-            // in EventModelRoles. It used to change the trigger and leave the pattern unclaimed, so a cron-fired
-            // handler came out with no pattern while a timeout-fired one came out an Automation
-            Pattern = SlicePattern.Automation,
+            // GH-6553: the pattern is left as EventModelRoles derived it -- a Command, unless declared. Automation is
+            // never inferred, not even from a schedule; declare it with [SlicePattern] or in the Event Model.
             TriggerOrigin = slice.TriggerOrigin ?? new PublisherOrigin { Label = string.Join("; ", expressions) },
             // GH-6005 (jasperfx#1298): the cadence itself, from the registration; several registrations of
             // one message read as one cron schedule listing each expression
@@ -380,7 +382,8 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
         WolverineOptions options,
         IReadOnlyDictionary<string, HashSet<Uri>>? stickyEndpointsBySlice = null,
         IReadOnlyDictionary<string, Type>? knownTypes = null,
-        bool includeInbound = true)
+        bool includeInbound = true,
+        IReadOnlyDictionary<string, SlicePattern>? declaredPatterns = null)
     {
         var named = options.Transports.AllEndpoints()
             .Where(x => !string.IsNullOrWhiteSpace(x.ExternalSystemName))
@@ -477,7 +480,7 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
             };
         }
 
-        static EventModelSliceDescriptor withExternalSystem(EventModelSliceDescriptor slice, ExternalSystemDescriptor system, bool flipPattern)
+        EventModelSliceDescriptor withExternalSystem(EventModelSliceDescriptor slice, ExternalSystemDescriptor system, bool flipPattern)
         {
             if (slice.ExternalSystems.Any(x => x.Name == system.Name && x.Direction == system.Direction)) return slice;
 
@@ -485,10 +488,11 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
             // An external system on the inbound side makes this a translation slice. On the outbound side
             // a slice keeps its own pattern (a command slice that also notifies Stripe is still a command
             // slice) unless it is a pure relay — no aggregate, no events of its own.
-            // GH-4387: a message-handler slice leaves Pattern unclaimed, so "still a plain command slice"
-            // is now null OR Command.
-            var pattern = flipPattern || (slice.AggregateTypes.Count == 0 && slice.EmittedEvents.Count == 0 &&
-                                          slice.Pattern is null or SlicePattern.Command)
+            // "Still a plain command slice" is null (a slice from another source) or Command. GH-6553: a pattern the
+            // handler declares with [SlicePattern] is never flipped.
+            var declared = declaredPatterns != null && declaredPatterns.ContainsKey(slice.Name);
+            var pattern = !declared && (flipPattern || (slice.AggregateTypes.Count == 0 && slice.EmittedEvents.Count == 0 &&
+                                                        slice.Pattern is null or SlicePattern.Command))
                 ? SlicePattern.Translation
                 : slice.Pattern;
 
@@ -561,16 +565,11 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
         {
             TriggerKind = TriggerKind.Grpc,
             TriggerOrigin = slice.TriggerOrigin ?? origin,
-            // GH-4387: the slice behind an RPC is derived off a message handler chain, which no longer
-            // claims Pattern. An RPC is an inbound request somebody made, exactly as an HTTP route is, so
-            // the trigger answers the question the handler signature could not.
-            // GH-4395: unconditionally, so a [SlicePattern] on the handler behind the RPC fills no gap
-            // here -- the trigger outranks a declaration, the same as an HTTP route's derived pattern does.
-            // GH-4975: except a Query. An RPC says somebody asked, which rules out an Automation but not a
-            // read, and gRPC has no GET to tell a read from a write; a handler declared
-            // [SlicePattern(SlicePattern.Query)] is the one evidence there is. Inferring a read from "returns
-            // a reply and appends nothing" would call every imperative EF write a Query.
-            Pattern = slice.Pattern == SlicePattern.Query ? SlicePattern.Query : SlicePattern.Command
+            // An RPC is an inbound request somebody made, exactly as an HTTP route is: a Command. GH-6553: the slice
+            // behind it is derived off a message handler chain, which is already a Command unless its handler
+            // declares a pattern with [SlicePattern], and a declared pattern always wins -- a Query, which gRPC has
+            // no GET to tell apart from a write (GH-4975), or anything else.
+            Pattern = slice.Pattern ?? SlicePattern.Command
         };
 
     private static EventModelSliceDescriptor grpcTriggerOnlySlice(GrpcEndpointDescriptor endpoint, PublisherOrigin origin)
@@ -597,92 +596,15 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
         };
 
     /// <summary>
-    ///     Model-wide derivations that need every slice at once: a slice whose command only ever arrives
-    ///     because <em>another</em> slice hands it off is an <see cref="SlicePattern.Automation" /> — the
-    ///     "when X, do Y" reaction — not a command slice.
+    ///     Model-wide derivations that need every slice at once. Today there are none left: kept as the one place
+    ///     both Wolverine sources finish a model, so a future model-wide rule has somewhere to go.
     /// </summary>
     /// <remarks>
-    ///     <para>
-    ///         GH-4387: this is the evidence that lets the derived rung claim <c>Pattern</c> for a message
-    ///         handler, which <see cref="EventModelRoles.Describe(IChain, EventModelSliceSeed)" /> otherwise leaves unclaimed because a
-    ///         handler signature cannot tell a Command from an Automation. Here the <em>model</em> can:
-    ///         nothing else in this application originates the message.
-    ///     </para>
-    ///     <para>
-    ///         <b>The return shape does not matter</b> (GH-6373). A producer counts whether it returns the message
-    ///         as a single value, a nullable, a <c>Task</c> of one, a tuple member, a <c>DeliveryMessage&lt;T&gt;</c>
-    ///         or a typed collection (<c>IEnumerable&lt;T&gt;</c>, <c>T[]</c>, <c>List&lt;T&gt;</c>,
-    ///         <c>IAsyncEnumerable&lt;T&gt;</c>). The collection used to be read as an untyped event collection, so a
-    ///         handler whose commands arrived as a sequence was left unclaimed while an otherwise identical one fed a
-    ///         single command was promoted. What is still invisible is a message sent through <c>IMessageBus</c>, put
-    ///         in <c>OutgoingMessages</c>, or returned from an HTTP endpoint or gRPC service (another source), unless
-    ///         the sending handler declares it with <c>[Sends]</c> or <c>[Schedules]</c> (GH-6409); the whole rule, with
-    ///         the triggers and the declaration ahead of it, is on <c>SlicePatternAttribute</c>.
-    ///     </para>
-    ///     <para>
-    ///         <b>An emitted event and a cascaded message count the same.</b> The distinction the pattern
-    ///         turns on is "did a person ask for this, or did the system react", and a message that only
-    ///         reaches a handler because another handler returned it is a reaction either way. Reading only
-    ///         <c>EmittedEvents</c> meant an application with no event sourcing at all — the shape of the
-    ///         <c>Quickstart</c> sample, and of most Wolverine services — derived no pattern on any slice.
-    ///     </para>
-    ///     <para>
-    ///         <b>Only a message-handler trigger is promoted.</b> An HTTP route, a gRPC RPC or a named
-    ///         listener already names its initiator, and a person invoking a route that some handler also
-    ///         cascades has not thereby made the route an automation. A slice whose only producer is
-    ///         <em>itself</em> is a loop, which says nothing about how the message first arrives.
-    ///     </para>
-    ///     <para>
-    ///         <b>A declared pattern is never promoted.</b> <see cref="EventModelRoles.Describe(IChain, EventModelSliceSeed)" /> leaves a
-    ///         message-handler slice's pattern unclaimed unless the handler declares one with
-    ///         <c>[SlicePattern]</c> (GH-4395), so a pattern already on such a slice here is a declaration. It
-    ///         answers the very question this rule infers -- a message another slice cascades may also arrive
-    ///         from outside the model -- so it stands.
-    ///     </para>
+    ///     GH-6553: this used to promote a message handler's slice to <see cref="SlicePattern.Automation" /> when
+    ///     another slice of the application produced its message (GH-4387, GH-6373). Automation is now only ever
+    ///     declared, never inferred, so a message handler is a <see cref="SlicePattern.Command" /> unless
+    ///     <c>[SlicePattern]</c> or a declared Event Model says otherwise, and a declared Command produced by another
+    ///     handler no longer raises a disagreement that only an attribute could silence.
     /// </remarks>
-    public static EventModelDescriptor FinishModel(EventModelDescriptor model)
-    {
-        // GH-4419. This used to carry a private copy of the join: a dictionary of every emitted event and
-        // published message, keyed on FullName, mapped to the slices producing it. That computation is
-        // EventModelLinks.Compute upstream (jasperfx#823), exposed as EventModelDescriptor.Links and
-        // recomputed on every read — so re-basing on it means the pattern derived here and the arrow a
-        // viewer draws can never disagree.
-        //
-        // BOTH trigger kinds count, not only EventTriggers. Upstream splits the join in two: an emitted
-        // event yields EventTriggers, a cascaded message yields MessageTriggers. The question this rule
-        // turns on has always been "did a person ask for this, or did the system react", and a cascaded
-        // message answers it the same way an emitted event does. Reading only EventTriggers would
-        // un-classify every message-cascade automation — including an application with no event sourcing
-        // at all, which is the shape of most Wolverine services and of the Quickstart sample.
-        //
-        // Two guards are gone from here because the links already enforce them: a slice never links to
-        // itself upstream, so a slice that merely re-publishes what it handles still cannot promote
-        // itself; and the To end is matched on the consuming slice's CommandType *or* TriggerType, so the
-        // CommandType null-check is subsumed. Matching TriggerType too is a deliberate widening — it
-        // cannot fire for a purely Wolverine-derived model, where TriggerType is never stamped, but it
-        // does once an overlay or a spec has contributed one to the same merged model.
-        var triggered = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var link in model.Links)
-        {
-            if (link.Kind is EventModelLinkKind.EventTriggers or EventModelLinkKind.MessageTriggers)
-            {
-                triggered.Add(link.ToSlice);
-            }
-        }
-
-        if (triggered.Count == 0) return model;
-
-        var slices = model.Slices.Select(promote).ToList();
-
-        return model with { Slices = slices };
-
-        EventModelSliceDescriptor promote(EventModelSliceDescriptor slice)
-        {
-            if (slice.TriggerKind != TriggerKind.MessageHandler) return slice;
-            if (slice.Pattern is not null) return slice; // GH-4395: declared with [SlicePattern]
-            if (!triggered.Contains(slice.Name)) return slice;
-
-            return slice with { Pattern = SlicePattern.Automation };
-        }
-    }
+    public static EventModelDescriptor FinishModel(EventModelDescriptor model) => model;
 }

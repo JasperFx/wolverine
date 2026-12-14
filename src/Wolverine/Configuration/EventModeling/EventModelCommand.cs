@@ -86,7 +86,9 @@ public static class WolverineEventModelExport
         string? serviceName = null, CancellationToken token = default)
     {
         var discovered = await EventModelDiscovery.DiscoverAsync(services, token).ConfigureAwait(false);
-        var aligned = EventModelSliceAlignment.AlignActorNames(EventModelSliceAlignment.AlignSliceNames(discovered));
+        // GH-6553: a pattern the declared model gives a slice wins over the one the code derives
+        var aligned = EventModelSliceAlignment.AlignDeclaredPatterns(
+            EventModelSliceAlignment.AlignActorNames(EventModelSliceAlignment.AlignSliceNames(discovered)));
         var name = serviceName ?? services.GetService<WolverineOptions>()?.ServiceName ?? "Wolverine";
 
         var set = EventModelSetDescriptor.For(name, aligned);
