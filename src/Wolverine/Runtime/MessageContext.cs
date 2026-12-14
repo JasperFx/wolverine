@@ -464,9 +464,13 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
             // One group per transport sender, each sent in as few broker round trips as its transport allows.
             // The groups go to different destinations, so they are sent concurrently, while the envelopes of one
             // group keep their order
+            // GH-6562. Under ServerlessWithOutbox a destination that does not answer within InlineSendTimeout is given
+            // up on, so the request returns and that destination's outbox rows are left for the next durability pass
             var groups = sendable.GroupBy(x => x.Sender).ToArray();
+            var durability = Runtime.Options.Durability;
             var results = await Task.WhenAll(groups.Select(group =>
-                group.Key.SendToBrokerAsync(group.Select(x => x.Envelope).ToArray()))).ConfigureAwait(false);
+                group.Key.SendToBrokerAsync(group.Select(x => x.Envelope).ToArray(),
+                    durability.EffectiveInlineSendTimeout, durability.Clock))).ConfigureAwait(false);
 
             for (var i = 0; i < groups.Length; i++)
             {

@@ -55,6 +55,7 @@ public abstract class InboxDurabilityPassStep : IDurabilityPassStep
         _executor ??= new DurabilityPassInboxExecutor(context.Runtime, _store, _logger);
 
         var settled = 0;
+        var failed = 0;
         var expanded = false;
         foreach (var envelope in page)
         {
@@ -65,13 +66,14 @@ public abstract class InboxDurabilityPassStep : IDurabilityPassStep
                     break;
 
                 case InboxExecutionOutcome.Expanded:
-                    // Replaced by one row per handler type, which a later page of this pass runs
-                    settled++;
+                    // Replaced by one row per handler type, which a later page of this pass runs and counts. GH-6583:
+                    // not counted here as well, or the pass report counts the message once more than it ran
                     expanded = true;
                     break;
 
                 default:
                     _failed.Add(envelope.Id);
+                    failed++;
                     break;
             }
         }
@@ -83,10 +85,11 @@ public abstract class InboxDurabilityPassStep : IDurabilityPassStep
 
         _logger.LogInformation(
             "Durability pass step '{Step}' executed {Settled} inbox message(s) from {Store} and left {Failed} that failed",
-            Name, settled, _store.Uri, page.Count - settled);
+            Name, settled, _store.Uri, failed);
 
         var result = buildResult(settled, remaining);
-        result.NewlyExcluded = page.Count - settled;
+        result.NewlyExcluded = failed;
+        result.Expanded = expanded;
         return result;
     }
 }

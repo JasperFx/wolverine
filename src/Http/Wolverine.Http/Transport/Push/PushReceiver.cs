@@ -89,7 +89,8 @@ public class PushReceiver : IHandlerPipeline
         // A message type with several handler types has no single chain to run a received envelope in, and there is
         // no local queue here to relay it to. Each handler type gets a copy of its own instead, which is claimed,
         // retried and dead-lettered on its own, as it would be on that handler type's local queue
-        if (_executors.ExpandIfSeveralHandlerTypes(envelope) is { } copies)
+        // GH-6583. Handler types sticky to the endpoint this was pushed to run there alone, as on a listener
+        if (_executors.ExpandIfSeveralHandlerTypes(envelope, envelope.Destination) is { } copies)
         {
             return await receiveCopiesAsync(envelope, copies, cancellation).ConfigureAwait(false);
         }

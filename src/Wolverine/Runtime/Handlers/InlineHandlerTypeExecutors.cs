@@ -21,7 +21,10 @@ internal class InlineHandlerTypeExecutors
 {
     private readonly WolverineRuntime _runtime;
     private readonly LightweightCache<Type, IExecutor> _byMessageType;
-    private ImHashMap<HandlerChain, IExecutor> _byChain = ImHashMap<HandlerChain, IExecutor>.Empty;
+    // GH-6583. By message type, then by the handler type key the copy's header carries, as PartitionedGroupExecutor
+    // keys its executors, so finding a copy's executor is two lock-free reads with no scan of the chains
+    private ImHashMap<Type, ImHashMap<string, IExecutor>> _byHandlerType =
+        ImHashMap<Type, ImHashMap<string, IExecutor>>.Empty;
 
     public InlineHandlerTypeExecutors(WolverineRuntime runtime)
     {
@@ -34,7 +37,13 @@ internal class InlineHandlerTypeExecutors
     ///     runs as it is: its message type has at most one handler chain, it is a copy already, or its message type is
     ///     not known here (which the pipeline reports when it deserializes it)
     /// </summary>
-    public IReadOnlyList<Envelope>? ExpandIfSeveralHandlerTypes(Envelope envelope)
+    /// <param name="envelope">The received envelope</param>
+    /// <param name="receivedAt">
+    ///     GH-6583. Where the push receiver received the envelope. When handler types are sticky to that endpoint, only
+    ///     they run, as only they would on a listener there. Every handler type runs when none is sticky to it, and
+    ///     always in a durability pass, which passes null: that mode has no local queues to keep anything apart
+    /// </param>
+    public IReadOnlyList<Envelope>? ExpandIfSeveralHandlerTypes(Envelope envelope, Uri? receivedAt = null)
     {
         if (envelope.TryGetHeader(EnvelopeConstants.PartitionedHandlerTypeKey, out _)) return null;
 
@@ -48,7 +57,14 @@ internal class InlineHandlerTypeExecutors
 
         if (_runtime.Handlers.GroupFor(messageType) is not { Chains.Count: > 1 } group) return null;
 
-        return group.Chains.Select(chain => PartitionedSlotExpansion.CopyFor(envelope, chain)).ToArray();
+        IEnumerable<HandlerChain> chains = group.Chains;
+        if (receivedAt != null)
+        {
+            var sticky = group.Chains.Where(x => x.IsSticky && x.Endpoints.Any(e => e.Uri == receivedAt)).ToArray();
+            if (sticky.Length > 0) chains = sticky;
+        }
+
+        return chains.Select(chain => PartitionedSlotExpansion.CopyFor(envelope, chain)).ToArray();
     }
 
     /// <summary>
@@ -59,18 +75,27 @@ internal class InlineHandlerTypeExecutors
     {
         var messageType = envelope.Message!.GetType();
 
-        if (envelope.TryGetHeader(EnvelopeConstants.PartitionedHandlerTypeKey, out var key) &&
-            _runtime.Handlers.GroupFor(messageType) is { Chains.Count: > 0 } group)
+        if (envelope.TryGetHeader(EnvelopeConstants.PartitionedHandlerTypeKey, out var key) && key != null)
         {
-            var chain = group.Chains.FirstOrDefault(x => PartitionedSlotExpansion.KeyFor(x) == key);
-            if (chain == null) return new UnknownHandlerTypeExecutor(messageType, key!, group);
+            if (_byHandlerType.TryFind(messageType, out var byKey) && byKey.TryFind(key, out var executor))
+            {
+                return executor;
+            }
 
-            if (_byChain.TryFind(chain, out var executor)) return executor;
+            if (_runtime.Handlers.GroupFor(messageType) is { Chains.Count: > 0 } group)
+            {
+                var chain = group.Chains.FirstOrDefault(x => PartitionedSlotExpansion.KeyFor(x) == key);
 
-            executor = Executor.Build(_runtime, _runtime.ExecutionPool, _runtime.Handlers,
-                _runtime.Handlers.HandlerForChain(chain), _runtime.MessageTracking);
-            _byChain = _byChain.AddOrUpdate(chain, executor);
-            return executor;
+                // Not cached: a copy naming an unknown handler type is a rare, one-off mistake
+                if (chain == null) return new UnknownHandlerTypeExecutor(messageType, key, group);
+
+                executor = Executor.Build(_runtime, _runtime.ExecutionPool, _runtime.Handlers,
+                    _runtime.Handlers.HandlerForChain(chain), _runtime.MessageTracking);
+
+                byKey = (byKey ?? ImHashMap<string, IExecutor>.Empty).AddOrUpdate(key, executor);
+                _byHandlerType = _byHandlerType.AddOrUpdate(messageType, byKey);
+                return executor;
+            }
         }
 
         return _byMessageType[messageType];
@@ -97,11 +122,9 @@ internal class InlineHandlerTypeExecutors
         public Task<IContinuation> ExecuteAsync(MessageContext context, CancellationToken cancellation)
         {
             var envelope = context.Envelope!;
-            return Task.FromResult<IContinuation>(new MoveToErrorQueue(new InvalidOperationException(
-                $"Envelope {envelope.Id} of message type {MessageType.FullNameInCode()} is a copy for handler type " +
-                $"'{_handlerType}' (header '{EnvelopeConstants.PartitionedHandlerTypeKey}'), but that handler type does " +
-                $"not handle it here. The handler types that do are {_group.DescribeHandlerTypes()}. Replay it once " +
-                "the handler type is back, or delete it.")));
+            // GH-6583. The typed exception a partitioned slot uses for the same mistake
+            return Task.FromResult<IContinuation>(new MoveToErrorQueue(
+                new UnknownPartitionedHandlerTypeException(envelope, _handlerType, _group)));
         }
 
         public Task<InvokeResult> InvokeAsync(MessageContext context, CancellationToken cancellation) =>

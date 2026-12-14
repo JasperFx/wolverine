@@ -293,3 +293,9 @@ opts.UsePubsub("your-project-id")
 
 opts.ListenToPubsubTopic("incoming").ProcessInParallelWithNativeAcks();
 ```
+
+Under `DurabilityMode.Serverless` and `DurabilityMode.ServerlessWithOutbox` no listener ever starts, so neither the
+warning nor the `AssertRequeuesDoNotFanOut()` check applies there. A requeue of a message pushed to the application
+answers the push with the retry status, and Pub/Sub redelivers the original to that subscription alone. An endpoint
+declared with `ReceivedByPush()` (see [Wolverine and Serverless](/guide/serverless#google-pub-sub-push-subscriptions))
+isn't a listener in any mode, so it's never warned about either.

@@ -201,6 +201,12 @@ public class DurabilityPassStepResult
     /// </summary>
     internal int NewlyExcluded { get; set; }
 
+    /// <summary>
+    ///     GH-6583. This call replaced inbox rows with one row per handler type, which the next call runs. That is
+    ///     progress, so the step is called again, but nothing was handled yet, so nothing is counted
+    /// </summary>
+    internal bool Expanded { get; set; }
+
     internal DurabilityPassStepResult Add(DurabilityPassStepResult other)
     {
         return new DurabilityPassStepResult

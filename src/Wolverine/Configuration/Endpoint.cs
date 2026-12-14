@@ -1063,6 +1063,15 @@ public abstract class Endpoint : ICircuitParameters, IDescribesProperties
     }
 
     /// <summary>
+    /// GH-6560. True when the durability mode never starts a listener, so nothing this endpoint's listener would do at
+    /// runtime can happen: <see cref="DurabilityMode.Serverless"/>, <see cref="DurabilityMode.ServerlessWithOutbox"/> and
+    /// <see cref="DurabilityMode.MediatorOnly"/>. Messages pushed to the application, or recovered by a durability pass,
+    /// are handled without one. Known once the endpoint has compiled
+    /// </summary>
+    protected internal bool listenersNeverStart => Runtime?.Options.Durability.Mode is DurabilityMode.Serverless
+        or DurabilityMode.ServerlessWithOutbox or DurabilityMode.MediatorOnly;
+
+    /// <summary>
     /// GH-5809. The warning counterpart of <see cref="validateModeConfiguration"/>: transport-specific configuration
     /// that will work, but not in the way the user is likely to expect. Checked over the same final, compiled state at
     /// bootstrap for every listening endpoint. Return one message per problem; each is logged as a warning and the
@@ -1183,7 +1192,9 @@ public abstract class Endpoint : ICircuitParameters, IDescribesProperties
         // Compile must be called before CreateSender so that delayed configuration
         // (like InteropWithCloudEvents) is applied before the sender calls BuildMapper()
         Compile(runtime);
-        var sender = runtime.Options.ExternalTransportsAreStubbed ? new NullSender(Uri) : CreateSender(runtime);
+        var sender = runtime.Options.ExternalTransportsAreStubbed
+            ? new NullSender(Uri, runtime.Options.StubbedSends)
+            : CreateSender(runtime);
         return runtime.Endpoints.CreateSendingAgent(replyUri, sender, this);
     }
 

@@ -1,3 +1,4 @@
+using Google.Cloud.PubSub.V1;
 using Wolverine.Configuration;
 using Wolverine.ErrorHandling;
 using Wolverine.Pubsub.Internal;
@@ -147,6 +148,74 @@ public class PubsubTopicListenerConfiguration : InteroperableListenerConfigurati
                 e.ConfigureDeadLetter(configure);
             }
         });
+
+        return this;
+    }
+    /// <summary>
+    ///     GH-6563. Messages from this topic are pushed to the application over HTTP by a Pub/Sub push subscription, read
+    ///     by Wolverine.HTTP's push receiver (<c>MapPubsubPushReceiver()</c> in WolverineFx.Pubsub.Http), rather than
+    ///     pulled by a listener. Wolverine starts no listener for this endpoint, in any durability mode, and when it
+    ///     provisions the endpoint -- <c>AutoProvision()</c> or <c>resources setup</c> -- it creates the push subscription
+    ///     instead of a pull subscription: pushing to <paramref name="pushEndpoint" />, with a dead-letter policy when
+    ///     <paramref name="deadLetterTopic" /> is given. The subscription keeps the name a listener would use, so the push
+    ///     receiver finds this endpoint by it
+    /// </summary>
+    /// <param name="pushEndpoint">
+    ///     The absolute, public URL Pub/Sub pushes to, the push receiver's route on your deployed application, like
+    ///     <c>https://orders-abc123-uc.a.run.app/pubsub/push</c>. Wolverine cannot work it out from the route mapping,
+    ///     because only the deployment knows the public host name
+    /// </param>
+    /// <param name="deadLetterTopic">
+    ///     Optional. The topic Pub/Sub moves a message to after <paramref name="maxDeliveryAttempts" /> failed deliveries.
+    ///     Wolverine creates the topic too. A dead-letter policy is also what makes Pub/Sub tell the push receiver which
+    ///     delivery attempt a message is, so set one whenever Wolverine's error policies count attempts. Pub/Sub's own
+    ///     service account needs permission to publish to this topic and to subscribe to this subscription, which
+    ///     Wolverine does not grant
+    /// </param>
+    /// <param name="maxDeliveryAttempts">
+    ///     With <paramref name="deadLetterTopic" />, how many deliveries Pub/Sub makes before it dead-letters a message,
+    ///     between 5 and 100. Make it larger than the attempts your Wolverine error policies use
+    /// </param>
+    /// <param name="configure">
+    ///     Optional. Configure the rest of the push configuration, like the OIDC token Pub/Sub attaches for your
+    ///     authorization policy to validate (<see cref="PushConfig.OidcToken" />)
+    /// </param>
+    public PubsubTopicListenerConfiguration ReceivedByPush(string pushEndpoint, string? deadLetterTopic = null,
+        int maxDeliveryAttempts = 5, Action<PushConfig>? configure = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pushEndpoint);
+
+        if (!Uri.TryCreate(pushEndpoint, UriKind.Absolute, out var url) ||
+            (url.Scheme != Uri.UriSchemeHttps && url.Scheme != Uri.UriSchemeHttp))
+        {
+            throw new ArgumentOutOfRangeException(nameof(pushEndpoint), pushEndpoint,
+                "The push endpoint has to be the absolute http or https URL that Pub/Sub pushes to");
+        }
+
+        if (deadLetterTopic != null && maxDeliveryAttempts is < 5 or > 100)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxDeliveryAttempts), maxDeliveryAttempts,
+                "Pub/Sub only accepts between 5 and 100 delivery attempts for a dead-letter policy");
+        }
+
+        var endpoint = _endpoint ?? throw new InvalidOperationException("There is no endpoint to configure");
+        if (endpoint.IsExistingSubscription)
+        {
+            throw new InvalidOperationException(
+                $"ReceivedByPush() declares the push subscription Wolverine provisions for topic '{endpoint.Server.Topic.Name.TopicId}', so it does not apply to an existing subscription ({endpoint.Uri}).");
+        }
+
+        if (deadLetterTopic != null && !PubsubTransport.NameRegex.IsMatch(deadLetterTopic) &&
+            !(TopicName.TryParse(deadLetterTopic, out var parsed) && parsed.Type == TopicName.ResourceNameType.ProjectTopic))
+        {
+            throw new WolverinePubsubInvalidEndpointNameException(deadLetterTopic);
+        }
+
+        // Right away, for whatever reads the endpoint before it compiles, and again when it compiles, after the
+        // listener configuration's own delayed IsListener = true
+        endpoint.Push = new PubsubPushSubscription(pushEndpoint, deadLetterTopic, maxDeliveryAttempts, configure);
+        endpoint.IsListener = false;
+        add(e => e.IsListener = false);
 
         return this;
     }
