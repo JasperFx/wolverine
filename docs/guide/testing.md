@@ -964,9 +964,16 @@ can easily be confusing for testing and have occasionally caused trouble for Wol
 Wolverine now tracks any scheduled messages a little separately under an `ITrackedSession.Scheduled` collection, and any message that is
 scheduled for later execution or delivery is automatically interpreted as "complete" in the tracked session.
 
-A message sent to an external transport is not a scheduled message. When the tracked session does not track external transports
-(no `IncludeExternalTransports()` and no `AlsoTrack()`), it does not wait for that message, and it lists it under `ITrackedSession.Sent`
-only. In Wolverine 7.1.1 and earlier it was listed under `Scheduled` as well, and replaying the scheduled messages sent it again.
+A message sent to an external transport is not a scheduled message: it is listed under `ITrackedSession.Sent` only. When the
+tracked session does not track external transports (no `IncludeExternalTransports()` and no `AlsoTrack()`), it does not wait for
+that message. Neither does any session when the host stubs its brokers (`StubAllExternalTransports()` or
+`DisableAllExternalWolverineTransports()`), since a stubbed broker never delivers it. In Wolverine 7.1.1 and earlier the message
+was listed under `Scheduled` as well, so replaying the scheduled messages sent it again. A session with
+`IncludeExternalTransports()` also timed out waiting for a message sent to a stubbed broker.
+
+Whether a message is scheduled for later is judged on the session's clock, which is the application's `TimeProvider` when it
+registers one the session can move, such as `FakeTimeProvider`. So a message scheduled an hour ahead on a clock pinned in the past,
+for a transport that schedules natively, is listed under `Scheduled`.
 
 You can also force the "tracked session" to immediately "replay" any scheduled messages tracked in the original session by:
 

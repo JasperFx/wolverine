@@ -468,13 +468,11 @@ handling produced. It is exempt from the sent count only, so when it is only sch
 any other, and `ThenNoMessageScheduled<T>()` of its type fails plainly.
 
 **Messages to a stubbed broker.** When the host stubs its brokers (`DisableAllExternalWolverineTransports()` or
-`StubAllExternalTransports()`), nothing it sends to them ever comes back. With `IncludeExternalTransports` on, an act
-that sends to one waits out its `Timeout` and fails with `This TrackedSession timed out before all activity completed.`
-Set `IncludeExternalTransports = false` in the base spec class. The act then stops waiting for those messages,
-`ThenMessageSent` and `ThenMessageSentExternally` see a message sent to a broker, and `ThenMessageScheduled` sees one
-scheduled for a broker. In Wolverine 7.1.1 and earlier the tracked session recorded a message sent to a broker as
-scheduled, so the sent steps did not see it, and `ThenMessageScheduled` did not see a message scheduled for a broker
-that cannot schedule it natively.
+`StubAllExternalTransports()`), nothing it sends to them is ever delivered. The act doesn't wait for those messages on
+any setting of `IncludeExternalTransports`: `ThenMessageSent` and `ThenMessageSentExternally` see a message sent to a
+broker, and `ThenMessageScheduled` sees one scheduled for a broker. In Wolverine 7.1.1 and earlier, an act that sent to
+a stubbed broker with `IncludeExternalTransports` on waited out its `Timeout` and failed with `This TrackedSession
+timed out before all activity completed.`, and with it off the message was recorded as scheduled rather than sent.
 
 **`ThenHandled` is judged whether or not the act failed**, since an act's failure may be exactly the story. When it
 fails, it says what happened to the message instead: it ran and every attempt failed, each attempt's exception named
@@ -739,7 +737,7 @@ agent fixing a failing test, see
 |---|---|---|
 | `ProjectionTimeout` | 20 s | how long a step that reads a projection waits for the async daemons |
 | `Timeout` | 5 s | how long an act's tracked session waits for everything it caused to settle, and the default for `WhenScheduledMessagesAreExecuted` |
-| `IncludeExternalTransports` | `true` | whether the tracked session also waits on external transports. Set it to `false` when the host stubs its brokers ([messages to a stubbed broker](#assert-messages)) |
+| `IncludeExternalTransports` | `true` | whether the tracked session also waits on external transports. A send to a stubbed broker is never waited for ([messages to a stubbed broker](#assert-messages)) |
 | `EventuallyTimeout` | 10 s | how long `ThenEventuallyCaused` keeps looking once the daemons have caught up |
 | `UnspecifiedValues` | Bobcat's | what fills the members a partial object leaves unspecified when it is built for a Given or a When |
 
