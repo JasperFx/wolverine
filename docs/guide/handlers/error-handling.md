@@ -647,6 +647,41 @@ rules**.
 A breaker's failure counts belong to its host, not to one test. They expire after `TrackingPeriod`, and a pause resets them.
 When tests share a host, see [circuit breakers and error policies in tests](/guide/testing#circuit-breakers-and-error-policies-in-tests).
 
+## Compensating for a Failed Commit <Badge type="tip" text="7.2" />
+
+A handler, or a middleware type, can have an `OnCommitFailed` method. It runs when the handler's transactional commit
+throws, for example on a lost `DcbConcurrencyException` race. It gets the exception and anything the handler created
+before the commit, such as a value a `Before` method returned:
+
+```csharp
+public static class ReserveSeatHandler
+{
+    public static async Task<HoldReply> BeforeAsync(ReserveSeat command, IPaymentGateway gateway)
+        => await gateway.AuthorizeHoldAsync(command.CardToken, command.Amount);
+
+    public static SeatReserved Handle(ReserveSeat command, [DcbModel] SeatAvailability seats, HoldReply hold)
+        => /* decide */;
+
+    // Runs once, on the attempt the error policies will not retry
+    public static async Task<HoldVoided> OnCommitFailedAsync(DcbConcurrencyException e, HoldReply hold,
+        IPaymentGateway gateway)
+    {
+        await gateway.VoidHoldAsync(hold.AuthorizationId);
+        return new HoldVoided(hold.AuthorizationId);
+    }
+}
+```
+
+* It runs **once**, on the final attempt. While the handler's error policies will still retry the message (an inline
+  retry, a requeue or a scheduled retry), it stays out of the way.
+* Nothing the failed unit of work cascaded is sent. What `OnCommitFailed` returns is cascaded, and `ISideEffect`
+  values run.
+* The message is then **complete**: it is neither retried nor dead lettered. To hand it back to the error policies,
+  throw from the method.
+
+The same convention works on HTTP endpoints. See
+[OnCommitFailed](/guide/http/exception-handling#oncommitfailed) for the details shared by both.
+
 ## Custom Actions for InvokeAsync() <Badge type="tip" text="3.13" />
 
 ::: info

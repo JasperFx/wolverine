@@ -108,7 +108,8 @@ internal class StartDatabaseTransactionForDbContext : AsyncFrame
 /// durable inbox row Handled inside the tenant transaction. It falls back to scraping and committing the DbContext
 /// directly, as this frame used to inline, when the context is enlisted with something else.
 /// </remarks>
-internal class CommitTenantedDbContextTransaction : AsyncFrame
+// GH-6551. The commit an OnCommitFailed method catches a failure of
+internal class CommitTenantedDbContextTransaction : AsyncFrame, Wolverine.Persistence.ICommitFrame
 {
     private readonly Type _dbContextType;
     private Variable _dbContext = null!;

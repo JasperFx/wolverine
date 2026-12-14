@@ -608,7 +608,8 @@ chain.OnException<DcbConcurrencyException>()
 ```
 
 When no action is left, the endpoint answers as it would without any policy. A concurrency failure is still
-[the 409](#concurrency-conflicts-as-409), and any other exception escapes the endpoint as before.
+[the 409](#concurrency-conflicts-as-409), an [`OnCommitFailed`](#oncommitfailed) method still runs, and any other
+exception escapes the endpoint as before.
 
 ### What a retry runs again
 
@@ -643,9 +644,14 @@ Each retry is logged at Information level and recorded as a `wolverine.http.retr
 Error policies only see exceptions that escape the endpoint's generated code. Your own `OnException` methods run
 first, and an exception one of them handles never reaches the policies.
 
-The [409 conflict mapping](#concurrency-conflicts-as-409) is the exception. It answers a failure the policies might
-still be able to fix, so it steps aside for them. While a policy will retry the request, defer it or answer it in
-another way, the mapping lets the exception escape. Once the policies are done with it, the 409 answers as usual.
+Two pieces of the generated code step aside for the policies, because they answer a failure the policies might
+still be able to fix:
+
+* the [409 conflict mapping](#concurrency-conflicts-as-409)
+* [`OnCommitFailed`](#oncommitfailed) methods
+
+While a policy will retry the request, defer it or answer it in another way, both let the exception escape. Once
+the policies are done with it, they answer as usual. `OnCommitFailed` therefore runs once, after the final attempt.
 
 ### Deferring a request to a message
 
@@ -720,3 +726,153 @@ Implement `IHttpContinuationSource`, or subclass `HttpContinuationSource`, and p
 `.ContinueWith(source)`. It builds the `IResult` that answers the failed request, describes its responses to OpenAPI,
 and can refuse an endpoint at startup. On a message handler, where it has no meaning, it moves the message to the
 error queue.
+
+## OnCommitFailed <Badge type="tip" text="7.2" />
+
+An `OnCommitFailed` method runs when the endpoint's transactional commit fails. It is the counterpart to
+[`AfterCommit`](/guide/handlers/middleware). Use it to compensate for work done before the commit, such as voiding a
+card hold, and to decide the answer.
+
+```csharp
+public static class BookRoomEndpoint
+{
+    public static EventTagQuery Load(BookRoom command) => /* the boundary */;
+
+    // The one asynchronous step, so it is middleware. A declined card ends the request here
+    public static async Task<(HoldReply, ProblemDetails)> BeforeAsync(BookRoom command, IPaymentGateway gateway,
+        CancellationToken cancellation)
+    {
+        var hold = await gateway.AuthorizeHoldAsync(command.CardToken, command.Amount, cancellation);
+        return (hold, hold.Approved ? WolverineContinue.NoProblems : Refusals.CardDeclined.ToProblem());
+    }
+
+    // A synchronous, pure decision. Wolverine commits it
+    [WolverinePost("/api/bookings")]
+    public static CreationResponse<BookingConfirmation> Post(BookRoom command,
+        [DcbModel] IEventBoundary<BookingDecision> boundary, HoldReply hold)
+    {
+        var booked = new RoomBooked(Guid.CreateVersion7(), command.RoomNumber, hold.AuthorizationId!);
+        boundary.AppendOne(booked);
+        return new CreationResponse<BookingConfirmation>($"/api/bookings/{booked.BookingId}",
+            new BookingConfirmation(booked.BookingId));
+    }
+
+    // The room was taken between the read and the save. The hold from BeforeAsync is still in scope
+    public static async Task<ProblemDetails> OnCommitFailedAsync(DcbConcurrencyException e, HoldReply hold,
+        IPaymentGateway gateway, CancellationToken cancellation)
+    {
+        await gateway.VoidHoldAsync(hold.AuthorizationId!, cancellation);
+        return Refusals.RoomUnavailable.ToProblem();
+    }
+}
+```
+
+### What it takes
+
+* **The exception, as its first parameter.** Type it as specifically as you need: `DcbConcurrencyException`,
+  `ConcurrencyException`, `DbUpdateConcurrencyException` or plain `Exception`. Pattern match on it with a `switch`,
+  or write several methods for different exception types. Within one type, only the most specific method for the
+  exception runs, as with overloads.
+* **Anything the chain created before the commit,** such as the value a `Before` or `Load` method returned, the
+  request, the aggregate, or a service. Wolverine wraps only the commit in its `try`, so everything created earlier is
+  still in scope.
+
+The method can be named `OnCommitFailed` or `OnCommitFailedAsync`, or marked with `[WolverineOnCommitFailed]`. It can
+be `async`.
+
+### What it answers with
+
+On an HTTP endpoint, the method can return:
+
+| Return value                                                          | Result                                                                                                                         |
+|------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------|
+| `ProblemDetails`                                                       | Answers with it, unless it is `WolverineContinue.NoProblems`                                                                    |
+| any `IResult`: `Results.*`, `TypedResults.*`, `Results<T1, T2>` unions | Answers with it                                                                                                                 |
+| anything else, or the other members of a tuple                         | Sent as messages, straight away                                                                                                 |
+| nothing (`void`, `Task`)                                               | Nothing is answered. The commit's exception goes on to the endpoint's other exception handling, such as the 409 conflict mapping |
+
+On a message handler, what the method returns is cascaded as messages, and `ISideEffect` values with an `Execute` or `ExecuteAsync` method run. The message is
+then complete: it is not retried or dead lettered. To let the error policies take the message from there, throw from
+the method.
+
+### The outbox
+
+The failed commit takes its outbox with it. Nothing the endpoint or handler cascaded or published inside the failed
+transaction is sent. Only what `OnCommitFailed` returns is sent. On an HTTP endpoint it is sent before the endpoint
+answers. On a message handler it is sent when the handler completes.
+
+### When it runs
+
+* Only when one of the frames that **commit** the unit of work throws: Marten's, Polecat's or Fisher's
+  `SaveChangesAsync()`, or EF Core's `SaveChangesAsync()` and transaction commit. An exception from the endpoint
+  itself, from its middleware or from writing the response is not a failed commit.
+* With [error policies](#error-policies-on-http-endpoints), **once, after the final attempt**. While a policy will
+  retry the request or defer it to a message, `OnCommitFailed` stays out of the way. On a message handler it runs on
+  the attempt the handler's error policies will not retry.
+
+  ::: warning
+  Each attempt runs `Before` again, so a retried request places a new hold on each attempt, and `OnCommitFailed` only
+  sees the last one. If a `Before` method has a side effect outside the transaction, make it idempotent per request,
+  or do not retry that endpoint.
+  :::
+* An endpoint's own `OnCommitFailed` methods need a transaction. An endpoint with an `OnCommitFailed` method that
+  commits nothing is refused at startup. Apply transactions with `opts.Policies.AutoApplyTransactions()` or
+  `[Transactional]`.
+
+### Ordering
+
+The endpoint's or handler's own methods run first, then those of middleware types, in the order the middleware was
+added. They stop at the first method that answers. A compensation that answers nothing on the endpoint can therefore
+be followed by a global policy that answers for every endpoint.
+
+### Global middleware
+
+`OnCommitFailed` methods on a middleware type apply to every chain the middleware reaches that commits a transaction.
+This turns every lost Dynamic Consistency Boundary race into the same `ProblemDetails`:
+
+```csharp
+public static class DcbConflictsAreUnprocessable
+{
+    [ProducesResponseType(typeof(ProblemDetails), 422, "application/problem+json")]
+    public static ProblemDetails OnCommitFailed(DcbConcurrencyException e)
+        => new() { Status = 422, Title = "Somebody else got there first" };
+}
+
+app.MapWolverineEndpoints(opts => opts.AddMiddleware(typeof(DcbConflictsAreUnprocessable)));
+
+// Or for message handlers too
+builder.Host.UseWolverine(opts => opts.Policies.AddMiddleware(typeof(DcbConflictsAreUnprocessable)));
+```
+
+### OpenAPI
+
+What an `OnCommitFailed` method answers with is part of the endpoint's OpenAPI description:
+
+* `[ProducesResponseType]` on the method is used as declared.
+* Without it, a `ProblemDetails` return is described as a **409** `application/problem+json`, because a failed commit
+  is most often a lost race.
+* A typed result such as `Conflict<T>` or `Results<T1, T2>` describes itself.
+
+A response that shares a status code with the 409 conflict mapping is in the endpoint metadata alongside it. A
+generator that shows one body per status shows only one of them.
+
+## No async endpoints <Badge type="tip" text="7.2" />
+
+An HTTP endpoint used to need an `async` signature for one of two reasons:
+
+* to retry a lost concurrency race by hand
+* to save its session by hand, so it could compensate when the commit failed
+
+With [error policies](#error-policies-on-http-endpoints), the first reason goes away. With
+[`OnCommitFailed`](#oncommitfailed), the second one does too. Write the endpoint as a synchronous, pure function that
+takes what `Load`, `Before` and `[DcbModel]` give it and returns its decision. Then add the following around it:
+
+* Asynchronous work that has to happen first, such as asking a payment gateway, goes in a `Before`/`Load` method.
+  Those can be `async`, and can end the request with a `ProblemDetails`.
+* Retries go in error policies.
+* Compensation for a commit that failed goes in an `OnCommitFailed` method, which can be `async` too.
+
+Don't inject `IDocumentSession` or a `DbContext` to call `SaveChangesAsync()` yourself, and don't catch
+`DcbConcurrencyException` in the endpoint. Wolverine owns the unit of work, so a retry is a fresh one and a failed
+commit is compensated in one place. The endpoint is easy to test: call it with values and check what it returns.
+

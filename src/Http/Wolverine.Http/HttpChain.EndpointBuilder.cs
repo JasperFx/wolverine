@@ -194,6 +194,9 @@ public partial class HttpChain : IEndpointConventionBuilder
         }
 
         describeProblemDetailsContinuations(builder);
+
+        // GH-6551. What the OnCommitFailed methods can answer with
+        describeCommitFailureResults(builder);
         describeEmptyUnionResponse(builder);
 
         if (RouteName.IsNotEmpty())

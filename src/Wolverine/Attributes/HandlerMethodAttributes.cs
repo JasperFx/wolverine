@@ -145,3 +145,21 @@ public class WolverineOnExceptionAttribute : ScopedMiddlewareAttribute
     {
     }
 }
+/// <summary>
+///     GH-6551. Marks a method on a handler, an HTTP endpoint or a middleware type as one that runs when the
+///     chain's transactional commit fails, the counterpart to <see cref="WolverineAfterCommitAttribute" />. Methods
+///     named <c>OnCommitFailed</c> or <c>OnCommitFailedAsync</c> are found without it. The first parameter is the
+///     exception the commit threw, typed as specifically as the method needs; the rest can be anything the chain
+///     created before the commit, such as a value from a <c>Before</c> method.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method)]
+public class WolverineOnCommitFailedAttribute : ScopedMiddlewareAttribute
+{
+    public WolverineOnCommitFailedAttribute(MiddlewareScoping scoping) : base(scoping)
+    {
+    }
+
+    public WolverineOnCommitFailedAttribute()
+    {
+    }
+}
