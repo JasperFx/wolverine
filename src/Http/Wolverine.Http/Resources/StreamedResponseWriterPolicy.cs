@@ -28,6 +28,11 @@ internal class StreamedResponseWriterPolicy : IResourceWriterPolicy
 /// </summary>
 internal sealed record StreamedResponse(Type ItemType, StreamFormat Format)
 {
+    /// <summary>
+    ///     GH-6548. How long a Server-Sent Events stream may sit idle before a keep-alive comment is written; null for none
+    /// </summary>
+    public TimeSpan? KeepAlive { get; init; }
+
     public string ContentType => Format switch
     {
         StreamFormat.NdJson => "application/x-ndjson",
@@ -92,7 +97,25 @@ internal sealed record StreamedResponse(Type ItemType, StreamFormat Format)
                 $"written as Server-Sent Events, but [StreamResponse] asks for {format}.");
         }
 
-        return new StreamedResponse(itemType, format);
+        if (att.KeepAliveSeconds < 0)
+        {
+            throw new InvalidOperationException(
+                $"HTTP endpoint {method.DeclaringType?.FullNameInCode()}.{method.Name} has a negative " +
+                $"[StreamResponse(KeepAliveSeconds = {att.KeepAliveSeconds})].");
+        }
+
+        if (att.KeepAliveSeconds > 0 && format != StreamFormat.ServerSentEvents)
+        {
+            throw new InvalidOperationException(
+                $"HTTP endpoint {method.DeclaringType?.FullNameInCode()}.{method.Name} asks for a keep-alive, but streams " +
+                $"{format}. [StreamResponse(KeepAliveSeconds = ...)] writes Server-Sent Events comments, which only a " +
+                "Server-Sent Events stream can carry.");
+        }
+
+        return new StreamedResponse(itemType, format)
+        {
+            KeepAlive = att.KeepAliveSeconds > 0 ? TimeSpan.FromSeconds(att.KeepAliveSeconds) : null
+        };
     }
 }
 
@@ -108,16 +131,22 @@ internal class WriteStreamedResponseFrame : AsyncFrame
         uses.Add(stream);
     }
 
+    // GH-6548: the same in C# and F#, and absent when the endpoint asked for no keep-alive so its generated code is unchanged
+    private string keepAliveArgument() => _streamed.KeepAlive is { } keepAlive
+        ? $", System.TimeSpan.FromSeconds({keepAlive.TotalSeconds.ToString("0.0##", System.Globalization.CultureInfo.InvariantCulture)})"
+        : "";
+
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         var handler = typeof(HttpHandler).FullNameInCode();
+        var keepAlive = keepAliveArgument();
         var call = _streamed.Format switch
         {
             StreamFormat.NdJson => $"{nameof(HttpHandler.WriteNdJsonStreamAsync)}(httpContext, {_stream.Usage})",
             StreamFormat.JsonArray => $"{nameof(HttpHandler.WriteJsonArrayStreamAsync)}(httpContext, {_stream.Usage})",
             _ when StreamedResponse.TryReadSseItem(_streamed.ItemType, out _) =>
-                $"{handler}.{nameof(HttpHandler.WriteServerSentEventsAsync)}(httpContext, {_stream.Usage})",
-            _ => $"{handler}.{nameof(HttpHandler.WriteItemsAsServerSentEventsAsync)}(httpContext, {_stream.Usage})"
+                $"{handler}.{nameof(HttpHandler.WriteServerSentEventsAsync)}(httpContext, {_stream.Usage}{keepAlive})",
+            _ => $"{handler}.{nameof(HttpHandler.WriteItemsAsServerSentEventsAsync)}(httpContext, {_stream.Usage}{keepAlive})"
         };
 
         writer.WriteComment($"GH-6272: stream the response as {_streamed.ContentType}");
@@ -130,13 +159,14 @@ internal class WriteStreamedResponseFrame : AsyncFrame
     {
         // The NDJSON and array writers are inherited instance methods (qualified with `this`), the SSE ones static
         var handler = typeof(HttpHandler).FSharpName();
+        var keepAlive = keepAliveArgument();
         var call = _streamed.Format switch
         {
             StreamFormat.NdJson => $"this.{nameof(HttpHandler.WriteNdJsonStreamAsync)}(httpContext, {_stream.FSharpUsage})",
             StreamFormat.JsonArray => $"this.{nameof(HttpHandler.WriteJsonArrayStreamAsync)}(httpContext, {_stream.FSharpUsage})",
             _ when StreamedResponse.TryReadSseItem(_streamed.ItemType, out _) =>
-                $"{handler}.{nameof(HttpHandler.WriteServerSentEventsAsync)}(httpContext, {_stream.FSharpUsage})",
-            _ => $"{handler}.{nameof(HttpHandler.WriteItemsAsServerSentEventsAsync)}(httpContext, {_stream.FSharpUsage})"
+                $"{handler}.{nameof(HttpHandler.WriteServerSentEventsAsync)}(httpContext, {_stream.FSharpUsage}{keepAlive})",
+            _ => $"{handler}.{nameof(HttpHandler.WriteItemsAsServerSentEventsAsync)}(httpContext, {_stream.FSharpUsage}{keepAlive})"
         };
 
         writer.WriteComment($"GH-6272: stream the response as {_streamed.ContentType}");

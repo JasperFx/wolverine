@@ -190,18 +190,10 @@ public class DcbModelAttribute : WolverineParameterAttribute, IDataRequirement, 
         return rules.FindEventSourcingFrameProvider(container, modelType);
     }
 
-    [UnconditionalSuppressMessage("Trimming", "IL2070",
-        Justification = "The handler type comes from handler discovery, which already roots it; this is the dynamic codegen path. See docs/guide/aot.md.")]
     private void assertTagQueryLoadMethodExists(IChain chain, ParameterInfo parameter, Type handlerType,
         Type modelType)
     {
-        var loadMethod = handlerType.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance)
-            .FirstOrDefault(m => _loadMethodNames.Contains(m.Name) &&
-                                 (m.ReturnType == typeof(EventTagQuery) ||
-                                  m.ReturnType == typeof(Task<EventTagQuery>) ||
-                                  m.ReturnType == typeof(ValueTask<EventTagQuery>)));
-
-        if (loadMethod == null)
+        if (!HasTagQueryLoadMethod(handlerType))
         {
             // Name the attribute the user actually wrote. A Marten or Polecat handler says
             // [BoundaryModel], and telling it about [DcbModel] would send the author looking for
@@ -216,6 +208,22 @@ public class DcbModelAttribute : WolverineParameterAttribute, IDataRequirement, 
                 $"[{name}] on parameter '{parameter.Name}' in {chain} requires a Load() or Before() method " +
                 $"that returns an EventTagQuery to define the tag query for FetchForWritingByTags<{modelType.Name}>().");
         }
+    }
+
+    /// <summary>
+    ///     Does the handler type have the <c>Load()</c> / <c>LoadAsync()</c> / <c>Before()</c> / <c>BeforeAsync()</c>
+    ///     method returning an <see cref="EventTagQuery" /> that a DCB read needs? Shared with
+    ///     <see cref="ReadDcbModelAttribute" /> (GH-6574).
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "The handler type comes from handler discovery, which already roots it; this is the dynamic codegen path. See docs/guide/aot.md.")]
+    internal static bool HasTagQueryLoadMethod(Type handlerType)
+    {
+        return handlerType.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance)
+            .Any(m => _loadMethodNames.Contains(m.Name) &&
+                      (m.ReturnType == typeof(EventTagQuery) ||
+                       m.ReturnType == typeof(Task<EventTagQuery>) ||
+                       m.ReturnType == typeof(ValueTask<EventTagQuery>)));
     }
 
     // GH-4752: both frames are constructed DIRECTLY with the model type as a plain constructor argument,
