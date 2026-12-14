@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using ImTools;
 using JasperFx;
 using JasperFx.Descriptors;
@@ -22,7 +23,9 @@ namespace Wolverine.RDBMS.MultiTenancy;
 /// <typeparam name="TDatabase">The store's own handle for one of its databases</typeparam>
 internal abstract class TenantedMessageDatabaseSource<TDatabase> : ITenantedMessageSource, ITenantStoreRemoval
 {
-    private readonly List<Func<IMessageDatabase, ValueTask>> _configurations = new();
+    // GH-6526. Copy-on-write: ConfigureDatabaseAsync can add one while FindAsync enumerates them
+    private ImmutableArray<Func<IMessageDatabase, ValueTask>> _configurations =
+        ImmutableArray<Func<IMessageDatabase, ValueTask>>.Empty;
     private readonly object _locker = new();
     private ImHashMap<string, IMessageStore> _databases = ImHashMap<string, IMessageStore>.Empty;
     private ImHashMap<string, IMessageStore> _stores = ImHashMap<string, IMessageStore>.Empty;
@@ -89,13 +92,18 @@ internal abstract class TenantedMessageDatabaseSource<TDatabase> : ITenantedMess
         {
             lock (_locker)
             {
-                if (!_stores.Contains(tenantId))
+                // GH-6526: re-checked under the lock RemoveTenant takes, so a lookup racing a deregistration can
+                // never map the tenant again after RemoveTenant took it out
+                Runtime.Options.RemovedTenants.AssertNotRemoved(tenantId);
+
+                if (_stores.TryFind(tenantId, out var mapped)) return mapped;
+
+                if (_databases.TryFind(identifier, out store))
                 {
                     _stores = _stores.AddOrUpdate(tenantId, store);
+                    return store;
                 }
             }
-
-            return store;
         }
 
         lock (_locker)
@@ -105,6 +113,9 @@ internal abstract class TenantedMessageDatabaseSource<TDatabase> : ITenantedMess
             {
                 return store;
             }
+
+            // GH-6526: see above
+            Runtime.Options.RemovedTenants.AssertNotRemoved(tenantId);
 
             if (_databases.TryFind(identifier, out store))
             {
@@ -172,7 +183,39 @@ internal abstract class TenantedMessageDatabaseSource<TDatabase> : ITenantedMess
                 await wolverineStore.Admin.MigrateAsync();
             }
 
-            _databases = _databases.AddOrUpdate(identifier, wolverineStore);
+            // GH-6526. Published under the lock FindAsync and RemoveTenant take, rechecking what changed during the
+            // migration: FindAsync may have built a store for the database meanwhile, or RemoveTenant taken it out.
+            // The store this refresh built then loses, and is disposed instead of replacing the live one or bringing
+            // the removed database back.
+            bool published;
+            lock (_locker)
+            {
+                published = !_databases.Contains(identifier) && !_removedDatabases.Contains(identifier) &&
+                            !(wolverineStore.TenantIds.Count > 0 &&
+                              wolverineStore.TenantIds.All(Runtime.Options.RemovedTenants.Contains));
+
+                if (published)
+                {
+                    _databases = _databases.AddOrUpdate(identifier, wolverineStore);
+                }
+            }
+
+            if (!published)
+            {
+                await disposeLoserAsync(wolverineStore);
+            }
+        }
+    }
+
+    private static async ValueTask disposeLoserAsync(IMessageStore store)
+    {
+        try
+        {
+            await store.DisposeAsync();
+        }
+        catch (Exception)
+        {
+            // Never started, so little to dispose, and nothing here may fail the refresh
         }
     }
 
@@ -236,6 +279,6 @@ internal abstract class TenantedMessageDatabaseSource<TDatabase> : ITenantedMess
     {
         foreach (var database in AllActive().OfType<IMessageDatabase>()) await configureDatabase(database);
 
-        _configurations.Add(configureDatabase);
+        ImmutableInterlocked.Update(ref _configurations, x => x.Add(configureDatabase));
     }
 }
