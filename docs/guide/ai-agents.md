@@ -82,7 +82,7 @@ public record HybridGaveUp(Guid HybridRunId, int Turns);
 // The model asked for a tool with no durable form, and FICC handed the call back unresolved
 public record HybridStuck(Guid HybridRunId, string Tool, string Reason);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/HybridAgentRun.cs#L14-L46' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_agent_messages' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/HybridAgentRun.cs#L15-L47' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_agent_messages' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The tools are where the split happens:
@@ -228,6 +228,10 @@ public class HybridRun : Saga, IRevisioned
         return messages;
     }
 
+    // A signal can arrive after the run is over: a second click on an approval, a tool result delivered twice, the
+    // warehouse answering again. [DiscardIfSagaMissing] logs and drops it instead of an UnknownSagaException that
+    // ends in the dead letter queue
+    [DiscardIfSagaMissing]
     public object? Handle(Approve approval)
         => settle(approval.ApprovalId, approval.Approved, approval.Approved ? null : "The user declined this action");
 
@@ -235,8 +239,10 @@ public class HybridRun : Saga, IRevisioned
 
     public static void NotFound(ApprovalTimedOut _) { }
 
+    [DiscardIfSagaMissing]
     public TakeTurn? Handle(DurableToolFinished finished) => record(finished.CallId, finished.Result);
 
+    [DiscardIfSagaMissing]
     public TakeTurn? Handle(ReplacementShipped shipped) => record(shipped.CallId, $"replacement shipped, tracking {shipped.Tracking}");
 
     private object? settle(string approvalId, bool approved, string? reason)
@@ -280,7 +286,7 @@ public class HybridRun : Saga, IRevisioned
         => Transcript.SelectMany(x => x.Contents).OfType<FunctionResultContent>().Select(x => x.CallId).ToHashSet();
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/HybridAgentRun.cs#L53-L189' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_agent_saga' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/HybridAgentRun.cs#L54-L196' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_agent_saga' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The configuration is ordinary Wolverine configuration:

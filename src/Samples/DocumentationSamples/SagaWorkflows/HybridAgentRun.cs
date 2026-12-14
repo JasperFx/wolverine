@@ -2,6 +2,7 @@ using JasperFx;
 using JasperFx.Core;
 using Microsoft.Extensions.AI;
 using Wolverine;
+using Wolverine.Persistence.Sagas;
 
 namespace SagaWorkflows.HybridAgentLoop;
 
@@ -135,6 +136,10 @@ public class HybridRun : Saga, IRevisioned
         return messages;
     }
 
+    // A signal can arrive after the run is over: a second click on an approval, a tool result delivered twice, the
+    // warehouse answering again. [DiscardIfSagaMissing] logs and drops it instead of an UnknownSagaException that
+    // ends in the dead letter queue
+    [DiscardIfSagaMissing]
     public object? Handle(Approve approval)
         => settle(approval.ApprovalId, approval.Approved, approval.Approved ? null : "The user declined this action");
 
@@ -142,8 +147,10 @@ public class HybridRun : Saga, IRevisioned
 
     public static void NotFound(ApprovalTimedOut _) { }
 
+    [DiscardIfSagaMissing]
     public TakeTurn? Handle(DurableToolFinished finished) => record(finished.CallId, finished.Result);
 
+    [DiscardIfSagaMissing]
     public TakeTurn? Handle(ReplacementShipped shipped) => record(shipped.CallId, $"replacement shipped, tracking {shipped.Tracking}");
 
     private object? settle(string approvalId, bool approved, string? reason)
