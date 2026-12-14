@@ -162,12 +162,29 @@ public static class EmlangSpecWriter
     public static GeneratedSpecs WriteSkeletons(ImportedEventModel model,
         IReadOnlyDictionary<CuratedSlice, IReadOnlyList<ScenarioModel>> scenarios, IReadOnlyList<string> appNamespaces, string ns,
         string? specsNamespace, string? store)
-        => write(null, model, ns, specsNamespace, store, StrongTypedIds.None, ActStyle.Board, new Skeletons(scenarios, appNamespaces), CodeDeclarations.None);
+        => WriteSkeletons(model, scenarios, appNamespaces, ns, specsNamespace, store, []);
 
-    /// <summary>What turns the writer to pending skeletons (GH-6009): the scenarios, and the namespaces their types are in.</summary>
+    /// <inheritdoc cref="WriteSkeletons(ImportedEventModel, IReadOnlyDictionary{CuratedSlice, IReadOnlyList{ScenarioModel}}, IReadOnlyList{string}, string, string?, string?)"/>
+    /// <param name="stringKeyedStreams">
+    /// GH-6509: the streams, by aggregate name, that the application keys by a string: a natural key the command carries,
+    /// which a specification cannot mint as a Guid. Each is arranged with a string literal (<c>"order-1"</c>); every other
+    /// stream keeps its <c>Guid.CreateVersion7()</c>. <c>scaffold --pending-specs</c> reads them as <c>scaffold</c> does
+    /// (<see cref="SliceScaffolder.StreamKeyOf"/>).
+    /// </param>
+    public static GeneratedSpecs WriteSkeletons(ImportedEventModel model,
+        IReadOnlyDictionary<CuratedSlice, IReadOnlyList<ScenarioModel>> scenarios, IReadOnlyList<string> appNamespaces, string ns,
+        string? specsNamespace, string? store, IReadOnlyCollection<string> stringKeyedStreams)
+        => write(null, model, ns, specsNamespace, store, StrongTypedIds.None, ActStyle.Board,
+            new Skeletons(scenarios, appNamespaces, stringKeyedStreams.ToHashSet(StringComparer.Ordinal)), CodeDeclarations.None);
+
+    /// <summary>
+    /// What turns the writer to pending skeletons (GH-6009): the scenarios, the namespaces their types are in, and the
+    /// streams keyed by a string (GH-6509).
+    /// </summary>
     private sealed record Skeletons(
         IReadOnlyDictionary<CuratedSlice, IReadOnlyList<ScenarioModel>> Scenarios,
-        IReadOnlyList<string> Namespaces);
+        IReadOnlyList<string> Namespaces,
+        IReadOnlySet<string> StringKeyedStreams);
 
     /// <summary>The command a generated file says it came from.</summary>
     private static string toolOf(Skeletons? skeletons) => skeletons is null ? "`write-specs`" : "`scaffold --pending-specs`";
@@ -188,7 +205,11 @@ public static class EmlangSpecWriter
     private static GeneratedSpecs write(EmlangBoard? board, ImportedEventModel model, string ns, string? specsNamespace,
         string? store, StrongTypedIds identities, ActStyle acts, Skeletons? skeletons, CodeDeclarations declared)
     {
-        var context = new Context(model, identities, acts) { Skeleton = skeletons is not null, Declared = declared, Board = board };
+        var context = new Context(model, identities, acts)
+        {
+            Skeleton = skeletons is not null, Declared = declared, Board = board,
+            StringKeyedStreams = skeletons?.StringKeyedStreams ?? new HashSet<string>()
+        };
         context.Declare(model);
         if (board is not null) context.Declare(board);
         var modelName = CSharpModelWriter.Identifiers.Sanitize(model.Model);
@@ -644,6 +665,18 @@ public static class EmlangSpecWriter
         /// example path leans on (a conventional <c>Id</c>, an <c>{Aggregate}Id</c> per stream) do not hold.
         /// </summary>
         public bool Skeleton { get; init; }
+
+        /// <summary>
+        /// GH-6509: the streams a skeleton's application keys by a string (<see cref="Skeletons.StringKeyedStreams"/>);
+        /// empty for a board, whose stubs and locals take their identity types from the board itself.
+        /// </summary>
+        public IReadOnlySet<string> StringKeyedStreams { get; init; } = new HashSet<string>();
+
+        /// <summary>
+        /// The primitive a stream's key is minted as when no strong-typed identifier types it: <c>string</c> for a stream the
+        /// application keys by a natural key (GH-6509), else <c>Guid</c>.
+        /// </summary>
+        public string StreamKeyOf(string stream) => StringKeyedStreams.Contains(stream) ? "string" : "Guid";
 
         /// <summary>What the application's compiled definitions declare (GH-6075, GH-6077); none when there are none.</summary>
         public CodeDeclarations Declared { get; init; } = CodeDeclarations.None;
@@ -2074,7 +2107,8 @@ public static class EmlangSpecWriter
             var owner = stream ?? "Stream";
             if (_streams.TryGetValue(owner, out var minted)) return minted;
 
-            var variable = mint(owner, _context.Ids.IdOf(owner) ?? "Guid");
+            // GH-6509: a stream the application keys by a natural key gets a string, as its handler starts it
+            var variable = mint(owner, _context.Ids.IdOf(owner) ?? (stream is null ? "Guid" : _context.StreamKeyOf(owner)));
             _streams[owner] = variable;
             return variable;
         }

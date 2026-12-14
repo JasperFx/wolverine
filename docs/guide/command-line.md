@@ -1525,6 +1525,11 @@ each pattern gets the shape that command gives it:
 | An automation | `WhenReceived` of the event it reacts to, then what it emits and publishes |
 | A query | `WhenReading<T>` at the route the `[WolverineGet]` skeleton gets, or `WhenReceived` of the query message |
 
+A stream a specification arranges gets a local for its id: `var theAppointment = Guid.CreateVersion7();`, or a string
+such as `var theCustomer = "customer-1";` when the application keys the stream by a natural key. That is read as
+`scaffold` reads it for the handler: the `IdentifiedBy<TId>()` the model declares for the aggregate, else the `Id` of
+the aggregate's class, with a strong-typed id over a string counting as a string.
+
 No step names a value or a member, because a declaration has none to give, and that is why every one is written
 `[BobcatSpec(Pending = true)]`: it compiles, it is reported skipped as pending rather than failing, and Bobcat's
 generator records each as a `PendingSpecification` hotspot on its slice. Fill in the values, make it a `[Fact]`, and
