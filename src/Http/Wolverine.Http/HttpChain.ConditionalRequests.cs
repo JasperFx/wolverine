@@ -37,6 +37,11 @@ public partial class HttpChain
         var memberName = attribute?.VersionMember;
         var isRead = IsReadOnlyEndpoint();
 
+        // GH-6581: a store's streaming result (StreamOne<T>, StreamAggregate<T>, ... from Marten.AspNetCore,
+        // Polecat.AspNetCore or Fisher.AspNetCore) writes its own ETag and answers If-None-Match with its own 304, and
+        // advertises that 304 itself. Wolverine has no version to read off it, and nothing to add.
+        if (isRead && HasResourceType() && ConditionalRequestRules.AnswersConditionalRequestsItself(ResourceType!)) return;
+
         MemberInfo? resourceMember = null;
         if (HasResourceType() && !ResourceType!.CanBeCastTo<IResult>())
         {
@@ -169,6 +174,19 @@ internal sealed record ConditionalRequestRules(
                  ?? properties.FirstOrDefault(x => x.Name == "Revision");
 
         return member != null;
+    }
+
+    /// <summary>
+    ///     GH-6581. Is this response type an <see cref="IResult" /> that handles conditional requests on its own? Read off
+    ///     the public <c>bool EmitETag</c> property every store's streaming result carries (Marten.AspNetCore,
+    ///     Polecat.AspNetCore and Fisher.AspNetCore spell it the same way), found by name like the version members above.
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Resource types are rooted by endpoint discovery; this is the dynamic codegen path. AOT consumers pre-generate via TypeLoadMode.Static.")]
+    internal static bool AnswersConditionalRequestsItself(Type resourceType)
+    {
+        return resourceType.CanBeCastTo<IResult>() &&
+               resourceType.GetProperty("EmitETag", BindingFlags.Public | BindingFlags.Instance)?.PropertyType == typeof(bool);
     }
 
     internal static string FSharpAccess(Variable variable, MemberInfo member)

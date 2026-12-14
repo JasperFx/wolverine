@@ -48,8 +48,8 @@ public class SimpleValidationContinuationPolicy : IContinuationStrategy
 
     public bool TryFindContinuationHandler(IChain chain, MethodCall call, out Frame? frame)
     {
-        // Only apply to methods named Validate or ValidateAsync
-        if (call.Method.Name != "Validate" && call.Method.Name != "ValidateAsync")
+        // Only apply to methods named Validate or ValidateAsync, or their GH-6582 synonyms Authorize and AuthorizeAsync
+        if (call.Method.Name is not ("Validate" or "ValidateAsync" or "Authorize" or "AuthorizeAsync"))
         {
             frame = null;
             return false;

@@ -15,7 +15,14 @@ namespace Wolverine.Middleware;
 
 public class MiddlewarePolicy : IChainPolicy
 {
-    public static readonly string[] BeforeMethodNames = ["Before", "BeforeAsync", "Load", "LoadAsync", "Validate", "ValidateAsync"];
+    /// <summary>
+    ///     The method names found as "before" middleware, on a middleware type or on the handler or endpoint type itself.
+    ///     <c>Authorize</c> / <c>AuthorizeAsync</c> (GH-6582) are only more names for the same convention, picked to say
+    ///     what the method is for: discovery, arguments, return values, ordering and codegen are exactly those of
+    ///     <c>Before</c> and <c>Validate</c>.
+    /// </summary>
+    public static readonly string[] BeforeMethodNames =
+        ["Before", "BeforeAsync", "Load", "LoadAsync", "Validate", "ValidateAsync", "Authorize", "AuthorizeAsync"];
     public static readonly string[] AfterMethodNames = ["After", "AfterAsync", "PostProcess", "PostProcessAsync"];
     /// <summary>
     ///     GH-3975. Runs AFTER the transactional commit, unlike <see cref="AfterMethodNames" />, which is

@@ -423,15 +423,17 @@ Here's the conventions:
 
 | Lifecycle                                                | Method Names                |
 |----------------------------------------------------------|-----------------------------|
-| Before the Handler(s)                                    | `Before`, `BeforeAsync`, `Load`, `LoadAsync`, `Validate`, `ValidateAsync` |
+| Before the Handler(s)                                    | `Before`, `BeforeAsync`, `Load`, `LoadAsync`, `Validate`, `ValidateAsync`, `Authorize`, `AuthorizeAsync` |
 | After the Handler(s)                                     | `After`, `AfterAsync`, `PostProcess`, `PostProcessAsync` |
 | In `finally` blocks after the Handlers & "After" methods | `Finally`, `FinallyAsync`   |
 
 The exact name has no impact on functionality, but the idiom is that `Load/LoadAsync` is used to load input data for 
 the main handler method. These methods can be thought of as "setting the table" for whatever the main handler method
 actually needs to do. `Validate/ValidateAsync` are primarily for validating the incoming command or HTTP request against
-the current system state to "decide" if the message handling or HTTP request should continue. The choice of method name
-is really up to you as a description of what that method actually does.
+the current system state to "decide" if the message handling or HTTP request should continue. `Authorize/AuthorizeAsync`
+<Badge type="tip" text="7.2" /> are the same as `Validate` under a name that says the check is about who is calling; see
+[Before, Validate and Authorize are the same thing](/guide/handlers/middleware#before-validate-and-authorize).
+The choice of method name is really up to you as a description of what that method actually does.
 
 You can also mark any public method on a message handler or HTTP endpoint class with the Wolverine `[Before]` or `[After]`
 attributes so that you can use more specifically descriptive method names. These methods are mostly ordered from top to 

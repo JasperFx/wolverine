@@ -773,6 +773,66 @@ DCB is newer than the single-stream workflow and not every event store integrati
 `[DcbModel]` against a store that does not will tell you so at codegen time.
 :::
 
+#### Reading a boundary without writing: `[ReadDcbModel]` <Badge type="tip" text="7.2" /> {#read-dcb-model}
+
+`[DcbModel]` opens the boundary for writing: it calls `FetchForWritingByTags<T>()`, makes the handler transactional,
+and appends what the handler returns. A GET endpoint or a query handler that only wants to *look* at the same model
+uses `[ReadDcbModel]` instead. It keeps the same `Load()` / `Before()` convention returning an `EventTagQuery`, and
+folds the matching events with the store's `AggregateByTagsAsync<T>()`: no boundary, no concurrency check, no
+transaction, so the endpoint or handler itself can be a synchronous pure function of the model.
+
+<!-- snippet: sample_read_dcb_model_get_endpoint -->
+<a id='snippet-sample_read_dcb_model_get_endpoint'></a>
+```cs
+public static class MartenRoomAvailabilityEndpoint
+{
+    public static EventTagQuery Load(Guid roomId)
+        => EventTagQuery.For(new RoomId(roomId)).AndEventsOfType<RoomOpened, RoomBooked>();
+
+    // No session, no async: the read happens before this runs, and no match is a 404
+    [WolverineGet("/marten/rooms/{roomId}/availability")]
+    public static RoomAvailabilityView Get(Guid roomId, [ReadDcbModel] RoomAvailability room)
+        => new(room.Sessions, room.Booked, room.Sessions - room.Booked);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Dcb/ImpliedTags/read_dcb_model_6574.cs#L270-L283' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_read_dcb_model_get_endpoint' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The same on a query handler:
+
+<!-- snippet: sample_read_dcb_model_query_handler -->
+<a id='snippet-sample_read_dcb_model_query_handler'></a>
+```cs
+public static class RoomAvailabilityQueryHandler
+{
+    public static int Handled;
+
+    public static EventTagQuery Load(GetRoomAvailability query)
+        => EventTagQuery.For(query.Room).AndEventsOfType<RoomOpened, RoomBooked>();
+
+    // A synchronous pure function of the model. No match stops the handler, as a required [ReadModel] does
+    public static RoomAvailabilityView Handle(GetRoomAvailability query, [ReadDcbModel] RoomAvailability room)
+    {
+        Handled++;
+        return new RoomAvailabilityView(room.Sessions, room.Booked, room.Sessions - room.Booked);
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Dcb/ImpliedTags/read_dcb_model_6574.cs#L228-L245' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_read_dcb_model_query_handler' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* **Missing model.** No event matching the query means no model. As with `[ReadModel]`, a parameter that is not
+  annotated nullable is required by default: an HTTP endpoint answers 404 (or what `OnMissing` says) and a message
+  handler stops. That 404 is part of the endpoint's OpenAPI description. `RoomAvailability? room` leaves absence to
+  you. `Required`, `MissingMessage` and `OnMissing` work as they do on `[Entity]`.
+* **The events themselves.** A parameter of type `IReadOnlyList<IEvent>` marked `[ReadDcbModel]` gets the events the
+  query matched, from the store's `QueryByTagsAsync()`, in global sequence order, and is never missing, only empty.
+  A handler can take both the model and the events; they are two reads, not one snapshot. Set `AggregateType` on an
+  events-only parameter when more than one event store integration is registered.
+* **Not batched.** No store's batched query (Marten's or Polecat's `IBatchEvents`, Fisher's `IBatchedQuery`) has an
+  `AggregateByTags` or `QueryByTags` to enlist in yet, so these reads run on their own beside any batched loads.
+* Marten, Polecat and Fisher all support it, on HTTP endpoints and message handlers alike.
+
 #### What the Event Model reads off a DCB handler <Badge type="tip" text="7.0" />
 
 The derived [Event Model](/guide/command-line#what-the-derived-model-says-about-a-slice) describes a `[DcbModel]`

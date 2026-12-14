@@ -48,6 +48,14 @@ internal partial class MartenPersistenceFrameProvider : IEventSourcingFrameProvi
 
     public Frame BuildLoadBoundaryFrame(Type modelType) => new LoadBoundaryFrame(modelType);
 
+    // GH-6574: the read-only DCB reads behind [ReadDcbModel], Marten's session handed to Wolverine core's frames. No
+    // batched variant, because Marten's batched query has no AggregateByTags or QueryByTags to enlist in.
+    public Frame BuildAggregateByTagsFrame(Type modelType)
+        => new Wolverine.Persistence.EventSourcing.Codegen.AggregateByTagsFrame(modelType, typeof(IDocumentSession));
+
+    public Frame BuildQueryByTagsFrame()
+        => new Wolverine.Persistence.EventSourcing.Codegen.QueryByTagsFrame(typeof(IDocumentSession));
+
     public StreamIdentity DetermineStreamIdentity(IServiceContainer container)
         => container.GetInstance<IDocumentStore>().Options.Events.StreamIdentity;
 

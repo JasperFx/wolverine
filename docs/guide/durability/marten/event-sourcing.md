@@ -2015,6 +2015,33 @@ public static StudentSubscribedToCourse Handle(
 }
 ```
 
+### Reading a Boundary Model without Writing <Badge type="tip" text="7.2" />
+
+A GET endpoint or query handler that only reads a boundary model uses `[ReadDcbModel]` rather than `[BoundaryModel]` or
+`[DcbModel]`. The `Load()` method returning an `EventTagQuery` is the same; Marten folds the matching events with
+`AggregateByTagsAsync<T>()` instead of opening the boundary with `FetchForWritingByTags<T>()`, so there is no
+transaction and nothing is appended, and no match is a 404 (described in OpenAPI) for a required model:
+
+<!-- snippet: sample_read_dcb_model_get_endpoint -->
+<a id='snippet-sample_read_dcb_model_get_endpoint'></a>
+```cs
+public static class MartenRoomAvailabilityEndpoint
+{
+    public static EventTagQuery Load(Guid roomId)
+        => EventTagQuery.For(new RoomId(roomId)).AndEventsOfType<RoomOpened, RoomBooked>();
+
+    // No session, no async: the read happens before this runs, and no match is a 404
+    [WolverineGet("/marten/rooms/{roomId}/availability")]
+    public static RoomAvailabilityView Get(Guid roomId, [ReadDcbModel] RoomAvailability room)
+        => new(room.Sessions, room.Booked, room.Sessions - room.Booked);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Dcb/ImpliedTags/read_dcb_model_6574.cs#L270-L283' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_read_dcb_model_get_endpoint' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+A `[ReadDcbModel] IReadOnlyList<IEvent>` parameter gets the matching events from `QueryByTagsAsync()`. See
+[Reading a boundary without writing](/guide/handlers/persistence#read-dcb-model) for the details.
+
 ### Implied Tags <Badge type="tip" text="7.0" />
 
 The examples above tag every event explicitly with `WithTag()` where it is appended. With Marten 10, an event can

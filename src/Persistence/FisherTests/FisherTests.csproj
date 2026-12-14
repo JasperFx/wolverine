@@ -17,6 +17,8 @@
              Wolverine.Http.Tests so a Fisher endpoint type stays out of the shared HTTP test assembly,
              which every other host in that project scans. See PolecatTests.csproj for the twin. -->
         <PackageReference Include="Alba" />
+        <!-- GH-6581: the store's JSON streaming results as Wolverine.HTTP endpoint return values -->
+        <PackageReference Include="Fisher.AspNetCore" />
 
         <PackageReference Include="Shouldly" />
         <PackageReference Include="xunit.v3"/>

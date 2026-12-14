@@ -87,7 +87,8 @@ public partial class HttpChain
         var name = call.Method.Name;
         if (name is "Before" or "BeforeAsync") return true;
 
-        if (name is "Load" or "LoadAsync" or "Validate" or "ValidateAsync") return false;
+        // GH-6582: Authorize is Validate under another name, so it is a check too
+        if (name is "Load" or "LoadAsync" or "Validate" or "ValidateAsync" or "Authorize" or "AuthorizeAsync") return false;
 
         return call.Method.HasAttribute<WolverineBeforeAttribute>();
     }

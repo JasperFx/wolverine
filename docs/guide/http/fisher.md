@@ -155,3 +155,12 @@ string, or from the request body, and a write with no stream id or natural key i
 the same way as on Marten, so see [Natural Keys](/guide/http/marten#natural-keys) on the Marten page, and
 [What Each Store Supports](/guide/durability/marten/event-sourcing#what-each-store-supports) for what Fisher doesn't
 do yet.
+
+## Streaming JSON Responses <Badge type="tip" text="7.2" />
+
+`Fisher.AspNetCore`'s `StreamOne<T>`, `StreamMany<T>` and `StreamAggregate<T>` work as Wolverine.HTTP return values
+exactly as Marten's do: the stored JSON is written straight to the response, a miss is a 404, `StreamOne<T>` and
+`StreamAggregate<T>` write an `ETag` and answer a matching `If-None-Match` with a 304, and each describes its own
+responses in OpenAPI. Reference the `Fisher.AspNetCore` package and see
+[Polecat and Fisher Streaming Responses](/guide/http/marten#polecat-and-fisher-streaming-responses) for an example and
+the few differences between the three stores.
