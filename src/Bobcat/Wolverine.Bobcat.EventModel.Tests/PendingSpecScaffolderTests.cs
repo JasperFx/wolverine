@@ -1,6 +1,7 @@
 using System.Xml.Linq;
 using Bobcat.EventModel;
 using JasperFx.Descriptors;
+using JasperFx.Events;
 using JasperFx.Events.EventModeling;
 using Shouldly;
 using Wolverine.Bobcat.EventModel.Tests.Clinic;
@@ -36,11 +37,14 @@ public class PendingSpecScaffolderTests : IDisposable
 
     /// <summary>The request the scaffold command builds: the model, the plan it made for it, and where things go.</summary>
     internal static PendingSpecRequest request(EventModelDescriptor model, string output, bool dryRun = false, bool wolverineHttp = true,
-        string? specsOut = null, string? specsNamespace = null, string? store = "marten")
+        string? specsOut = null, string? specsNamespace = null, string? store = "marten", StreamIdentity? streamIdentity = null)
         => new()
         {
             Model = model,
-            Plan = SliceScaffolder.Plan(model, new SliceScaffoldOptions { RootNamespace = "Clinic", ResolveType = resolve, WolverineHttp = wolverineHttp }),
+            Plan = SliceScaffolder.Plan(model, new SliceScaffoldOptions
+            {
+                RootNamespace = "Clinic", ResolveType = resolve, WolverineHttp = wolverineHttp, StreamIdentity = streamIdentity
+            }),
             RootNamespace = "Clinic",
             OutputDirectory = output,
             SpecsDirectory = specsOut,
@@ -48,6 +52,7 @@ public class PendingSpecScaffolderTests : IDisposable
             ResolveType = resolve,
             WolverineHttp = wolverineHttp,
             Store = store,
+            StreamIdentity = streamIdentity,
             DryRun = dryRun,
         };
 
@@ -422,6 +427,40 @@ public class PendingSpecScaffolderTests : IDisposable
 
         fileOf(result, "ConfirmAppointment").ShouldContain("var theAppointment = Guid.CreateVersion7();");
         fileOf(result, "SuspendPractitioner").ShouldContain("var thePractitioner = \"practitioner-1\";");
+    }
+
+    // ---------------------------------------------------------------- GH-6531: a store that keys streams by a string
+
+    internal static void lockers(EventModelBuilder m)
+    {
+        m.Slice("RentLocker").InChapter("Lockers").TriggeredBy(TriggerKind.MessageHandler)
+            .Command("RentLocker").StartsStream("Locker").Emits("LockerRented");
+
+        m.Slice("ReturnLocker").InChapter("Lockers").TriggeredBy(TriggerKind.MessageHandler)
+            .Command("ReturnLocker").Against("Locker").Emits("LockerReturned");
+    }
+
+    [Fact]
+    public void a_string_identity_store_arranges_a_stream_with_no_aggregate_class_with_a_string()
+    {
+        var model = declared(lockers);
+
+        PendingSpecScaffolder.StringKeyedStreams(model, resolve, StreamIdentity.AsString).ShouldBe(["Locker"]);
+        PendingSpecScaffolder.StringKeyedStreams(model, resolve).ShouldBeEmpty();
+
+        var code = fileOf(PendingSpecScaffolder.Plan(request(model, output, streamIdentity: StreamIdentity.AsString)), "ReturnLocker");
+
+        code.ShouldNotContain("Guid.CreateVersion7()");
+        code.ShouldContain("var theLocker = \"locker-1\";");
+        code.ShouldContain("await GivenEvents<Locker>(theLocker, Specify<LockerRented>());");
+    }
+
+    [Fact]
+    public void a_guid_identity_store_keeps_the_minted_guid()
+    {
+        var code = fileOf(PendingSpecScaffolder.Plan(request(declared(lockers), output, streamIdentity: StreamIdentity.AsGuid)), "ReturnLocker");
+
+        code.ShouldContain("var theLocker = Guid.CreateVersion7();");
     }
 
     // ---------------------------------------------------------------- what gets nothing
