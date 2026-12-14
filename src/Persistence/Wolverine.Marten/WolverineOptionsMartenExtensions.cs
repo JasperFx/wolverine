@@ -181,11 +181,19 @@ public static class WolverineOptionsMartenExtensions
         // aggregator fans out to. GH-5142: one implementation shared with
         // Polecat and Fisher.
         expression.Services.AddSingleton<ISagaStoreDiagnostics>(s =>
-            new DocumentStoreSagaStoreDiagnostics(
+        {
+            var store = s.GetRequiredService<IDocumentStore>();
+            return new DocumentStoreSagaStoreDiagnostics(
                 s.GetRequiredService<IWolverineRuntime>(),
-                s.GetRequiredService<IDocumentStore>(),
+                store,
                 typeof(MartenPersistenceFrameProvider),
-                "Marten") { StorageProbe = Persistence.Sagas.MartenSagaStorageProbe.Probe });
+                "Marten")
+            {
+                StorageProbe = Persistence.Sagas.MartenSagaStorageProbe.Probe,
+                // GH-6513: off for every database-per-tenant style, so there is no default tenant to count
+                HasDefaultTenant = store.Options.Advanced.DefaultTenantUsageEnabled
+            };
+        });
 
         return expression;
     }

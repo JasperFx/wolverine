@@ -86,7 +86,8 @@ public static class AncillaryWolverineOptionsPolecatExtensions
                 "Polecat",
                 typeof(T))
             {
-                StorageProbe = Wolverine.Polecat.Persistence.Sagas.PolecatSagaStorageProbe.For(s.GetRequiredService<T>())
+                StorageProbe = Wolverine.Polecat.Persistence.Sagas.PolecatSagaStorageProbe.For(s.GetRequiredService<T>()),
+                HasDefaultTenant = s.GetRequiredService<T>().Options.DefaultTenantUsageEnabled
             });
 
         expression.Services.AddSingleton<AncillaryMessageStore>(s =>

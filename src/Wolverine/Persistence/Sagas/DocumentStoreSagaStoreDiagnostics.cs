@@ -80,6 +80,16 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
     /// </summary>
     internal SagaDocumentStorageProbe? StorageProbe { get; init; }
 
+    /// <summary>
+    ///     GH-6513. Whether the store has a default tenant to open a session for. Marten and Polecat turn
+    ///     <c>DefaultTenantUsageEnabled</c> off for every database-per-tenant style, and an application may turn it off
+    ///     for conjoined tenancy; then a session without a tenant is refused, and no saga belongs to the default tenant.
+    ///     <see cref="CountSagasAsync" /> then refuses the default tenant's count as one it cannot take, which the
+    ///     durability metrics sweep leaves out, instead of failing on the store's refusal. Each store integration
+    ///     supplies it from its own options; true when it does not.
+    /// </summary>
+    internal bool HasDefaultTenant { get; init; } = true;
+
     public Task<IReadOnlyList<SagaDescriptor>> GetRegisteredSagasAsync(CancellationToken ct)
     {
         var descriptors = sagaIndex().Values.Select(x => x.SagaType).Distinct()
@@ -361,6 +371,12 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
         }
 
         var tenant = SagaTermination.TenantOf(tenantId);
+        if (tenant == null && !HasDefaultTenant)
+        {
+            throw new NotSupportedException(
+                $"{_storeName} has no default tenant (DefaultTenantUsageEnabled is off, as database-per-tenant tenancy sets it), so no {entry.SagaType.FullNameInCode()} saga belongs to it. Count the sagas of a named tenant.");
+        }
+
         await using var session = tenant == null ? _sessions.QuerySession() : _sessions.QuerySession(tenant);
 
         // GH-6429: a saga type that has never been stored has no table yet, and counting must neither create one nor

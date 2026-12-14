@@ -188,7 +188,9 @@ public static class WolverineOptionsPolecatExtensions
                 "Polecat")
             {
                 StorageProbe = Wolverine.Polecat.Persistence.Sagas.PolecatSagaStorageProbe.For(
-                    s.GetRequiredService<IDocumentStore>())
+                    s.GetRequiredService<IDocumentStore>()),
+                // GH-6513: off for database-per-tenant, so there is no default tenant to count
+                HasDefaultTenant = s.GetRequiredService<IDocumentStore>().Options.DefaultTenantUsageEnabled
             });
 
         // GH-3365: do NOT bridge the primary store to the store-agnostic JasperFx.Events.IEventStore
