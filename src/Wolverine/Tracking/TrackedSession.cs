@@ -590,6 +590,13 @@ internal partial class TrackedSession : ITrackedSession
         return null;
     }
 
+    // GH-6542. Envelope.IsScheduledForLater, on the session's clock
+    private bool isScheduledForLater(Envelope envelope)
+    {
+        if (envelope.Status == EnvelopeStatus.Scheduled) return true;
+        return envelope.ScheduledTime is { } time && dueAtOf(time) > clock.Now;
+    }
+
     // An absolute scheduled time, on the session's clock
     private DateTimeOffset dueAtOf(DateTimeOffset time)
     {
@@ -971,6 +978,10 @@ internal partial class TrackedSession : ITrackedSession
             UniqueNodeId = uniqueNodeId
         };
         record.DueAt = dueAtOf(envelope);
+
+        // GH-6542. Judged on the session's clock, as DueAt is: a ScheduledTime comes from the application's clock
+        // (GH-6174), so judged on the real clock, a native scheduled send under a clock pinned in the past was only Sent
+        record.WasScheduled = isScheduledForLater(envelope);
 
         if (AlwaysTrackExternalTransports || _otherHosts.Any())
         {
