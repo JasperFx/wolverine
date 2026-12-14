@@ -7,6 +7,7 @@ using Wolverine.Configuration;
 using Wolverine.Pubsub.Internal;
 using Wolverine.Runtime;
 using Wolverine.Transports;
+using Wolverine.Util;
 
 namespace Wolverine.Pubsub;
 
@@ -23,7 +24,11 @@ public class PubsubTransport : BrokerTransport<PubsubEndpoint>, IAsyncDisposable
     /// GH-4526. Listener endpoints on their own subscription to a topic in <see cref="Topics"/>, one per
     /// handler type of a message type with several handler types. Keyed by Uri, since several share a topic
     /// </summary>
-    public readonly List<PubsubEndpoint> Subscriptions = new();
+    public IList<PubsubEndpoint> Subscriptions => _subscriptions;
+
+    // GH-6528. Copy-on-write: findEndpointByUri adds subscriptions at runtime while ExplicitRouting reads every
+    // endpoint through AllEndpoints()
+    private readonly CopyOnWriteList<PubsubEndpoint> _subscriptions = new();
 
     /// <summary>
     /// GH-4526. Find or create the endpoint that listens on <paramref name="subscriptionName"/> to the topic
@@ -31,16 +36,10 @@ public class PubsubTransport : BrokerTransport<PubsubEndpoint>, IAsyncDisposable
     /// </summary>
     public PubsubEndpoint SubscriptionFor(string topicName, string subscriptionName)
     {
-        var existing = Subscriptions.FirstOrDefault(x =>
-            x.Server.Topic.Name.TopicId == topicName && x.Server.Subscription.Name.SubscriptionId == subscriptionName);
-        if (existing != null)
-        {
-            return existing;
-        }
-
-        var endpoint = new PubsubEndpoint(topicName, subscriptionName, this);
-        Subscriptions.Add(endpoint);
-        return endpoint;
+        // GH-6528. One atomic find-or-add, so two threads never add two endpoints for one subscription
+        return _subscriptions.GetOrAdd(
+            x => x.Server.Topic.Name.TopicId == topicName && x.Server.Subscription.Name.SubscriptionId == subscriptionName,
+            () => new PubsubEndpoint(topicName, subscriptionName, this));
     }
 
     internal int AssignedNodeNumber;

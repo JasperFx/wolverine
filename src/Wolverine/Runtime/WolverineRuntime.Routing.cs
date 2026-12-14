@@ -262,6 +262,10 @@ public partial class WolverineRuntime
 {
     private ImHashMap<Type, IMessageRouter> _messageTypeRouting = ImHashMap<Type, IMessageRouter>.Empty;
 
+    // GH-6528. Bumped by every clear, so a router RoutingFor() built from the routing before a clear is never cached
+    // after it
+    private long _routingGeneration;
+
     // RoutingFor is the per-message-type router-resolution entry point. Pre-populated at startup by
     // PrepopulateRoutingCache for every discovered message type, so the steady-state hot path is a pure
     // lookup; the miss path below is for a type nothing discovered.
@@ -286,6 +290,7 @@ public partial class WolverineRuntime
             return raw;
         }
 
+        var generation = Interlocked.Read(ref _routingGeneration);
         var routes = findRoutes(messageType);
 
         IMessageRouter router = routes.Count != 0
@@ -321,7 +326,7 @@ public partial class WolverineRuntime
         // with live agents. See GH-2897.
         if (!WolverineSystemPart.WithinDescription)
         {
-            _messageTypeRouting = _messageTypeRouting.AddOrUpdate(messageType, router);
+            cacheRouter(messageType, router, generation);
         }
 
         return router;
@@ -457,14 +462,38 @@ public partial class WolverineRuntime
         return null;
     }
 
+    // GH-6528. CAS, so concurrent first routes of different message types never lose each other's routers, and a
+    // clear that ran while this router was being built is never undone by caching it afterward
+    private void cacheRouter(Type messageType, IMessageRouter router, long generation)
+    {
+        while (true)
+        {
+            var current = Volatile.Read(ref _messageTypeRouting);
+            if (Interlocked.Read(ref _routingGeneration) != generation) return;
+
+            var next = current.AddOrUpdate(messageType, router);
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _messageTypeRouting, next, current), current)) return;
+        }
+    }
+
     private void clearAllRouting()
     {
-        _messageTypeRouting = ImHashMap<Type, IMessageRouter>.Empty;
+        // The generation first, so a RoutingFor() that read it before this clear cannot cache after it
+        Interlocked.Increment(ref _routingGeneration);
+        Interlocked.Exchange(ref _messageTypeRouting, ImHashMap<Type, IMessageRouter>.Empty);
     }
 
     internal void ClearRoutingFor(Type messageType)
     {
-        _messageTypeRouting = _messageTypeRouting.Remove(messageType);
+        Interlocked.Increment(ref _routingGeneration);
+
+        while (true)
+        {
+            var current = Volatile.Read(ref _messageTypeRouting);
+            var next = current.Remove(messageType);
+            if (ReferenceEquals(next, current)) return;
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _messageTypeRouting, next, current), current)) return;
+        }
     }
 }
 

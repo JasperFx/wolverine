@@ -18,6 +18,7 @@ using Wolverine.Runtime.Serialization;
 using Wolverine.Runtime.WorkerQueues;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
+using Wolverine.Util;
 
 namespace Wolverine.Configuration;
 
@@ -501,7 +502,21 @@ public abstract class Endpoint : ICircuitParameters, IDescribesProperties
     [ChildDescription]
     public CircuitBreakerOptions? CircuitBreakerOptions { get; set; }
 
-    public IList<Subscription> Subscriptions { get; } = new List<Subscription>();
+    // GH-6524. Copy-on-write: a routing convention adds a conventional subscription on the first publish of a message
+    // type while ExplicitRouting, DurabilityPassInbox and endpoint policies read the subscriptions of every endpoint
+    // on other threads, and two conventions can write the same endpoint
+    private readonly CopyOnWriteList<Subscription> _subscriptions = new();
+
+    public IList<Subscription> Subscriptions => _subscriptions;
+
+    /// <summary>
+    /// GH-6524. Add the conventional subscription for <paramref name="messageType"/> unless a subscription already
+    /// matches it, as one atomic step across every convention writing to this endpoint
+    /// </summary>
+    internal bool TryAddConventionalSubscription(Type messageType)
+    {
+        return _subscriptions.AddIfMissing(s => s.Matches(messageType), Subscription.ForConventionalType(messageType));
+    }
 
 
     /// <summary>

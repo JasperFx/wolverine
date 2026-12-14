@@ -108,7 +108,25 @@ internal class FullTypeNaming : IMessageTypeNaming
 
 internal class InteropAssemblyInterfaces : IMessageTypeNaming
 {
-    internal List<Assembly> Assemblies { get; } = [];
+    // GH-6528. Immutable: adding an assembly builds a new instance (see WolverineMessageNaming.AddMessageInterfaceAssembly),
+    // so a host resolving names on another thread never enumerates a list while it is being written
+    private readonly Assembly[] _assemblies;
+
+    public InteropAssemblyInterfaces() : this([])
+    {
+    }
+
+    private InteropAssemblyInterfaces(Assembly[] assemblies)
+    {
+        _assemblies = assemblies;
+    }
+
+    internal IReadOnlyList<Assembly> Assemblies => _assemblies;
+
+    internal InteropAssemblyInterfaces With(Assembly assembly)
+    {
+        return _assemblies.Contains(assembly) ? this : new InteropAssemblyInterfaces([.._assemblies, assembly]);
+    }
 
     // Suppression rather than annotating the IMessageTypeNaming interface +
     // 6 implementations: the messageType comes from runtime-resolved message
@@ -122,7 +140,7 @@ internal class InteropAssemblyInterfaces : IMessageTypeNaming
     public bool TryDetermineName(Type messageType, out string messageTypeName)
     {
         var @interface = messageType.GetInterfaces()
-            .FirstOrDefault(x => Assemblies.Contains(x.Assembly));
+            .FirstOrDefault(x => _assemblies.Contains(x.Assembly));
 
         if (@interface != null)
         {
@@ -137,9 +155,28 @@ internal class InteropAssemblyInterfaces : IMessageTypeNaming
 
 public static class WolverineMessageNaming
 {
-    private static ImHashMap<Type, string> _typeNames = ImHashMap<Type, string>.Empty;
+    /// <summary>
+    /// GH-6528. The naming strategies and the names they resolved, swapped together copy-on-write. These are
+    /// process-wide statics: one host's configuration (<see cref="InsertFirst{T}"/>,
+    /// <see cref="AddMessageInterfaceAssembly"/>) can run while another host in the same process resolves names, so
+    /// the strategies are an immutable array, and a name is only memoized into the state whose strategies computed
+    /// it. A name resolved by the previous strategies never lands in the cache a change just cleared (GH-3703).
+    /// </summary>
+    private sealed class NamingState
+    {
+        public NamingState(IMessageTypeNaming[] strategies, ImHashMap<Type, string> names)
+        {
+            Strategies = strategies;
+            Names = names;
+        }
 
-    private static readonly List<IMessageTypeNaming> _namingStrategies =
+        public IMessageTypeNaming[] Strategies { get; }
+        public ImHashMap<Type, string> Names { get; }
+    }
+
+    private static readonly object _configurationLock = new();
+
+    private static NamingState _state = new(
     [
         new MessageIdentityAttributeNaming(),
         new WebSocketMessageNaming(),
@@ -147,14 +184,18 @@ public static class WolverineMessageNaming
         new ForwardNaming(),
         new InteropAssemblyInterfaces(),
         new FullTypeNaming()
-    ];
+    ], ImHashMap<Type, string>.Empty);
 
     public static void InsertFirst<T>() where T : IMessageTypeNaming, new()
     {
-        if (_namingStrategies[0] is T) return;
-        _namingStrategies.Insert(0, new T());
+        lock (_configurationLock)
+        {
+            var strategies = Volatile.Read(ref _state).Strategies;
+            if (strategies[0] is T) return;
 
-        clearCache();
+            // A new strategy set invalidates every memoized name (GH-3703)
+            Volatile.Write(ref _state, new NamingState([new T(), ..strategies], ImHashMap<Type, string>.Empty));
+        }
     }
 
     /// <summary>
@@ -164,23 +205,21 @@ public static class WolverineMessageNaming
     /// <param name="assembly"></param>
     public static void AddMessageInterfaceAssembly(Assembly assembly)
     {
-        var naming = _namingStrategies.OfType<InteropAssemblyInterfaces>().Single();
-        if (naming.Assemblies.Contains(assembly)) return;
+        lock (_configurationLock)
+        {
+            var strategies = Volatile.Read(ref _state).Strategies;
+            var naming = strategies.OfType<InteropAssemblyInterfaces>().Single();
+            var replacement = naming.With(assembly);
+            if (ReferenceEquals(replacement, naming)) return;
 
-        naming.Assemblies.Fill(assembly);
+            var changed = strategies.Select(x => ReferenceEquals(x, naming) ? replacement : x).ToArray();
 
-        clearCache();
-    }
-
-    /// <summary>
-    /// Discard every memoized message type name. Changing the naming strategies invalidates any name
-    /// already resolved by the previous set -- a type cached under its full name by an earlier
-    /// <see cref="ToMessageTypeName(Type)"/> call (or by <see cref="PrepopulateCache"/> during a host
-    /// start) would otherwise keep that name forever and silently ignore the new strategy. See GH-3703.
-    /// </summary>
-    private static void clearCache()
-    {
-        _typeNames = ImHashMap<Type, string>.Empty;
+            // Discard every memoized message type name. Changing the naming strategies invalidates any name
+            // already resolved by the previous set -- a type cached under its full name by an earlier
+            // ToMessageTypeName() call (or by PrepopulateCache during a host start) would otherwise keep that
+            // name forever and silently ignore the new strategy. See GH-3703.
+            Volatile.Write(ref _state, new NamingState(changed, ImHashMap<Type, string>.Empty));
+        }
     }
 
     public static string GetPrettyName(this Type t)
@@ -209,13 +248,14 @@ public static class WolverineMessageNaming
 
     public static string ToMessageTypeName(this Type type)
     {
-        if (_typeNames.TryFind(type, out var alias))
+        var state = Volatile.Read(ref _state);
+        if (state.Names.TryFind(type, out var alias))
         {
             return alias;
         }
 
-        var name = toMessageTypeName(type);
-        _typeNames = _typeNames.AddOrUpdate(type, name);
+        var name = toMessageTypeName(state.Strategies, type);
+        memoize(state, type, name);
 
         return name;
     }
@@ -235,16 +275,32 @@ public static class WolverineMessageNaming
         foreach (var type in types)
         {
             if (type == null) continue;
-            if (_typeNames.TryFind(type, out _)) continue;
 
-            var name = toMessageTypeName(type);
-            _typeNames = _typeNames.AddOrUpdate(type, name);
+            var state = Volatile.Read(ref _state);
+            if (state.Names.TryFind(type, out _)) continue;
+
+            var name = toMessageTypeName(state.Strategies, type);
+            memoize(state, type, name);
         }
     }
 
-    private static string toMessageTypeName(Type type)
+    // GH-6528. CAS, so two threads memoizing different types never lose each other's names, and a name computed by
+    // strategies that have since changed is never written into the state that replaced them
+    private static void memoize(NamingState computedBy, Type type, string name)
     {
-        foreach (var namingStrategy in _namingStrategies)
+        while (true)
+        {
+            var current = Volatile.Read(ref _state);
+            if (!ReferenceEquals(current.Strategies, computedBy.Strategies)) return;
+
+            var next = new NamingState(current.Strategies, current.Names.AddOrUpdate(type, name));
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _state, next, current), current)) return;
+        }
+    }
+
+    private static string toMessageTypeName(IMessageTypeNaming[] strategies, Type type)
+    {
+        foreach (var namingStrategy in strategies)
         {
             if (namingStrategy.TryDetermineName(type, out var name))
             {

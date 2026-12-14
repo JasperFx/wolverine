@@ -10,6 +10,7 @@ using Wolverine.Configuration;
 using Wolverine.Runtime;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
+using Wolverine.Util;
 
 namespace Wolverine.AzureServiceBus;
 
@@ -22,7 +23,21 @@ public partial class AzureServiceBusTransport : BrokerTransport<AzureServiceBusE
     private readonly Lazy<ServiceBusAdministrationClient> _managementClient;
     private string? _responseNode;
 
-    public readonly List<AzureServiceBusSubscription> Subscriptions = new();
+    // GH-6528. Copy-on-write: findEndpointByUri and the routing conventions add subscriptions at runtime while
+    // ExplicitRouting reads every endpoint through AllEndpoints()
+    private readonly CopyOnWriteList<AzureServiceBusSubscription> _subscriptions = new();
+
+    public IList<AzureServiceBusSubscription> Subscriptions => _subscriptions;
+
+    /// <summary>
+    /// GH-6528. The subscription matching <paramref name="match"/>, or a new one added by <paramref name="build"/>,
+    /// as one atomic step so two threads never add two endpoints for one subscription
+    /// </summary>
+    internal AzureServiceBusSubscription FindOrAddSubscription(Func<AzureServiceBusSubscription, bool> match,
+        Func<AzureServiceBusSubscription> build)
+    {
+        return _subscriptions.GetOrAdd(match, build);
+    }
     private string? _hostName;
     public const string DeadLetterQueueName = DeadLetterQueueConstants.DefaultQueueName;
 
@@ -532,18 +547,11 @@ public partial class AzureServiceBusTransport : BrokerTransport<AzureServiceBusE
                 var topicName = Uri.UnescapeDataString(uri.Segments[1].TrimEnd('/'));
                 if (uri.Segments.Length == 3)
                 {
-                    var subscription = Subscriptions.FirstOrDefault(x => x.Uri == uri);
-                    if (subscription != null)
+                    return FindOrAddSubscription(x => x.Uri == uri, () =>
                     {
-                        return subscription;
-                    }
-
-                    var subscriptionName = Uri.UnescapeDataString(uri.Segments.Last().TrimEnd('/'));
-                    var topic = Topics[topicName];
-                    subscription = new AzureServiceBusSubscription(this, topic, subscriptionName);
-                    Subscriptions.Add(subscription);
-
-                    return subscription;
+                        var subscriptionName = Uri.UnescapeDataString(uri.Segments.Last().TrimEnd('/'));
+                        return new AzureServiceBusSubscription(this, Topics[topicName], subscriptionName);
+                    });
                 }
 
                 return Topics[topicName];
