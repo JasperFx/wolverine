@@ -27,8 +27,9 @@ public static class WolverineHttpOptionsExtensions
     /// </summary>
     /// <param name="options"></param>
     /// <param name="filter">
-    /// Which chains the mapping applies to. Defaults to the transactional chains -- the only ones that commit
-    /// a unit of work, and so the only ones that can raise a commit-time concurrency failure.
+    /// Which chains the mapping applies to. Defaults to <see cref="ConflictMapping.IsTransactionalOrRelaysToHandlers" />:
+    /// the transactional chains, which commit a unit of work, plus the endpoints that relay to message handlers through
+    /// <c>IMessageBus</c> (GH-6549), whose handlers' concurrency failures come back out of <c>InvokeAsync()</c>.
     /// </param>
     /// <param name="toProblemDetails">
     /// Optional factory that builds the ProblemDetails returned for the exception, replacing the default
@@ -37,7 +38,7 @@ public static class WolverineHttpOptionsExtensions
     public static void MapMartenConcurrencyFailuresToConflict(this WolverineHttpOptions options,
         Func<HttpChain, bool>? filter = null, Func<Exception, ProblemDetails>? toProblemDetails = null)
     {
-        filter ??= ConflictMapping.IsTransactional;
+        filter ??= ConflictMapping.IsTransactionalOrRelaysToHandlers;
 
         // GH-5142 / GH-5459: Marten 10 throws the JasperFx.Events exception types, which the core mapping
         // catches, so no Marten-specific catch is registered.

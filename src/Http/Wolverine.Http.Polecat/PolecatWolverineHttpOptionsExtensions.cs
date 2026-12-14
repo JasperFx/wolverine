@@ -18,7 +18,9 @@ public static class PolecatWolverineHttpOptionsExtensions
     /// </summary>
     /// <param name="options"></param>
     /// <param name="filter">
-    /// Which chains the mapping applies to. Defaults to the transactional chains.
+    /// Which chains the mapping applies to. Defaults to <see cref="ConflictMapping.IsTransactionalOrRelaysToHandlers" />:
+    /// the transactional chains, which commit a unit of work, plus the endpoints that relay to message handlers through
+    /// <c>IMessageBus</c> (GH-6549), whose handlers' concurrency failures come back out of <c>InvokeAsync()</c>.
     /// </param>
     /// <param name="toProblemDetails">
     /// Optional factory that builds the ProblemDetails returned for the exception, replacing the default
@@ -27,7 +29,7 @@ public static class PolecatWolverineHttpOptionsExtensions
     public static void MapPolecatConcurrencyFailuresToConflict(this WolverineHttpOptions options,
         Func<HttpChain, bool>? filter = null, Func<Exception, ProblemDetails>? toProblemDetails = null)
     {
-        filter ??= ConflictMapping.IsTransactional;
+        filter ??= ConflictMapping.IsTransactionalOrRelaysToHandlers;
 
         options.MapConcurrencyFailuresToConflict(filter, toProblemDetails);
     }

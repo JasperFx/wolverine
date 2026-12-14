@@ -136,6 +136,14 @@ For the HTTP JSON options that means every request body an endpoint reads, and e
 `ProblemDetails` of a malformed body's 400 (with a `long` line number and byte position in its extensions), and the
 `ProblemDetails` of a `Validate` method (with a `string[]` of errors for an `IEnumerable<string>` one).
 
+Your context does not have to name those. `AddWolverineHttp()` appends an internal source generated context to the
+**end** of the HTTP JSON options' resolver chain, after your own, so your context still answers first for any type both
+know. It covers the `ProblemDetails` shapes Wolverine.HTTP writes (`ProblemDetails`, `ValidationProblemDetails`,
+`HttpValidationProblemDetails`, and the `long`, `int`, `string`, `string[]` values in their extensions), `AcceptResponse`,
+and `CreationResponse<T>` over `Guid`, `int`, `long` and `string`. Before 7.2, a malformed, empty or wrong-typed body
+answered 500 with an empty body in a native image, because writing its 400 needed metadata for `System.Int64`.
+<Badge type="tip" text="7.2" />
+
 A type missing from a context used to fail at runtime, on the first request or message that needed it -- in the
 native binary only, since the JIT can fall back to reflection. **Since 7.2, an application in `TypeLoadMode.Static` with
 reflection-based System.Text.Json off refuses to start instead** (`MissingJsonTypeInfoException`), and the error lists
@@ -237,7 +245,7 @@ Native AOT binaries and runs them, because a startup crash in a native image nev
 | Project | What the native binary proves |
 | --- | --- |
 | `Wolverine.AotSmoke.Publish` | A host boots through the ordinary `UseWolverine()` path with pre-generated code and dispatches a message to its handler |
-| `Wolverine.AotSmoke.Http` | Wolverine.HTTP boots under `CreateSlimBuilder` through `MapWolverineEndpoints()` and serves a request |
+| `Wolverine.AotSmoke.Http` | Wolverine.HTTP boots under `CreateSlimBuilder` through `MapWolverineEndpoints()` and serves a request, and a malformed, empty or wrong-typed JSON body answers a 400 ProblemDetails, not a 500 <Badge type="tip" text="7.2" /> |
 | `Wolverine.AotSmoke.Saga` | A SQLite-backed host drives a saga, so a persistence-composed chain runs in a native image |
 | `Wolverine.AotSmoke.Marten` | A Marten-backed Wolverine.HTTP host starts a stream through `IStartStream` and returns `Results<Ok<T>, ProblemHttpResult>`; since 7.2 also `[WriteAggregate]` and `[ReadAggregate]` over an inline snapshot, `Validate` returning `ProblemDetails` or `IEnumerable<string>`, malformed, empty and wrong-typed bodies answering 400, `[Entity]`, `CreationResponse<T>` and `AcceptResponse`, and a cascade through a durable local queue with a source generated serializer |
 | Strict warnings <Badge type="tip" text="7.2" /> | The Marten lane's publish, made with `TrimmerSingleWarn=false`, has no trim or AOT warning whose origin is Wolverine's own source or its `Internal.Generated` code. Warnings from dependencies are listed, not failed on |

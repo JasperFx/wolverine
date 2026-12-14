@@ -410,7 +410,8 @@ opts.ApplyCorrelationIdHeaderToAllEndpoints = true;
 <!-- endSnippet -->
 
 With that setting on, Wolverine applies the header right where each endpoint creates its message context, before
-any event store session is opened from it. It is on by default from Wolverine 7.0. Set it to `false`, or call
+any event store session is opened from it, and `RequestIdMiddleware` is not added on top of that, so the call appears
+once in the generated code <Badge type="tip" text="7.2" />. It is on by default from Wolverine 7.0. Set it to `false`, or call
 `opts.RestoreV6Defaults()` in `UseWolverine`, for the 6.x behavior.
 
 ## Required Inputs

@@ -414,7 +414,14 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
         var policies = _options.Policies.OfType<IChainPolicy>();
         foreach (var policy in policies) policy.Apply(_chains, Rules, Container);
 
-        foreach (var policy in wolverineHttpOptions.Policies) policy.Apply(_chains, Rules, Container);
+        foreach (var policy in wolverineHttpOptions.Policies)
+        {
+            // GH-6547. With the header applied to every endpoint, the message-context frame already writes the
+            // RequestIdMiddleware.Apply() call (MessageBusSource), so the policy would only emit it a second time
+            if (policy is RequestIdPolicy && ApplyCorrelationIdHeaderToAllEndpoints) continue;
+
+            policy.Apply(_chains, Rules, Container);
+        }
 
         // GH-6284. The generated status endpoints, once the starting routes are final
         addOperationStatusEndpoints(wolverineHttpOptions, routePrefixPolicy);
