@@ -148,8 +148,39 @@ public enum OnMissingResponseBody
     NoContent204
 }
 
-public class WolverineHttpOptions
+public class WolverineHttpOptions : Wolverine.ErrorHandling.IWithFailurePolicies
 {
+    /// <summary>
+    ///     GH-6575. The error policies for every Wolverine.Http endpoint, declared with the same
+    ///     <c>OnException&lt;T&gt;()</c> grammar as message handlers: <c>opts.OnException&lt;T&gt;().RetryTimes(3)</c>
+    ///     inside <c>MapWolverineEndpoints()</c>. They take precedence over the application-wide
+    ///     <c>opts.Policies.OnException()</c> rules, and an endpoint's own rules take precedence over them. Only the actions
+    ///     with a meaning for a request are allowed here: retries, <c>[MaximumAttempts]</c>, <c>Discard()</c> (let the
+    ///     exception propagate) and the HTTP responses such as <c>RespondWithProblemDetails()</c>. Anything else is refused
+    ///     at startup, and so is <c>DeferToMessage()</c>, which belongs on the endpoints whose requests are messages.
+    /// </summary>
+    public Wolverine.ErrorHandling.FailureRuleCollection Failures { get; } = new();
+
+    /// <summary>
+    ///     GH-6575. The default for the total time one request may spend on error policy retries, its attempts and
+    ///     cooldowns together. A cooldown that would run past it ends the retries early and the next action, if there is
+    ///     one, runs. Retries also stop as soon as the client aborts the request. 2 seconds by default; an endpoint can
+    ///     override it with <see cref="HttpChain.RetryBudget" />.
+    /// </summary>
+    public TimeSpan RetryBudget { get; set; } = DefaultRetryBudget;
+
+    /// <summary>
+    ///     GH-6575. The default <see cref="RetryBudget" />: 2 seconds
+    /// </summary>
+    public static readonly TimeSpan DefaultRetryBudget = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    ///     GH-6575. Do the application-wide <c>opts.Policies.OnException()</c> rules apply to HTTP endpoints too, after
+    ///     the HTTP ones? True by default. Only their retries and HTTP responses take effect for a request; their
+    ///     message-only actions are passed over.
+    /// </summary>
+    public bool ApplyGlobalErrorPolicies { get; set; } = true;
+
     public WolverineHttpOptions()
     {
         Policies.Add(new HttpAwarePolicy());
