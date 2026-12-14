@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using JasperFx;
 using JasperFx.Core;
 using Wolverine;
 using Wolverine.ErrorHandling;
@@ -384,6 +385,11 @@ public static class HybridAgentConfiguration
                 topology.Message<DurableToolFinished>();
                 topology.ConfigureQueues(queue => queue.UseDurableInbox());
             });
+
+        // HybridRun is IRevisioned, and ReplacementShipped, Approve and ApprovalTimedOut don't go through the fan-in
+        // queues, so one of them can race a fan-in reply for the same run. The loser runs again against the fresh saga
+        opts.OnException<ConcurrencyException>()
+            .RetryWithCooldown(50.Milliseconds(), 100.Milliseconds(), 250.Milliseconds(), 500.Milliseconds());
 
         // A failed model call (a 429, say) retries the turn, not the whole run
         opts.OnException<HttpRequestException>().RetryWithCooldown(1.Seconds(), 5.Seconds(), 15.Seconds());

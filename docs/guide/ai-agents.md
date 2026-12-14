@@ -117,7 +117,7 @@ var search = AIFunctionFactory.Create((string order) =>
 
 Tools = [lookup, policy, refund, ship, email, search];
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/HybridAgentModel.cs#L72-L99' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_agent_tools' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/HybridAgentModel.cs#L73-L100' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_agent_tools' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 A turn is just a handler that calls FICC and returns whatever it added to the conversation:
@@ -134,7 +134,7 @@ public static async Task<TurnCompleted> Handle(TakeTurn command, HybridAgentMode
     return new TurnCompleted(command.HybridRunId, command.Turn, response.Messages.ToList());
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/HybridAgentModel.cs#L116-L125' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_agent_turn_handler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/HybridAgentModel.cs#L117-L126' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_agent_turn_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 And the saga is the loop between turns. It stores the transcript as Microsoft.Extensions.AI `ChatMessage`s, so the
@@ -307,13 +307,18 @@ opts.MessagePartitioning
         topology.ConfigureQueues(queue => queue.UseDurableInbox());
     });
 
+// HybridRun is IRevisioned, and ReplacementShipped, Approve and ApprovalTimedOut don't go through the fan-in
+// queues, so one of them can race a fan-in reply for the same run. The loser runs again against the fresh saga
+opts.OnException<ConcurrencyException>()
+    .RetryWithCooldown(50.Milliseconds(), 100.Milliseconds(), 250.Milliseconds(), 500.Milliseconds());
+
 // A failed model call (a 429, say) retries the turn, not the whole run
 opts.OnException<HttpRequestException>().RetryWithCooldown(1.Seconds(), 5.Seconds(), 15.Seconds());
 
 // The tools, FICC and your provider's IChatClient
 opts.Services.AddHybridAgentLoop();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/HybridAgentModel.cs#L367-L394' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_agent_configuration' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/HybridAgentModel.cs#L368-L400' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_agent_configuration' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Because `TakeTurn` is a message on its own queue, a 429 from your provider is retried by an ordinary error policy, the
@@ -350,7 +355,9 @@ public static readonly Dictionary<string, DurableTool> Durable = new()
 ```
 
 That fits Wolverine rather nicely: a tool *is* a message type. Running it inline is `InvokeAsync()`, and running it
-durably is sending it. A tool with no durable form ends the run with `HybridStuck` instead of hanging.
+durably is sending it. A tool with no durable form ends the run with `HybridStuck` instead of hanging. That
+includes an inline tool you left out of `Durable`: it works fine on its own, but the first time the model asks for it in
+the same response as a durable tool, the run ends with `HybridStuck`.
 
 ### Side effects commit with the inbox, and external calls get a stable key
 
@@ -381,7 +388,7 @@ public static DurableToolFinished Handle(IssueRefund command, IDocumentSession s
     return new DurableToolFinished(command.HybridRunId, command.CallId, $"refunded order {command.Order}");
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/HybridAgentModel.cs#L127-L143' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_agent_durable_tool' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/HybridAgentModel.cs#L128-L144' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_agent_durable_tool' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 In the sample, a failure injected between the effect and the commit leaves exactly one refund row, while the external
@@ -418,7 +425,7 @@ public static string Text(object? value) => value switch
     _ => value.ToString()!
 };
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/HybridAgentModel.cs#L33-L50' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_agent_tool_arguments' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/HybridAgentModel.cs#L34-L51' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_agent_tool_arguments' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Approvals
@@ -438,6 +445,10 @@ The side-effecting tools that most need approval are the durable ones, so the sa
 on. Both paths go out as the same `ApprovalNeeded` message, so whatever shows a person the question doesn't need to
 care which one it is.
 
+An approved FICC-gated tool still runs *inside* the next turn, so the inline rule applies to it as well: if a later
+model call in that turn fails (a 429, say), the retried `TakeTurn` invokes the tool again. Make it idempotent, or gate it
+as a durable tool instead. The sample's `send_email` is not idempotent. It's there only to show the approval mechanics.
+
 Whichever of the answer or the timeout arrives second finds the approval already gone from `AwaitingApproval` and does
 nothing.
 
@@ -455,9 +466,10 @@ applies to `LlmCallout` messages only, and doesn't reach the calls FICC makes in
 ## What It Costs
 
 Each durable tool is an extra message round trip and an extra saga load and save. In the sample, a question answered
-with two lookups took 4 messages with the lookups inline and 10 with them durable, and somewhere around 1 to 2
-milliseconds more per durable step against a local PostgreSQL. Next to a model call that takes hundreds of milliseconds
-to seconds, that's noise, but it is why the read-only tools are inline.
+with two lookups took 4 messages with the lookups inline and 10 with them durable. A one-off timing during the spike,
+not something any test measures, put each durable step at roughly 1 to 2 milliseconds more against a local PostgreSQL.
+Next to a model call that takes hundreds of milliseconds to seconds, that's noise, but it is why the read-only tools are
+inline.
 
 ## Testing
 
@@ -472,8 +484,9 @@ approval timeout without waiting an hour.
 
 * **Streaming.** The saga deals in whole turns. Streaming the model's partial output to a UI happens outside it.
 * **Follow-up questions.** The sample answers one question per run. A user who adds a message while a turn is in
-  flight needs a rule of its own, either holding it for the next turn or abandoning the current one. `IRevisioned`
-  keeps the saga consistent either way, but the sample doesn't pick one.
+  flight needs a rule of its own, either holding it for the next turn or abandoning the current one. `IRevisioned`,
+  together with the `ConcurrencyException` retry in the configuration above, keeps the saga consistent either way, but
+  the sample doesn't pick one.
 * **Approving several calls at once.** Only single call approvals were exercised. There are known ordering defects in
   FICC's multi-call approvals ([dotnet/extensions#7834](https://github.com/dotnet/extensions/issues/7834),
   [dotnet/extensions#7916](https://github.com/dotnet/extensions/issues/7916)).
