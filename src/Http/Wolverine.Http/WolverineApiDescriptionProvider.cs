@@ -12,14 +12,17 @@ internal class WolverineApiDescriptionProvider : IApiDescriptionProvider
     private readonly WolverineHttpOptions _options;
     private readonly ILogger<WolverineApiDescriptionProvider> _logger;
 
-    private readonly bool _omitQuery = true;
+    private readonly bool _omitQuery;
 
     public WolverineApiDescriptionProvider(WolverineHttpOptions options,
         ILogger<WolverineApiDescriptionProvider> logger, IServiceProviderIsService? registrations = null)
     {
         _options = options;
         _logger = logger;
-#if NET11_0_OR_GREATER
+#if !NET11_0_OR_GREATER
+        // Swashbuckle 10 rejects QUERY during document generation.
+        _omitQuery = true;
+#else
         // NSwag 14 emits QUERY in a 3.0 document. All generators share ApiExplorer.
         _omitQuery = registrations == null || OpenApiGeneratorDetection.HasNSwag(registrations);
 #endif
