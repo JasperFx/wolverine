@@ -155,6 +155,9 @@
     <PackageVersion Include="Microsoft.Azure.SignalR" Version="1.32.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="3.11.0" />
     <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.9.0" />
+    <!-- DocumentationSamples only (the hybrid agent loop snippets, GH-4226): FunctionInvokingChatClient is in the full
+         package. Wolverine.AI itself stays on the Abstractions above -->
+    <PackageVersion Include="Microsoft.Extensions.AI" Version="11.1.0" />
     <PackageVersion Include="Microsoft.Extensions.ApiDescription.Server" Version="9.0.5" />
     <PackageVersion Include="Microsoft.FeatureManagement" Version="3.2.0" />
     <!-- FakeTimeProvider, for CoreTests that drive a clock (GH-6174, GH-6180). No dependencies on net8.0 and later -->

@@ -203,6 +203,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                         {text: 'Code Generation', link: '/guide/codegen'},
                         {text: 'AOT Publishing', link: '/guide/aot'},
                         {text: 'LLM Callouts', link: '/guide/ai'},
+                        {text: 'Durable AI Agents', link: '/guide/ai-agents'},
                         {text: 'Extensions', link: '/guide/extensions'},
                         {text: 'Sample Projects', link: '/guide/samples'}
                     ]

@@ -495,3 +495,7 @@ How it works:
 * **A limit on turns.** `MaxTurns` stops a model that keeps asking for tools and never answers.
 
 Streaming the model's partial output to a UI is outside the saga; the saga deals in whole turns.
+
+This version owns the whole loop and talks to the model through its own small interface. To build the same thing on
+Microsoft.Extensions.AI's `IChatClient`, with `FunctionInvokingChatClient` running the read-only tools inside a turn
+and the saga running everything else as durable messages, see [Durable AI Agents](/guide/ai-agents).
