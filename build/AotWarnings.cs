@@ -52,9 +52,12 @@ static class AotWarnings
         var file = match.Groups["file"].Success ? match.Groups["file"].Value : null;
         var rest = match.Groups["rest"].Value;
 
-        // An ILC warning names its origin member first; a Roslyn analyzer warning goes straight to "Using member ..."
+        // An ILC warning names its origin member first -- "Trim analysis warning", "AOT analysis warning", or a bare
+        // "ILC : warning" for the single-file codes such as IL3000. A Roslyn analyzer warning goes straight to
+        // "Using member ..."
+        var fromIlc = file == null || line.Contains(" analysis warning ", StringComparison.Ordinal);
         var separator = rest.IndexOf(": ", StringComparison.Ordinal);
-        var origin = separator > 0 && line.Contains(" analysis warning ") ? rest[..separator] : null;
+        var origin = separator > 0 && fromIlc ? rest[..separator] : null;
 
         return new Warning(match.Groups["code"].Value, file, origin, line);
     }
