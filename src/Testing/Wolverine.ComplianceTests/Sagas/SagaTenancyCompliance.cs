@@ -1,7 +1,7 @@
 using JasperFx.Documents;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Shouldly;
 using Wolverine.Persistence;
 using Wolverine.Persistence.Durability;
@@ -101,8 +101,10 @@ public abstract class SagaTenancyContext : IAsyncLifetime
             if (tenants.Count == 0) continue;
 
             var failing = new HashSet<string>();
-            var swept = await SagaCountSweep.CountAsync(runtime.SagaStorage, tenants, NullLogger.Instance, store.Uri,
-                failing, Token);
+            // The host's logger, so a count that fails says why in the test output
+            var swept = await SagaCountSweep.CountAsync(runtime.SagaStorage, tenants,
+                Host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("SagaCountSweep"), store.Uri, failing,
+                Token);
 
             failing.ShouldBeEmpty();
             if (swept != null) counts.AddRange(swept.Where(x => x.SagaType == CountedSagaName));

@@ -38,9 +38,18 @@ internal static class SagaCountSweep
                 // A tenant kept in the main database shares its saga tables (a lightweight saga table has no tenant
                 // column), so counting it as well would count the default tenant's sagas twice
                 if (isMain || sameDatabase(multiTenanted.Main, assignment.Value)) continue;
-                if (sameDatabase(assignment.Value, store) && !tenants.Contains(assignment.TenantId))
+                if (!sameDatabase(assignment.Value, store)) continue;
+
+                // GH-6533: a source keyed by its database identifier rather than its tenant (Polecat's
+                // "Polecat_{tenantId}") still names the tenants on the store it built. A source keyed by tenant is
+                // counted by that tenant, as before
+                var storeTenants = assignment.Value.TenantIds;
+                IEnumerable<string> tenantIds = storeTenants.Count > 0 && !storeTenants.Contains(assignment.TenantId)
+                    ? storeTenants
+                    : [assignment.TenantId];
+                foreach (var tenantId in tenantIds)
                 {
-                    tenants.Add(assignment.TenantId);
+                    if (!tenants.Contains(tenantId)) tenants.Add(tenantId);
                 }
             }
 

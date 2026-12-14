@@ -15,10 +15,14 @@ public class saga_tenancy_per_database_6535 : SagaDatabasePerTenantCompliance
     private readonly FisherTestDatabase _red = FisherTests.Servers.CreateDatabase("saga_tenancy_red");
     private readonly FisherTestDatabase _blue = FisherTests.Servers.CreateDatabase("saga_tenancy_blue");
 
+    // Wolverine.Fisher keeps its messages in the store's own connection, apart from the tenant files
+    private readonly FisherTestDatabase _messages = FisherTests.Servers.CreateDatabase("saga_tenancy_messages");
+
     protected override void ConfigureStorage(WolverineOptions opts)
     {
         opts.Services.AddFisher(m =>
             {
+                m.Connection(_messages.ConnectionString);
                 m.AutoCreateSchemaObjects = AutoCreate.All;
                 m.MultiTenantedDatabases(tenancy =>
                 {
@@ -34,6 +38,7 @@ public class saga_tenancy_per_database_6535 : SagaDatabasePerTenantCompliance
     {
         _red.Dispose();
         _blue.Dispose();
+        _messages.Dispose();
         return ValueTask.CompletedTask;
     }
 }
