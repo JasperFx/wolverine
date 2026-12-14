@@ -11,6 +11,8 @@ namespace CoreTests.Acceptance.EventModel4395;
 // GH-4395: after GH-4387 a message-handler slice whose message has no producer in the model -- it comes from
 // another service, a hosted service, a controller -- carries no Pattern at all. "The code cannot say" and
 // "nobody can say" were producing the same output. [SlicePattern] lets the handler say it, next to the code.
+// GH-6553: an undeclared message handler is now a Command, and a declaration always wins, over a schedule and a gRPC
+// RPC too.
 public class slice_pattern_attribute_4395
 {
     private static HandlerChain chainFor<THandler>(System.Linq.Expressions.Expression<Action<THandler>> expression)
@@ -24,10 +26,10 @@ public class slice_pattern_attribute_4395
     }
 
     [Fact]
-    public void without_a_declaration_the_pattern_stays_unclaimed()
+    public void without_a_declaration_a_message_handler_is_a_command()
     {
         EventModelRoles.ForHandlerChain(chainFor<CloseTicketHandler>(x => CloseTicketHandler.Handle(null!)))
-            .Pattern.ShouldBeNull();
+            .Pattern.ShouldBe(SlicePattern.Command);
     }
 
     [Fact]
@@ -47,15 +49,15 @@ public class slice_pattern_attribute_4395
     [Fact]
     public void the_quickstart_shape_now_colours_every_slice()
     {
-        // OpenTicket arrives from outside the model and is declared; TicketOpened is cascaded by it and is
-        // still promoted by the model-wide rule, exactly as before
+        // OpenTicket arrives from outside the model and is declared; TicketOpened is cascaded by it, and GH-6553 made
+        // it a Command: nothing declares it an Automation
         var open = EventModelRoles.ForHandlerChain(chainFor<OpenTicketHandler>(x => OpenTicketHandler.Handle(null!)));
         var react = EventModelRoles.ForHandlerChain(chainFor<TicketOpenedHandler>(x => TicketOpenedHandler.Handle(null!)));
 
         var model = WolverineEventModelSource.FinishModel(new EventModelDescriptor("app", new[] { open, react }));
 
         model.Slices.Single(x => x.Name == nameof(OpenTicket)).Pattern.ShouldBe(SlicePattern.Command);
-        model.Slices.Single(x => x.Name == nameof(TicketOpened)).Pattern.ShouldBe(SlicePattern.Automation);
+        model.Slices.Single(x => x.Name == nameof(TicketOpened)).Pattern.ShouldBe(SlicePattern.Command);
     }
 
     [Fact]
@@ -74,10 +76,13 @@ public class slice_pattern_attribute_4395
     }
 
     [Fact]
-    public void a_declaration_does_not_override_a_schedule()
+    public void a_declaration_wins_over_a_schedule()
     {
-        EventModelRoles.ForHandlerChain(chainFor<TicketReminderHandler>(x => TicketReminderHandler.Handle(null!)))
-            .Pattern.ShouldBe(SlicePattern.Automation);
+        // GH-6553: a declared pattern always wins; the trigger still says the scheduler fires it
+        var slice = EventModelRoles.ForHandlerChain(chainFor<TicketReminderHandler>(x => TicketReminderHandler.Handle(null!)));
+
+        slice.Pattern.ShouldBe(SlicePattern.Command);
+        slice.TriggerKind.ShouldBe(TriggerKind.JobScheduler);
     }
 
     [Fact]
@@ -109,7 +114,7 @@ public class slice_pattern_attribute_4395
     }
 
     [Fact]
-    public void a_declaration_does_not_override_a_grpc_rpc()
+    public void a_declaration_wins_over_a_grpc_rpc()
     {
         var slice = EventModelRoles.ForHandlerChain(chainFor<TicketAutomationHandler>(x => TicketAutomationHandler.Handle((TicketEscalated)null!)));
         slice.Pattern.ShouldBe(SlicePattern.Automation);
@@ -120,7 +125,30 @@ public class slice_pattern_attribute_4395
 
         var applied = WolverineEventModelSource.ApplyGrpcTriggers(new EventModelDescriptor("app", new[] { slice }), manifest);
 
-        applied.Slices.Single().Pattern.ShouldBe(SlicePattern.Command);
+        // GH-6553: a declared pattern always wins; the RPC is still the trigger
+        applied.Slices.Single().Pattern.ShouldBe(SlicePattern.Automation);
+        applied.Slices.Single().TriggerKind.ShouldBe(TriggerKind.Grpc);
+    }
+
+    [Fact]
+    public void a_stale_declaration_still_disagrees_with_the_board_after_the_alignment()
+    {
+        // GH-6553: the board's pattern wins over the code's default, but not over a pattern the code declares
+        var derived = EventModelRoles.ForHandlerChain(chainFor<AssignTicketHandler>(x => AssignTicketHandler.Handle(null!)))
+            .WithProvenance(EventModelProvenance.Derived);
+
+        var board = (EventModelSliceDescriptor.Named(derived.Name) with
+        {
+            Pattern = SlicePattern.Automation
+        }).WithProvenance(EventModelProvenance.Declared);
+
+        var aligned = EventModelSliceAlignment.AlignDeclaredPatterns([
+            new EventModelDescriptor("app", [board]),
+            new EventModelDescriptor("app", [derived])
+        ]);
+
+        aligned[1].Slices.Single().Pattern.ShouldBe(SlicePattern.Command);
+        board.Merge(aligned[1].Slices.Single()).Hotspots.ShouldContain(x => x.Origin == HotspotOrigin.SourceDisagreement);
     }
 
     [Fact]

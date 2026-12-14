@@ -1168,54 +1168,49 @@ list cannot *contradict* a declaration, so drift goes unseen; a declared one can
 
 ### What the derived source will not claim
 
-Two roles are deliberately left unclaimed rather than guessed at, so a declaration wins them by default:
+One role is deliberately left unclaimed rather than guessed at, so a declaration wins it by default:
 
 | Role | Why the code cannot answer |
 | --- | --- |
 | `TriggerLabel` | A trigger label is a naming concern ("Customer at the ATM"). The structural facts already ride on `TriggerOrigin`. |
-| `Pattern`, for a message handler | An inbound message that appends events is a `Command` or an `Automation` depending on *why* it arrived -- a person asked, or the system reacted. A handler signature cannot tell the two apart. |
-
-`Pattern` is still claimed wherever the code genuinely answers it: an HTTP `GET` that writes nothing is a `Query`
-and any other route a `Command`, a `TimeoutMessage` or a cron-scheduled message is an `Automation`, a gRPC RPC is
-a `Command`, an inbound external system makes the slice a `Translation`, and a slice whose command another
-message handler produces is promoted to `Automation` because the assembled model says so.
 
 <!-- Jeremy to review -->
-#### How a message handler's pattern is decided <Badge type="tip" text="7.0" />
+#### How a slice's pattern is decided <Badge type="tip" text="7.2" />
 
-For a message handler, the first of these that applies decides the pattern:
+The first of these that applies decides the pattern:
 
-1. A `TimeoutMessage` or a cron-scheduled message (`opts.Schedules.ScheduleRecurring<T>()`) is an `Automation`.
-2. A listener on an endpoint named with `.ExternalSystem("...")` makes the slice a `Translation`.
-3. `[SlicePattern]` on the handler method, else on the handler type.
-4. Another message handler in the application produces the message, by emitting it as an event or cascading,
-   scheduling or delaying it: `Automation`. It doesn't matter how the producer returns it, as a single value, a
-   nullable, a `Task` of one, a tuple member or a typed collection (`IEnumerable<T>`, `T[]`, `List<T>`,
-   `IAsyncEnumerable<T>`).
-5. Otherwise, no pattern. The code can't say.
+1. **A declared pattern always wins.** That's `[SlicePattern]` on the handler or endpoint method, else on its type, or the
+   pattern a declared Event Model gives the slice (`model.Command<T>()`, `model.Automation("...")`). Nothing inferred
+   overrides it, and it raises no disagreement against the code.
+2. **An HTTP endpoint, by its verb.** A `GET` is a `Query`. `POST`, `PUT`, `PATCH` and `DELETE` are `Command`s.
+3. **Everything else is a `Command`.** That covers a message handler, whoever produces its message and whatever its input
+   is (an event included), a `TimeoutMessage`, a cron-scheduled message and a gRPC RPC.
 
-Rule 4 only sees what a handler's signature returns, and what it declares. A message sent through `IMessageBus`, put
-in `OutgoingMessages`, or returned from an HTTP endpoint or a gRPC service isn't evidence, so its handler isn't
-promoted, unless the sending handler declares it with `[Sends]` or `[Schedules]` <Badge type="tip" text="7.0" /> (see
-[Declaring what a method sends or schedules](/guide/durability/sagas#declaring-what-a-method-sends-or-schedules)).
-Before 7.0, a producer returning `IEnumerable<T>` wasn't evidence either, so a command an automation <!-- Jeremy to review -->
-issued one at a time came out an `Automation` while the same command issued as a sequence came out with no
-pattern at all.
+An inbound external system, a listener named with `.ExternalSystem("...")`, makes the slice a `Translation`, unless rule 1
+says otherwise. A handler that only relays a message to an outbound external system, with no aggregate and no events of
+its own, is a `Translation` too.
 
-Rule 4 is also the one most worth overriding. When an automation is a separate handler that issues a command,
-and the command's own handler decides and appends events, the board usually draws that command as a `Command`
-slice. Say so with `[SlicePattern(SlicePattern.Command)]` on the command's handler.
+**Automation is only ever declared, never inferred.** When a slice is an automation, say so with
+`[SlicePattern(SlicePattern.Automation)]` or in the declared model.
+
+::: warning Changed in 7.2
+Before 7.2, a message handler's pattern was left unclaimed unless something answered it. Wolverine promoted a handler to
+`Automation` when another handler in the application produced its message, and a `TimeoutMessage` or a cron schedule was an
+`Automation` from its trigger. A model that declared such a slice a `Command` then needed `[SlicePattern(SlicePattern.Command)]`
+on the handler as well to silence the disagreement. Now every undeclared message handler is a `Command`, and a pattern the
+declared model gives a slice wins over the derived one. If `describe-event-model` used to show one of your slices as an
+`Automation` and that's what you want, declare it. A `GET` that writes is now a `Query`, and the write is reported as a pattern
+violation.
+:::
 
 ### Declaring the pattern of a message handler
 
-That still leaves a gap. A message handler whose message has *no* producer anywhere in the model -- it comes in
-from another service over a broker, or from a hosted service, or from a controller that isn't a Wolverine
-endpoint -- carries no pattern at all, and those are usually exactly the slices you most want colored in. If you
-know the answer, say so on the handler with `[SlicePattern]`, the same way `[Emits]` names events:
+When you know a slice's pattern and the defaults above don't give it, say so on the handler with `[SlicePattern]`, the
+same way `[Emits]` names events:
 
 ```cs
-[SlicePattern(SlicePattern.Command)]
-public static IssueAssigned Handle(AssignIssue command, IssueRepository issues)
+[SlicePattern(SlicePattern.Automation)]
+public static IEnumerable<RollAvailability> Handle(WeekElapsed tick, AvailabilityWindow window)
 {
     // ...
 }
@@ -1225,18 +1220,16 @@ Put it on the handler method, or on the handler type when every method of it has
 on the method wins over one on the type.
 
 ::: tip
-A gRPC RPC, a schedule and an inbound external system all derive the pattern from the trigger itself, and
-`[SlicePattern]` won't override any of them. On a plain message handler it *does* take precedence over the
-`Automation` promotion for a message another slice cascades, because a cascaded message can also arrive from
-outside the model, and that's precisely the question you're answering. Like `[Emits]`, it's purely diagnostic,
-and a stale declaration shows up as a disagreement with a declared model rather than going unnoticed.
+`[SlicePattern]` wins over every trigger: a schedule, a gRPC RPC, an inbound external system and an HTTP route.
+Like `[Emits]`, it's purely diagnostic. A declared model's pattern wins over the code's defaults, but not over
+`[SlicePattern]`: when the two declarations disagree, the merge reports it, so a stale attribute doesn't go unnoticed.
 :::
 
 <!-- Jeremy to review -->
 #### On an HTTP endpoint <Badge type="tip" text="7.0" />
 
 `[SlicePattern]` works on a Wolverine.HTTP endpoint method, or its endpoint type, too, and there it overrides the
-route. A route says how a request arrives, not why. An endpoint standing in for a feed from outside, like the
+verb. A route says how a request arrives, not why. An endpoint standing in for a feed from outside, like the
 HotelManagement sample's weekly clock, is a `Translation`, though it's a `POST`:
 
 ```cs
@@ -1246,8 +1239,7 @@ HotelManagement sample's weekly clock, is a `Translation`, though it's a `POST`:
 public static WeekElapsed TickTheWeeklyClock(WeekElapsed tick) => tick;
 ```
 
-Without it, a route is a `Command`, or a `Query` for a `GET` that writes nothing. Before 7.0 the attribute was
-ignored on an endpoint.
+Without it, a `GET` is a `Query` and any other verb a `Command`. Before 7.0 the attribute was ignored on an endpoint.
 
 ### Meeting a declared model
 
