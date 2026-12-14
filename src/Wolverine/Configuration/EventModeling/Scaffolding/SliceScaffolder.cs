@@ -1854,16 +1854,21 @@ public static class SliceScaffolder
                     }
                     else
                     {
-                        // A natural key cannot be made up in the handler: the message has to carry it, as {Aggregate}Id or a
-                        // lone Id (what a stub carries when it identifies one stream)
+                        // A natural key cannot be made up in the handler: the message has to carry it. GH-6505: a real message
+                        // carries it where the aggregate handler workflow reads a stream id at runtime -- [Identity], then
+                        // {Aggregate}Id or Id, then the one member of the aggregate's strong-typed id -- so the skeleton and
+                        // the next [WriteModel] handler on the stream agree. A stub carries what the scaffold gives it: a lone
+                        // Id, or {Aggregate}Id when it identifies several streams
                         var carrierType = _options.ResolveType(trigger);
-                        bool carries(string candidate) => carrierType is null ? stubHasMember(trigger.Name, candidate) : commandHasMember(carrierType, candidate);
-                        var member = new[] { stream.Name + "Id", "Id" }.FirstOrDefault(carries) ?? stream.Name + "Id";
-                        if (!carries(member))
+                        var member = carrierType is null
+                            ? new[] { stream.Name + "Id", "Id" }.FirstOrDefault(x => stubHasMember(trigger.Name, x))
+                            : Wolverine.Persistence.EventSourcing.AggregateHandling.TryDetermineAggregateIdMember(stream.Name, _options.ResolveType(stream), carrierType)?.Name;
+                        if (member is null)
                         {
-                            shape.Add($"// TODO: {triggerName} needs a {member} member carrying the {stream.Name}'s natural key");
+                            member = stream.Name + "Id";
+                            shape.Add($"// TODO: {triggerName} needs a member carrying the {stream.Name}'s natural key: mark it [Identity], or name it {member}");
                             Notices.Add(notice(ScaffoldNoticeCodes.MissingStreamIdMember, ScaffoldNoticeKind.Warning, slice.Name,
-                                $"the {stream.Name} stream is identified by a natural key ({idType}), which the handler cannot make up, and {triggerName} has no {member} member to carry it. Add it to the message."));
+                                $"the {stream.Name} stream is identified by a natural key ({idType}), which the handler cannot make up, and {triggerName} has no member to carry it: none is marked [Identity] or named {member} or Id. Mark the member that carries it with [Identity], or add a {member} member to the message."));
                         }
 
                         shape.Add($"var id = {triggerArgument}.{member};");
