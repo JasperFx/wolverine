@@ -106,8 +106,9 @@ works; Alba is only there because the sample also drives HTTP endpoints. A `Crit
 
 ::: tip Resetting between specifications
 Mint new ids in every specification and most suites never need a reset between tests. When one does, call
-`ResetAsync()` on the spec (it clears every event store and forgets the last act), or `host.ResetEventStoresAsync()`
-from your own fixture. Both pause the async daemons while the stores are emptied and resume them afterwards, so a
+`ResetAsync()` on the spec (it clears every event store and forgets the last act; on a `WolverineSpec` it also clears
+Wolverine's persisted envelopes, so a message one specification scheduled cannot fire in a later one), or
+`host.ResetEventStoresAsync()` from your own fixture. Both pause the async daemons while the stores are emptied and resume them afterwards, so a
 host running async projections needs no store-specific reset. A broker is a different matter: see
 [Cold hosts and brokers](#cold-hosts-and-brokers).
 :::
@@ -328,6 +329,7 @@ attribute and refuse.
 | `ThenEmitted(params events)` / `ThenEmitted<T>()` | these among whatever else it appended; nothing else is judged, or shown |
 | `ThenNotEmitted<T>()` / `ThenNotEmitted(params events)` | none of these. A partial object forbids only the events that agree on the members it names |
 | `ThenNoEvents()` | the act appended nothing: the refusal half of a guard |
+| `ThenNothingCaused()` | the act **and its cascades** appended nothing (`LastAct.AllNewEvents` is empty): the "then: nothing" of an automation, whose events would come from the command its trigger caused. `write-specs` writes it for an automation example with an empty "then" |
 | `ThenCaused(params events)` / `ThenCaused<T>()` | these among everything appended while the act ran, **its cascades included** (`LastAct.AllNewEvents`): an event a cascaded handler on a durable local queue appended. Needs no correlation ids, unlike `ThenEventuallyCaused`; for a store-only act it reads the same events as `ThenEmitted`. Stamps no Event Model role, since a cascaded event belongs to its own handler's slice |
 | `ThenEventsOn<TAggregate>(id, params events)` / `ThenNoEventsOn<TAggregate>(id)` | exactly these on that stream, for a command that decides against several. Only what the act added counts |
 | `ThenStreamIsStarted<TAggregate>(id)` | the act started that stream |
@@ -434,6 +436,11 @@ A reason is found in an HTTP refusal's body, or in the exception the act raised 
 of an `AggregateException`'s too), so a refusal wrapped by the act's plumbing is still found. The match is a
 substring, **case-sensitive** (`StringComparison.Ordinal`). An empty reason is refused, since every refusal contains
 one.
+
+**A refusal an error policy handled is still a refusal.** With `OnException<T>().Discard()`, or a dead letter while
+`DeadLettersFailTheAct` is off, the act itself succeeds, but the tracked session recorded the exception the message
+failed with. The refusal steps look there too, so `ThenRefusedWith("…")` finds the reason, and a failure says the
+message failed with that exception and was discarded or dead-lettered by an error policy.
 
 **A timed-out act is not a refusal.** When the act throws a `TimeoutException` (most often the tracked session timing
 out: `This TrackedSession timed out before all activity completed.`), its When step reads `error` with an
@@ -746,7 +753,8 @@ agent fixing a failing test, see
 All of them are on the scenario and on its `*Spec`. A `WolverineScenario` and a `CritterStackScenario` take a
 `storeName` naming the default store of an application with several event stores (steps go to the store that owns
 their types, and `In<TStore>()` / `In("name")` address one explicitly, see [Several event stores](#several-event-stores)),
-and `ResetAsync()` clears every store and forgets the last act.
+and `ResetAsync()` clears every store and forgets the last act (a `WolverineScenario`'s clears Wolverine's persisted
+envelopes too).
 
 ## The Event Model, from the vocabulary {#the-event-model-from-the-vocabulary}
 
@@ -800,7 +808,7 @@ and `[EventModelOutcome]`, which need Bobcat 1.2.2 or later:
 | `ThenRefusedWith(reason)`, `ThenRefusedWith(reason, mentioning)`, `ThenRefusedWith<TException>()` | a refusal, with its reason and the values it mentions |
 | `ThenValidationFails(reason)` | a refusal of the validation kind |
 | `ThenRefusedWithProblem(expected?)`, `ThenNotFound()` (`WolverineHttpSpec`) | a refusal of the problem details kind, and of the not found kind |
-| `ThenNoEvents()` | nothing was emitted |
+| `ThenNoEvents()`, `ThenNothingCaused()` | nothing was emitted |
 | `ThenTheConsistencyBoundaryIs(expected)` | a boundary expectation |
 | `ThenAConcurrentEventWouldConflict…`, `ThenAConcurrentEventWouldNotConflict…` | the event types that would and would not conflict, folded into the boundary expectation |
 | `ThenMessageScheduled…`, `ThenMessagesScheduled(…)` | the message it names is caused as *scheduled* rather than sent |
@@ -1032,7 +1040,7 @@ Everything on this page that isn't marked as a Wolverine or HTTP act, a message 
 |---|---|
 | [Arrange](#arrange) | `GivenEvents`, `GivenContext`, `GivenNoEventsFor`, `GivenEventsOn`, `GivenReadModel`, the clock steps |
 | [Act](#act) | `WhenActing`, `WhenActingOn` |
-| [Events](#assert-events) | `ThenEvents`, `ThenEventsInAnyOrder`, `ThenEmitted`, `ThenNotEmitted`, `ThenNoEvents`, `ThenCaused`, `ThenEventsOn`, `ThenStreamIsStarted`, `ThenStreamIsStartedWithEvents` |
+| [Events](#assert-events) | `ThenEvents`, `ThenEventsInAnyOrder`, `ThenEmitted`, `ThenNotEmitted`, `ThenNoEvents`, `ThenCaused`, `ThenNothingCaused`, `ThenEventsOn`, `ThenStreamIsStarted`, `ThenStreamIsStartedWithEvents` |
 | [Aggregates, documents and read models](#assert-aggregates-documents-and-read-models) | `ThenAggregate`, `ThenDocument`, `ThenReadModel`, `ThenNoReadModel`, `ThenSingleReadModel`, `ThenSingleDocument`, `ThenDocuments`, `TheDocuments`, `Verify`, `ThenMatches` |
 | [Refusals](#assert-refusals) | `ThenValidationFails`, `ThenRefusedWith`, `ThenCommandRefused`, `ThenTheActSucceeded` |
 | [DCB models](#dynamic-consistency-boundaries) | `ThenEventsOn(EventTagQuery, …)`, `TheDcbModel`, `ThenDcbModel` |
