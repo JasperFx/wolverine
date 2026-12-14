@@ -122,6 +122,7 @@
     <PackageVersion Include="JasperFx.Events" Version="3.25.0" />
     <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.25.0" />
     <PackageVersion Include="JasperFx.Events.InMemory" Version="3.25.0" />
+    <PackageVersion Include="JasperFx.DynamicLinq" Version="3.25.0" />
     <!-- RuntimeCompiler is on its own line (the Roslyn compiler package), not the JasperFx one:
          6.0.0 goes with JasperFx 3.0 (net10.0;net11.0, Roslyn 5.9). 5.0.1 was jasperfx#1086,
          AssemblyGenerator sharing one Roslyn MetadataReference per assembly path across
