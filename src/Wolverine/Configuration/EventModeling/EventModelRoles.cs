@@ -199,10 +199,14 @@ public static class EventModelRoles
     public static EventModelSliceDescriptor Describe(IChain chain, EventModelSliceSeed seed, EventModelDerivation derivation)
         => derive(chain, seed, derivation).Slice;
 
+    // GH-6568. Two codes for one call, type.Closes(typeof(IStorageAction<>)) over each returned type: the Roslyn analyzer
+    // reports the return value of typedElementOf() / IEnumerator.Current as IL2072, while ILC cannot follow the value
+    // through the array of returned types at all and reports IL2062 for the same line. This used to suppress IL2067,
+    // which neither of them raises here, so ILC's IL2062 reached every Native AOT publish.
     [UnconditionalSuppressMessage("Trimming", "IL2072",
-        Justification = "Handler, message and return types come from handler discovery, which already roots them; Closes() only reads interfaces. Diagnostic surface only.")]
-    [UnconditionalSuppressMessage("Trimming", "IL2067",
-        Justification = "Handler, message and return types come from handler discovery, which already roots them; Closes() only reads interfaces. Diagnostic surface only.")]
+        Justification = "Diagnostic only. Reached at runtime in a native image too, through MessageHandlerDescriptor, but it only describes the chain: Closes() reads the interface list of a handler method's return type, a type the handler's own signature names. Should the trimmer drop an interface, the slice is described less precisely; nothing fails.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2062",
+        Justification = "Diagnostic only. Reached at runtime in a native image too, through MessageHandlerDescriptor, but it only describes the chain: Closes() reads the interface list of a handler method's return type, a type the handler's own signature names. Should the trimmer drop an interface, the slice is described less precisely; nothing fails.")]
     private static (EventModelSliceDescriptor Slice, RoleSet Roles) derive(IChain chain, EventModelSliceSeed seed,
         EventModelDerivation derivation)
     {
