@@ -45,7 +45,7 @@ public class DiscardEnvelopeTrackingTests
         // Should not propagate.
         await continuation.ExecuteAsync(lifecycle, runtime, DateTimeOffset.UtcNow, activity: null);
 
-        tracker.Received(1).DiscardedEnvelope(envelope);
+        tracker.Received(1).DiscardedEnvelope(envelope, Arg.Any<Exception>());
         logger.Received().Log(
             LogLevel.Error,
             Arg.Any<EventId>(),
@@ -64,6 +64,6 @@ public class DiscardEnvelopeTrackingTests
 
         await continuation.ExecuteAsync(lifecycle, runtime, DateTimeOffset.UtcNow, activity: null);
 
-        tracker.Received(1).DiscardedEnvelope(envelope);
+        tracker.Received(1).DiscardedEnvelope(envelope, Arg.Any<Exception>());
     }
 }
