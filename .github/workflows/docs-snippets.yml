@@ -1,0 +1,49 @@
+name: docs-snippets
+
+# GH-6546. The docs embed code from src through mdsnippets, which writes each snippet's source line range into the
+# markdown. A change that moves those lines, or edits a snippet, leaves the docs stale until mdsnippets runs again, and
+# nothing noticed until somebody next ran it. This runs it and fails when it rewrites anything: run `mdsnippets` from
+# the repository root (dotnet tool install -g MarkdownSnippets.Tool) and commit what it changes.
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'docs/**'
+      - 'src/**'
+      - 'mdsnippets.json'
+      - '.github/workflows/docs-snippets.yml'
+  workflow_dispatch:
+
+jobs:
+  snippet-drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install mdsnippets
+        run: dotnet tool install --global MarkdownSnippets.Tool --version 28.4.2
+
+      - name: Run mdsnippets
+        run: mdsnippets
+
+      - name: Fail on snippet drift
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::mdsnippets rewrote the files below. Run 'mdsnippets' from the repository root and commit the result."
+            git status --porcelain
+            git diff --stat
+            exit 1
+          fi

@@ -309,6 +309,8 @@ namespace Wolverine.Bobcat.Tests.SpecBodies
             (typeof(CritterStackScenario), "WhenTheClockAdvancesBy(TimeSpan)", "act TimeAdvances from duration"),
             (typeof(CritterStackScenario), "WhenTimePasses(TimeSpan)", "act TimeAdvances from duration"),
             (typeof(CritterStackScenario), "ThenNoEvents()", "outcome NothingEmitted"),
+            // GH-6556: an automation's "then: nothing", its cascade included
+            (typeof(CritterStackScenario), "ThenNothingCaused()", "outcome NothingEmitted"),
             (typeof(CritterStackScenario), "ThenRefusedWith(String)", "outcome Refusal from reason"),
             (typeof(CritterStackScenario), "ThenRefusedWith(String, Object[])", "outcome Refusal from reason mentioning mentioning"),
             (typeof(CritterStackScenario), "ThenRefusedWith<TException>(Object)", "outcome Refusal"),

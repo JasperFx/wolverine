@@ -1755,9 +1755,10 @@ public static class EmlangSpecWriter
 
             if (_nothingEmitted)
             {
-                // dcb.events' "then nothing": accepted, and nothing appended
+                // dcb.events' "then nothing": accepted, and nothing appended -- by the cascade, too, for an
+                // automation, whose events come from the command its trigger caused (GH-6556)
                 _lines.Add("ThenTheActSucceeded();");
-                _lines.Add("ThenNoEvents();");
+                _lines.Add(_trigger is not null ? "ThenNothingCaused();" : "ThenNoEvents();");
             }
 
             // An automation's events are appended by the command its trigger caused, so they are read from the
@@ -1809,6 +1810,12 @@ public static class EmlangSpecWriter
             {
                 // A refusal appends nothing, and neither does an act the model expects nothing from
                 _lines.Add("ThenNoEvents();");
+            }
+            else if (acted && _views.Count == 0 && _caused.Count == 0 && !_nothingEmitted && _trigger is not null)
+            {
+                // GH-6556: an automation whose "then" is empty. Its events would be appended by the command its trigger
+                // caused, never by the trigger's own handler, so "nothing" is judged with the cascade included
+                _lines.Add("ThenNothingCaused();");
             }
 
             // The command an automation's trigger caused it to issue

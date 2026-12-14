@@ -57,7 +57,8 @@ public sealed class DiscardEnvelope : IContinuation
             // is acceptable noise.
             if (lifecycle.Envelope is { } env)
             {
-                lifecycle.CompletionTrackerFor(runtime).DiscardedEnvelope(env);
+                // GH-6557: with the exception, so a test can tell what the message was discarded for
+                lifecycle.CompletionTrackerFor(runtime).DiscardedEnvelope(env, Exception);
             }
         }
     }

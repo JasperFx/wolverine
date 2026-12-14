@@ -354,6 +354,24 @@ If you want to scope by correlation id, write that predicate yourself --
 because that would be a promise that a correlation id survives every transport, HTTP endpoint and interop
 mapping, and any gap would surface as a session that silently stops waiting rather than as an error.
 
+### Ignoring what was sent before the session <Badge type="tip" text="7.2" />
+
+A durable scheduled message outlives the test that scheduled it. When a later test's session is open as it comes due,
+the durability agent recovers it from the inbox and runs it, and the session waits on it and reports it as that test's
+own work. `IgnoreEnvelopesFromBeforeTheSession()` ignores every envelope sent before the session started, and whatever
+its handling cascades into:
+
+```cs
+var session = await host.TrackActivity()
+    .IgnoreEnvelopesFromBeforeTheSession()
+    .SendMessageAndWaitAsync(new PlaceOrder(orderId));
+```
+
+What the session's own work sends is tracked as ever, and so is a scheduled message the session plays with
+`PlayScheduledMessagesAsync()`, which sends it anew. Every WolverineFx.Bobcat act tracks this way. Clearing the
+persisted envelopes between tests (`host.ClearAllPersistedWolverineDataAsync()`, or Bobcat's `ResetAsync()`) is still
+the cure; this keeps a leftover from making the next test wait on it.
+
 ### Ignoring traffic in every session on a host <Badge type="tip" text="6.50" />
 
 Some hosts always have an envelope in flight. An embedded CritterWatch console (`opts.AddCritterWatchEmbedded()`)
