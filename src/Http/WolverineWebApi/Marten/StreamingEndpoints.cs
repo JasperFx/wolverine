@@ -66,3 +66,19 @@ public static class StreamingEndpoints
     public static StreamPagedByCursor<Invoice> GetByCursor(string? cursor, int pageSize, IQuerySession session)
         => new(session.Query<Invoice>().OrderBy(x => x.Id), cursor, pageSize);
 }
+
+/// <summary>
+/// GH-6581. [ConditionalRequest] on endpoints whose streaming result writes its own ETag and 304: Wolverine leaves
+/// both to the result instead of refusing the endpoint for having no version member.
+/// </summary>
+[ConditionalRequest]
+public static class ConditionalStreamingEndpoints
+{
+    [WolverineGet("/streaming/conditional/invoice/{id}")]
+    public static StreamOne<Invoice> GetOne(Guid id, IQuerySession session)
+        => new(session.Query<Invoice>().Where(x => x.Id == id));
+
+    [WolverineGet("/streaming/conditional/order/{id}")]
+    public static StreamAggregate<Order> GetOrder(Guid id, IDocumentSession session)
+        => new(session, id);
+}
