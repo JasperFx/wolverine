@@ -1,3 +1,4 @@
+using Weasel.Core.Migrations;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using ImTools;
@@ -228,7 +229,7 @@ internal partial class OracleMessageStore : IMessageDatabase, IMessageInbox, IMe
             SubjectUri = SubjectUri
         };
 
-        descriptor.TenantIds.AddRange(TenantIds);
+        descriptor.TenantIds.AddRange(((IDatabase)this).TenantIdsSnapshot);
 
         return descriptor;
     }

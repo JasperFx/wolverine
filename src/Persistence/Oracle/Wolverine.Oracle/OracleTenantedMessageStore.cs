@@ -1,3 +1,4 @@
+using Weasel.Core.Migrations;
 using ImTools;
 using JasperFx;
 using JasperFx.Core;
@@ -40,7 +41,7 @@ internal class OracleTenantedMessageStore : ITenantedMessageSource, ITenantStore
             var connectionString = await _persistence.ConnectionStringTenancy!.FindAsync(tenantId);
             store = buildTenantStoreForConnectionString(connectionString);
 
-            store.TenantIds.Fill(tenantId);
+            ((IDatabase)store).AddTenantId(tenantId);
 
             if (_runtime.Options.AutoBuildMessageStorageOnStartup != AutoCreate.None)
             {
@@ -96,7 +97,7 @@ internal class OracleTenantedMessageStore : ITenantedMessageSource, ITenantStore
                 await _stores.TryBuildAsync(assignment.TenantId, async () =>
                 {
                     var store = buildTenantStoreForConnectionString(assignment.Value);
-                    store.TenantIds.Fill(assignment.TenantId);
+                    ((IDatabase)store).AddTenantId(assignment.TenantId);
 
                     if (withMigration && _runtime.Options.AutoBuildMessageStorageOnStartup != AutoCreate.None)
                     {

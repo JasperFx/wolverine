@@ -717,7 +717,7 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
             Identifier = Identifier
         };
 
-        descriptor.TenantIds.AddRange(TenantIds);
+        descriptor.TenantIds.AddRange(TenantIdsSnapshot);
 
         descriptor.Properties.Add(new OptionsValue { Name = "DataSource", Value = builder.DataSource! });
         descriptor.Properties.Add(new OptionsValue { Name = "Mode", Value = builder.Mode.ToString() });

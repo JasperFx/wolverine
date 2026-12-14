@@ -47,7 +47,7 @@ internal class SqlServerTenantedMessageStore : ITenantedMessageSource, ITenantSt
             SqlServerMessageStore store;
             var connectionString = await _persistence.ConnectionStringTenancy!.FindAsync(tenantId);
             store = buildTenantStoreForConnectionString(connectionString);
-            store.TenantIds.Fill(tenantId);
+            store.AddTenantId(tenantId);
 
             if (_runtime.Options.AutoBuildMessageStorageOnStartup != AutoCreate.None)
             {
@@ -111,7 +111,7 @@ internal class SqlServerTenantedMessageStore : ITenantedMessageSource, ITenantSt
             await _stores.TryBuildAsync(assignment.TenantId, async () =>
             {
                 var store = buildTenantStoreForConnectionString(assignment.Value);
-                store.TenantIds.Fill(assignment.TenantId);
+                store.AddTenantId(assignment.TenantId);
 
                 if (withMigration && _runtime.Options.AutoBuildMessageStorageOnStartup != AutoCreate.None)
                 {

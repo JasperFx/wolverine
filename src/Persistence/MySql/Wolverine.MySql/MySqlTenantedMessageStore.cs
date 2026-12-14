@@ -50,7 +50,7 @@ internal class MySqlTenantedMessageStore : ITenantedMessageSource, ITenantStoreR
                 store = buildTenantStoreForConnectionString(connectionString);
             }
 
-            store.TenantIds.Fill(tenantId);
+            store.AddTenantId(tenantId);
 
             if (_runtime.Options.AutoBuildMessageStorageOnStartup != AutoCreate.None)
             {
@@ -149,7 +149,7 @@ internal class MySqlTenantedMessageStore : ITenantedMessageSource, ITenantStoreR
                 await _stores.TryBuildAsync(assignment.TenantId, async () =>
                 {
                     var store = buildTenantStoreForConnectionString(assignment.Value);
-                    store.TenantIds.Fill(assignment.TenantId);
+                    store.AddTenantId(assignment.TenantId);
 
                     if (withMigration && _runtime.Options.AutoBuildMessageStorageOnStartup != AutoCreate.None)
                     {
@@ -170,7 +170,7 @@ internal class MySqlTenantedMessageStore : ITenantedMessageSource, ITenantStoreR
                 await _stores.TryBuildAsync(assignment.TenantId, async () =>
                 {
                     var store = buildTenantStoreForDataSource(assignment.Value);
-                    store.TenantIds.Fill(assignment.TenantId);
+                    store.AddTenantId(assignment.TenantId);
 
                     if (_runtime.Options.AutoBuildMessageStorageOnStartup != AutoCreate.None)
                     {
