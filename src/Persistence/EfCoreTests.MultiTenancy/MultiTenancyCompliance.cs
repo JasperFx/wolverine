@@ -528,6 +528,29 @@ public abstract class MultiTenancyCompliance : IAsyncLifetime, IWolverineExtensi
         (await sagas.ReadSagaAsync(sagaType, command.Id, "red", TestContext.Current.CancellationToken)).ShouldBeNull();
     }
 
+    // GH-6540. A tenant's sagas are queried in the tenant's own database, as they are read and completed
+    [Fact]
+    public async Task query_a_tenants_sagas()
+    {
+        var command = new StartOrder(Guid.NewGuid().ToString());
+
+        await theHost.Scenario(x =>
+        {
+            x.Post.Json(command).ToUrl("/orders/start").QueryString("tenant", "red");
+            x.StatusCodeShouldBe(204);
+        });
+
+        var sagas = theHost.GetRuntime().SagaStorage;
+        var sagaType = typeof(Order).FullName!;
+
+        sagas.GetQueryCapabilities(sagaType).CanScopeToTenant.ShouldBeTrue();
+
+        var red = await sagas.QuerySagasAsync(sagaType,
+            new JasperFx.Documents.DocumentQueryOptions(1, 10) { TenantId = "red", Where = "Id == @0", Arguments = [command.Id] },
+            TestContext.Current.CancellationToken);
+        red.Instances.Select(x => x.Identity.ToString()).ShouldBe([command.Id]);
+    }
+
     [Fact]
     public async Task use_db_context_outbox_end_to_end()
     {

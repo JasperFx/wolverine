@@ -151,7 +151,10 @@ public static class AncillaryWolverineOptionsMartenExtensions
                 typeof(T))
             {
                 StorageProbe = Persistence.Sagas.MartenSagaStorageProbe.Probe,
-                HasDefaultTenant = store.Options.Advanced.DefaultTenantUsageEnabled
+                HasDefaultTenant = store.Options.Advanced.DefaultTenantUsageEnabled,
+                // GH-6540 / GH-6534
+                ScopesTenants = Persistence.Sagas.MartenSagaTenancy.ScopesTenants(store),
+                KnownTenants = Persistence.Sagas.MartenSagaTenancy.KnownTenants(store)
             };
         });
 

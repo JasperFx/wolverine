@@ -131,20 +131,22 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaHistoryDi
     // JasperFx.Events' Archived event, and its snapshot removed. Events are never deleted
     [UnconditionalSuppressMessage("AOT", "IL3050",
         Justification = "Saga state types are classes rooted by handler discovery, and a generic method closed over a reference type shares canonical code.")]
-    private async Task<long> archiveCompletedAsync(Type sagaType, DateTimeOffset completedBefore, CancellationToken ct)
+    private async Task<long> archiveCompletedAsync(Type sagaType, DateTimeOffset completedBefore, string? tenant,
+        CancellationToken ct)
     {
         var task = (Task<long>)typeof(DocumentStoreSagaStoreDiagnostics)
             .GetMethod(nameof(archiveCompletedOfAsync), BindingFlags.Static | BindingFlags.NonPublic)!
             .MakeGenericMethod(sagaType)
-            .Invoke(null, [_sessions, completedBefore, ct])!;
+            .Invoke(null, [_sessions, completedBefore, tenant, ct])!;
         return await task.ConfigureAwait(false);
     }
 
     private static async Task<long> archiveCompletedOfAsync<TSaga>(IDocumentSessionFactory sessions,
-        DateTimeOffset completedBefore, CancellationToken ct) where TSaga : Saga
+        DateTimeOffset completedBefore, string? tenant, CancellationToken ct) where TSaga : Saga
     {
+        // GH-6533: the tenant's sagas, in a session for the tenant
         List<TSaga> completed;
-        await using (var query = sessions.QuerySession())
+        await using (var query = tenant == null ? sessions.QuerySession() : sessions.QuerySession(tenant))
         {
             completed = (await SagaCompletionQueries.CompletedBefore(query.Query<TSaga>(), completedBefore)
                 .ToListAsync(ct).ConfigureAwait(false)).ToList();
@@ -154,7 +156,7 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaHistoryDi
 
         // The Archived event first, in a session of its own: the saga's Inline snapshot applies it, so the snapshot
         // is only deleted afterwards
-        await using (var session = sessions.LightweightSession())
+        await using (var session = tenant == null ? sessions.LightweightSession() : sessions.LightweightSession(tenant))
         {
             var events = EventSessionAccess.EventOperationsOf(session);
             foreach (var saga in completed)
@@ -173,7 +175,7 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaHistoryDi
             await session.SaveChangesAsync(ct).ConfigureAwait(false);
         }
 
-        await using (var session = sessions.LightweightSession())
+        await using (var session = tenant == null ? sessions.LightweightSession() : sessions.LightweightSession(tenant))
         {
             session.DeleteWhere<TSaga>(x => x.CompletedAt != null && x.CompletedAt < completedBefore);
             await session.SaveChangesAsync(ct).ConfigureAwait(false);
