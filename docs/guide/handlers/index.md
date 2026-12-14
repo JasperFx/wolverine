@@ -410,11 +410,16 @@ public static class ShipOrderHandler
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/CompoundHandlerSamples.cs#L28-L57' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_shiporderhandler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-::: warning
-You may need to use separate handlers for separate messages if you are wanting to use `Before/After/Validate/Load` methods that
-target a specific message type. Wolverine is not (yet) smart enough to filter out the application of the implied middleware by
-message type and may throw exceptions on code compilation in some cases. Again, the easy work around is to just use separate message
-handler types for different message types in this case.
+::: warning One handler per class when it uses middleware methods
+A `Before`, `Load`, `Validate`, `After`, `Finally` or `OnException` method (or a method marked `[WolverineBefore]`,
+`[WolverineAfter]` and the like) on a handler class applies to **every** handler in that class, not only to the one it was
+written for. Wolverine doesn't filter these methods by message type. So a `LoadAsync(GuestLeftHotel e)` next to a
+`Handle(ReviewGuestRosterRow row)` is woven into the `ReviewGuestRosterRow` handler too, where nothing can supply a
+`GuestLeftHotel`.
+
+Whenever a handler class uses these middleware methods, give each handler its own class. When one doesn't fit, code
+generation fails with a `HandlerClassMiddlewareMismatchException` <Badge type="tip" text="7.2" /> that names the
+middleware method and the handler it doesn't fit, instead of a bare `UnResolvableVariableException`.
 :::
 
 The naming conventions for what Wolverine will consider to be either a "before" or "after" method is shown below:
