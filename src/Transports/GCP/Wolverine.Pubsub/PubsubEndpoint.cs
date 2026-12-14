@@ -81,6 +81,17 @@ public class PubsubEndpoint : Endpoint<IPubsubEnvelopeMapper, PubsubEnvelopeMapp
     internal bool IsDeadLetter;
 
     /// <summary>
+    ///     GH-6563. Set by <see cref="PubsubTopicListenerConfiguration.ReceivedByPush" />: Pub/Sub pushes this endpoint's
+    ///     messages to the application over HTTP, so Wolverine provisions a push subscription for it and never a listener
+    /// </summary>
+    internal PubsubPushSubscription? Push { get; set; }
+
+    /// <summary>
+    ///     GH-6563. Pub/Sub pushes this endpoint's messages to the application, see <see cref="Push" />
+    /// </summary>
+    internal bool IsPushReceived => Push != null;
+
+    /// <summary>
     ///     GH-4615. When true, a competing-consumers listener provisions its own subscription per node, so every
     ///     node receives a copy of every message. False by default: all nodes share one subscription.
     /// </summary>
@@ -260,28 +271,9 @@ public class PubsubEndpoint : Endpoint<IPubsubEnvelopeMapper, PubsubEnvelopeMapp
 
         var topicName = TopicNameFor(clients.ProjectId);
 
-        try
-        {
-            await clients.PublisherApiClient.CreateTopicAsync(new Topic
-            {
-                TopicName = topicName,
-                MessageRetentionDuration = Server.Topic.Options.MessageRetentionDuration
-            });
-        }
-        catch (RpcException ex) when (ex.StatusCode == StatusCode.AlreadyExists)
-        {
-            logger.LogInformation("{Uri}: Google Cloud Platform Pub/Sub topic \"{Topic}\" already exists", Uri,
-                topicName);
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "{Uri}: Error trying to initialize Google Cloud Platform Pub/Sub topic \"{Topic}\"",
-                Uri, topicName);
+        await createTopicAsync(logger, clients, topicName, Server.Topic.Options.MessageRetentionDuration);
 
-            throw;
-        }
-
-        if (!IsListener && !IsDeadLetter)
+        if (!IsListener && !IsDeadLetter && !IsPushReceived)
         {
             return;
         }
@@ -292,6 +284,15 @@ public class PubsubEndpoint : Endpoint<IPubsubEnvelopeMapper, PubsubEnvelopeMapp
         }
 
         var subscriptionName = SubscriptionNameFor(clients.ProjectId);
+
+        // GH-6563. The dead-letter topic of a push subscription has to exist before the subscription can name it
+        var pushDeadLetterTopic = Push?.DeadLetterTopic is { } deadLetterTopic
+            ? ParseTopicName(deadLetterTopic, clients.ProjectId)
+            : null;
+        if (pushDeadLetterTopic != null)
+        {
+            await createTopicAsync(logger, clients, pushDeadLetterTopic, null);
+        }
 
         try
         {
@@ -322,6 +323,21 @@ public class PubsubEndpoint : Endpoint<IPubsubEnvelopeMapper, PubsubEnvelopeMapp
                 request.Filter = Server.Subscription.Options.Filter;
             }
 
+            // GH-6563. A push subscription instead of a pull subscription, with its dead-letter policy
+            if (Push != null)
+            {
+                request.PushConfig = Push.BuildPushConfig();
+
+                if (pushDeadLetterTopic != null)
+                {
+                    request.DeadLetterPolicy = new DeadLetterPolicy
+                    {
+                        DeadLetterTopic = pushDeadLetterTopic.ToString(),
+                        MaxDeliveryAttempts = Push.MaxDeliveryAttempts
+                    };
+                }
+            }
+
             await clients.SubscriberApiClient.CreateSubscriptionAsync(request);
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.AlreadyExists)
@@ -334,6 +350,31 @@ public class PubsubEndpoint : Endpoint<IPubsubEnvelopeMapper, PubsubEnvelopeMapp
             logger.LogError(ex,
                 "{Uri}: Error trying to initialize Google Cloud Platform Pub/Sub subscription \"{Subscription}\" to topic \"{Topic}\"",
                 Uri, subscriptionName, topicName);
+
+            throw;
+        }
+    }
+
+    private async Task createTopicAsync(ILogger logger, PubsubClientSet clients, TopicName topicName,
+        Google.Protobuf.WellKnownTypes.Duration? messageRetentionDuration)
+    {
+        try
+        {
+            await clients.PublisherApiClient!.CreateTopicAsync(new Topic
+            {
+                TopicName = topicName,
+                MessageRetentionDuration = messageRetentionDuration
+            });
+        }
+        catch (RpcException ex) when (ex.StatusCode == StatusCode.AlreadyExists)
+        {
+            logger.LogInformation("{Uri}: Google Cloud Platform Pub/Sub topic \"{Topic}\" already exists", Uri,
+                topicName);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "{Uri}: Error trying to initialize Google Cloud Platform Pub/Sub topic \"{Topic}\"",
+                Uri, topicName);
 
             throw;
         }
@@ -361,7 +402,7 @@ public class PubsubEndpoint : Endpoint<IPubsubEnvelopeMapper, PubsubEnvelopeMapp
                 await _transport.PublisherApiClient.GetTopicAsync(Server.Topic.Name);
             }
 
-            if (IsListener || IsDeadLetter)
+            if (IsListener || IsDeadLetter || IsPushReceived)
             {
                 await _transport.SubscriberApiClient.GetSubscriptionAsync(Server.Subscription.Name);
             }
@@ -419,7 +460,7 @@ public class PubsubEndpoint : Endpoint<IPubsubEnvelopeMapper, PubsubEnvelopeMapp
     {
         if (IsExistingSubscription) { return; }
 
-        if (_transport.SubscriberApiClient is not null && IsListener)
+        if (_transport.SubscriberApiClient is not null && (IsListener || IsPushReceived))
         {
             await _transport.SubscriberApiClient.DeleteSubscriptionAsync(Server.Subscription.Name);
         }
@@ -753,9 +794,14 @@ public class PubsubEndpoint : Endpoint<IPubsubEnvelopeMapper, PubsubEnvelopeMapp
         }
     }
 
+    // GH-6560. Under the serverless modes the listener never starts, so nothing requeues through it: a requeue of a
+    // pushed message answers the push with the retry status and Pub/Sub redelivers the original to that subscription
+    // alone, and a requeue in a durability pass leaves the inbox row. NativeAck could not be applied there anyway,
+    // because ServerlessWithOutbox makes the endpoint Durable
     private bool requeuePublishesToTopic()
     {
-        return IsListener && !IsDeadLetter && Role != EndpointRole.System && Mode != EndpointMode.NativeAck;
+        return IsListener && !IsDeadLetter && Role != EndpointRole.System && Mode != EndpointMode.NativeAck &&
+               !listenersNeverStart;
     }
 
     private string requeuesFanOutMessage()

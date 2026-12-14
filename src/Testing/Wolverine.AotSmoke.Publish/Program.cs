@@ -34,6 +34,11 @@ var builder = Host.CreateDefaultBuilder(args)
         // actually sent, the route construction is the thing under test.
         opts.PublishAllMessages().ToPort(59_999);
 
+        // GH-6566. What a Native AOT application sending over a transport needs: every message type it sends in a source
+        // generated context. Without it this host now refuses to start, naming the three types below, because each would
+        // fail on its first send -- reflection-based System.Text.Json is off in a native image.
+        opts.UseSystemTextJsonForSerialization(AotPublishJsonContext.Default);
+
         if (!isCli)
         {
             opts.CodeGeneration.TypeLoadMode = TypeLoadMode.Static;
@@ -170,3 +175,9 @@ public static class AotPublishResponseAwareHandler
 // `codegen write` now emits those roots into Internal/Generated/ (four since GH-4848 de-genericized the
 // routers and the two closed instantiations stopped existing), so this project asserts the emitted
 // version works by having none of its own.
+
+// GH-6566. The messages this host routes to its TCP endpoint
+[System.Text.Json.Serialization.JsonSerializable(typeof(AotPublishPing))]
+[System.Text.Json.Serialization.JsonSerializable(typeof(AotPublishResponseAwarePing))]
+[System.Text.Json.Serialization.JsonSerializable(typeof(AotPublishResponseMarker))]
+internal partial class AotPublishJsonContext : System.Text.Json.Serialization.JsonSerializerContext;

@@ -577,6 +577,24 @@ public class MarkItemReady
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/OrderEventSourcingSample/Alternatives/Signatures.cs#L11-L21' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_markitemready_with_explicit_identity' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+In full, `[AggregateHandler]` and `[DeciderFunction]` read the aggregate's identity the way `[WriteAggregate]` and
+`[WriteModel]` do <Badge type="tip" text="7.2" />:
+
+1. a member marked with `[Identity]`, whatever its type;
+2. a member named `{aggregate}Id`, then a member named `Id`, either one only when its type is the stream's identity
+   type. A strong typed identifier and the `Guid` or `string` it wraps both count, as does `TId?`;
+3. the only member of the aggregate's strong typed identifier type.
+
+So `RegisterChargingStation(Guid Id, string ChargingStationId)` on a string-keyed `ChargingStation` reads
+`ChargingStationId`, whichever of the two it declares first, and `RecordReading(string OrderId, Guid Id)` on a
+Guid-keyed `Order` reads `Id`.
+
+::: warning
+Before 7.2, `[AggregateHandler]` and `[DeciderFunction]` took the first member named `{aggregate}Id` or `Id` in the
+order the command declares them, whatever its type. A command carrying both now reads `{aggregate}Id`, and a member of
+the wrong type is passed over.
+:::
+
 ## Validation <Badge type="tip" text="4.8" />
 
 Every possible attribute for triggering the "aggregate handler workflow" includes support for data requirements as

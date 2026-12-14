@@ -64,6 +64,14 @@ public record CritterStackActOutcome(
     public IReadOnlyList<object> MessagesSent { get; init; } = Array.Empty<object>();
 
     /// <summary>
+    /// GH-6557. Failures an error policy disposed of while the act ran, leaving the act itself succeeding: a message
+    /// discarded by <c>OnException&lt;T&gt;().Discard()</c>, or dead-lettered while dead letters do not fail the act.
+    /// The refusal steps judge these when the act raised nothing. Always empty for a store-only act: nothing tracked
+    /// the messages. A scenario backed by a message bus fills it.
+    /// </summary>
+    public IReadOnlyList<HandledFailure> HandledFailures { get; init; } = Array.Empty<HandledFailure>();
+
+    /// <summary>
     /// Whether the act's events carry the Dynamic Consistency Boundary tags they were appended with. A store-only
     /// act reads its events back from the store asking for their tags (<c>EventQuery.IncludeTags</c>, JasperFx 3.20),
     /// so this is true whenever the store returned them (GH-6238). False only when a read-back event came back
@@ -82,3 +90,13 @@ public record CritterStackActOutcome(
     /// <summary>bobcat#504. The store <paramref name="event" /> came from, or null when <see cref="StoreByEvent" /> does not say.</summary>
     public IEventStore? StoreOf(IEvent @event) => StoreByEvent.TryGetValue(@event, out var store) ? store : null;
 }
+
+
+/// <summary>
+/// GH-6557. A failure an error policy handled while an act ran: the exception a message failed with, and what the
+/// policy did with the message.
+/// </summary>
+/// <param name="Exception">The exception the message's handling failed with.</param>
+/// <param name="Disposition">What the error policy did with the message: <c>discarded</c> or <c>dead-lettered</c>.</param>
+/// <param name="Message">The message that failed, when it is known.</param>
+public sealed record HandledFailure(Exception Exception, string Disposition, object? Message = null);

@@ -118,6 +118,11 @@ public partial class WolverineRuntime
             _runtime.DiscardedEnvelope(envelope);
         }
 
+        public void DiscardedEnvelope(Envelope envelope, Exception exception)
+        {
+            _runtime.DiscardedEnvelope(envelope, exception);
+        }
+
         public void Requeued(Envelope envelope)
         {
             _runtime.Requeued(envelope);

@@ -29,7 +29,8 @@ namespace Wolverine.Persistence.Sagas;
 /// at runtime, so any duplication here points at a duplicate
 /// <c>IPersistenceFrameProvider</c> registration upstream.
 /// </remarks>
-internal sealed class AggregateSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaIdleDiagnostics, ISagaHistoryDiagnostics, IDisposable
+internal sealed class AggregateSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaIdleDiagnostics, ISagaHistoryDiagnostics,
+    ISagaKnownTenants, IDisposable
 {
     private readonly IReadOnlyList<ISagaStoreDiagnostics> _children;
     private readonly SemaphoreSlim _routeLock = new(1, 1);
@@ -218,6 +219,16 @@ internal sealed class AggregateSagaStoreDiagnostics : ISagaStoreDiagnostics, ISa
         if (!routes.TryGetValue(sagaTypeName, out var child)) return 0;
 
         return await child.CountSagasAsync(sagaTypeName, tenantId, ct).ConfigureAwait(false);
+    }
+
+    // GH-6534 / GH-6535: the tenants a storage keeps apart without a message database of their own route the same way
+
+    public async Task<IReadOnlyList<string>> KnownTenantsAsync(string sagaTypeName, CancellationToken ct)
+    {
+        var routes = await ensureRoutesAsync(ct).ConfigureAwait(false);
+        return routes.TryGetValue(sagaTypeName, out var child) && child is ISagaKnownTenants known
+            ? await known.KnownTenantsAsync(sagaTypeName, ct).ConfigureAwait(false)
+            : [];
     }
 
     // GH-5558: idle diagnostics route like everything else, to the storage that owns the saga type

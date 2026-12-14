@@ -75,6 +75,11 @@ internal class LoadDocumentFrame : AsyncFrame, IBatchableFrame
 
     public Variable Saga { get; }
 
+    // GH-6572. An [Entity] document is loaded by this frame as well as a saga, so the comment says which
+    private string loadComment => Saga.VariableType.CanBeCastTo<Saga>()
+        ? "Try to load the existing saga document"
+        : "Try to load the entity document";
+
     /// <summary>
     ///     GH-6255. Resolve an actor: the copy its slot keeps in memory, or else the stored document
     /// </summary>
@@ -115,7 +120,7 @@ internal class LoadDocumentFrame : AsyncFrame, IBatchableFrame
         }
         else if (_batchQueryItem == null)
         {
-            writer.WriteComment("Try to load the existing saga document");
+            writer.WriteComment(loadComment);
             writer.Write(
                 $"var {Saga.Usage} = await {_session!.Usage}.LoadAsync<{Saga.VariableType.FullNameInCode()}>({_sagaId.Usage}, {_cancellation!.Usage}).ConfigureAwait(false);");
         }
@@ -161,7 +166,7 @@ internal class LoadDocumentFrame : AsyncFrame, IBatchableFrame
         }
         else if (_batchQueryItem == null)
         {
-            writer.WriteComment("Try to load the existing saga document");
+            writer.WriteComment(loadComment);
             writer.WriteLine($"let! {Saga.Usage} = {load}");
         }
         else

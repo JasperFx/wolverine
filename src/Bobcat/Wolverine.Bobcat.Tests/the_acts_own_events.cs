@@ -25,6 +25,10 @@ public record OpenTab(string Name);
 public record CloseTab(Guid TabId);
 public record ArchiveTab(Guid TabId);
 
+// GH-6556: an act whose own handler appends nothing, with a cascade that does, and one that appends nothing anywhere
+public record ForwardToArchive(Guid TabId);
+public record NoteTab(Guid TabId);
+
 public record TabOpened(string Name);
 public record TabClosed;
 public record TabArchived;
@@ -54,6 +58,12 @@ public static class TabHandlers
         ArchiveTab command,
         [WriteModel(nameof(ArchiveTab.TabId))] IEventStream<Tab> tab)
         => tab.AppendOne(new TabArchived());
+
+    public static ArchiveTab Handle(ForwardToArchive command) => new(command.TabId);
+
+    public static void Handle(NoteTab command)
+    {
+    }
 }
 
 public abstract class TabHost : IAsyncLifetime
@@ -244,6 +254,33 @@ public abstract class the_acts_own_events<THost>(THost app) : WolverineSpec(app.
 
         ThenEmitted(new TabOpened("the regulars"));
         Scenario.LastAct.AllNewEvents.Count.ShouldBe(1);
+    }
+
+    // GH-6556: an automation's "then: nothing" counts what its cascade appended, where ThenNoEvents counts the act's own
+    [Fact]
+    public async Task nothing_caused_judges_what_the_cascade_appended_too()
+    {
+        var theTab = Guid.CreateVersion7();
+        await GivenEvents<Tab>(theTab, new TabOpened("the regulars"));
+
+        await WhenReceived(new ForwardToArchive(theTab));
+
+        // The act's own handler appended nothing; the ArchiveTab it cascaded into did
+        ThenNoEvents();
+        var failure = Should.Throw<SpecificationFailedException>(() => ThenNothingCaused());
+        failure.Message.ShouldStartWith("Expected the act and its cascades to append no events, but they appended");
+        failure.Message.ShouldContain("TabArchived");
+    }
+
+    [Fact]
+    public async Task nothing_caused_passes_when_nothing_anywhere_was_appended()
+    {
+        var theTab = Guid.CreateVersion7();
+        await GivenEvents<Tab>(theTab, new TabOpened("the regulars"));
+
+        await WhenReceived(new NoteTab(theTab));
+
+        ThenNothingCaused();
     }
 
     [Fact]

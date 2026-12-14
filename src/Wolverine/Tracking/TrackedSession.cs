@@ -135,7 +135,7 @@ internal partial class TrackedSession : ITrackedSession
             return false;
         }
 
-        if (isIgnoredMessageType(messageType) || _ignoreEnvelopeRules.Any(x => x(envelope)) ||
+        if (isFromBeforeTheSession(envelope) || isIgnoredMessageType(messageType) || _ignoreEnvelopeRules.Any(x => x(envelope)) ||
             (_applyHostRules && _hostRules.Any(rules => rules.EnvelopeRules.Any(x => x(envelope)))))
         {
             _ignoredEnvelopeIds.TryAdd(envelope.Id, 0);
@@ -144,6 +144,37 @@ internal partial class TrackedSession : ITrackedSession
         }
 
         return false;
+    }
+
+    // GH-6555. IgnoreEnvelopesFromBeforeTheSession(): when the session started, on the real clock an envelope's SentAt is
+    // stamped from, and the conversations of the envelopes it ignored for being older, whose cascades it ignores too
+    private bool _ignoreFromBeforeTheSession;
+    private DateTimeOffset _startedAt = DateTimeOffset.MinValue;
+    private readonly ConcurrentDictionary<Guid, byte> _conversationsFromBefore = new();
+
+    /// <summary>
+    /// GH-6555. Ignore every envelope sent before the session started, and what its handling cascades into
+    /// </summary>
+    public void IgnoreEnvelopesFromBeforeTheSession()
+    {
+        _ignoreFromBeforeTheSession = true;
+    }
+
+    private bool isFromBeforeTheSession(Envelope envelope)
+    {
+        if (!_ignoreFromBeforeTheSession) return false;
+
+        // A cascade carries its parent's conversation, or the parent's id when the parent began one
+        if (envelope.ConversationId != Guid.Empty && _conversationsFromBefore.ContainsKey(envelope.ConversationId))
+        {
+            return true;
+        }
+
+        if (envelope.SentAt == default || envelope.SentAt >= _startedAt) return false;
+
+        _conversationsFromBefore.TryAdd(envelope.Id, 0);
+        if (envelope.ConversationId != Guid.Empty) _conversationsFromBefore.TryAdd(envelope.ConversationId, 0);
+        return true;
     }
 
     /// <summary>
@@ -368,7 +399,10 @@ internal partial class TrackedSession : ITrackedSession
 
     public IReadOnlyList<Exception> AllExceptions()
     {
+        // GH-6557. A Discarded record carries the exception an error policy discarded its message for, which is an
+        // outcome the policy chose, not an exception detected
         return _envelopes.SelectMany(x => x.Records)
+            .Where(x => x.MessageEventType != MessageEventType.Discarded)
             .Select(x => x.Exception).Where(x => x != null).Concat(exceptionsSnapshot())
             .Distinct().ToList()!;
     }
@@ -418,6 +452,7 @@ internal partial class TrackedSession : ITrackedSession
         replayed.AssertNoTimeout = AssertNoTimeout;
         replayed._otherHosts.AddRange(_otherHosts);
         replayed.clock = clock;
+        replayed._ignoreFromBeforeTheSession = _ignoreFromBeforeTheSession;
         
         return trackedSessionConfiguration.ExecuteAndWaitAsync(c => ReplayAll(c, records, playInline));
     }
@@ -467,6 +502,7 @@ internal partial class TrackedSession : ITrackedSession
         replayed._otherHosts.AddRange(_otherHosts);
         replayed.clock = current;
         replayed._carried = pending;
+        replayed._ignoreFromBeforeTheSession = _ignoreFromBeforeTheSession;
 
         return await configuration.ExecuteAndWaitAsync(c => replayed.playWindowAsync(c, windowEnd, playInline));
     }
@@ -588,6 +624,13 @@ internal partial class TrackedSession : ITrackedSession
         }
 
         return null;
+    }
+
+    // GH-6542. Envelope.IsScheduledForLater, on the session's clock
+    private bool isScheduledForLater(Envelope envelope)
+    {
+        if (envelope.Status == EnvelopeStatus.Scheduled) return true;
+        return envelope.ScheduledTime is { } time && dueAtOf(time) > clock.Now;
     }
 
     // An absolute scheduled time, on the session's clock
@@ -972,6 +1015,10 @@ internal partial class TrackedSession : ITrackedSession
         };
         record.DueAt = dueAtOf(envelope);
 
+        // GH-6542. Judged on the session's clock, as DueAt is: a ScheduledTime comes from the application's clock
+        // (GH-6174), so judged on the real clock, a native scheduled send under a clock pinned in the past was only Sent
+        record.WasScheduled = isScheduledForLater(envelope);
+
         if (AlwaysTrackExternalTransports || _otherHosts.Any())
         {
             history.RecordCrossApplication(record);
@@ -983,7 +1030,8 @@ internal partial class TrackedSession : ITrackedSession
 
         foreach (var condition in _conditions) condition.Record(record);
 
-        if (ex != null)
+        // GH-6557. Not a Discarded record's: see AllExceptions()
+        if (ex != null && eventType != MessageEventType.Discarded)
         {
             lock (_exceptions)
             {

@@ -191,7 +191,11 @@ public static class WolverineOptionsMartenExtensions
             {
                 StorageProbe = Persistence.Sagas.MartenSagaStorageProbe.Probe,
                 // GH-6513: off for every database-per-tenant style, so there is no default tenant to count
-                HasDefaultTenant = store.Options.Advanced.DefaultTenantUsageEnabled
+                HasDefaultTenant = store.Options.Advanced.DefaultTenantUsageEnabled,
+                // GH-6540: a named tenant is refused where the store cannot scope to it. GH-6534: conjoined tenants are
+                // counted and swept one by one
+                ScopesTenants = Persistence.Sagas.MartenSagaTenancy.ScopesTenants(store),
+                KnownTenants = Persistence.Sagas.MartenSagaTenancy.KnownTenants(store)
             };
         });
 

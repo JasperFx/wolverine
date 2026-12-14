@@ -271,8 +271,21 @@ public sealed partial class WolverineRuntime : IWolverineRuntime, IWolverineRunt
     /// <summary>
     /// GH-6187. The messages this process handed to a broker to schedule natively and that are not due yet
     /// </summary>
-    internal NativeScheduledMessages NativeScheduled =>
-        _nativeScheduled ??= new NativeScheduledMessages(DurabilitySettings, Logger, () => Storage.NativeScheduledMessages);
+    /// <remarks>
+    /// GH-6525. A registry, not a cache: built once with a CAS, because a second instance built by a concurrent first
+    /// scheduled send would hold messages that cancelling, rescheduling and querying never see
+    /// </remarks>
+    internal NativeScheduledMessages NativeScheduled
+    {
+        get
+        {
+            var existing = Volatile.Read(ref _nativeScheduled);
+            if (existing != null) return existing;
+
+            var built = new NativeScheduledMessages(DurabilitySettings, Logger, () => Storage.NativeScheduledMessages);
+            return Interlocked.CompareExchange(ref _nativeScheduled, built, null) ?? built;
+        }
+    }
 
     /// <inheritdoc />
     public Task<Wolverine.Persistence.Durability.ScheduledMessageManagement.ScheduledMessageResults> QueryScheduledAsync(

@@ -163,8 +163,14 @@ public static class SagaUndo
     /// A reply that carries a sequential unwind's undo entry -- Wolverine's acknowledgement, the business reply the saga
     /// named, or the undo message's fault -- becomes the <see cref="UndoReply{TSaga}" /> its saga's chain handles
     /// </summary>
-    [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "UndoReply<T> closed over a saga type rooted by handler discovery.")]
-    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Fault<T>.Exception, a public member of Wolverine's own Fault<T>.")]
+    // GH-6568. The Roslyn analyzer and ILC disagree about this method. The analyzer reports the GetProperty() over
+    // GetType() as IL2075 and cannot see that the Type handed to Activator.CreateInstance came out of a dictionary;
+    // ILC reports that call as IL2067, the "out" parameter of ConcurrentDictionary.TryGetValue having no annotation.
+    // This used to suppress IL2072, which neither raises here, so ILC's IL2067 reached every Native AOT publish.
+    [UnconditionalSuppressMessage("Trimming", "IL2067",
+        Justification = "UndoReply<TSaga> over a concrete CompensatingSaga, closed in ReplyTypeFor() when handler discovery builds the saga's own chain for it. That makes it a message type of that chain, so the generated AotRoots block names it with DynamicallyAccessedMemberTypes.All (HandlerRegistryCodeFile.rootedTypes), which keeps the constructor this calls. TSaga is always a class, so the closed type shares canonical code.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "Fault<T>.Exception, a public property of Wolverine's own Fault<T>, read only when FaultMessageType() says the message is one. Best effort by design: were the property's metadata trimmed, GetProperty() returns null and the failure is read from the fault's headers instead, by the branch below.")]
     internal static bool TryConvertToUndoReply(Envelope envelope)
     {
         if (!envelope.HasHeaders || !envelope.Headers.TryGetValue(EntryHeader, out var value) || value == null) return false;

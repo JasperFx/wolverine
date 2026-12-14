@@ -92,6 +92,15 @@ public interface IMessageTracker
     void DiscardedEnvelope(Envelope envelope);
 
     /// <summary>
+    ///     GH-6557. Called when an error policy discards a received envelope whose handling failed with
+    ///     <paramref name="exception" />, as <c>OnException&lt;T&gt;().Discard()</c> does. A tracked session records the
+    ///     exception on the discard, without counting it as an exception detected
+    /// </summary>
+    /// <param name="envelope"></param>
+    /// <param name="exception"></param>
+    void DiscardedEnvelope(Envelope envelope, Exception exception) => DiscardedEnvelope(envelope);
+
+    /// <summary>
     /// Called when Wolverine marks an envelope as needing to be requeued
     /// </summary>
     /// <param name="envelope"></param>
