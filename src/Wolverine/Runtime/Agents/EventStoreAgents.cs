@@ -37,6 +37,17 @@ public class EventStoreAgents : IAsyncDisposable
     // GH-3216.
     private ImHashMap<string, ShardName> _shardNames = ImHashMap<string, ShardName>.Empty;
 
+    // GH-6528. CAS, so two agent-list builds running at once never lose each other's shard names
+    private void rememberShardName(ShardName shardName)
+    {
+        while (true)
+        {
+            var current = Volatile.Read(ref _shardNames);
+            var next = current.AddOrUpdate(shardName.RelativeUrl, shardName);
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _shardNames, next, current), current)) return;
+        }
+    }
+
     private IReadOnlyList<ShardName>? _projectionShardNames;
 
     /// <summary>
@@ -233,13 +244,13 @@ public class EventStoreAgents : IAsyncDisposable
                              .Distinct(StringComparer.OrdinalIgnoreCase))
                 {
                     var tenantShard = shardName.ForTenant(tenantId);
-                    _shardNames = _shardNames.AddOrUpdate(tenantShard.RelativeUrl, tenantShard);
+                    rememberShardName(tenantShard);
                     list.Add(EventSubscriptionAgentFamily.UriFor(_store.Identity, id, tenantShard));
                 }
             }
             else
             {
-                _shardNames = _shardNames.AddOrUpdate(shardName.RelativeUrl, shardName);
+                rememberShardName(shardName);
                 list.Add(EventSubscriptionAgentFamily.UriFor(_store.Identity, id, shardName));
             }
         }

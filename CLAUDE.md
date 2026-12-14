@@ -186,7 +186,7 @@ For any dictionary lookup where performance matters — per-message work, per-En
 If a hot path is paying for **mutation** (not lookup), the right fix is **pre-population at bootstrap** — typically inside the relevant `chain.Compile()` or `WolverineRuntime.HostService.StartAsync()` path — so steady-state runtime sees pure reads. Keep the `ImHashMap` field type.
 
 Examples in the codebase:
-- `WolverineMessageNaming._typeNames` (`src/Wolverine/Util/WolverineMessageNaming.cs:140`) — pre-populated via `PrepopulateCache(IEnumerable<Type>)` at startup.
+- `WolverineMessageNaming._state.Names` (`src/Wolverine/Util/WolverineMessageNaming.cs:179`) — swapped by CAS together with the naming strategies (GH-6528), pre-populated via `PrepopulateCache(IEnumerable<Type>)` at startup.
 - `HandlerGraph._chains` / `_handlers` (`src/Wolverine/Runtime/Handlers/HandlerGraph.cs:41,43`) — built once in `Compile()`.
 - `Endpoint._serializers` (`src/Wolverine/Configuration/Endpoint.cs:185`) — `Endpoint.Compile()` pre-seeds the map with every globally-registered content type (`Endpoint.cs:524-537`), so `TryFindSerializer` (`Endpoint.cs:593-613`) is a pure lock-free read on the hot path; an unregistered content type falls back to `Runtime.Options.TryFindSerializer` without mutating the endpoint cache.
 
