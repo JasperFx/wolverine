@@ -1336,10 +1336,15 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// </summary>
     internal bool HasInboxHeartbeat => _heartbeat != null;
 
-    internal bool AnswersTo(Uri address) => address == Uri || address == AlsoReleaseIncomingAt;
+    internal bool AnswersTo(Uri address) => address == Uri || address == AlsoReleaseIncomingAt ||
+                                            AlsoReleaseIncomingAtListenOnlySlots.Contains(address);
 
-    private IReadOnlyList<Uri> releaseAddresses() =>
-        AlsoReleaseIncomingAt == null ? [Uri] : [Uri, AlsoReleaseIncomingAt];
+    private IReadOnlyList<Uri> releaseAddresses()
+    {
+        if (AlsoReleaseIncomingAt == null) return [Uri];
+        if (AlsoReleaseIncomingAtListenOnlySlots.Count == 0) return [Uri, AlsoReleaseIncomingAt];
+        return [Uri, AlsoReleaseIncomingAt, ..AlsoReleaseIncomingAtListenOnlySlots];
+    }
 
     /// <summary>
     /// The drain's release, once nothing this receiver was running is still running. The blanket release by
@@ -1611,6 +1616,14 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     internal Uri? AlsoReleaseIncomingAt { get; set; }
 
     /// <summary>
+    /// GH-6502. On a global partition's companion queue with listen-only slot sets (GH-6499), the addresses of the
+    /// listen-only slots with the same index. Rows that arrived through them are written at their own addresses and
+    /// executed here, so they are released alongside <see cref="AlsoReleaseIncomingAt"/>, the publish target's slot.
+    /// Only consulted when <see cref="AlsoReleaseIncomingAt"/> is set. Empty everywhere else
+    /// </summary>
+    internal IReadOnlyList<Uri> AlsoReleaseIncomingAtListenOnlySlots { get; set; } = [];
+
+    /// <summary>
     /// The blanket release of this receiver's addresses. False when it could not be made.
     /// </summary>
     private async Task<bool> releaseIncomingAsync(int attempts = MaxReleaseRetries)
@@ -1626,6 +1639,12 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             var alsoReleaseAt = AlsoReleaseIncomingAt;
             released &= await executeWithRetriesAsync(
                 () => _inbox.ReleaseIncomingAsync(_settings.AssignedNodeNumber, alsoReleaseAt), attempts).ConfigureAwait(false);
+
+            foreach (var listenOnlySlot in AlsoReleaseIncomingAtListenOnlySlots)
+            {
+                released &= await executeWithRetriesAsync(
+                    () => _inbox.ReleaseIncomingAsync(_settings.AssignedNodeNumber, listenOnlySlot), attempts).ConfigureAwait(false);
+            }
         }
 
         return released;

@@ -396,6 +396,9 @@ public class EndpointCollection : IEndpointCollection
 
         return allEndpoints
             .Where(x => x is { IsListener: true, ListenerScope: ListenerScope.Exclusive } and not LocalQueue)
+            // GH-6501. A listen-only global partition slot has no agent of its own: it follows the publish target's
+            // slot with the same index, whose agent starts and stops it on the same node
+            .Where(x => !x.IsListenOnlyGlobalPartitionSlot)
             .ToList();
     }
 
@@ -561,9 +564,13 @@ public class EndpointCollection : IEndpointCollection
             return slotUri;
         }
 
+        // GH-6499. With listen-only slot sets, slot i of several transports bridges into the same companion queue.
+        // The publish target's slot answers for it, since that is where this application sends the partition's messages
         slotUri = localQueueUri.Scheme == TransportConstants.Local
             ? _options.Transports.AllEndpoints()
-                .FirstOrDefault(x => x.GlobalPartitionLocalQueueUri == localQueueUri)?.Uri
+                .Where(x => x.GlobalPartitionLocalQueueUri == localQueueUri)
+                .OrderBy(x => x.IsListenOnlyGlobalPartitionSlot ? 1 : 0)
+                .FirstOrDefault()?.Uri
             : null;
 
         _globalPartitionSlots = _globalPartitionSlots.AddOrUpdate(localQueueUri, slotUri);

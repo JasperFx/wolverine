@@ -877,11 +877,13 @@ A couple of transport-specific notes:
 
 ### One Slot Transport per Topology <Badge type="tip" text="7.1" />
 
-A global partitioned topology has exactly one slot transport: every message it publishes or re-routes goes to that
-transport's slots. Calling a second `UseSharded...()` method on the same topology -- say `UseShardedRabbitQueues()`
-and then `UseShardedAzureServiceBusQueues()` -- throws at configuration time, naming both transports. Before 7.1 the
-second call silently replaced the first, so all traffic went to whichever transport was declared last while the
-first transport's slots kept listening for messages nothing sent them.
+A global partitioned topology has exactly one slot transport that it publishes to: every message it publishes or
+re-routes goes to that transport's slots. Calling a second `UseSharded...()` method on the same topology -- say
+`UseShardedRabbitQueues()` and then `UseShardedAzureServiceBusQueues()` -- throws at configuration time, naming both
+transports, unless the topology opts in to
+[listening on more than one transport](#listening-on-more-than-one-transport). Before 7.1 the second call silently
+replaced the first, so all traffic went to whichever transport was declared last while the first transport's slots
+kept listening for messages nothing sent them.
 
 To partition on more than one transport, declare one `GlobalPartitioned()` topology per transport, and give each
 one the handler types it runs with `HandledBy()`, as in
@@ -902,6 +904,60 @@ opts.MessagePartitioning.GlobalPartitioned(topology =>
     topology.HandledBy<BillingHandler>();
 });
 ```
+
+### Listening on More than One Transport <Badge type="tip" text="7.1.1" />
+
+Sometimes an application has to *listen* on the slots of several transports while it only *publishes* to one. The
+case this exists for is a monitoring console such as CritterWatch: each monitored service publishes straight to the
+slots on its own broker, so the console listens on the RabbitMQ, Amazon SQS and Azure Service Bus slots at once,
+runs the same handlers whichever transport a message arrived on, and publishes and re-routes to just one of them.
+
+Call `AllowListenOnlySlots()` on the topology **before** the second `UseSharded...()` call. Every earlier slot set
+then becomes **listen-only**, and the **last** call is the slot set the topology publishes and re-routes to:
+
+```csharp
+opts.MessagePartitioning.GlobalPartitioned(topology =>
+{
+    topology.MessagesImplementing<ITelemetryMessage>();
+
+    topology.AllowListenOnlySlots();
+
+    // Listen-only: services on these brokers publish straight to these slots
+    topology.UseShardedRabbitQueues("critterwatch", 5);
+    topology.UseShardedAzureServiceBusQueues("critterwatch", 5);
+
+    // Declared last, so this is where the console publishes and re-routes
+    topology.UseShardedAmazonSqsQueues("critterwatch", 5);
+});
+```
+
+A listen-only slot set:
+
+* **listens on the same node as the publish target's slots.** Ownership is per slot *index*: only the publish
+  target's slots have exclusive-listener agents, and the node the leader gives slot *i* to listens on slot *i* of
+  every transport. A handoff moves all of them together. Slot *i* of every transport is bridged into the same
+  companion local queue *i*, so a group's messages run in one partition, on one node, whichever transport they
+  arrived on.
+* **is never published or re-routed to.** Messages the application publishes, and messages
+  [re-routed](#bounding-re-routes) from a listener outside the topology, go only to the last set's slots. The
+  re-route cool-down applies to that transport.
+* **is drained with the publish target's slot.** When a node gives up slot *i*, the listen-only slots stop taking in
+  messages first, then the publish target's slot stops and drains the companion queue. The drain releases what it
+  did not finish at the companion queue's address, at the publish target's slot address and at every listen-only
+  slot's address. A message that arrived through a listen-only slot is stored at that slot's address, so it is
+  handed over too. Which listener happens to start first or last makes no difference to these addresses.
+
+Every slot set must have the **same number of slots**, because slot *i* of each one is partition *i*. A mismatch
+throws at configuration time, naming both slot sets, and so does declaring the same slot set twice.
+
+With [native acks](#native-ack-global-partitioning) there is no companion local queue to bridge into, so each
+listen-only slot does what the publish target's slots do: it shards by group id right there and settles its own
+broker deliveries. They still follow the publish target's slot with their index onto one node, so a group is never
+processed on two nodes at once. The slot counts must still match. Call `ProcessInParallelWithNativeAcks()` before or
+after the `UseSharded...()` calls.
+
+If each transport's messages need *different* handlers, declare one topology per transport with `HandledBy()`
+instead, as shown above.
 
 ### Example with RabbitMQ
 
@@ -1222,6 +1278,8 @@ Wolverine validates global partitioning configuration at startup. It will throw 
 - No message type matching policies are configured
 - No external transport topology is configured
 - The external and local topologies have different shard counts
+- [Listen-only slot sets](#listening-on-more-than-one-transport) have a different number of slots from the
+  publish target
 - A message type published through more than one topology doesn't have each of its handler types declared on
   exactly one of them (see [One Message Type in Several Topologies](#one-message-type-in-several-topologies))
 
