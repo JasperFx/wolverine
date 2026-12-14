@@ -1656,6 +1656,58 @@ In the sample above, I'm bootstrapping the `IHost` for my production application
 all the external transports turned off in a way that's appropriate for integration testing
 message handlers within the main application.
 
+### Making Stubbed Sends Fail <Badge type="tip" text="7.2" />
+
+A stubbed external endpoint accepts every message sent to it, which is exactly what you want most of the time. To
+test what your application does when a broker is down -- above all that the [transactional outbox](/guide/durability/)
+keeps a message whose send failed and sends it later -- you can make the sends to particular stubbed endpoints fail,
+or hang like a broker that never answers:
+
+```cs
+using var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        opts.PublishMessage<OrderPlaced>().ToRabbitQueue("orders");
+
+        // Sends to this stubbed endpoint fail from the start
+        opts.StubAllExternalTransports(x => x.FailSendsTo(new Uri("rabbitmq://queue/orders")));
+    }).StartAsync();
+```
+
+The same switches work at runtime on a host whose external transports are stubbed, with either
+`StubAllExternalTransports()` or `DisableAllExternalWolverineTransports()`:
+
+```cs
+var orders = new Uri("rabbitmq://queue/orders");
+
+// Every send to the endpoint fails, with a SimulatedSendFailureException unless you pass an exception
+host.SimulateSendFailures(orders);
+
+// Or every send to it hangs until the sends are restored
+host.SimulateHungSends(orders);
+
+// Sends are accepted again, and hung sends finish as accepted
+host.RestoreSends(orders);
+host.RestoreAllSends();
+```
+
+Here's the whole outbox recovery under `DurabilityMode.ServerlessWithOutbox` in one test: the inline send fails, the
+outbox row is kept, and a [durability pass](/guide/serverless#the-durability-pass) sends it once the broker is back:
+
+```cs
+host.SimulateSendFailures(orders);
+
+// The inline send fails, and the message waits in the outbox
+await host.MessageBus().PublishAsync(new OrderPlaced(orderId));
+
+host.RestoreSends(orders);
+
+// A pass only takes outbox rows older than OutboxStaleTime, so in a test either set that
+// low or wait it out, then run the pass
+var report = await host.RunDurabilityPassAsync(30.Seconds());
+report.OutgoingSent.ShouldBe(1);
+```
+
 ## Resetting All Wolverine Storage in Tests <Badge type="tip" text="6.22" />
 
 If your application uses durable messaging and/or one of the

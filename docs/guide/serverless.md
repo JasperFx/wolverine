@@ -140,7 +140,7 @@ Here's what happens when a handler cascades a message in this mode:
 1. The outgoing message is persisted to the outbox inside the very same database transaction as the rest of the handler's work. The outbox row
    is marked as being owned by "any node" because there's no node record in this mode to own it
 2. After the transaction commits, Wolverine sends every outgoing message right then and there, inside the same request, and waits for the
-   sends to complete. There's no background sending agent to hand things off to. The messages are grouped by destination, and each group goes
+   sends to complete, for no longer than [`InlineSendTimeout`](#inlinesendtimeout). There's no background sending agent to hand things off to. The messages are grouped by destination, and each group goes
    out in as few round trips to the broker as its transport allows, in batches of the endpoint's `MessageBatchSize`. Different destinations
    are sent concurrently, but each destination keeps its order
 3. Wolverine deletes the outbox rows for the messages the broker actually accepted. If a transport only accepts part of a batch -- and SQS, SNS,
@@ -189,8 +189,30 @@ nothing would ever be listening for the reply anyway.
 
 The stale time matters here because a durability pass will only try to recover an outbox row once it's older than the stale time. That
 keeps a durability pass from racing a request that is still in the middle of sending that very message. 60 seconds lines up with Google Cloud
-Scheduler's one minute minimum and with typical broker SDK publish timeouts. You'd only get a duplicate message out of this if an inline send hangs
-for longer than the stale time, and Wolverine's at-least-once delivery already allows for that anyway.
+Scheduler's one minute minimum and with typical broker SDK publish timeouts. A request never waits on its inline sends for longer than
+[`InlineSendTimeout`](#inlinesendtimeout), which has to be shorter than the stale time, so a pass doesn't send a message that its request is still
+waiting on.
+
+### InlineSendTimeout <Badge type="tip" text="7.2" />
+
+With the broker down or slow, an inline send can take as long as the broker's client library does to give up, and the request waits on it the
+whole time. `DurabilitySettings.InlineSendTimeout` bounds that wait. It defaults to 10 seconds under `ServerlessWithOutbox`, or to half of
+`OutboxStaleTime` if that's shorter, and it's ignored in every other mode:
+
+```cs
+opts.Durability.Mode = DurabilityMode.ServerlessWithOutbox;
+
+// Optional. Give up on an inline send after 5 seconds
+opts.Durability.InlineSendTimeout = 5.Seconds();
+```
+
+When a destination doesn't accept its messages in time, Wolverine stops waiting on it, logs the failure, and the request returns. The outbox
+rows of those messages are left for the next durability pass to send, exactly as if the send had failed. Other destinations in the same request
+aren't held up by the slow one. The abandoned send may still get through to the broker, and then the pass sends that message a second time,
+which Wolverine's at-least-once delivery allows for.
+
+Wolverine refuses to start if you set `InlineSendTimeout` to zero or less, or to `OutboxStaleTime` or longer, because a pass could then send a
+row while the request that wrote it is still waiting on its send. Set it to `null` to turn the timeout off.
 
 ### InboxStaleTime
 
@@ -386,7 +408,7 @@ IAM or a function key already decides who can call it.
 
 ### From the Command Line
 
-Lastly, the `storage flush` command starts up your application, runs one durability pass, prints out a table of what it did, and shuts down. That's
+Lastly, the `storage flush` command starts up Wolverine, runs one durability pass, prints out a table of what it did, and shuts down. That's
 a good fit for a Cloud Run Job or a Kubernetes `CronJob`:
 
 ```bash
@@ -394,6 +416,9 @@ dotnet run -- storage flush --max-duration 30 --batch-size 500
 ```
 
 Both flags are optional (`-d` and `-b` for short). If any step fails, the command fails as well so that your job runner reports it.
+
+`storage flush` only starts the Wolverine runtime, not the rest of your application's hosted services, so it never starts the web server.
+It doesn't bind a port it has no use for, and it runs fine beside a live instance of the application on the same machine.
 
 ## Receiving Messages by Push
 
@@ -451,6 +476,22 @@ the broker's maximum delivery attempts higher than the number of attempts your W
 Wolverine's own dead letter storage ever gets a look at it.
 
 If you write your own `IPushEnvelopeMapper` for a broker that carries a delivery count, set `Envelope.Attempts = brokerDeliveryCount - 1` the same way.
+
+### Messages with Several Handler Types
+
+Since Wolverine 7.0 every handler type of a message type gets its own handler chain, and in the other durability modes a listener relays the
+message to a local queue per handler type. Neither the push receiver nor the durability pass has local queues to relay to, so instead a message
+with several handler types becomes one copy per handler type, each marked with the `wolverine-handler-type` header naming its handler type, and
+each copy is run, retried and dead-lettered on its own. With inbox deduplication each copy also gets its own inbox row, and a copy that fails for
+good is its own dead letter, so a dead letter tells you exactly which handler type failed.
+
+The push receiver runs every copy, and asks the broker to redeliver the message when any of them asked for a retry. Keep `DeduplicateWithInbox`
+on in that case. With it, a redelivery only runs the handler types that haven't succeeded yet. Without it, one handler type's failure runs all the
+other handler types again on every redelivery.
+
+A handler type that's [sticky](/guide/handlers/sticky) to the endpoint a message was pushed to runs there alone,
+just as it would on a listener at that endpoint. Every handler type runs when none is sticky to that endpoint. The durability pass always runs every
+handler type, because there's nothing in that mode to keep them apart.
 
 ### Deduplicating with the Inbox
 
@@ -513,17 +554,36 @@ settings, or `DefaultIncomingMessage<T>()` that you've configured on that endpoi
 Pub/Sub messages without a Wolverine message id get a stable id derived from the subscription and the Pub/Sub message id, so the inbox
 deduplication still recognizes a redelivery.
 
-::: warning
-Wolverine does not create push subscriptions for you. The push subscription that the push receiver depends on -- its push endpoint pointing at this
-route's public URL, the OIDC token and audience your authorization policy validates, the ack deadline, the retry policy, and the dead-letter policy
-recommended above -- has to be provisioned outside of Wolverine with Terraform, `gcloud`, Pulumi, or whatever you use for the rest of your Google
-Cloud infrastructure.
+<Badge type="tip" text="7.2" /> Declare each Pub/Sub endpoint that's pushed to your application with `ReceivedByPush()`, so that Wolverine knows
+it's never pulled from:
 
-Be careful with `AutoProvision()` on a push-receiving `ServerlessWithOutbox` host too. It creates every `ListenToPubsubTopic()` subscription as a *pull*
-subscription, in the default project and in every tenant project, and nothing ever pulls from those subscriptions in this mode. Wolverine leaves a
-subscription that already exists alone, so creating the push subscription first under the name Wolverine would use is one workaround. The simpler one
-is to not `AutoProvision()` the listener subscriptions on the push host at all. See [GH-5054](https://github.com/JasperFx/wolverine/issues/5054) for
-where this is headed.
+```cs
+opts.UsePubsub("your-project-id");
+
+opts.ListenToPubsubTopic("orders")
+    // The public URL of the push receiver's route, the dead-letter topic,
+    // and the deliveries Pub/Sub makes before it dead letters a message
+    .ReceivedByPush("https://orders-abc123-uc.a.run.app/pubsub/push", "orders-dead-letter", 10,
+        push => push.OidcToken = new PushConfig.Types.OidcToken
+        {
+            ServiceAccountEmail = "pubsub-push@your-project-id.iam.gserviceaccount.com",
+            Audience = "https://orders-abc123-uc.a.run.app"
+        });
+```
+
+An endpoint declared that way is never a listener, in any durability mode. When Wolverine provisions it, through `AutoProvision()` or
+`dotnet run -- resources setup`, it creates the topic, the dead-letter topic, and a *push* subscription pointing at that URL with the dead-letter
+policy, instead of a pull subscription. The subscription keeps the name a listener would use, so the push receiver still finds the endpoint by it.
+The push URL has to be the full public URL, because only your deployment knows the host name in front of the route you mapped with
+`MapPubsubPushReceiver()`.
+
+Wolverine doesn't grant Pub/Sub's own service account the permissions the dead-letter policy needs, to publish to the dead-letter topic and to
+subscribe to the subscription, so do that wherever you manage the rest of your Google Cloud IAM. A push subscription that already exists is left
+alone, so if you'd rather manage the push subscriptions entirely with Terraform, `gcloud`, or Pulumi, you still can.
+
+::: warning
+Without `ReceivedByPush()`, be careful with `AutoProvision()` on a push-receiving host. It creates every `ListenToPubsubTopic()` subscription as a
+*pull* subscription, in the default project and in every tenant project, and nothing ever pulls from those subscriptions under the serverless modes.
 :::
 
 ## Provisioning Broker Topology
@@ -547,6 +607,12 @@ Neither serverless mode starts any listeners, but the RabbitMQ transport still o
 default. Add `UseSenderConnectionOnly()` to your `UseRabbitMq()` configuration to skip that connection on every cold start.
 :::
 
+## Testing the Outbox Recovery
+
+You don't need a broker to prove that a message whose inline send failed is sent by the next durability pass. Stub the external transports and
+make the sends to the destination fail with `SimulateSendFailures()` (or hang with `SimulateHungSends()` to exercise `InlineSendTimeout`), then
+restore them and run a pass. See [Making Stubbed Sends Fail](/guide/testing#making-stubbed-sends-fail).
+
 ## Pre-Generate All Types
 
 The runtime code generation that Wolverine does comes with a potentially non-trivial "cold start" problem with its first
@@ -566,8 +632,8 @@ Just so you know going in, neither `Serverless` nor `ServerlessWithOutbox` suppo
   the message to an external broker. `ServerlessWithOutbox` replaces local queues with the inbox: a published or cascaded message this application
   handles is stored there and handled by the next durability pass, so expect latency up to your pass interval
 * Listeners on external brokers. See [Receiving Messages by Push](#receiving-messages-by-push) instead. Provisioning the listening side of a broker
-  still runs though, so `AutoProvision()` of Pub/Sub subscriptions creates pull subscriptions that nothing ever reads. The push subscriptions themselves
-  are provisioned outside of Wolverine, as described under [Google Pub/Sub Push Subscriptions](#google-pub-sub-push-subscriptions)
+  still runs though, so `AutoProvision()` of Pub/Sub listener subscriptions creates pull subscriptions that nothing ever reads. Declare pushed
+  Pub/Sub endpoints with `ReceivedByPush()` instead, as described under [Google Pub/Sub Push Subscriptions](#google-pub-sub-push-subscriptions)
 * Recurring scheduled messages. Use your cloud provider's scheduler to call an HTTP endpoint instead
 * Request/reply through a broker. `InvokeAsync<T>()` to a remote endpoint needs a listener to bring the reply back, and neither mode starts one, so
   Wolverine throws right away instead of running the remote handler and then waiting out the whole timeout. Request/reply over Wolverine's own

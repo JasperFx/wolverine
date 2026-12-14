@@ -200,6 +200,12 @@ internal class DurabilityPassInboxExecutor : IHandlerPipeline
     {
         var inbox = envelope.Store!.Inbox;
 
+        // GH-6583. The original is "executed" by turning it into its copies, which message tracking has to see, as it
+        // does for a partitioned slot's expansion (PartitionedGroupExecutor). Otherwise a tracked session waits on the
+        // original for good and never learns of the copies the pass runs next
+        var tracker = _runtime.MessageTracking;
+        tracker.ExecutionStarted(envelope);
+
         try
         {
             foreach (var copy in copies)
@@ -230,11 +236,18 @@ internal class DurabilityPassInboxExecutor : IHandlerPipeline
         }
         catch (Exception e)
         {
+            tracker.ExecutionFinished(envelope, e);
             _logger.LogError(e,
                 "Unable to replace inbox message {EnvelopeId} ({MessageType}) with one row per handler type in a durability pass. It is left in the inbox for a later pass",
                 envelope.Id, envelope.MessageType);
             return InboxExecutionOutcome.Failed;
         }
+
+        foreach (var copy in copies) tracker.Sent(copy);
+        tracker.ExecutionFinished(envelope);
+
+        // The original is done with: its row is marked handled, and the copies carry on
+        tracker.MessageSucceeded(envelope);
 
         return InboxExecutionOutcome.Expanded;
     }

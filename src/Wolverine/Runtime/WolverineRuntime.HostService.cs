@@ -203,6 +203,9 @@ public partial class WolverineRuntime
                 // GH-6242. A command started beside the running Balanced application joins with no workloads
                 Options.Durability.ApplyStartedBesideTheRunningApplication();
                 Options.Durability.ValidateWorkloads(Logger);
+
+                // GH-6562. An inline send timeout a durability pass could outrun, refused before anything is sent
+                Options.Durability.ValidateInlineSendTimeout();
                 Options.WarnIfDeafToAgentCommands(Logger);
             }
 
