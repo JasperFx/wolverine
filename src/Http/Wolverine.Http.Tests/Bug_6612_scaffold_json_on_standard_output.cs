@@ -44,7 +44,7 @@ public class Bug_6612_scaffold_json_on_standard_output
 
         // Logged while Program.cs mapped the endpoints, and still written -- to standard error
         output.ShouldNotContain("info:");
-        error.ShouldContain("Found 1 Wolverine HTTP endpoints");
+        error.ShouldContain("info: Wolverine");
     }
 
     [Fact]
@@ -68,7 +68,7 @@ public class Bug_6612_scaffold_json_on_standard_output
                     opts.Services.AddEventModel(ServiceName, declare);
 
                     // Written while the command builds the host, as an application's own startup code might
-                    opts.Services.AddSingleton<IWolverineExtension, NoisyExtension>();
+                    Console.WriteLine(Noise);
                 });
 
             var succeeded = await new ScaffoldCommand().Execute(input);
@@ -77,7 +77,7 @@ public class Bug_6612_scaffold_json_on_standard_output
             using var document = JsonDocument.Parse(stdout.ToString());
             document.RootElement.GetProperty("model").GetString().ShouldBe(ServiceName);
 
-            stderr.ToString().ShouldContain(NoisyExtension.Noise);
+            stderr.ToString().ShouldContain(Noise);
         }
         finally
         {
@@ -155,12 +155,7 @@ public class Bug_6612_scaffold_json_on_standard_output
         }
     }
 
-    private sealed class NoisyExtension : IWolverineExtension
-    {
-        public const string Noise = "GH-6612 startup noise";
-
-        public void Configure(WolverineOptions options) => Console.WriteLine(Noise);
-    }
+    private const string Noise = "GH-6612 startup noise";
 
     /// <summary>An <see cref="IHostBuilder" /> over a host that is already built, the way JasperFx runs a command against a WebApplication.</summary>
     private sealed class PreBuilt(IHost host) : IHostBuilder

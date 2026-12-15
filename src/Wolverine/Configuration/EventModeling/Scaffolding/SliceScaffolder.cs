@@ -837,12 +837,31 @@ public static class SliceScaffolder
         return match.Success ? match.Groups[1].Value : null;
     }
 
+    // GH-6621: the words an event that records a failure is named with
+    private static readonly string[] FailureWords = ["Failed", "Failure", "Rejected", "Refused", "Denied", "Declined", "Errored", "TimedOut"];
+
+    /// <summary>
+    ///     GH-6621. Whether an event records that the slice failed -- <c>CartPublicationFailed</c> -- rather than succeeded:
+    ///     the alternative to the slice's success, never appended beside it, so the skeleton's shape and the pending
+    ///     specifications keep the two apart.
+    /// </summary>
+    public static bool IsFailureEvent(string name) => FailureWords.Any(x => name.Contains(x, StringComparison.Ordinal));
+
     /// <summary>
     ///     GH-6621. The lifecycle the model declares for a view (<c>View&lt;T&gt;().Inline()/.Async()/.Live()</c>), read off
     ///     the View slice that produces it; null when nothing declares one.
     /// </summary>
     public static ScaffoldViewLifecycle? DeclaredLifecycleOf(EventModelDescriptor model, TypeDescriptor view)
-        => null;
+        => model.Slices
+                .Where(x => x.ViewLifecycle is not null && x.ReadModelTypes.Any(v => EventModelSliceDescriptor.SameType(v, view)))
+                .Select(x => x.ViewLifecycle)
+                .FirstOrDefault() switch
+            {
+                ViewLifecycle.Inline => ScaffoldViewLifecycle.Inline,
+                ViewLifecycle.Async => ScaffoldViewLifecycle.Async,
+                ViewLifecycle.Live => ScaffoldViewLifecycle.Live,
+                _ => null
+            };
 
     /// <summary>
     ///     GH-6509. The raw type of an aggregate's stream id, which a store's <c>StartStream</c> and a specification's
@@ -1758,7 +1777,8 @@ public static class SliceScaffolder
             if (slice.Pattern != SlicePattern.Query && !splits && slice.CommandType is { } command && carrier is not null &&
                 EventModelSliceDescriptor.SameType(command, carrier) && _options.ResolveType(carrier) is null)
             {
-                foreach (var read in slice.ReadsFrom) stubMember(carrier.Name, readIdentity(read), read.Name + "Id");
+                // GH-6621: by the member the model keys the read with, when it says
+                foreach (var read in slice.ReadsFrom) stubMember(carrier.Name, readIdentity(read), slice.ReadKeyFor(read) ?? read.Name + "Id");
             }
 
             // GH-6370: a stub command carries each tag its declared reads select by -- .Decides<T>().ByTag<TTag>(member)
@@ -2274,6 +2294,17 @@ public static class SliceScaffolder
                 foreach (var read in slice.ReadsFrom.Where(_ => part != HandlerPart.DecidesCommand))
                 {
                     var name = file.Use(read);
+
+                    // GH-6621: the model says which member of the message keys the read -- Reads<T, TMessage>(x => x.Key),
+                    // jasperfx#1427 -- so [Entity] loads it by that member. Nullable, for a key that may find nothing; the
+                    // explicit Required = false until [Entity] reads it off the nullability (GH-6625)
+                    if (slice.ReadKeyFor(read) is { Length: > 0 } key)
+                    {
+                        file.Namespaces.Add("Wolverine.Persistence");
+                        parameters.Add($"[Entity(nameof({triggerName}.{key}), Required = false)] {name}? {argumentFor(name)}");
+                        continue;
+                    }
+
                     if (identifiesRead(slice, trigger, read))
                     {
                         file.Namespaces.Add("Wolverine.Persistence");
@@ -2286,6 +2317,9 @@ public static class SliceScaffolder
                 }
 
                 var emitted = decides ? slice.EmittedEvents.Select(x => file.Use(x)).ToList() : new List<string>();
+
+                // GH-6621: said after the shape, when the slice emits a failure event as the alternative to its success
+                string? failureNote = null;
                 var startsStream = issuesCommand ? null : slice.StartsStream;
 
                 // GH-6602: the half that issues the command issues nothing else; what the slice publishes, its command's
@@ -2373,7 +2407,12 @@ public static class SliceScaffolder
                 {
                     file.Namespaces.Add("Wolverine.Persistence.EventSourcing");
                     returns.Add("EventsToAppend");
-                    shape.Add($"return new EventsToAppend {{ {string.Join(", ", emitted.Select(x => $"new {x}(...)"))} }};");
+
+                    // GH-6621: an event recording a failure is the alternative to the success, never appended beside it
+                    var failures = emitted.Where(IsFailureEvent).ToList();
+                    var successes = failures.Count == emitted.Count ? emitted : emitted.Except(failures).ToList();
+                    shape.Add($"return new EventsToAppend {{ {string.Join(", ", successes.Select(x => $"new {x}(...)"))} }};");
+                    if (successes != emitted) failureNote = $"{string.Join(" or ", failures)} instead when it fails";
                 }
                 else if (multiStream)
                 {
@@ -2513,7 +2552,10 @@ public static class SliceScaffolder
                     file.Namespaces.Add("System.Collections.Generic");
                     var issued = file.Use(slice.CommandType!);
                     returns.Add($"IEnumerable<{issued}>");
-                    shape.Add($"return one {issued} per item on the automation's to-do list: toDo.Select(item => new {issued}(...))");
+                    // GH-6621: with nothing to read, the event identifies the one item there is
+                    shape.Add(slice.ReadsFrom.Count == 0
+                        ? $"return [new {issued}(...)];"
+                        : $"return one {issued} per item on the automation's to-do list: toDo.Select(item => new {issued}(...))");
                 }
 
                 if (outgoing.Count > 0)
@@ -2530,6 +2572,18 @@ public static class SliceScaffolder
                     returns.Add($"IStorageAction<{name}>");
                     shape.Add($"return Storage.Insert(new {name}(...));");
                 }
+
+                // GH-6621: what a tuple-returning handler returns, as one return of the tuple
+                var returning = shape.Where(x => x.StartsWith("return ", StringComparison.Ordinal) && x.EndsWith(';')).ToList();
+                if (returning.Count > 1 && returning.Count == returns.Count)
+                {
+                    var tuple = $"return ({string.Join(", ", returning.Select(x => x["return ".Length..^1]))});";
+                    var first = shape.IndexOf(returning[0]);
+                    shape.RemoveAll(returning.Contains);
+                    shape.Insert(Math.Min(first, shape.Count), tuple);
+                }
+
+                if (failureNote is not null) shape.Add(failureNote);
 
                 var returnType = returns.Count switch
                 {
@@ -2893,10 +2947,11 @@ public static class SliceScaffolder
 
         /// <summary>
         ///     GH-6611. One layout: a new file goes in the folder, and the namespace, where the slice's chapter already keeps
-        ///     its types -- the slice's own command, aggregate, view or events first, then any other type a slice of the same
+        ///     its types -- the slice's own command, aggregate, view or decider first, then any of those a slice of the same
         ///     chapter declares -- found through the source file that declares it. <c>Features/{Chapter}/</c> in
-        ///     <c>{RootNamespace}.{Chapter}</c> (GH-4891) is the fallback when no such type resolves to a file. The events an
-        ///     automation reacts to and the read models a slice reads never decide it: they may well be another chapter's.
+        ///     <c>{RootNamespace}.{Chapter}</c> (GH-4891) is the fallback when no such type resolves to a file. Events and
+        ///     messages never decide it -- an automation's trigger, or a file of events named for the slice that emits them,
+        ///     may be another chapter's, or the very path the slice's own file would take -- nor do the views a slice reads.
         /// </summary>
         private Home homeOf(EventModelSliceDescriptor slice)
         {
@@ -2920,7 +2975,6 @@ public static class SliceScaffolder
             if (slice.StartsStream is { } started) yield return started;
             foreach (var type in slice.AggregateTypes.Concat(slice.ReadModelTypes)) yield return type;
             if (slice.DeciderModel is { } decider) yield return decider;
-            foreach (var type in slice.EmittedEvents.Concat(slice.PublishedMessages)) yield return type;
         }
 
         private Home? homeAmong(IEnumerable<TypeDescriptor> types)

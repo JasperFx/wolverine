@@ -38,6 +38,14 @@
     <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
         <ProjectReference Include="..\Wolverine.Bobcat.Http\Wolverine.Bobcat.Http.csproj" />
         <PackageReference Include="Bobcat.Xunit" />
+
+        <!-- GH-6621: the golden scaffold fixture compiles what the scaffold writes for a ShoppingCart-sized model, runs
+             codegen over it and starts its host on Marten (PostgreSQL, from docker compose) -->
+        <ProjectReference Include="..\..\Http\Wolverine.Http.Marten\Wolverine.Http.Marten.csproj" />
+        <ProjectReference Include="..\..\Wolverine.RuntimeCompilation\Wolverine.RuntimeCompilation.csproj" />
+        <Compile Include="..\..\Servers.cs">
+            <Link>Servers.cs</Link>
+        </Compile>
     </ItemGroup>
 
 </Project>

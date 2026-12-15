@@ -619,11 +619,8 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
     private static string? join(string? first, string second) => first is null ? second : first + "\n" + second;
 
-    // GH-6621: the words an event that records a failure is named with -- an alternative outcome to the success
-    private static readonly string[] FailureWords = ["Failed", "Failure", "Rejected", "Refused", "Denied", "Declined", "Errored", "TimedOut"];
-
     /// <summary>GH-6621. Whether an event records that the slice failed -- <c>CartPublicationFailed</c> -- rather than succeeded.</summary>
-    internal static bool IsFailureEvent(string name) => FailureWords.Any(x => name.Contains(x, StringComparison.Ordinal));
+    internal static bool IsFailureEvent(string name) => SliceScaffolder.IsFailureEvent(name);
 
     /// <summary>
     /// The events a View slice folds, as givens: each on the stream the model says it is stored on, whatever starts a

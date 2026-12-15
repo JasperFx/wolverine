@@ -1,0 +1,368 @@
+#if NET10_0
+using System.Reflection;
+using System.Text.RegularExpressions;
+using Alba;
+using IntegrationTests;
+using JasperFx.CodeGeneration;
+using JasperFx.CodeGeneration.Model;
+using JasperFx.Descriptors;
+using JasperFx.Events;
+using JasperFx.Resources;
+using JasperFx.RuntimeCompiler;
+using Marten;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.Extensions.DependencyInjection;
+using Shouldly;
+using Wolverine.Configuration.EventModeling.Scaffolding;
+using Wolverine.Http;
+using Wolverine.Marten;
+
+namespace Wolverine.Bobcat.EventModel.Tests.GoldenScaffold;
+
+/// <summary>
+/// GH-6621: the golden scaffold fixture. <c>scaffold --pending-specs</c> over ShopFloor, a ShoppingCart-sized model
+/// declaring every pattern (<see cref="ShopFloorApp"/>), with everything it writes and reports checked against
+/// <c>Goldens/shopfloor-scaffold.txt</c>; then the scaffolded application and the spec project it wrote compile, the
+/// application's code generation compiles every handler and endpoint, and its host starts on Marten and runs them.
+/// Regenerate the golden file with <c>WOLVERINE_UPDATE_SPEC_GOLDENS=1</c> and read the diff before committing it.
+/// </summary>
+public class GoldenScaffoldTests : IClassFixture<ScaffoldedShopFloor>
+{
+    private readonly ScaffoldedShopFloor _shop;
+
+    public GoldenScaffoldTests(ScaffoldedShopFloor shop)
+    {
+        _shop = shop;
+    }
+
+    [Fact]
+    public void everything_the_scaffold_writes_and_reports_matches_the_golden_file()
+    {
+        Goldens.Check("shopfloor-scaffold", _shop.Snapshot);
+    }
+
+    [Fact]
+    public void the_scaffolded_application_compiles()
+    {
+        _shop.App.GetType("ShopFloor.Boxes.PackMealEndpoint", true).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public void the_spec_project_the_scaffold_wrote_compiles_against_the_application()
+    {
+        _shop.SpecErrors.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void the_spec_project_went_into_the_solution()
+    {
+        File.ReadAllText(Path.Combine(_shop.Root, "ShopFloor.slnx")).ShouldContain("<Project Path=\"ShopFloor.Specs/ShopFloor.Specs.csproj\" />");
+        _shop.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.SpecProjectCheck && x.Message.Contains("not in ShopFloor.slnx"));
+    }
+
+    [Fact]
+    public void no_generated_file_carries_a_banner()
+    {
+        foreach (var (path, content) in _shop.Files)
+        {
+            content.ShouldNotContain("Scaffolded by", customMessage: path);
+            content.ShouldNotContain("It is yours now", customMessage: path);
+            content.ShouldNotContain("Written by", customMessage: path);
+        }
+    }
+}
+
+/// <summary>The scaffold run over ShopFloor, the compiled results, and a host started on them, once for every test.</summary>
+public class ScaffoldedShopFloor : IAsyncLifetime
+{
+    public string Root { get; } = Path.Combine(Path.GetTempPath(), "wolverine-golden-scaffold-" + Guid.NewGuid().ToString("N"));
+    public string AppDirectory => Path.Combine(Root, ShopFloorApp.Name);
+    public string SpecsDirectory => Path.Combine(Root, ShopFloorApp.Name + ".Specs");
+
+    public IReadOnlyList<ScaffoldNotice> Notices { get; private set; } = [];
+    public IReadOnlyList<(string Path, string Content)> Files { get; private set; } = [];
+    public string Snapshot { get; private set; } = "";
+    public Assembly App { get; private set; } = null!;
+    public string[] SpecErrors { get; private set; } = [];
+
+    public ValueTask InitializeAsync()
+    {
+        ShopFloorApp.Write(Root);
+
+        // What `wolverine scaffold` resolves name-only declarations against: the application as it is before the scaffold
+        var pristine = compile("ShopFloorPristine", appSources(), out var pristineErrors);
+        pristineErrors.ShouldBeEmpty();
+
+        var model = ShopFloorApp.Model();
+        var types = pristine!.GetTypes().Where(x => !x.IsNested).GroupBy(x => x.Name).ToDictionary(x => x.Key, x => x.First());
+        Func<TypeDescriptor, Type?> resolve = descriptor => types.GetValueOrDefault(descriptor.Name);
+
+        var plan = SliceScaffolder.Plan(model, new SliceScaffoldOptions
+        {
+            RootNamespace = ShopFloorApp.Name,
+            ResolveType = resolve,
+            FileExists = path => File.Exists(Path.Combine(AppDirectory, path)),
+            FindSourceFile = findSourceFile,
+            WolverineHttp = true,
+            ImplicitUsings = true,
+            MultiStreamProjectionBase = "Marten.Events.Projections.MultiStreamProjection",
+            StreamIdentity = StreamIdentity.AsGuid
+        });
+
+        // As ScaffoldCommand writes the plan: new files, Apply methods inserted, handlers appended
+        foreach (var file in plan.Files)
+        {
+            var target = Path.Combine(AppDirectory, file.RelativePath);
+            if (file.InsertInto is not null)
+            {
+                File.WriteAllText(target, SliceScaffolder.InsertInto(File.ReadAllText(target), file).ShouldNotBeNull());
+            }
+            else if (file.AppendClass is not null)
+            {
+                File.WriteAllText(target, SliceScaffolder.AppendTo(File.ReadAllText(target), file).ShouldNotBeNull());
+            }
+            else
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.WriteAllText(target, file.Code);
+            }
+        }
+
+        var specs = new PendingSpecScaffolder().Scaffold(new PendingSpecRequest
+        {
+            Model = model,
+            Plan = plan,
+            RootNamespace = ShopFloorApp.Name,
+            OutputDirectory = AppDirectory,
+            ResolveType = resolve,
+            WolverineHttp = true,
+            Store = "marten",
+            StreamIdentity = StreamIdentity.AsGuid,
+            // What ScaffoldCommand reads off the host: the kitchen's listener
+            ExternalTransports = ["TCP Sockets"]
+        });
+
+        Notices = plan.Notices.Concat(specs.Notices).ToList();
+        Files = Directory.GetFiles(Root, "*", SearchOption.AllDirectories)
+            .Select(x => (Path: Path.GetRelativePath(Root, x).Replace('\\', '/'), Content: File.ReadAllText(x).ReplaceLineEndings("\n")))
+            .OrderBy(x => x.Path, StringComparer.Ordinal)
+            .ToList();
+        Snapshot = snapshot();
+
+        App = compile($"ShopFloor{Guid.NewGuid():N}", appSources(), out var appErrors)!;
+        appErrors.ShouldBeEmpty();
+
+        compile($"ShopFloorSpecs{Guid.NewGuid():N}",
+            Directory.GetFiles(SpecsDirectory, "*.cs", SearchOption.AllDirectories).Select(x => (x, File.ReadAllText(x)))
+                .Append(("SpecImplicitUsings.cs", implicitUsings(SdkUsings))),
+            out var specErrors, App, emit: false);
+        SpecErrors = specErrors;
+
+        return ValueTask.CompletedTask;
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
+        }
+        catch (IOException)
+        {
+            // a file still held open: the temp directory is cleaned up eventually
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
+    // The application as `dotnet build` sees it: every source file but Program.cs's top-level statements, the Web SDK's
+    // implicit usings, and the Program the spec project's fixture starts
+    private IEnumerable<(string Path, string Content)> appSources()
+        => Directory.GetFiles(AppDirectory, "*.cs", SearchOption.AllDirectories)
+            .Where(x => Path.GetFileName(x) != "Program.cs")
+            .Select(x => (x, File.ReadAllText(x)))
+            .Append(("ImplicitUsings.cs", implicitUsings(WebSdkUsings)))
+            .Append(("ProgramStub.cs", "public partial class Program;\n"));
+
+    // As ScaffoldCommand.SourceFiles finds a declaration: the file named for the type first, then any that declares it
+    private string? findSourceFile(Type type)
+    {
+        var declaration = new Regex($@"\b(class|record|struct|interface)\s+(class\s+|struct\s+)?{Regex.Escape(type.Name)}\b");
+        var files = Directory.GetFiles(AppDirectory, "*.cs", SearchOption.AllDirectories);
+        var found = files.Where(x => Path.GetFileNameWithoutExtension(x) == type.Name).FirstOrDefault(x => declaration.IsMatch(File.ReadAllText(x)))
+                    ?? files.FirstOrDefault(x => declaration.IsMatch(File.ReadAllText(x)));
+        return found is null ? null : Path.GetRelativePath(AppDirectory, found);
+    }
+
+    // Every file under the solution root, the notices, and nothing that changes from one Wolverine or Bobcat release to
+    // the next: the pinned package versions read as a placeholder
+    private string snapshot()
+    {
+        string normalize(string text)
+            => Regex.Replace(text.Replace(Root, "<root>"), @"<(\w+Version) Condition=""'\$\(\1\)' == ''"">[^<]+</\1>",
+                m => $"<{m.Groups[1].Value} Condition=\"'$({m.Groups[1].Value})' == ''\">*</{m.Groups[1].Value}>");
+
+        var files = Files.Select(x => $"// ===== {x.Path} =====\n{normalize(x.Content).TrimEnd('\n')}\n");
+        var notices = Notices.Select(x => normalize(x.ToString()));
+
+        return string.Join("\n", files) + "\n// ===== notices =====\n" + string.Join("\n", notices) + "\n";
+    }
+
+    private static readonly string[] SdkUsings =
+        ["System", "System.Collections.Generic", "System.IO", "System.Linq", "System.Net.Http", "System.Threading", "System.Threading.Tasks"];
+
+    private static readonly string[] WebSdkUsings =
+    [
+        .. SdkUsings, "System.Net.Http.Json", "Microsoft.AspNetCore.Builder", "Microsoft.AspNetCore.Hosting", "Microsoft.AspNetCore.Http",
+        "Microsoft.AspNetCore.Routing", "Microsoft.Extensions.Configuration", "Microsoft.Extensions.DependencyInjection",
+        "Microsoft.Extensions.Hosting", "Microsoft.Extensions.Logging"
+    ];
+
+    private static string implicitUsings(IEnumerable<string> namespaces) => string.Concat(namespaces.Select(x => $"global using global::{x};\n"));
+
+    private static readonly Lazy<MetadataReference[]> references = new(() =>
+    {
+        // What the application and the spec project build against: everything this test project has, which is what
+        // WolverineFx.Http.Marten, WolverineFx.Bobcat.Http, Alba and xunit.v3 bring
+        Type[] loaded =
+        [
+            typeof(IDocumentStore), typeof(WolverineHttpOptions), typeof(IAlbaHost), typeof(global::Bobcat.Xunit.BobcatSpecAttribute),
+            typeof(Wolverine.Bobcat.Http.WolverineHttpSpec), typeof(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryContentRootAttribute)
+        ];
+        loaded.ShouldNotBeEmpty();
+
+        var paths = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Concat(Directory.GetFiles(AppContext.BaseDirectory, "*.dll"))
+            .Concat(AppDomain.CurrentDomain.GetAssemblies().Where(x => !x.IsDynamic && x.Location.Length > 0).Select(x => x.Location));
+
+        return paths.GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+            .Select(x => (MetadataReference)MetadataReference.CreateFromFile(x.First()))
+            .ToArray();
+    });
+
+    private Assembly? compile(string name, IEnumerable<(string Path, string Content)> sources, out string[] errors, Assembly? app = null,
+        bool emit = true)
+    {
+        var refs = app is null ? references.Value : [..references.Value, MetadataReference.CreateFromFile(app.Location)];
+        var compilation = withEventSourceGenerator(CSharpCompilation.Create(name,
+            sources.Select(x => CSharpSyntaxTree.ParseText(x.Content, path: x.Path)),
+            refs,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable)));
+
+        if (!emit)
+        {
+            errors = compilation.GetDiagnostics().Where(x => x.Severity == DiagnosticSeverity.Error).Select(x => x.ToString()).ToArray();
+            return null;
+        }
+
+        var path = Path.Combine(Path.GetTempPath(), name + ".dll");
+        var emitted = compilation.Emit(path);
+        errors = emitted.Diagnostics.Where(x => x.Severity == DiagnosticSeverity.Error).Select(x => x.ToString()).ToArray();
+        return emitted.Success ? Assembly.LoadFrom(path) : null;
+    }
+
+    // An application's build runs JasperFx.Events.SourceGenerator over its files, the version the store packages bring
+    private static CSharpCompilation withEventSourceGenerator(CSharpCompilation compilation)
+    {
+        var version = typeof(IEvent).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+        var packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES") is { Length: > 0 } configured
+            ? configured
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+        var path = Path.Combine(packages, "jasperfx.events.sourcegenerator", version, "analyzers", "dotnet", "cs", "JasperFx.Events.SourceGenerator.dll");
+        File.Exists(path).ShouldBeTrue($"JasperFx.Events.SourceGenerator {version} is not at {path}");
+
+        var generators = Assembly.LoadFrom(path).GetTypes()
+            .Where(x => !x.IsAbstract && typeof(IIncrementalGenerator).IsAssignableFrom(x) && x.IsDefined(typeof(GeneratorAttribute)))
+            .Select(x => ((IIncrementalGenerator)Activator.CreateInstance(x)!).AsSourceGenerator())
+            .ToArray();
+
+        CSharpGeneratorDriver.Create(generators).RunGeneratorsAndUpdateCompilation(compilation, out var generated, out _);
+        return (CSharpCompilation)generated;
+    }
+
+    /// <summary>The scaffolded application's host on Marten, as its Program.cs builds it, with the kitchen's broker stubbed out.</summary>
+    public async Task<IAlbaHost> StartAsync()
+    {
+        var builder = WebApplication.CreateBuilder([]);
+        builder.Host.UseWolverine(opts =>
+        {
+            App.GetType("ShopFloor.ShopFloorHost", true)!.GetMethod("Configure")!.Invoke(null, [opts]);
+
+            opts.Durability.Mode = DurabilityMode.Solo;
+            opts.Policies.AutoApplyTransactions();
+            opts.Discovery.DisableConventionalDiscovery();
+            opts.Discovery.IncludeAssembly(App);
+        });
+
+        builder.Services.DisableAllExternalWolverineTransports();
+        builder.Services.AddMarten(m =>
+        {
+            m.Connection(Servers.PostgresConnectionString);
+            m.DatabaseSchemaName = "golden_scaffold_6621";
+            m.DisableNpgsqlLogging = true;
+        }).IntegrateWithWolverine().UseLightweightSessions();
+        builder.Services.AddWolverineHttp();
+
+        // Set up, never reset: a reset clears resources other hosts in this test run share
+        builder.Services.AddResourceSetupOnStartup();
+
+        var app = App;
+        return await AlbaHost.For(builder, web => web.MapWolverineEndpoints(opts =>
+            opts.CustomizeHttpEndpointDiscovery(q =>
+            {
+                q.Includes.WithCondition("A scaffolded endpoint", type => type.Assembly == app);
+                q.Excludes.WithCondition("Not a scaffolded endpoint", type => type.Assembly != app);
+            })));
+    }
+}
+
+/// <summary>GH-6621: the scaffolded ShopFloor's code generation, and its host started on Marten (PostgreSQL).</summary>
+public class GoldenScaffoldHostTests : IClassFixture<ScaffoldedShopFloor>, IAsyncLifetime
+{
+    private readonly ScaffoldedShopFloor _shop;
+    private IAlbaHost _host = null!;
+
+    public GoldenScaffoldHostTests(ScaffoldedShopFloor shop)
+    {
+        _shop = shop;
+    }
+
+    public async ValueTask InitializeAsync() => _host = await _shop.StartAsync();
+
+    public async ValueTask DisposeAsync() => await _host.DisposeAsync();
+
+    [Fact]
+    public void codegen_compiles_every_handler_and_endpoint_the_scaffold_wrote()
+    {
+        // What `codegen test` does: generate the code for every chain and compile it, one file at a time
+        var collections = _host.Services.GetServices<ICodeFileCollection>().ToArray();
+        var builder = new DynamicCodeBuilder(_host.Services, collections)
+        {
+            ServiceVariableSource = _host.Services.GetService<IServiceVariableSource>()
+        };
+
+        var compiler = _host.Services.GetRequiredService<IAssemblyGenerator>();
+        var compiled = 0;
+        builder.TryBuildAndCompileAll((assembly, services) =>
+        {
+            compiler.Compile(assembly, services);
+            compiled++;
+        });
+
+        compiled.ShouldBeGreaterThan(10);
+    }
+
+    [Fact]
+    public async Task a_scaffolded_endpoint_runs_to_its_placeholder()
+    {
+        var exception = await Should.ThrowAsync<Exception>(() => _host.Scenario(x =>
+        {
+            x.Post.Json(new { SubscriberId = Guid.NewGuid() }).ToUrl("/api/open-box");
+        }));
+
+        exception.ToString().ShouldContain("TODO: OpenBox -- ");
+    }
+}
+#endif

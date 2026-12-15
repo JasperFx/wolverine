@@ -86,18 +86,16 @@ public class PendingSpecScaffolderTests : IDisposable
             new PendingSpec("ConfirmAppointment", "ConfirmAppointment/the slot has been taken", "the_slot_has_been_taken", "The slot has been taken"),
         ]);
 
-        // The whole file: the stream has to exist, so it is given what the slice that starts it emits
+        // The whole file: the stream has to exist, so it is given what the slice that starts it emits. GH-6621: no banner,
+        // the class is {slice}_specs, and a refusal the model gives no example of says what it still needs
         fileOf(result, "ConfirmAppointment").ShouldBe(
             """
-            // Scaffolded by `scaffold --pending-specs` (WolverineFx.Bobcat.EventModel) from the declared Event Model. It is yours now: nothing regenerates it.
-
             namespace Clinic.Specs.Scheduling;
 
             [BobcatFeature("ConfirmAppointment")]
             [BobcatSlice(SliceType = typeof(ConfirmAppointment))]
-            public class confirm_appointment_feature(AppFixture app) : ClinicSpec(app)
+            public class confirm_appointment_specs(AppFixture app) : ClinicSpec(app)
             {
-                // Declared in the event model with no example behind it yet: give the steps their values, then make it a [Fact]
                 [BobcatSpec(Pending = true)]
                 public async Task confirm_appointment()
                 {
@@ -110,10 +108,11 @@ public class PendingSpecScaffolderTests : IDisposable
                     ThenEvents(typeof(AppointmentConfirmed));
                 }
 
-                // Declared in the event model with no example behind it yet: give the steps their values, then make it a [Fact]
                 [BobcatSpec(Pending = true)]
                 public async Task appointment_is_already_confirmed()
                 {
+                    // TODO: the events that make this refusal true
+
                     var theAppointment = Guid.CreateVersion7();
 
                     await GivenEvents<Appointment>(theAppointment, Specify<AppointmentBooked>());
@@ -124,10 +123,11 @@ public class PendingSpecScaffolderTests : IDisposable
                     ThenNoEvents();
                 }
 
-                // Declared in the event model with no example behind it yet: give the steps their values, then make it a [Fact]
                 [BobcatSpec(Pending = true)]
                 public async Task the_slot_has_been_taken()
                 {
+                    // TODO: the events that make this refusal true
+
                     var theAppointment = Guid.CreateVersion7();
 
                     await GivenEvents<Appointment>(theAppointment, Specify<AppointmentBooked>());
@@ -166,7 +166,8 @@ public class PendingSpecScaffolderTests : IDisposable
         var code = fileOf(plan(m => m.Slice("ConfirmAppointment").TriggeredBy(TriggerKind.MessageHandler)
             .Command<ConfirmAppointment>().Against<Appointment>().Emits<AppointmentConfirmed>()), "ConfirmAppointment");
 
-        code.ShouldContain("// TODO: the model declares no slice that starts an Appointment stream, so the events it has already recorded are not arranged here");
+        // GH-6621: stream starts are never inferred, and the TODO says what to arrange or declare
+        code.ShouldContain("// TODO: arrange the events the Appointment stream already has; no slice declares .StartsStream<Appointment>()");
         code.ShouldNotContain("GivenEvents");
         code.ShouldContain("ThenEvents(typeof(AppointmentConfirmed));");
         code.ShouldNotContain("ThenStreamIsStartedWithEvents");
@@ -216,7 +217,7 @@ public class PendingSpecScaffolderTests : IDisposable
         request(declared(model), output).Plan.Files.Single(x => x.RelativePath.EndsWith("CancelAppointment.cs")).Code
             .ShouldContain("[WolverinePost(\"/api/cancel-appointment\")]");
 
-        code.ShouldContain("public class cancel_appointment_feature(AppFixture app) : ClinicHttpSpec(app)");
+        code.ShouldContain("public class cancel_appointment_specs(AppFixture app) : ClinicHttpSpec(app)");
         code.ShouldContain("await WhenPosted(Specify<CancelAppointment>(), \"/api/cancel-appointment\");");
         code.ShouldContain("await ThenRefusedWithProblem(Specify<ProblemDetails>().With(x => x.Detail, \"Too late to cancel\"));");
         result.Files.Single(x => x.Path == EmlangSpecWriter.GlobalUsingsFile).Content.ShouldContain("global using Microsoft.AspNetCore.Mvc;");
@@ -272,7 +273,7 @@ public class PendingSpecScaffolderTests : IDisposable
                         Specify<AppointmentBooked>(),
                         Specify<AppointmentConfirmed>());
 
-                    await ThenReadModel<AppointmentCalendar>(theAppointment);
+                    await ThenSingleReadModel<AppointmentCalendar>();
             """.ReplaceLineEndings("\n"));
         code.ShouldContain("[BobcatSlice(SliceType = typeof(AppointmentCalendar))]");
     }
@@ -401,6 +402,8 @@ public class PendingSpecScaffolderTests : IDisposable
             """
                 public async Task the_practitioner_is_already_suspended()
                 {
+                    // TODO: the events that make this refusal true
+
                     var thePractitioner = "practitioner-1";
             """.ReplaceLineEndings("\n"));
     }
@@ -428,7 +431,8 @@ public class PendingSpecScaffolderTests : IDisposable
         var view = fileOf(result, "PractitionerRoster");
         view.ShouldNotContain("Guid.CreateVersion7()");
         view.ShouldContain("var thePractitioner = \"practitioner-1\";");
-        view.ShouldContain("await ThenReadModel<PractitionerRoster>(thePractitioner);");
+        // GH-6621 (GH-6610): a single-stream view is read off the scenario's stream, whatever its lifecycle
+        view.ShouldContain("await ThenSingleReadModel<PractitionerRoster>();");
 
         var query = fileOf(result, "GetPractitioner");
         query.ShouldNotContain("Guid.CreateVersion7()");
@@ -672,22 +676,27 @@ public class PendingSpecScaffolderTests : IDisposable
     }
 
     [Fact]
-    public void the_spec_project_file_is_well_formed_xml_and_says_which_scaffold_wrote_it()
+    public void the_spec_project_file_is_well_formed_xml_and_carries_no_banner()
     {
         writeApp();
 
         new PendingSpecScaffolder().Scaffold(request(declared(scheduling), output));
 
-        // GH-6461: an XML comment cannot hold "--", so naming the --pending-specs option in the project file's
-        // header made MSBuild refuse to load it: "An XML comment cannot contain '--', and '-' cannot be the last
-        // character."
+        // GH-6461: an XML comment cannot hold "--" (MSB4025)
         var csproj = File.ReadAllText(Path.Combine(specs, "Clinic.Specs.csproj"));
         Should.NotThrow(() => XDocument.Parse(csproj));
-        csproj.ShouldContain("Written by the pending-specs scaffold (WolverineFx.Bobcat.EventModel)");
-        csproj.ShouldNotContain("write-specs");
 
-        // The C# files have no such limit and keep the command as it is typed
-        File.ReadAllText(Path.Combine(specs, "AssemblyAttributes.cs")).ShouldContain("Written by `scaffold --pending-specs`");
+        // GH-6621: no "Written by" banner in anything the scaffold writes
+        csproj.ShouldNotContain("Written by");
+        csproj.ShouldNotContain("write-specs");
+        foreach (var file in Directory.GetFiles(specs, "*.cs", SearchOption.AllDirectories))
+        {
+            var text = File.ReadAllText(file);
+            text.ShouldNotContain("Written by", customMessage: file);
+            text.ShouldNotContain("Generated by", customMessage: file);
+            text.ShouldNotContain("Scaffolded by", customMessage: file);
+            text.ShouldNotContain("pending skeletons", customMessage: file);
+        }
     }
 
     [Fact]
