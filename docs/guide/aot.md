@@ -94,7 +94,7 @@ dotnet publish -c Release -p:TrimmerSingleWarn=false
 
 For the Marten-backed native lane in Wolverine's own CI that is about 280 distinct warnings (`IL2026`, `IL3050`,
 `IL2070`, `IL2075`, `IL2111`, `IL3000` and others), every one of them from a dependency: Marten, Weasel, JasperFx,
-FastExpressionCompiler, System.Linq.Dynamic.Core or the .NET runtime's own libraries. They mark code paths the trimmer
+FastExpressionCompiler or the .NET runtime's own libraries. They mark code paths the trimmer
 cannot prove safe, not paths the application reaches.
 
 What Wolverine guarantees is narrower and enforced: **no trim or AOT warning originates in Wolverine's own source or in
@@ -270,6 +270,7 @@ A handful of Wolverine APIs **require** runtime codegen by design. They carry `[
 - `MakeGenericType` / `Activator.CreateInstance` driven factories -- the few that still exist in core.
 - The `WolverineFx.Newtonsoft` companion package (Newtonsoft.Json itself isn't AOT-friendly; if you need Newtonsoft, you're not on the AOT path).
 - The default System.Text.Json message serializer reads message types by reflection. Pass a source generated `JsonSerializerContext` with `opts.UseSystemTextJsonForSerialization(MyMessagesContext.Default)` and it uses the AOT-safe `JsonTypeInfo` path instead; see [source generated System.Text.Json](/guide/messages#source-generated-system-text-json-trimming-and-native-aot).
+- `Where` and `OrderBy` text in saga and EF Core document queries (`DocumentQueryOptions`, as CritterWatch's explorers send them) is translated by dynamic LINQ, which needs runtime code generation and the opt-in `JasperFx.DynamicLinq` package. WolverineFx does not reference that package (7.2), so System.Linq.Dynamic.Core is not in your native image, and such a query is refused with a `DocumentCriteriaNotSupportedException`. Saga listings, counts, idle queries and the retention sweep order by identity without it; see [Filtering and Ordering Saga Queries](/guide/durability/sagas#filtering-and-ordering-saga-queries).
 - `LlmCallout.Ask(prompt, context)` in `WolverineFx.AI` -- serializing an arbitrary context object means reflecting over its shape, and there's no way around that. Use `.WithContext(context, typeInfo)` instead, which the annotation's message tells you right at the call site.
 
 If you publish AOT in `Dynamic` mode (the default in `Development`), expect warnings from these surfaces -- they tell you what to migrate before you can ship a working AOT binary.

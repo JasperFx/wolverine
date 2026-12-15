@@ -137,9 +137,8 @@ internal sealed class EFCoreSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
     {
         if (!sagaIndex().TryGetValue(sagaTypeName, out var pair)) return SagaQueryCapabilities.None;
 
-        var capabilities = DocumentQueryCriteria.IsAvailable
-            ? SagaQueryCapabilities.Full
-            : SagaQueryCapabilities.PagingOnly("Saga filters and orderings need runtime code generation, which is unavailable in a Native AOT process.");
+        // GH-6596: filters and orderings need the JasperFx.DynamicLinq package, which applications opt into
+        var capabilities = SagaQueryCapabilities.ForDynamicQueries();
 
         // GH-6540: a tenant is scoped through the tenant's DbContext under Wolverine-managed multi-tenancy
         return capabilities with { CanScopeToTenant = isMultiTenanted(pair.dbContextType) };

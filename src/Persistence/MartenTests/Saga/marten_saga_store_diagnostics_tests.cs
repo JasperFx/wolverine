@@ -12,6 +12,7 @@ using Wolverine.Marten;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Tracking;
 using Xunit;
+using Wolverine.ComplianceTests.Sagas;
 
 namespace MartenTests.Saga;
 
@@ -187,6 +188,23 @@ public class marten_saga_store_diagnostics_tests : PostgresqlContext, IAsyncLife
 
         var ids = instances.Select(i => (Guid)i.Identity).ToList();
         ids.ShouldBe(ids.OrderBy(x => x).ToList());
+    }
+
+    [Fact]
+    public async Task default_saga_reads_never_need_the_dynamic_query_engine_6596()
+    {
+        // GH-6596: listing, counting, idle queries and the retention sweep, ordered by identity without JasperFx.DynamicLinq
+        var first = Random.Shared.Next(1, int.MaxValue - 10);
+        foreach (var offset in new[] { 2, 0, 1 })
+        {
+            await _host.InvokeMessageAndWaitAsync(new StartIntDiagSaga(first + offset, "no dynamic linq"));
+        }
+
+        var page = await SagaReadsWithoutDynamicQueries.ReadAsync(_host, typeof(IntDiagSaga));
+
+        var ids = page.Instances.Select(i => Convert.ToInt32(i.Identity)).ToList();
+        ids.ShouldContain(first);
+        ids.ShouldBe(ids.Order().ToList());
     }
 
     [Fact]

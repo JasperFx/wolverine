@@ -20,6 +20,8 @@
         <!-- GH-6581: the store's JSON streaming results as Wolverine.HTTP endpoint return values -->
         <PackageReference Include="Fisher.AspNetCore" />
 
+        <!-- GH-6596: WolverineFx no longer brings it; these tests exercise saga / document Where and OrderBy text -->
+        <PackageReference Include="JasperFx.DynamicLinq" />
         <PackageReference Include="Shouldly" />
         <PackageReference Include="xunit.v3"/>
         <PackageReference Include="xunit.runner.visualstudio">

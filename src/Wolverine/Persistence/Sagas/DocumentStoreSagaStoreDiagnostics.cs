@@ -285,10 +285,8 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
             return SagaQueryCapabilities.None;
         }
 
-        var capabilities = DocumentQueryCriteria.IsAvailable
-            ? SagaQueryCapabilities.Full
-            : SagaQueryCapabilities.PagingOnly(
-                "Saga filters and orderings need runtime code generation, which is unavailable in a Native AOT process.");
+        // GH-6596: filters and orderings need the JasperFx.DynamicLinq package, which applications opt into
+        var capabilities = SagaQueryCapabilities.ForDynamicQueries();
 
         // GH-6540
         return capabilities with { CanScopeToTenant = canScopeToTenant(owned.SagaType) };

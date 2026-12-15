@@ -75,11 +75,18 @@ public static class SagaQueryCriteria
     /// result is ordered by <paramref name="idMember"/>, and a given ordering is tie-broken by it, so paging
     /// is deterministic. Does not page.
     /// </summary>
+    /// <remarks>
+    /// GH-6596. Only a caller's own <c>Where</c> or <c>OrderBy</c> text needs the dynamic query engine, the
+    /// <c>JasperFx.DynamicLinq</c> package. A query with neither is ordered by identity with a typed key selector, so
+    /// default listings work without the package, and text without it is refused by name.
+    /// </remarks>
     [RequiresDynamicCode(AotMessage)]
     [RequiresUnreferencedCode(AotMessage)]
     public static IQueryable<T> Apply<T>(DocumentQueryOptions options, IQueryable<T> source, string idMember)
     {
         RefuseUnsupported(options);
+        if (!options.HasCriteria()) return IdentityOrdering.OrderBy(source, [idMember]);
+
         var ordered = string.IsNullOrWhiteSpace(options.OrderBy) ? options with { OrderBy = idMember } : options;
 
         // GH-5142: no tie-breaker when the ordering already names the identity. Appending it anyway rendered

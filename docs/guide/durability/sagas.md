@@ -1400,6 +1400,26 @@ A tenant id a storage cannot scope the query to is refused with a `DocumentCrite
 answered from another tenant's sagas. Saga types are named as they are for the other saga diagnostics: the full type
 name, or the short name.
 
+### Filtering and Ordering Saga Queries <Badge type="tip" text="7.2" />
+
+`QuerySagasAsync()`, `ListSagaInstancesAsync()`, the idle saga queries, the open saga counts and the retention sweep
+page and order by the saga's identity (the idle queries by `LastModified`) with the store's own LINQ, and need nothing
+else. A `Where` or `OrderBy` text of your own in `DocumentQueryOptions`, such as the filters of CritterWatch's saga
+explorer, is translated by JasperFx's dynamic LINQ engine, which is in its own package, `JasperFx.DynamicLinq`.
+WolverineFx does not reference it, so an application that wants those filters references it, on the same version as
+JasperFx:
+
+```xml
+<PackageReference Include="JasperFx.DynamicLinq" Version="3.25.0" />
+```
+
+There is nothing to register: JasperFx finds the engine when the package is deployed with the application. Without it,
+`GetQueryCapabilities()` reports `CanFilter` and `CanOrder` as false with a reason that names the package, and a query
+with a `Where` or an `OrderBy` is refused with a `DocumentCriteriaNotSupportedException` saying to add
+`JasperFx.DynamicLinq`, never answered unfiltered. The same goes for a `Where` or `OrderBy` given to the EF Core
+`IDocumentStoreDiagnostics`. The lightweight saga tables never take a `Where` or an `OrderBy`, with or without the
+package, and a Native AOT application cannot run dynamic LINQ at all, so leave the package out of one.
+
 ### Counting Open Sagas <Badge type="tip" text="7.0" />
 
 <!-- Jeremy to review -->

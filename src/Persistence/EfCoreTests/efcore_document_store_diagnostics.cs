@@ -13,6 +13,7 @@ using Wolverine.EntityFrameworkCore.Internals;
 using Microsoft.Data.SqlClient;
 using Weasel.SqlServer;
 using Wolverine.SqlServer;
+using Wolverine.ComplianceTests.Sagas;
 
 namespace EfCoreTests;
 
@@ -104,6 +105,24 @@ public class efcore_document_store_diagnostics : IAsyncLifetime
         two.Documents.Count.ShouldBe(1);
         one.Documents.Concat(two.Documents).Select(x => x.Id)
             .ShouldBe(new[] { _first, _second, _third }.Select(x => x.ToString()), ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task default_listing_never_needs_the_dynamic_query_engine_6596()
+    {
+        // GH-6596: with no Where or OrderBy of the caller's own, rows are ordered by the primary key with a typed key
+        // selector, without JasperFx.DynamicLinq
+        DocumentQueryResult page;
+        using (var scope = DynamicQueryTripwire.Forbid())
+        {
+            page = await theDiagnostics.QueryDocumentsAsync(itemType, new DocumentQueryOptions(1, 10),
+                CancellationToken.None);
+            scope.Reached.ShouldBeEmpty();
+        }
+
+        page.TotalCount.ShouldBe(3);
+        page.Documents.Select(x => x.Id).ShouldBe(new[] { _first, _second, _third }
+            .OrderBy(x => new System.Data.SqlTypes.SqlGuid(x)).Select(x => x.ToString()));
     }
 
     [Fact]

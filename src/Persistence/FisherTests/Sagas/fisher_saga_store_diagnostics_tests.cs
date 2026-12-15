@@ -9,6 +9,7 @@ using Wolverine.Configuration.Capabilities;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Fisher;
 using Wolverine.Tracking;
+using Wolverine.ComplianceTests.Sagas;
 
 namespace FisherTests.Sagas;
 
@@ -89,6 +90,23 @@ public class fisher_saga_store_diagnostics_tests : IAsyncLifetime
             CancellationToken.None);
 
         state.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task default_saga_reads_never_need_the_dynamic_query_engine_6596()
+    {
+        // GH-6596: listing, counting, idle queries and the retention sweep, ordered by identity without JasperFx.DynamicLinq
+        var first = Random.Shared.Next(1, int.MaxValue - 10);
+        foreach (var offset in new[] { 2, 0, 1 })
+        {
+            await _host.InvokeMessageAndWaitAsync(new StartFiIntDiagSaga(first + offset, "no dynamic linq"));
+        }
+
+        var page = await SagaReadsWithoutDynamicQueries.ReadAsync(_host, typeof(FiIntDiagSaga));
+
+        var ids = page.Instances.Select(i => Convert.ToInt32(i.Identity)).ToList();
+        ids.ShouldContain(first);
+        ids.ShouldBe(ids.Order().ToList());
     }
 
     [Fact]

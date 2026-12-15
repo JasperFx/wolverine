@@ -92,10 +92,7 @@ internal sealed class CosmosDbSagaStoreDiagnostics : ISagaStoreDiagnostics, ISag
 
     public SagaQueryCapabilities GetQueryCapabilities(string sagaTypeName)
         => sagaIndex().ContainsKey(sagaTypeName)
-            ? DocumentQueryCriteria.IsAvailable
-                ? SagaQueryCapabilities.Full
-                : SagaQueryCapabilities.PagingOnly(
-                    "Saga filters and orderings need runtime code generation, which is unavailable in a Native AOT process.")
+            ? SagaQueryCapabilities.ForDynamicQueries() // GH-6596: filters and orderings need JasperFx.DynamicLinq
             : SagaQueryCapabilities.None;
 
     public Task<SagaQueryResult> QuerySagasAsync(string sagaTypeName, DocumentQueryOptions options,
