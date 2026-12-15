@@ -614,7 +614,7 @@ public class EmlangSpecWriterTests
         // GH-6605: Wolverine runs the projections, so no store-side daemon -- MartenDaemonModeIsSolo() would shadow its
         // coordinator, and the host is refused at start
         var managed = support(EmlangSpecWriter.WolverineManagedStore);
-        managed.ShouldContain("// The event store's projections run as Wolverine agents (UseWolverineManagedEventSubscriptionDistribution),");
+        managed.ShouldContain("// The event store's projections run as Wolverine agents (UseWolverineManagedEventSubscriptionDistribution):");
         managed.ShouldNotContain("services.MartenDaemonModeIsSolo();");
         managed.ShouldNotContain("using Marten;");
         // Wolverine's solo mode is the daemon choice: once, with the explanation
