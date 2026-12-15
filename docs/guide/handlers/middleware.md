@@ -228,7 +228,7 @@ public static class AuthorizedOrderHandler
     public static bool Handled { get; set; }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Acceptance/authorize_method_convention_6582.cs#L121-L136' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_authorize_method_on_a_message_handler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Acceptance/authorize_method_convention_6582.cs#L124-L139' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_authorize_method_on_a_message_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## "After" is before the commit {#after-vs-after-commit}

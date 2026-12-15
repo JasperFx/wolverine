@@ -101,7 +101,12 @@ public class external_system_3989 : IAsyncLifetime
 
         slice.Pattern.ShouldBe(SlicePattern.Translation);
         slice.TriggerKind.ShouldBe(TriggerKind.External);
-        slice.TriggerLabel.ShouldNotBeNull();
+
+        // GH-6604 (the GH-4181 rule): the derived source leaves TriggerLabel unclaimed; the system and the
+        // listener ride on the origin instead
+        slice.TriggerLabel.ShouldBeNull();
+        slice.Claims(EventModelRole.TriggerLabel).ShouldBeFalse();
+        slice.TriggerOrigin.ShouldBeOfType<PublisherOrigin>().Label.ShouldStartWith("Stripe → ");
 
         // and the handler roles are untouched
         slice.CommandType!.Name.ShouldBe(nameof(StripeChargeSucceeded));
