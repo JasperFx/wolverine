@@ -205,7 +205,7 @@ public static IResult GetSseEvents(CancellationToken cancellation)
     }, contentType: "text/event-stream");
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/Streaming/StreamingEndpoints.cs#L7-L23' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_sse_endpoint' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/Streaming/StreamingEndpoints.cs#L8-L24' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_sse_endpoint' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 SSE messages follow the [EventSource format](https://html.spec.whatwg.org/multipage/server-sent-events.html), where each event is prefixed with `data: ` and terminated by two newline characters (`\n\n`).
@@ -231,7 +231,7 @@ public static IResult GetStreamData(CancellationToken cancellation)
     }, contentType: "text/plain");
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/Streaming/StreamingEndpoints.cs#L25-L40' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_streaming_endpoint' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/Streaming/StreamingEndpoints.cs#L26-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_streaming_endpoint' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ### Integration with Wolverine Services
@@ -255,7 +255,7 @@ public static IResult StreamOrderUpdates(IMessageBus bus, CancellationToken canc
     }, contentType: "text/event-stream");
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/Streaming/StreamingEndpoints.cs#L42-L57' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_sse_with_wolverine_services' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/Streaming/StreamingEndpoints.cs#L43-L58' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_sse_with_wolverine_services' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ### Key Points

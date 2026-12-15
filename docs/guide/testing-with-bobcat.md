@@ -481,6 +481,14 @@ broker, and `ThenMessageScheduled` sees one scheduled for a broker. In Wolverine
 a stubbed broker with `IncludeExternalTransports` on waited out its `Timeout` and failed with `This TrackedSession
 timed out before all activity completed.`, and with it off the message was recorded as scheduled rather than sent.
 
+**Messages to an outside system.** With `IncludeExternalTransports` on, the act doesn't wait for a message sent to a
+real broker that none of the applications it tracks will receive: one whose destination is declared with
+`.ExternalSystem("Order system")`, or one no tracked application listens to, such as a Kafka topic only an outside
+system reads. A round trip through the broker back into the application still waits for the receive. An exchange or a
+topic that a broker routes (RabbitMQ, Azure Service Bus, SNS and the like) waits whenever the application listens on
+that broker, so declare an outbound-only one with `.ExternalSystem(...)`. In Wolverine 7.1 and earlier the act waited
+out its `Timeout` on such a send. See [messages sent outside the tracked applications](/guide/testing#messages-sent-outside-the-tracked-applications).
+
 **`ThenHandled` is judged whether or not the act failed**, since an act's failure may be exactly the story. When it
 fails, it says what happened to the message instead: it ran and every attempt failed, each attempt's exception named
 (and whether it was moved to the error queue); it was only scheduled, with the hint to add
@@ -744,7 +752,7 @@ agent fixing a failing test, see
 |---|---|---|
 | `ProjectionTimeout` | 20 s | how long a step that reads a projection waits for the async daemons |
 | `Timeout` | 5 s | how long an act's tracked session waits for everything it caused to settle, and the default for `WhenScheduledMessagesAreExecuted` |
-| `IncludeExternalTransports` | `true` | whether the tracked session also waits on external transports. A send to a stubbed broker is never waited for ([messages to a stubbed broker](#assert-messages)) |
+| `IncludeExternalTransports` | `true` | whether the tracked session also waits on external transports. A send to a stubbed broker is never waited for ([messages to a stubbed broker](#assert-messages)), nor one to an external system or to a destination no tracked application listens to ([messages sent outside the tracked applications](/guide/testing#messages-sent-outside-the-tracked-applications)) |
 | `EventuallyTimeout` | 10 s | how long `ThenEventuallyCaused` keeps looking once the daemons have caught up |
 | `UnspecifiedValues` | Bobcat's | what fills the members a partial object leaves unspecified when it is built for a Given or a When |
 

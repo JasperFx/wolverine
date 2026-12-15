@@ -5,6 +5,7 @@ using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Wolverine.Configuration;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Agents;
 using Wolverine.Runtime.RemoteInvocation;
@@ -1021,7 +1022,8 @@ internal partial class TrackedSession : ITrackedSession
 
         if (AlwaysTrackExternalTransports || _otherHosts.Any())
         {
-            history.RecordCrossApplication(record);
+            history.RecordCrossApplication(record,
+                eventType == MessageEventType.Sent && leavesTheTrackedApplications(envelope));
         }
         else
         {
@@ -1068,6 +1070,71 @@ internal partial class TrackedSession : ITrackedSession
         if (IsCompleted())
         {
             Status = TrackingStatus.Completed;
+        }
+    }
+
+    // GH-6609. Whether a message sent to a real transport leaves the applications this session tracks, so that no
+    // tracked host will ever receive it and the send is complete as soon as it is sent. True when no tracked host
+    // listens at the destination itself and either the destination names an external system (.ExternalSystem(...))
+    // or no listener of any tracked host could receive it (Endpoint.couldBeReceivedAt). A send that a tracked host
+    // could receive, such as a round trip through a broker, still waits for that host to receive it
+    private bool leavesTheTrackedApplications(Envelope envelope)
+    {
+        if (envelope.Destination is not { } destination) return false;
+        if (destination.Scheme == TransportConstants.Local) return false;
+
+        var endpoint = envelope.Sender?.Endpoint ?? endpointFor(destination);
+        if (endpoint == null) return false;
+
+        Endpoint[] listeners;
+        try
+        {
+            listeners = trackedListeners().ToArray();
+        }
+        catch (InvalidOperationException)
+        {
+            // A transport's endpoints changed while they were read, as an endpoint built at runtime can: wait for the
+            // receive, as a session always did, rather than fail the send being recorded
+            return false;
+        }
+
+        if (listeners.Any(x => x.Uri == destination || x.Uri == endpoint.Uri)) return false;
+
+        if (endpoint.ExternalSystemName.IsNotEmpty()) return true;
+
+        // A system listener (a reply or control queue) is never the target of an application's routing
+        return !listeners.Any(x => x.Role == EndpointRole.Application && endpoint.couldBeReceivedAt(x, envelope));
+    }
+
+    private IEnumerable<WolverineRuntime> trackedRuntimes()
+    {
+        yield return _primaryLogger;
+        foreach (var runtime in _otherHosts) yield return runtime;
+    }
+
+    private Endpoint? endpointFor(Uri destination)
+    {
+        foreach (var runtime in trackedRuntimes())
+        {
+            // Another tracked host may not have the destination's transport at all
+            if (runtime.Options.Transports.ForScheme(destination.Scheme) is not { } transport) continue;
+            if (transport.TryGetEndpoint(destination) is { } endpoint) return endpoint;
+        }
+
+        return null;
+    }
+
+    // Every listener of every tracked host: the configured ones, and any started at runtime
+    private IEnumerable<Endpoint> trackedListeners()
+    {
+        foreach (var runtime in trackedRuntimes())
+        {
+            foreach (var endpoint in runtime.Options.Transports.AllEndpoints())
+            {
+                if (endpoint.IsListener) yield return endpoint;
+            }
+
+            foreach (var agent in runtime.Endpoints.ActiveListeners()) yield return agent.Endpoint;
         }
     }
 
