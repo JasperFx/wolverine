@@ -9,12 +9,13 @@ using Xunit;
 namespace CoreTests.Persistence;
 
 /// <summary>
-///     GH-6478. The decider workflow finds the command's expected-version member directly now, instead of
+///     GH-6478. The decider workflow finds the command's expected-version member directly, instead of
 ///     constructing JasperFx's <see cref="AggregateVersioning{T}" /> over the command type with
-///     <c>CloseAndBuildAs</c> (which a Native AOT image could not do: the constructor was trimmed). The rules are
-///     JasperFx's, so every shape here is held to two answers: the member named in the test, and the one
-///     <see cref="AggregateVersioning{T}" /> itself picks under the JIT. If JasperFx ever changes its rules, the
-///     second assertion is what fails.
+///     <c>CloseAndBuildAs</c> (which a Native AOT image could not do: the constructor was trimmed). Since JasperFx
+///     3.26.0 (jasperfx#1403) Wolverine asks <see cref="AggregateVersioning.VersionMemberFor" /> rather than keeping
+///     its own copy of the rule. Every shape here is held to three answers: the member named in the test, the one
+///     <see cref="AggregateVersioning.VersionMemberFor" /> picks, and the one <see cref="AggregateVersioning{T}" />
+///     itself picks under the JIT, so a change to JasperFx's rule, or Wolverine drifting from it, fails here.
 /// </summary>
 public class finding_the_command_version_member_6478
 {
@@ -49,6 +50,7 @@ public class finding_the_command_version_member_6478
             typeof(AggregateVersioning<>).MakeGenericType(commandType), AggregationScope.SingleStream)!;
 
         describe(member).ShouldBe(describe(versioning.VersionMember));
+        describe(member).ShouldBe(describe(AggregateVersioning.VersionMemberFor(commandType)));
     }
 
     private static string? describe(MemberInfo? member) =>
