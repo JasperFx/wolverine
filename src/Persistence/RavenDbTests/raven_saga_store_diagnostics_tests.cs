@@ -11,6 +11,9 @@ using Wolverine.Persistence.Sagas;
 using Wolverine.RavenDb;
 using Wolverine.Tracking;
 using Xunit;
+using Wolverine.ComplianceTests.Sagas;
+using JasperFx.Documents;
+using JasperFx.Linq;
 
 namespace RavenDbTests;
 
@@ -123,6 +126,50 @@ public class raven_saga_store_diagnostics_tests : RavenTestDriver, IAsyncLifetim
 
         instances.Count.ShouldBeGreaterThanOrEqualTo(2);
         instances.ShouldAllBe(i => i.SagaTypeName == typeof(RavenDiagSaga).FullName);
+    }
+
+    [Fact]
+    public async Task default_saga_reads_work_without_the_dynamic_query_engine_6596()
+    {
+        // GH-6596: RavenDbTests does not reference JasperFx.DynamicLinq, so this process has no dynamic query engine at
+        // all, as an application that has not opted in. Listing, counting and the retention sweep still work, ordered
+        // by identity
+        DynamicQuery.IsAvailable.ShouldBeFalse();
+
+        foreach (var n in new[] { "c", "a", "b" })
+        {
+            await _host.InvokeMessageAndWaitAsync(new StartRavenDiagSaga("raven-diag/6596-" + n, "no dynamic linq"));
+        }
+
+        WaitForIndexing(_store);
+
+        var page = await SagaReadsWithoutDynamicQueries.ReadAsync(_host, typeof(RavenDiagSaga));
+
+        page.Instances.Select(i => (string)i.Identity)
+            .ShouldBe(["raven-diag/6596-a", "raven-diag/6596-b", "raven-diag/6596-c"]);
+    }
+
+    [Fact]
+    public async Task a_saga_filter_without_the_dynamic_query_engine_is_refused_naming_the_package_6596()
+    {
+        var diagnostics = _host.GetRuntime().SagaStorage;
+        var name = typeof(RavenDiagSaga).FullName!;
+
+        var capabilities = diagnostics.GetQueryCapabilities(name);
+        capabilities.CanQuery.ShouldBeTrue();
+        capabilities.CanFilter.ShouldBeFalse();
+        capabilities.CanOrder.ShouldBeFalse();
+        capabilities.Reason!.ShouldContain(DynamicQuery.EnginePackage);
+
+        var where = await Should.ThrowAsync<DocumentCriteriaNotSupportedException>(() => diagnostics.QuerySagasAsync(
+            name, new DocumentQueryOptions(1, 10) { Where = "Note = @0", Arguments = ["one"] }, CancellationToken.None));
+        where.Criterion.ShouldBe(nameof(DocumentQueryOptions.Where));
+        where.Message.ShouldContain(DynamicQuery.EnginePackage);
+
+        var orderBy = await Should.ThrowAsync<DocumentCriteriaNotSupportedException>(() => diagnostics.QuerySagasAsync(
+            name, new DocumentQueryOptions(1, 10) { OrderBy = "Note desc" }, CancellationToken.None));
+        orderBy.Criterion.ShouldBe(nameof(DocumentQueryOptions.OrderBy));
+        orderBy.Message.ShouldContain(DynamicQuery.EnginePackage);
     }
 
     [Fact]

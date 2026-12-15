@@ -170,6 +170,23 @@ public class efcore_saga_store_diagnostics_tests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task default_saga_reads_never_need_the_dynamic_query_engine_6596()
+    {
+        // GH-6596: listing, counting, idle queries and the retention sweep, ordered by the primary key without
+        // JasperFx.DynamicLinq
+        for (var i = 0; i < 3; i++)
+        {
+            await _host.InvokeMessageAndWaitAsync(new GuidStart { Id = Guid.NewGuid(), Name = "no dynamic linq" });
+        }
+
+        var page = await SagaReadsWithoutDynamicQueries.ReadAsync(_host, typeof(GuidBasicWorkflow));
+
+        var ids = page.Instances.Select(i => (Guid)i.Identity).ToList();
+        ids.Count.ShouldBeGreaterThanOrEqualTo(3);
+        ids.ShouldBe(ids.OrderBy(x => new System.Data.SqlTypes.SqlGuid(x)).ToList());
+    }
+
+    [Fact]
     public async Task unknown_saga_type_returns_null_and_empty()
     {
         var diagnostics = _host.GetRuntime().SagaStorage;

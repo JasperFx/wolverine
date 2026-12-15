@@ -7,6 +7,7 @@ using JasperFx.Documents;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.DependencyInjection;
+using Wolverine.Persistence.Sagas;
 
 namespace Wolverine.EntityFrameworkCore.Internals;
 
@@ -240,6 +241,10 @@ public sealed class DbContextDocumentStoreDiagnostics<T> : IDocumentStoreDiagnos
             .Where(p => !p.IsShadowProperty())
             .Select(p => p.Name)
             .ToArray() ?? [];
+
+        // GH-6596: only a caller's own Where or OrderBy text needs the dynamic query engine (JasperFx.DynamicLinq).
+        // The default listing is ordered by the key with a typed key selector, so it works without the package
+        if (!options.HasCriteria()) return IdentityOrdering.OrderBy(query, keyMembers);
 
         var ordered = string.IsNullOrWhiteSpace(options.OrderBy) && keyMembers.Length > 0
             ? options with { OrderBy = string.Join(", ", keyMembers) }

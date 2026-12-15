@@ -42,4 +42,14 @@ public record SagaQueryCapabilities(bool CanQuery, bool CanFilter, bool CanOrder
 
     /// <summary>Everything: filter, ordering, paging and count.</summary>
     public static SagaQueryCapabilities Full { get; } = new(true, true, true);
+
+    /// <summary>
+    /// GH-6596. What a LINQ-backed saga storage honours in this process: everything when the dynamic query engine (the
+    /// <c>JasperFx.DynamicLinq</c> package) is available, and otherwise paging and a count ordered by identity, with
+    /// the filter and ordering text refused for the reason JasperFx gives, which names the package.
+    /// </summary>
+    internal static SagaQueryCapabilities ForDynamicQueries()
+        => DocumentQueryCriteria.IsAvailable
+            ? Full
+            : PagingOnly($"Saga filters and orderings are not available: {JasperFx.Linq.DynamicQuery.UnavailableReason}");
 }

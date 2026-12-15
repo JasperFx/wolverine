@@ -14,6 +14,8 @@
         <FrameworkReference Include="Microsoft.AspNetCore.App" />
         <PackageReference Include="Microsoft.NET.Test.Sdk" />
         <PackageReference Include="GitHubActionsTestLogger" PrivateAssets="All" />
+        <!-- GH-6596: WolverineFx no longer brings it; these tests exercise saga / document Where and OrderBy text -->
+        <PackageReference Include="JasperFx.DynamicLinq" />
         <PackageReference Include="Shouldly" />
         <PackageReference Include="xunit.v3" />
         <PackageReference Include="Testcontainers" />

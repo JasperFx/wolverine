@@ -6,6 +6,7 @@ using Wolverine;
 using Wolverine.CosmosDb;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Tracking;
+using Wolverine.ComplianceTests.Sagas;
 
 namespace CosmosDbTests;
 
@@ -125,6 +126,23 @@ public class saga_store_diagnostics_tests : IAsyncLifetime
         result.PageNumber.ShouldBe(2);
         result.PageSize.ShouldBe(3);
         result.Instances.Select(i => i.State.GetProperty("Note").GetString()).ShouldBe([$"{tag}-a"]);
+    }
+
+    [Fact]
+    public async Task default_saga_reads_never_need_the_dynamic_query_engine_6596()
+    {
+        // GH-6596: listing, counting and the retention sweep, ordered by identity without JasperFx.DynamicLinq. Every
+        // saga shares the container, so only the order of the page is asserted
+        foreach (var n in new[] { "c", "a", "b" })
+        {
+            await _host.InvokeMessageAndWaitAsync(new StartCosmosDiagSaga($"{Guid.NewGuid():N}-{n}", "no dynamic linq"));
+        }
+
+        var page = await SagaReadsWithoutDynamicQueries.ReadAsync(_host, typeof(CosmosDiagSaga));
+
+        var ids = page.Instances.Select(i => (string)i.Identity).ToList();
+        ids.ShouldNotBeEmpty();
+        ids.ShouldBe(ids.Order(StringComparer.Ordinal).ToList());
     }
 
     [Fact]
