@@ -26,7 +26,7 @@ public class ScheduleRetryAttribute : ModifyHandlerChainAttribute, IFailurePolic
     }
 
     /// <summary>
-    ///     GH-6575. A message handler only: a Wolverine.Http endpoint refuses it at startup
+    ///     A message handler only. GH-6627: a Wolverine.Http endpoint passes it over for a request, logged at Debug
     /// </summary>
     public void Configure(IWithFailurePolicies chain)
     {

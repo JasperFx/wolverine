@@ -85,6 +85,10 @@ public static class WolverineEventModelExport
     public static async Task<EventModelSetDescriptor> AssembleSetAsync(IServiceProvider services,
         string? serviceName = null, CancellationToken token = default)
     {
+        // GH-6630: before any source reads the endpoints, so Wolverine.HTTP's outbound edges see the conventional
+        // senders an unstarted host would otherwise lack as well
+        WolverineEventModelSource.DiscoverConventionalEndpointsOnUnstartedHost(services);
+
         var discovered = await EventModelDiscovery.DiscoverAsync(services, token).ConfigureAwait(false);
         // GH-6553: a pattern the declared model gives a slice wins over the one the code derives
         var aligned = EventModelSliceAlignment.AlignDeclaredPatterns(

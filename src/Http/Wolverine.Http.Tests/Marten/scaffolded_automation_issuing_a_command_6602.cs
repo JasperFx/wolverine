@@ -123,7 +123,7 @@ public class scaffolded_automation_issuing_a_command_6602 : IAsyncLifetime
         var exception = await Should.ThrowAsync<NotImplementedException>(() =>
             theHost.MessageBus().InvokeAsync(new ScaffoldPriceChanged6602(Guid.NewGuid(), 9.99m), TestContext.Current.CancellationToken));
 
-        exception.Message.ShouldBe("TODO: Scaffold Archive Item");
+        exception.Message.ShouldStartWith("TODO: Scaffold Archive Item -- ");
         exception.StackTrace!.ShouldContain("ScaffoldPriceChanged6602Handler.Handle");
     }
 
@@ -137,11 +137,13 @@ public class scaffolded_automation_issuing_a_command_6602 : IAsyncLifetime
             await session.SaveChangesAsync(TestContext.Current.CancellationToken);
         }
 
-        var exception = await Should.ThrowAsync<NotImplementedException>(() =>
+        var exception = await Should.ThrowAsync<Exception>(() =>
             theHost.MessageBus().InvokeAsync(new ScaffoldArchiveItem6602(cartId, Guid.NewGuid()), TestContext.Current.CancellationToken));
 
-        exception.Message.ShouldBe("TODO: Scaffold Archive Item");
-        exception.StackTrace!.ShouldContain("ScaffoldArchiveItem6602Handler.Handle");
+        // GH-6621: the cart the scaffold wrote is loaded by that id and folded, and its placeholder Apply throws: loudly,
+        // rather than handing the handler a cart of defaults
+        exception.ToString().ShouldContain("TODO: ScaffoldCart6602.Apply(ScaffoldItemArchived6602)");
+        exception.ToString().ShouldContain("ScaffoldCart6602.Apply");
     }
 }
 

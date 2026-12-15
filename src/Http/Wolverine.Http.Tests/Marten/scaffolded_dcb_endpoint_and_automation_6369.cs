@@ -148,7 +148,6 @@ public class scaffolded_dcb_endpoint_and_automation_shapes_6369
         code.ShouldContain("""
                                public static EventTagQuery Load(ScaffoldAddRoom command)
                                {
-                                   // The tags this decision reads; narrow it to the events it needs with .AndEventsOfType<...>()
                                    return EventTagQuery.For(new ScaffoldRoomNumber(command.RoomNumber));
                                }
                            """.ReplaceLineEndings("\n"));
@@ -172,7 +171,8 @@ public class scaffolded_dcb_endpoint_and_automation_shapes_6369
     {
         // GH-6370: "GET /api/..." is the name Wolverine gives the slice the endpoint derives
         var plan = ScaffoldedHotel.Plan();
-        var code = ScaffoldedHotel.CodeFor(plan, "GETApiScaffoldBookingWindow.cs");
+        // GH-6621: the endpoint is named for the view it reads
+        var code = ScaffoldedHotel.CodeFor(plan, "ScaffoldBookingWindowEndpoint.cs");
         code.ShouldContain("[WolverineGet(\"/api/scaffold-booking-window\")]");
 
         // Nothing in that route identifies the window, so it is queried by hand, not taken as [Entity]
@@ -308,7 +308,8 @@ public class scaffolded_dcb_endpoint_and_automation_run_6369 : IAsyncLifetime
             x.Post.Json(new ScaffoldBookRoom(202)).ToUrl("/api/scaffold-book-room");
         }));
 
-        exception.ToString().ShouldContain("TODO: ScaffoldBookRoom");
+        // GH-6621: the decider the scaffold wrote folds the room under the tag, and its placeholder Apply throws
+        exception.ToString().ShouldContain("TODO: ScaffoldBookingDecision.Apply(ScaffoldRoomAdded)");
         exception.ToString().ShouldNotContain("TODO: the tags");
     }
 
@@ -339,7 +340,7 @@ public class scaffolded_dcb_endpoint_and_automation_run_6369 : IAsyncLifetime
         var exception = await Should.ThrowAsync<NotImplementedException>(() =>
             theHost.MessageBus().InvokeAsync(new ScaffoldRoomAdded(101), TestContext.Current.CancellationToken));
 
-        exception.Message.ShouldBe("TODO: Scaffold Maintainer");
+        exception.Message.ShouldStartWith("TODO: Scaffold Maintainer -- ");
     }
 
     [Fact]
@@ -355,7 +356,7 @@ public class scaffolded_dcb_endpoint_and_automation_run_6369 : IAsyncLifetime
         var exception = await Should.ThrowAsync<NotImplementedException>(() =>
             theHost.MessageBus().InvokeAsync(new ScaffoldGuestMoved(window.Id), TestContext.Current.CancellationToken));
 
-        exception.Message.ShouldBe("TODO: Scaffold Rescheduler");
+        exception.Message.ShouldStartWith("TODO: Scaffold Rescheduler -- ");
     }
 }
 

@@ -72,6 +72,12 @@ public sealed class PendingSpecRequest
     /// </summary>
     public JasperFx.Events.StreamIdentity? StreamIdentity { get; init; }
 
+    /// <summary>
+    ///     GH-6621 (GH-6610). The external transports the host listens to or publishes on -- Kafka, RabbitMQ, ... -- by
+    ///     name; empty when it has none. The spec project's test host stubs them out, and says when to stop.
+    /// </summary>
+    public IReadOnlyList<string> ExternalTransports { get; init; } = Array.Empty<string>();
+
     /// <summary><c>--dry-run</c>: report what would be written and write nothing.</summary>
     public bool DryRun { get; init; }
 }

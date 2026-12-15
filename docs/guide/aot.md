@@ -133,7 +133,7 @@ opts.UseSystemTextJsonForSerialization(OrdersJsonContext.Default);
 
 For the HTTP JSON options that means every request body an endpoint reads, and every resource it writes as JSON,
 `CreationResponse<T>` and `AcceptResponse` included. Wolverine.HTTP also writes some shapes of its own: the
-`ProblemDetails` of a malformed body's 400 (with a `long` line number and byte position in its extensions), and the
+`ProblemDetails` of a malformed body's 422 (with a `long` line number and byte position in its extensions), and the
 `ProblemDetails` of a `Validate` method (with a `string[]` of errors for an `IEnumerable<string>` one).
 
 Your context does not have to name those. `AddWolverineHttp()` appends an internal source generated context to the
@@ -141,7 +141,8 @@ Your context does not have to name those. `AddWolverineHttp()` appends an intern
 know. It covers the `ProblemDetails` shapes Wolverine.HTTP writes (`ProblemDetails`, `ValidationProblemDetails`,
 `HttpValidationProblemDetails`, and the `long`, `int`, `string`, `string[]` values in their extensions), `AcceptResponse`,
 and `CreationResponse<T>` over `Guid`, `int`, `long` and `string`. Before 7.2, a malformed, empty or wrong-typed body
-answered 500 with an empty body in a native image, because writing its 400 needed metadata for `System.Int64`.
+answered 500 with an empty body in a native image, because writing its 400 needed metadata for `System.Int64`. From 7.2
+it answers 422 ProblemDetails, as it does under the JIT; see [unreadable request bodies](/guide/http/json#unreadable-request-bodies).
 <Badge type="tip" text="7.2" />
 
 A type missing from a context used to fail at runtime, on the first request or message that needed it -- in the
@@ -245,9 +246,9 @@ Native AOT binaries and runs them, because a startup crash in a native image nev
 | Project | What the native binary proves |
 | --- | --- |
 | `Wolverine.AotSmoke.Publish` | A host boots through the ordinary `UseWolverine()` path with pre-generated code and dispatches a message to its handler |
-| `Wolverine.AotSmoke.Http` | Wolverine.HTTP boots under `CreateSlimBuilder` through `MapWolverineEndpoints()` and serves a request, and a malformed, empty or wrong-typed JSON body answers a 400 ProblemDetails, not a 500 <Badge type="tip" text="7.2" /> |
+| `Wolverine.AotSmoke.Http` | Wolverine.HTTP boots under `CreateSlimBuilder` through `MapWolverineEndpoints()` and serves a request, and a malformed, empty or wrong-typed JSON body answers a 422 ProblemDetails, not a 500 <Badge type="tip" text="7.2" /> |
 | `Wolverine.AotSmoke.Saga` | A SQLite-backed host drives a saga, so a persistence-composed chain runs in a native image |
-| `Wolverine.AotSmoke.Marten` | A Marten-backed Wolverine.HTTP host starts a stream through `IStartStream` and returns `Results<Ok<T>, ProblemHttpResult>`; since 7.2 also `[WriteAggregate]` and `[ReadAggregate]` over an inline snapshot, `Validate` returning `ProblemDetails` or `IEnumerable<string>`, malformed, empty and wrong-typed bodies answering 400, `[Entity]`, `CreationResponse<T>` and `AcceptResponse`, and a cascade through a durable local queue with a source generated serializer |
+| `Wolverine.AotSmoke.Marten` | A Marten-backed Wolverine.HTTP host starts a stream through `IStartStream` and returns `Results<Ok<T>, ProblemHttpResult>`; since 7.2 also `[WriteAggregate]` and `[ReadAggregate]` over an inline snapshot, `Validate` returning `ProblemDetails` or `IEnumerable<string>`, malformed, empty and wrong-typed bodies answering 422, `[Entity]`, `CreationResponse<T>` and `AcceptResponse`, and a cascade through a durable local queue with a source generated serializer |
 | Strict warnings <Badge type="tip" text="7.2" /> | The Marten lane's publish, made with `TrimmerSingleWarn=false`, has no trim or AOT warning whose origin is Wolverine's own source or its `Internal.Generated` code. Warnings from dependencies are listed, not failed on |
 | `Wolverine.AotSmoke.Fisher` | The same endpoint and handler shapes against Fisher |
 | `Wolverine.AotSmoke.Polecat` <Badge type="tip" text="7.1" /> | The same endpoint and handler shapes against Polecat and SQL Server |

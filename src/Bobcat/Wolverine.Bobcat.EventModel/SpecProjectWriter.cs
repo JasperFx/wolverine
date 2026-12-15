@@ -20,7 +20,14 @@ public sealed record SpecProjectRequest(
     string ModelName,
     string? AppProject,
     string? BobcatVersion = null,
-    string? WolverineFxBobcatVersion = null);
+    string? WolverineFxBobcatVersion = null)
+{
+    /// <summary>
+    /// GH-6621: whether the files say which command wrote them. <c>scaffold --pending-specs</c> writes none of those
+    /// banners; <c>write-specs</c> keeps them.
+    /// </summary>
+    public bool Banners { get; init; } = true;
+}
 
 /// <summary>A spec project file to write, at a full path. The writer never returns a file that already exists.</summary>
 public sealed record SpecProjectFile(string Path, string Content);
@@ -145,6 +152,28 @@ public static class SpecProjectWriter
     ];
 
     /// <summary>
+    /// GH-6621 (GH-6610): the third-party versions a generated spec project keeps in conditional properties beside
+    /// <c>BobcatVersion</c>, so a <c>Directory.Build.props</c> that sets one wins.
+    /// </summary>
+    internal static IReadOnlyList<(string Property, string Version)> VersionProperties =>
+    [
+        ("XunitV3Version", XunitV3Version),
+        ("AlbaVersion", AlbaVersion),
+        ("MicrosoftNETTestSdkVersion", TestSdkVersion),
+        ("XunitRunnerVisualStudioVersion", XunitRunnerVisualStudioVersion)
+    ];
+
+    /// <summary>The property a third-party package's version is kept in, or null for one that takes a Bobcat or Wolverine version.</summary>
+    internal static string? PropertyFor(string packageId) => packageId switch
+    {
+        "xunit.v3" => "XunitV3Version",
+        "Alba" => "AlbaVersion",
+        "Microsoft.NET.Test.Sdk" => "MicrosoftNETTestSdkVersion",
+        "xunit.runner.visualstudio" => "XunitRunnerVisualStudioVersion",
+        _ => null
+    };
+
+    /// <summary>
     /// The application project for <paramref name="outDirectory"/> (the --out directory): the one .csproj
     /// in it. Null when there is none, or several.
     /// </summary>
@@ -185,7 +214,7 @@ public static class SpecProjectWriter
         else
         {
             csprojPath = Path.Combine(specs, request.SpecsNamespace + ".csproj");
-            files.Add(new SpecProjectFile(csprojPath, WriteCsproj(request.SpecsNamespace, app, specs, bobcat, wolverine, central is not null)));
+            files.Add(new SpecProjectFile(csprojPath, WriteCsproj(request.SpecsNamespace, app, specs, bobcat, wolverine, central is not null, request.Banners)));
             report.Add($"spec project: {csprojPath}, on xunit.v3 {XunitV3Version} and Microsoft.Testing.Platform, Bobcat {bobcat}, "
                        + $"WolverineFx.Bobcat {wolverine} (--wolverine-version, or the WolverineFxBobcatVersion property, changes it).");
 
@@ -199,7 +228,7 @@ public static class SpecProjectWriter
             }
             else
             {
-                files.Add(new SpecProjectFile(attributes, WriteAssemblyAttributes(request.ModelName, app, specs)));
+                files.Add(new SpecProjectFile(attributes, WriteAssemblyAttributes(request.ModelName, app, specs, request.Banners)));
             }
 
             if (central is not null)
@@ -279,15 +308,23 @@ public static class SpecProjectWriter
 
     /// <summary>The spec project's .csproj.</summary>
     public static string WriteCsproj(string specsNamespace, string? appProject, string specsDirectory, string bobcatVersion,
-        string wolverineFxBobcatVersion, bool centralPackageManagement = false)
+        string wolverineFxBobcatVersion, bool centralPackageManagement = false, bool banner = true)
     {
         var framework = appProject is null ? "net10.0" : targetFrameworkOf(File.ReadAllText(appProject));
         var builder = new StringBuilder();
         builder.Append("<Project Sdk=\"Microsoft.NET.Sdk\">\n\n");
         builder.Append("  <!--\n");
         // No double hyphen anywhere in an XML comment (MSB4025), so the flag is not spelled out
-        builder.Append("    Written by `write-specs` (WolverineFx.Bobcat.EventModel) because the spec directory held no project.\n");
-        builder.Append("    Nothing regenerates it. An xUnit v3 test host on Microsoft.Testing.Platform 2: `dotnet test`\n");
+        if (banner)
+        {
+            builder.Append("    Written by `write-specs` (WolverineFx.Bobcat.EventModel) because the spec directory held no project.\n");
+            builder.Append("    Nothing regenerates it. An xUnit v3 test host on Microsoft.Testing.Platform 2: `dotnet test`\n");
+        }
+        else
+        {
+            builder.Append("    An xUnit v3 test host on Microsoft.Testing.Platform 2: `dotnet test`\n");
+        }
+
         builder.Append("    runs it in the platform's mode (see global.json), and Microsoft.NET.Test.Sdk with\n");
         builder.Append("    xunit.runner.visualstudio is the bridge Rider and Visual Studio discover tests through.\n");
         builder.Append("  -->\n");
@@ -308,17 +345,24 @@ public static class SpecProjectWriter
 
         if (!centralPackageManagement)
         {
-            builder.Append("  <!-- Override either with -p:Name=Version or in a Directory.Build.props. -->\n");
+            // GH-6621 (GH-6610): every version a property, so a Directory.Build.props that sets one wins over the pin
+            builder.Append("  <!-- Override any of these with -p:Name=Version or in a Directory.Build.props. -->\n");
             builder.Append("  <PropertyGroup>\n");
             builder.Append($"    <BobcatVersion Condition=\"'$(BobcatVersion)' == ''\">{bobcatVersion}</BobcatVersion>\n");
             builder.Append($"    <WolverineFxBobcatVersion Condition=\"'$(WolverineFxBobcatVersion)' == ''\">{wolverineFxBobcatVersion}</WolverineFxBobcatVersion>\n");
+            foreach (var (property, version) in VersionProperties)
+            {
+                builder.Append($"    <{property} Condition=\"'$({property})' == ''\">{version}</{property}>\n");
+            }
+
             builder.Append("  </PropertyGroup>\n\n");
         }
 
         builder.Append("  <ItemGroup>\n");
         foreach (var (id, version, isPrivate) in Packages("$(BobcatVersion)", "$(WolverineFxBobcatVersion)"))
         {
-            var versionAttribute = centralPackageManagement ? "" : $" Version=\"{version}\"";
+            var property = PropertyFor(id);
+            var versionAttribute = centralPackageManagement ? "" : $" Version=\"{(property is null ? version : $"$({property})")}\"";
             if (isPrivate)
             {
                 builder.Append($"    <PackageReference Include=\"{id}\"{versionAttribute}>\n");
@@ -355,10 +399,10 @@ public static class SpecProjectWriter
     public const string GlobalJson = "{\n  \"test\": {\n    \"runner\": \"Microsoft.Testing.Platform\"\n  }\n}\n";
 
     /// <summary><c>AssemblyAttributes.cs</c>: the model name, serial execution and the application's content root.</summary>
-    public static string WriteAssemblyAttributes(string modelName, string? appProject, string specsDirectory)
+    public static string WriteAssemblyAttributes(string modelName, string? appProject, string specsDirectory, bool banner = true)
     {
         var builder = new StringBuilder();
-        builder.Append("// Written by `write-specs` (WolverineFx.Bobcat.EventModel). Nothing regenerates this file.\n\n");
+        if (banner) builder.Append("// Written by `write-specs` (WolverineFx.Bobcat.EventModel). Nothing regenerates this file.\n\n");
         builder.Append("using Bobcat;\n");
         if (appProject is not null) builder.Append("using Microsoft.AspNetCore.Mvc.Testing;\n");
         builder.Append('\n');
@@ -447,6 +491,72 @@ public static class SpecProjectWriter
         callouts.Add(projectCallout(ImportCalloutCodes.SpecProjectNotInSolution, solution,
             $"The spec project is not in {Path.GetFileName(solution)}, so building the solution does not build the specifications.",
             $"dotnet sln \"{solution}\" add --include-references false \"{csproj}\""));
+    }
+
+    /// <summary>
+    /// GH-6621. Add the spec project to a solution: an .slnx is edited in place -- the project goes beside the application's
+    /// when the solution lists it, inside the same folder, else at the end -- and an .sln through <c>dotnet sln add</c>, with
+    /// <c>--include-references false</c> (dotnet/sdk#53825, GH-6463). Returns null when it was added, else why not.
+    /// </summary>
+    public static string? AddToSolution(string solution, string csproj, string? appProject = null)
+    {
+        try
+        {
+            if (Path.GetExtension(solution).Equals(".slnx", StringComparison.OrdinalIgnoreCase))
+            {
+                var text = File.ReadAllText(solution);
+                var added = AddToSlnx(text, relative(Path.GetDirectoryName(Path.GetFullPath(solution))!, csproj),
+                    appProject is null ? null : Path.GetFileName(appProject));
+                if (added is null) return $"{Path.GetFileName(solution)} has no </Solution> to add the project before.";
+
+                File.WriteAllText(solution, added);
+                return null;
+            }
+
+            var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("dotnet")
+            {
+                ArgumentList = { "sln", solution, "add", "--include-references", "false", csproj },
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            })!;
+            var error = process.StandardError.ReadToEnd();
+            process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            return process.ExitCode == 0 ? null : $"dotnet sln add exited {process.ExitCode}: {error.Trim()}";
+        }
+        catch (Exception e)
+        {
+            return e.Message;
+        }
+    }
+
+    /// <summary>
+    /// GH-6621. An .slnx with <paramref name="projectPath"/> (relative to the solution, forward slashes) added: after the
+    /// line that lists the application's project (<paramref name="appProjectFile"/>, its file name) when there is one, at
+    /// the same indentation, else before <c>&lt;/Solution&gt;</c>. Null when the text has no <c>&lt;/Solution&gt;</c>.
+    /// </summary>
+    public static string? AddToSlnx(string text, string projectPath, string? appProjectFile)
+    {
+        var newline = text.Contains("\r\n") ? "\r\n" : "\n";
+        var lines = text.Replace("\r\n", "\n").Split('\n').ToList();
+        var entry = $"<Project Path=\"{projectPath}\" />";
+
+        var app = appProjectFile is null ? -1
+            : lines.FindIndex(x => x.Contains("<Project ", StringComparison.Ordinal) && x.TrimEnd().EndsWith("/>", StringComparison.Ordinal) &&
+                                   x.Contains(appProjectFile + "\"", StringComparison.OrdinalIgnoreCase));
+        if (app >= 0)
+        {
+            var indent = new string(lines[app].TakeWhile(char.IsWhiteSpace).ToArray());
+            lines.Insert(app + 1, indent + entry);
+            return string.Join(newline, lines);
+        }
+
+        var end = lines.FindLastIndex(x => x.Trim() == "</Solution>");
+        if (end < 0) return null;
+
+        lines.Insert(end, "  " + entry);
+        return string.Join(newline, lines);
     }
 
     private static ImportCallout projectCallout(string code, string? file, string message, string? fix)

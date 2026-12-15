@@ -4,7 +4,7 @@
 //
 // GH-6569. Plus the shapes of a real Native AOT application (CritterStackSamples/NativeAotOrders) that no lane had:
 // [WriteAggregate] and [ReadAggregate] over an inline Snapshot<,>, Validate returning ProblemDetails and an
-// IEnumerable<string> Validate, malformed, empty and wrong-typed bodies (each a 400, never a 500), [Entity],
+// IEnumerable<string> Validate, malformed, empty and wrong-typed bodies (each a 422 since GH-6619, never a 500), [Entity],
 // CreationResponse<T> and AcceptResponse, and a cascade through a durable local queue with a source generated
 // message serializer. And, by booting at all, GH-6566's startup check of every type read or written as JSON.
 //
@@ -273,10 +273,10 @@ static async Task<List<string>> probeCartShapesAsync(HttpClient client, string a
         failures.Add($"An invalid cart's 400 did not carry the Validate messages: '{invalidBody}'.");
     }
 
-    // A body that cannot be read is the client's fault: 400 ProblemDetails, never a 500 with an empty body
+    // A body that cannot be read is the client's fault: a 422 ProblemDetails (GH-6619; 400 before), never a 500 with an empty body
     foreach (var (name, json) in new[] { ("malformed", "{\"customer\":"), ("empty", ""), ("wrong-typed", "{\"total\":\"abc\"}") })
     {
-        await expectAsync($"A {name} body", () => postJson($"{address}/aot/carts", json), HttpStatusCode.BadRequest,
+        await expectAsync($"A {name} body", () => postJson($"{address}/aot/carts", json), HttpStatusCode.UnprocessableEntity,
             "application/problem+json");
     }
 

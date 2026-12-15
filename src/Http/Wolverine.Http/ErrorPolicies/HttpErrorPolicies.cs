@@ -57,8 +57,16 @@ internal readonly record struct HttpFailureDecision(
 ///     A rule is read the way <c>IMessageBus.InvokeAsync()</c> reads it: the first rule that matches the exception
 ///     and offers an action for this attempt decides. Only the actions with a meaning for a request count -- a retry,
 ///     <c>Discard()</c> (let the exception propagate) and the HTTP continuations such as <c>DeferToMessage()</c>. A
-///     rule whose action only means something for a message (requeue, dead letter, scheduled retry, pausing a
-///     listener) is logged and passed over, and so is a rule that has run out of attempts.
+///     rule whose action only means something for a message (requeue, scheduled retry, pausing a listener) is logged
+///     and passed over, wherever it was declared, and so is a rule that has run out of attempts. Nothing is refused at
+///     startup for it (GH-6627).
+///     <para>
+///     GH-6627. <c>MoveToErrorQueue()</c> declared for HTTP (on the endpoint or in <c>MapWolverineEndpoints()</c>) means
+///     "let the exception bubble up": it decides, so no later rule -- an application-wide retry, say -- runs, and the
+///     endpoint answers as it would with no policy (the 409 conflict mapping, <c>OnCommitFailed</c>). In the shared
+///     rules it is passed over like the other message-only actions. <c>Discard()</c> differs: it lets the exception
+///     propagate past the endpoint's own handling.
+///     </para>
 /// </remarks>
 public sealed class HttpErrorPolicies
 {
@@ -121,14 +129,6 @@ public sealed class HttpErrorPolicies
         }
     }
 
-    /// <summary>
-    ///     Is this an action with a meaning for an HTTP request: a retry, <c>Discard()</c> or an HTTP continuation?
-    /// </summary>
-    internal static bool HasHttpMeaning(IContinuationSource source)
-    {
-        return source is RetryInlineContinuation or IHttpContinuationSource || source == DiscardEnvelopeSource.Instance;
-    }
-
     private static IEnumerable<FailureSlot> slotsFrom(FailureRule rule, int attempt)
     {
         foreach (var slot in rule)
@@ -167,7 +167,7 @@ public sealed class HttpErrorPolicies
 
         if (canRetry)
         {
-            foreach (var (rule, _) in _rules)
+            foreach (var (rule, level) in _rules)
             {
                 if (!rule.Match.Matches(exception)) continue;
 
@@ -198,6 +198,9 @@ public sealed class HttpErrorPolicies
                         default:
                             if (source == DiscardEnvelopeSource.Instance) return HttpFailureDecision.Propagate;
 
+                            // GH-6627. Declared for HTTP, "move to the error queue" means let it bubble: it decides
+                            if (letsTheExceptionBubble(source, level)) return HttpFailureDecision.Stop;
+
                             logMessageOnlyAction(source, exception);
                             break;
                     }
@@ -216,7 +219,7 @@ public sealed class HttpErrorPolicies
     /// </summary>
     private HttpFailureDecision afterRetries(Exception exception, int attempt)
     {
-        foreach (var (rule, _) in _rules)
+        foreach (var (rule, level) in _rules)
         {
             if (!rule.Match.Matches(exception)) continue;
 
@@ -230,12 +233,21 @@ public sealed class HttpErrorPolicies
                     }
 
                     if (source == DiscardEnvelopeSource.Instance) return HttpFailureDecision.Propagate;
+
+                    if (letsTheExceptionBubble(source, level)) return HttpFailureDecision.Stop;
                 }
             }
         }
 
         return HttpFailureDecision.Stop;
     }
+
+    /// <summary>
+    ///     GH-6627. <c>MoveToErrorQueue()</c> declared for HTTP, on the endpoint or in <c>MapWolverineEndpoints()</c>: the
+    ///     request has no error queue, so the exception bubbles up to the endpoint's own handling, and no later rule runs
+    /// </summary>
+    private static bool letsTheExceptionBubble(IContinuationSource source, HttpErrorPolicyLevel level)
+        => source is MoveToErrorQueueSource && level != HttpErrorPolicyLevel.Global;
 
     private void logMessageOnlyAction(IContinuationSource source, Exception exception)
     {
@@ -244,25 +256,6 @@ public sealed class HttpErrorPolicies
             _logger.LogDebug(
                 "The error policy action '{Action}' for {Exception} only applies to message handlers, so it is ignored for HTTP endpoint {Route}",
                 source.Description, exception.GetType().Name, Chain?.RoutePattern?.RawText);
-        }
-    }
-
-    /// <summary>
-    ///     A rule declared for HTTP, on the endpoint or in <c>MapWolverineEndpoints()</c>, whose action has no meaning
-    ///     for a request is a mistake, so it is refused at startup. The shared, application-wide rules are not checked:
-    ///     their message-only actions are simply passed over for an HTTP request.
-    /// </summary>
-    internal static void AssertHttpMeaning(FailureRuleCollection rules, string where)
-    {
-        foreach (var rule in rules)
-        {
-            foreach (var source in sourcesOf(rule))
-            {
-                if (HasHttpMeaning(source)) continue;
-
-                throw new InvalidHttpErrorPolicyException(
-                    $"The error policy '{rule}' on {where} uses '{source.Description}', which only applies to message handlers. An HTTP endpoint can retry a request (RetryOnce(), RetryTimes(), RetryWithCooldown(), [RetryNow]), cap its attempts ([MaximumAttempts]), let the exception propagate (Discard()), respond (RespondWithProblemDetails(), RespondWith()) or defer the request to a message (DeferToMessage(), [DeferToMessageOn]).");
-            }
         }
     }
 

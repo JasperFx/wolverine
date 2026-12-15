@@ -54,15 +54,13 @@ public class event_model_scaffold_automation_command_6602
         code.ShouldContain("public static class PriceChangedHandler");
         code.ShouldContain("public static IEnumerable<ArchiveItem> Handle(PriceChanged priceChanged)");
         code.ShouldContain("using System.Collections.Generic;");
-        code.ShouldContain("""
-                                   // One ArchiveItem per item on the automation's to-do list:
-                                   //     return toDo.Select(item => new ArchiveItem(...));
-                           """.ReplaceLineEndings("\n"));
+        ScaffoldCompilation.Unwrapped(code)
+            .ShouldContain("\"TODO: ArchiveItem -- return one ArchiveItem per item on the automation's to-do list: toDo.Select(item => new ArchiveItem(...))\");");
         code.ShouldNotContain("OutgoingMessages");
         result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.TriggerHandlerNamedForAutomation);
 
         // The todo list is a query: nothing on the event identifies it
-        code.ShouldContain("// TODO: nothing on PriceChanged identifies the CartsWithProducts to read");
+        code.ShouldContain("// TODO: read the CartsWithProducts: query it in a Load method on this class, or give PriceChanged a CartsWithProductsId for [Entity]");
 
         // Never [WriteModel] on the event, which carries no cart id
         code.ShouldNotContain("PriceChanged priceChanged, [WriteModel]");
@@ -113,8 +111,10 @@ public class event_model_scaffold_automation_command_6602
         appended.AppendClass.ShouldBe("ArchiveItemHandler");
         appended.Code.ShouldContain("public static ItemArchived? Handle(ArchiveItem command, [WriteModel] Cart cart)");
 
-        var trigger = fileOf(result, "ArchiveItem");
+        // GH-6611: beside the command, the slice's own name being the command's file
+        var trigger = result.Files.Single(x => x.RelativePath == Path.Combine("Features", "Carts", "PriceChangedHandler.cs")).Code;
         trigger.ShouldContain("public static class PriceChangedHandler");
+        trigger.ShouldContain($"namespace {typeof(ArchiveItem).Namespace};");
         trigger.ShouldNotContain("public static class ArchiveItemHandler");
     }
 

@@ -9,7 +9,7 @@ using Wolverine.Util;
 
 namespace Wolverine.Transports;
 
-public abstract class MessageRoutingConvention<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TTransport, TListener, TSubscriber, TSelf> : IMessageRoutingConvention
+public abstract class MessageRoutingConvention<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TTransport, TListener, TSubscriber, TSelf> : IMessageRoutingConvention, IDiscoversEndpointsWithoutTheBroker
     where TTransport : IBrokerTransport, new()
     where TSelf : MessageRoutingConvention<TTransport, TListener, TSubscriber, TSelf>
     where TSubscriber : IDelayedEndpointConfiguration
@@ -44,6 +44,17 @@ public abstract class MessageRoutingConvention<[DynamicallyAccessedMembers(Dynam
     private readonly object _senderRegistrationLock = new();
 
     /// <summary>
+    /// GH-6630. The message types this convention has already made listeners for. A host that is built but never
+    /// started (describe-event-model, write-specs, scaffold) runs the listener discovery to describe the listeners it
+    /// would have; should that same host be started afterwards, the startup discovery must not configure them a second
+    /// time (<see cref="Endpoint.StickyHandlers"/> is a list, and a <c>ConfigureListeners()</c> callback may add rules).
+    /// Guarded by <see cref="_listenerDiscoveryLock"/>.
+    /// </summary>
+    private readonly HashSet<Type> _discoveredListenerTypes = new();
+
+    private readonly object _listenerDiscoveryLock = new();
+
+    /// <summary>
     /// The specific transport instance this convention should route against, set by
     /// transport-specific <c>UseConventionalRouting()</c> methods (e.g. on
     /// <see cref="BrokerExpression{TTransport,TListenerEndpoint,TSubscriberEndpoint,TListenerExpression,TSubscriber,TSelf}"/>
@@ -64,10 +75,24 @@ public abstract class MessageRoutingConvention<[DynamicallyAccessedMembers(Dynam
             return;
         }
 
+        lock (_listenerDiscoveryLock)
+        {
+            discoverListeners(runtime, handledMessageTypes);
+        }
+    }
+
+    private void discoverListeners(IWolverineRuntime runtime, IReadOnlyList<Type> handledMessageTypes)
+    {
         var transport = resolveTransport(runtime);
 
         foreach (var messageType in handledMessageTypes.Where(t => _typeFilters.Matches(t)))
         {
+            // GH-6630. Once per message type, however many times discovery runs
+            if (!_discoveredListenerTypes.Add(messageType))
+            {
+                continue;
+            }
+
             var group = runtime.Options.HandlerGraph.GroupFor(messageType);
 
             // Batch element types won't have their own handler chain (only the array type does),

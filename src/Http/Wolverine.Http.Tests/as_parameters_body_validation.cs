@@ -112,7 +112,8 @@ public class fluent_validation_of_as_parameters_body : IAsyncLifetime
         {
             x.Post.Text("null").ToUrl($"/api/as-parameters-validation/ring/{Guid.NewGuid()}/decline");
             x.WithRequestHeader("Content-Type", "application/json");
-            x.StatusCodeShouldBe(400);
+            // GH-6619: a JSON body that cannot be read is a 422
+            x.StatusCodeShouldBe(422);
         });
 
         var problems = await result.ReadAsJsonAsync<ProblemDetails>();

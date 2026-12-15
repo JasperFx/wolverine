@@ -59,8 +59,40 @@ partial class Build
                 "\"name\": \"Quickstart\"", "\"slices\"", "\"name\": \"CreateIssue\"",
                 "\"triggerKind\": \"MessageHandler\"", "\"handlerType\"", "\"pattern\": \"Command\"", "\"elements\"");
 
-            Log.Information("The describe-handlers and event-model smoke tests passed");
+            // GH-6612: Program.cs logs while it builds the host, and that must not reach the JSON a tool parses
+            Log.Information("scaffold --json: standard output is the JSON document alone");
+            var scaffold = runQuickstartStandardOutput(framework, "scaffold --dry-run --json");
+            try
+            {
+                using var document = System.Text.Json.JsonDocument.Parse(scaffold);
+                if (document.RootElement.GetProperty("dryRun").GetBoolean() != true)
+                    throw new Exception("scaffold --dry-run --json did not report a dry run.");
+            }
+            catch (System.Text.Json.JsonException e)
+            {
+                throw new Exception($"scaffold --dry-run --json wrote more than JSON to standard output ({e.Message}):{Environment.NewLine}{scaffold}");
+            }
+
+            Log.Information("The describe-handlers, event-model and scaffold smoke tests passed");
         });
+
+    // Standard output alone, with standard error logged but kept out of what is returned
+    string runQuickstartStandardOutput(string framework, string arguments)
+    {
+        var process = ProcessTasks.StartProcess("dotnet",
+            // --no-build: the steps above built it, and `dotnet run` writes "Building..." to standard output itself
+            $"run --project {QuickstartSample} --framework {framework} --no-build -- {arguments:nq}",
+            workingDirectory: RootDirectory, logOutput: false);
+        process.WaitForExit();
+
+        foreach (var line in process.Output.Where(x => x.Type == OutputType.Err)) Log.Debug(line.Text);
+
+        var text = string.Join(Environment.NewLine, process.Output.Where(x => x.Type == OutputType.Std).Select(x => x.Text));
+        if (process.ExitCode != 0)
+            throw new Exception($"`{arguments}` exited {process.ExitCode}:{Environment.NewLine}{text}");
+
+        return text;
+    }
 
     string runQuickstart(string framework, string arguments, bool expectSuccess)
     {

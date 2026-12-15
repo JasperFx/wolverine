@@ -73,7 +73,9 @@ public class problem_details_usage_in_http_middleware : IntegrationContext
 
         var endpoint = endpoints.Single(x => x.RoutePattern.RawText == "/problems");
 
-        var produces = endpoint.Metadata.OfType<IProducesResponseTypeMetadata>().Single(x => x.Type == typeof(ProblemDetails));
+        // GH-6619: the endpoint reads a JSON body, so it also lists the 422 an unreadable body answers
+        var produces = endpoint.Metadata.OfType<IProducesResponseTypeMetadata>()
+            .Single(x => x.Type == typeof(ProblemDetails) && x.StatusCode != 422);
         produces.StatusCode.ShouldBe(400);
         produces.ContentTypes.Single().ShouldBe("application/problem+json");
     }

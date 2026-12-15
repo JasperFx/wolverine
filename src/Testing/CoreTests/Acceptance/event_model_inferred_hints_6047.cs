@@ -64,7 +64,7 @@ public class event_model_inferred_hints_6047
         code.ShouldContain("public static AppointmentConfirmed? Handle(ConfirmAppointmentRequest command, [WriteModel] Appointment appointment)");
         code.ShouldContain("// TODO: inferred: decides against Appointment -- a guess on the model. Decide it, then delete .Inferred()");
         code.IndexOf("TODO: inferred:", StringComparison.Ordinal)
-            .ShouldBeLessThan(code.IndexOf("Fill this in and delete the throw", StringComparison.Ordinal));
+            .ShouldBeLessThan(code.IndexOf("throw new NotImplementedException", StringComparison.Ordinal));
     }
 
     [Fact]

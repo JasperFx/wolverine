@@ -94,7 +94,8 @@ public class request_span_tags_on_short_circuits_5406 : IAsyncLifetime
             x.Post.Text("{ this is not json").ToUrl("/api/span-tags-5406/orders/42/notes");
             x.WithRequestHeader("Content-Type", "application/json");
             x.WithRequestHeader("Tenant", "one");
-            x.StatusCodeShouldBe(400);
+            // GH-6619: a JSON body that cannot be read is a 422
+            x.StatusCodeShouldBe(422);
         });
 
         var request = theRequestSpan();

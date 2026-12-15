@@ -52,7 +52,6 @@ public class event_model_scaffold_dcb_and_automation_6370
         code.ShouldContain("""
                                public static EventTagQuery Load(RollRoom command)
                                {
-                                   // The tags this decision reads; narrow it to the events it needs with .AndEventsOfType<...>()
                                    return EventTagQuery.For(new RoomNumber(command.Number));
                                }
                            """.ReplaceLineEndings("\n"));
@@ -119,7 +118,7 @@ public class event_model_scaffold_dcb_and_automation_6370
         code.ShouldNotContain("[Entity] BookingWindowView bookingWindowView)");
         code.ShouldContain("public static OutgoingMessages Handle(RoomRolled roomRolled)");
         code.ShouldContain("public static OutgoingMessages Handle(WindowExtended windowExtended)");
-        code.ShouldContain("// TODO: nothing on RoomRolled identifies the BookingWindowView to read");
+        code.ShouldContain("// TODO: read the BookingWindowView: query it in a Load method on this class, or give RoomRolled a BookingWindowViewId for [Entity]");
 
         result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.ReadWithoutIdentity).Subject.ShouldBe("Availability Maintainer");
 

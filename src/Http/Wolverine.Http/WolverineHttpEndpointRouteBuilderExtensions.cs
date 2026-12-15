@@ -332,6 +332,7 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
         options.Endpoints.RejectUnparseableQueryValues = options.RejectUnparseableQueryValues;
         options.Endpoints.RejectUnparseableHeaderValues = options.RejectUnparseableHeaderValues;
         options.Endpoints.RejectNullRequestBodies = options.RejectNullRequestBodies;
+        options.Endpoints.InvalidRequestBodyStatusCode = options.InvalidRequestBodyStatusCode;
         options.Endpoints.MissingResourceBody = options.MissingResourceBody;
         options.Endpoints.UseBindAsyncForParameters = options.UseBindAsyncForParameters;
         options.Endpoints.NegotiateMediaTypes = options.NegotiateMediaTypes;
