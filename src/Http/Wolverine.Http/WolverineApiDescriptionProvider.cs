@@ -14,6 +14,12 @@ internal class WolverineApiDescriptionProvider : IApiDescriptionProvider
 
     private readonly bool _omitQuery;
 
+#if NET11_0_OR_GREATER
+    // Why QUERY is left out on .NET 11, where a compatible generator could describe it, or null when it is not
+    private readonly string? _queryOmittedBecause;
+    private int _queryOmissionLogged;
+#endif
+
     public WolverineApiDescriptionProvider(WolverineHttpOptions options,
         ILogger<WolverineApiDescriptionProvider> logger, IServiceProviderIsService? registrations = null)
     {
@@ -24,7 +30,12 @@ internal class WolverineApiDescriptionProvider : IApiDescriptionProvider
         _omitQuery = true;
 #else
         // NSwag 14 emits QUERY in a 3.0 document. All generators share ApiExplorer.
-        _omitQuery = registrations == null || OpenApiGeneratorDetection.HasNSwag(registrations);
+        _queryOmittedBecause = registrations == null
+            ? "the application's container cannot report its service registrations, so Wolverine cannot rule out NSwag"
+            : OpenApiGeneratorDetection.HasNSwag(registrations)
+                ? "NSwag is registered, and NSwag 14 would write it as a 'query' operation that OpenAPI 3.0 does not allow"
+                : null;
+        _omitQuery = _queryOmittedBecause != null;
 #endif
     }
 
@@ -39,6 +50,8 @@ internal class WolverineApiDescriptionProvider : IApiDescriptionProvider
         }
 
         warnIfTheRouteTableIsIncomplete();
+
+        List<string>? omittedQueries = null;
 
         foreach (var chain in graph.Chains)
         {
@@ -59,12 +72,25 @@ internal class WolverineApiDescriptionProvider : IApiDescriptionProvider
             {
                 if (_omitQuery && string.Equals(httpMethod, "QUERY", StringComparison.OrdinalIgnoreCase))
                 {
+                    (omittedQueries ??= []).Add(chain.RoutePattern!.RawText!);
                     continue;
                 }
 
                 context.Results.Add(chain.CreateApiDescription(httpMethod));
             }
         }
+
+#if NET11_0_OR_GREATER
+        // GH-6576. On .NET 11 a QUERY endpoint missing from the document is a choice made for this application, not
+        // a limitation every application has, so say which routes and why, once
+        if (omittedQueries != null && Interlocked.Exchange(ref _queryOmissionLogged, 1) == 0)
+        {
+            _logger.LogInformation(
+                "Wolverine left the HTTP QUERY endpoint(s) {Routes} out of ApiExplorer, and so out of every OpenAPI " +
+                "document in this application, because {Reason}. The routes still answer QUERY requests.",
+                string.Join(", ", omittedQueries), _queryOmittedBecause);
+        }
+#endif
     }
 
     /// <summary>

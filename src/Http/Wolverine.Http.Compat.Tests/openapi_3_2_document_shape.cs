@@ -1,8 +1,11 @@
 #if NET11_0_OR_GREATER
 using System.ComponentModel.Design;
+using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Alba;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
@@ -29,6 +32,7 @@ public class openapi_3_2_document_shape : IAsyncLifetime
             {
                 services.AddOpenApi(o => o.OpenApiVersion = OpenApiSpecVersion.OpenApi3_2);
                 services.AddOpenApi("v31", o => o.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1);
+                services.AddOpenApi("v30", o => o.OpenApiVersion = OpenApiSpecVersion.OpenApi3_0);
             },
             configureApp: app => app.MapOpenApi());
     }
@@ -66,10 +70,31 @@ public class openapi_3_2_document_shape : IAsyncLifetime
                 services.AddEndpointsApiExplorer();
                 services.AddSwaggerGen(options => options.OperationFilter<UnionOneOfOperationFilter>());
             },
+            configureApp: app => app.UseSwagger(),
             configureHttp: options => options.UnionOneOfFiltersRegistered = OpenApiGenerators.Swashbuckle);
 
         var document = host.Services.GetRequiredService<ISwaggerProvider>().GetSwagger("v1");
         document.Paths["/compat/search"].Operations!.ContainsKey(HttpMethod.Query).ShouldBeTrue();
+
+        // Swashbuckle 11 writes OpenAPI 3.0 by default, which has no QUERY field: Microsoft.OpenApi puts the operation
+        // under x-oai-additionalOperations, so the document stays valid
+        using var json = JsonDocument.Parse(await host.GetAsText("/swagger/v1/swagger.json"));
+        json.RootElement.GetProperty("openapi").GetString()!.ShouldStartWith("3.0");
+        var path = json.RootElement.GetProperty("paths").GetProperty("/compat/search");
+        path.TryGetProperty("query", out _).ShouldBeFalse();
+        assertQueryOperation(path.GetProperty("x-oai-additionalOperations").GetProperty("QUERY"));
+    }
+
+    [Fact]
+    public void api_explorer_describes_query_on_net11()
+    {
+        // GH-6576. Detected through the application's own container: nothing but Microsoft.AspNetCore.OpenApi here
+        var description = _host.Services.GetRequiredService<IApiDescriptionGroupCollectionProvider>()
+            .ApiDescriptionGroups.Items.SelectMany(x => x.Items)
+            .Single(x => x.RelativePath == "compat/search");
+
+        description.HttpMethod.ShouldBe("QUERY");
+        description.SupportedResponseTypes.ShouldContain(x => x.StatusCode == 400 && x.Type == typeof(ProblemDetails));
     }
 
     [Fact]
@@ -110,20 +135,72 @@ public class openapi_3_2_document_shape : IAsyncLifetime
             var paths = document.RootElement.GetProperty("paths");
             paths.TryGetProperty("/compat/csrf/get", out _).ShouldBeTrue();
             paths.TryGetProperty("/compat/search", out _).ShouldBeFalse();
+
+            // No QUERY operation anywhere, in either form: NSwag's 3.0 document stays valid
+            foreach (var path in paths.EnumerateObject())
+            {
+                path.Value.TryGetProperty("query", out _).ShouldBeFalse();
+                path.Value.TryGetProperty("x-oai-additionalOperations", out _).ShouldBeFalse();
+            }
         }
+
+        using var nswag = JsonDocument.Parse(await host.GetAsText("/swagger/v1/swagger.json"));
+        nswag.RootElement.GetProperty("openapi").GetString()!.ShouldStartWith("3.0");
+
+        host.Services.GetRequiredService<IApiDescriptionGroupCollectionProvider>()
+            .ApiDescriptionGroups.Items.SelectMany(x => x.Items)
+            .ShouldNotContain(x => x.HttpMethod == "QUERY");
+
+        // Left out of the documents only: the route still answers
+        await assertTheQueryRouteAnswers(host);
+    }
+
+    [Fact]
+    public async Task the_query_route_answers_with_microsoft_openapi()
+    {
+        await assertTheQueryRouteAnswers(_host);
+    }
+
+    private static async Task assertTheQueryRouteAnswers(IAlbaHost host)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Query, "/compat/search")
+        {
+            Content = JsonContent.Create(new CompatDto("widget"))
+        };
+
+        using var response = await host.Server.CreateClient().SendAsync(request, TestContext.Current.CancellationToken);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await response.Content.ReadFromJsonAsync<CompatDto>(TestContext.Current.CancellationToken))!.Name
+            .ShouldBe("widget");
     }
 
     [Theory]
     [InlineData("v1", "query")]
     [InlineData("v31", "QUERY")]
+    [InlineData("v30", "QUERY")]
     public async Task query_retains_its_request_and_response(string document, string method)
     {
         using var json = JsonDocument.Parse(await _host.GetAsText($"/openapi/{document}.json"));
         var path = json.RootElement.GetProperty("paths").GetProperty("/compat/search");
         var operation = method == "query" ? path.GetProperty(method) :
             path.GetProperty("x-oai-additionalOperations").GetProperty(method);
-        operation.GetProperty("requestBody").GetProperty("content").TryGetProperty("application/json", out _).ShouldBeTrue();
-        operation.GetProperty("responses").GetProperty("200").GetProperty("content").TryGetProperty("application/json", out _).ShouldBeTrue();
+        assertQueryOperation(operation);
+    }
+
+    /// <summary>
+    ///     The request body, the resource and, as for every endpoint reading a JSON body (GH-6565), the 400
+    ///     ProblemDetails a malformed body is answered with
+    /// </summary>
+    private static void assertQueryOperation(JsonElement operation)
+    {
+        operation.GetProperty("requestBody").GetProperty("content").GetProperty("application/json")
+            .GetProperty("schema").GetProperty("$ref").GetString().ShouldBe("#/components/schemas/CompatDto");
+
+        var responses = operation.GetProperty("responses");
+        responses.GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema")
+            .GetProperty("$ref").GetString().ShouldBe("#/components/schemas/CompatDto");
+        responses.GetProperty("400").GetProperty("content").GetProperty("application/problem+json")
+            .GetProperty("schema").GetProperty("$ref").GetString().ShouldBe("#/components/schemas/ProblemDetails");
     }
 
     [Fact]

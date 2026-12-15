@@ -231,11 +231,12 @@ A `QUERY` endpoint that writes through its session without returning a side effe
 
 ::: tip OpenAPI documents
 On .NET 11, Microsoft.AspNetCore.OpenApi describes a `QUERY` endpoint under `query` in OpenAPI 3.2
-and under `x-oai-additionalOperations.QUERY` in OpenAPI 3.1. When using Swashbuckle on .NET 11,
-use Swashbuckle 11 to document `QUERY` endpoints. On .NET 10, Wolverine leaves the
+and under `x-oai-additionalOperations.QUERY` in OpenAPI 3.1 and 3.0. When using Swashbuckle on .NET 11,
+use Swashbuckle 11 to document `QUERY` endpoints; its default OpenAPI 3.0 document uses the same extension. On .NET 10, Wolverine leaves the
 endpoint out of ApiExplorer because Swashbuckle 10 rejects this verb. Wolverine also omits it when
 NSwag is registered: NSwag 14 writes a `query` operation in an OpenAPI 3.0 document. This applies to
-every document on a mixed-generator host because they share ApiExplorer. The route works on both targets.
+every document on a mixed-generator host because they share ApiExplorer, and Wolverine logs which `QUERY`
+routes it left out and why. The route works on both targets.
 :::
 
 ## The Current Time <Badge type="tip" text="6.28" />
