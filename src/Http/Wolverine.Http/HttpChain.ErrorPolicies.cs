@@ -65,8 +65,8 @@ public partial class HttpChain : IWithFailurePolicies
 
     internal void ResolveErrorPolicies(ILogger logger)
     {
-        HttpErrorPolicies.AssertHttpMeaning(Failures, $"HTTP endpoint {describeForErrors()}");
-
+        // GH-6627. A message-only action declared on the endpoint is no longer refused: scheduled retries and requeues
+        // are passed over for a request, and MoveToErrorQueue() lets the exception bubble up
         foreach (var source in Failures.SelectMany(HttpErrorPolicies.sourcesOf).OfType<DeferToMessageSource>().Distinct())
         {
             if (source.CannotApplyStatically(this) is { } problem)

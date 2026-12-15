@@ -127,7 +127,8 @@ public class validation_of_a_null_body : IAsyncLifetime
         {
             x.Post.Url("/null-body/fluent/required");
             x.ConfigureHttpContext(c => c.Request.ContentLength = 0);
-            x.StatusCodeShouldBe(400);
+            // GH-6619: a JSON body that cannot be read is a 422
+            x.StatusCodeShouldBe(422);
         });
     }
 

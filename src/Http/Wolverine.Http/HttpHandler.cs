@@ -1184,8 +1184,8 @@ public abstract partial class HttpHandler
         // all (GH-4935). Content-Length: 0 is kept as the short-circuit for servers without the feature.
         //
         // When the server says there CAN be a body, the body is read, and an empty one fails below as
-        // invalid JSON with a 400 -- the same answer minimal APIs give a zero-byte chunked body. There is
-        // deliberately no peek-and-forgive here any more (GH-4935, question 1).
+        // invalid JSON, a 422 since GH-6619 (a 400 before, the answer minimal APIs give a zero-byte chunked body).
+        // There is deliberately no peek-and-forgive here any more (GH-4935, question 1).
         if (optional && (context.Request.ContentLength == 0 ||
                          context.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == false))
         {
@@ -1261,11 +1261,14 @@ public abstract partial class HttpHandler
 
             if (e is JsonException jsonException)
             {
+                // GH-6619. A 422 by default: the request was understood, its body could not be processed. Query
+                // string, header and route values that do not parse stay a 400
+                var status = _options.InvalidRequestBodyStatusCode;
                 await Results.Problem(new()
                 {
-                    Type = "https://httpstatuses.com/400",
+                    Type = $"https://httpstatuses.com/{status}",
                     Title = "Invalid JSON format",
-                    Status = StatusCodes.Status400BadRequest,
+                    Status = status,
                     Detail = WolverineErrorReference.MessageForClients(jsonException),
                     Instance = context.Request.Path,
                     Extensions =
@@ -1308,7 +1311,8 @@ public abstract partial class HttpHandler
 
     /// <summary>
     /// Reads a required JSON body as <see cref="ReadJsonAsync{T}"/> does, and refuses one that is JSON <c>null</c>
-    /// with a 400 ProblemDetails. Called by generated code for a non-nullable body when
+    /// with a ProblemDetails of <see cref="WolverineHttpOptions.InvalidRequestBodyStatusCode"/>, a 422 by default
+    /// (GH-6619). Called by generated code for a non-nullable body when
     /// <see cref="WolverineHttpOptions.RejectNullRequestBodies"/> is on.
     /// </summary>
     public async ValueTask<(T?, HandlerContinuation)> ReadNonNullJsonAsync<T>(HttpContext context)
@@ -1320,16 +1324,18 @@ public abstract partial class HttpHandler
         }
 
         // GH-5976. JSON null is valid JSON, so it deserializes without the JsonException that makes an empty
-        // body a 400. Minimal APIs give both the same 400, and MVC reports "A non-empty request body is required."
+        // body unreadable. It gets the same answer an empty body does, as in minimal APIs, and MVC reports "A
+        // non-empty request body is required." GH-6619: that answer is a 422 by default
         var logger = context.RequestServices.GetService<ILogger<T>>();
         logger?.LogDebug("The request body at {Url} for {Type} is required but was JSON null",
             context.Request.Path, typeof(T).FullNameInCode());
 
+        var status = _options.InvalidRequestBodyStatusCode;
         await Results.Problem(new()
         {
-            Type = "https://httpstatuses.com/400",
+            Type = $"https://httpstatuses.com/{status}",
             Title = "Request body is required",
-            Status = StatusCodes.Status400BadRequest,
+            Status = status,
             Detail = $"The request body for {typeof(T).NameInCode()} is required, and was JSON null.",
             Instance = context.Request.Path
         }).ExecuteAsync(context);

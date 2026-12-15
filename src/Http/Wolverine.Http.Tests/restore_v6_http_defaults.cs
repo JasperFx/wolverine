@@ -310,14 +310,15 @@ public class restore_v6_http_defaults
     // GH-5976: RejectNullRequestBodies
 
     [Fact]
-    public async Task a_json_null_required_body_is_a_400_by_default()
+    public async Task a_json_null_required_body_is_a_422_by_default()
     {
         await using var host = await startHostAsync();
 
         await host.Scenario(x =>
         {
             postJsonNull(x);
-            x.StatusCodeShouldBe(400);
+            // GH-6619: a 422, as for any JSON body that cannot be read
+            x.StatusCodeShouldBe(422);
         });
 
         host.Services.GetRequiredService<WolverineHttpOptions>().RejectNullRequestBodies.ShouldBeTrue();

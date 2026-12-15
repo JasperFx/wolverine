@@ -5,7 +5,11 @@ using JasperFx.Events;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Wolverine.Middleware;
+using Wolverine.Persistence;
+using Wolverine.Persistence.Sagas;
 
 namespace Wolverine.Http.Runtime;
 
@@ -135,14 +139,72 @@ public static class ConflictMapping
     /// <summary>
     /// True when the aggregate is non-empty and every leaf exception, however deeply nested, is one this mapping
     /// answers with a 409 on its own: a <see cref="ConcurrencyException"/>, an
-    /// <see cref="ExistingStreamIdCollisionException"/> or a <see cref="DuplicateNaturalKeyException"/>.
+    /// <see cref="ExistingStreamIdCollisionException"/>, a <see cref="DuplicateNaturalKeyException"/> or (GH-6619) EF
+    /// Core's <c>DbUpdateConcurrencyException</c>.
     /// </summary>
     public static bool IsConflict(AggregateException ex)
     {
         var inner = ex.Flatten().InnerExceptions;
-        return inner.Count > 0 && inner.All(x =>
-            x is ConcurrencyException or ExistingStreamIdCollisionException or DuplicateNaturalKeyException);
+        return inner.Count > 0 && inner.All(isConflictLeaf);
     }
+
+    /// <summary>
+    /// GH-6619. True for every exception this mapping answers with a 409: a <see cref="ConcurrencyException"/>
+    /// (<c>DcbConcurrencyException</c>, <c>SagaConcurrencyException</c>, <see cref="StreamLockedException"/> and the
+    /// stores' own version violations among them), an <see cref="ExistingStreamIdCollisionException"/>, a
+    /// <see cref="DuplicateNaturalKeyException"/>, EF Core's <c>DbUpdateConcurrencyException</c>, and an
+    /// <see cref="AggregateException"/> made of nothing else.
+    /// </summary>
+    public static bool IsConflict(Exception ex)
+    {
+        return ex is AggregateException aggregate ? IsConflict(aggregate) : isConflictLeaf(ex);
+    }
+
+    private static bool isConflictLeaf(Exception ex)
+    {
+        return ex is ConcurrencyException or ExistingStreamIdCollisionException or DuplicateNaturalKeyException
+               || isEfCoreConcurrencyFailure(ex);
+    }
+
+    // Wolverine.Http does not reference EF Core, so its optimistic concurrency failure is recognized by name: a
+    // DbUpdateConcurrencyException, or a subclass of one
+    private const string DbUpdateConcurrencyExceptionName = "Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException";
+
+    private static bool isEfCoreConcurrencyFailure(Exception ex)
+    {
+        for (var type = ex.GetType(); type != null && type != typeof(Exception); type = type.BaseType)
+        {
+            if (type.FullName == DbUpdateConcurrencyExceptionName) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// GH-6619. Wraps an endpoint so a concurrency failure that escapes it answers 409 ProblemDetails, whichever
+    /// endpoint it is: the conflict middleware only goes on the chains the mapping's filter selects. Innermost, so it
+    /// sees what the generated code's own catch would have, and only before the response has started. An endpoint
+    /// with error policies leaves the failure to them first, as the middleware does.
+    /// </summary>
+    internal static RequestDelegate AnswerConflicts(RequestDelegate inner, WolverineHttpOptions options) =>
+        async context =>
+        {
+            try
+            {
+                await inner(context).ConfigureAwait(false);
+            }
+            catch (Exception e) when (!context.Response.HasStarted && IsConflict(e) &&
+                                      HttpErrorPolicyExecution.ShouldHandleInEndpoint(e))
+            {
+                context.RequestServices?.GetService<ILoggerFactory>()?.CreateLogger(typeof(ConflictMapping))
+                    .LogDebug(e, "Answering {Method} {Path} with a 409 for a concurrency failure",
+                        context.Request.Method, context.Request.Path);
+
+                var problem = ToProblemDetails(e, options);
+                problem.Instance ??= context.Request.Path;
+                await Results.Problem(problem).ExecuteAsync(context).ConfigureAwait(false);
+            }
+        };
 
     /// <summary>
     /// Shape the conflict response, using the factory registered through
@@ -186,6 +248,25 @@ public static class ConflictMapping
 
         return !chain.IsReadOnlyEndpoint() && chain.RelaysThroughMessageBus();
     }
+
+    /// <summary>
+    /// GH-6619. Can this endpoint write to a store, and so lose an optimistic concurrency race and answer 409? True
+    /// for a transactional endpoint; one that takes <see cref="Wolverine.IMessageBus" /> or
+    /// <see cref="Wolverine.IMessageContext" />; one that returns cascaded messages, side effects or storage actions;
+    /// and one a persistence provider claims, because it takes a session, a <c>DbContext</c> or another store service,
+    /// or loads through <c>[Entity]</c>, an aggregate, a saga, <c>[WriteModel]</c> or a DCB boundary. A <c>GET</c> or
+    /// <c>QUERY</c> that only reads, which <c>AutoApplyTransactions()</c> leaves without a transaction (GH-6571), can't.
+    /// The OpenAPI description lists the 409 on these endpoints.
+    /// </summary>
+    public static bool CanWriteToAStore(HttpChain chain, GenerationRules rules, IServiceContainer container)
+    {
+        if (chain.IsTransactional) return true;
+        if (chain.IsSideEffectFreeRead()) return false;
+        if (chain.RelaysThroughMessageBus()) return true;
+        if (chain.ReturnsMoreThanItsResponseBody()) return true;
+
+        return rules.OrderedPersistenceProviders().ProvidersClaiming(chain, container).Count > 0;
+    }
 }
 
 /// <summary>
@@ -204,15 +285,41 @@ public static class ConflictMapping
 public class ConflictProblemPolicy : IHttpPolicy
 {
     private readonly Func<HttpChain, bool> _filter;
+    private readonly WolverineHttpOptions? _options;
 
     public ConflictProblemPolicy(Func<HttpChain, bool> filter)
     {
         _filter = filter;
     }
 
+    /// <summary>
+    /// GH-6619. With the options, the 409 is also described on every other endpoint that can write to a store
+    /// (<see cref="ConflictMapping.CanWriteToAStore" />) while
+    /// <see cref="WolverineHttpOptions.AnswerConcurrencyFailuresOnEveryEndpoint" /> is on, since those endpoints answer
+    /// a concurrency failure with a 409 too
+    /// </summary>
+    public ConflictProblemPolicy(Func<HttpChain, bool> filter, WolverineHttpOptions options) : this(filter)
+    {
+        _options = options;
+    }
+
     public void Apply(IReadOnlyList<HttpChain> chains, GenerationRules rules, IServiceContainer container)
     {
         var matching = chains.Where(_filter).ToArray();
+
+        // GH-6619. Every other endpoint answers a concurrency failure with a 409 as well (ConflictMapping.AnswerConflicts),
+        // so the ones that can write to a store say so in OpenAPI. Read when the policy runs, after the user's settings
+        if (_options is { AnswerConcurrencyFailuresOnEveryEndpoint: true })
+        {
+            foreach (var chain in chains.Except(matching))
+            {
+                if (ConflictMapping.CanWriteToAStore(chain, rules, container))
+                {
+                    chain.DescribesConflict = true;
+                }
+            }
+        }
+
         if (matching.Length == 0) return;
 
         // The conflict middleware is only OnException handlers, which wrap the whole chain wherever it is applied.
@@ -239,7 +346,8 @@ public class ConflictProblemPolicy : IHttpPolicy
 
         foreach (var chain in matching)
         {
-            chain.Metadata.ProducesProblem(ConflictMapping.ConflictStatusCode);
+            // Described when the endpoint is built, so a 409 the endpoint declares itself is not listed twice
+            chain.DescribesConflict = true;
         }
     }
 }
