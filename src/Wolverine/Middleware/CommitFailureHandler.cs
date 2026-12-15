@@ -43,10 +43,12 @@ public sealed class CommitFailureHandler
 
     internal MethodCall BuildCall(IChain chain)
     {
-        var call = new MethodCall(DeclaringType, Method)
-        {
-            CommentText = "The transaction's commit failed, so this OnCommitFailed method gets its say"
-        };
+        // GH-6554. A method on the handler or endpoint class applies to every chain of that class, so one whose
+        // parameters a sibling chain cannot supply fails with the error that names the method and the rule
+        var call = FromMiddleware
+            ? new MethodCall(DeclaringType, Method)
+            : new HandlerClassMiddlewareCall(chain, DeclaringType, Method);
+        call.CommentText = "The transaction's commit failed, so this OnCommitFailed method gets its say";
 
         chain.ApplyParameterMatching(call);
 

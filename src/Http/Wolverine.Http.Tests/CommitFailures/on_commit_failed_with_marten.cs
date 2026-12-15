@@ -38,7 +38,8 @@ public class on_commit_failed_with_marten : IAsyncLifetime
         typeof(ReserveHallSeatEndpoint), typeof(ReserveHallSeatWithRetryEndpoint),
         typeof(ReserveHallSeatQuietlyEndpoint), typeof(ReserveHallSeatEverywhereEndpoint),
         typeof(ReserveHallSeatAnywhereEndpoint), typeof(IncrementTallyCarefullyEndpoint),
-        typeof(BookHallLikeAHotelEndpoint), typeof(ReserveHallSeatPolitelyEndpoint)
+        typeof(BookHallLikeAHotelEndpoint), typeof(ReserveHallSeatPolitelyEndpoint),
+        typeof(ReadHallSeatsEndpoint)
     ];
 
     public async ValueTask InitializeAsync()
@@ -90,7 +91,9 @@ public class on_commit_failed_with_marten : IAsyncLifetime
             opts.AddMiddleware(typeof(DcbConflictsAreUnprocessable),
                 chain => chain.Method.HandlerType == typeof(ReserveHallSeatAnywhereEndpoint) ||
                          chain.Method.HandlerType == typeof(ReserveHallSeatQuietlyEndpoint) ||
-                         chain.Method.HandlerType == typeof(ReserveHallSeatPolitelyEndpoint));
+                         chain.Method.HandlerType == typeof(ReserveHallSeatPolitelyEndpoint) ||
+                         // GH-6571. A read-only GET: the middleware's OnCommitFailed has no commit to catch there
+                         chain.Method.HandlerType == typeof(ReadHallSeatsEndpoint));
 
             opts.CustomizeHttpEndpointDiscovery(q =>
             {
@@ -484,6 +487,32 @@ public class on_commit_failed_with_marten : IAsyncLifetime
         graph.ChainFor("POST", "/commit-failures/tallies/increment")!.Endpoint!.Metadata
             .OfType<Microsoft.AspNetCore.Http.Metadata.IProducesResponseTypeMetadata>()
             .ShouldContain(x => x.StatusCode == 409 && x.Type == typeof(CarefulTallyConflict));
+    }
+
+    [Fact]
+    public async Task global_on_commit_failed_middleware_leaves_a_read_only_get_alone()
+    {
+        // GH-6571. AutoApplyTransactions() leaves a GET that changes nothing out of the transaction, so the global
+        // middleware's OnCommitFailed has no commit to catch: nothing in the code, nothing in OpenAPI
+        var graph = theHost.Services.GetRequiredService<WolverineHttpOptions>().Endpoints!;
+        var chain = graph.ChainFor("GET", "/commit-failures/halls/{id}/seats")!;
+        chain.IsTransactional.ShouldBeFalse();
+        chain.As<JasperFx.CodeGeneration.ICodeFile>().InitializeSynchronously(graph.Rules, graph, theHost.Services);
+        chain.SourceCode!.ShouldNotContain("OnCommitFailed");
+        chain.SourceCode!.ShouldNotContain("SaveChangesAsync");
+
+        var document = theHost.Services.GetRequiredService<ISwaggerProvider>().GetSwagger("default");
+        var read = document.Paths["/commit-failures/halls/{id}/seats"].Operations![HttpMethod.Get];
+        read.Responses!.Keys.ShouldNotContain("422");
+        read.Responses.Keys.ShouldNotContain("409");
+
+        var id = Guid.NewGuid();
+        var result = await theHost.Scenario(x =>
+        {
+            x.Get.Url($"/commit-failures/halls/{id}/seats");
+            x.StatusCodeShouldBeOk();
+        });
+        (await result.ReadAsTextAsync()).ShouldBe(id.ToString());
     }
 
     [Fact]

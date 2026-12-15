@@ -862,7 +862,12 @@ answers. On a message handler it is sent when the handler completes.
   :::
 * An endpoint's own `OnCommitFailed` methods need a transaction. An endpoint with an `OnCommitFailed` method that
   commits nothing is refused at startup. Apply transactions with `opts.Policies.AutoApplyTransactions()` or
-  `[Transactional]`.
+  `[Transactional]`. A GET or QUERY endpoint that changes nothing is one of these: `AutoApplyTransactions()` leaves it
+  out of the transaction, so its own `OnCommitFailed` is refused too, unless it is marked `[Transactional]`. A global
+  `OnCommitFailed` middleware simply skips such an endpoint, and adds nothing to its OpenAPI description.
+* Like `Before` or `OnException`, an `OnCommitFailed` method on an endpoint class applies to **every** endpoint in that
+  class. One that takes a value only one of them has fails with a `HandlerClassMiddlewareMismatchException` naming the
+  method and the endpoint it does not fit. Give an endpoint with `OnCommitFailed` a class of its own.
 
 ### Ordering
 

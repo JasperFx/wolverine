@@ -368,3 +368,12 @@ public static class ReserveHallSeatPolitelyEndpoint
         return WolverineContinue.NoProblems;
     }
 }
+
+// GH-6571. A GET that changes nothing: AutoApplyTransactions() leaves it out of the transaction even though it takes
+// the session, so a global OnCommitFailed middleware has no commit to catch on it
+[WolverineIgnore]
+public static class ReadHallSeatsEndpoint
+{
+    [WolverineGet("/commit-failures/halls/{id}/seats")]
+    public static string Get(Guid id, global::Marten.IDocumentSession session) => id.ToString();
+}

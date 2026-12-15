@@ -34,8 +34,13 @@ public partial class HttpChain
             var own = CommitFailureHandlers.Where(x => !x.FromMiddleware).ToArray();
             if (own.Length > 0)
             {
+                // GH-6571. AutoApplyTransactions() leaves a GET or QUERY that changes nothing out of the transaction
+                var why = IsSideEffectFreeRead()
+                    ? " It is a GET or QUERY endpoint that changes nothing, which AutoApplyTransactions() leaves out of the transaction, so there is no commit to fail. Remove the OnCommitFailed methods, or mark the endpoint [Transactional] if it really does write."
+                    : " Apply transactions to it, for example with opts.Policies.AutoApplyTransactions() or [Transactional].";
+
                 throw new InvalidWolverineMiddlewareException(
-                    $"HTTP endpoint {describeForErrors()} has OnCommitFailed methods ({own.Select(x => x.ToString()).Join(", ")}), but it does not commit a transaction for them to catch a failure of. Apply transactions to it, for example with opts.Policies.AutoApplyTransactions() or [Transactional].");
+                    $"HTTP endpoint {describeForErrors()} has OnCommitFailed methods ({own.Select(x => x.ToString()).Join(", ")}), but it does not commit a transaction for them to catch a failure of.{why} An OnCommitFailed method on an endpoint class applies to every endpoint in that class, so give an endpoint with OnCommitFailed a class of its own.");
             }
 
             // A middleware type's methods only apply where there is a commit
