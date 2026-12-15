@@ -98,6 +98,13 @@ public static class EmlangSpecWriter
     /// <summary>The spec project's global usings, so each specification file holds only its specification.</summary>
     public const string GlobalUsingsFile = "GlobalUsings.cs";
 
+    /// <summary>
+    /// GH-6605. The store value (<c>--store</c>, or what <c>wolverine scaffold</c> reads from the host) for an event store
+    /// whose projections Wolverine runs as agents (<c>UseWolverineManagedEventSubscriptionDistribution</c>), so the test
+    /// host names no store-side daemon.
+    /// </summary>
+    public const string WolverineManagedStore = "wolverine";
+
     /// <param name="board">
     /// The board the model was imported from, whose steps declare streams and identities and whose tests the
     /// import may have attached to no slice; null for a model a reader lowered itself (a dcb.events Playground
@@ -565,6 +572,13 @@ public static class EmlangSpecWriter
     /// <c>IEventStore</c>, and <c>ResetAsync</c> resets every event store the host registers. Only how
     /// the store's async daemon runs differs, which <paramref name="store"/> decides. A slice whose act is
     /// an HTTP request or a query gets the second base class, over <c>WolverineHttpSpec</c> (GH-6004).
+    /// <para>
+    /// GH-6605: <see cref="WolverineManagedStore"/> is a store whose projections Wolverine runs as agents
+    /// (<c>UseWolverineManagedEventSubscriptionDistribution</c>). <c>RunWolverineInSoloMode()</c> is then the daemon
+    /// choice: managed distribution runs every projection on the one node, and starts faster in Solo mode. The fixture
+    /// names no store-side daemon: <c>MartenDaemonModeIsSolo()</c> would register Marten's own coordinator over
+    /// Wolverine's, which Wolverine refuses at start.
+    /// </para>
     /// </remarks>
     private static string writeTestSupport(string ns, string modelName, string? store, string tool = "`write-specs`")
     {
@@ -573,6 +587,13 @@ public static class EmlangSpecWriter
             "marten" => new[] { "// Marten's async daemon, in solo mode so projections run in this process", "services.MartenDaemonModeIsSolo();" },
             "polecat" => ["// Polecat's async daemon runs in solo mode where the application calls AddAsyncDaemon(DaemonMode.Solo)"],
             "fisher" => ["// Fisher's AddAsyncDaemon() already runs in solo mode"],
+            WolverineManagedStore =>
+            [
+                "// The event store's projections run as Wolverine agents (UseWolverineManagedEventSubscriptionDistribution):",
+                "// Wolverine in solo mode runs every one of them in this process. No store-side daemon here --",
+                "// MartenDaemonModeIsSolo() or AddAsyncDaemon(...) would compete with them, and Wolverine refuses the host",
+                "services.RunWolverineInSoloMode();"
+            ],
             null or "" =>
             [
                 "// For async projections, run the store's daemon in solo mode, in this process:",
@@ -580,7 +601,7 @@ public static class EmlangSpecWriter
                 "//   Polecat: AddAsyncDaemon(DaemonMode.Solo) where the application configures Polecat",
                 "//   Fisher:  AddAsyncDaemon() already runs in solo mode"
             ],
-            var other => throw new ArgumentOutOfRangeException(nameof(store), other, "The store is marten, polecat or fisher")
+            var other => throw new ArgumentOutOfRangeException(nameof(store), other, $"The store is marten, polecat, fisher or {WolverineManagedStore}")
         };
 
         using var writer = new SourceWriter();
@@ -608,7 +629,9 @@ public static class EmlangSpecWriter
         writer.WriteLine("    => Host = await AlbaHost.For<Program>(x => x.ConfigureServices(services =>");
         writer.WriteLine("    {");
         writer.WriteLine("        services.DisableAllExternalWolverineTransports();");
-        writer.WriteLine("        services.RunWolverineInSoloMode();");
+
+        // GH-6605: a store Wolverine runs the projections of has the call in its daemon lines instead, as the daemon choice
+        if (store?.Trim().ToLowerInvariant() != WolverineManagedStore) writer.WriteLine("        services.RunWolverineInSoloMode();");
         writer.BlankLine();
         foreach (var line in daemon) writer.WriteLine("        " + line);
         writer.BlankLine();

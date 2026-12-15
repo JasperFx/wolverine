@@ -222,15 +222,25 @@ public static class WolverineOptionsPolecatExtensions
             expression.Services.AddSingleton<WolverineProjectionCoordinator>();
             expression.Services.AddSingleton<IProjectionCoordinator>(s => s.GetRequiredService<WolverineProjectionCoordinator>());
 
+            // GH-6605: and JasperFx's base interface, the one store-agnostic callers resolve (Bobcat's ResetAsync,
+            // CritterWatch). Without it they found no coordinator at all and truncated under running agents.
+            expression.Services.AddSingleton<JasperFx.Events.Daemon.IProjectionCoordinator>(s =>
+                s.GetRequiredService<WolverineProjectionCoordinator>());
+
             // GH-5141: refuse a competing Polecat-side daemon (Solo/HotCold) at host start, as Marten does
             // (GH-3388). Polecat had no such check: the combination hung instead of failing.
             ManagedDistributionDaemonModeValidator.Register(expression.Services, s =>
             {
                 var mode = ((DocumentStore)s.GetRequiredService<IDocumentStore>()).Options.DaemonSettings.AsyncMode;
-                return mode is JasperFx.Events.Daemon.DaemonMode.Solo or JasperFx.Events.Daemon.DaemonMode.HotCold
-                    ? ManagedDistributionDaemonModeValidator.MessageFor("Polecat's async daemon", mode,
-                        $"Remove the Polecat-side daemon choice (AddAsyncDaemon(DaemonMode.{mode}))")
-                    : null;
+                if (mode is JasperFx.Events.Daemon.DaemonMode.Solo or JasperFx.Events.Daemon.DaemonMode.HotCold)
+                {
+                    return ManagedDistributionDaemonModeValidator.MessageFor("Polecat's async daemon", mode,
+                        $"Remove the Polecat-side daemon choice (AddAsyncDaemon(DaemonMode.{mode}))");
+                }
+
+                // GH-6605: another coordinator registered over Wolverine's would shadow it
+                return ManagedDistributionDaemonModeValidator.ShadowedCoordinatorMessage(s, "Polecat",
+                    typeof(IProjectionCoordinator), "a projection coordinator registered after IntegrateWithWolverine()");
             });
         }
 

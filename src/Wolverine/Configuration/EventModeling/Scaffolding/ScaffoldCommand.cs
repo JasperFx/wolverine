@@ -228,7 +228,7 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                     SpecsNamespace = input.SpecsNamespaceFlag.IsNotEmpty() ? input.SpecsNamespaceFlag : null,
                     ResolveType = resolveType,
                     WolverineHttp = wolverineHttp,
-                    Store = storeOf(host.Services),
+                    Store = StoreOf(host.Services),
                     StreamIdentity = streamIdentity,
                     DryRun = input.DryRunFlag
                 });
@@ -457,15 +457,24 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
         }
     }
 
-    // GH-6009: the store decides how the spec project's test host runs the async daemon, as write-specs --store does
-    private static string? storeOf(IServiceProvider services)
-        => services.GetServices<JasperFx.Events.IEventStore>().FirstOrDefault()?.GetType().Assembly.GetName().Name switch
+    // GH-6009: the store decides how the spec project's test host runs the async daemon, as write-specs --store does.
+    // GH-6605: "wolverine" when Wolverine runs the store's projections as agents, so the fixture names no store-side
+    // daemon (MartenDaemonModeIsSolo() would shadow Wolverine's coordinator, and the host is refused at start)
+    internal static string? StoreOf(IServiceProvider services)
+    {
+        var store = services.GetServices<JasperFx.Events.IEventStore>().FirstOrDefault()?.GetType().Assembly.GetName().Name switch
         {
             "Marten" => "marten",
             "Polecat" => "polecat",
             "Fisher" => "fisher",
             _ => null
         };
+
+        // Registered only under UseWolverineManagedEventSubscriptionDistribution, and asked without building anything
+        return store is not null && services.GetService<IServiceProviderIsService>()?.IsService(typeof(Wolverine.Runtime.Agents.IEventSubscriptionAgentFamily)) == true
+            ? "wolverine"
+            : store;
+    }
 
     // GH-6531: how the host's event store keys its streams, so a stream nothing else names an identity for is keyed the
     // way the store will key it. Null when the host has no event store, or one that cannot say
