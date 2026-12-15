@@ -41,7 +41,7 @@ public partial class HttpChain
 
         if (defaultSize < 1 || max < 1 || defaultSize > max)
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpEndpointException(
                 $"HTTP endpoint {Method.HandlerType.FullNameInCode()}.{Method.Method.Name} has a default page size of " +
                 $"{defaultSize} and a maximum page size of {max}. Both must be 1 or more, and the default can't be larger than the maximum.");
         }

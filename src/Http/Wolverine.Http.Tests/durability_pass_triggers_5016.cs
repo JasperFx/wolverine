@@ -51,7 +51,7 @@ public class durability_pass_triggers_5016
         builder.Host.UseWolverine(opts => opts.Durability.Mode = DurabilityMode.ServerlessWithOutbox);
         var app = builder.Build();
 
-        var ex = Should.Throw<InvalidOperationException>(() => app.MapWolverineDurabilityEndpoints(_ => { }));
+        var ex = Should.Throw<InvalidWolverineHttpConfigurationException>(() => app.MapWolverineDurabilityEndpoints(_ => { }));
         ex.Message.ShouldContain("authorization decision");
     }
 

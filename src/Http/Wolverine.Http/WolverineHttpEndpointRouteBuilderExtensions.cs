@@ -279,7 +279,7 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
         var options = serviceProvider.GetService<WolverineHttpOptions>();
         if (options == null)
         {
-            throw new InvalidOperationException($"Required usage of IServiceCollection.{nameof(AddWolverineHttp)}() is necessary for Wolverine.HTTP to function correctly");
+            throw new InvalidWolverineHttpConfigurationException($"Required usage of IServiceCollection.{nameof(AddWolverineHttp)}() is necessary for Wolverine.HTTP to function correctly");
         }
 
         // This let's Wolverine weave in middleware that might return ProblemDetails

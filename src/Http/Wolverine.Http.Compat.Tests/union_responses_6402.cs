@@ -147,7 +147,7 @@ public class union_responses_6402 : IAsyncLifetime
     [Fact]
     public void two_plain_cases_with_one_status_code_are_refused_with_the_way_out()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidUnionResponseException>(() =>
             UnionResponse.TryRead(typeof(TwoCasesWithOneStatusCode), "Swashbuckle", out _));
 
         // GH-6406. Only while Swashbuckle or NSwag is registered

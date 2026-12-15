@@ -102,7 +102,7 @@ public class aot_roots_for_http_metadata_and_side_effects
         DynamicCodeBuilder.WithinCodegenCommand = true;
         try
         {
-            var exception = Should.Throw<InvalidOperationException>(() => ((ICodeFileCollection)graph).BuildFiles());
+            var exception = Should.Throw<InvalidWolverineHttpConfigurationException>(() => ((ICodeFileCollection)graph).BuildFiles());
 
             // Named, because the operator fixing this needs to know which chain, not that one exists.
             exception.Message.ShouldContain(chain.ToString());

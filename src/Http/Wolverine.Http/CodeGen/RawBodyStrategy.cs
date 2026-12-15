@@ -34,7 +34,7 @@ internal class RawBodyStrategy : IParameterStrategy
         {
             if (!SupportedTypes.Contains(type))
             {
-                throw new InvalidOperationException(
+                throw new InvalidHttpBindingException(
                     $"Parameter '{parameter.Name}' of HTTP endpoint {chain.Method.HandlerType.FullNameInCode()}.{chain.Method.Method.Name} " +
                     $"is marked [RawBody], but its type {type.FullNameInCode()} cannot hold a raw request body. Use one of " +
                     "string, byte[], ReadOnlyMemory<byte>, Stream or PipeReader.");
@@ -50,7 +50,7 @@ internal class RawBodyStrategy : IParameterStrategy
         {
             if (chain.RawBodyVariable.VariableType != type)
             {
-                throw new InvalidOperationException(
+                throw new InvalidHttpBindingException(
                     $"HTTP endpoint {chain.Method.HandlerType.FullNameInCode()}.{chain.Method.Method.Name} binds the raw request " +
                     $"body as both {chain.RawBodyVariable.VariableType.FullNameInCode()} and {type.FullNameInCode()}. Bind it once.");
             }

@@ -76,7 +76,7 @@ internal sealed record StreamedResponse(Type ItemType, StreamFormat Format)
 
         if (!returnType.IsGenericType || returnType.GetGenericTypeDefinition() != typeof(IAsyncEnumerable<>))
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpEndpointException(
                 $"HTTP endpoint {method.DeclaringType?.FullNameInCode()}.{method.Name} is marked [StreamResponse], but " +
                 $"returns {returnType.FullNameInCode()}. [StreamResponse] writes an IAsyncEnumerable<T> response.");
         }
@@ -92,21 +92,21 @@ internal sealed record StreamedResponse(Type ItemType, StreamFormat Format)
 
         if (isSse && format != StreamFormat.ServerSentEvents)
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpEndpointException(
                 $"HTTP endpoint {method.DeclaringType?.FullNameInCode()}.{method.Name} streams SseItem<T>, which is only " +
                 $"written as Server-Sent Events, but [StreamResponse] asks for {format}.");
         }
 
         if (att.KeepAliveSeconds < 0)
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpEndpointException(
                 $"HTTP endpoint {method.DeclaringType?.FullNameInCode()}.{method.Name} has a negative " +
                 $"[StreamResponse(KeepAliveSeconds = {att.KeepAliveSeconds})].");
         }
 
         if (att.KeepAliveSeconds > 0 && format != StreamFormat.ServerSentEvents)
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpEndpointException(
                 $"HTTP endpoint {method.DeclaringType?.FullNameInCode()}.{method.Name} asks for a keep-alive, but streams " +
                 $"{format}. [StreamResponse(KeepAliveSeconds = ...)] writes Server-Sent Events comments, which only a " +
                 "Server-Sent Events stream can carry.");

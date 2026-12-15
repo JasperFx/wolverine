@@ -38,7 +38,7 @@ public abstract class ProtectedEndpointOptions
     {
         if (!_allowAnonymous && _policyNames == null)
         {
-            throw new InvalidOperationException(
+            throw new InvalidWolverineHttpConfigurationException(
                 $"Mapping {endpoint} requires an authorization decision. Call RequireAuthorization(\"policy\") on its options, or AllowAnonymous() if something in front of the application already protects it.");
         }
     }

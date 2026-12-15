@@ -150,7 +150,7 @@ public class server_sent_events_keep_alive_6548(AppFixture fixture) : Integratio
     {
         var method = typeof(KeepAliveMisuse).GetMethod(nameof(KeepAliveMisuse.NdJson))!;
 
-        Should.Throw<InvalidOperationException>(() =>
+        Should.Throw<InvalidHttpEndpointException>(() =>
                 StreamedResponse.TryRead(method, method.ReturnType))
             .Message.ShouldContain("Server-Sent Events");
     }

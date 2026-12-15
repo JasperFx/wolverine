@@ -585,7 +585,7 @@ public partial class HttpChain
         {
             if (existing.VariableType != parameterType)
             {
-                throw new InvalidOperationException(
+                throw new InvalidHttpBindingException(
                     $"The query string parameter '{key}' cannot be used for multiple target types");
             }
 

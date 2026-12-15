@@ -153,7 +153,7 @@ public class MultiVersionExpansionTests
     {
         var chains = ListOf(HttpChain.ChainFor<MapToInvalidVersionHandler>(x => x.Get()));
 
-        var ex = Should.Throw<InvalidOperationException>(() => MultiVersionExpansion.ExpandInPlace(chains));
+        var ex = Should.Throw<InvalidApiVersioningException>(() => MultiVersionExpansion.ExpandInPlace(chains));
         ex.Message.ShouldContain("MapToApiVersion");
         ex.Message.ShouldContain("MapToInvalidVersionHandler");
         ex.Message.ShouldContain("3.0");
@@ -165,7 +165,7 @@ public class MultiVersionExpansionTests
     {
         var chains = ListOf(HttpChain.ChainFor<BothAttrsHandler>(x => x.Get()));
 
-        var ex = Should.Throw<InvalidOperationException>(() => MultiVersionExpansion.ExpandInPlace(chains));
+        var ex = Should.Throw<InvalidApiVersioningException>(() => MultiVersionExpansion.ExpandInPlace(chains));
         ex.Message.ShouldContain("[ApiVersion]");
         ex.Message.ShouldContain("[MapToApiVersion]");
     }
@@ -281,7 +281,7 @@ public class MultiVersionExpansionTests
         chains.Count.ShouldBe(4);
 
         var policy = new ApiVersioningPolicy(new WolverineApiVersioningOptions());
-        var ex = Should.Throw<InvalidOperationException>(() => policy.Apply(chains, new GenerationRules(), null!));
+        var ex = Should.Throw<InvalidApiVersioningException>(() => policy.Apply(chains, new GenerationRules(), null!));
         ex.Message.ShouldContain("Duplicate endpoint registration");
         ex.Message.ShouldContain("/reports");
         ex.Message.ShouldContain("2.0");

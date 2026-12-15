@@ -264,7 +264,7 @@ public class raw_request_body_guards_6274
             })));
     }
 
-    private static async Task<InvalidOperationException> startupFailureFor(Type endpointType)
+    private static async Task<InvalidHttpBindingException> startupFailureFor(Type endpointType)
     {
         var ex = await Should.ThrowAsync<Exception>(async () =>
         {
@@ -272,14 +272,14 @@ public class raw_request_body_guards_6274
         });
 
         return findGuardFailure(ex) ?? throw new ShouldAssertException(
-            $"Expected an InvalidOperationException from the raw body guard, but got {ex}");
+            $"Expected an InvalidHttpBindingException from the raw body guard, but got {ex}");
     }
 
-    private static InvalidOperationException? findGuardFailure(Exception? ex)
+    private static InvalidHttpBindingException? findGuardFailure(Exception? ex)
     {
         while (ex != null)
         {
-            if (ex is InvalidOperationException invalid) return invalid;
+            if (ex is InvalidHttpBindingException invalid) return invalid;
             if (ex is AggregateException aggregate)
             {
                 foreach (var inner in aggregate.InnerExceptions)

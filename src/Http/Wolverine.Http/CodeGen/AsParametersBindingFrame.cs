@@ -166,7 +166,7 @@ internal class AsParametersBindingFrame : SyncFrame
 
         var constructors = queryType.GetConstructors();
         if (constructors.Length > 1)
-            throw new ArgumentOutOfRangeException(nameof(queryType),
+            throw new InvalidHttpBindingException(
                 $"Wolverine can only bind a query string to a type with only one public constructor. {queryType.FullNameInCode()} has multiple constructors");
 
         _constructor = constructors.Single();
@@ -204,7 +204,7 @@ internal class AsParametersBindingFrame : SyncFrame
 
         if (_hasJsonBody && _hasForms)
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpBindingException(
                 $"{queryType.FullNameInCode()} cannot be decorated with [AsParameters] because it uses both [FromForm] and [FromBody] binding. You can only use one or the other option");
         }
 
@@ -214,7 +214,7 @@ internal class AsParametersBindingFrame : SyncFrame
         // FromForm+FromBody guard above. ASP.NET likewise rejects more than one body. See GH-3135.
         if (_jsonBodyCount > 1)
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpBindingException(
                 $"{queryType.FullNameInCode()} cannot be decorated with [AsParameters] because it has more than one [FromBody] member. Only a single request body is supported");
         }
 
@@ -297,7 +297,7 @@ internal class AsParametersBindingFrame : SyncFrame
                 return true;
             }
 
-            throw new InvalidOperationException(
+            throw new InvalidHttpBindingException(
                 $"Unable to find a route argument '{routeArgumentName}' specified on property {Variable.VariableType.FullNameInCode()}.{memberName}");
         }
 
@@ -376,7 +376,7 @@ internal class AsParametersBindingFrame : SyncFrame
                 return true;
             }
 
-            throw new InvalidOperationException(
+            throw new InvalidHttpBindingException(
                 $"Unable to find a route argument '{routeArgumentName}' specified on property {Variable.VariableType.FullNameInCode()}.{memberName}");
         }
 

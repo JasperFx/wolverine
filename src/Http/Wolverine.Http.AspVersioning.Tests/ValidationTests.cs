@@ -43,7 +43,7 @@ public class ValidationTests
     {
         var container = Container(addApiVersioning: false, new WolverineHttpOptions());
 
-        var ex = Should.Throw<InvalidOperationException>(() => Apply(container));
+        var ex = Should.Throw<InvalidApiVersioningException>(() => Apply(container));
         ex.Message.ShouldContain("AddApiVersioning()");
     }
 
@@ -57,7 +57,7 @@ public class ValidationTests
 
         var container = Container(addApiVersioning: true, httpOptions);
 
-        var ex = Should.Throw<InvalidOperationException>(() => Apply(container));
+        var ex = Should.Throw<InvalidApiVersioningException>(() => Apply(container));
         ex.Message.ShouldContain("cannot be enabled simultaneously");
     }
 

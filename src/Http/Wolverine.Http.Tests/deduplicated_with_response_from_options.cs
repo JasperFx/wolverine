@@ -264,7 +264,7 @@ public class deduplicated_with_response_inheriting_from_options
         var chain = HttpChain.ChainFor(typeof(InheritingDeduplicatedResponse), nameof(InheritingDeduplicatedResponse.Post));
         applyPolicies(options, chain);
 
-        Should.Throw<InvalidOperationException>(() => chain.FinalizeDeduplicatedWithResponse())
+        Should.Throw<InvalidHttpDeduplicationException>(() => chain.FinalizeDeduplicatedWithResponse())
             .Message.ShouldContain("no WolverineHttpOptions.DeduplicateWithResponse() call covers this endpoint");
     }
 

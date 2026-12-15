@@ -132,13 +132,13 @@ internal sealed class AspVersioningPolicy : IHttpPolicy
     private static void validateConfiguration(IServiceContainer container)
     {
         if (container.Services.GetService<IOptions<ApiVersioningOptions>>() is null)
-            throw new InvalidOperationException(
+            throw new InvalidApiVersioningException(
                 "Asp.Versioning is not configured. Ensure that you call `AddApiVersioning()` "
                     + "when configuring your application services."
             );
 
         if (container.Services.GetRequiredService<WolverineHttpOptions>().ApiVersioning is not null)
-            throw new InvalidOperationException(
+            throw new InvalidApiVersioningException(
                 "Wolverine's native API versioning (`UseApiVersioning()`) and "
                     + "Asp.Versioning integration (`UseAspVersioning()`) cannot be enabled simultaneously. "
                     + "Please choose one or the other."
