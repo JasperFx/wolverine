@@ -2418,10 +2418,23 @@ public static class SliceScaffolder
                     // GH-4883: the stream's identity -- Guid, a string or other key, or a strong-typed id wrapping either
                     var identity = identityOf(stream);
                     var idType = file.Use(identity);
-                    if (identity.Minted)
+
+                    // A command that already carries the stream's id -- by the rule the aggregate handler workflow reads
+                    // it with at runtime: [Identity], {Aggregate}Id, Id -- starts the stream under that id. AddItem(CartId, ...)
+                    // starts the cart its caller named, and a translation's ExternalInventoryChanged(ProductId, ...) the
+                    // product's own stream, not a new random one per message (7.2 rehearsal, F9)
+                    var carried = identity.Minted && _options.ResolveType(trigger) is { } carrier
+                        ? streamIdMemberOf(stream, carrier)
+                        : null;
+
+                    if (carried is not null)
+                    {
+                        shape.Add($"var id = {triggerArgument}.{carried};");
+                    }
+                    else if (identity.Minted)
                     {
                         // GH-4888: a sequential (version 7) Guid, never Guid.NewGuid() -- a random stream id
-                        // fragments the event store's indexes
+                        // fragments the event store's indexes. Only when the command carries no id of its own
                         shape.Add($"var id = {identity.Mint};");
                     }
                     else
