@@ -65,3 +65,36 @@ public class saga_tenant_refusal_6540 : SagaTenantRefusalCompliance
         return ValueTask.CompletedTask;
     }
 }
+
+// GH-6579: conjoined saga documents in one Fisher file. The count sweep and the retention sweep only knew Fisher's tenant
+// files, so every conjoined tenant's sagas went uncounted. Each tenant with rows in the saga type's table is listed now,
+// through FisherDatabase.ListTenantIdsForAsync (fisher#770)
+public class saga_tenancy_conjoined_6579 : SagaConjoinedTenancyCompliance
+{
+    private readonly FisherTestDatabase _database = FisherTests.Servers.CreateDatabase("saga_tenancy_conjoined");
+
+    // A single Fisher file always has the *DEFAULT* tenant to read
+    protected override bool DefaultTenantUsageEnabled => true;
+
+    protected override void ConfigureStorage(WolverineOptions opts)
+    {
+        opts.Services.AddFisher(m =>
+            {
+                m.Connection(_database.ConnectionString);
+                m.AutoCreateSchemaObjects = AutoCreate.All;
+
+                // Conjoined saga documents without conjoined events
+                m.Schema.For<CountedSaga>().MultiTenanted();
+                m.Schema.For<RetainedSaga>().MultiTenanted();
+                m.Schema.For<IdleDiagnosticsSaga>().MultiTenanted();
+            })
+            .ApplyAllDatabaseChangesOnStartup()
+            .IntegrateWithWolverine();
+    }
+
+    protected override ValueTask CleanUpAsync()
+    {
+        _database.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}
