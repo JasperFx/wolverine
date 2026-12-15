@@ -1809,6 +1809,13 @@ public static class EmlangSpecWriter
                 foreach (var emitted in _emitted.Where(x => !_context.Elements.Contains(x.TypeName))) _context.Elements.Add(emitted.TypeName);
                 _lines.Add($"ThenEvents({string.Join(", ", _emitted.Select(x => $"typeof({x.TypeName})"))});");
             }
+            else if (_emitted.Count > 0 && _context.Skeleton && _trigger is not null && !_emitted.Any(x => hasValues(x) || x.Tags.Count > 0))
+            {
+                // GH-6602: the same for an automation, whose events the command its trigger caused appends: each is
+                // read from the act's cascade by its type alone
+                foreach (var emitted in _emitted.Where(x => !_context.Elements.Contains(x.TypeName))) _context.Elements.Add(emitted.TypeName);
+                foreach (var emitted in _emitted) _lines.Add($"ThenCaused<{emitted.TypeName}>();");
+            }
             else if (_emitted.Count > 0)
             {
                 call(eventsVerb, _emitted.Select(partial).ToList(), ");");
