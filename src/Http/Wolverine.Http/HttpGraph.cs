@@ -110,6 +110,18 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
     internal bool RejectNullRequestBodies { get; set; }
 
     /// <summary>
+    /// GH-6619. Mirrors <see cref="WolverineHttpOptions.InvalidRequestBodyStatusCode"/>, transferred before endpoint
+    /// discovery like <see cref="RejectUnparseableQueryValues"/>, for the OpenAPI description of a JSON body endpoint
+    /// </summary>
+    internal int InvalidRequestBodyStatusCode { get; set; } = 422;
+
+    /// <summary>
+    /// GH-6619. The options a concurrency failure from any endpoint is answered with a 409 under, or null when
+    /// <see cref="WolverineHttpOptions.AnswerConcurrencyFailuresOnEveryEndpoint"/> or the whole mapping is off
+    /// </summary>
+    internal WolverineHttpOptions? AnswersConflictsOnEveryEndpoint { get; set; }
+
+    /// <summary>
     ///     GH-6406. The OpenAPI generators registered in this application that cannot describe several union cases on
     ///     one status code (Swashbuckle, NSwag), or null when there are none. A union with such cases is refused while
     ///     one of them is registered. Set by <c>MapWolverineEndpoints()</c>
@@ -375,6 +387,13 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
         }
 
         Paging = wolverineHttpOptions.Paging;
+
+        // GH-6619. Settled by ResolveVersionDefaults(), which MapWolverineEndpoints() has run by now
+        AnswersConflictsOnEveryEndpoint =
+            wolverineHttpOptions.ConcurrencyFailuresMapped && wolverineHttpOptions.AnswerConcurrencyFailuresOnEveryEndpoint
+                ? wolverineHttpOptions
+                : null;
+
         DefaultDuplicateStatusCode = wolverineHttpOptions.DefaultDuplicateStatusCode;
         DefaultClaimInTransaction = wolverineHttpOptions.DefaultClaimInTransaction;
         ThrowWhenClaimInTransactionFallsBack = wolverineHttpOptions.ThrowWhenClaimInTransactionFallsBack;

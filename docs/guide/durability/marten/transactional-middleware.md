@@ -46,7 +46,9 @@ This is the most common cause of "my event/document was not persisted and I got 
 `AutoApplyTransactions()` leaves out a Wolverine.HTTP `GET` or `QUERY` endpoint that only reads, even when it takes an
 `IDocumentSession` (or an EF Core `DbContext`). A read has nothing to commit, so it gets no `SaveChangesAsync()`, no
 outbox flush, and no [409 conflict mapping](/guide/http/exception-handling#concurrency-conflicts-as-409) in either its
-generated code or its OpenAPI description. An endpoint counts as a read when it is a `GET` or `QUERY` and:
+generated code or its OpenAPI description. A concurrency failure it raises anyway is still answered 409, as from
+[any endpoint](/guide/http/exception-handling#a-409-from-any-endpoint). An endpoint counts as a read when it is a `GET`
+or `QUERY` and:
 
 * returns nothing but its response body -- no cascaded messages, no side effects such as `IMartenOp` or
   `MartenOps.Store()`, no storage actions -- from the endpoint method or from its middleware, and

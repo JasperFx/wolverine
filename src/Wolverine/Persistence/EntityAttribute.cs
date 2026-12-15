@@ -140,13 +140,33 @@ public class EntityAttribute : WolverineParameterAttribute, IDataRequirement
         ValueSource = ValueSource.Anything;
     }
 
+    private bool? _required;
+    private string? _missingMessage;
+
     /// <summary>
     /// Is the existence of this entity required for the rest of the handler action or HTTP endpoint
-    /// execution to continue? Default is true.
+    /// execution to continue? Defaults to <b>the opposite of the parameter's nullable annotation</b>:
+    /// <c>[Entity] Order order</c> is required, <c>[Entity] Order? order</c> is not, so the handler or endpoint runs
+    /// with a null and decides what a missing entity means itself.
     /// </summary>
-    public bool Required { get; set; } = true;
+    /// <remarks>
+    /// GH-6620, as <c>[WriteModel]</c> does since GH-3916. Before Wolverine 7.2 the default was an unconditional
+    /// <c>true</c>, so a nullable parameter still got the 404 (or the handler stopped) and its own null branch was dead
+    /// code. An explicit <c>Required = true</c> or <c>Required = false</c> always wins, and so does an attribute that
+    /// says what a miss should do (<see cref="OnMissing"/> or <see cref="MissingMessage"/>), which reads as required.
+    /// A parameter declared where nullable reference types are disabled says nothing either way, and stays required.
+    /// </remarks>
+    public bool Required
+    {
+        get => _required ?? true;
+        set => _required = value;
+    }
 
-    public string MissingMessage { get; set; } = null!;
+    public string MissingMessage
+    {
+        get => _missingMessage!;
+        set => _missingMessage = value;
+    }
 
     public OnMissing OnMissing
     {
@@ -173,6 +193,9 @@ public class EntityAttribute : WolverineParameterAttribute, IDataRequirement
     public override Variable Modify(IChain chain, ParameterInfo parameter, IServiceContainer container,
         GenerationRules rules)
     {
+        // GH-6620: only when the attribute said nothing about it, and before the defaults below fill in OnMissing
+        _required ??= DefaultRequired(parameter);
+
         // Resolve unset properties from global defaults
         var entityDefaults = container.GetInstance<WolverineOptions>().EntityDefaults;
         _onMissing ??= entityDefaults.OnMissing;
@@ -238,6 +261,18 @@ public class EntityAttribute : WolverineParameterAttribute, IDataRequirement
         StoreDeferredMiddlewareVariable(chain, parameter.Name!, returnVariable);
 
         return returnVariable;
+    }
+
+    /// <summary>
+    ///     GH-6620. The value <see cref="Required" /> takes when the attribute did not set it: required when the
+    ///     attribute says what a miss should do (<see cref="OnMissing" /> or <see cref="MissingMessage" />), and
+    ///     otherwise the opposite of the parameter's nullable annotation, as <c>[WriteModel]</c> does.
+    /// </summary>
+    protected virtual bool DefaultRequired(ParameterInfo parameter)
+    {
+        if (_onMissing.HasValue || _missingMessage != null) return true;
+
+        return !ParameterNullability.IsNullableAnnotated(parameter);
     }
 
     /// <summary>

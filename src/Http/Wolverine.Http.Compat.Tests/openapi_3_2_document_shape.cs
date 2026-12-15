@@ -94,7 +94,8 @@ public class openapi_3_2_document_shape : IAsyncLifetime
             .Single(x => x.RelativePath == "compat/search");
 
         description.HttpMethod.ShouldBe("QUERY");
-        description.SupportedResponseTypes.ShouldContain(x => x.StatusCode == 400 && x.Type == typeof(ProblemDetails));
+        // GH-6619: the 422 ProblemDetails an unreadable JSON body is answered with
+        description.SupportedResponseTypes.ShouldContain(x => x.StatusCode == 422 && x.Type == typeof(ProblemDetails));
     }
 
     [Fact]
@@ -188,8 +189,8 @@ public class openapi_3_2_document_shape : IAsyncLifetime
     }
 
     /// <summary>
-    ///     The request body, the resource and, as for every endpoint reading a JSON body (GH-6565), the 400
-    ///     ProblemDetails a malformed body is answered with
+    ///     The request body, the resource and, as for every endpoint reading a JSON body (GH-6565), the
+    ///     ProblemDetails a malformed body is answered with, a 422 since GH-6619
     /// </summary>
     private static void assertQueryOperation(JsonElement operation)
     {
@@ -199,8 +200,9 @@ public class openapi_3_2_document_shape : IAsyncLifetime
         var responses = operation.GetProperty("responses");
         responses.GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema")
             .GetProperty("$ref").GetString().ShouldBe("#/components/schemas/CompatDto");
-        responses.GetProperty("400").GetProperty("content").GetProperty("application/problem+json")
+        responses.GetProperty("422").GetProperty("content").GetProperty("application/problem+json")
             .GetProperty("schema").GetProperty("$ref").GetString().ShouldBe("#/components/schemas/ProblemDetails");
+        responses.TryGetProperty("400", out _).ShouldBeFalse();
     }
 
     [Fact]

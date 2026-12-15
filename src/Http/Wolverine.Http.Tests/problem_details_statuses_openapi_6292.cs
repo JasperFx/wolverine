@@ -72,7 +72,10 @@ public class problem_details_statuses_openapi_6292 : IntegrationContext
     {
         var produces = producesFor("/problems");
         produces.ShouldContain(x => x.StatusCode == 400 && x.Type == typeof(ProblemDetails));
-        produces.ShouldNotContain(x => x.StatusCode == 422);
+
+        // GH-6619: the one 422 is what an unreadable JSON body answers. The Validate method's problem is not it
+        produces.Count(x => x.StatusCode == 422).ShouldBe(1);
+        produces.Single(x => x.StatusCode == 422).ShouldBeOfType<ProducesProblemDetailsResponseTypeMetadata>();
 
         documentsAProblem(OperationType.Post, "/problems", "400");
     }
@@ -82,18 +85,21 @@ public class problem_details_statuses_openapi_6292 : IntegrationContext
     {
         documentsAProblem(OperationType.Post, "/problems/declared-status", "409");
 
-        // GH-6565: the one 400 left is what an unreadable JSON body answers. The Validate method adds no default 400
-        // beside it
+        // GH-6619: an unreadable JSON body answers 422 now, so nothing on this endpoint answers 400. The Validate
+        // method adds no default 400
         var produces = producesFor("/problems/declared-status");
-        produces.Count(x => x.StatusCode == 400).ShouldBe(1);
-        produces.Single(x => x.StatusCode == 400).ShouldBeOfType<ProducesProblemDetailsResponseTypeMetadata>();
+        produces.ShouldNotContain(x => x.StatusCode == 400);
+        produces.Single(x => x.StatusCode == 422).ShouldBeOfType<ProducesProblemDetailsResponseTypeMetadata>();
+
+        var (_, operation) = FindOpenApiDocument(OperationType.Post, "/problems/declared-status");
+        operation.Responses!.ContainsKey("400").ShouldBeFalse();
     }
 
     [Fact]
     public void response_metadata_on_a_before_method_is_part_of_the_endpoint()
     {
-        // GH-6565: the one 400 is what an unreadable JSON body answers; the Before method adds none
-        producesFor("/problems/declared-status/before").Count(x => x.StatusCode == 400).ShouldBe(1);
+        // GH-6619: an unreadable JSON body answers 422, and the Before method adds no 400
+        producesFor("/problems/declared-status/before").ShouldNotContain(x => x.StatusCode == 400);
 
         var (_, operation) = FindOpenApiDocument(OperationType.Post, "/problems/declared-status/before");
         operation.Responses!.ContainsKey("403").ShouldBeTrue();

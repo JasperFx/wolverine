@@ -133,19 +133,20 @@ public class concurrency_failures_relayed_through_the_message_bus_6549 : IAsyncL
     }
 
     [Fact]
-    public void a_json_body_endpoint_documents_the_400_for_an_unreadable_body()
+    public void a_json_body_endpoint_documents_the_422_for_an_unreadable_body()
     {
-        // GH-6565. A malformed, empty or wrong-typed body answers a 400 ProblemDetails, Native AOT included
+        // GH-6565. A malformed, empty or wrong-typed body answers a ProblemDetails, Native AOT included. GH-6619: a 422
         var responses = responsesFor(HttpMethod.Post, "/relay-6549/concurrency");
 
-        responses.ContainsKey("400").ShouldBeTrue();
-        (responses["400"].Content?.ContainsKey(ProblemJson) ?? false).ShouldBeTrue();
+        responses.ContainsKey("422").ShouldBeTrue();
+        (responses["422"].Content?.ContainsKey(ProblemJson) ?? false).ShouldBeTrue();
+        responses.ContainsKey("400").ShouldBeFalse();
     }
 
     [Fact]
-    public void a_get_reads_no_body_and_documents_no_400()
+    public void a_get_reads_no_body_and_documents_no_422()
     {
-        responsesFor(HttpMethod.Get, "/relay-6549/{id}").ContainsKey("400").ShouldBeFalse();
+        responsesFor(HttpMethod.Get, "/relay-6549/{id}").ContainsKey("422").ShouldBeFalse();
     }
 }
 

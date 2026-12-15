@@ -5,6 +5,8 @@ using JasperFx.Events;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Wolverine.Middleware;
 
 namespace Wolverine.Http.Runtime;
@@ -135,14 +137,72 @@ public static class ConflictMapping
     /// <summary>
     /// True when the aggregate is non-empty and every leaf exception, however deeply nested, is one this mapping
     /// answers with a 409 on its own: a <see cref="ConcurrencyException"/>, an
-    /// <see cref="ExistingStreamIdCollisionException"/> or a <see cref="DuplicateNaturalKeyException"/>.
+    /// <see cref="ExistingStreamIdCollisionException"/>, a <see cref="DuplicateNaturalKeyException"/> or (GH-6619) EF
+    /// Core's <c>DbUpdateConcurrencyException</c>.
     /// </summary>
     public static bool IsConflict(AggregateException ex)
     {
         var inner = ex.Flatten().InnerExceptions;
-        return inner.Count > 0 && inner.All(x =>
-            x is ConcurrencyException or ExistingStreamIdCollisionException or DuplicateNaturalKeyException);
+        return inner.Count > 0 && inner.All(isConflictLeaf);
     }
+
+    /// <summary>
+    /// GH-6619. True for every exception this mapping answers with a 409: a <see cref="ConcurrencyException"/>
+    /// (<c>DcbConcurrencyException</c>, <c>SagaConcurrencyException</c>, <see cref="StreamLockedException"/> and the
+    /// stores' own version violations among them), an <see cref="ExistingStreamIdCollisionException"/>, a
+    /// <see cref="DuplicateNaturalKeyException"/>, EF Core's <c>DbUpdateConcurrencyException</c>, and an
+    /// <see cref="AggregateException"/> made of nothing else.
+    /// </summary>
+    public static bool IsConflict(Exception ex)
+    {
+        return ex is AggregateException aggregate ? IsConflict(aggregate) : isConflictLeaf(ex);
+    }
+
+    private static bool isConflictLeaf(Exception ex)
+    {
+        return ex is ConcurrencyException or ExistingStreamIdCollisionException or DuplicateNaturalKeyException
+               || isEfCoreConcurrencyFailure(ex);
+    }
+
+    // Wolverine.Http does not reference EF Core, so its optimistic concurrency failure is recognized by name: a
+    // DbUpdateConcurrencyException, or a subclass of one
+    private const string DbUpdateConcurrencyExceptionName = "Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException";
+
+    private static bool isEfCoreConcurrencyFailure(Exception ex)
+    {
+        for (var type = ex.GetType(); type != null && type != typeof(Exception); type = type.BaseType)
+        {
+            if (type.FullName == DbUpdateConcurrencyExceptionName) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// GH-6619. Wraps an endpoint so a concurrency failure that escapes it answers 409 ProblemDetails, whichever
+    /// endpoint it is: the conflict middleware only goes on the chains the mapping's filter selects. Innermost, so it
+    /// sees what the generated code's own catch would have, and only before the response has started. An endpoint
+    /// with error policies leaves the failure to them first, as the middleware does.
+    /// </summary>
+    internal static RequestDelegate AnswerConflicts(RequestDelegate inner, WolverineHttpOptions options) =>
+        async context =>
+        {
+            try
+            {
+                await inner(context).ConfigureAwait(false);
+            }
+            catch (Exception e) when (!context.Response.HasStarted && IsConflict(e) &&
+                                      HttpErrorPolicyExecution.ShouldHandleInEndpoint(e))
+            {
+                context.RequestServices?.GetService<ILoggerFactory>()?.CreateLogger(typeof(ConflictMapping))
+                    .LogDebug(e, "Answering {Method} {Path} with a 409 for a concurrency failure",
+                        context.Request.Method, context.Request.Path);
+
+                var problem = ToProblemDetails(e, options);
+                problem.Instance ??= context.Request.Path;
+                await Results.Problem(problem).ExecuteAsync(context).ConfigureAwait(false);
+            }
+        };
 
     /// <summary>
     /// Shape the conflict response, using the factory registered through

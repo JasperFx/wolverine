@@ -190,23 +190,23 @@ public class posting_json : IntegrationContext
         problem.Detail.ShouldBe(BadRequestBodyStream.Message);
     }
 
-    // ...while genuinely malformed JSON keeps its 400 ProblemDetails, unchanged.
+    // ...while genuinely malformed JSON keeps its ProblemDetails, a 422 since GH-6619.
     [Fact]
-    public async Task malformed_json_is_still_a_400_problem_details()
+    public async Task malformed_json_is_a_422_problem_details()
     {
         var response = await Scenario(x =>
         {
             x.Post.Text("{ this is not json ").ToUrl("/question");
             x.WithRequestHeader("content-type", "application/json");
             x.WithRequestHeader("accept", "application/json");
-            x.StatusCodeShouldBe(400);
+            x.StatusCodeShouldBe(422);
         });
 
         var problem = await response.ReadAsJsonAsync<ProblemDetails>();
 
         problem.ShouldNotBeNull();
         problem.Title.ShouldBe("Invalid JSON format");
-        problem.Status.ShouldBe(400);
+        problem.Status.ShouldBe(422);
     }
 }
 

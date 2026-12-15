@@ -265,7 +265,7 @@ nothing itself, but when it relays to a handler with `bus.InvokeAsync()`, a conc
 transaction comes back out of `InvokeAsync()`. Before 7.2 that answered 500; it is now the same 409 ProblemDetails,
 and the endpoint's OpenAPI description lists the 409. Pass `ConflictMapping.IsTransactional` as the filter for the
 7.0 behaviour. A `GET` or `QUERY` endpoint that only reads is not transactional under `AutoApplyTransactions()` from
-7.2, so it gets no 409 either; see
+7.2, so its OpenAPI description lists no 409; see
 [Read-only HTTP Endpoints](/guide/durability/marten/transactional-middleware#read-only-http-endpoints).
 
 ```csharp
@@ -277,6 +277,35 @@ public static class ClaimEndpoint
     public static Task Post(ClaimSlot command, IMessageBus bus) => bus.InvokeAsync(command);
 }
 ```
+
+### A 409 from Any Endpoint <Badge type="tip" text="7.2" />
+
+The filter decides which endpoints handle a conflict in their own generated code and describe the 409 in OpenAPI. From
+7.2 a concurrency failure that escapes **any** other endpoint is answered with the same 409 ProblemDetails as well,
+rather than a 500: a `GET`, an endpoint that calls `SaveChangesAsync()` on a session it was given without being
+transactional, an endpoint calling a service that throws one. Every exception the mapping covers counts, along with:
+
+- `DcbConcurrencyException` and `SagaConcurrencyException`, which are `ConcurrencyException`s
+- EF Core's `DbUpdateConcurrencyException`, recognized by name since Wolverine.Http does not reference EF Core
+- an `AggregateException` made of nothing but these
+
+The ProblemDetails factory passed to `MapConcurrencyFailuresToConflict(toProblemDetails: ...)` shapes these 409s too.
+An endpoint with [error policies](#error-policies-on-http-endpoints) leaves the failure to them first, exactly as an endpoint under the
+filter does: a retry runs before the 409, and `Discard()` lets the exception go on up the pipeline. A response that has
+already started is left alone.
+
+Only the endpoints the filter selects list the 409 in their OpenAPI description, since those are the ones that can
+lose a race in the normal course of things. To confine the 409 to them, as before 7.2, turn the rest off:
+
+```csharp
+app.MapWolverineEndpoints(opts =>
+{
+    // A concurrency failure outside the filter escapes as a 500 again
+    opts.AnswerConcurrencyFailuresOnEveryEndpoint = false;
+});
+```
+
+`DoNotMapConcurrencyFailuresToConflict()` and `RestoreV6Defaults()` turn the whole mapping off, this included.
 
 ### Retrying a Concurrency Failure Before Answering 409
 
