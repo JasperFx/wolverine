@@ -21,7 +21,10 @@ public class RedisTransport : BrokerTransport<RedisStreamEndpoint>, IAsyncDispos
     private readonly string _protocol;
 
     private readonly LightweightCache<string, RedisStreamEndpoint> _streams;
-    private readonly ConcurrentDictionary<string, IConnectionMultiplexer> _connections = new();
+    // GH-6528. Lazy values, so two endpoints resolving the same connection string at once build one multiplexer
+    // instead of connecting twice and leaking the one GetOrAdd threw away
+    private readonly ConcurrentDictionary<string, Lazy<IConnectionMultiplexer>> _connections = new();
+    private readonly object _tenantConnectionLock = new();
     private readonly Lazy<IConnectionMultiplexer> _defaultConnection;
 
     /// <summary>
@@ -316,7 +319,18 @@ public class RedisTransport : BrokerTransport<RedisStreamEndpoint>, IAsyncDispos
 
         if (connectionString != null)
         {
-            return _connections.GetOrAdd(connectionString, cs => ConnectionMultiplexer.Connect(cs));
+            var connection = _connections.GetOrAdd(connectionString,
+                cs => new Lazy<IConnectionMultiplexer>(() => ConnectionMultiplexer.Connect(cs)));
+            try
+            {
+                return connection.Value;
+            }
+            catch (Exception)
+            {
+                // Don't cache a failed connection attempt for good, so the next caller tries again
+                _connections.TryRemove(new KeyValuePair<string, Lazy<IConnectionMultiplexer>>(connectionString, connection));
+                throw;
+            }
         }
 
         return _defaultConnection.Value;
@@ -334,7 +348,15 @@ public class RedisTransport : BrokerTransport<RedisStreamEndpoint>, IAsyncDispos
 
         // Lazily build (and cache on the tenant) so the connection resolves correctly regardless of whether
         // ConnectAsync has run yet.
-        return tenant.Connection ??= tenant.BuildConnection();
+        var existing = tenant.Connection;
+        if (existing != null) return existing;
+
+        // GH-6528. Built once: two threads racing here would otherwise each connect, and the multiplexer that lost
+        // the ??= would never be disposed
+        lock (_tenantConnectionLock)
+        {
+            return tenant.Connection ??= tenant.BuildConnection();
+        }
     }
 
     public override async ValueTask ConnectAsync(IWolverineRuntime runtime)
@@ -474,7 +496,7 @@ public class RedisTransport : BrokerTransport<RedisStreamEndpoint>, IAsyncDispos
     {
         try
         {
-            var owned = _connections.Values.ToList();
+            var owned = _connections.Values.Where(x => x.IsValueCreated).Select(x => x.Value).ToList();
 
             // Dispose the default connection only if Wolverine created it. A caller-managed
             // IConnectionMultiplexer, or one resolved from the IoC container via a factory, is owned

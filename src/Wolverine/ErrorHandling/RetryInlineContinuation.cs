@@ -23,6 +23,16 @@ internal class RetryInlineContinuation : IContinuation, IContinuationSource, IIn
 
     public TimeSpan? Delay => _delay;
 
+    /// <summary>
+    ///     GH-6575. The cooldown before the given attempt's retry, with this rule's jitter applied. Used by HTTP error
+    ///     policies, which retry a request themselves rather than through an envelope lifecycle
+    /// </summary>
+    internal TimeSpan EffectiveDelay(int attempt)
+    {
+        if (_delay == null) return TimeSpan.Zero;
+        return _jitter?.Apply(_delay.Value, attempt) ?? _delay.Value;
+    }
+
     public bool TrySetJitter(IJitterStrategy strategy)
     {
         if (_delay == null) return false;

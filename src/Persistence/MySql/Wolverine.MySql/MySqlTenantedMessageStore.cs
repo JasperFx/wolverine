@@ -18,7 +18,7 @@ internal class MySqlTenantedMessageStore : ITenantedMessageSource, ITenantStoreR
     private readonly MySqlBackedPersistence _persistence;
     private readonly SagaTableDefinition[] _sagaTables;
     private readonly IWolverineRuntime _runtime;
-    private ImHashMap<string, MySqlMessageStore> _stores = ImHashMap<string, MySqlMessageStore>.Empty;
+    private readonly TenantedStoreCache<MySqlMessageStore> _stores;
 
     public MySqlTenantedMessageStore(IWolverineRuntime runtime, MySqlBackedPersistence persistence,
         IEnumerable<SagaTableDefinition> sagaTables)
@@ -26,6 +26,7 @@ internal class MySqlTenantedMessageStore : ITenantedMessageSource, ITenantStoreR
         _persistence = persistence;
         _sagaTables = sagaTables.ToArray();
         _runtime = runtime;
+        _stores = new TenantedStoreCache<MySqlMessageStore>(runtime.Options.RemovedTenants);
     }
 
     public DatabaseCardinality Cardinality => _persistence.DataSourceTenancy?.Cardinality ??
@@ -33,35 +34,31 @@ internal class MySqlTenantedMessageStore : ITenantedMessageSource, ITenantStoreR
 
     public async ValueTask<IMessageStore> FindAsync(string tenantId)
     {
-        // GH-5840: a deregistered tenant is refused, so a stray message cannot rebuild its store
-        _runtime.Options.RemovedTenants.AssertNotRemoved(tenantId);
-
-        if (_stores.TryFind(tenantId, out var store))
+        // GH-5840: a deregistered tenant is refused, so a stray message cannot rebuild its store. GH-6526: built once
+        // per tenant, and never published for a tenant deregistered while it was being built
+        return await _stores.FindOrBuildAsync(tenantId, async () =>
         {
+            MySqlMessageStore store;
+            if (_persistence.DataSourceTenancy != null)
+            {
+                var source = await _persistence.DataSourceTenancy.FindAsync(tenantId);
+                store = buildTenantStoreForDataSource(source);
+            }
+            else
+            {
+                var connectionString = await _persistence.ConnectionStringTenancy!.FindAsync(tenantId);
+                store = buildTenantStoreForConnectionString(connectionString);
+            }
+
+            store.AddTenantId(tenantId);
+
+            if (_runtime.Options.AutoBuildMessageStorageOnStartup != AutoCreate.None)
+            {
+                await store.Admin.MigrateAsync();
+            }
+
             return store;
-        }
-
-        if (_persistence.DataSourceTenancy != null)
-        {
-            var source = await _persistence.DataSourceTenancy.FindAsync(tenantId);
-            store = buildTenantStoreForDataSource(source);
-        }
-        else
-        {
-            var connectionString = await _persistence.ConnectionStringTenancy!.FindAsync(tenantId);
-            store = buildTenantStoreForConnectionString(connectionString);
-        }
-
-        store.TenantIds.Fill(tenantId);
-
-        if (_runtime.Options.AutoBuildMessageStorageOnStartup != AutoCreate.None)
-        {
-            await store.Admin.MigrateAsync();
-        }
-
-        _runtime.Options.RemovedTenants.AssertNotRemoved(tenantId);
-        _stores = _stores.AddOrUpdate(tenantId, store);
-        return store;
+        });
     }
 
     /// <summary>
@@ -148,18 +145,19 @@ internal class MySqlTenantedMessageStore : ITenantedMessageSource, ITenantStoreR
 
             foreach (var assignment in _persistence.ConnectionStringTenancy.AllActiveByTenant())
             {
-                if (!_stores.Contains(assignment.TenantId) && !_runtime.Options.RemovedTenants.Contains(assignment.TenantId))
+                // GH-6526: shares the per-tenant build with FindAsync(), so a tenant never gets two stores
+                await _stores.TryBuildAsync(assignment.TenantId, async () =>
                 {
                     var store = buildTenantStoreForConnectionString(assignment.Value);
-                    store.TenantIds.Fill(assignment.TenantId);
+                    store.AddTenantId(assignment.TenantId);
 
                     if (withMigration && _runtime.Options.AutoBuildMessageStorageOnStartup != AutoCreate.None)
                     {
                         await store.Admin.MigrateAsync();
                     }
 
-                    _stores = _stores.AddOrUpdate(assignment.TenantId, store);
-                }
+                    return store;
+                });
             }
         }
         else
@@ -168,18 +166,19 @@ internal class MySqlTenantedMessageStore : ITenantedMessageSource, ITenantStoreR
 
             foreach (var assignment in _persistence.DataSourceTenancy.AllActiveByTenant())
             {
-                if (!_stores.Contains(assignment.TenantId) && !_runtime.Options.RemovedTenants.Contains(assignment.TenantId))
+                // GH-6526: shares the per-tenant build with FindAsync(), so a tenant never gets two stores
+                await _stores.TryBuildAsync(assignment.TenantId, async () =>
                 {
                     var store = buildTenantStoreForDataSource(assignment.Value);
-                    store.TenantIds.Fill(assignment.TenantId);
+                    store.AddTenantId(assignment.TenantId);
 
                     if (_runtime.Options.AutoBuildMessageStorageOnStartup != AutoCreate.None)
                     {
                         await store.Admin.MigrateAsync();
                     }
 
-                    _stores = _stores.AddOrUpdate(assignment.TenantId, store);
-                }
+                    return store;
+                });
             }
         }
     }
@@ -189,23 +188,23 @@ internal class MySqlTenantedMessageStore : ITenantedMessageSource, ITenantStoreR
     /// </summary>
     public TenantStoreRemoval RemoveTenant(string tenantId)
     {
-        return TenantStoreRemoval.FromPerTenantCache(ref _stores, tenantId);
+        return _stores.RemoveTenant(tenantId);
     }
 
     public IReadOnlyList<IMessageStore> AllActive()
     {
-        return _stores.Enumerate().Select(x => x.Value).ToList();
+        return _stores.Stores.Enumerate().Select(x => x.Value).ToList();
     }
 
     public IReadOnlyList<Assignment<IMessageStore>> AllActiveByTenant()
     {
-        return _stores.Enumerate().Select(x => new Assignment<IMessageStore>(x.Key, x.Value)).ToList();
+        return _stores.Stores.Enumerate().Select(x => new Assignment<IMessageStore>(x.Key, x.Value)).ToList();
     }
 
     public async ValueTask ConfigureDatabaseAsync(Func<IMessageDatabase, ValueTask> configureDatabase)
     {
         await RefreshAsync();
-        foreach (var store in _stores.Enumerate().Select(x => x.Value).ToArray())
+        foreach (var store in _stores.Stores.Enumerate().Select(x => x.Value).ToArray())
         {
             await configureDatabase(store);
         }

@@ -421,6 +421,10 @@ public abstract class Chain<TChain, TModifyAttribute> : IChain
         Justification = "Handler-type method walks for [Wolverine*] attributes at codegen time; handler types statically rooted via HandlerDiscovery. See AOT guide.")]
     public void ApplyImpliedMiddlewareFromHandlers(GenerationRules generationRules)
     {
+        // GH-6554: middleware methods on a handler or endpoint class apply to EVERY handler and endpoint in that
+        // class. Each is woven as a HandlerClassMiddlewareCall, which turns a parameter this chain cannot supply
+        // into an error naming the method and the handler it does not fit, rather than a bare
+        // UnResolvableVariableException naming only the generated method.
         if (_appliedImpliedMiddleware) return;
         _appliedImpliedMiddleware = true;
 
@@ -432,7 +436,7 @@ public abstract class Chain<TChain, TModifyAttribute> : IChain
 
             foreach (var before in befores)
             {
-                var frame = new MethodCall(handlerType, before);
+                var frame = new HandlerClassMiddlewareCall(this, handlerType, before);
                 AddMiddleware(generationRules, frame);
             }
 
@@ -443,7 +447,7 @@ public abstract class Chain<TChain, TModifyAttribute> : IChain
             {
                 for (int i = 0; i < afters.Length; i++)
                 {
-                    var frame = new MethodCall(handlerType, afters[i]);
+                    var frame = new HandlerClassMiddlewareCall(this, handlerType, afters[i]);
                     Postprocessors.Insert(i, frame);
                 }
             }
@@ -457,7 +461,7 @@ public abstract class Chain<TChain, TModifyAttribute> : IChain
 
             foreach (var afterCommit in afterCommits)
             {
-                var frame = new MethodCall(handlerType, afterCommit);
+                var frame = new HandlerClassMiddlewareCall(this, handlerType, afterCommit);
                 ApplyParameterMatching(frame);
                 PostCommitPostprocessors.Add(frame);
             }
@@ -476,7 +480,7 @@ public abstract class Chain<TChain, TModifyAttribute> : IChain
                 }
 
                 var exceptionType = parameters[0].ParameterType;
-                var call = new MethodCall(handlerType, onException);
+                var call = new HandlerClassMiddlewareCall(this, handlerType, onException);
                 ApplyParameterMatching(call);
                 MiddlewarePolicy.DisambiguateOnExceptionReturnValue(call);
 
@@ -522,7 +526,7 @@ public abstract class Chain<TChain, TModifyAttribute> : IChain
                 var tryCatchFinally = GetOrCreateTryCatchFinallyFrame();
                 foreach (var final in finals)
                 {
-                    var finalCall = new MethodCall(handlerType, final);
+                    var finalCall = new HandlerClassMiddlewareCall(this, handlerType, final);
                     ApplyParameterMatching(finalCall);
                     tryCatchFinally.AddFinallyBlock(finalCall);
                 }

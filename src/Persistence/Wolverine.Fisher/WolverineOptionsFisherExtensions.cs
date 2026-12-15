@@ -128,6 +128,14 @@ public static class WolverineOptionsFisherExtensions
                 "Fisher")
             {
                 StorageProbe = Wolverine.Fisher.Persistence.Sagas.FisherSagaStorageProbe.For(
+                    s.GetRequiredService<IDocumentStore>()),
+                // GH-6535: a store with a file per tenant has no default tenant unless one file is *DEFAULT*'s, and its
+                // tenants are counted file by file. GH-6540: a named tenant is refused where the store cannot scope to it
+                HasDefaultTenant = Wolverine.Fisher.Persistence.Sagas.FisherSagaTenancy.HasDefaultTenant(
+                    s.GetRequiredService<IDocumentStore>()),
+                ScopesTenants = Wolverine.Fisher.Persistence.Sagas.FisherSagaTenancy.ScopesTenants(
+                    s.GetRequiredService<IDocumentStore>()),
+                KnownTenants = Wolverine.Fisher.Persistence.Sagas.FisherSagaTenancy.KnownTenants(
                     s.GetRequiredService<IDocumentStore>())
             });
 

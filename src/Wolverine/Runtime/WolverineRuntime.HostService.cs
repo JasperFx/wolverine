@@ -203,6 +203,9 @@ public partial class WolverineRuntime
                 // GH-6242. A command started beside the running Balanced application joins with no workloads
                 Options.Durability.ApplyStartedBesideTheRunningApplication();
                 Options.Durability.ValidateWorkloads(Logger);
+
+                // GH-6562. An inline send timeout a durability pass could outrun, refused before anything is sent
+                Options.Durability.ValidateInlineSendTimeout();
                 Options.WarnIfDeafToAgentCommands(Logger);
             }
 
@@ -499,6 +502,14 @@ public partial class WolverineRuntime
                 // GH-5553: routing is known now, so a saga stops asking for faults the application already routes to itself
                 Options.HandlerGraph.DropFaultRepliesTheApplicationAlreadySubscribesTo(this);
             }
+
+            // GH-6575. Checks that need the message routing, such as Wolverine.Http's deferral of a request to a durable
+            // local queue. Before the runtime reports itself started, so a failed check fails the start
+            runChecksAfterRoutingIsKnown();
+            // GH-6566. After routing, which is what says which message types are serialized and with what. Static mode with
+            // reflection-based System.Text.Json off only
+            assertJsonTypeInfo(routesArePrepopulated: mode is not (DurabilityMode.MediatorOnly or DurabilityMode.Serverless
+                or DurabilityMode.ServerlessWithOutbox));
 
             await Observer.RuntimeIsFullyStarted();
             _hasStarted = true;
@@ -1611,6 +1622,111 @@ public partial class WolverineRuntime
         }
     }
 
+    private readonly List<Action<JsonTypeInfoAssertion>> _jsonTypeInfoSources = new();
+    private bool _jsonTypeInfoAsserted;
+
+    /// <summary>
+    ///     GH-6566. Add the JSON types a chain collection mapped outside of Wolverine reads and writes, Wolverine.Http's
+    ///     endpoints, to the startup check of <see cref="WolverineOptions.AssertAllJsonTypeInfoExists" />. Checked on
+    ///     its own, right away, if Wolverine has already started.
+    /// </summary>
+    internal void AddJsonTypeInfoRequirements(Action<JsonTypeInfoAssertion> source)
+    {
+        lock (_jsonTypeInfoSources)
+        {
+            if (!_jsonTypeInfoAsserted)
+            {
+                _jsonTypeInfoSources.Add(source);
+                return;
+            }
+        }
+
+        if (!JsonTypeInfoAssertion.Applies(Options)) return;
+
+        var assertion = new JsonTypeInfoAssertion();
+        source(assertion);
+        assertion.AssertAll();
+    }
+
+    private void assertJsonTypeInfo(bool routesArePrepopulated)
+    {
+        Action<JsonTypeInfoAssertion>[] sources;
+        lock (_jsonTypeInfoSources)
+        {
+            _jsonTypeInfoAsserted = true;
+            sources = _jsonTypeInfoSources.ToArray();
+        }
+
+        if (Options.LightweightMode || !JsonTypeInfoAssertion.Applies(Options)) return;
+
+        var assertion = new JsonTypeInfoAssertion();
+        if (routesArePrepopulated)
+        {
+            addMessageJsonTypeRequirements(assertion);
+        }
+
+        foreach (var source in sources) source(assertion);
+
+        try
+        {
+            assertion.AssertAll();
+        }
+        catch (Exception)
+        {
+            // A start that failed here must fail the same way if it is attempted again
+            lock (_jsonTypeInfoSources)
+            {
+                _jsonTypeInfoAsserted = false;
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6566. The message types that cross a <see cref="SystemTextJsonSerializer" />: every route that serializes,
+    ///     which is any route but one to a local queue that is not durable, and every handled message type when one of
+    ///     the application's own external listeners deserializes with one. Wolverine's own message types and endpoints
+    ///     (reply and control queues), and <c>ISerializable</c> message types, which carry their own serializer, are not
+    ///     checked.
+    /// </summary>
+    private void addMessageJsonTypeRequirements(JsonTypeInfoAssertion assertion)
+    {
+        static bool isCandidate(Type type) =>
+            !type.IsInterface && !type.IsAbstract && !type.IsGenericTypeDefinition &&
+            !type.CanBeCastTo(typeof(ISerializable)) && type.Assembly != typeof(WolverineOptions).Assembly;
+
+        foreach (var messageType in Handlers.AllMessageTypes().Distinct().Where(isCandidate))
+        {
+            foreach (var route in RoutingFor(messageType).Routes.OfType<Routing.MessageRoute>())
+            {
+                if (route.Serializer is not SystemTextJsonSerializer json) continue;
+                if (route.Endpoint is LocalQueue { Mode: not EndpointMode.Durable }) continue;
+
+                assertion.Require(json.Options, "Wolverine's System.Text.Json message serializer", messageType,
+                    $"sent to {route.Uri}");
+            }
+        }
+
+        var listeners = Options.Transports.AllEndpoints()
+            .Where(x => x.IsListener && x is not (LocalQueue or Transports.Stub.StubEndpoint) &&
+                        x.Role == EndpointRole.Application && !x.IsUsedForReplies)
+            .Select(x => (x.Uri, Json: (x.DefaultSerializer ?? Options.DefaultSerializer) as SystemTextJsonSerializer))
+            .Where(x => x.Json != null)
+            .ToArray();
+
+        if (listeners.Length == 0) return;
+
+        foreach (var messageType in Handlers.Chains.Select(x => x.MessageType).Distinct().Where(isCandidate))
+        {
+            foreach (var listener in listeners)
+            {
+                assertion.Require(listener.Json!.Options, "Wolverine's System.Text.Json message serializer", messageType,
+                    $"handled, and received at {listener.Uri}");
+            }
+        }
+    }
+
     private readonly List<Action> _preBuiltTypeChecks = new();
     private bool _preBuiltTypeChecksHaveRun;
 
@@ -1646,6 +1762,52 @@ public partial class WolverineRuntime
     ///     so it never runs for a command that does not start the host. An exception from it fails the start.
     /// </summary>
     internal void RunOnStartupAfterHandlersAreCompiled(Action action) => AssertPreBuiltTypesOnStartup(action);
+
+    private readonly List<Action> _routingChecks = new();
+    private bool _routingChecksHaveRun;
+
+    /// <summary>
+    ///     GH-6575. Run <paramref name="check" /> when Wolverine starts, once the messaging transports have started and the
+    ///     message routing is known, or right away if Wolverine has already got that far. An exception from it fails the
+    ///     start. Never runs for a command that does not start the host.
+    /// </summary>
+    internal void RunOnStartupAfterRoutingIsKnown(Action check)
+    {
+        lock (_routingChecks)
+        {
+            if (!_routingChecksHaveRun)
+            {
+                _routingChecks.Add(check);
+                return;
+            }
+        }
+
+        check();
+    }
+
+    private void runChecksAfterRoutingIsKnown()
+    {
+        Action[] checks;
+        lock (_routingChecks)
+        {
+            _routingChecksHaveRun = true;
+            checks = _routingChecks.ToArray();
+        }
+
+        try
+        {
+            foreach (var check in checks) check();
+        }
+        catch (Exception)
+        {
+            lock (_routingChecks)
+            {
+                _routingChecksHaveRun = false;
+            }
+
+            throw;
+        }
+    }
 
     private void runPreBuiltTypeChecks()
     {

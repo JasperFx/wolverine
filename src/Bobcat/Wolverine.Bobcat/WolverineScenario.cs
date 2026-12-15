@@ -170,6 +170,23 @@ public partial class WolverineScenario : CritterStackScenario
     protected override CritterStackScenario createView(IEventStore store) => new WolverineScenario(this, store);
 
     /// <summary>
+    /// Clear the event stores and forget the last act, as <see cref="CritterStackScenario.ResetAsync" /> does, and clear
+    /// Wolverine's persisted envelopes in every message store too (GH-6555). A message scheduled to a local queue is
+    /// durable by default, so without this a timer one specification armed stays in the inbox and fires during a later
+    /// specification, or a later run, whose act then waits on it. Node records are left alone: the host is running.
+    /// </summary>
+    public override async Task ResetAsync(CancellationToken token = default)
+    {
+        await base.ResetAsync(token);
+
+        if (Services.GetService<Wolverine.Runtime.IWolverineRuntime>() is not { } runtime) return;
+        foreach (var store in await runtime.Stores.FindAllAsync())
+        {
+            await store.Admin.ClearAllAsync();
+        }
+    }
+
+    /// <summary>
     /// GH-4977 (bobcat#504). The same vocabulary -- the Wolverine acts and steps included -- against the event
     /// store registered under <typeparamref name="TStore" />, such as Marten's <c>AddMartenStore&lt;IInvoicingStore&gt;()</c>.
     /// The view shares this specification: an act through it is this scenario's act.
@@ -903,7 +920,9 @@ public partial class WolverineScenario : CritterStackScenario
             CorrelationId = session?.CorrelationId ?? correlationId,
             Attempts = attempts,
             ConcurrentAppendLanded = landed,
-            TenantId = tenantOf(session, own, dispatched)
+            TenantId = tenantOf(session, own, dispatched),
+            // GH-6557: what an error policy discarded or dead-lettered, which a refusal step judges when the act raised nothing
+            HandledFailures = session is null ? Array.Empty<HandledFailure>() : handledFailuresOf(session, error)
         };
         if (complete is not null) outcome = await complete(outcome);
         LastAct = outcome;
@@ -925,7 +944,9 @@ public partial class WolverineScenario : CritterStackScenario
     // The tracked session every act and every arranging message runs in
     private TrackedSessionConfiguration trackActivity()
     {
-        var tracking = (_host is null ? Services.TrackActivity() : _host.TrackActivity()).Timeout(Timeout).DoNotAssertOnExceptionsDetected();
+        var tracking = (_host is null ? Services.TrackActivity() : _host.TrackActivity()).Timeout(Timeout).DoNotAssertOnExceptionsDetected()
+            // GH-6555: what an earlier specification, or an earlier run, left behind is not this act's
+            .IgnoreEnvelopesFromBeforeTheSession();
 
         // GH-5553 (proposed): every other service the specification tracks
         if (root._otherServices.Count > 0) tracking = tracking.AlsoTrack(root._otherServices.Values.ToArray());
@@ -1761,8 +1782,15 @@ public partial class WolverineScenario : CritterStackScenario
 
     // A message the act scheduled: once each, however many records a transport made of scheduling it
     private static IEnumerable<Envelope> scheduledIn(ITrackedSession session)
-        => session.Scheduled.RecordsInOrder().Select(x => x.Envelope).OfType<Envelope>().Where(x => x.Message is not null)
+        => session.Scheduled.RecordsInOrder().Select(x => x.Envelope).OfType<Envelope>().Select(scheduledMessageOf)
+            .Where(x => x.Message is not null)
             .Distinct(ReferenceEqualityComparer.Instance).Cast<Envelope>();
+
+    // GH-6517: a message scheduled for a transport that cannot schedule it natively is held by the local durable queue
+    // in a wrapper, which a session that does not track external transports records as it is. The message the act
+    // scheduled, and its destination, are the ones inside
+    private static Envelope scheduledMessageOf(Envelope envelope)
+        => envelope.MessageType == Transports.TransportConstants.ScheduledEnvelope && envelope.Message is Envelope inner ? inner : envelope;
 
     private IEnumerable<Envelope> sentOf(Type messageType)
         => LastAct.Session is { } session ? sentIn(session, LastAct.OwnMessages).Where(x => messageType.IsInstanceOfType(x.Message)) : [];

@@ -165,6 +165,12 @@ public partial class HttpChain : IEndpointConventionBuilder
             requestDelegate = HttpHandler.RecheckDeduplicatedRefusals(requestDelegate);
         }
 
+        // GH-6575. Outermost, so each retry runs the whole endpoint again, deduplication checks included
+        if (ErrorPolicies != null)
+        {
+            requestDelegate = HttpErrorPolicyExecution.Wrap(requestDelegate, this);
+        }
+
         var builder = new RouteEndpointBuilder(requestDelegate, RoutePattern!, Order)
         {
             DisplayName = DisplayName,
@@ -214,6 +220,9 @@ public partial class HttpChain : IEndpointConventionBuilder
         Endpoint = (RouteEndpoint?)builder.Build();
         return Endpoint!;
     }
+
+    // GH-6565. Set by applyMetadata() for an endpoint that reads a JSON request body
+    private bool _readsJsonBody;
 
     /// <summary>
     ///     The OpenAPI responses of the <c>Validate</c>, <c>Before</c> and middleware methods. A method returning
@@ -269,6 +278,14 @@ public partial class HttpChain : IEndpointConventionBuilder
         if (hasProblemDetailsContinuation && isPatchDocument(RequestType) && !declaresStatus(builder, 422))
         {
             builder.Metadata.Add(new ProducesProblemDetailsResponseTypeMetadata(StatusCodes.Status422UnprocessableEntity));
+        }
+
+        // GH-6565. A malformed, empty or wrong-typed request body is answered with a 400 ProblemDetails ("Invalid JSON
+        // format"), in a Native AOT application as well now, so the document says so. Last, and only when nothing
+        // above described a 400 already, so the endpoint carries one 400 whatever the reasons for it
+        if (_readsJsonBody && !declaresStatus(builder, StatusCodes.Status400BadRequest))
+        {
+            builder.Metadata.Add(new ProducesProblemDetailsResponseTypeMetadata());
         }
     }
 

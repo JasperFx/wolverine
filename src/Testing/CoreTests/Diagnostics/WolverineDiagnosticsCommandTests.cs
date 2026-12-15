@@ -74,6 +74,16 @@ public class WolverineDiagnosticsCommandTests
         found.MessageType.ShouldBe(typeof(DiagnosticsTestMessage));
     }
 
+    // GH-6558: the docs say a handler class name works, and a fully qualified one is a class name too
+    [Fact]
+    public void find_handler_chain_by_handler_class_full_name()
+    {
+        var chains = BuildTestChains();
+        var found = WolverineDiagnosticsCommand.FindHandlerChain(typeof(DiagnosticsTestHandler).FullName!, chains);
+        found.ShouldNotBeNull();
+        found.MessageType.ShouldBe(typeof(DiagnosticsTestMessage));
+    }
+
     [Fact]
     public void find_handler_chain_fuzzy_contains_message_type()
     {

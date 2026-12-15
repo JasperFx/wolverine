@@ -222,7 +222,13 @@ public class WolverineDiagnosticsCommand : JasperFxAsyncCommand<WolverineDiagnos
 
         if (chain != null) return chain;
 
-        // 3. Handler class name match (e.g. "CreateOrderHandler")
+        // 3. Handler class name match, full (GH-6558, e.g. "MyApp.Orders.CreateOrderHandler") or short ("CreateOrderHandler")
+        chain = chains.FirstOrDefault(c =>
+            c.Handlers.Any(h =>
+                string.Equals(h.HandlerType.FullName, search, StringComparison.OrdinalIgnoreCase)));
+
+        if (chain != null) return chain;
+
         chain = chains.FirstOrDefault(c =>
             c.Handlers.Any(h =>
                 string.Equals(h.HandlerType.Name, search, StringComparison.OrdinalIgnoreCase)));

@@ -25,6 +25,14 @@ internal class AutoApplyTransactions : IChainPolicy
             
             chain.ApplyImpliedMiddlewareFromHandlers(rules);
 
+            // GH-6571. A read that changes nothing -- an HTTP GET or QUERY with no cascades, side effects or storage
+            // actions -- has nothing to commit, so it gets no transaction, no outbox flush and no conflict mapping.
+            // After the implied middleware above, so the endpoint's own Before/After methods are part of the answer
+            if (chain is IMayBeReadOnlyChain readOnly && readOnly.IsReadOnly(container))
+            {
+                continue;
+            }
+
             // GH-4717: ProvidersClaiming, not a bare CanApply filter. CanApply answers from
             // ServiceDependencies, which walks MethodCall frames only and so cannot see a store this chain
             // reaches solely through [Entity], [All], [FirstOrDefault], [Queryable] or
@@ -50,4 +58,14 @@ internal class AutoApplyTransactions : IChainPolicy
     }
 
     public IdempotencyStyle? Idempotency { get; set; }
+}
+
+/// <summary>
+/// GH-6571. A chain that can tell <see cref="AutoApplyTransactions" /> it only reads, so it is left out of the
+/// transaction. Wolverine.Http's <c>HttpChain</c> is the one implementation: an HTTP GET or QUERY endpoint that returns
+/// nothing but its response body and does not take the message bus.
+/// </summary>
+internal interface IMayBeReadOnlyChain
+{
+    bool IsReadOnly(IServiceContainer container);
 }

@@ -320,8 +320,9 @@ dotnet run -- wolverine-diagnostics codegen-preview --handler MyApp.Orders.Creat
 # Short message type name (fuzzy match)
 dotnet run -- wolverine-diagnostics codegen-preview --handler CreateOrder
 
-# Handler class name
+# Handler class name, short or fully-qualified
 dotnet run -- wolverine-diagnostics codegen-preview --handler CreateOrderHandler
+dotnet run -- wolverine-diagnostics codegen-preview --handler MyApp.Orders.CreateOrderHandler
 ```
 
 **Preview an HTTP endpoint** (requires Wolverine.HTTP; format: `"METHOD /path"`):
@@ -528,7 +529,7 @@ dotnet run -- event-model --json ./out.json --name Orders
 | `-n`, `--name <model>` | Which of the application's Event Models to export, when it hosts more than one. Without it, several models are folded into one, with a `ModelCollapse` hotspot and a line saying so |
 | `--format json\|mermaid\|emspec` | The descriptor (the default), a [Mermaid diagram](#drawing-the-model-as-a-mermaid-diagram) or [EM Spec JSON](#writing-the-model-as-em-spec-json) |
 | `-o`, `--output <file>` | The file to write, whatever the format; `event-model.json`, `event-model.mmd` or `event-model.emspec.json` by default |
-| `-u`, `--url <url>` | [Publish](#publishing-to-a-monitor) the descriptor to a monitor with an HTTP PUT, instead of or as well as writing it |
+| `-u`, `--url <url>` | [Publish](#publishing-to-a-monitor) the descriptor to a monitor with an HTTP PUT, instead of or as well as writing it. The console's address is enough: a URL with no path, or the canvas page's `/event-model`, gets `/api/event-model` |
 | `--specs <dll> [<dll> ...]` | [Link slices to their specifications](#linking-slices-to-their-specifications) from built spec assemblies |
 
 Every `EventModelDefinition` subclass in the application's assemblies is registered for you (GH-4916), from the
@@ -1073,21 +1074,29 @@ a free command line tool on NuGet (`dotnet tool install -g critterstack`, on the
 runtime), serves the same canvas on the same port, and `bobcat ui` stands aside for it when it is running.
 
 ```bash
-dotnet watch run -- event-model --url http://localhost:5525/api/event-model
+dotnet watch run -- event-model --url http://localhost:5525
 ```
+
+`--url` takes the console's address, as the browser shows it. A URL with no path gets the console's Event Model
+endpoint, `/api/event-model`, the way Bobcat's `watch-event-model` and `import-event-model` add it, so the command
+above PUTs to `http://localhost:5525/api/event-model`. So does the canvas page's own URL,
+`http://localhost:5525/event-model`, which is what the browser shows while the canvas is open. Any other URL with a
+path is used as given, so the endpoint's full URL works too, and it is the one to give for a console served under a
+base path, such as `https://host/bobcat/api/event-model`.
 
 The two flags compose. `--url` on its own publishes and writes nothing; add `--json` and you get both, with
 the file and the request body byte-for-byte identical:
 
 ```bash
-dotnet run -- event-model --url http://localhost:5525/api/event-model       # publish only
-dotnet run -- event-model --url http://localhost:5525/api/event-model --json ./out.json  # publish and write
+dotnet run -- event-model --url http://localhost:5525       # publish only
+dotnet run -- event-model --url http://localhost:5525 --json ./out.json  # publish and write
 ```
 
-Wolverine takes **no reference on the monitor** -- this is an HTTP PUT to whatever URL you name, so anything
-that accepts the descriptor works. A monitor that is down fails with a one-line message and a non-zero exit
-rather than a stack trace, because under `dotnet watch` a console you have not started yet is the ordinary
-case and must not look like a crash.
+Wolverine takes **no reference on the monitor** -- apart from that default path, this is an HTTP PUT to whatever
+URL you name, so anything that accepts the descriptor works. A monitor that is down fails with a one-line message
+and a non-zero exit rather than a stack trace, because under `dotnet watch` a console you have not started yet is
+the ordinary case and must not look like a crash. A 404 from a URL with a path says what `--url` has to name, keeping
+the path you gave, so a console under `https://host/bobcat` is pointed at `https://host/bobcat/api/event-model`.
 
 ::: tip
 Note that the rebuild has to come from `dotnet watch`, not from a `--watch` flag on the command. The command's
@@ -1159,54 +1168,49 @@ list cannot *contradict* a declaration, so drift goes unseen; a declared one can
 
 ### What the derived source will not claim
 
-Two roles are deliberately left unclaimed rather than guessed at, so a declaration wins them by default:
+One role is deliberately left unclaimed rather than guessed at, so a declaration wins it by default:
 
 | Role | Why the code cannot answer |
 | --- | --- |
 | `TriggerLabel` | A trigger label is a naming concern ("Customer at the ATM"). The structural facts already ride on `TriggerOrigin`. |
-| `Pattern`, for a message handler | An inbound message that appends events is a `Command` or an `Automation` depending on *why* it arrived -- a person asked, or the system reacted. A handler signature cannot tell the two apart. |
-
-`Pattern` is still claimed wherever the code genuinely answers it: an HTTP `GET` that writes nothing is a `Query`
-and any other route a `Command`, a `TimeoutMessage` or a cron-scheduled message is an `Automation`, a gRPC RPC is
-a `Command`, an inbound external system makes the slice a `Translation`, and a slice whose command another
-message handler produces is promoted to `Automation` because the assembled model says so.
 
 <!-- Jeremy to review -->
-#### How a message handler's pattern is decided <Badge type="tip" text="7.0" />
+#### How a slice's pattern is decided <Badge type="tip" text="7.2" />
 
-For a message handler, the first of these that applies decides the pattern:
+The first of these that applies decides the pattern:
 
-1. A `TimeoutMessage` or a cron-scheduled message (`opts.Schedules.ScheduleRecurring<T>()`) is an `Automation`.
-2. A listener on an endpoint named with `.ExternalSystem("...")` makes the slice a `Translation`.
-3. `[SlicePattern]` on the handler method, else on the handler type.
-4. Another message handler in the application produces the message, by emitting it as an event or cascading,
-   scheduling or delaying it: `Automation`. It doesn't matter how the producer returns it, as a single value, a
-   nullable, a `Task` of one, a tuple member or a typed collection (`IEnumerable<T>`, `T[]`, `List<T>`,
-   `IAsyncEnumerable<T>`).
-5. Otherwise, no pattern. The code can't say.
+1. **A declared pattern always wins.** That's `[SlicePattern]` on the handler or endpoint method, else on its type, or the
+   pattern a declared Event Model gives the slice (`model.Command<T>()`, `model.Automation("...")`). Nothing inferred
+   overrides it, and it raises no disagreement against the code.
+2. **An HTTP endpoint, by its verb.** A `GET` is a `Query`. `POST`, `PUT`, `PATCH` and `DELETE` are `Command`s.
+3. **Everything else is a `Command`.** That covers a message handler, whoever produces its message and whatever its input
+   is (an event included), a `TimeoutMessage`, a cron-scheduled message and a gRPC RPC.
 
-Rule 4 only sees what a handler's signature returns, and what it declares. A message sent through `IMessageBus`, put
-in `OutgoingMessages`, or returned from an HTTP endpoint or a gRPC service isn't evidence, so its handler isn't
-promoted, unless the sending handler declares it with `[Sends]` or `[Schedules]` <Badge type="tip" text="7.0" /> (see
-[Declaring what a method sends or schedules](/guide/durability/sagas#declaring-what-a-method-sends-or-schedules)).
-Before 7.0, a producer returning `IEnumerable<T>` wasn't evidence either, so a command an automation <!-- Jeremy to review -->
-issued one at a time came out an `Automation` while the same command issued as a sequence came out with no
-pattern at all.
+An inbound external system, a listener named with `.ExternalSystem("...")`, makes the slice a `Translation`, unless rule 1
+says otherwise. A handler that only relays a message to an outbound external system, with no aggregate and no events of
+its own, is a `Translation` too.
 
-Rule 4 is also the one most worth overriding. When an automation is a separate handler that issues a command,
-and the command's own handler decides and appends events, the board usually draws that command as a `Command`
-slice. Say so with `[SlicePattern(SlicePattern.Command)]` on the command's handler.
+**Automation is only ever declared, never inferred.** When a slice is an automation, say so with
+`[SlicePattern(SlicePattern.Automation)]` or in the declared model.
+
+::: warning Changed in 7.2
+Before 7.2, a message handler's pattern was left unclaimed unless something answered it. Wolverine promoted a handler to
+`Automation` when another handler in the application produced its message, and a `TimeoutMessage` or a cron schedule was an
+`Automation` from its trigger. A model that declared such a slice a `Command` then needed `[SlicePattern(SlicePattern.Command)]`
+on the handler as well to silence the disagreement. Now every undeclared message handler is a `Command`, and a pattern the
+declared model gives a slice wins over the derived one. If `describe-event-model` used to show one of your slices as an
+`Automation` and that's what you want, declare it. A `GET` that writes is now a `Query`, and the write is reported as a pattern
+violation.
+:::
 
 ### Declaring the pattern of a message handler
 
-That still leaves a gap. A message handler whose message has *no* producer anywhere in the model -- it comes in
-from another service over a broker, or from a hosted service, or from a controller that isn't a Wolverine
-endpoint -- carries no pattern at all, and those are usually exactly the slices you most want colored in. If you
-know the answer, say so on the handler with `[SlicePattern]`, the same way `[Emits]` names events:
+When you know a slice's pattern and the defaults above don't give it, say so on the handler with `[SlicePattern]`, the
+same way `[Emits]` names events:
 
 ```cs
-[SlicePattern(SlicePattern.Command)]
-public static IssueAssigned Handle(AssignIssue command, IssueRepository issues)
+[SlicePattern(SlicePattern.Automation)]
+public static IEnumerable<RollAvailability> Handle(WeekElapsed tick, AvailabilityWindow window)
 {
     // ...
 }
@@ -1216,18 +1220,16 @@ Put it on the handler method, or on the handler type when every method of it has
 on the method wins over one on the type.
 
 ::: tip
-A gRPC RPC, a schedule and an inbound external system all derive the pattern from the trigger itself, and
-`[SlicePattern]` won't override any of them. On a plain message handler it *does* take precedence over the
-`Automation` promotion for a message another slice cascades, because a cascaded message can also arrive from
-outside the model, and that's precisely the question you're answering. Like `[Emits]`, it's purely diagnostic,
-and a stale declaration shows up as a disagreement with a declared model rather than going unnoticed.
+`[SlicePattern]` wins over every trigger: a schedule, a gRPC RPC, an inbound external system and an HTTP route.
+Like `[Emits]`, it's purely diagnostic. A declared model's pattern wins over the code's defaults, but not over
+`[SlicePattern]`: when the two declarations disagree, the merge reports it, so a stale attribute doesn't go unnoticed.
 :::
 
 <!-- Jeremy to review -->
 #### On an HTTP endpoint <Badge type="tip" text="7.0" />
 
 `[SlicePattern]` works on a Wolverine.HTTP endpoint method, or its endpoint type, too, and there it overrides the
-route. A route says how a request arrives, not why. An endpoint standing in for a feed from outside, like the
+verb. A route says how a request arrives, not why. An endpoint standing in for a feed from outside, like the
 HotelManagement sample's weekly clock, is a `Translation`, though it's a `POST`:
 
 ```cs
@@ -1237,8 +1239,7 @@ HotelManagement sample's weekly clock, is a `Translation`, though it's a `POST`:
 public static WeekElapsed TickTheWeeklyClock(WeekElapsed tick) => tick;
 ```
 
-Without it, a route is a `Command`, or a `Query` for a `GET` that writes nothing. Before 7.0 the attribute was
-ignored on an endpoint.
+Without it, a `GET` is a `Query` and any other verb a `Command`. Before 7.0 the attribute was ignored on an endpoint.
 
 ### Meeting a declared model
 
@@ -1395,7 +1396,7 @@ style, so the same code runs on the in-memory prototyping store, Marten, Polecat
 | an aggregate or view that **already exists** | the `Apply` methods it is missing, added to the end of its class |
 | a single-stream `View` <Badge type="tip" text="7.0" /> | an `EDIT` notice (`register-view-projection`) to register the view with the event store, `opts.Projections.Snapshot<T>(SnapshotLifecycle.Async)`; the slice stays declared-only until a projection of the view is registered, so the notice comes back on every run until then. A `View` that declares neither and folds only events DCB slices append is a multi-stream view instead, with an `IdentityFromTag<TTag>()` hint <!-- Jeremy to review --> |
 | any other role declared **by name** | a `public record` stub to give fields |
-| `--strong-typed-ids`, or `model.Aggregate<T>().IdentifiedBy<TId>()` | a `public readonly record struct TId(Guid Value) : IParsable<TId>` with a `System.Text.Json` converter that writes the bare Guid, threaded through the aggregate's `Id`, its commands, stream starts and queries; a declared identity wins over the flag, an aggregate class that already exists keeps its own `Id` (with a notice), and a `string` identity is a natural key the command carries |
+| `--strong-typed-ids`, or `model.Aggregate<T>().IdentifiedBy<TId>()` | a `public readonly record struct TId(Guid Value) : IParsable<TId>` with a `System.Text.Json` converter that writes the bare Guid, threaded through the aggregate's `Id`, its commands, stream starts and queries; a declared identity wins over the flag, an aggregate class that already exists keeps its own `Id` (with a notice), and a `string` identity, a stream keyed by a string, is a key the command carries. With neither a declared identity nor an aggregate class with an `Id`, an event store configured with `StreamIdentity.AsString` keys the stream by a string too, ahead of the flag (with a `store-keys-streams-by-string` notice when the flag is on) <Badge type="tip" text="7.2" />. A stream start reads the key from the member the aggregate handler workflow reads a stream id from at runtime: `[Identity]`, then `{Aggregate}Id`, then `Id`, each only when its type is the stream id's, then the one member of the stream's strong-typed id, found by its type even before the aggregate class is written. A command with none of them gets a TODO and a `missing-stream-id-member` warning |
 | a command or event declared **by name** | a command stub carries the stream it identifies as `Id`, or `{Aggregate}Id` each when it identifies several; an event carries ids only in a multi-stream or DCB slice |
 | `.Refuses("Course is full")` <Badge type="tip" text="7.0" /> | one guard per reason in the handler skeleton, the message in place: in an HTTP endpoint's `Validate`, `if (courseIsFull) return new ProblemDetails { Detail = "Course is full", Status = 400 };`; in a message handler's `Handle`, `if (courseIsFull) throw new InvalidOperationException("Course is full");`. Each `courseIsFull` is a local set to `false` with a TODO, because the rule is the one thing the model cannot say |
 
@@ -1524,6 +1525,12 @@ each pattern gets the shape that command gives it:
 | A view | `GivenEvents` with the events it folds, each on the stream the model stores it on, then `ThenReadModel<T>(id)` |
 | An automation | `WhenReceived` of the event it reacts to, then what it emits and publishes |
 | A query | `WhenReading<T>` at the route the `[WolverineGet]` skeleton gets, or `WhenReceived` of the query message |
+
+A stream a specification arranges gets a local for its id: `var theAppointment = Guid.CreateVersion7();`, or a string
+such as `var theCustomer = "customer-1";` when the application keys the stream by a string. That is read as
+`scaffold` reads it for the handler: the `IdentifiedBy<TId>()` the model declares for the aggregate, else the `Id` of
+the aggregate's class, with a strong-typed id over a string counting as a string, else the event store's own
+`StreamIdentity`, so a store configured with `StreamIdentity.AsString` arranges a string.
 
 No step names a value or a member, because a declaration has none to give, and that is why every one is written
 `[BobcatSpec(Pending = true)]`: it compiles, it is reported skipped as pending rather than failing, and Bobcat's

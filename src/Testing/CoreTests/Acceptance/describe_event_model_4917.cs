@@ -84,7 +84,7 @@ public class describe_event_model_4917
         "IncompleteInformation: CartItems.TotalPrice comes from none of the events the view consumes (ItemAdded). Map it with Field(\"TotalPrice\").From<…>(…), or consume the event that carries it";
 
     private const string EventFieldFromNowhere =
-        "IncompleteInformation: ItemAdded.Price comes from neither the command, the aggregate nor a generated value (AddItem). Map it with Field(\"Price\").From<…>(…), mark it [Generated], or add it to the command";
+        "IncompleteInformation: ItemAdded.Price comes from none of the slice's sources (AddItem). Map it with Field(\"Price\").From<…>(…), mark it [Generated], or add it to the command";
 
     private static EventModelDescriptor cart(Action<EventModelBuilder> declare)
     {

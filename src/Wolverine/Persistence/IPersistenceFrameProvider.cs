@@ -1,4 +1,5 @@
-﻿using JasperFx;
+﻿using System.Reflection;
+using JasperFx;
 using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
 using Wolverine.Configuration;
@@ -105,6 +106,18 @@ public interface IPersistenceFrameProvider
     /// </remarks>
     Type DetermineSagaIdType(Type sagaType, IChain chain, IServiceContainer container)
         => DetermineSagaIdType(sagaType, container);
+
+    /// <summary>
+    ///     GH-6552. The member the store maps as the identity of <paramref name="entityType" /> <b>on the store this
+    ///     chain is routed to</b>, such as <c>[Identity] public Guid BookingId</c>, or null when the store cannot say.
+    /// </summary>
+    /// <remarks>
+    ///     <c>[Entity]</c> looks for a value named after this member, of the identity type, when the attribute names
+    ///     no value and there is no <c>{Type}Id</c> or <c>Id</c> value of that type. Last, so a handler or endpoint
+    ///     that found its value before finds the same one now. Optional: a provider that does not override it keeps the
+    ///     name lookup it had before.
+    /// </remarks>
+    MemberInfo? DetermineIdentityMember(Type entityType, IChain chain, IServiceContainer container) => null;
 
     Frame DetermineLoadFrame(IServiceContainer container, Type sagaType, Variable sagaId);
     Frame DetermineInsertFrame(Variable saga, IServiceContainer container);

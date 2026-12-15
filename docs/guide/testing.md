@@ -354,6 +354,24 @@ If you want to scope by correlation id, write that predicate yourself --
 because that would be a promise that a correlation id survives every transport, HTTP endpoint and interop
 mapping, and any gap would surface as a session that silently stops waiting rather than as an error.
 
+### Ignoring what was sent before the session <Badge type="tip" text="7.2" />
+
+A durable scheduled message outlives the test that scheduled it. When a later test's session is open as it comes due,
+the durability agent recovers it from the inbox and runs it, and the session waits on it and reports it as that test's
+own work. `IgnoreEnvelopesFromBeforeTheSession()` ignores every envelope sent before the session started, and whatever
+its handling cascades into:
+
+```cs
+var session = await host.TrackActivity()
+    .IgnoreEnvelopesFromBeforeTheSession()
+    .SendMessageAndWaitAsync(new PlaceOrder(orderId));
+```
+
+What the session's own work sends is tracked as ever, and so is a scheduled message the session plays with
+`PlayScheduledMessagesAsync()`, which sends it anew. Every WolverineFx.Bobcat act tracks this way. Clearing the
+persisted envelopes between tests (`host.ClearAllPersistedWolverineDataAsync()`, or Bobcat's `ResetAsync()`) is still
+the cure; this keeps a leftover from making the next test wait on it.
+
 ### Ignoring traffic in every session on a host <Badge type="tip" text="6.50" />
 
 Some hosts always have an envelope in flight. An embedded CritterWatch console (`opts.AddCritterWatchEmbedded()`)
@@ -963,6 +981,17 @@ As I'm sure you can imagine, [scheduled local execution](/guide/messaging/transp
 can easily be confusing for testing and have occasionally caused trouble for Wolverine users using the tracked session functionality. At this point,
 Wolverine now tracks any scheduled messages a little separately under an `ITrackedSession.Scheduled` collection, and any message that is
 scheduled for later execution or delivery is automatically interpreted as "complete" in the tracked session.
+
+A message sent to an external transport is not a scheduled message: it is listed under `ITrackedSession.Sent` only. When the
+tracked session does not track external transports (no `IncludeExternalTransports()` and no `AlsoTrack()`), it does not wait for
+that message. Neither does any session when the host stubs its brokers (`StubAllExternalTransports()` or
+`DisableAllExternalWolverineTransports()`), since a stubbed broker never delivers it. In Wolverine 7.1.1 and earlier the message
+was listed under `Scheduled` as well, so replaying the scheduled messages sent it again. A session with
+`IncludeExternalTransports()` also timed out waiting for a message sent to a stubbed broker.
+
+Whether a message is scheduled for later is judged on the session's clock, which is the application's `TimeProvider` when it
+registers one the session can move, such as `FakeTimeProvider`. So a message scheduled an hour ahead on a clock pinned in the past,
+for a transport that schedules natively, is listed under `Scheduled`.
 
 You can also force the "tracked session" to immediately "replay" any scheduled messages tracked in the original session by:
 
@@ -1626,6 +1655,58 @@ Host = await AlbaHost.For<Program>(x =>
 In the sample above, I'm bootstrapping the `IHost` for my production application with 
 all the external transports turned off in a way that's appropriate for integration testing
 message handlers within the main application.
+
+### Making Stubbed Sends Fail <Badge type="tip" text="7.2" />
+
+A stubbed external endpoint accepts every message sent to it, which is exactly what you want most of the time. To
+test what your application does when a broker is down -- above all that the [transactional outbox](/guide/durability/)
+keeps a message whose send failed and sends it later -- you can make the sends to particular stubbed endpoints fail,
+or hang like a broker that never answers:
+
+```cs
+using var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        opts.PublishMessage<OrderPlaced>().ToRabbitQueue("orders");
+
+        // Sends to this stubbed endpoint fail from the start
+        opts.StubAllExternalTransports(x => x.FailSendsTo(new Uri("rabbitmq://queue/orders")));
+    }).StartAsync();
+```
+
+The same switches work at runtime on a host whose external transports are stubbed, with either
+`StubAllExternalTransports()` or `DisableAllExternalWolverineTransports()`:
+
+```cs
+var orders = new Uri("rabbitmq://queue/orders");
+
+// Every send to the endpoint fails, with a SimulatedSendFailureException unless you pass an exception
+host.SimulateSendFailures(orders);
+
+// Or every send to it hangs until the sends are restored
+host.SimulateHungSends(orders);
+
+// Sends are accepted again, and hung sends finish as accepted
+host.RestoreSends(orders);
+host.RestoreAllSends();
+```
+
+Here's the whole outbox recovery under `DurabilityMode.ServerlessWithOutbox` in one test: the inline send fails, the
+outbox row is kept, and a [durability pass](/guide/serverless#the-durability-pass) sends it once the broker is back:
+
+```cs
+host.SimulateSendFailures(orders);
+
+// The inline send fails, and the message waits in the outbox
+await host.MessageBus().PublishAsync(new OrderPlaced(orderId));
+
+host.RestoreSends(orders);
+
+// A pass only takes outbox rows older than OutboxStaleTime, so in a test either set that
+// low or wait it out, then run the pass
+var report = await host.RunDurabilityPassAsync(30.Seconds());
+report.OutgoingSent.ShouldBe(1);
+```
 
 ## Resetting All Wolverine Storage in Tests <Badge type="tip" text="6.22" />
 

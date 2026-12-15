@@ -366,11 +366,20 @@ internal record AggregateHandling(IDataRequirement Requirement)
             : null;
         var naturalKeyTypes = keyTypes.Where(x => x != streamIdType).ToArray();
 
-        if (TryDetermineAggregateIdMember(aggregateType, commandType) is { } member)
+        // GH-6520: the stream id first, by [WriteModel]'s rule -- a member named {Aggregate}Id or Id counts only when
+        // its type is the stream id's
+        if (TryDetermineAggregateIdMember(aggregateType.Name, aggregateType, streamIdType, commandType) is { } member)
         {
-            var memberType = (member as PropertyInfo)?.PropertyType ?? (member as FieldInfo)?.FieldType;
-            var keyType = memberType == null ? null : Nullable.GetUnderlyingType(memberType) ?? memberType;
+            var keyType = memberTypeOf(member);
             return (member, keyType != null && naturalKeyTypes.Contains(keyType));
+        }
+
+        // Then the same two names carrying one of the aggregate's natural keys, as [WriteModel] tries the names again
+        // with each key type
+        if (naturalKeyTypes.Length > 0 &&
+            tryFindNamedIdMember(aggregateType.Name, commandType, x => naturalKeyTypes.Contains(x)) is { } namedKey)
+        {
+            return (namedKey, true);
         }
 
         var ownedKeyType = provider.TryDetermineNaturalKeyType(aggregateType, chain, container);
@@ -385,8 +394,11 @@ internal record AggregateHandling(IDataRequirement Requirement)
             ? ""
             : $", or give it a single member of the aggregate's natural key type{(naturalKeyTypes.Length > 1 ? "s" : "")} {naturalKeyTypes.Select(x => x.NameInCode()).Join(", ")}";
 
+        // GH-6520: a member with the right name and the wrong type is passed over, so say which type it needs
+        var ofType = streamIdType == null ? "" : $" of type {streamIdType.NameInCode()}";
+
         throw new InvalidOperationException(
-            $"Unable to determine the aggregate id for aggregate type {aggregateType.FullNameInCode()} on command type {commandType.FullNameInCode()}. Either make a property or field named '{conventionalMemberName}', or decorate a member with the {typeof(IdentityAttribute).FullNameInCode()} attribute{naturalKeys}");
+            $"Unable to determine the aggregate id for aggregate type {aggregateType.FullNameInCode()} on command type {commandType.FullNameInCode()}. Either make a property or field named '{conventionalMemberName}'{ofType}, or decorate a member with the {typeof(IdentityAttribute).FullNameInCode()} attribute{naturalKeys}");
     }
 
     [UnconditionalSuppressMessage("Trimming", "IL2070",
@@ -441,21 +453,102 @@ internal record AggregateHandling(IDataRequirement Requirement)
     }
 
     /// <summary>
-    ///     The command member carrying the aggregate's stream id: <c>[Identity]</c>, then <c>{Aggregate}Id</c> or
-    ///     <c>Id</c>, then a single member of the aggregate's strong typed id. Null when there is none.
+    ///     The command member carrying the aggregate's stream id, by the rule <c>[WriteModel]</c> applies
+    ///     (<see cref="WriteModelAttribute.FindIdentity" />): <c>[Identity]</c>, then <c>{Aggregate}Id</c>, then
+    ///     <c>Id</c>, then a single member of the aggregate's strong typed id. A member found by its name counts only
+    ///     when its type is the stream id's (GH-6520). Null when there is none.
     /// </summary>
+    /// <remarks>
+    ///     Without a stream id type from the store, the aggregate's own says what the stream is keyed by: the
+    ///     <c>IdentifiedBy&lt;T&gt;</c> it declares, and the type of its <c>Id</c>.
+    /// </remarks>
+    internal static MemberInfo? TryDetermineAggregateIdMember(Type aggregateType, Type commandType)
+        => TryDetermineAggregateIdMember(aggregateType.Name, aggregateType, null, commandType);
+
+    /// <summary>
+    ///     The same rule by the aggregate's name, for the <c>scaffold</c> command, which writes code against a command
+    ///     before the aggregate's class may exist (GH-6505). <paramref name="streamIdType" /> is the stream id's type
+    ///     when it is known without the class: the store's, or the identity the Event Model declares with
+    ///     <c>IdentifiedBy&lt;TId&gt;()</c> (GH-6521). A strong typed one is matched by its type, as the aggregate's own
+    ///     would be. Without either, only <c>[Identity]</c> and the two names apply, whatever their type.
+    /// </summary>
+    /// <param name="aggregateName">The aggregate's name, for <c>{Aggregate}Id</c>.</param>
+    /// <param name="aggregateType">The aggregate's class, when it exists.</param>
+    /// <param name="streamIdType">The type the stream is keyed by, when it is known, strong typed or not.</param>
+    /// <param name="commandType">The command, or other message, that carries the id.</param>
     [UnconditionalSuppressMessage("Trimming", "IL2070",
         Justification = "Handler/command/model types come from handler discovery, which already roots them; this is the dynamic codegen path. See docs/guide/aot.md.")]
-    internal static MemberInfo? TryDetermineAggregateIdMember(Type aggregateType, Type commandType)
+    internal static MemberInfo? TryDetermineAggregateIdMember(string aggregateName, Type? aggregateType,
+        Type? streamIdType, Type commandType)
     {
-        var conventionalMemberName = $"{aggregateType.Name}Id";
+        if (commandType.GetMembers().FirstOrDefault(IsMarkedAsIdentity) is { } marked) return marked;
 
-        // Fall back: if the aggregate uses a strong typed ID, look for a single
-        // property of that exact type on the command
-        return commandType.GetMembers().FirstOrDefault(IsMarkedAsIdentity)
-               ?? commandType.GetMembers().FirstOrDefault(x =>
-                   x.Name.EqualsIgnoreCase(conventionalMemberName) || x.Name.EqualsIgnoreCase("Id"))
-               ?? TryFindStrongTypedIdMember(aggregateType, commandType);
+        // GH-6520: {Aggregate}Id ahead of Id, whatever order the command declares them in, and only of the stream id's
+        // type (a strong typed id, or the value it wraps, counts as the stream id's), as [WriteModel] matches them
+        var idTypes = StreamIdTypesOf(aggregateType, streamIdType);
+        return tryFindNamedIdMember(aggregateName, commandType, x => idTypes.Count == 0 || idTypes.Contains(x))
+               ?? TryFindStrongTypedIdMember(aggregateType, streamIdType, commandType);
+    }
+
+    /// <summary>
+    ///     GH-6520. The member types a stream id member found by its name may have: the stream id type (the store's,
+    ///     else the type of the aggregate's <c>Id</c>), the strong typed id the aggregate declares with
+    ///     <c>IdentifiedBy&lt;T&gt;</c>, and the value each strong typed one wraps, which the workflow loads by. Empty
+    ///     when nothing says, and then any type goes.
+    /// </summary>
+    internal static IReadOnlySet<Type> StreamIdTypesOf(Type? aggregateType, Type? streamIdType)
+    {
+        var types = new HashSet<Type>();
+
+        void add(Type? type)
+        {
+            if (type == null) return;
+            type = Nullable.GetUnderlyingType(type) ?? type;
+            if (!types.Add(type)) return;
+            if (rawIdTypeOf(type) is { } raw && raw != type) types.Add(raw);
+        }
+
+        add(streamIdType ?? (aggregateType == null ? null : aggregateIdPropertyTypeOf(aggregateType)));
+        if (aggregateType != null) add(WriteModelAttribute.FindIdentifiedByType(aggregateType));
+
+        return types;
+    }
+
+    // {Aggregate}Id first, then Id, each a property or field whose type (without Nullable<T>) the predicate accepts
+    private static MemberInfo? tryFindNamedIdMember(string aggregateName, Type commandType, Func<Type, bool> accepts)
+    {
+        MemberInfo? named(string name)
+            => readableMembersOf(commandType).FirstOrDefault(x =>
+                x.Name.EqualsIgnoreCase(name) && memberTypeOf(x) is { } type && accepts(type));
+
+        return named($"{aggregateName}Id") ?? named("Id");
+    }
+
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Handler/command/model types come from handler discovery, which already roots them; this is the dynamic codegen path. See docs/guide/aot.md.")]
+    private static IEnumerable<MemberInfo> readableMembersOf(Type commandType)
+        => commandType.GetMembers().Where(x => x is PropertyInfo or FieldInfo);
+
+    // A member's type without Nullable<T>, as a stream id or a natural key is matched
+    private static Type? memberTypeOf(MemberInfo member)
+    {
+        var type = (member as PropertyInfo)?.PropertyType ?? (member as FieldInfo)?.FieldType;
+        return type == null ? null : Nullable.GetUnderlyingType(type) ?? type;
+    }
+
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Handler/command/model types come from handler discovery, which already roots them; this is the dynamic codegen path. See docs/guide/aot.md.")]
+    private static Type? aggregateIdPropertyTypeOf(Type aggregateType)
+        => aggregateType.GetProperty("Id", BindingFlags.Public | BindingFlags.Instance)?.PropertyType;
+
+    // The Guid, string, int or long a strong typed id wraps; the type itself when it is one of those; else null
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Handler/command/model types come from handler discovery, which already roots them; this is the dynamic codegen path. See docs/guide/aot.md.")]
+    private static Type? rawIdTypeOf(Type type)
+    {
+        if (WriteModelAttribute.IsPrimitiveIdType(type)) return type;
+        var inner = type.GetProperty("Value", BindingFlags.Public | BindingFlags.Instance)?.PropertyType;
+        return inner != null && WriteModelAttribute.IsPrimitiveIdType(inner) ? inner : null;
     }
 
     /// <summary>
@@ -476,11 +569,21 @@ internal record AggregateHandling(IDataRequirement Requirement)
     [UnconditionalSuppressMessage("Trimming", "IL2070",
         Justification = "Handler/command/model types come from handler discovery, which already roots them; this is the dynamic codegen path. See docs/guide/aot.md.")]
     internal static MemberInfo? TryFindStrongTypedIdMember(Type aggregateType, Type commandType)
+        => TryFindStrongTypedIdMember(aggregateType, null, commandType);
+
+    /// <summary>
+    ///     The one member of the stream's strong typed id: the one the aggregate declares with <c>IdentifiedBy&lt;T&gt;</c>
+    ///     or carries as its <c>Id</c>, else <paramref name="streamIdType" /> when it is a strong typed id (GH-6521: the
+    ///     identity an Event Model declares for an aggregate whose class does not exist yet).
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Handler/command/model types come from handler discovery, which already roots them; this is the dynamic codegen path. See docs/guide/aot.md.")]
+    internal static MemberInfo? TryFindStrongTypedIdMember(Type? aggregateType, Type? streamIdType, Type commandType)
     {
         // Determine the strong typed ID type from the aggregate
-        var strongTypedIdType = WriteModelAttribute.FindIdentifiedByType(aggregateType);
+        var strongTypedIdType = aggregateType == null ? null : WriteModelAttribute.FindIdentifiedByType(aggregateType);
 
-        if (strongTypedIdType == null)
+        if (strongTypedIdType == null && aggregateType != null)
         {
             // Check the Id property on the aggregate itself
             var idProp = aggregateType.GetProperty("Id");
@@ -488,6 +591,12 @@ internal record AggregateHandling(IDataRequirement Requirement)
             {
                 strongTypedIdType = idProp.PropertyType;
             }
+        }
+
+        if (strongTypedIdType == null && streamIdType != null && !WriteModelAttribute.IsPrimitiveIdType(streamIdType) &&
+            rawIdTypeOf(streamIdType) != null)
+        {
+            strongTypedIdType = streamIdType;
         }
 
         if (strongTypedIdType == null) return null;

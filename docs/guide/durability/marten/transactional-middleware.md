@@ -41,6 +41,36 @@ If a handler takes in `IDocumentSession` and writes to it (appending events, `St
 This is the most common cause of "my event/document was not persisted and I got no error" reports. If you inject `IDocumentSession` and rely on Wolverine to commit, you **must** opt into the transactional middleware via `AutoApplyTransactions()` or `[Transactional]` (or return an `IMartenOp`). Alternatively, if you intend to own the lifecycle, call `IDocumentSession.SaveChangesAsync()` yourself -- but note the outbox caveat in the warning at the top of this page.
 :::
 
+### Read-only HTTP Endpoints <Badge type="tip" text="7.2" />
+
+`AutoApplyTransactions()` leaves out a Wolverine.HTTP `GET` or `QUERY` endpoint that only reads, even when it takes an
+`IDocumentSession` (or an EF Core `DbContext`). A read has nothing to commit, so it gets no `SaveChangesAsync()`, no
+outbox flush, and no [409 conflict mapping](/guide/http/exception-handling#concurrency-conflicts-as-409) in either its
+generated code or its OpenAPI description. An endpoint counts as a read when it is a `GET` or `QUERY` and:
+
+* returns nothing but its response body -- no cascaded messages, no side effects such as `IMartenOp` or
+  `MartenOps.Store()`, no storage actions -- from the endpoint method or from its middleware, and
+* does not take `IMessageBus` or `IMessageContext`, since publishing needs the outbox the transaction provides.
+
+Anything else keeps the transaction, so a `GET` that cascades a message or returns a side effect is unchanged.
+
+::: warning
+Before 7.2, a `GET` that took an `IDocumentSession` was transactional. One that writes through the session without
+returning a side effect -- calling `session.Store()` to record an audit document, say -- now has its writes discarded
+like any other non-transactional chain (see the danger box above). Return the write as a side effect, or mark the
+endpoint `[Transactional]`, which still applies:
+
+```cs
+[WolverineGet("/orders/{id}")]
+[Transactional]
+public static async Task<Order?> Get(Guid id, IDocumentSession session)
+{
+    session.Store(new OrderViewed(id));
+    return await session.LoadAsync<Order>(id);
+}
+```
+:::
+
 ### Opting Out with [NonTransactional]
 
 When using `AutoApplyTransactions()`, there may be specific handlers or HTTP endpoints where you want to explicitly opt out of

@@ -799,7 +799,12 @@ public sealed partial class WolverineOptions
     ///     to latch all outgoing message sending
     /// </summary>
     internal bool ExternalTransportsAreStubbed { get; set; }
-    
+
+    /// <summary>
+    ///     GH-6564. What a send to each stubbed external endpoint does, shared by every stubbed sender of this host
+    /// </summary>
+    internal Wolverine.Transports.Sending.StubbedSends StubbedSends { get; } = new();
+
     /// <summary>
     /// Should all listeners for external transports be disabled in
     /// this process? You may want to use this for command line applications

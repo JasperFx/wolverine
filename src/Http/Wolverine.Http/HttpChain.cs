@@ -303,6 +303,9 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         // Apply attributes and the Configure() method if that exists too
         applyAttributesAndConfigureMethods(_parent.Rules, _parent.Container);
 
+        // GH-6575. [RetryNow], [MaximumAttempts] and the other error policy attributes
+        applyFailurePolicyAttributes();
+
         // Add Before/After methods from the current handler
         ApplyImpliedMiddlewareFromHandlers(_parent.Rules);
 
@@ -1092,6 +1095,9 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
             {
                 Metadata.Accepts(RequestType, false, "application/json");
             }
+
+            // GH-6565. Described when the endpoint is built, see describeProblemDetailsContinuations()
+            _readsJsonBody = !IsFormData;
         }
         else if (FileParameters.Any())
         {

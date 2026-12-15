@@ -1561,6 +1561,30 @@ public class CritterStackScenario
     }
 
     /// <summary>
+    /// GH-6556. The act <em>and the work it cascaded into</em> appended nothing: <see cref="ThenNoEvents" /> read from
+    /// <see cref="CritterStackActOutcome.AllNewEvents" />, as <see cref="ThenCaused(object[])" /> reads. The "then:
+    /// nothing" of an automation, whose events would be appended by the command its trigger caused rather than by the
+    /// act's own handler. For a store-only act the two lists are the same.
+    /// </summary>
+    [EventModelOutcome(OutcomeKind.NothingEmitted)]
+    public void ThenNothingCaused()
+    {
+        using var step = ScenarioRecorder.Step("Then", "nothing is caused");
+
+        // As ThenNoEvents: a refused or throwing act that appended nothing is what this step passes
+        if (!_state.Acted)
+        {
+            fail("Expected the act and its cascades to append no events, but no act has run.");
+            return;
+        }
+
+        if (!actRanItsHandler()) return;
+
+        fact(LastAct.AllNewEvents.Count == 0,
+            $"Expected the act and its cascades to append no events, but they appended {ScenarioValues.DescribeAll(LastAct.AllNewEvents.Select(x => x.Data))}{storesSuffix()}{crossTalkSuffix()}");
+    }
+
+    /// <summary>
     /// The one event of type <typeparamref name="T" /> the act appended, to assert on further. Not a
     /// step: it reads the capture, and the assertion that follows is the step. Throws unless exactly
     /// one was appended.
@@ -1787,7 +1811,7 @@ public class CritterStackScenario
         }
 
         fact(hasReason && missing.Count == 0,
-            $"Expected a refusal containing \"{reason}\" and naming {string.Join(", ", mentioning)}, but it was: {refusal}");
+            $"Expected a refusal containing \"{reason}\" and naming {string.Join(", ", mentioning)}, but it was: {refusal}{handledNote(reason)}");
     }
 
     /// <summary>
@@ -1810,7 +1834,14 @@ public class CritterStackScenario
             : $"refused with {PartialObjects.Describe(partial)}";
         using var step = ScenarioRecorder.Step("Then", text);
 
-        if (LastAct.Error is null)
+        // GH-6557: an act that raised nothing may have had its message fail with one, and an error policy discard it
+        var handled = LastAct.Error is null
+            ? LastAct.HandledFailures.FirstOrDefault(x => exceptionsIn(x.Exception).OfType<TException>().Any())
+              ?? LastAct.HandledFailures.FirstOrDefault()
+            : null;
+        var error = LastAct.Error ?? handled?.Exception;
+
+        if (error is null)
         {
             fail(LastAct.Refusal is { } refusal
                 ? $"Expected a {typeof(TException).Name} to be thrown, but the act was refused with a response: {refusal}"
@@ -1818,13 +1849,14 @@ public class CritterStackScenario
             return null;
         }
 
-        var thrown = exceptionsIn(LastAct.Error).OfType<TException>().FirstOrDefault();
+        var thrown = exceptionsIn(error).OfType<TException>().FirstOrDefault();
         // Matched on the search, not the name: an ArgumentNullException is the ArgumentException a spec asked for
-        cell("exception", thrown is not null, typeof(TException).Name, thrown?.GetType().Name ?? LastAct.Error.GetType().Name);
+        cell("exception", thrown is not null, typeof(TException).Name, thrown?.GetType().Name ?? error.GetType().Name);
         if (thrown is null)
         {
             fact(false,
-                $"Expected a {typeof(TException).Name}, but the act threw {LastAct.Error.GetType().Name}: {LastAct.Error.Message}");
+                $"Expected a {typeof(TException).Name}, but the act threw {error.GetType().Name}: {error.Message}" +
+                (handled is null ? "" : handledNoteOf(handled)));
             return null;
         }
 
@@ -1924,7 +1956,7 @@ public class CritterStackScenario
 
         var matched = reasonMatches(refusal, reason);
         cell("reason", matched, reason, refusal);
-        fact(matched, $"Expected a refusal containing \"{reason}\" but it was: {refusal}");
+        fact(matched, $"Expected a refusal containing \"{reason}\" but it was: {refusal}{handledNote(reason)}");
     }
 
     /// <summary>
@@ -1935,12 +1967,34 @@ public class CritterStackScenario
     private string? refusalText(string reason)
     {
         if (LastAct.Refusal is { } answer) return answer;
-        if (LastAct.Error is not { } error) return null;
+
+        // GH-6557: an act that raised nothing may still have had its message refused, and an error policy discard it
+        // or dead-letter it: the tracked session's record of that failure is the refusal
+        if ((LastAct.Error ?? handledRefusal(reason)?.Exception) is not { } error) return null;
 
         var messages = exceptionsIn(error).Select(x => x.Message).Where(x => x.Length > 0).Distinct().ToList();
         return messages.FirstOrDefault(x => reasonMatches(x, reason))
                ?? (messages.Count == 0 ? error.Message : string.Join(" | ", messages));
     }
+
+    // GH-6557. The failure an error policy handled that a refusal is judged on, when the act itself raised nothing: the
+    // first whose exceptions name the reason, else the first
+    private HandledFailure? handledRefusal(string? reason)
+    {
+        if (LastAct.Error is not null || LastAct.HandledFailures.Count == 0) return null;
+
+        return LastAct.HandledFailures.FirstOrDefault(x =>
+                   reason is not null && exceptionsIn(x.Exception).Any(e => reasonMatches(e.Message, reason)))
+               ?? LastAct.HandledFailures[0];
+    }
+
+    // GH-6557. Said after a failing refusal step judged a failure an error policy handled, so the reader knows why an act
+    // that "succeeded" was refused at all
+    private string handledNote(string? reason) => handledRefusal(reason) is { } handled ? handledNoteOf(handled) : "";
+
+    private static string handledNoteOf(HandledFailure handled)
+        => $" (the {(handled.Message is { } message ? nameOf(message.GetType()) + " " : "")}message failed with " +
+           $"{handled.Exception.GetType().Name} and was {handled.Disposition} by an error policy)";
 
     private static bool reasonMatches(string refusal, string reason) => refusal.Contains(reason, ReasonComparison);
 
@@ -2544,8 +2598,14 @@ public class CritterStackScenario
             return;
         }
 
-        compareSequence(nameOf(unwrap(expected).GetType()), subject is null ? Array.Empty<object>() : new[] { subject }, new[] { expected });
+        compareSequence(expectedNoun(expected), subject is null ? Array.Empty<object>() : new[] { subject }, new[] { expected });
     }
+
+    // GH-6597: how an expectation's type reads in a cell or a problem. A collection expectation (Expect.InAnyOrder(…),
+    // Expect.Exactly(…), a bare collection or an Expect.Value of one) is about any collection, so it reads "collection"
+    // rather than ExpectedItems or List`1, as Bobcat's own cells name it (bobcat#960)
+    private static string expectedNoun(object expected)
+        => PartialMatching.IsCollectionExpectation(expected) ? "collection" : nameOf(unwrap(expected).GetType());
 
     // ---- the clock (ClockGrammars, as recorded steps) ------------------------------------------
     // Each freezes or moves the ambient BobcatClock, which is what relative TODAY/NOW cells resolve against
@@ -2702,8 +2762,14 @@ public class CritterStackScenario
         {
             var expectedValue = i < expected.Count ? unwrap(expected[i]) : null;
             var actualValue = i < actual.Count ? actual[i] : null;
+            var expectedName = expectedValue is null ? null : expectedNoun(expected[i]);
 
-            check(noun, actualValue is null ? null : nameOf(actualValue.GetType()), expectedValue is null ? null : nameOf(expectedValue.GetType()), i);
+            // GH-6597: the type rule is Bobcat's (bobcat#960), so a List`1, a T[] and an Expect.InAnyOrder(…) make the same
+            // claim about a collection, which reads as one in the cell
+            var isExpectedType = expectedValue is not null && actualValue is not null && PartialMatching.IsExpectedType(actualValue, expected[i]);
+            var actualName = actualValue is null ? null : isExpectedType ? expectedName : nameOf(actualValue.GetType());
+
+            check(noun, actualName, expectedName, i);
 
             if (expectedValue is null)
             {
@@ -2713,19 +2779,19 @@ public class CritterStackScenario
 
             if (actualValue is null)
             {
-                problems.Add($"[{i}] {nameOf(expectedValue.GetType())} is missing");
+                problems.Add($"[{i}] {expectedName} is missing");
                 continue;
             }
 
-            if (actualValue.GetType() != expectedValue.GetType())
+            if (!isExpectedType)
             {
-                problems.Add($"[{i}] expected {nameOf(expectedValue.GetType())} but was {nameOf(actualValue.GetType())}");
+                problems.Add($"[{i}] expected {expectedName} but was {nameOf(actualValue.GetType())}");
                 continue;
             }
 
             var leaves = ObjectComparison.Compare(actualValue, expectedValue,
                 (expected[i] as IExpectedValue)?.Rules ?? ComparisonRules.None);
-            if (!row(leaves, i)) problems.Add($"[{i}] {nameOf(expectedValue.GetType())}: {describeLeaves(leaves)}");
+            if (!row(leaves, i)) problems.Add($"[{i}] {expectedName}: {describeLeaves(leaves)}");
         }
 
         fact(problems.Count == 0, string.Join(Environment.NewLine, problems));

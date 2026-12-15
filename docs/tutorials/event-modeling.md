@@ -834,12 +834,13 @@ goes unseen. See [Naming the events a signature cannot carry](/guide/command-lin
 :::
 
 ::: tip
-A message handler's slice pattern is the one thing Wolverine often can't tell from the code, because the same handler
-signature could be a person asking (a `Command`) or the system reacting (an `Automation`). If a slice shows up without a
-pattern, `[SlicePattern(SlicePattern.Command)]` on the handler fills the gap. <!-- Jeremy to review --> A message another
-handler returns is derived as an `Automation`, so a command your automation issues needs the same attribute if the board
-draws it as a `Command`. The attribute works on an HTTP endpoint method too <Badge type="tip" text="7.0" />. See
-[What the derived source will not claim](/guide/command-line#what-the-derived-source-will-not-claim) for the whole rule.
+A message handler's slice pattern is the one thing Wolverine can't tell from the code, because the same handler signature
+could be a person asking (a `Command`) or the system reacting (an `Automation`). <Badge type="tip" text="7.2" /> So a
+message handler is a `Command` unless something declares otherwise, an HTTP `GET` is a `Query` and every other verb a
+`Command`, and an inbound external system makes a `Translation`. Automation is only ever declared: the pattern your model
+gives a slice wins, with no attribute on the handler and no hotspot, and `[SlicePattern(SlicePattern.Automation)]` on the
+handler or endpoint says it next to the code. <!-- Jeremy to review --> See
+[How a slice's pattern is decided](/guide/command-line#how-a-slice-s-pattern-is-decided) for the whole rule.
 :::
 
 ### Seeing the Model
@@ -849,12 +850,13 @@ as JSON, or pushes it straight to a monitor, without needing a running system:
 
 ```bash
 dotnet run -- event-model --json ./event-model.json
-dotnet watch run -- event-model --url http://localhost:5525/api/event-model
+dotnet watch run -- event-model --url http://localhost:5525
 ```
 
 <!-- Jeremy to review: rechecked against critterstack 1.0.0-alpha.1 (GH-6417), not yet against 1.0.0: it binds 5525, a bobcat ui started after it stands aside, 5526/5527 are retired -->
 
-`--url` is just an HTTP PUT of the model to whatever URL you name, so Wolverine takes no dependency on the monitor. The
+`--url` takes the console's address, and PUTs the model to its Event Model endpoint, `/api/event-model`; the endpoint's
+full URL works too. It is just an HTTP PUT, so Wolverine takes no dependency on the monitor. The
 second form, under `dotnet watch`, republishes the model every time you recompile, which makes for a very tight design
 loop on the Event Model canvas of Bobcat's free [`bobcat ui`](https://bobcat.jasperfx.net/bobcat-ui#the-event-model-canvas)
 at `http://localhost:5525/event-model`. The canvas draws each slice's examples in a strip under the slice, straight

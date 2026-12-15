@@ -48,7 +48,7 @@ public class SqlServerTransportDatabase : DatabaseBase<SqlConnection>
             SchemaOrNamespace = _transport.TransportSchemaName
         };
         
-        descriptor.TenantIds.AddRange(TenantIds);
+        descriptor.TenantIds.AddRange(TenantIdsSnapshot);
 
         descriptor.Properties.Add(OptionsValue.Read(builder, x => x.ApplicationName));
         descriptor.Properties.Add(OptionsValue.Read(builder, x => x.Enlist));

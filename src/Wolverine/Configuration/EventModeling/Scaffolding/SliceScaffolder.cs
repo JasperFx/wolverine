@@ -130,6 +130,13 @@ public static class ScaffoldNoticeCodes
     public const string ExistingAggregateKeepsIdentity = "existing-aggregate-keeps-identity";
 
     /// <summary>
+    ///     GH-6531. <c>--strong-typed-ids</c> is on, but the application's event store keys streams by a string
+    ///     (<c>StreamIdentity.AsString</c>) and neither the model nor an existing class names the aggregate's identity,
+    ///     so the stream is keyed by a string the command carries rather than by a strong-typed Guid.
+    /// </summary>
+    public const string StoreKeysStreamsByString = "store-keys-streams-by-string";
+
+    /// <summary>
     ///     GH-5360. A slice works against several streams, and for some of the events it emits neither a stream lane
     ///     (<c>.Emits&lt;T&gt;().OnStream&lt;TAggregate&gt;()</c>) nor an existing Apply/Create method says which stream
     ///     the event belongs to, so no Apply methods were planned for those events.
@@ -306,6 +313,14 @@ public sealed class SliceScaffoldOptions
     ///     <c>wolverine scaffold --strong-typed-ids</c>.
     /// </summary>
     public bool StrongTypedIds { get; set; }
+
+    /// <summary>
+    ///     GH-6531. How the application's event store keys its streams, which <c>wolverine scaffold</c> reads from the
+    ///     host's event store. A store configured with <c>StreamIdentity.AsString</c> keys a stream by a string when
+    ///     neither the model's <c>IdentifiedBy&lt;TId&gt;()</c> nor an existing aggregate class names its identity. Null
+    ///     when the store is not known, and such a stream is keyed by a Guid.
+    /// </summary>
+    public JasperFx.Events.StreamIdentity? StreamIdentity { get; set; }
 
     /// <summary>
     ///     GH-6379. The consistency tag types the application's event store registers already, which
@@ -684,6 +699,22 @@ public static class SliceScaffolder
         var match = Regex.Match(sliceName ?? string.Empty, @"^\s*GET\s+(/\S*)\s*$", RegexOptions.IgnoreCase);
         return match.Success ? match.Groups[1].Value : null;
     }
+
+    /// <summary>
+    ///     GH-6509. The raw type of an aggregate's stream id, which a store's <c>StartStream</c> and a specification's
+    ///     <c>GivenEvents</c> take, read the way the scaffold reads the stream's identity (GH-4883): the
+    ///     <c>IdentifiedBy&lt;TId&gt;()</c> the model declares, else the <c>Id</c> of the aggregate class that already exists,
+    ///     unwrapped when it is a strong-typed id, else <see cref="string" /> when the application's event store keys streams
+    ///     by a string (<paramref name="streamIdentity" />, GH-6531). A stream keyed by a <see cref="string" /> takes a key
+    ///     the command carries; the answer is <see cref="Guid" /> when nothing says otherwise, including a declared identity
+    ///     type the scaffold writes itself. <c>scaffold --pending-specs</c> asks it, so a specification arranges the stream
+    ///     the way its handler starts it.
+    /// </summary>
+    public static Type StreamKeyOf(EventModelDescriptor model, TypeDescriptor aggregate, Func<TypeDescriptor, Type?> resolveType,
+        JasperFx.Events.StreamIdentity? streamIdentity = null)
+        => ScaffoldContext.KnownIdentityOf(model, aggregate, resolveType, streamIdentity).Type is { } type
+            ? ScaffoldContext.RawIdentityOf(type)
+            : typeof(Guid);
 
     private static string[] Split(this string text, Func<char, bool> separator)
     {
@@ -1197,20 +1228,23 @@ public static class SliceScaffolder
         ///     The identity of an aggregate's stream (GH-4883), in order of precedence: the
         ///     <see cref="AggregateDescriptor.IdentityType" /> the model carries -- declared with
         ///     <c>IdentifiedBy&lt;TId&gt;()</c>, or derived from its single-stream projection -- then the <c>Id</c> of an
-        ///     aggregate class that already exists, then <see cref="SliceScaffoldOptions.StrongTypedIds" />, then Guid.
+        ///     aggregate class that already exists, then the store's <see cref="SliceScaffoldOptions.StreamIdentity" /> when it
+        ///     keys streams by a string (GH-6531), then <see cref="SliceScaffoldOptions.StrongTypedIds" />, then Guid.
         /// </summary>
         private Identity identityOf(TypeDescriptor aggregate)
         {
             if (_identities.TryGetValue(aggregate.Name, out var known)) return known;
 
             Identity identity;
-            if (_model.Aggregates.FirstOrDefault(x => EventModelSliceDescriptor.SameType(x.Type, aggregate))?.IdentityType is { } declared)
+            var (declared, existing, type) = KnownIdentityOf(_model, aggregate, _options.ResolveType, _options.StreamIdentity);
+            if (declared is not null)
             {
-                identity = identityFrom(declared, aggregate);
+                // A declared identity type the application does not have yet is one the scaffold writes
+                identity = type is null ? written(declared.Name, aggregate) : identityFrom(type);
             }
-            else if (_options.ResolveType(aggregate) is { } existing && idPropertyOf(existing) is { } idType)
+            else if (existing is not null && idPropertyOf(existing) is not null && type is not null)
             {
-                identity = identityFrom(idType);
+                identity = identityFrom(type);
 
                 // GH-4883: the flag never contradicts a class that already exists, but it says so
                 if (_options.StrongTypedIds && !identity.Strong)
@@ -1218,6 +1252,18 @@ public static class SliceScaffolder
                     Notices.Add(notice(ScaffoldNoticeCodes.ExistingAggregateKeepsIdentity, ScaffoldNoticeKind.Warning, $"{existing.Name} (aggregate)",
                         $"{existing.Name} keeps {identity.TypeName} Id because the class already exists; declare " +
                         $"IdentifiedBy<{existing.Name}Id>() on the aggregate or change the class to switch to a strong-typed id."));
+                }
+            }
+            else if (type is not null)
+            {
+                // GH-6531: the store keys its streams by a string, and nothing else names this one's identity
+                identity = identityFrom(type);
+
+                if (_options.StrongTypedIds)
+                {
+                    Notices.Add(notice(ScaffoldNoticeCodes.StoreKeysStreamsByString, ScaffoldNoticeKind.Warning, $"{aggregate.Name} (aggregate)",
+                        $"the event store keys streams by a string (StreamIdentity.AsString), so the {aggregate.Name} stream is keyed by a " +
+                        $"string its commands carry rather than a strong-typed Guid; declare IdentifiedBy<TId>() on the aggregate to name another identity."));
                 }
             }
             else if (_options.StrongTypedIds)
@@ -1233,19 +1279,60 @@ public static class SliceScaffolder
             return identity;
         }
 
-        private Identity identityFrom(TypeDescriptor declared, TypeDescriptor aggregate)
+        /// <summary>
+        ///     What the application already says an aggregate's stream identity is (GH-4883), in the order
+        ///     <see cref="identityOf" /> reads it: the <see cref="AggregateDescriptor.IdentityType" /> the model carries
+        ///     (<c>Declared</c>, and <c>Type</c> its CLR type when one exists), else the aggregate class that already exists
+        ///     (<c>Existing</c>, and <c>Type</c> the type of its <c>Id</c>), else <see cref="string" /> when
+        ///     <paramref name="streamIdentity" /> says the store keys streams by a string (GH-6531). <c>Type</c> is null when
+        ///     none of them names one. <c>Existing</c> is null whenever the model declares the identity, so a caller that
+        ///     needs the class resolves it itself. <see cref="SliceScaffolder.StreamKeyOf" /> reads the same, so a pending
+        ///     specification arranges a stream the way the handler skeleton starts it (GH-6509).
+        /// </summary>
+        internal static (TypeDescriptor? Declared, Type? Existing, Type? Type) KnownIdentityOf(EventModelDescriptor model,
+            TypeDescriptor aggregate, Func<TypeDescriptor, Type?> resolveType, JasperFx.Events.StreamIdentity? streamIdentity = null)
         {
-            // The raw identity types by name, whatever a resolver makes of the BCL
-            var raw = declared.FullName switch
+            if (model.Aggregates.FirstOrDefault(x => EventModelSliceDescriptor.SameType(x.Type, aggregate))?.IdentityType is { } declared)
             {
-                "System.Guid" => typeof(Guid),
-                "System.String" => typeof(string),
-                "System.Int32" => typeof(int),
-                "System.Int64" => typeof(long),
-                _ => null
-            };
+                // The raw identity types by name, whatever a resolver makes of the BCL
+                var raw = declared.FullName switch
+                {
+                    "System.Guid" => typeof(Guid),
+                    "System.String" => typeof(string),
+                    "System.Int32" => typeof(int),
+                    "System.Int64" => typeof(long),
+                    _ => null
+                };
 
-            return (raw ?? _options.ResolveType(declared)) is { } type ? identityFrom(type) : written(declared.Name, aggregate);
+                return (declared, null, raw ?? resolveType(declared));
+            }
+
+            var existing = resolveType(aggregate);
+            if (existing is not null && idPropertyOf(existing) is { } id) return (null, existing, id);
+
+            // GH-6531: nothing in the application names it, so the store's own stream identity is the last word before Guid
+            return (null, existing, streamIdentity == JasperFx.Events.StreamIdentity.AsString ? typeof(string) : null);
+        }
+
+        /// <summary>The raw Guid or string a strong-typed id wraps, or the type itself when it is not one.</summary>
+        [UnconditionalSuppressMessage("Trimming", "IL2070",
+            Justification = "CLI scaffold path, run against a built-but-not-started host; never dispatch.")]
+        internal static Type RawIdentityOf(Type type)
+            => isStrongTypedId(type) ? type.GetProperty("Value", BindingFlags.Public | BindingFlags.Instance)!.PropertyType : type;
+
+        /// <summary>
+        ///     The member of a real command that carries a stream's key, by the rule the aggregate handler workflow reads
+        ///     it with at runtime (GH-6505, GH-6520). GH-6521: the identity the application already names for the stream
+        ///     -- the model's <c>IdentifiedBy&lt;TId&gt;()</c>, an existing class's <c>Id</c>, or the store's string key --
+        ///     types the match, so a declared strong-typed id is found by its type before the aggregate class is written.
+        ///     <see cref="KnownIdentityOf" /> leaves the class out when the model declares the identity, so it is resolved
+        ///     here as well.
+        /// </summary>
+        private string? streamIdMemberOf(TypeDescriptor stream, Type carrierType)
+        {
+            var (_, _, known) = KnownIdentityOf(_model, stream, _options.ResolveType, _options.StreamIdentity);
+            return Wolverine.Persistence.EventSourcing.AggregateHandling.TryDetermineAggregateIdMember(stream.Name,
+                _options.ResolveType(stream), known, carrierType)?.Name;
         }
 
         [UnconditionalSuppressMessage("Trimming", "IL2070",
@@ -1579,7 +1666,7 @@ public static class SliceScaffolder
         /// <param name="Namespace">The namespace that type is declared in, when a file needs a using for it.</param>
         /// <param name="Strong">A wrapper whose <c>Value</c> is the raw stream id.</param>
         /// <param name="Minted">
-        ///     A new stream's id is a sequential Guid the handler mints (GH-4888). Otherwise it is a natural key
+        ///     A new stream's id is a sequential Guid the handler mints (GH-4888). Otherwise it is a key
         ///     the command has to carry.
         /// </param>
         private sealed record Identity(string TypeName, string? Namespace, bool Strong, bool Minted)
@@ -1843,7 +1930,7 @@ public static class SliceScaffolder
                     returns.Add("StartStream");
                     var events = emitted.Count == 0 ? "/* the events that start it */" : string.Join(", ", emitted.Select(x => $"new {x}(...)"));
 
-                    // GH-4883: the stream's identity -- Guid, a natural key, or a strong-typed id wrapping either
+                    // GH-4883: the stream's identity -- Guid, a string or other key, or a strong-typed id wrapping either
                     var identity = identityOf(stream);
                     var idType = file.Use(identity);
                     if (identity.Minted)
@@ -1854,16 +1941,22 @@ public static class SliceScaffolder
                     }
                     else
                     {
-                        // A natural key cannot be made up in the handler: the message has to carry it, as {Aggregate}Id or a
-                        // lone Id (what a stub carries when it identifies one stream)
+                        // A key that is not a Guid cannot be made up in the handler: the message has to carry it. GH-6505: a
+                        // real message carries it where the aggregate handler workflow reads a stream id at runtime --
+                        // [Identity], then {Aggregate}Id, then Id, each of the stream id's type (GH-6520), then the one member
+                        // of the stream's strong-typed id -- so the skeleton and the next [WriteModel] handler on the stream
+                        // agree. A stub carries what the scaffold gives it: a lone Id, or {Aggregate}Id when it identifies
+                        // several streams
                         var carrierType = _options.ResolveType(trigger);
-                        bool carries(string candidate) => carrierType is null ? stubHasMember(trigger.Name, candidate) : commandHasMember(carrierType, candidate);
-                        var member = new[] { stream.Name + "Id", "Id" }.FirstOrDefault(carries) ?? stream.Name + "Id";
-                        if (!carries(member))
+                        var member = carrierType is null
+                            ? new[] { stream.Name + "Id", "Id" }.FirstOrDefault(x => stubHasMember(trigger.Name, x))
+                            : streamIdMemberOf(stream, carrierType);
+                        if (member is null)
                         {
-                            shape.Add($"// TODO: {triggerName} needs a {member} member carrying the {stream.Name}'s natural key");
+                            member = stream.Name + "Id";
+                            shape.Add($"// TODO: {triggerName} needs a member carrying the {stream.Name}'s key ({idType}): mark it [Identity], or name it {member}");
                             Notices.Add(notice(ScaffoldNoticeCodes.MissingStreamIdMember, ScaffoldNoticeKind.Warning, slice.Name,
-                                $"the {stream.Name} stream is identified by a natural key ({idType}), which the handler cannot make up, and {triggerName} has no {member} member to carry it. Add it to the message."));
+                                $"the {stream.Name} stream is keyed by a {idType}, which the handler cannot make up, and {triggerName} has no member to carry it: none is marked [Identity] or is a {idType} named {member} or Id. Mark the member that carries it with [Identity], or add a {member} member to the message."));
                         }
 
                         shape.Add($"var id = {triggerArgument}.{member};");

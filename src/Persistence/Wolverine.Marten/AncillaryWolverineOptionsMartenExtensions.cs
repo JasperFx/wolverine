@@ -141,12 +141,22 @@ public static class AncillaryWolverineOptionsMartenExtensions
         // GH-5799: the sagas routed to this store ([MartenStore(typeof(T))]) live in this store, so the saga
         // diagnostics surface reads them through this store's own sessions rather than the main store's
         expression.Services.AddSingleton<Wolverine.Persistence.Sagas.ISagaStoreDiagnostics>(s =>
-            new Wolverine.Persistence.Sagas.DocumentStoreSagaStoreDiagnostics(
+        {
+            var store = s.GetRequiredService<T>();
+            return new Wolverine.Persistence.Sagas.DocumentStoreSagaStoreDiagnostics(
                 s.GetRequiredService<IWolverineRuntime>(),
-                s.GetRequiredService<T>(),
+                store,
                 typeof(Persistence.Sagas.MartenPersistenceFrameProvider),
                 "Marten",
-                typeof(T)) { StorageProbe = Persistence.Sagas.MartenSagaStorageProbe.Probe });
+                typeof(T))
+            {
+                StorageProbe = Persistence.Sagas.MartenSagaStorageProbe.Probe,
+                HasDefaultTenant = store.Options.Advanced.DefaultTenantUsageEnabled,
+                // GH-6540 / GH-6534
+                ScopesTenants = Persistence.Sagas.MartenSagaTenancy.ScopesTenants(store),
+                KnownTenants = Persistence.Sagas.MartenSagaTenancy.KnownTenants(store)
+            };
+        });
 
         // The concrete family already takes IEnumerable<IEventStore>, so one instance manages every
         // registered store including the ancillaries.

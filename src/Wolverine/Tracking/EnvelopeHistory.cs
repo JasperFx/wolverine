@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Wolverine.Transports;
+using Wolverine.Transports.Sending;
 
 namespace Wolverine.Tracking;
 
@@ -73,15 +74,17 @@ internal class EnvelopeHistory
             {
                 case MessageEventType.Sent:
                     // Not tracking anything outgoing
-                    // when it's testing locally
-                    if (record.Envelope!.Destination?.Scheme != TransportConstants.Local ||
-                        record.Envelope.MessageType == TransportConstants.ScheduledEnvelope)
+                    // when it's testing locally. GH-6517: a send to another transport is complete as soon as it is
+                    // sent, but it is a send, not a scheduled message
+                    if (record.Envelope!.Destination?.Scheme != TransportConstants.Local)
                     {
                         record.IsComplete = true;
-                        record.WasScheduled = true;
                     }
 
-                    if (record.Envelope.Status == EnvelopeStatus.Scheduled)
+                    // Scheduled for later: a scheduled envelope, or the wrapper a transport that cannot schedule
+                    // natively hands to the local durable queue
+                    if (record.Envelope.Status == EnvelopeStatus.Scheduled ||
+                        record.Envelope.MessageType == TransportConstants.ScheduledEnvelope)
                     {
                         record.WasScheduled = true;
                         record.IsComplete = true;
@@ -160,6 +163,13 @@ internal class EnvelopeHistory
                         record.IsComplete = true;
 
                         record.TryUseInnerFromScheduledEnvelope();
+                    }
+
+                    // GH-6543. Sent through a stubbed transport (StubAllExternalTransports()), so it is never received:
+                    // complete as soon as it is sent
+                    if (NullSender.SendsNowhere(record.Envelope!.Sender))
+                    {
+                        record.IsComplete = true;
                     }
 
                     // This can be out of order with Rabbit MQ *somehow*, so:

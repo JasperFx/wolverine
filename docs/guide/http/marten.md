@@ -943,3 +943,55 @@ particular endpoint:
 public static StreamOne<Invoice> Get(Guid id, IQuerySession session)
     => new(session.Query<Invoice>().Where(x => x.Id == id)) { EmitETag = false };
 ```
+
+## Polecat and Fisher Streaming Responses <Badge type="tip" text="7.2" />
+
+`Polecat.AspNetCore` and `Fisher.AspNetCore` ship the same result types under the same names, so the endpoints above
+look the same against all three stores. Only the `using`, the session type and the package change:
+
+| Store   | Package              | Namespace            |
+|---------|----------------------|----------------------|
+| Marten  | `Marten.AspNetCore`  | `Marten.AspNetCore`  |
+| Polecat | `Polecat.AspNetCore` | `Polecat.AspNetCore` |
+| Fisher  | `Fisher.AspNetCore`  | `Fisher.AspNetCore`  |
+
+```csharp
+using Polecat;              // or Fisher
+using Polecat.AspNetCore;   // or Fisher.AspNetCore
+
+public static class InvoiceEndpoints
+{
+    // One document, 404 on a miss, with an ETag and a 304 for a matching If-None-Match
+    [WolverineGet("/invoices/{id}")]
+    public static StreamOne<Invoice> Get(Guid id, IQuerySession session)
+        => new(session.Query<Invoice>().Where(x => x.Id == id));
+
+    // A JSON array, never a 404
+    [WolverineGet("/invoices/approved")]
+    public static StreamMany<Invoice> Approved(IQuerySession session)
+        => new(session.Query<Invoice>().Where(x => x.Approved));
+
+    // The latest state of an event sourced aggregate, 404 for an unknown stream,
+    // with the stream version as its ETag
+    [WolverineGet("/orders/{id}")]
+    public static StreamAggregate<Order> GetOrder(Guid id, IQuerySession session)
+        => new(session, id);
+}
+```
+
+Wolverine.HTTP needs nothing extra for any of them: they are `IResult` values that describe their own `200`, `304` and
+`404` responses through `IEndpointMetadataProvider`, and `[ConditionalRequest]` leaves their ETags to them (see
+[Conditional Requests](/guide/http/conditional-requests#streaming-results-answer-for-themselves)). `StreamOne<T>`,
+`StreamMany<T>` and `StreamAggregate<T>` behave the same on all three stores, with these differences:
+
+* **`StreamAggregate<T>` takes the store's session.** Marten's takes an `IDocumentSession`, Polecat's and Fisher's an
+  `IQuerySession`, which an `IDocumentSession` converts to, so Marten's call shape compiles on all three. Since
+  Polecat 6.2 none of them requires a parameterless constructor (`where T : class`).
+* **Fisher's `StreamOne<T>` reads its ETag from the document's version.** A document type has one with
+  `UseOptimisticConcurrency()` (or `[UseOptimisticConcurrency]`, or `IVersioned`) or numeric revisions. Since Fisher 2.1
+  any other type is served without an ETag, as with `EmitETag = false`; Fisher 2.0 failed the request.
+* **Paging writes the same envelope everywhere.** Since Fisher 2.1 its `StreamPaged<T>` writes Marten's
+  `PagedResult<T>` envelope rather than a plain array, and still sends the total in an `x-total-count` header; its
+  `StreamPagedByCursor<T>` also sends the next cursor in `x-next-cursor`. Since Polecat 6.2 and Fisher 2.1 every
+  `StreamPaged<T>` and `StreamPagedByCursor<T>` describes its `200` as `PagedResult<T>` or `CursorPagedResult<T>`, so an
+  OpenAPI client sees the page's shape.

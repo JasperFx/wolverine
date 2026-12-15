@@ -53,8 +53,11 @@ public partial class WolverineScenario
         var deadLettered = session.AllRecordsInOrder(MessageEventType.MovedToErrorQueue)
             .Select(x => x.Envelope?.Id).OfType<Guid>().ToHashSet();
 
+        // GH-6557: a Discarded record carries the exception its message was discarded for, an outcome the error policy
+        // chose rather than the act failing, as with a dead letter here
         var record = session.AllRecordsInOrder()
-            .FirstOrDefault(x => x.Exception is not null && (x.Envelope is null || !deadLettered.Contains(x.Envelope.Id)));
+            .FirstOrDefault(x => x.Exception is not null && x.MessageEventType != MessageEventType.Discarded &&
+                                 (x.Envelope is null || !deadLettered.Contains(x.Envelope.Id)));
         if (record is not null) return record.Exception;
 
         // An exception the session captured with no record at all is never accounted for by a dead letter
@@ -62,6 +65,20 @@ public partial class WolverineScenario
             .ToHashSet(ReferenceEqualityComparer.Instance);
         return session.AllExceptions().FirstOrDefault(x => !recorded.Contains(x));
     }
+
+    /// <summary>
+    /// GH-6557. The failures an error policy handled while the act ran -- each message discarded or dead-lettered, with
+    /// the exception it failed with -- less <paramref name="error" />, the one the act already failed with.
+    /// </summary>
+    private static IReadOnlyList<HandledFailure> handledFailuresOf(ITrackedSession session, Exception? error)
+        => session.AllRecordsInOrder()
+            .Where(x => x.Exception is not null &&
+                        x.MessageEventType is MessageEventType.Discarded or MessageEventType.MovedToErrorQueue &&
+                        !ReferenceEquals(x.Exception, error))
+            .DistinctBy(x => (object)x.Exception!, ReferenceEqualityComparer.Instance)
+            .Select(x => new HandledFailure(x.Exception!,
+                x.MessageEventType == MessageEventType.Discarded ? "discarded" : "dead-lettered", x.Message))
+            .ToList();
 
     // ---- dead letters -------------------------------------------------------------------------
 

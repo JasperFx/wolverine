@@ -1,6 +1,7 @@
 using JasperFx;
 using JasperFx.Core;
 using JasperFx.Core.Reflection;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using Raven.Client.Documents;
@@ -33,6 +34,7 @@ public partial class RavenDbDurabilityAgent : IAgent
     private PersistenceMetrics _metrics = null!;
     private IDisposable? _metricsRegistration;
     private readonly DurabilityHealthSignals _health;
+    private readonly RavenDbDeadLetterReplayHealth? _replayHealth;
 
     // GH-5587. Shared with every other store's durability agent in this application
     private readonly RecoveryLanes _lanes;
@@ -52,6 +54,7 @@ public partial class RavenDbDurabilityAgent : IAgent
 
         _combined = CancellationTokenSource.CreateLinkedTokenSource(runtime.Cancellation, _cancellation.Token);
         _health = new DurabilityHealthSignals(_settings);
+        _replayHealth = runtime.Services?.GetService<RavenDbDeadLetterReplayHealth>();
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -155,7 +158,13 @@ public partial class RavenDbDurabilityAgent : IAgent
             }
         }
 
-        return _health.Evaluate(Status, Uri, counts, DateTimeOffset.UtcNow);
+        var result = _health.Evaluate(Status, Uri, counts, DateTimeOffset.UtcNow);
+
+        // GH-6545. Fold in the dead letter replay worker, which is otherwise invisible when it is retrying, or
+        // waiting on a subscription that is disabled or does not match. It reports Degraded at worst
+        if (_replayHealth == null || result.Status != HealthStatus.Healthy) return result;
+        var replay = _replayHealth.Evaluate();
+        return replay.Status == HealthStatus.Healthy ? result : replay;
     }
 
     private async Task tryDeleteExpiredDeadLetters()

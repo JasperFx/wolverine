@@ -1,6 +1,7 @@
 using System.Xml.Linq;
 using Bobcat.EventModel;
 using JasperFx.Descriptors;
+using JasperFx.Events;
 using JasperFx.Events.EventModeling;
 using Shouldly;
 using Wolverine.Bobcat.EventModel.Tests.Clinic;
@@ -36,11 +37,14 @@ public class PendingSpecScaffolderTests : IDisposable
 
     /// <summary>The request the scaffold command builds: the model, the plan it made for it, and where things go.</summary>
     internal static PendingSpecRequest request(EventModelDescriptor model, string output, bool dryRun = false, bool wolverineHttp = true,
-        string? specsOut = null, string? specsNamespace = null, string? store = "marten")
+        string? specsOut = null, string? specsNamespace = null, string? store = "marten", StreamIdentity? streamIdentity = null)
         => new()
         {
             Model = model,
-            Plan = SliceScaffolder.Plan(model, new SliceScaffoldOptions { RootNamespace = "Clinic", ResolveType = resolve, WolverineHttp = wolverineHttp }),
+            Plan = SliceScaffolder.Plan(model, new SliceScaffoldOptions
+            {
+                RootNamespace = "Clinic", ResolveType = resolve, WolverineHttp = wolverineHttp, StreamIdentity = streamIdentity
+            }),
             RootNamespace = "Clinic",
             OutputDirectory = output,
             SpecsDirectory = specsOut,
@@ -48,6 +52,7 @@ public class PendingSpecScaffolderTests : IDisposable
             ResolveType = resolve,
             WolverineHttp = wolverineHttp,
             Store = store,
+            StreamIdentity = streamIdentity,
             DryRun = dryRun,
         };
 
@@ -306,6 +311,156 @@ public class PendingSpecScaffolderTests : IDisposable
         code.ShouldContain("[BobcatSlice(SliceType = typeof(FindCalendar))]");
         code.ShouldContain("// TODO: what the AppointmentCalendar the query answers with holds");
         code.ShouldContain("await WhenReceived(Specify<FindCalendar>());");
+    }
+
+    // ---------------------------------------------------------------- GH-6509: a stream keyed by a natural key
+
+    internal static void practitioners(EventModelBuilder m)
+    {
+        m.Slice("RegisterPractitioner").InChapter("Staff").TriggeredBy(TriggerKind.MessageHandler)
+            .Command<RegisterPractitioner>().StartsStream<Practitioner>().Emits<PractitionerRegistered>();
+
+        m.Slice("SuspendPractitioner").InChapter("Staff").TriggeredBy(TriggerKind.MessageHandler)
+            .Command<SuspendPractitioner>().Against<Practitioner>().Emits<PractitionerSuspended>()
+            .Refuses("The practitioner is already suspended");
+    }
+
+    internal static void rooms(EventModelBuilder m)
+    {
+        m.Aggregate<Room>().IdentifiedBy<RoomCode>();
+
+        m.Slice("OpenRoom").InChapter("Rooms").TriggeredBy(TriggerKind.MessageHandler)
+            .Command<OpenRoom>().StartsStream<Room>().Emits<RoomOpened>();
+
+        m.Slice("CloseRoom").InChapter("Rooms").TriggeredBy(TriggerKind.MessageHandler)
+            .Command<CloseRoom>().Against<Room>().Emits<RoomClosed>();
+    }
+
+    [Fact]
+    public void the_stream_key_is_the_identity_scaffold_reads_unwrapped()
+    {
+        var model = declared(m =>
+        {
+            scheduling(m);
+            practitioners(m);
+            rooms(m);
+        });
+
+        Type keyOf(string aggregate)
+            => SliceScaffolder.StreamKeyOf(model, model.Slices.SelectMany(x => x.AggregateTypes).First(x => x.Name == aggregate), resolve);
+
+        // The class's own Id, a declared strong-typed id over a string, and a Guid
+        keyOf("Practitioner").ShouldBe(typeof(string));
+        keyOf("Room").ShouldBe(typeof(string));
+        keyOf("Appointment").ShouldBe(typeof(Guid));
+
+        PendingSpecScaffolder.StringKeyedStreams(model, resolve).ShouldBe(["Practitioner", "Room"], ignoreOrder: true);
+    }
+
+    [Fact]
+    public void a_stream_keyed_by_a_string_is_arranged_with_a_string_and_not_a_minted_guid()
+    {
+        var code = fileOf(plan(practitioners), "SuspendPractitioner").ReplaceLineEndings("\n");
+
+        code.ShouldNotContain("Guid.CreateVersion7()");
+        code.ShouldContain(
+            """
+                public async Task suspend_practitioner()
+                {
+                    var thePractitioner = "practitioner-1";
+
+                    await GivenEvents<Practitioner>(thePractitioner, Specify<PractitionerRegistered>());
+
+                    await WhenReceived(Specify<SuspendPractitioner>());
+
+                    ThenEvents(typeof(PractitionerSuspended));
+                }
+            """.ReplaceLineEndings("\n"));
+
+        // The refusal's specification arranges the same stream the same way
+        code.ShouldContain(
+            """
+                public async Task the_practitioner_is_already_suspended()
+                {
+                    var thePractitioner = "practitioner-1";
+            """.ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public void a_stream_keyed_by_a_declared_strong_typed_id_over_a_string_is_arranged_with_a_string()
+    {
+        var code = fileOf(plan(rooms), "CloseRoom");
+
+        code.ShouldNotContain("Guid.CreateVersion7()");
+        code.ShouldContain("var theRoom = \"room-1\";");
+        code.ShouldContain("await GivenEvents<Room>(theRoom, Specify<RoomOpened>());");
+    }
+
+    [Fact]
+    public void a_view_and_a_query_over_a_string_keyed_stream_read_it_by_the_string()
+    {
+        var result = plan(m =>
+        {
+            practitioners(m);
+            m.Slice("PractitionerRoster").Pattern(SlicePattern.View).Produces<PractitionerRoster>().From<PractitionerRegistered>();
+            m.Slice("GetPractitioner").Pattern(SlicePattern.Query).TriggeredBy(TriggerKind.Http).Reads<Practitioner>();
+        });
+
+        var view = fileOf(result, "PractitionerRoster");
+        view.ShouldNotContain("Guid.CreateVersion7()");
+        view.ShouldContain("var thePractitioner = \"practitioner-1\";");
+        view.ShouldContain("await ThenReadModel<PractitionerRoster>(thePractitioner);");
+
+        var query = fileOf(result, "GetPractitioner");
+        query.ShouldNotContain("Guid.CreateVersion7()");
+        query.ShouldContain("var response = await WhenReading<Practitioner>(\"/api/practitioner/{id}\", thePractitioner);");
+    }
+
+    [Fact]
+    public void a_guid_stream_beside_a_string_keyed_one_keeps_its_minted_guid()
+    {
+        var result = plan(m =>
+        {
+            scheduling(m);
+            practitioners(m);
+        });
+
+        fileOf(result, "ConfirmAppointment").ShouldContain("var theAppointment = Guid.CreateVersion7();");
+        fileOf(result, "SuspendPractitioner").ShouldContain("var thePractitioner = \"practitioner-1\";");
+    }
+
+    // ---------------------------------------------------------------- GH-6531: a store that keys streams by a string
+
+    internal static void lockers(EventModelBuilder m)
+    {
+        m.Slice("RentLocker").InChapter("Lockers").TriggeredBy(TriggerKind.MessageHandler)
+            .Command("RentLocker").StartsStream("Locker").Emits("LockerRented");
+
+        m.Slice("ReturnLocker").InChapter("Lockers").TriggeredBy(TriggerKind.MessageHandler)
+            .Command("ReturnLocker").Against("Locker").Emits("LockerReturned");
+    }
+
+    [Fact]
+    public void a_string_identity_store_arranges_a_stream_with_no_aggregate_class_with_a_string()
+    {
+        var model = declared(lockers);
+
+        PendingSpecScaffolder.StringKeyedStreams(model, resolve, StreamIdentity.AsString).ShouldBe(["Locker"]);
+        PendingSpecScaffolder.StringKeyedStreams(model, resolve).ShouldBeEmpty();
+
+        var code = fileOf(PendingSpecScaffolder.Plan(request(model, output, streamIdentity: StreamIdentity.AsString)), "ReturnLocker");
+
+        code.ShouldNotContain("Guid.CreateVersion7()");
+        code.ShouldContain("var theLocker = \"locker-1\";");
+        code.ShouldContain("await GivenEvents<Locker>(theLocker, Specify<LockerRented>());");
+    }
+
+    [Fact]
+    public void a_guid_identity_store_keeps_the_minted_guid()
+    {
+        var code = fileOf(PendingSpecScaffolder.Plan(request(declared(lockers), output, streamIdentity: StreamIdentity.AsGuid)), "ReturnLocker");
+
+        code.ShouldContain("var theLocker = Guid.CreateVersion7();");
     }
 
     // ---------------------------------------------------------------- what gets nothing

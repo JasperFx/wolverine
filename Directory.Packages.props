@@ -71,7 +71,7 @@
          (build/SupervisedTests.cs): class-partitioned parallel workers, per-lane environments,
          and honest retry reporting. Referenced ONLY by the build project. 1.1.0 for Track.Heal and
          Supervisor.OnDegraded (JasperFx/bobcat#824), which GH-5545 wires. -->
-    <PackageVersion Include="Bobcat.Supervisor" Version="1.3.5" />
+    <PackageVersion Include="Bobcat.Supervisor" Version="1.4.0" />
     <!-- GH-4810: the startup close census in build/StartupCloseCensus.cs. TraceEvent 3.1.21 depends on this
          exact Microsoft.Diagnostics.NETCore.Client, so the two move together. -->
     <PackageVersion Include="Microsoft.Diagnostics.NETCore.Client" Version="0.2.510501" />
@@ -80,17 +80,20 @@
          for WolverineFx.Bobcat / WolverineFx.Bobcat.Http, their tests and the samples that dogfood them (GH-4833).
          Everything that takes Bobcat is on one version; the 0.60.4 hold for WolverineFx.Bobcat ended with
          1.0.0-rc.1, which fixed JasperFx/bobcat#672. -->
-    <PackageVersion Include="Bobcat" Version="1.3.5" />
-    <PackageVersion Include="Bobcat.Xunit" Version="1.3.5" />
-    <PackageVersion Include="Bobcat.Generators" Version="1.3.5" />
+    <PackageVersion Include="Bobcat" Version="1.4.0" />
+    <PackageVersion Include="Bobcat.Xunit" Version="1.4.0" />
+    <PackageVersion Include="Bobcat.Generators" Version="1.4.0" />
     <!-- The eventmodelers.ai board reader WolverineFx.Bobcat.EventModel's spec writer reads with (GH-5082) -->
-    <PackageVersion Include="Bobcat.EventModel" Version="1.3.5" />
+    <PackageVersion Include="Bobcat.EventModel" Version="1.4.0" />
     <!-- JSON Schema validation of the EM Spec export in CoreTests and the BankAccountES specs (GH-6007), the
          version Bobcat's own tests validate its vendored schemas with -->
     <PackageVersion Include="JsonSchema.Net" Version="9.7.0" />
   </ItemGroup>
   <ItemGroup>
-    <!-- JasperFx 3.24.2 (jasperfx#1405): the event source generator reports JFXEVT020 for a value-type aggregate
+    <!-- JasperFx 3.25.0 (jasperfx#1412, closes jasperfx#1410 / #1411): the event model words an emitted event's
+         IncompleteInformation question as "comes from none of the slice's sources", and a View counts the read models it
+         reads as sources (GH-6519).
+         JasperFx 3.24.2 (jasperfx#1405): the event source generator reports JFXEVT020 for a value-type aggregate
          instead of emitting an evolver that does not compile.
          Marten 10.1.0 (marten#6165, #6273): DateTime members keep their Kind in LINQ object projections, and queued
          SQL no longer runs a runtime schema check for StorageFeatures. It ships on JasperFx 3.24.1 and Weasel 10.0.1,
@@ -115,31 +118,37 @@
          of the rc.4 stores; 3.20.1 (jasperfx#1325) holds a per-identity rebuild requested before the shard's first
          commit is recorded instead of refusing it. JasperFx 3.19 (jasperfx#1307, #1308): Example Mapping (rules and questions) and .Inferred() hints on the
          event-model descriptor, GH-6047. 3.18 (jasperfx#1300) brought specification bodies, GH-6019 -->
-    <PackageVersion Include="JasperFx" Version="3.24.2" />
-    <PackageVersion Include="JasperFx.Events" Version="3.24.2" />
-    <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.24.2" />
-    <PackageVersion Include="JasperFx.Events.InMemory" Version="3.24.2" />
+    <PackageVersion Include="JasperFx" Version="3.25.0" />
+    <PackageVersion Include="JasperFx.Events" Version="3.25.0" />
+    <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.25.0" />
+    <PackageVersion Include="JasperFx.Events.InMemory" Version="3.25.0" />
+    <PackageVersion Include="JasperFx.DynamicLinq" Version="3.25.0" />
     <!-- RuntimeCompiler is on its own line (the Roslyn compiler package), not the JasperFx one:
          6.0.0 goes with JasperFx 3.0 (net10.0;net11.0, Roslyn 5.9). 5.0.1 was jasperfx#1086,
          AssemblyGenerator sharing one Roslyn MetadataReference per assembly path across
          compilations instead of re-reading every referenced PE image into native memory each time. -->
     <PackageVersion Include="JasperFx.RuntimeCompiler" Version="6.0.0" />
-    <PackageVersion Include="JasperFx.SourceGenerator" Version="3.24.2" />
+    <PackageVersion Include="JasperFx.SourceGenerator" Version="3.25.0" />
     <PackageVersion Include="Lamar.Microsoft.DependencyInjection" Version="16.0.0" />
-    <PackageVersion Include="Marten" Version="10.1.0" />
-    <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.1" />
+    <PackageVersion Include="Marten" Version="10.2.0" />
+    <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.2" />
     <!-- Polecat 6.1 adds StoreOptions.ConfigureConnections() and its ConnectionConfiguration getter (polecat#1206),
          which Wolverine.Polecat hands on to the message stores it builds (GH-6474), and
          PolecatDatabase.ExistingTableForAsync() (polecat#1204), which the saga storage probe now asks instead of
          rebuilding Polecat's table naming rule. Since 6.0.0-rc.3 Polecat serves mapped natural keys and starts a new
          stream for an unknown natural key on FetchForWriting (polecat#1150), which Wolverine.Polecat reads (GH-5901). -->
-    <PackageVersion Include="Polecat" Version="6.1.0" />
+    <PackageVersion Include="Polecat" Version="6.2.0" />
     <!-- Fisher 2.0.0-rc.3 starts a new stream for an unknown natural key on FetchForWriting (fisher#695), as Marten
          and Polecat do, so Wolverine.Fisher no longer catches UnknownNaturalKeyException (GH-5948). -->
-    <PackageVersion Include="Fisher" Version="2.0.0" />
+    <PackageVersion Include="Fisher" Version="2.1.0" />
     <PackageVersion Include="Microsoft.Azure.Cosmos" Version="3.63.2" />
-    <PackageVersion Include="Marten.AspNetCore" Version="10.1.0" />
-    <PackageVersion Include="Marten.Newtonsoft" Version="10.1.0" />
+    <PackageVersion Include="Marten.AspNetCore" Version="10.2.0" />
+    <!-- GH-6581: the Polecat and Fisher JSON streaming results (StreamOne<T>, StreamMany<T>, StreamAggregate<T>) as
+         Wolverine.HTTP return values. Referenced by PolecatTests and FisherTests only: unlike Wolverine.Http.Marten,
+         neither WolverineFx.Http.Polecat nor WolverineFx.Http.Fisher needs anything from them. -->
+    <PackageVersion Include="Polecat.AspNetCore" Version="6.2.0" />
+    <PackageVersion Include="Fisher.AspNetCore" Version="2.1.0" />
+    <PackageVersion Include="Marten.Newtonsoft" Version="10.2.0" />
     <PackageVersion Include="MemoryPack" Version="1.21.3" />
     <PackageVersion Include="MessagePack" Version="3.1.12" />
     <PackageVersion Include="Meziantou.Extensions.Logging.Xunit" Version="1.0.15" />
@@ -155,6 +164,9 @@
     <PackageVersion Include="Microsoft.Azure.SignalR" Version="1.32.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="3.11.0" />
     <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.9.0" />
+    <!-- DocumentationSamples only (the hybrid agent loop snippets, GH-4226): FunctionInvokingChatClient is in the full
+         package. Wolverine.AI itself stays on the Abstractions above -->
+    <PackageVersion Include="Microsoft.Extensions.AI" Version="11.1.0" />
     <PackageVersion Include="Microsoft.Extensions.ApiDescription.Server" Version="9.0.5" />
     <PackageVersion Include="Microsoft.FeatureManagement" Version="3.2.0" />
     <!-- FakeTimeProvider, for CoreTests that drive a clock (GH-6174, GH-6180). No dependencies on net8.0 and later -->
@@ -331,6 +343,8 @@
          opens itself (the admin connection to master, the re-check and the wait in EnsureDatabaseExistsAsync).
          Wolverine.SqlServer hands it the ConfigureConnections() callback, so EF Core tenancy can create a missing
          tenant database under token authentication (GH-6497). -->
+    <!-- Weasel 10.1.0 (weasel#941, #943): DatabaseBase.TenantIds is [Obsolete] in favour of AddTenantId, RemoveTenantId
+         and TenantIdsSnapshot, which the RDBMS message stores now use (GH-6537). -->
     <!-- Weasel 10.0.2 (weasel#934, #935): the in-process migration lock timeout is a
          Weasel.Core.Migrations.MigrationLockTimeoutException (a TimeoutException subtype), which the opt-in
          transient database failure rules match (GH-6440). -->
@@ -338,13 +352,13 @@
          is not a constant, such as the (datetime('now')) of the 7.0 inbox and outbox timestamp columns, on
          a table that has rows, so Weasel.Sqlite now rebuilds the table for that change itself. That
          retired Wolverine.Sqlite's own RebuildingTableDelta workaround (GH-6210, GH-6262). -->
-    <PackageVersion Include="Weasel.Core" Version="10.0.3" />
-    <PackageVersion Include="Weasel.EntityFrameworkCore" Version="10.0.3" />
-    <PackageVersion Include="Weasel.MySql" Version="10.0.3" />
-    <PackageVersion Include="Weasel.Oracle" Version="10.0.3" />
-    <PackageVersion Include="Weasel.Postgresql" Version="10.0.3" />
-    <PackageVersion Include="Weasel.SqlServer" Version="10.0.3" />
-    <PackageVersion Include="Weasel.Sqlite" Version="10.0.3" />
+    <PackageVersion Include="Weasel.Core" Version="10.1.0" />
+    <PackageVersion Include="Weasel.EntityFrameworkCore" Version="10.1.0" />
+    <PackageVersion Include="Weasel.MySql" Version="10.1.0" />
+    <PackageVersion Include="Weasel.Oracle" Version="10.1.0" />
+    <PackageVersion Include="Weasel.Postgresql" Version="10.1.0" />
+    <PackageVersion Include="Weasel.SqlServer" Version="10.1.0" />
+    <PackageVersion Include="Weasel.Sqlite" Version="10.1.0" />
     <!-- The eighth Weasel package, and the only one nothing referenced directly. Marten, Polecat and
          Fisher each request the Weasel.Storage matching their own Weasel line, which trails the
          version pinned for the seven siblings — so before this pin the solution ran Weasel.Storage
@@ -352,7 +366,7 @@
          siblings whenever that line moves. Wolverine.Marten/.Polecat/.Fisher/.ClaimCheck.Marten
          reference it directly so the pin actually wins; without transitive pinning a PackageVersion
          on its own would be inert here, since nothing else references it. -->
-    <PackageVersion Include="Weasel.Storage" Version="10.0.3" />
+    <PackageVersion Include="Weasel.Storage" Version="10.1.0" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
     <!-- xUnit v3. Test projects use xunit.v3 and must set <OutputType>Exe</OutputType>.
          Shared/base-class libraries that are referenced by test projects (notably

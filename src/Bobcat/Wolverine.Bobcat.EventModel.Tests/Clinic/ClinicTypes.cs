@@ -29,3 +29,39 @@ public class AppointmentCalendar
 {
     public Guid Id { get; set; }
 }
+
+// GH-6509: streams the application keys by a string, a natural key the command carries rather than a Guid the handler
+// mints. A practitioner is known by the number the medical register gives them, read from the class's own Id; a room by
+// its code, a strong-typed id over a string the model declares with IdentifiedBy<RoomCode>()
+public record RegisterPractitioner(string PractitionerId, string Name);
+
+public record PractitionerRegistered(string Name);
+
+public record SuspendPractitioner(string PractitionerId);
+
+public record PractitionerSuspended;
+
+public class Practitioner
+{
+    public string Id { get; set; } = "";
+}
+
+public class PractitionerRoster
+{
+    public string Id { get; set; } = "";
+}
+
+public readonly record struct RoomCode(string Value);
+
+public record OpenRoom(RoomCode RoomId);
+
+public record RoomOpened;
+
+public record CloseRoom(RoomCode RoomId);
+
+public record RoomClosed;
+
+public class Room
+{
+    public bool Closed { get; set; }
+}

@@ -200,9 +200,10 @@ criteria are too large or too structured to encode in the query string:
 ```cs
 // QUERY (RFC 10008) is safe and idempotent like GET, but carries a request body — ideal for
 // search endpoints whose criteria are too large or structured for the query string. Wolverine
-// binds the request body just like it would for POST. Note that Wolverine's middleware rules
-// are not verb-aware: this endpoint stays free of transactional middleware because it takes
-// no IDocumentSession/DbContext dependency, not because it is a QUERY.
+// binds the request body just like it would for POST. Like a GET, a QUERY endpoint that only
+// reads -- no cascaded messages, side effects or IMessageBus -- is left out of
+// AutoApplyTransactions() from Wolverine 7.2, so it gets no transaction even if it takes an
+// IDocumentSession or DbContext.
 [WolverineQuery("/search")]
 public static SearchResults Search(SearchRequest request)
 {
@@ -213,20 +214,19 @@ public static SearchResults Search(SearchRequest request)
     return new SearchResults(request.Term, request.Page, hits);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/QueryEndpoints.cs#L14-L30' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_query_endpoint' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/QueryEndpoints.cs#L14-L31' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_query_endpoint' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The request body binds exactly as it would for a `POST` endpoint.
 
 ::: tip
-Wolverine applies no verb-specific middleware rules to `QUERY` -- the same dependency-based rules apply
-as for every other verb. Outbox middleware is gated on an `IMessageBus`/`IMessageContext` dependency,
-and transactional middleware is gated on a persistence dependency: a `QUERY` endpoint that takes an
-`IDocumentSession` (Marten) or a `DbContext` (EF Core) **is** wrapped in transactional middleware under
-`AutoApplyTransactions()`, exactly as a `POST` with the same dependency would be. To keep a `QUERY`
-endpoint that reads the database free of transactional middleware, take Marten's read-only
-`IQuerySession` instead of an `IDocumentSession`, or decorate the endpoint with `[NonTransactional]`
-when using EF Core.
+Outbox middleware is gated on an `IMessageBus`/`IMessageContext` dependency, and transactional middleware on a
+persistence dependency. From Wolverine 7.2, `AutoApplyTransactions()` leaves out a `GET` or `QUERY` endpoint that
+only reads -- one that returns nothing but its response body (no cascaded messages, side effects or storage
+actions) and does not take `IMessageBus` or `IMessageContext` -- even when it takes an `IDocumentSession` (Marten) or
+a `DbContext` (EF Core). See [Read-only HTTP Endpoints](/guide/durability/marten/transactional-middleware#read-only-http-endpoints).
+A `QUERY` endpoint that writes through its session without returning a side effect has to opt back in with
+`[Transactional]`. <Badge type="tip" text="7.2" />
 :::
 
 ::: tip OpenAPI documents

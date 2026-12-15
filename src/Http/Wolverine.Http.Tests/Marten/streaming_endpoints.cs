@@ -297,6 +297,78 @@ public class streaming_endpoints(AppFixture fixture) : IntegrationContext(fixtur
             .ShouldContain(m => m.StatusCode == 404);
     }
 
+    // ───────────────────── ETag and [ConditionalRequest] (GH-6581) ─────────────────────
+
+    [Fact]
+    public async Task stream_aggregate_writes_the_stream_version_as_its_etag_and_answers_a_304()
+    {
+        var created = await Host.Scenario(x => x.Post.Json(new StartOrder(["Socks"])).ToUrl("/orders/create"));
+        var status = await created.ReadAsJsonAsync<OrderStatus>();
+
+        var first = await Host.Scenario(x => x.Get.Url($"/streaming/order/{status.OrderId}"));
+        var etag = first.Context.Response.Headers.ETag.ToString();
+        etag.ShouldNotBeNullOrEmpty();
+
+        await Host.Scenario(x =>
+        {
+            x.Get.Url($"/streaming/order/{status.OrderId}");
+            x.WithRequestHeader("If-None-Match", etag);
+            x.StatusCodeShouldBe(304);
+        });
+    }
+
+    [Fact]
+    public async Task conditional_request_leaves_the_etag_and_the_304_to_the_streaming_result()
+    {
+        var invoice = new Invoice { Id = Guid.NewGuid() };
+        await using (var session = Store.LightweightSession())
+        {
+            session.Store(invoice);
+            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var created = await Host.Scenario(x => x.Post.Json(new StartOrder(["Socks"])).ToUrl("/orders/create"));
+        var status = await created.ReadAsJsonAsync<OrderStatus>();
+
+        foreach (var url in new[] { $"/streaming/conditional/invoice/{invoice.Id}", $"/streaming/conditional/order/{status.OrderId}" })
+        {
+            var first = await Host.Scenario(x => x.Get.Url(url));
+            var etag = first.Context.Response.Headers.ETag.ToString();
+            etag.ShouldNotBeNullOrEmpty();
+
+            await Host.Scenario(x =>
+            {
+                x.Get.Url(url);
+                x.WithRequestHeader("If-None-Match", etag);
+                x.StatusCodeShouldBe(304);
+            });
+        }
+    }
+
+    [Theory]
+    [InlineData("/streaming/invoice/{id}")]
+    [InlineData("/streaming/order/{id}")]
+    [InlineData("/streaming/conditional/invoice/{id}")]
+    [InlineData("/streaming/conditional/order/{id}")]
+    public void a_single_resource_advertises_one_304(string pattern)
+    {
+        EndpointMetadataFor("GET", pattern).OfType<IProducesResponseTypeMetadata>()
+            .Count(m => m.StatusCode == 304).ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData("/streaming/invoice/{id}")]
+    [InlineData("/streaming/conditional/invoice/{id}")]
+    public void the_openapi_document_describes_the_document_the_304_and_the_404(string pattern)
+    {
+        var (_, operation) = FindOpenApiDocument(WolverineWebApi.TestSupport.OperationType.Get, pattern);
+
+        operation.Responses!.Keys.ShouldContain("200");
+        operation.Responses["200"].Content!.Keys.ShouldContain("application/json");
+        operation.Responses.Keys.ShouldContain("304");
+        operation.Responses.Keys.ShouldContain("404");
+    }
+
     private EndpointMetadataCollection EndpointMetadataFor(string method, string pattern)
     {
         var dataSource = Host.Services.GetServices<EndpointDataSource>()

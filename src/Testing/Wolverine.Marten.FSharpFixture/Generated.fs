@@ -392,7 +392,7 @@ type ShowProductHandler1413803896(loggerForMessage: Microsoft.Extensions.Logging
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.ShowProductHandler") |> ignore
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.ShowProductHandler") |> ignore
             
-            // Try to load the existing saga document
+            // Try to load the entity document
             let! product = documentSession.LoadAsync<WolverineMartenFSharpSample.Product>((context.Envelope.Message :?> WolverineMartenFSharpSample.ShowProduct).ProductId, cancellation)
             let result_of_Assert = Wolverine.Runtime.Handlers.EntityIsNotNullGuard<WolverineMartenFSharpSample.Product>.Assert(product, (_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "product", context.Envelope)
             // Evaluate whether or not the execution should stop based on the HandlerContinuation value
@@ -429,7 +429,7 @@ type ShowProductOrFailHandler666615721(outboxedSessionFactory: Wolverine.Marten.
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.ShowProductOrFailHandler") |> ignore
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.ShowProductOrFailHandler") |> ignore
             
-            // Try to load the existing saga document
+            // Try to load the entity document
             let! product = documentSession.LoadAsync<WolverineMartenFSharpSample.Product>((context.Envelope.Message :?> WolverineMartenFSharpSample.ShowProductOrFail).ProductId, cancellation)
             // Throw RequiredDataMissingException if this required object is null
             if isNull (box product) then

@@ -55,16 +55,22 @@ internal class PolecatMessageDatabaseSource : TenantedMessageDatabaseSource<Pole
     {
         var factory = _tenancy.GetConnectionFactory(tenantId);
         var database = _tenancy.GetDatabase(tenantId);
-        return ValueTask.FromResult(new TenantDatabase(database.Identifier, factory.ConnectionString));
+        return ValueTask.FromResult(new TenantDatabase(database.Identifier, factory.ConnectionString, [tenantId]));
     }
 
-    protected override ValueTask<IReadOnlyList<TenantDatabase>> allDatabasesAsync()
+    protected override async ValueTask<IReadOnlyList<TenantDatabase>> allDatabasesAsync()
     {
-        IReadOnlyList<TenantDatabase> databases = _tenancy.AllDatabases()
-            .Select(x => new TenantDatabase(x.Identifier, x.ConnectionString ?? _store.Options.ConnectionString!))
-            .ToList();
+        // GH-6533: a Polecat tenant database is identified as "Polecat_{tenantId}", not by its tenant, so the tenants it
+        // holds come from the tenancy's description, as Marten's tenant databases carry theirs
+        var usage = await _tenancy.DescribeDatabasesAsync().ConfigureAwait(false);
+        var tenants = usage.Databases
+            .GroupBy(x => x.Identifier)
+            .ToDictionary(x => x.Key, x => (IReadOnlyList<string>)x.SelectMany(d => d.TenantIds).Distinct().ToArray());
 
-        return ValueTask.FromResult(databases);
+        return _tenancy.AllDatabases()
+            .Select(x => new TenantDatabase(x.Identifier, x.ConnectionString ?? _store.Options.ConnectionString!,
+                tenants.TryGetValue(x.Identifier, out var ids) ? ids : []))
+            .ToList();
     }
 
     protected override string identifierFor(TenantDatabase database)
@@ -85,15 +91,20 @@ internal class PolecatMessageDatabaseSource : TenantedMessageDatabaseSource<Pole
         };
 
         var sagaTypes = Runtime.Services.GetServices<SagaTableDefinition>();
-        return new SqlServerMessageStore(settings, Runtime.Options.Durability,
+        var store = new SqlServerMessageStore(settings, Runtime.Options.Durability,
             Runtime.LoggerFactory.CreateLogger<SqlServerMessageStore>(), sagaTypes)
         {
             Name = database.Identifier
         };
+
+        // GH-6533: the tenants this database holds, which the saga count and retention sweeps visit by tenant id
+        foreach (var tenantId in database.TenantIds) store.AddTenantId(tenantId);
+
+        return store;
     }
 
     /// <summary>
     ///     A Polecat tenant database: its identifier and the connection string to reach it
     /// </summary>
-    internal record TenantDatabase(string Identifier, string ConnectionString);
+    internal record TenantDatabase(string Identifier, string ConnectionString, IReadOnlyList<string> TenantIds);
 }

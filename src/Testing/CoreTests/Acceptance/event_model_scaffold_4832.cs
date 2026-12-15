@@ -1184,6 +1184,175 @@ public class event_model_scaffold_4832
         result.Files.Single(x => x.RelativePath == Path.Combine("Features", "Ticket.cs")).Code.ShouldContain("public TicketCode Id { get; set; }");
     }
 
+    // GH-6505: a natural key named in the domain's own words, StationId for a ChargingStation stream. The scaffold finds
+    // the member the way the aggregate handler workflow does at runtime: [Identity], then {Aggregate}Id or Id, then the
+    // one member of the aggregate's strong-typed id
+    [Fact]
+    public void a_natural_key_stream_start_reads_the_member_marked_identity()
+    {
+        var result = plan(declared(m => m.Command<RegisterChargingStation>().TriggeredBy(TriggerKind.MessageHandler)
+            .StartsStream<ChargingStation>().Emits<ChargingStationRegistered>()));
+        var code = result.Files.Single(x => x.RelativePath.EndsWith("RegisterChargingStation.cs")).Code;
+
+        code.ShouldContain("//     var id = command.StationId;");
+        code.ShouldContain("//     return Storage.StartStream<ChargingStation>(id, new ChargingStationRegistered(...));");
+        code.ShouldNotContain("ChargingStationId");
+        result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.MissingStreamIdMember);
+
+        ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void the_member_marked_identity_wins_over_a_member_named_id_as_it_does_at_runtime()
+    {
+        var result = plan(declared(m => m.Command<RegisterChargingStationWithId>().TriggeredBy(TriggerKind.MessageHandler)
+            .StartsStream<ChargingStation>().Emits<ChargingStationRegistered>()));
+        var code = result.Files.Single(x => x.RelativePath.EndsWith("RegisterChargingStationWithId.cs")).Code;
+
+        code.ShouldContain("//     var id = command.StationId;");
+        result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.MissingStreamIdMember);
+    }
+
+    [Fact]
+    public void a_strong_typed_natural_key_is_found_by_its_type_as_it_is_at_runtime()
+    {
+        var result = plan(declared(m => m.Command<AssignLocker>().TriggeredBy(TriggerKind.MessageHandler)
+            .StartsStream<Locker>().Emits<LockerAssigned>()));
+        var code = result.Files.Single(x => x.RelativePath.EndsWith("AssignLocker.cs")).Code;
+
+        code.ShouldContain("//     var id = command.Code;");
+        code.ShouldContain("//     return Storage.StartStream<Locker>(id.Value, new LockerAssigned(...));");
+        result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.MissingStreamIdMember);
+
+        ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void a_natural_key_no_member_carries_is_a_warning_that_names_identity()
+    {
+        var result = plan(declared(m => m.Command<RegisterChargingStationByName>().TriggeredBy(TriggerKind.MessageHandler)
+            .StartsStream<ChargingStation>().Emits<ChargingStationRegistered>()));
+        var code = result.Files.Single(x => x.RelativePath.EndsWith("RegisterChargingStationByName.cs")).Code;
+
+        var warning = result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.MissingStreamIdMember);
+        warning.Kind.ShouldBe(ScaffoldNoticeKind.Warning);
+        warning.Message.ShouldContain("[Identity]");
+        warning.Message.ShouldContain("ChargingStationId");
+        code.ShouldContain("[Identity]");
+
+        // The skeleton is guidance in comments, so it still compiles
+        ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
+    }
+
+    // GH-6521: a strong-typed identity the model declares with IdentifiedBy<TId>(), whose aggregate class is not written
+    // yet, is found by its type on the first run, as [WriteModel] will find it once the class exists
+    [Fact]
+    public void a_declared_strong_typed_identity_is_found_by_its_type_before_the_aggregate_class_exists()
+    {
+        var result = plan(declared(m =>
+        {
+            m.Aggregate("Cabinet6521").IdentifiedBy<CabinetCode6521>();
+            m.Slice("AssignCabinet").TriggeredBy(TriggerKind.MessageHandler).Command<AssignCabinet6521>()
+                .StartsStream("Cabinet6521").Emits("CabinetAssigned6521");
+        }));
+        var code = result.Files.Single(x => x.RelativePath.EndsWith("AssignCabinet.cs")).Code;
+
+        code.ShouldContain("//     var id = command.Code;");
+        code.ShouldContain("//     return Storage.StartStream<Cabinet6521>(id.Value, new CabinetAssigned6521(...));");
+        result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.MissingStreamIdMember);
+        result.Files.Single(x => x.RelativePath == Path.Combine("Features", "Cabinet6521.cs")).Code
+            .ShouldContain("public CabinetCode6521 Id { get; set; }");
+
+        ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
+    }
+
+    // GH-6520: the scaffold reads the member the runtime does, {Aggregate}Id ahead of Id and only of the stream id's type
+    [Fact]
+    public void a_stream_start_reads_aggregate_id_ahead_of_id_and_passes_over_the_wrong_type()
+    {
+        var result = plan(declared(m =>
+        {
+            m.Aggregate("Kiosk6520").IdentifiedBy<string>();
+            m.Slice("RegisterKiosk").TriggeredBy(TriggerKind.MessageHandler).Command<RegisterKiosk6520>()
+                .StartsStream("Kiosk6520").Emits("KioskRegistered6520");
+            m.Slice("RenameKiosk").TriggeredBy(TriggerKind.MessageHandler).Command<RenameKiosk6520>()
+                .StartsStream("Kiosk6520").Emits("KioskRenamed6520");
+        }));
+
+        // Guid Id first, string Kiosk6520Id second: the string key
+        result.Files.Single(x => x.RelativePath.EndsWith("RegisterKiosk.cs")).Code
+            .ShouldContain("//     var id = command.Kiosk6520Id;");
+
+        // Guid Kiosk6520Id first, string Id second: the Guid is not the stream's key, the string Id is
+        result.Files.Single(x => x.RelativePath.EndsWith("RenameKiosk.cs")).Code
+            .ShouldContain("//     var id = command.Id;");
+
+        result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.MissingStreamIdMember);
+    }
+
+    // GH-6531: a store configured with StreamIdentity.AsString keys a stream nothing else names an identity for by a
+    // string, which the command carries, rather than a Guid the handler mints
+    [Fact]
+    public void a_string_identity_store_keys_a_stream_with_no_aggregate_class_by_a_string()
+    {
+        var model = ticketing();
+        var result = plan(model, configure: o => o.StreamIdentity = JasperFx.Events.StreamIdentity.AsString);
+
+        result.Files.Single(x => x.RelativePath == Path.Combine("Features", "Ticket.cs")).Code.ShouldContain("public string Id { get; set; }");
+
+        var open = result.Files.Single(x => x.RelativePath.EndsWith("OpenTicket.cs")).Code;
+        open.ShouldContain("public record OpenTicketRequest(string Id);");
+        open.ShouldContain("//     var id = command.Id;");
+        open.ShouldContain("//     return Storage.StartStream<Ticket>(id, new TicketOpened(...));");
+        open.ShouldNotContain("CreateVersion7");
+
+        result.Files.Single(x => x.RelativePath.EndsWith("CloseTicket.cs")).Code.ShouldContain("public record CloseTicketRequest(string Id);");
+        result.Notices.ShouldNotContain(x => x.Kind == ScaffoldNoticeKind.Warning);
+        ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
+
+        // The rule scaffold --pending-specs arranges a stream by
+        var ticket = model.Slices.SelectMany(x => x.AggregateTypes).First(x => x.Name == "Ticket");
+        SliceScaffolder.StreamKeyOf(model, ticket, resolve, JasperFx.Events.StreamIdentity.AsString).ShouldBe(typeof(string));
+        SliceScaffolder.StreamKeyOf(model, ticket, resolve, JasperFx.Events.StreamIdentity.AsGuid).ShouldBe(typeof(Guid));
+        SliceScaffolder.StreamKeyOf(model, ticket, resolve).ShouldBe(typeof(Guid));
+    }
+
+    [Fact]
+    public void a_string_identity_store_keeps_what_the_model_or_an_existing_class_says()
+    {
+        // A declared identity and an existing class's Id both come ahead of the store
+        var model = declared(m =>
+        {
+            m.Aggregate("Ticket").IdentifiedBy<TicketCode>();
+            m.Slice("OpenTicket").TriggeredBy(TriggerKind.MessageHandler).Command("OpenTicketRequest")
+                .StartsStream("Ticket").Emits("TicketOpened");
+            m.Slice("ConfirmAppointment").TriggeredBy(TriggerKind.MessageHandler)
+                .Command<ConfirmAppointmentRequest>().Against<Appointment>().Emits<AppointmentConfirmed>();
+        });
+        var result = plan(model, configure: o => o.StreamIdentity = JasperFx.Events.StreamIdentity.AsString);
+
+        result.Files.Single(x => x.RelativePath.EndsWith("OpenTicket.cs")).Code.ShouldContain("public record OpenTicketRequest(TicketCode Id);");
+
+        var appointment = model.Slices.SelectMany(x => x.AggregateTypes).First(x => x.Name == nameof(Appointment));
+        SliceScaffolder.StreamKeyOf(model, appointment, resolve, JasperFx.Events.StreamIdentity.AsString).ShouldBe(typeof(Guid));
+    }
+
+    [Fact]
+    public void a_string_identity_store_says_so_when_the_flag_asks_for_strong_typed_ids()
+    {
+        var result = plan(ticketing(), configure: o =>
+        {
+            o.StreamIdentity = JasperFx.Events.StreamIdentity.AsString;
+            o.StrongTypedIds = true;
+        });
+
+        result.Files.ShouldNotContain(x => x.RelativePath.EndsWith("TicketId.cs"));
+        result.Files.Single(x => x.RelativePath.EndsWith("OpenTicket.cs")).Code.ShouldContain("public record OpenTicketRequest(string Id);");
+        var notice = result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.StoreKeysStreamsByString);
+        notice.Kind.ShouldBe(ScaffoldNoticeKind.Warning);
+        notice.Message.ShouldContain("StreamIdentity.AsString");
+    }
+
     [Fact]
     public void a_declared_identity_by_name_is_written_even_without_the_flag()
     {
@@ -1423,6 +1592,41 @@ public record SeatReserved;
 
 // GH-4883: a strong-typed natural key
 public readonly record struct TicketCode(string Value);
+
+// GH-6505: a stream identified by a string, whose commands name the key in the domain's own words
+public class ChargingStation
+{
+    public string Id { get; set; } = "";
+}
+
+public record RegisterChargingStation([property: JasperFx.Identity] string StationId, string OperatorId, string Name);
+
+public record RegisterChargingStationWithId(string Id, [property: JasperFx.Identity] string StationId);
+
+public record RegisterChargingStationByName(string StationName);
+
+public record ChargingStationRegistered(string StationId);
+
+public readonly record struct LockerCode(string Value);
+
+public class Locker
+{
+    public LockerCode Id { get; set; }
+}
+
+public record AssignLocker(LockerCode Code, string Owner);
+
+public record LockerAssigned(LockerCode Code);
+
+// GH-6521: a declared strong-typed identity whose aggregate class, Cabinet6521, is not written yet
+public readonly record struct CabinetCode6521(string Value);
+
+public record AssignCabinet6521(CabinetCode6521 Code, string Owner);
+
+// GH-6520: a string-keyed Kiosk6520 stream, each command carrying a Guid and a string under the two conventional names
+public record RegisterKiosk6520(Guid Id, string Kiosk6520Id);
+
+public record RenameKiosk6520(Guid Kiosk6520Id, string Id);
 
 public class SeatAvailability
 {

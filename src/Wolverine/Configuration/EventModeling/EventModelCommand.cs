@@ -86,7 +86,9 @@ public static class WolverineEventModelExport
         string? serviceName = null, CancellationToken token = default)
     {
         var discovered = await EventModelDiscovery.DiscoverAsync(services, token).ConfigureAwait(false);
-        var aligned = EventModelSliceAlignment.AlignActorNames(EventModelSliceAlignment.AlignSliceNames(discovered));
+        // GH-6553: a pattern the declared model gives a slice wins over the one the code derives
+        var aligned = EventModelSliceAlignment.AlignDeclaredPatterns(
+            EventModelSliceAlignment.AlignActorNames(EventModelSliceAlignment.AlignSliceNames(discovered)));
         var name = serviceName ?? services.GetService<WolverineOptions>()?.ServiceName ?? "Wolverine";
 
         var set = EventModelSetDescriptor.For(name, aligned);
@@ -225,7 +227,7 @@ public class EventModelInput : NetCoreInput
     ///     GH-4146: PUT the assembled descriptor to a monitor instead of (or as well as) writing it to a
     ///     file, so the design-time loop is one command: <c>dotnet watch run -- event-model --url ...</c>.
     /// </summary>
-    [Description("URL of a monitor to PUT the assembled Event Model to; composes with --json")]
+    [Description("URL of a monitor to PUT the assembled Event Model to: the console's address or its /event-model canvas page, either of which becomes the console's /api/event-model, or the full URL of an endpoint; composes with --json")]
     [FlagAlias("url", 'u')]
     public string? UrlFlag { get; set; }
 
@@ -363,6 +365,64 @@ public class EventModelCommand : JasperFxAsyncCommand<EventModelInput>
     /// </summary>
     internal static TimeSpan PublishTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    ///     GH-6507: the path of a console's Event Model endpoint, on critterstack and <c>bobcat ui</c> alike.
+    /// </summary>
+    internal const string EventModelEndpointPath = "/api/event-model";
+
+    /// <summary>
+    ///     GH-6523: the path of the console's Event Model canvas page, which is the URL people copy from the browser.
+    /// </summary>
+    internal const string CanvasPagePath = "/event-model";
+
+    /// <summary>
+    ///     GH-6507: where <c>--url</c> PUTs. The console's own address names no path: it is what the browser shows,
+    ///     and what <c>bobcat watch-event-model</c> and <c>bobcat import-event-model</c> take, and a PUT to it
+    ///     answers 404. So a URL with no path gets the console's <see cref="EventModelEndpointPath" />, as Bobcat's
+    ///     commands add it. GH-6523: so does the canvas page's own URL, <see cref="CanvasPagePath" /> with or without a
+    ///     trailing slash, which is what the browser shows while the canvas is open. Any other URL with a path is used
+    ///     as given: the endpoint itself (what <c>bobcat watch-event-model</c> passes), a named source under it, or any
+    ///     other endpoint that takes the descriptor.
+    /// </summary>
+    internal static Uri EndpointOf(Uri url)
+        => url.AbsolutePath.TrimEnd('/') is "" || url.AbsolutePath.TrimEnd('/').Equals(CanvasPagePath, StringComparison.OrdinalIgnoreCase)
+            ? new UriBuilder(url) { Path = EventModelEndpointPath }.Uri
+            : url;
+
+    /// <summary>
+    ///     GH-6507 / GH-6523: what a 404 from <paramref name="monitor" /> says <c>--url</c> has to name, or null when the
+    ///     URL already names the endpoint the hint would suggest. The suggestion keeps the path the caller gave, less the
+    ///     canvas page or the endpoint's own path, so a console served under a base path such as
+    ///     <c>https://host/bobcat</c> is suggested as <c>https://host/bobcat/api/event-model</c> and not as the host alone.
+    /// </summary>
+    internal static string? NotFoundHintFor(Uri monitor)
+    {
+        var path = monitor.AbsolutePath.TrimEnd('/');
+
+        // The console's base path: what comes before its endpoint (or a named source under it), else before the
+        // canvas page, else the whole path the caller gave
+        var basePath = path;
+        var endpoint = path.IndexOf(EventModelEndpointPath, StringComparison.OrdinalIgnoreCase);
+        if (endpoint >= 0 && (path.Length == endpoint + EventModelEndpointPath.Length || path[endpoint + EventModelEndpointPath.Length] == '/'))
+        {
+            basePath = path[..endpoint];
+        }
+        else if (path.EndsWith(CanvasPagePath, StringComparison.OrdinalIgnoreCase))
+        {
+            basePath = path[..^CanvasPagePath.Length];
+        }
+
+        var endpointPath = basePath + EventModelEndpointPath;
+        if (path.Equals(endpointPath, StringComparison.OrdinalIgnoreCase)) return null;
+
+        var authority = monitor.GetLeftPart(UriPartial.Authority);
+
+        // Only an address with no path gets the endpoint's path added, so a console under a base path is named in full
+        return basePath.Length == 0
+            ? $"--url takes the console's address, such as {authority}, or the full URL of its Event Model endpoint, such as {authority}{endpointPath}."
+            : $"--url takes the full URL of the Event Model endpoint of a console served under a base path, such as {authority}{endpointPath}.";
+    }
+
     public override async Task<bool> Execute(EventModelInput input)
     {
         if (input.Validate() is { } problem)
@@ -380,6 +440,8 @@ public class EventModelCommand : JasperFxAsyncCommand<EventModelInput>
                 Console.WriteLine($"'{input.UrlFlag}' is not a valid absolute http:// or https:// URL.");
                 return false;
             }
+
+            monitor = EndpointOf(monitor);
         }
 
         var jsonPath = input.ResolveJsonPath();
@@ -534,6 +596,12 @@ public class EventModelCommand : JasperFxAsyncCommand<EventModelInput>
                 if (body.IsNotEmpty())
                 {
                     Console.WriteLine(body.Trim());
+                }
+
+                // GH-6507: a 404 from a path of the caller's own is most likely the wrong path
+                if (response.StatusCode == System.Net.HttpStatusCode.NotFound && NotFoundHintFor(monitor) is { } hint)
+                {
+                    Console.WriteLine(hint);
                 }
 
                 return false;

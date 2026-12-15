@@ -19,6 +19,14 @@ internal delegate Task<bool> SagaDocumentStorageProbe(IDocumentReadOperations se
     CancellationToken ct);
 
 /// <summary>
+///     GH-6534 / GH-6535. The tenants, never the default one, whose documents of <paramref name="sagaType" /> the store
+///     keeps apart in a way Wolverine's message store tenancy does not show: each tenant with conjoined rows of the saga
+///     type in the main database, or each tenant file of a Fisher store with a database per tenant. Answered by the store
+///     without applying schema.
+/// </summary>
+internal delegate Task<IReadOnlyList<string>> SagaDocumentTenants(Type sagaType, CancellationToken ct);
+
+/// <summary>
 ///     GH-5142. The <see cref="ISagaStoreDiagnostics" /> for a document store integration — Marten, Polecat or
 ///     Fisher — written once over the store-agnostic JasperFx document contracts
 ///     (<see cref="IDocumentSessionFactory" />, <see cref="IDocumentReadOperations" /> and
@@ -37,7 +45,8 @@ internal delegate Task<bool> SagaDocumentStorageProbe(IDocumentReadOperations se
 ///     catch-all document stores — so a host that also runs EF Core sagas does not see them listed twice.
 ///     </para>
 /// </remarks>
-internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaIdleDiagnostics, ISagaRetentionSweeper
+internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaIdleDiagnostics,
+    ISagaRetentionSweeper, ISagaKnownTenants
 {
     private readonly IWolverineRuntime _runtime;
     private readonly IDocumentSessionFactory _sessions;
@@ -80,6 +89,126 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
     /// </summary>
     internal SagaDocumentStorageProbe? StorageProbe { get; init; }
 
+    /// <summary>
+    ///     GH-6513. Whether the store has a default tenant to open a session for. Marten and Polecat turn
+    ///     <c>DefaultTenantUsageEnabled</c> off for every database-per-tenant style, and an application may turn it off
+    ///     for conjoined tenancy; then a session without a tenant is refused, and no saga belongs to the default tenant.
+    ///     <see cref="CountSagasAsync" /> then refuses the default tenant's count as one it cannot take, which the
+    ///     durability metrics sweep leaves out, instead of failing on the store's refusal. Each store integration
+    ///     supplies it from its own options; true when it does not.
+    /// </summary>
+    internal bool HasDefaultTenant { get; init; } = true;
+
+    /// <summary>
+    ///     GH-6540. Whether a named tenant scopes a read of a saga type to that tenant's sagas: true when the store keeps a
+    ///     database per tenant, or keeps the saga type's documents conjoined. A store without tenancy for the saga type
+    ///     answers a session for any tenant with every saga, so the queries, reads and counts refuse a named tenant there
+    ///     rather than answer with an unfiltered result. Each store integration supplies it; without one every tenant is
+    ///     taken as scoped, as before.
+    /// </summary>
+    internal Func<Type, bool>? ScopesTenants { get; init; }
+
+    /// <summary>
+    ///     GH-6534 / GH-6535. The tenants the store keeps apart without a message database of their own, which the saga
+    ///     count and retention sweeps visit as well as the message store's (<see cref="ISagaKnownTenants" />). Each store
+    ///     integration supplies it; without one there are none.
+    /// </summary>
+    internal SagaDocumentTenants? KnownTenants { get; init; }
+
+    private bool canScopeToTenant(Type sagaType) => ScopesTenants?.Invoke(sagaType) ?? true;
+
+    private string noDefaultTenant(Type sagaType)
+        => $"{_storeName} has no default tenant (it keeps a database per tenant, or DefaultTenantUsageEnabled is off), so no {sagaType.FullNameInCode()} saga belongs to it";
+
+    private string noTenancy(Type sagaType, string tenant)
+        => $"{_storeName} keeps {sagaType.FullNameInCode()} sagas in one database and not conjoined, so it cannot tell tenant '{tenant}'s sagas from any other's";
+
+    /// <summary>
+    ///     GH-6539 / GH-6540. The tenant a query or idle query of <paramref name="sagaType" /> reads, normalized to null for
+    ///     the default tenant. No tenant on a store without a default tenant, and a named tenant on a store without tenancy
+    ///     for the saga type, are refused on <see cref="DocumentQueryOptions.TenantId" />.
+    /// </summary>
+    private string? queryTenantFor(Type sagaType, string? tenantId)
+    {
+        var tenant = SagaTermination.TenantOf(tenantId);
+        if (tenant == null)
+        {
+            if (!HasDefaultTenant)
+            {
+                throw new DocumentCriteriaNotSupportedException(nameof(DocumentQueryOptions.TenantId),
+                    noDefaultTenant(sagaType) + "; query a named tenant");
+            }
+
+            return null;
+        }
+
+        if (!canScopeToTenant(sagaType))
+        {
+            throw new DocumentCriteriaNotSupportedException(nameof(DocumentQueryOptions.TenantId), noTenancy(sagaType, tenant));
+        }
+
+        return tenant;
+    }
+
+    /// <summary>
+    ///     GH-6539 / GH-6540. The tenant a read of one saga acts on, normalized to null for the default tenant, refused
+    ///     with <see cref="NotSupportedException" /> by the same rules as <see cref="queryTenantFor" />.
+    /// </summary>
+    private string? readTenantFor(Type sagaType, string? tenantId)
+    {
+        var tenant = SagaTermination.TenantOf(tenantId);
+        if (tenant == null)
+        {
+            if (!HasDefaultTenant) throw new NotSupportedException(noDefaultTenant(sagaType) + ". Read the saga of a named tenant.");
+            return null;
+        }
+
+        if (!canScopeToTenant(sagaType)) throw new NotSupportedException(noTenancy(sagaType, tenant) + ".");
+        return tenant;
+    }
+
+    public Task<IReadOnlyList<string>> KnownTenantsAsync(string sagaTypeName, CancellationToken ct)
+        => sagaIndex().TryGetValue(sagaTypeName, out var entry)
+            ? knownTenantsAsync(entry.SagaType, ct)
+            : Task.FromResult<IReadOnlyList<string>>([]);
+
+    private async Task<IReadOnlyList<string>> knownTenantsAsync(Type sagaType, CancellationToken ct)
+    {
+        IEnumerable<string?> tenants = KnownTenants == null ? [] : await KnownTenants(sagaType, ct).ConfigureAwait(false);
+
+        // GH-6579. An ancillary store's own tenant databases. The count sweep of the main message database is the only
+        // one that counts this store's sagas (an ancillary store's databases carry none, see SagaCountSweep), so each
+        // tenant kept in one of them is a tenant the main database's sweep counts for this store's saga types
+        if (_ancillaryStoreType != null && canScopeToTenant(sagaType))
+        {
+            tenants = tenants.Concat(SagaCountSweep.AllTenantsCounted(_runtime, _ancillaryStoreType));
+        }
+
+        return tenants.Where(x => SagaTermination.TenantOf(x) != null).Select(x => x!).Distinct().ToArray();
+    }
+
+    /// <summary>
+    ///     GH-6533. The tenants the retention sweep visits for <paramref name="sagaType" />: every tenant the saga count
+    ///     sweep counts across the message databases (<see cref="SagaCountSweep.AllTenantsCounted(IWolverineRuntime, Type)" />)
+    ///     of this store's message store, plus the tenants the store keeps apart without a database of their own, less the
+    ///     default tenant of a store that has none.
+    /// </summary>
+    private async Task<IReadOnlyList<string?>> retentionTenantsAsync(Type sagaType, CancellationToken ct)
+    {
+        // A store without tenancy for the saga type keeps every tenant's sagas where the default tenant's are
+        if (!canScopeToTenant(sagaType)) return HasDefaultTenant ? [null] : [];
+
+        // An ancillary store's tenancy is its own, not the main message store's: GH-6579, its own tenant databases
+        var tenants = SagaCountSweep.AllTenantsCounted(_runtime, _ancillaryStoreType).ToList();
+        foreach (var tenant in await knownTenantsAsync(sagaType, ct).ConfigureAwait(false))
+        {
+            if (!tenants.Contains(tenant)) tenants.Add(tenant);
+        }
+
+        if (!HasDefaultTenant) tenants.Remove(null);
+        return tenants;
+    }
+
     public Task<IReadOnlyList<SagaDescriptor>> GetRegisteredSagasAsync(CancellationToken ct)
     {
         var descriptors = sagaIndex().Values.Select(x => x.SagaType).Distinct()
@@ -106,10 +235,12 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
     {
         if (!sagaIndex().TryGetValue(sagaTypeName, out var entry)) return null;
 
+        // GH-6539 / GH-6540
+        var tenant = readTenantFor(entry.SagaType, tenantId);
+
         var coercedId = coerceIdentity(identity, entry.IdType);
         if (coercedId is null) return null;
 
-        var tenant = SagaTermination.TenantOf(tenantId);
         await using var session = tenant == null ? _sessions.QuerySession() : _sessions.QuerySession(tenant);
 
         // The saga type is only known at runtime, so close the generic load over it. Every store overrides
@@ -148,12 +279,20 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
     }
 
     public SagaQueryCapabilities GetQueryCapabilities(string sagaTypeName)
-        => sagaIndex().TryGetValue(sagaTypeName, out var owned) && !isLiveEventSourced(owned.SagaType)
-            ? DocumentQueryCriteria.IsAvailable
-                ? SagaQueryCapabilities.Full
-                : SagaQueryCapabilities.PagingOnly(
-                    "Saga filters and orderings need runtime code generation, which is unavailable in a Native AOT process.")
-            : SagaQueryCapabilities.None;
+    {
+        if (!sagaIndex().TryGetValue(sagaTypeName, out var owned) || isLiveEventSourced(owned.SagaType))
+        {
+            return SagaQueryCapabilities.None;
+        }
+
+        var capabilities = DocumentQueryCriteria.IsAvailable
+            ? SagaQueryCapabilities.Full
+            : SagaQueryCapabilities.PagingOnly(
+                "Saga filters and orderings need runtime code generation, which is unavailable in a Native AOT process.");
+
+        // GH-6540
+        return capabilities with { CanScopeToTenant = canScopeToTenant(owned.SagaType) };
+    }
 
     [UnconditionalSuppressMessage("AOT", "IL3050",
         Justification = "Runs in a native image. Saga state types are classes rooted by handler discovery, and a generic method closed over a reference type shares canonical code, so no new native code is needed. Same suppression the Marten-only copy carried (GH-5142).")]
@@ -168,21 +307,32 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
     public async Task<SagaQueryResult> QuerySagasAsync(string sagaTypeName, DocumentQueryOptions options,
         bool includeCompleted, CancellationToken ct)
     {
-        var (pageNumber, pageSize) = SagaQueryCriteria.Page(options);
-        SagaQueryCriteria.RefuseCriteria(options, GetQueryCapabilities(sagaTypeName));
+        // GH-6514: a tenant's sagas are queried with a session for that tenant, as ReadSagaAsync (GH-6336) and
+        // CountSagasAsync (GH-6426) read them: the tenant's own database under database-per-tenant tenancy, the
+        // tenant's rows under conjoined tenancy. A store with a database per tenant has no default tenant, so without
+        // this its sagas could not be listed at all. AllTenants is still refused
+        var (tenantId, rest) = SagaQueryCriteria.TakeTenant(options);
+
+        var (pageNumber, pageSize) = SagaQueryCriteria.Page(rest);
+        SagaQueryCriteria.RefuseCriteria(rest, GetQueryCapabilities(sagaTypeName));
         if (!sagaIndex().TryGetValue(sagaTypeName, out var entry))
         {
             return SagaQueryResult.Empty(pageNumber, pageSize);
         }
 
-        await using var session = _sessions.QuerySession();
+        // GH-6539: no tenant on a store with no default tenant is refused, rather than failing on the store's refusal.
+        // GH-6540: a named tenant on a store without tenancy for the saga type is refused, rather than answered with
+        // every tenant's sagas
+        var tenant = queryTenantFor(entry.SagaType, tenantId);
+
+        await using var session = tenant == null ? _sessions.QuerySession() : _sessions.QuerySession(tenant);
 
         var helper = typeof(DocumentStoreSagaStoreDiagnostics)
             .GetMethod(nameof(querySagasAsync), BindingFlags.Static | BindingFlags.NonPublic)!
             .MakeGenericMethod(entry.SagaType);
 
         var task = (Task<SagaQueryResult>)helper.Invoke(null,
-            [session, entry.SagaType, options, includeCompleted, pageNumber, pageSize, ct])!;
+            [session, entry.SagaType, rest, includeCompleted, pageNumber, pageSize, ct])!;
         return await task.ConfigureAwait(false);
     }
 
@@ -230,7 +380,9 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
         => CompleteSagaAsync(sagaTypeName, identity, reason, null, ct);
 
     // GH-6336. Every document store opens a session for a tenant, under conjoined and database-per-tenant tenancy alike
-    public bool SupportsSagaCompletion(string sagaTypeName, string? tenantId) => SupportsSagaCompletion(sagaTypeName);
+    // GH-6539: but there is no default tenant's saga to complete on a store without a default tenant
+    public bool SupportsSagaCompletion(string sagaTypeName, string? tenantId)
+        => SupportsSagaCompletion(sagaTypeName) && (HasDefaultTenant || SagaTermination.TenantOf(tenantId) != null);
 
     [UnconditionalSuppressMessage("AOT", "IL3050",
         Justification = "Saga state types are classes rooted by handler discovery, and a generic method closed over a reference type shares canonical code.")]
@@ -240,6 +392,12 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
         if (!SupportsSagaCompletion(sagaTypeName)) throw SagaTermination.NotSupported(sagaTypeName, _storeName);
         var tenant = SagaTermination.TenantOf(tenantId);
         var entry = sagaIndex()[sagaTypeName];
+
+        // GH-6539
+        if (tenant == null && !HasDefaultTenant)
+        {
+            throw new NotSupportedException(noDefaultTenant(entry.SagaType) + ". Complete the saga of a named tenant.");
+        }
 
         var coercedId = coerceIdentity(identity, entry.IdType);
         if (coercedId is null)
@@ -269,13 +427,19 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
         // An archived stream ([ArchiveWhenCompleted]) is out of FetchForWriting's sight on some stores, though its
         // completed snapshot is still there to read
         if (outcome == SagaTerminationOutcome.NotFound && entry.SagaType.CanBeCastTo<EventSourcedSaga>() &&
-            await ReadSagaAsync(sagaTypeName, coercedId, tenant, ct).ConfigureAwait(false) is { IsCompleted: true })
+            await ReadSagaAsync(sagaTypeName, coercedId, readableTenant(entry.SagaType, tenant), ct)
+                .ConfigureAwait(false) is { IsCompleted: true })
         {
             outcome = SagaTerminationOutcome.AlreadyCompleted;
         }
 
         return SagaTerminationResult.For(entry.SagaType, identity, outcome);
     }
+
+    // GH-6540: a read refuses a named tenant the store cannot scope to, where a completion does not, and every tenant's
+    // saga is read where the default tenant's is
+    private string? readableTenant(Type sagaType, string? tenant)
+        => tenant != null && !canScopeToTenant(sagaType) ? null : tenant;
 
     private static async Task<SagaTerminationOutcome> completeDocumentAsync<TSaga>(IDocumentSessionFactory sessions,
         object id, bool retained, string? tenant, CancellationToken ct) where TSaga : Saga
@@ -311,9 +475,6 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
     // GH-5558: Saga.LastModified is a member of every saga document (Marten also maps it onto mt_last_modified), so
     // the idle queries are plain LINQ over the saga type
 
-    private const string TenantRefusal =
-        "Idle saga queries on a document store read the default tenant's sagas only.";
-
     public bool SupportsIdleQueries(string sagaTypeName)
         => sagaIndex().TryGetValue(sagaTypeName, out var entry) && entry.SagaType.CanBeCastTo<Saga>();
 
@@ -322,11 +483,12 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
     public async Task<long> CountIdleSagasAsync(string sagaTypeName, DateTimeOffset modifiedBefore, string? tenantId,
         CancellationToken ct)
     {
-        SagaQueryCriteria.RefuseTenant(tenantId, TenantRefusal);
         if (!SupportsIdleQueries(sagaTypeName)) return 0;
         var entry = sagaIndex()[sagaTypeName];
 
-        await using var session = _sessions.QuerySession();
+        // GH-6533: a tenant's idle sagas are counted with a session for the tenant, as QuerySagasAsync reads them
+        var tenant = queryTenantFor(entry.SagaType, tenantId);
+        await using var session = tenant == null ? _sessions.QuerySession() : _sessions.QuerySession(tenant);
         var task = (Task<long>)typeof(DocumentStoreSagaStoreDiagnostics)
             .GetMethod(nameof(countIdleAsync), BindingFlags.Static | BindingFlags.NonPublic)!
             .MakeGenericMethod(entry.SagaType)
@@ -361,6 +523,17 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
         }
 
         var tenant = SagaTermination.TenantOf(tenantId);
+        if (tenant == null && !HasDefaultTenant)
+        {
+            throw new NotSupportedException(noDefaultTenant(entry.SagaType) + ". Count the sagas of a named tenant.");
+        }
+
+        // GH-6540: never every tenant's sagas counted as one tenant's
+        if (tenant != null && !canScopeToTenant(entry.SagaType))
+        {
+            throw new DocumentCriteriaNotSupportedException(nameof(DocumentQueryOptions.TenantId), noTenancy(entry.SagaType, tenant));
+        }
+
         await using var session = tenant == null ? _sessions.QuerySession() : _sessions.QuerySession(tenant);
 
         // GH-6429: a saga type that has never been stored has no table yet, and counting must neither create one nor
@@ -398,23 +571,33 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
     {
         if (!sagaType.CanBeCastTo<Saga>() || !sagaIndex().ContainsKey(sagaType.FullName!)) return 0;
 
-        // GH-5415: an event-sourced saga's stream is archived, never deleted, and its snapshot removed
-        if (sagaType.CanBeCastTo<EventSourcedSaga>())
+        // GH-6533: each tenant's sagas, in a session for the tenant: the tenant's own database under database-per-tenant
+        // tenancy, the tenant's rows under conjoined tenancy. A session without a tenant saw only the default tenant's,
+        // and failed on a store that has none
+        long deleted = 0;
+        foreach (var tenant in await retentionTenantsAsync(sagaType, ct).ConfigureAwait(false))
         {
-            return await archiveCompletedAsync(sagaType, completedBefore, ct).ConfigureAwait(false);
+            // GH-5415: an event-sourced saga's stream is archived, never deleted, and its snapshot removed
+            if (sagaType.CanBeCastTo<EventSourcedSaga>())
+            {
+                deleted += await archiveCompletedAsync(sagaType, completedBefore, tenant, ct).ConfigureAwait(false);
+                continue;
+            }
+
+            var task = (Task<long>)typeof(DocumentStoreSagaStoreDiagnostics)
+                .GetMethod(nameof(deleteCompletedAsync), BindingFlags.Static | BindingFlags.NonPublic)!
+                .MakeGenericMethod(sagaType)
+                .Invoke(null, [_sessions, completedBefore, tenant, ct])!;
+            deleted += await task.ConfigureAwait(false);
         }
 
-        var task = (Task<long>)typeof(DocumentStoreSagaStoreDiagnostics)
-            .GetMethod(nameof(deleteCompletedAsync), BindingFlags.Static | BindingFlags.NonPublic)!
-            .MakeGenericMethod(sagaType)
-            .Invoke(null, [_sessions, completedBefore, ct])!;
-        return await task.ConfigureAwait(false);
+        return deleted;
     }
 
     private static async Task<long> deleteCompletedAsync<TSaga>(IDocumentSessionFactory sessions,
-        DateTimeOffset completedBefore, CancellationToken ct) where TSaga : Saga
+        DateTimeOffset completedBefore, string? tenant, CancellationToken ct) where TSaga : Saga
     {
-        await using var session = sessions.LightweightSession();
+        await using var session = tenant == null ? sessions.LightweightSession() : sessions.LightweightSession(tenant);
         var count = await SagaCompletionQueries.CompletedBefore(session.Query<TSaga>(), completedBefore)
             .CountAsync(ct).ConfigureAwait(false);
         if (count == 0) return 0;
@@ -430,14 +613,15 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
         DocumentQueryOptions options, CancellationToken ct)
     {
         var (tenantId, rest) = SagaQueryCriteria.TakeTenant(options);
-        SagaQueryCriteria.RefuseTenant(tenantId, TenantRefusal);
 
         var (pageNumber, pageSize) = SagaQueryCriteria.Page(rest);
         SagaQueryCriteria.RefuseCriteria(rest, GetQueryCapabilities(sagaTypeName));
         if (!SupportsIdleQueries(sagaTypeName)) return SagaQueryResult.Empty(pageNumber, pageSize);
         var entry = sagaIndex()[sagaTypeName];
 
-        await using var session = _sessions.QuerySession();
+        // GH-6533: a tenant's sagas, with a session for the tenant
+        var tenant = queryTenantFor(entry.SagaType, tenantId);
+        await using var session = tenant == null ? _sessions.QuerySession() : _sessions.QuerySession(tenant);
         var task = (Task<SagaQueryResult>)typeof(DocumentStoreSagaStoreDiagnostics)
             .GetMethod(nameof(queryByLastModifiedAsync), BindingFlags.Static | BindingFlags.NonPublic)!
             .MakeGenericMethod(entry.SagaType)

@@ -341,7 +341,8 @@ public partial class HttpChain
             $"Could not find a public static method '{methodName}' returning {returnType.FullNameInCode()} on endpoint types: {handlerTypes.Select(t => t.FullNameInCode()).Join(", ")}");
     }
 
-    private sealed record NormalizedResponseMetadata(int StatusCode, Type? Type, IEnumerable<string> ContentTypes)
+    private sealed record NormalizedResponseMetadata(int StatusCode, Type? Type, IEnumerable<string> ContentTypes,
+        string? Description = null)
     {
         // if an attribute doesn't specific the content type, conform with OpenAPI internals and infer.
         public IEnumerable<string> GetContentTypes()
@@ -371,7 +372,7 @@ public partial class HttpChain
 
         var responseMetadata = Endpoint.Metadata
             .OfType<IProducesResponseTypeMetadata>()
-            .Select(x=> new NormalizedResponseMetadata(x.StatusCode, x.Type, x.ContentTypes));
+            .Select(x=> new NormalizedResponseMetadata(x.StatusCode, x.Type, x.ContentTypes, x.Description));
 
         // Attributes take priority over computed metadata
         var responseTypes = attributeMetadata.Concat(responseMetadata).GroupBy(x => x.StatusCode);
@@ -389,7 +390,10 @@ public partial class HttpChain
                     {
                         MediaType = x
                     }).ToList(),
-                Type = responseType
+                Type = responseType,
+
+                // GH-6575. Such as what a 202 from a request deferred to a message means, and its Location header
+                Description = responseTypeMetadata.Select(x => x.Description).FirstOrDefault(x => x != null)
             };
 
             apiDescription.SupportedResponseTypes.Add(apiResponseType);

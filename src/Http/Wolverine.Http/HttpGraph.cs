@@ -342,8 +342,38 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
 
     internal bool ThrowWhenClaimInTransactionFallsBack { get; private set; }
 
+    /// <summary>GH-6575. The error policies declared in <c>MapWolverineEndpoints()</c></summary>
+    internal Wolverine.ErrorHandling.FailureRuleCollection? HttpFailures { get; private set; }
+
+    /// <summary>GH-6575. See <see cref="WolverineHttpOptions.RetryBudget" /></summary>
+    internal TimeSpan RetryBudget { get; private set; } = WolverineHttpOptions.DefaultRetryBudget;
+
+    /// <summary>GH-6575. See <see cref="WolverineHttpOptions.ApplyGlobalErrorPolicies" /></summary>
+    internal bool ApplyGlobalErrorPolicies { get; private set; } = true;
+
+    /// <summary>
+    ///     GH-6575. At startup, once the message handlers are known, check every endpoint's error policy continuations
+    /// </summary>
+    internal void AssertErrorPolicyContinuations(IWolverineRuntime runtime)
+    {
+        if (DynamicCodeBuilder.WithinCodegenCommand) return;
+
+        foreach (var chain in _chains) chain.AssertErrorPolicyContinuations(runtime);
+    }
+
     public void DiscoverEndpoints(WolverineHttpOptions wolverineHttpOptions)
     {
+        // GH-6575. Before the chains are built, so the endpoints' own rules can be read against them
+        HttpFailures = wolverineHttpOptions.Failures;
+        RetryBudget = wolverineHttpOptions.RetryBudget;
+        ApplyGlobalErrorPolicies = wolverineHttpOptions.ApplyGlobalErrorPolicies;
+        HttpErrorPolicies.AssertHttpMeaning(wolverineHttpOptions.Failures, "MapWolverineEndpoints()");
+        HttpErrorPolicies.AssertNoDeferral(wolverineHttpOptions.Failures, "MapWolverineEndpoints()");
+        if (ApplyGlobalErrorPolicies)
+        {
+            HttpErrorPolicies.AssertNoDeferral(_options.HandlerGraph.Failures, "opts.Policies");
+        }
+
         Paging = wolverineHttpOptions.Paging;
         DefaultDuplicateStatusCode = wolverineHttpOptions.DefaultDuplicateStatusCode;
         DefaultClaimInTransaction = wolverineHttpOptions.DefaultClaimInTransaction;
@@ -414,7 +444,17 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
         var policies = _options.Policies.OfType<IChainPolicy>();
         foreach (var policy in policies) policy.Apply(_chains, Rules, Container);
 
-        foreach (var policy in wolverineHttpOptions.Policies) policy.Apply(_chains, Rules, Container);
+        foreach (var policy in wolverineHttpOptions.Policies)
+        {
+            // GH-6547. With the header applied to every endpoint, the message-context frame already writes the
+            // RequestIdMiddleware.Apply() call (MessageBusSource), so the policy would only emit it a second time
+            if (policy is RequestIdPolicy && ApplyCorrelationIdHeaderToAllEndpoints) continue;
+
+            policy.Apply(_chains, Rules, Container);
+        }
+
+        // GH-6575. Once every policy has had its say, and before the OpenAPI metadata is built
+        foreach (var chain in _chains) chain.ResolveErrorPolicies(logger);
 
         // GH-6284. The generated status endpoints, once the starting routes are final
         addOperationStatusEndpoints(wolverineHttpOptions, routePrefixPolicy);

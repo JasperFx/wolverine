@@ -82,7 +82,13 @@ public interface ISagaStoreDiagnostics
     /// A storage that cannot honour a criterion throws <see cref="DocumentCriteriaNotSupportedException"/>;
     /// it never returns an unfiltered page. An unknown saga type reads as an empty page. Default-implemented
     /// so that a storage built against an older Wolverine still loads: the default throws
-    /// <see cref="NotSupportedException"/>.
+    /// <see cref="NotSupportedException"/>. GH-6514 / GH-6540: <see cref="DocumentQueryOptions.TenantId"/> reads the
+    /// tenant's sagas where <see cref="ReadSagaAsync(string, object, string?, CancellationToken)"/> reads them, on every
+    /// storage that can scope to a tenant (<see cref="SagaQueryCapabilities.CanScopeToTenant"/>): the document stores
+    /// (Marten, Polecat, Fisher) under database-per-tenant or conjoined tenancy, the lightweight RDBMS tables under
+    /// database-per-tenant message storage, and EF Core under Wolverine-managed multi-tenancy. A storage that cannot
+    /// scope to a tenant refuses one rather than answer with every tenant's sagas. GH-6539: a document store with no
+    /// default tenant refuses a query that names none.
     /// </remarks>
     Task<SagaQueryResult> QuerySagasAsync(string sagaTypeName, DocumentQueryOptions options, CancellationToken ct)
         => throw new NotSupportedException($"{GetType().FullName} does not support querying saga instances.");

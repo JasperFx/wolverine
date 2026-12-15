@@ -23,7 +23,11 @@ builder.Services.AddMarten(opts =>
         ?? "Host=localhost;Port=5433;Database=cqrs_minimal_api;Username=postgres;Password=postgres";
 
     opts.Connection(connectionString);
-    opts.DatabaseSchemaName = "cqrs_demo";
+    // GH-6592: a schema of its own, not "cqrs_demo". The CritterStackSamples repository's CqrsMinimalApi uses
+    // "cqrs_demo" in the same cqrs_minimal_api database on the same Postgres (5433), with an int-keyed Student and
+    // numeric revisions, so whichever of the two ran last left a cqrs_demo.mt_doc_student the other cannot migrate
+    // onto ("column "id" cannot be cast automatically to type uuid").
+    opts.DatabaseSchemaName = "bobcat_cqrs_minimal_api";
 
     // Student is Guid-keyed (the RESTful API expects Guid ids per the spec);
     // Marten's default Guid identity is fine here. UseNumericRevisions / HiLo

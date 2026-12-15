@@ -928,50 +928,43 @@ This is only needed for the **identity-less** case. An aggregate that carries an
 
 The `[BoundaryAggregate]` marker comes from JasperFx.Events / JasperFx.Events.SourceGenerator 2.0 and later ([jasperfx#324](https://github.com/JasperFx/jasperfx/issues/324)). See the [Polecat DCB documentation](https://polecat.jasperfx.net/events/dcb) for the canonical attribute reference; the note here covers the Wolverine handler-side workflow.
 
-### Using the `[BoundaryModel]` Attribute
+### Using the `[DcbModel]` Attribute
 
-The `[BoundaryModel]` attribute on a handler parameter triggers the DCB workflow. Your handler class must include a `Load()` (or `LoadAsync()`, `Before()`, `BeforeAsync()`) method that returns an `EventTagQuery`:
+The `[DcbModel]` attribute on a handler parameter triggers the DCB workflow. Your handler class must include a `Load()` (or `LoadAsync()`, `Before()`, `BeforeAsync()`) method that returns an `EventTagQuery`:
 
-<!-- snippet: sample_wolverine_dcb_boundary_model_handler -->
-<a id='snippet-sample_wolverine_dcb_boundary_model_handler'></a>
+<!-- snippet: sample_wolverine_dcb_model_handler -->
+<a id='snippet-sample_wolverine_dcb_model_handler'></a>
 ```cs
-public static class BoundaryModelSubscribeStudentHandler
+public static class DcbModelSubscribeStudentHandler
 {
-    public const int MaxCoursesPerStudent = 3;
-
-    public static EventTagQuery Load(BoundaryModelSubscribeStudentToCourse command)
+    public static EventTagQuery Load(DcbModelSubscribeStudentToCourse command)
         => EventTagQuery
             .For(command.CourseId)
-            .AndEventsOfType<CourseCreated, CourseCapacityChanged, StudentSubscribedToCourse, StudentUnsubscribedFromCourse>()
+            .AndEventsOfType<CourseCreated, CourseCapacityChanged, StudentSubscribedToCourse,
+                StudentUnsubscribedFromCourse>()
             .Or(command.StudentId)
             .AndEventsOfType<StudentEnrolledInFaculty, StudentSubscribedToCourse, StudentUnsubscribedFromCourse>();
 
     public static StudentSubscribedToCourse Handle(
-        BoundaryModelSubscribeStudentToCourse command,
-        [BoundaryModel]
-        SubscriptionState state)
+        DcbModelSubscribeStudentToCourse command,
+        [DcbModel] SubscriptionState state)
     {
         if (state.StudentId == null)
             throw new InvalidOperationException("Student with given id never enrolled the faculty");
 
-        if (state.CoursesStudentSubscribed >= MaxCoursesPerStudent)
-            throw new InvalidOperationException("Student subscribed to too many courses");
-
         if (state.CourseId == null)
             throw new InvalidOperationException("Course with given id does not exist");
-
-        if (state.StudentsSubscribedToCourse >= state.CourseCapacity)
-            throw new InvalidOperationException("Course is fully booked");
-
-        if (state.AlreadySubscribed)
-            throw new InvalidOperationException("Student already subscribed to this course");
 
         return new StudentSubscribedToCourse(FacultyId.Default, command.StudentId, command.CourseId);
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Dcb/University/BoundaryModelSubscribeStudentToCourse.cs#L8-L43' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_dcb_boundary_model_handler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Dcb/agnostic_dcb_model.cs#L148-L174' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_wolverine_dcb_model_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+`[DcbModel]` lives in Wolverine core and works the same on Marten, Polecat and Fisher. `[BoundaryModel]`, from
+`Wolverine.Polecat` (and its Marten and Fisher twins), is the older, store-specific spelling of the same attribute.
+It still works, but prefer `[DcbModel]` in new code.
 
 The `EventTagQuery` uses a fluent API to define which events to load:
 
@@ -988,7 +981,7 @@ For more control over event appending, you can accept `IEventBoundary<T>` as a p
 ```cs
 public static void Handle(
     SubscribeStudentToCourse command,
-    [BoundaryModel] IEventBoundary<SubscriptionState> boundary)
+    [DcbModel] IEventBoundary<SubscriptionState> boundary)
 {
     var state = boundary.Aggregate;
 
@@ -1008,6 +1001,9 @@ The DCB workflow supports the same return value patterns as the standard aggrega
 - `IEnumerable<object>` or `Events` collections are appended via `boundary.AppendMany()`
 - `IAsyncEnumerable<object>` events are appended one at a time
 - `OutgoingMessages` and `ISideEffect` are handled as cascading messages, not events
+- An `IEvent` tagged at decision time with `AsEvent().WithTag(...)`, an `IEnumerable<IEvent>`, or a `null` `IEvent`
+  <Badge type="tip" text="7.2" />. See [Tagging an event at decision time](/guide/durability/marten/event-sourcing#tagging-an-event-at-decision-time)
+  on the Marten page; it works the same on Polecat.
 
 ### Validation on Boundary Existence
 
@@ -1016,12 +1012,39 @@ Use the `Required` property to enforce that the projected aggregate state is not
 ```cs
 public static StudentSubscribedToCourse Handle(
     SubscribeStudentToCourse command,
-    [BoundaryModel(Required = true)] SubscriptionState state)
+    [DcbModel(Required = true)] SubscriptionState state)
 {
     // state is guaranteed to be non-null
     // ...
 }
 ```
+
+### Reading a Boundary Model without Writing <Badge type="tip" text="7.2" />
+
+A GET endpoint or query handler that only reads a boundary model uses `[ReadDcbModel]` rather than `[BoundaryModel]` or
+`[DcbModel]`. The `Load()` method returning an `EventTagQuery` is the same; Polecat folds the matching events with
+`AggregateByTagsAsync<T>()` instead of opening the boundary with `FetchForWritingByTags<T>()`, so there is no
+transaction and nothing is appended, and no match is a 404 (described in OpenAPI) for a required model:
+
+<!-- snippet: sample_read_dcb_model_get_endpoint -->
+<a id='snippet-sample_read_dcb_model_get_endpoint'></a>
+```cs
+public static class MartenRoomAvailabilityEndpoint
+{
+    public static EventTagQuery Load(Guid roomId)
+        => EventTagQuery.For(new RoomId(roomId)).AndEventsOfType<RoomOpened, RoomBooked>();
+
+    // No session, no async: the read happens before this runs, and no match is a 404
+    [WolverineGet("/marten/rooms/{roomId}/availability")]
+    public static RoomAvailabilityView Get(Guid roomId, [ReadDcbModel] RoomAvailability room)
+        => new(room.Sessions, room.Booked, room.Sessions - room.Booked);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Dcb/ImpliedTags/read_dcb_model_6574.cs#L270-L283' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_read_dcb_model_get_endpoint' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+A `[ReadDcbModel] IReadOnlyList<IEvent>` parameter gets the matching events from `QueryByTagsAsync()`. See
+[Reading a boundary without writing](/guide/handlers/persistence#read-dcb-model) for the details.
 
 ### Implied Tags <Badge type="tip" text="7.0" />
 

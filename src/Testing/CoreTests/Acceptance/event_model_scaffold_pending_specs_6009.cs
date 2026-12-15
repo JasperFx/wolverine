@@ -79,6 +79,9 @@ public class event_model_scaffold_pending_specs_6009 : IDisposable
         }
     }
 
+    // GH-6522: a scaffolded path is written with the platform's separator, a backslash on Windows
+    private static string slashed(string path) => path.Replace('\\', '/');
+
     private static Dictionary<string, string> filesUnder(string directory)
         => Directory.Exists(directory)
             ? Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
@@ -152,7 +155,8 @@ public class event_model_scaffold_pending_specs_6009 : IDisposable
         var request = scaffolder.Requests.Single();
         request.Model.Name.ShouldBe(ModelName);
         request.Model.Slices.Single(SliceScaffolder.IsDeclaredOnly).RejectionReasons.ShouldBe(["Visit is already confirmed"]);
-        request.Plan.Files.Select(x => x.RelativePath).ShouldBe(["Features/Visits/ConfirmVisit.cs", "Features/Visits/Visit.cs"], ignoreOrder: true);
+        // GH-6522: the plan's paths and the report use the platform's separator
+        request.Plan.Files.Select(x => slashed(x.RelativePath)).ShouldBe(["Features/Visits/ConfirmVisit.cs", "Features/Visits/Visit.cs"], ignoreOrder: true);
         request.RootNamespace.ShouldBe("Clinic");
         request.OutputDirectory.ShouldBe(Path.GetFullPath(output));
         request.SpecsDirectory.ShouldBe(Path.GetFullPath(specs));
@@ -161,6 +165,7 @@ public class event_model_scaffold_pending_specs_6009 : IDisposable
         request.Store.ShouldBeNull();
 
         // Reported like every other scaffolded file
+        text = slashed(text);
         text.ShouldContain("WROTE Features/Visits/ConfirmVisit.cs -- ConfirmVisit: scaffolded.");
         text.ShouldContain("WROTE ../Clinic.Specs/Visits/ConfirmVisit.cs -- ConfirmVisit: pending specification 'ConfirmVisit/confirm visit' for the declared slice.");
     }
@@ -191,7 +196,7 @@ public class event_model_scaffold_pending_specs_6009 : IDisposable
         json.RootElement.GetProperty("dryRun").GetBoolean().ShouldBeTrue();
 
         var files = json.RootElement.GetProperty("files").EnumerateArray()
-            .Select(x => (Path: x.GetProperty("path").GetString(), Mode: x.GetProperty("mode").GetString())).ToList();
+            .Select(x => (Path: slashed(x.GetProperty("path").GetString()!), Mode: x.GetProperty("mode").GetString())).ToList();
         files.ShouldContain(("Features/Visits/ConfirmVisit.cs", "write"));
         files.ShouldContain(("../Clinic.Specs/Visits/ConfirmVisit.cs", "write"));
         files.ShouldContain(("../Clinic.Specs/GlobalUsings.cs", "merge"));
@@ -200,6 +205,6 @@ public class event_model_scaffold_pending_specs_6009 : IDisposable
             .Single(x => x.GetProperty("code").GetString() == ScaffoldNoticeCodes.PendingSpec);
         notice.GetProperty("kind").GetString().ShouldBe("Wrote");
         notice.GetProperty("subject").GetString().ShouldBe("ConfirmVisit");
-        notice.GetProperty("path").GetString().ShouldBe("../Clinic.Specs/Visits/ConfirmVisit.cs");
+        slashed(notice.GetProperty("path").GetString()!).ShouldBe("../Clinic.Specs/Visits/ConfirmVisit.cs");
     }
 }

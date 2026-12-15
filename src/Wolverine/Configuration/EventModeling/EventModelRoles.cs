@@ -199,10 +199,14 @@ public static class EventModelRoles
     public static EventModelSliceDescriptor Describe(IChain chain, EventModelSliceSeed seed, EventModelDerivation derivation)
         => derive(chain, seed, derivation).Slice;
 
+    // GH-6568. Two codes for one call, type.Closes(typeof(IStorageAction<>)) over each returned type: the Roslyn analyzer
+    // reports the return value of typedElementOf() / IEnumerator.Current as IL2072, while ILC cannot follow the value
+    // through the array of returned types at all and reports IL2062 for the same line. This used to suppress IL2067,
+    // which neither of them raises here, so ILC's IL2062 reached every Native AOT publish.
     [UnconditionalSuppressMessage("Trimming", "IL2072",
-        Justification = "Handler, message and return types come from handler discovery, which already roots them; Closes() only reads interfaces. Diagnostic surface only.")]
-    [UnconditionalSuppressMessage("Trimming", "IL2067",
-        Justification = "Handler, message and return types come from handler discovery, which already roots them; Closes() only reads interfaces. Diagnostic surface only.")]
+        Justification = "Diagnostic only. Reached at runtime in a native image too, through MessageHandlerDescriptor, but it only describes the chain: Closes() reads the interface list of a handler method's return type, a type the handler's own signature names. Should the trimmer drop an interface, the slice is described less precisely; nothing fails.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2062",
+        Justification = "Diagnostic only. Reached at runtime in a native image too, through MessageHandlerDescriptor, but it only describes the chain: Closes() reads the interface list of a handler method's return type, a type the handler's own signature names. Should the trimmer drop an interface, the slice is described less precisely; nothing fails.")]
     private static (EventModelSliceDescriptor Slice, RoleSet Roles) derive(IChain chain, EventModelSliceSeed seed,
         EventModelDerivation derivation)
     {
@@ -302,68 +306,50 @@ public static class EventModelRoles
             }
         }
 
+        // GH-6553. The pattern, first match wins:
+        //
+        //   1. A declaration: [SlicePattern] on the handler or endpoint method, else on its type. A declared pattern
+        //      always wins, whatever the trigger, and a model that declares the slice's pattern wins over all of this
+        //      in the merge (EventModelSliceAlignment.AlignDeclaredPatterns).
+        //   2. An HTTP GET (or HEAD): a Query, by the verb.
+        //   3. Everything else -- any other HTTP verb, a message handler, a TimeoutMessage, a gRPC RPC: a Command.
+        //
+        // An inbound external system then makes the slice a Translation (WolverineEventModelSource.ApplyExternalSystems),
+        // unless rule 1 declared it otherwise. Automation is never inferred: a handler is an Automation only when
+        // something declares it so. Before 7.2 a message handler left the pattern unclaimed (GH-4387) and was promoted
+        // to Automation when another handler produced its message (GH-6373), and a TimeoutMessage or a cron schedule
+        // was an Automation from its trigger. A model declaring such a slice a Command then needed [SlicePattern] on the
+        // handler as well to silence the disagreement.
         SlicePattern? pattern = SlicePattern.Command;
-        if (seed.IsQuery && !roles.AppendsEvents && roles.EmittedEvents.Count == 0 &&
-            roles.PublishedMessages.Count == 0)
+        if (DeclaredPatternOf(chain) is { } declared)
+        {
+            pattern = declared;
+        }
+        else if (seed.IsQuery)
         {
             // GH-4975 (jasperfx#1003). A read-only trigger is a Query slice, not a View: it READS its
             // response's read model, aggregate or document, it does not produce it. The View that does
             // produce it -- usually a projection -- stays its own slice, and the read on ReadsFrom is what
-            // links the two (EventModelLinkKind.ReadModelRead).
+            // links the two (EventModelLinkKind.ReadModelRead). GH-6553: by the verb alone, so a GET that also
+            // writes is still a Query, and upstream flags the write as a PatternViolation hotspot.
             pattern = SlicePattern.Query;
-            if (seed.ResponseType is { } response && response != typeof(void))
-            {
-                roles.ReadsFrom.Add(readModelOf(response));
-            }
-        }
-        else if (seed.TriggerKind == TriggerKind.JobScheduler)
-        {
-            // A schedule with nobody in the loop is the textbook Automation: "events *or a schedule*
-            // → processor → command / message", in SlicePattern's own words. Derived, not guessed —
-            // the trigger kind says it outright.
-            pattern = SlicePattern.Automation;
-        }
-        else if (seed.TriggerKind == TriggerKind.MessageHandler)
-        {
-            // GH-4387. Pattern is deliberately NOT claimed for a message handler, for the reason
-            // GH-4181 left TriggerLabel unclaimed. An inbound message that appends events is a Command
-            // slice or an Automation slice depending on *why* it arrived — a person asked for it, or
-            // the system reacted to something — and a handler signature cannot tell the two apart.
-            // Claiming Command unconditionally put the Derived rung on a role only a declaration can
-            // fill, where per-role precedence (jasperfx#703) made the guess beat the board and minted
-            // a SourceDisagreement hotspot per automation for the privilege.
-            //
-            // Nothing is lost where the code CAN answer: WolverineEventModelSource.FinishModel still
-            // promotes a slice whose command is an event another slice emits to Automation, and an
-            // inbound external system still makes the slice a Translation. Both claim the role from
-            // evidence rather than from the absence of it.
-            //
-            // GH-4395. ...unless the handler says so itself with [SlicePattern]. A message with no
-            // producer in this model -- one from another service, a hosted service, a controller -- has
-            // no evidence to promote it, and "the code cannot say" is not the same claim as "nobody can
-            // say". Only here, where nothing else answers: every branch above derives the pattern from
-            // the trigger, and a declaration does not contradict what the code does know.
-            pattern = declaredPattern(chain);
-
-            // GH-4975. A handler declared [SlicePattern(SlicePattern.Query)] answers InvokeAsync<T>: what it
-            // returns is the reply, which it READS, not a message it cascades. Only when the handler writes
-            // nothing -- a "query" that appends events keeps them, and upstream flags it as a
-            // PatternViolation hotspot rather than this reader hiding it.
-            if (pattern == SlicePattern.Query && !roles.AppendsEvents && roles.EmittedEvents.Count == 0)
-            {
-                foreach (var reply in roles.PublishedMessages) roles.ReadsFrom.Add(readModelOf(reply));
-                roles.PublishedMessages.Clear();
-            }
         }
 
-        // GH-6373. An HTTP endpoint honours [SlicePattern] on its method, else its endpoint type, as a message
-        // handler does. A route says how a request arrives, not why: an endpoint standing in for a feed from
-        // outside (a clock, a device, a partner system) is a Translation, and one a scheduler calls is an
-        // Automation, though both are POSTs. Without a declaration the route still derives Command, or Query for a
-        // GET that writes nothing.
-        if (seed.TriggerKind == TriggerKind.Http && declaredPattern(chain) is { } declaredForRoute)
+        if (pattern == SlicePattern.Query && seed.TriggerKind == TriggerKind.Http &&
+            seed.ResponseType is { } response && response != typeof(void))
         {
-            pattern = declaredForRoute;
+            roles.ReadsFrom.Add(readModelOf(response));
+        }
+
+        // GH-4975. A handler declared [SlicePattern(SlicePattern.Query)] answers InvokeAsync<T>: what it
+        // returns is the reply, which it READS, not a message it cascades. Only when the handler writes
+        // nothing -- a "query" that appends events keeps them, and upstream flags it as a
+        // PatternViolation hotspot rather than this reader hiding it.
+        if (pattern == SlicePattern.Query && seed.TriggerKind != TriggerKind.Http && !roles.AppendsEvents &&
+            roles.EmittedEvents.Count == 0)
+        {
+            foreach (var reply in roles.PublishedMessages) roles.ReadsFrom.Add(readModelOf(reply));
+            roles.PublishedMessages.Clear();
         }
 
         // GH-4181. TriggerLabel is deliberately NOT claimed here. Every structural fact a derived
@@ -710,6 +696,16 @@ public static class EventModelRoles
             {
                 roles.AddRead(parameterType);
             }
+            else if (parameter.HasAttribute<ReadDcbModelAttribute>())
+            {
+                // GH-6587. [ReadDcbModel] folds its model from the events the tag query matches, for reading only:
+                // no boundary is opened, so it is a read like [ReadModel], never a BoundaryModel. A parameter taking
+                // the matched IReadOnlyList<IEvent> reads events rather than a model, so it names nothing here.
+                if (parameterType != typeof(IReadOnlyList<IEvent>))
+                {
+                    roles.AddRead(Nullable.GetUnderlyingType(parameterType) ?? parameterType);
+                }
+            }
             else if (parameter.HasAttribute<EntityAttribute>())
             {
                 // A loaded entity is a read model the slice reads FROM. GH-4419 routes it to ReadsFrom
@@ -820,7 +816,12 @@ public static class EventModelRoles
     ///     The pattern a <see cref="SlicePatternAttribute" /> declares on the chain's handler method, else on
     ///     its handler type; null when neither does. GH-4395.
     /// </summary>
-    private static SlicePattern? declaredPattern(IChain chain)
+    /// <summary>
+    ///     GH-6553. The <see cref="SlicePattern" /> a chain declares with <see cref="SlicePatternAttribute" />, on a
+    ///     handler or endpoint method, else on its type; null when nothing declares one. A declared pattern always
+    ///     wins over the one the trigger would derive.
+    /// </summary>
+    public static SlicePattern? DeclaredPatternOf(IChain chain)
     {
         foreach (var call in chain.HandlerCalls())
         {

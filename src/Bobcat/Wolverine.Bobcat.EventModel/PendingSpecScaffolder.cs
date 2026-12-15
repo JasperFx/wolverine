@@ -261,7 +261,8 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
         if (planned.Count == 0) return new PendingSpecPlan(specsDirectory, specsNamespace, [], [], notices);
 
-        var generated = EmlangSpecWriter.WriteSkeletons(model, scenarios, known.Namespaces, request.RootNamespace, specsNamespace, request.Store);
+        var generated = EmlangSpecWriter.WriteSkeletons(model, scenarios, known.Namespaces, request.RootNamespace, specsNamespace, request.Store,
+            StringKeyedStreams(request.Model, request.ResolveType, request.StreamIdentity));
 
         // GlobalUsings.cs, TestSupport.cs, then one file per slice with scenarios, in the model's order
         var specs = new List<(PendingSpec, string)>();
@@ -271,6 +272,27 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
         }
 
         return new PendingSpecPlan(specsDirectory, specsNamespace, generated.Files, specs, notices);
+    }
+
+    /// <summary>
+    /// GH-6509: the aggregates whose stream the application keys by a string, as <c>scaffold</c> reads a stream's identity
+    /// (<see cref="SliceScaffolder.StreamKeyOf"/>): a key the command carries, so a skeleton arranges that stream with
+    /// a string, as the handler <c>scaffold</c> writes starts it, rather than with a minted Guid. GH-6531: a store that keys
+    /// streams by a string (<paramref name="streamIdentity"/>) keys every stream nothing else names an identity for.
+    /// </summary>
+    internal static IReadOnlyCollection<string> StringKeyedStreams(EventModelDescriptor model, Func<TypeDescriptor, Type?> resolveType,
+        JasperFx.Events.StreamIdentity? streamIdentity = null)
+    {
+        var aggregates = model.Aggregates.Select(x => x.Type)
+            .Concat(model.Slices.SelectMany(x => x.StartsStream is { } started ? x.AggregateTypes.Append(started) : x.AggregateTypes));
+
+        var keyed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var aggregate in aggregates.DistinctBy(x => x.Name))
+        {
+            if (SliceScaffolder.StreamKeyOf(model, aggregate, resolveType, streamIdentity) == typeof(string)) keyed.Add(aggregate.Name);
+        }
+
+        return keyed;
     }
 
     /// <summary>One slice as the writer reads it, the scenarios it gets, and every type they name.</summary>

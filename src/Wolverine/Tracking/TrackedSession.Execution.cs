@@ -31,6 +31,10 @@ internal partial class TrackedSession
         CorrelationId = parent.CorrelationId;
         _clock = parent.clock;
 
+        // GH-6555. A stage is part of the session it belongs to
+        _ignoreFromBeforeTheSession = parent._ignoreFromBeforeTheSession;
+        _startedAt = parent._startedAt;
+
         Execution = c => func(_primaryLogger, c, _cancellation.Token);
     }
     
@@ -44,6 +48,9 @@ internal partial class TrackedSession
     
     public async Task ExecuteAndTrackAsync()
     {
+        // GH-6555. Before anything can be recorded: an envelope sent before now is from before the session. A stage
+        // keeps the start of the session it belongs to
+        if (_startedAt == DateTimeOffset.MinValue) _startedAt = DateTimeOffset.UtcNow;
         setActiveSession(this);
 
         // GH-5664. Fix the session's clock before anything is recorded against it

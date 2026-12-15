@@ -162,12 +162,29 @@ public static class EmlangSpecWriter
     public static GeneratedSpecs WriteSkeletons(ImportedEventModel model,
         IReadOnlyDictionary<CuratedSlice, IReadOnlyList<ScenarioModel>> scenarios, IReadOnlyList<string> appNamespaces, string ns,
         string? specsNamespace, string? store)
-        => write(null, model, ns, specsNamespace, store, StrongTypedIds.None, ActStyle.Board, new Skeletons(scenarios, appNamespaces), CodeDeclarations.None);
+        => WriteSkeletons(model, scenarios, appNamespaces, ns, specsNamespace, store, []);
 
-    /// <summary>What turns the writer to pending skeletons (GH-6009): the scenarios, and the namespaces their types are in.</summary>
+    /// <inheritdoc cref="WriteSkeletons(ImportedEventModel, IReadOnlyDictionary{CuratedSlice, IReadOnlyList{ScenarioModel}}, IReadOnlyList{string}, string, string?, string?)"/>
+    /// <param name="stringKeyedStreams">
+    /// GH-6509: the streams, by aggregate name, that the application keys by a string: a key the command carries,
+    /// which a specification cannot mint as a Guid. Each is arranged with a string literal (<c>"order-1"</c>); every other
+    /// stream keeps its <c>Guid.CreateVersion7()</c>. <c>scaffold --pending-specs</c> reads them as <c>scaffold</c> does
+    /// (<see cref="SliceScaffolder.StreamKeyOf"/>).
+    /// </param>
+    public static GeneratedSpecs WriteSkeletons(ImportedEventModel model,
+        IReadOnlyDictionary<CuratedSlice, IReadOnlyList<ScenarioModel>> scenarios, IReadOnlyList<string> appNamespaces, string ns,
+        string? specsNamespace, string? store, IReadOnlyCollection<string> stringKeyedStreams)
+        => write(null, model, ns, specsNamespace, store, StrongTypedIds.None, ActStyle.Board,
+            new Skeletons(scenarios, appNamespaces, stringKeyedStreams.ToHashSet(StringComparer.Ordinal)), CodeDeclarations.None);
+
+    /// <summary>
+    /// What turns the writer to pending skeletons (GH-6009): the scenarios, the namespaces their types are in, and the
+    /// streams keyed by a string (GH-6509).
+    /// </summary>
     private sealed record Skeletons(
         IReadOnlyDictionary<CuratedSlice, IReadOnlyList<ScenarioModel>> Scenarios,
-        IReadOnlyList<string> Namespaces);
+        IReadOnlyList<string> Namespaces,
+        IReadOnlySet<string> StringKeyedStreams);
 
     /// <summary>The command a generated file says it came from.</summary>
     private static string toolOf(Skeletons? skeletons) => skeletons is null ? "`write-specs`" : "`scaffold --pending-specs`";
@@ -188,7 +205,11 @@ public static class EmlangSpecWriter
     private static GeneratedSpecs write(EmlangBoard? board, ImportedEventModel model, string ns, string? specsNamespace,
         string? store, StrongTypedIds identities, ActStyle acts, Skeletons? skeletons, CodeDeclarations declared)
     {
-        var context = new Context(model, identities, acts) { Skeleton = skeletons is not null, Declared = declared, Board = board };
+        var context = new Context(model, identities, acts)
+        {
+            Skeleton = skeletons is not null, Declared = declared, Board = board,
+            StringKeyedStreams = skeletons?.StringKeyedStreams ?? new HashSet<string>()
+        };
         context.Declare(model);
         if (board is not null) context.Declare(board);
         var modelName = CSharpModelWriter.Identifiers.Sanitize(model.Model);
@@ -644,6 +665,25 @@ public static class EmlangSpecWriter
         /// example path leans on (a conventional <c>Id</c>, an <c>{Aggregate}Id</c> per stream) do not hold.
         /// </summary>
         public bool Skeleton { get; init; }
+
+        /// <summary>
+        /// GH-6509: the streams a skeleton's application keys by a string (<see cref="Skeletons.StringKeyedStreams"/>);
+        /// empty for a board, whose stubs and locals take their identity types from the board itself.
+        /// </summary>
+        public IReadOnlySet<string> StringKeyedStreams { get; init; } = new HashSet<string>();
+
+        /// <summary>
+        /// The primitive a stream's key is minted as when no strong-typed identifier types it. A skeleton's is
+        /// <c>string</c> for a stream the application keys by a string (GH-6509), else <c>Guid</c>. A board's is the
+        /// board's own identity type for the stream (GH-6530), by the rule Bobcat types the aggregate stub's <c>Id</c>
+        /// and the <c>Id</c> of a command against it with (<see cref="CSharpModelWriter.StreamIdentityType"/>,
+        /// bobcat#957), so a spec whose givens never name the identity still arranges a string-keyed stream with a string.
+        /// </summary>
+        public string StreamKeyOf(string stream)
+        {
+            if (StringKeyedStreams.Contains(stream)) return "string";
+            return Skeleton ? "Guid" : CSharpModelWriter.StreamIdentityType(Model, stream);
+        }
 
         /// <summary>What the application's compiled definitions declare (GH-6075, GH-6077); none when there are none.</summary>
         public CodeDeclarations Declared { get; init; } = CodeDeclarations.None;
@@ -1722,9 +1762,10 @@ public static class EmlangSpecWriter
 
             if (_nothingEmitted)
             {
-                // dcb.events' "then nothing": accepted, and nothing appended
+                // dcb.events' "then nothing": accepted, and nothing appended -- by the cascade, too, for an
+                // automation, whose events come from the command its trigger caused (GH-6556)
                 _lines.Add("ThenTheActSucceeded();");
-                _lines.Add("ThenNoEvents();");
+                _lines.Add(_trigger is not null ? "ThenNothingCaused();" : "ThenNoEvents();");
             }
 
             // An automation's events are appended by the command its trigger caused, so they are read from the
@@ -1776,6 +1817,12 @@ public static class EmlangSpecWriter
             {
                 // A refusal appends nothing, and neither does an act the model expects nothing from
                 _lines.Add("ThenNoEvents();");
+            }
+            else if (acted && _views.Count == 0 && _caused.Count == 0 && !_nothingEmitted && _trigger is not null)
+            {
+                // GH-6556: an automation whose "then" is empty. Its events would be appended by the command its trigger
+                // caused, never by the trigger's own handler, so "nothing" is judged with the cascade included
+                _lines.Add("ThenNothingCaused();");
             }
 
             // The command an automation's trigger caused it to issue
@@ -2074,7 +2121,9 @@ public static class EmlangSpecWriter
             var owner = stream ?? "Stream";
             if (_streams.TryGetValue(owner, out var minted)) return minted;
 
-            var variable = mint(owner, _context.Ids.IdOf(owner) ?? "Guid");
+            // GH-6509 / GH-6530: a stream keyed by a string gets a string, as its handler starts it and as the stub's Id is
+            // typed, whether or not a given event names the identity
+            var variable = mint(owner, _context.Ids.IdOf(owner) ?? (stream is null ? "Guid" : _context.StreamKeyOf(owner)));
             _streams[owner] = variable;
             return variable;
         }

@@ -8,7 +8,7 @@ namespace Wolverine.Attributes;
 ///     Applies an error handling polity to requeue a message if it
 ///     encounters an exception of the designated type
 /// </summary>
-public class RequeueOnAttribute : ModifyHandlerChainAttribute
+public class RequeueOnAttribute : ModifyHandlerChainAttribute, IFailurePolicyAttribute
 {
     private readonly int _attempts;
     private readonly Type _exceptionType;
@@ -20,6 +20,14 @@ public class RequeueOnAttribute : ModifyHandlerChainAttribute
     }
 
     public override void Modify(HandlerChain chain, GenerationRules rules)
+    {
+        Configure(chain);
+    }
+
+    /// <summary>
+    ///     GH-6575. A message handler only: a Wolverine.Http endpoint refuses it at startup
+    /// </summary>
+    public void Configure(IWithFailurePolicies chain)
     {
         chain.OnExceptionOfType(_exceptionType)
             .Requeue(_attempts);

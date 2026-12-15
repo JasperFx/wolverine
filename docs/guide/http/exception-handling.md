@@ -259,6 +259,48 @@ opts.MapMartenConcurrencyFailuresToConflict(chain => chain.Method.HandlerType ==
 `IDocumentSession` under `opts.Policies.AutoApplyTransactions()`. The mapping is applied after the chain policies
 have run, so its filter sees the same settled `chain.IsTransactional` as the OpenAPI metadata. <Badge type="tip" text="7.0" />
 
+The default filter, `ConflictMapping.IsTransactionalOrRelaysToHandlers`, also covers an endpoint that takes
+`IMessageBus` or `IMessageContext` and is not a `GET` or `QUERY`. <Badge type="tip" text="7.2" /> Such an endpoint commits
+nothing itself, but when it relays to a handler with `bus.InvokeAsync()`, a concurrency failure in that handler's
+transaction comes back out of `InvokeAsync()`. Before 7.2 that answered 500; it is now the same 409 ProblemDetails,
+and the endpoint's OpenAPI description lists the 409. Pass `ConflictMapping.IsTransactional` as the filter for the
+7.0 behaviour. A `GET` or `QUERY` endpoint that only reads is not transactional under `AutoApplyTransactions()` from
+7.2, so it gets no 409 either; see
+[Read-only HTTP Endpoints](/guide/durability/marten/transactional-middleware#read-only-http-endpoints).
+
+```csharp
+public static class ClaimEndpoint
+{
+    // Not transactional itself: the ClaimSlot handler commits, and its ConcurrencyException
+    // (or DcbConcurrencyException) comes back out of InvokeAsync() as a 409 ProblemDetails
+    [WolverinePost("/slots/claim")]
+    public static Task Post(ClaimSlot command, IMessageBus bus) => bus.InvokeAsync(command);
+}
+```
+
+### Retrying a Concurrency Failure Before Answering 409
+
+Often the better answer to a lost race is to try again with fresh state. `InvokeAsync()` honors the handler's error
+handling policies, so a retry policy on the handler runs the whole handler again -- reloading the aggregate or the
+DCB boundary -- before the exception reaches the endpoint. Only when the retries are spent does the endpoint answer
+409:
+
+```csharp
+builder.Host.UseWolverine(opts =>
+{
+    // Retry a handler that lost an optimistic concurrency race, with a growing and randomized
+    // pause so that competing requests spread out. DcbConcurrencyException derives from
+    // ConcurrencyException, so a DCB boundary conflict is retried too
+    opts.OnException<ConcurrencyException>()
+        .RetryWithCooldown(50.Milliseconds(), 100.Milliseconds(), 250.Milliseconds())
+        .WithFullJitter();
+});
+```
+
+To retry only some handlers, put the policy on the handler instead, with
+`[RetryNow(typeof(ConcurrencyException), 50, 100, 250)]` or in a `static void Configure(HandlerChain chain)` method.
+Keep the cooldowns short: the HTTP request is waiting on them.
+
 ::: warning
 A filter you pass to `AddMiddleware()` yourself still runs *before* the chain policies, so
 `chain => chain.IsTransactional` there misses the chains `AutoApplyTransactions()` makes transactional. To key your
@@ -309,7 +351,10 @@ A `null` `Status` is filled in as 409.
 
 * `JasperFx.ConcurrencyException` and everything deriving from it, including
   `JasperFx.Events.StreamLockedException`, which `FetchForExclusiveWriting` throws on a contended stream (a
-  `ConcurrencyException` since JasperFx 3.0)
+  `ConcurrencyException` since JasperFx 3.0), and `JasperFx.Events.DcbConcurrencyException`, which a
+  [Dynamic Consistency Boundary](/guide/durability/marten/event-sourcing#dynamic-consistency-boundary-dcb) commit throws when another request appended
+  an event matching its tag query first. `DcbConcurrencyException` derives from `ConcurrencyException`, so it needs
+  nothing of its own
 * `JasperFx.Events.ExistingStreamIdCollisionException`, which `StartStream` throws when the stream id is already
   taken <Badge type="tip" text="7.0" />
 * `JasperFx.Events.DuplicateNaturalKeyException`, a second stream claiming a natural key that another stream already
@@ -525,4 +570,198 @@ public static class MyMiddleware
 
 ## Interaction with Error Handling Policies
 
-The `OnException` convention is separate from Wolverine's policy-based error handling (`opts.OnException().Retry()`, etc.). The convention-based `OnException` handlers run first -- if they catch the exception, it is swallowed and policy-based retries never fire. If no `OnException` handler matches the thrown exception type, the exception propagates normally and policy-based error handling kicks in.
+The `OnException` convention runs first. If one of your `OnException` methods catches the exception, it is handled,
+and the error policies below never see it. Only an exception that escapes the endpoint completely reaches them.
+
+## Error Policies on HTTP Endpoints <Badge type="tip" text="7.2" />
+
+HTTP endpoints use the same `OnException<T>()` [error policy grammar](/guide/handlers/error-handling) as message
+handlers. Retrying a request is the main use: an endpoint that loses a Dynamic Consistency Boundary or optimistic
+concurrency race can decide again on fresh data instead of answering 409 straight away.
+
+Policies are declared at three levels. They are consulted in this order, so the most specific wins:
+
+1. **The endpoint.** Use the `[RetryNow]` and `[MaximumAttempts]` attributes, `[DeferToMessageOn]`, or the grammar
+   in a `Configure(HttpChain)` method or an `IHttpPolicy`.
+2. **Every HTTP endpoint.** Declare these in `MapWolverineEndpoints()`.
+3. **The whole application.** These are the shared `opts.Policies.OnException()` rules that message handlers use
+   too. Turn them off for HTTP with `opts.ApplyGlobalErrorPolicies = false` inside `MapWolverineEndpoints()`.
+
+```csharp
+builder.Host.UseWolverine(opts =>
+{
+    // Applies to message handlers AND to HTTP endpoints
+    opts.Policies.OnException<NpgsqlException>().RetryWithCooldown(50.Milliseconds(), 250.Milliseconds());
+});
+
+app.MapWolverineEndpoints(opts =>
+{
+    // Every HTTP endpoint, ahead of the application-wide rules
+    opts.OnException<DcbConcurrencyException>().RetryTimes(2);
+
+    // The total time one request may spend on retries. 2 seconds by default
+    opts.RetryBudget = 1.Seconds();
+});
+
+public static class BookSeatEndpoint
+{
+    // This endpoint only, ahead of everything above
+    [RetryNow(typeof(DcbConcurrencyException), 0, 25, 100)]
+    [MaximumAttempts(4)]
+    [WolverinePost("/seats/book")]
+    public static SeatBooked Post(BookSeat command, [DcbModel] SeatAvailability seats) => /* decide */;
+}
+
+public static class CancelSeatEndpoint
+{
+    public static void Configure(HttpChain chain)
+    {
+        chain.RetryBudget = 500.Milliseconds();
+        chain.OnException<DcbConcurrencyException>()
+            .RetryWithCooldown(10.Milliseconds(), 50.Milliseconds())
+            .Then.RespondWithProblemDetails(503);
+    }
+
+    [WolverinePost("/seats/cancel")]
+    public static SeatCancelled Post(CancelSeat command, [DcbModel] SeatAvailability seats) => /* decide */;
+}
+```
+
+### What each action means for a request
+
+A rule is read the same way `IMessageBus.InvokeAsync()` reads it. The first rule that matches the exception and has
+an action for the current attempt decides. A rule that has run out of attempts passes the decision on to the next
+rule.
+
+| Action                                                  | On an HTTP endpoint                                                                                                                       |
+|---------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------|
+| `RetryOnce()`, `RetryTimes()`, `RetryWithCooldown()`    | Runs the whole request again. See [what a retry runs again](#what-a-retry-runs-again).                                                     |
+| `[MaximumAttempts]`                                     | Caps the number of attempts, retries included. When the cap is reached, the action after the retries runs.                               |
+| `Discard()`                                             | Lets the exception propagate up the ASP.NET Core pipeline. Nothing in the endpoint answers for it, including the 409 conflict mapping. |
+| `RespondWithProblemDetails(status)`                     | Answers with a `ProblemDetails` of that status.                                                                                           |
+| `RespondWith(e => TypedResults...)`                     | Answers with a typed result. The result type describes itself to OpenAPI.                                                                 |
+| `DeferToMessage()`, `[DeferToMessageOn]`                | Hands the request to a durable local queue as a message and answers 202 Accepted. See [deferring](#deferring-a-request-to-a-message).     |
+| Requeue, move to the error queue, scheduled retry, pausing a listener, `DoThenRetry()`, custom actions | Message handlers only. In the shared application-wide rules they are logged at Debug level and passed over for a request. Declared for HTTP, at the endpoint or in `MapWolverineEndpoints()`, they are refused at startup. So are `[ScheduleRetry]`, `[RequeueOn]` and `[MoveToErrorQueueOn]` on an endpoint. |
+
+An action on its own decides what happens. After `.Then`, it runs once the retries before it are used up. That
+happens when their attempts run out, when `[MaximumAttempts]` is reached, or when the retry budget runs out:
+
+```csharp
+chain.OnException<DcbConcurrencyException>()
+    .RetryWithCooldown(10.Milliseconds(), 50.Milliseconds())
+    .Then.DeferToMessage();
+```
+
+When no action is left, the endpoint answers as it would without any policy. A concurrency failure is still
+[the 409](#concurrency-conflicts-as-409), and any other exception escapes the endpoint as before.
+
+### What a retry runs again
+
+Each retry is a fresh unit of work. Wolverine runs the endpoint's generated code again from the start:
+
+* A new container scope. Anything scoped to the request is built again, such as a `DbContext`.
+* A new Marten, Polecat or Fisher session and a new message context. Anything the failed attempt cascaded or
+  published inside its transaction is discarded with its outbox. It is never sent.
+* `Load`, `Before`, `Validate` and the endpoint run again, so the decision is made again on current data.
+* The request body is buffered and read again from the start.
+* The response is reset. Headers and the status code the failed attempt set are removed. Headers set earlier by
+  other ASP.NET Core middleware are kept.
+
+::: warning
+Without a transaction there is no outbox. A message that a non-transactional endpoint sent before it failed has
+already been sent. Retrying such an endpoint sends it again.
+:::
+
+A request is not retried when:
+
+* the client has aborted the request. A retry stops even while it waits out a cooldown.
+* the failed attempt has already started writing the response, as a streaming endpoint does.
+* the retry, or its cooldown, would run past the **retry budget**. The budget is the total time a request may spend
+  on its attempts and cooldowns together. It is 2 seconds by default. Set it with `opts.RetryBudget` in
+  `MapWolverineEndpoints()`, or per endpoint with `chain.RetryBudget`. When the budget runs out, the retries end
+  early and the next action runs.
+
+Each retry is logged at Information level and recorded as a `wolverine.http.retry` event on the request's span.
+
+### The endpoint's own exception handling comes first
+
+Error policies only see exceptions that escape the endpoint's generated code. Your own `OnException` methods run
+first, and an exception one of them handles never reaches the policies.
+
+The [409 conflict mapping](#concurrency-conflicts-as-409) is the exception. It answers a failure the policies might
+still be able to fix, so it steps aside for them. While a policy will retry the request, defer it or answer it in
+another way, the mapping lets the exception escape. Once the policies are done with it, the 409 answers as usual.
+
+### Deferring a request to a message
+
+An endpoint whose request type is also a message can hand a request it could not finish to a message handler. The
+request is sent to a durable local queue as a message, and the endpoint answers **202 Accepted** with a `Location`
+header. From then on, the message handler's own error policies take over, including requeues, scheduled retries and
+dead lettering. This replaces a hand-written relay endpoint that returns `Results.Accepted()` plus a message.
+
+```csharp
+public static class BookSeatLaterEndpoint
+{
+    public static EventTagQuery Load(BookSeatLater command) => /* the boundary */;
+
+    // One retry, then defer. Route values in braces are filled in from the request
+    [RetryNow(typeof(DcbConcurrencyException), 0)]
+    [DeferToMessageOn(typeof(DcbConcurrencyException), Location = "/halls/{hallId}")]
+    [WolverinePost("/halls/{hallId}/book-later")]
+    public static SeatBooked Post(Guid hallId, BookSeatLater command, [DcbModel] HallAvailability hall)
+        => /* decide */;
+}
+
+// The same decision as a message handler
+public static class BookSeatLaterHandler
+{
+    public static EventTagQuery Load(BookSeatLater command) => /* the boundary */;
+    public static SeatBooked Handle(BookSeatLater command, [DcbModel] HallAvailability hall) => /* decide */;
+}
+```
+
+By default, the request body becomes the message. The endpoint can name another message instead:
+
+```csharp
+public static void Configure(HttpChain chain)
+{
+    chain.OnException<DcbConcurrencyException>()
+        .DeferToMessage<CancelClassRequest, CancelClass>(
+            (request, http) => new CancelClass(Guid.Parse((string)http.GetRouteValue("classId")!), request.Reason),
+            location: "/api/classes/{classId}");
+}
+```
+
+`[DeferToMessageOn]` is applied after the endpoint's other error policy attributes, whatever order they are written
+in. The `Location` defaults to the request's own path.
+
+Deferral is checked when the application starts, and it only works on the endpoints whose requests can become a
+message:
+
+* The endpoint has a JSON request body of the type the conversion takes.
+* The message has a handler.
+* The message is handled on a **durable** local queue, for example with `opts.Policies.UseDurableLocalQueues()` or
+  `opts.LocalQueueFor<T>().UseDurableInbox()`. Without one, a deferred request could be lost.
+
+A deferral declared in `MapWolverineEndpoints()` or in `opts.Policies` is refused at startup. Declare it on the
+endpoints that can defer, with the attribute, `Configure(HttpChain)` or an `IHttpPolicy` that picks them.
+
+### OpenAPI
+
+Every response an error policy can give is part of the endpoint's OpenAPI description:
+
+* the status of a `RespondWithProblemDetails()`, as `application/problem+json`
+* the responses of a `RespondWith<TResult>()` result type
+* the 202 of a deferral. Its description mentions the `Location` header. On .NET 11 with Microsoft.AspNetCore.OpenApi,
+  the header itself is described too.
+* the 409 of the conflict mapping, which is unchanged
+
+A retry adds no response of its own. A response declared in `MapWolverineEndpoints()` or in the shared rules could
+answer for any endpoint, so it is described on every endpoint those rules reach.
+
+### Writing your own HTTP action
+
+Implement `IHttpContinuationSource`, or subclass `HttpContinuationSource`, and plug it in with
+`.ContinueWith(source)`. It builds the `IResult` that answers the failed request, describes its responses to OpenAPI,
+and can refuse an endpoint at startup. On a message handler, where it has no meaning, it moves the message to the
+error queue.
