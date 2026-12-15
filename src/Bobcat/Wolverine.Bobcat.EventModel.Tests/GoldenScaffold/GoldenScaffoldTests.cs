@@ -92,7 +92,9 @@ public class ScaffoldedShopFloor : IAsyncLifetime
         ShopFloorApp.Write(Root);
 
         // What `wolverine scaffold` resolves name-only declarations against: the application as it is before the scaffold
-        var pristine = compile("ShopFloorPristine", appSources(), out var pristineErrors);
+        // A name of its own per fixture: both test classes build one, and a second emit to one path collides with the
+        // first fixture's loaded assembly
+        var pristine = compile($"ShopFloorPristine{Guid.NewGuid():N}", appSources(), out var pristineErrors);
         pristineErrors.ShouldBeEmpty();
 
         var model = ShopFloorApp.Model();
@@ -363,6 +365,35 @@ public class GoldenScaffoldHostTests : IClassFixture<ScaffoldedShopFloor>, IAsyn
         {
             compiled.ShouldContain(x => x.Contains(expected, StringComparison.OrdinalIgnoreCase), $"{expected} is not among {names}");
         }
+    }
+
+    [Fact]
+    public void a_keyed_read_that_finds_nothing_is_a_null_not_a_404()
+    {
+        // GH-6625: [Entity(nameof(PackMeal.RecipeId))] RecipeStock? is not required by its nullability, so the scaffold
+        // writes no Required = false, and the generated endpoint loads the RecipeStock without stopping on a null
+        _shop.Snapshot.ShouldContain("[Entity(nameof(PackMeal.RecipeId))] RecipeStock? recipeStock)");
+        _shop.Snapshot.ShouldNotContain("Required = false");
+
+        var collections = _host.Services.GetServices<ICodeFileCollection>().ToArray();
+        var builder = new DynamicCodeBuilder(_host.Services, collections)
+        {
+            ServiceVariableSource = _host.Services.GetService<IServiceVariableSource>()
+        };
+
+        var compiler = _host.Services.GetRequiredService<IAssemblyGenerator>();
+        string? source = null;
+        builder.TryBuildAndCompileAll((assembly, services) =>
+        {
+            compiler.Compile(assembly, services);
+            // pack_meal, not unpack_meal
+            source ??= assembly.GeneratedTypes
+                .FirstOrDefault(x => Regex.IsMatch(x.TypeName, "(^|_)pack_meal$", RegexOptions.IgnoreCase))?.SourceCode;
+        });
+
+        source.ShouldNotBeNull();
+        source.ShouldContain("recipeStock", Case.Sensitive, source);
+        source.ShouldNotMatch(@"recipeStock\s*(==|is)\s*null", source);
     }
 
     [Fact]
