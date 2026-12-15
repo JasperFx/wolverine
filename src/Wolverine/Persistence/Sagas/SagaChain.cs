@@ -527,12 +527,28 @@ public partial class SagaChain : HandlerChain
     private void generateForOnlyStartingSaga(IServiceContainer container, IPersistenceFrameProvider frameProvider,
         List<Frame> frames)
     {
-        var sagaVariable = StartingCalls.SelectMany(x => x.Creates).FirstOrDefault(x => x.VariableType == SagaType);
-        if (sagaVariable == null)
+        Variable? sagaVariable;
+        var instanceStarts = StartingCalls.Where(x => !x.Method.IsStatic).ToArray();
+        if (instanceStarts.Length != 0)
         {
+            // GH-6601: an instance Start needs a saga to be called on. If it returns a new saga of its own type, the
+            // returned saga replaces that seed, and is the one that is checked and stored
             var creator = new CreateNewSagaFrame(SagaType);
             frames.Add(creator);
             sagaVariable = creator.Saga;
+
+            foreach (var call in instanceStarts) call.Target = sagaVariable;
+            foreach (var call in StartingCalls.Where(returnsTheSaga)) call.TryReplaceVariableCreationWithAssignment(sagaVariable);
+        }
+        else
+        {
+            sagaVariable = StartingCalls.SelectMany(x => x.Creates).FirstOrDefault(x => x.VariableType == SagaType);
+            if (sagaVariable == null)
+            {
+                var creator = new CreateNewSagaFrame(SagaType);
+                frames.Add(creator);
+                sagaVariable = creator.Saga;
+            }
         }
 
         _actorVariable = sagaVariable;
@@ -569,6 +585,9 @@ public partial class SagaChain : HandlerChain
         var ifNotCompleted = buildFrameForConditionalInsert(sagaVariable, frameProvider, container, retainsCompletedSagas);
         frames.Add(ifNotCompleted);
     }
+
+    // GH-6601: does this starting call return a new saga of this chain's saga type?
+    private bool returnsTheSaga(MethodCall call) => call.Creates.Any(x => x.VariableType == SagaType);
 
     // GH-5673: this chain is a compensating saga's sequential-unwind replies
     internal bool IsUndoReplyChain => MessageType.IsGenericType && MessageType.GetGenericTypeDefinition() == typeof(UndoReply<>);
@@ -646,6 +665,13 @@ public partial class SagaChain : HandlerChain
 
             foreach (var call in StartingCalls)
             {
+                // GH-6601: a Start that returns a new saga replaces the one created above. StartOrHandle methods are
+                // also the existing saga's calls, so they are left as they are
+                if (returnsTheSaga(call) && !ExistingCalls.Contains(call))
+                {
+                    call.TryReplaceVariableCreationWithAssignment(saga);
+                }
+
                 yield return call;
                 // Skip saga-type creates — persistence is handled by the conditional insert below.
                 // See GH-2073.
