@@ -53,12 +53,11 @@ partial class Build
             if (!output.FileExists() || new FileInfo(output).Length == 0)
                 throw new Exception($"event-model --json wrote nothing to {output}.");
 
-            // GH-4387: a message handler no longer guesses "Command" -- it cannot tell a Command slice
-            // from an Automation slice. The MODEL can, though: IssueCreated only ever arrives because
-            // CreateIssueHandler cascaded it, which is an Automation.
+            // GH-6553: with nothing declared, a message handler's slice is a Command. Automation is only ever
+            // declared ([SlicePattern] or the declared Event Model), never inferred from a cascade.
             requireAll(File.ReadAllText(output), "the event-model JSON",
                 "\"name\": \"Quickstart\"", "\"slices\"", "\"name\": \"CreateIssue\"",
-                "\"triggerKind\": \"MessageHandler\"", "\"handlerType\"", "\"pattern\": \"Automation\"", "\"elements\"");
+                "\"triggerKind\": \"MessageHandler\"", "\"handlerType\"", "\"pattern\": \"Command\"", "\"elements\"");
 
             Log.Information("The describe-handlers and event-model smoke tests passed");
         });
