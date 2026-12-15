@@ -52,14 +52,16 @@ internal class WolverineProjectionCoordinator : IProjectionCoordinator
         return _storeAgents.AllDaemonsAsync();
     }
 
+    // GH-6605: through the agents rather than around them. Stopping the daemons wholesale left every agent assigned
+    // over a stopped shard, and the GH-3519 wedge recovery restarted them on its next pass, in the middle of the pause
     public Task PauseAsync()
     {
-        return StopAsync(CancellationToken.None);
+        return _storeAgents.PauseAsync(CancellationToken.None);
     }
 
     public Task ResumeAsync()
     {
-        return StartAsync(CancellationToken.None);
+        return _storeAgents.ResumeAsync(CancellationToken.None);
     }
 }
 
@@ -119,7 +121,44 @@ internal class ManagedDistributionDaemonModeValidator : IHostedService
     /// <param name="mode">The daemon mode the store was given</param>
     /// <param name="remedy">How to take the store's own daemon choice out, in the store's vocabulary</param>
     internal static string MessageFor(string storeDescription, DaemonMode mode, string remedy) =>
-        $"{storeDescription} is set to {mode}, but this store also uses Wolverine-managed event subscription distribution (UseWolverineManagedEventSubscriptionDistribution = true). Wolverine replaces the store's own daemon coordination outright, so the two would run competing coordinators against the same daemon — the projections stall rather than fail, which is very hard to diagnose. {remedy} and let Wolverine's distribution run the daemon, or turn UseWolverineManagedEventSubscriptionDistribution off.";
+        $"{storeDescription} is set to {mode}, but this store also uses Wolverine-managed event subscription distribution (UseWolverineManagedEventSubscriptionDistribution = true). Wolverine replaces the store's own daemon coordination outright, so the two would run competing coordinators against the same daemon — the projections stall rather than fail, which is very hard to diagnose. {remedy} and let Wolverine's distribution run the daemon, or turn UseWolverineManagedEventSubscriptionDistribution off. {TestHostAlternative}";
+
+    // GH-6605: what a test host that wanted the store's daemon in solo mode should do instead
+    internal const string TestHostAlternative =
+        "In a test host, use services.RunWolverineInSoloMode() instead of a store-side solo daemon: Wolverine's managed distribution then runs every projection on the one node, and the host starts faster.";
+
+    /// <summary>
+    ///     GH-6605. The refusal for a host where another projection coordinator shadows Wolverine's: the store's own
+    ///     coordinator interface (<paramref name="storeCoordinatorType" />), or JasperFx's base interface for this
+    ///     store, resolves to something other than <see cref="WolverineProjectionCoordinator" />. That happens without
+    ///     the store's daemon mode changing (Marten's <c>MartenDaemonModeIsSolo()</c> registers its explicit
+    ///     coordinator over Wolverine's factory registration), so the mode check above never sees it. Every caller
+    ///     that pauses, resets or waits on the projections then drives a coordinator that is not running them, and
+    ///     the agents run on regardless. Null when Wolverine's coordinator is the one that resolves.
+    /// </summary>
+    /// <param name="services">The application container</param>
+    /// <param name="storeName">"Marten", "Polecat", ...</param>
+    /// <param name="storeCoordinatorType">The store's own spelling of <c>IProjectionCoordinator</c> that Wolverine registers</param>
+    /// <param name="likelyCause">What most likely registered the other coordinator, in the store's vocabulary</param>
+    internal static string? ShadowedCoordinatorMessage(IServiceProvider services, string storeName,
+        Type storeCoordinatorType, string likelyCause)
+    {
+        var resolved = services.GetService(storeCoordinatorType);
+
+        // A coordinator of the store's own type registered under JasperFx's interface. A coordinator of another
+        // store (a second store type in the same host) is not this store's to judge.
+        var shadowing = resolved is null or WolverineProjectionCoordinator
+            ? services.GetServices<IProjectionCoordinator>()
+                .FirstOrDefault(x => storeCoordinatorType.IsInstanceOfType(x) && x is not WolverineProjectionCoordinator)
+            : resolved;
+
+        if (shadowing is null) return null;
+
+        return
+            $"{storeName}'s projection coordinator resolves to {shadowing.GetType().FullName}, not Wolverine's, but this store uses Wolverine-managed event subscription distribution (UseWolverineManagedEventSubscriptionDistribution = true). " +
+            "Wolverine's agents run the async projections, and every caller that pauses, resets or waits on them (Bobcat's ResetAsync, Wolverine's PauseThenCatchUp* helpers, CritterWatch) would drive the other coordinator instead while the agents ran on, which ends in ProgressionProgressOutOfOrderException and projections that never catch up. " +
+            $"The likely cause is {likelyCause}: remove it. {TestHostAlternative} Or turn UseWolverineManagedEventSubscriptionDistribution off.";
+    }
 
     /// <summary>
     ///     Register a validator for one store.

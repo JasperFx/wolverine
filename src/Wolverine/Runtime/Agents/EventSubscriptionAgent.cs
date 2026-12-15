@@ -96,7 +96,21 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        await resumeContinuousAsync(cancellationToken);
+        // GH-6605: an agent started while its store's coordinator is paused is held, not run: it counts as started,
+        // reads Paused, and ResumeHeldAsync starts its shard when the coordinator resumes
+        if (IsStorePaused?.Invoke() == true)
+        {
+            _held = true;
+            Status = AgentStatus.Running;
+        }
+        else
+        {
+            await resumeContinuousAsync(cancellationToken);
+
+            // A pause that landed while the shard was starting held every agent it saw running, which this one was
+            // not yet: hold it now instead of leaving it running through the pause
+            if (IsStorePaused?.Invoke() == true && !_held) await HoldAsync();
+        }
 
         // Only count an agent that actually started - a throw above leaves the count untouched
         if (OnStarted != null)
@@ -127,8 +141,60 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
     /// </summary>
     internal bool StartsInRebuildMode { get; init; }
 
+    /// <summary>
+    ///     GH-6605: whether the coordinator of this agent's store is paused right now. Set by
+    ///     <see cref="EventStoreAgents.BuildAgentAsync" />.
+    /// </summary>
+    internal Func<bool>? IsStorePaused { get; set; }
+
+    // GH-6605: held by a paused coordinator. The shard is stopped, but the agent is still assigned here and reads
+    // Paused, so NodeAgentController's GH-3519 wedge recovery -- which restarts an agent whose shard is Stopped --
+    // leaves it alone until ResumeHeldAsync
+    private volatile bool _held;
+
+    /// <summary>
+    ///     GH-6605. Stop the shard for a pause of the store's projection coordinator, keeping the agent's assignment.
+    ///     Nothing for an agent that is not running.
+    /// </summary>
+    internal async Task HoldAsync()
+    {
+        if (_status == AgentStatus.Stopped) return;
+
+        _held = true;
+        await _daemon.StopAgentAsync(_shardName);
+    }
+
+    /// <summary>
+    ///     GH-6605. Start the shard again once the coordinator resumes. True when this agent was held. An agent
+    ///     stopped during the pause (unassigned, or moved to another node) stays stopped.
+    /// </summary>
+    internal async Task<bool> ResumeHeldAsync()
+    {
+        if (!_held) return false;
+
+        if (_status == AgentStatus.Stopped)
+        {
+            _held = false;
+            return false;
+        }
+
+        // Still held while the shard starts: until resumeContinuousAsync replaces the inner agent, the status would
+        // read the stopped one, and the wedge recovery would evict this agent in the middle of its own resume
+        try
+        {
+            await resumeContinuousAsync(CancellationToken.None);
+        }
+        finally
+        {
+            _held = false;
+        }
+
+        return true;
+    }
+
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        _held = false;
         await _daemon.StopAgentAsync(_shardName);
         Status = AgentStatus.Stopped;
 
@@ -242,7 +308,9 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
     // reads Stopped.
     public AgentStatus Status
     {
-        get => _status == AgentStatus.Stopped ? AgentStatus.Stopped : _innerAgent?.Status ?? _status;
+        get => _status == AgentStatus.Stopped ? AgentStatus.Stopped
+            : _held ? AgentStatus.Paused
+            : _innerAgent?.Status ?? _status;
         private set => _status = value;
     }
 
@@ -321,6 +389,12 @@ public class EventSubscriptionAgent : IEventSubscriptionAgent
     public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context,
         CancellationToken cancellationToken = default)
     {
+        // GH-6605: paused by its coordinator on purpose, for a test's reset or a catch-up, not by a failure
+        if (_held && _status != AgentStatus.Stopped)
+        {
+            return Task.FromResult(HealthCheckResult.Degraded($"Agent {Uri} is paused by its projection coordinator"));
+        }
+
         var status = Status;
         if (status is AgentStatus.Paused or AgentStatus.Stopped)
         {

@@ -885,9 +885,13 @@ public partial class WolverineScenario : CritterStackScenario
                 "(IntegrateWithWolverine()). A session the act opens straight from the store carries none.");
         }
 
+        // GH-6606: the envelopes that carried the act's own message, which a transport that serializes hands its handler
+        // as a copy under the same envelope id
+        var actEnvelopes = actEnvelopeIdsOf(session, dispatched);
+
         // GH-4940: executions of the act's own message, a retry's included
         var attempts = session?.AllRecordsInOrder(MessageEventType.ExecutionStarted)
-            .Where(x => x.Envelope is not null && isMessage(dispatched) && ReferenceEquals(x.Envelope.Message, dispatched))
+            .Where(x => x.Envelope is not null && isMessage(dispatched) && isTheActsOwnMessage(x.Envelope, dispatched!, actEnvelopes))
             .Count() ?? 0;
 
         // GH-5077: one rule for every act -- its own messages only scheduled, never handled: a TimeoutMessage, a DelayedFor
@@ -901,7 +905,7 @@ public partial class WolverineScenario : CritterStackScenario
         // GH-4931: what the act appended is what the tracked session heard each event-store session commit --
         // never read back from the store, so concurrent work is never counted and the events keep their tags
         var commits = session?.AppendedEvents ?? Array.Empty<AppendedEvents>();
-        var own = commits.Where(x => isTheActsOwn(x, dispatched)).ToList();
+        var own = commits.Where(x => isTheActsOwn(x.Envelope, dispatched, actEnvelopes)).ToList();
         var appended = own.SelectMany(x => x.Events).ToList();
         var all = commits.SelectMany(x => x.Events).ToList();
 
@@ -916,11 +920,11 @@ public partial class WolverineScenario : CritterStackScenario
             OwnMessages = ownMessages,
             // GH-4940: the boundaries the act's own handler loaded, by the same rule as its own commits
             Boundaries = (session?.LoadedBoundaries ?? Array.Empty<LoadedBoundary>())
-                .Where(x => isTheActsOwn(x.Envelope, dispatched)).ToList(),
+                .Where(x => isTheActsOwn(x.Envelope, dispatched, actEnvelopes)).ToList(),
             CorrelationId = session?.CorrelationId ?? correlationId,
             Attempts = attempts,
             ConcurrentAppendLanded = landed,
-            TenantId = tenantOf(session, own, dispatched),
+            TenantId = tenantOf(session, own, dispatched, actEnvelopes),
             // GH-6557: what an error policy discarded or dead-lettered, which a refusal step judges when the act raised nothing
             HandledFailures = session is null ? Array.Empty<HandledFailure>() : handledFailuresOf(session, error)
         };
@@ -985,7 +989,8 @@ public partial class WolverineScenario : CritterStackScenario
     // GH-4962: the act's tenant, from the act itself. Its own commits first -- an HTTP endpoint's tenant detection
     // lands there, and so does the entry message's tenant -- then the entry message's envelope, then the one tenant
     // every envelope in the session carried. Several candidates answer nothing rather than guess
-    private static string? tenantOf(ITrackedSession? session, IReadOnlyList<AppendedEvents> own, object? dispatched)
+    private static string? tenantOf(ITrackedSession? session, IReadOnlyList<AppendedEvents> own, object? dispatched,
+        IReadOnlySet<Guid> actEnvelopes)
     {
         static string? single(IEnumerable<string?> tenants)
         {
@@ -998,7 +1003,7 @@ public partial class WolverineScenario : CritterStackScenario
 
         var records = session.AllRecordsInOrder().Where(x => x.Envelope is not null).ToList();
         if (dispatched is not null && !ReferenceEquals(dispatched, NoMessage) &&
-            single(records.Where(x => ReferenceEquals(x.Envelope!.Message, dispatched)).Select(x => x.Envelope!.TenantId)) is { } entry)
+            single(records.Where(x => isTheActsOwnMessage(x.Envelope!, dispatched, actEnvelopes)).Select(x => x.Envelope!.TenantId)) is { } entry)
         {
             return entry;
         }
@@ -1012,10 +1017,31 @@ public partial class WolverineScenario : CritterStackScenario
     // GH-4931: the act's own commits are those of the sessions that handled the act itself. An HTTP endpoint
     // has no envelope; a dispatched message is its envelope's message, and a cascade's envelope carries a
     // message of its own. An act that dispatches nothing Bobcat can see -- WhenTracked -- owns everything.
-    private static bool isTheActsOwn(AppendedEvents commit, object? dispatched) => isTheActsOwn(commit.Envelope, dispatched);
+    private static bool isTheActsOwn(Envelope? envelope, object? dispatched, IReadOnlySet<Guid> actEnvelopes)
+        => dispatched is null || envelope is null || isTheActsOwnMessage(envelope, dispatched, actEnvelopes);
 
-    private static bool isTheActsOwn(Envelope? envelope, object? dispatched)
-        => dispatched is null || envelope is null || ReferenceEquals(envelope.Message, dispatched);
+    // GH-6606: the dispatched object itself, as a local queue hands it over, or a copy under the id of an envelope that
+    // carried it, as a transport that serializes hands it over: a real broker this application listens to, TCP. The
+    // envelope id survives the trip; the object does not
+    private static bool isTheActsOwnMessage(Envelope envelope, object dispatched, IReadOnlySet<Guid> actEnvelopes)
+        => ReferenceEquals(envelope.Message, dispatched) || actEnvelopes.Contains(envelope.Id);
+
+    // GH-6606: the ids of the envelopes the act's own message was sent in -- once per destination it was routed to
+    private static IReadOnlySet<Guid> actEnvelopeIdsOf(ITrackedSession? session, object? dispatched)
+    {
+        if (session is null || !isMessage(dispatched)) return EmptyIds;
+
+        var inside = messageInside(dispatched!);
+        var ids = session.AllRecordsInOrder(MessageEventType.Sent)
+            .Select(x => x.Envelope)
+            .Where(x => x is not null && (ReferenceEquals(x.Message, dispatched) || ReferenceEquals(x.Message, inside)))
+            .Select(x => x!.Id)
+            .ToHashSet();
+
+        return ids.Count == 0 ? EmptyIds : ids;
+    }
+
+    private static readonly IReadOnlySet<Guid> EmptyIds = new HashSet<Guid>();
 
     // ---- assert: events past an asynchronous boundary (GH-4939) ---------------------------------
 
