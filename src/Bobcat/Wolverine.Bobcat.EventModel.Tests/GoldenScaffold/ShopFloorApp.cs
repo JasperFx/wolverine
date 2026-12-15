@@ -222,7 +222,8 @@ public static class ShopFloorApp
     /// <summary>
     /// ShopFloor's Event Model: HTTP commands with refusals (one with an example), a slice that starts the box stream, a
     /// translation from the kitchen's system, an event-triggered automation that fans out reading an inline view, one
-    /// issuing a command with a success and a failure event, live, async and inline views, a keyed read and a GET query.
+    /// issuing a command with a success and a failure event, live, async and inline views, a keyed read, a GET query, and a
+    /// command whose example records nothing (GH-6649).
     /// </summary>
     public static EventModelDescriptor Model()
     {
@@ -247,8 +248,15 @@ public static class ShopFloorApp
                 Outcomes = [SpecificationOutcomeDescriptor.Refusal("The box already holds four meals")]
             });
 
+        // GH-6649: the model's example of unpacking a meal the box does not hold records nothing, so the endpoint's one event
+        // is conditional: MealUnpacked?
         m.Slice("UnpackMeal").InChapter("Boxes").TriggeredBy(TriggerKind.Http)
-            .Command("UnpackMeal").Against("Box").Emits("MealUnpacked");
+            .Command("UnpackMeal").Against("Box").Emits("MealUnpacked")
+            .LinksToSpecification("UnpackMeal/a meal the box does not hold changes nothing", new SpecificationBody
+            {
+                GivenEvents = [new GivenEventDescriptor("BoxOpened")],
+                Outcomes = [SpecificationOutcomeDescriptor.NothingEmitted()]
+            });
 
         m.Slice("SealBox").InChapter("Boxes").TriggeredBy(TriggerKind.Http)
             .Command("SealBox").Against("Box").Emits("BoxSealed")

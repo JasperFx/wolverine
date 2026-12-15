@@ -109,7 +109,7 @@ public class pack_meal_specs(AppFixture app) : ShopFloorHttpSpec(app)
 
         await WhenPosted(Specify<PackMeal>(), "/api/pack-meal");
 
-        await ThenRefusedWithProblem(Specify<ProblemDetails>().With(x => x.Detail, "The box already holds four meals"));
+        ThenRefusedWith("The box already holds four meals");
         ThenNoEvents();
     }
 
@@ -124,8 +124,36 @@ public class pack_meal_specs(AppFixture app) : ShopFloorHttpSpec(app)
 
         await WhenPosted(Specify<PackMeal>(), "/api/pack-meal");
 
-        await ThenRefusedWithProblem(Specify<ProblemDetails>().With(x => x.Detail, "The recipe is sold out"));
+        ThenRefusedWith("The recipe is sold out");
         ThenNoEvents();
+    }
+}
+
+// ===== ShopFloor.Specs/Boxes/PackMealValidationTests.cs =====
+namespace ShopFloor.Specs.Boxes;
+
+public class pack_meal_validation_tests
+{
+    [Fact(Skip = "Pending: arrange what makes the refusal true, write its rule in PackMealEndpoint.Validate, then remove Skip")]
+    public void the_box_already_holds_four_meals()
+    {
+        // TODO: the PackMeal, Box and RecipeStock that make "The box already holds four meals" true
+        var command = Specifications.Specify<PackMeal>().Build();
+        var box = Specifications.Specify<Box>().Build();
+        var recipeStock = Specifications.Specify<RecipeStock>().Build();
+
+        Assert.Contains("The box already holds four meals", PackMealEndpoint.Validate(command, box, recipeStock));
+    }
+
+    [Fact(Skip = "Pending: arrange what makes the refusal true, write its rule in PackMealEndpoint.Validate, then remove Skip")]
+    public void the_recipe_is_sold_out()
+    {
+        // TODO: the PackMeal, Box and RecipeStock that make "The recipe is sold out" true
+        var command = Specifications.Specify<PackMeal>().Build();
+        var box = Specifications.Specify<Box>().Build();
+        var recipeStock = Specifications.Specify<RecipeStock>().Build();
+
+        Assert.Contains("The recipe is sold out", PackMealEndpoint.Validate(command, box, recipeStock));
     }
 }
 
@@ -159,8 +187,24 @@ public class seal_box_specs(AppFixture app) : ShopFloorHttpSpec(app)
 
         await WhenPosted(Specify<SealBox>(), "/api/seal-box");
 
-        await ThenRefusedWithProblem(Specify<ProblemDetails>().With(x => x.Detail, "The box is empty"));
+        ThenRefusedWith("The box is empty");
         ThenNoEvents();
+    }
+}
+
+// ===== ShopFloor.Specs/Boxes/SealBoxValidationTests.cs =====
+namespace ShopFloor.Specs.Boxes;
+
+public class seal_box_validation_tests
+{
+    [Fact(Skip = "Pending: arrange what makes the refusal true, write its rule in SealBoxEndpoint.Validate, then remove Skip")]
+    public void the_box_is_empty()
+    {
+        // TODO: the SealBox and Box that make "The box is empty" true
+        var command = Specifications.Specify<SealBox>().Build();
+        var box = Specifications.Specify<Box>().Build();
+
+        Assert.Contains("The box is empty", SealBoxEndpoint.Validate(command, box));
     }
 }
 
@@ -222,7 +266,6 @@ global using Bobcat.Xunit;
 global using Wolverine.Bobcat;
 global using Wolverine.Bobcat.Http;
 global using Xunit;
-global using Microsoft.AspNetCore.Mvc;
 global using ShopFloor.Boxes;
 global using ShopFloor.Dispatch;
 global using ShopFloor.Recipes;
@@ -450,10 +493,10 @@ public class Box
     public int Meals { get; set; }
 
     public void Apply(BoxOpened e) => throw new NotImplementedException("TODO: Box.Apply(BoxOpened)");
-    public void Apply(BoxDispatched e) => throw new NotImplementedException("TODO: Box.Apply(BoxDispatched)");
+    public void Apply(BoxDispatched _) => throw new NotImplementedException("TODO: Box.Apply(BoxDispatched)");
     public void Apply(DispatchFailed e) => throw new NotImplementedException("TODO: Box.Apply(DispatchFailed)");
     public void Apply(MealPacked e) => throw new NotImplementedException("TODO: Box.Apply(MealPacked)");
-    public void Apply(BoxSealed e) => throw new NotImplementedException("TODO: Box.Apply(BoxSealed)");
+    public void Apply(BoxSealed _) => throw new NotImplementedException("TODO: Box.Apply(BoxSealed)");
     public void Apply(MealSwapped e) => throw new NotImplementedException("TODO: Box.Apply(MealSwapped)");
     public void Apply(MealUnpacked e) => throw new NotImplementedException("TODO: Box.Apply(MealUnpacked)");
 }
@@ -475,15 +518,16 @@ public class BoxContents
 }
 
 // ===== ShopFloor/Boxes/BoxContentsEndpoint.cs =====
+using Marten;
+using Marten.AspNetCore;
 using Wolverine.Http;
-using Wolverine.Persistence.EventSourcing;
 
 namespace ShopFloor.Boxes;
 
 public static class BoxContentsEndpoint
 {
     [WolverineGet("/api/boxes/{boxId}")]
-    public static BoxContents Get([ReadModel("boxId")] BoxContents boxContents) => boxContents;
+    public static StreamAggregate<BoxContents> Get(Guid boxId, IDocumentSession session) => new(session, boxId);
 }
 
 // ===== ShopFloor/Boxes/BoxEvents.cs =====
@@ -517,7 +561,6 @@ public static class OpenBoxEndpoint
 }
 
 // ===== ShopFloor/Boxes/PackMeal.cs =====
-using Microsoft.AspNetCore.Mvc;
 using ShopFloor.Recipes;
 using Wolverine.Http;
 using Wolverine.Persistence;
@@ -529,28 +572,26 @@ public record PackMeal(Guid BoxId, Guid RecipeId);
 
 public static class PackMealEndpoint
 {
-    public static ProblemDetails Validate(PackMeal command, Box box, RecipeStock? recipeStock)
+    public static IEnumerable<string> Validate(PackMeal command, Box box, RecipeStock? recipeStock)
     {
         var theBoxAlreadyHoldsFourMeals = false;   // TODO: when is "The box already holds four meals" true?
-        if (theBoxAlreadyHoldsFourMeals) return new ProblemDetails { Detail = "The box already holds four meals", Status = 400 };
+        if (theBoxAlreadyHoldsFourMeals) yield return "The box already holds four meals";
         var theRecipeIsSoldOut = false;   // TODO: when is "The recipe is sold out" true?
-        if (theRecipeIsSoldOut) return new ProblemDetails { Detail = "The recipe is sold out", Status = 400 };
-        return WolverineContinue.NoProblems;
+        if (theRecipeIsSoldOut) yield return "The recipe is sold out";
     }
 
     [WolverinePost("/api/pack-meal")]
     [EmptyResponse]
-    public static MealPacked? Post(
+    public static MealPacked Post(
         PackMeal command,
         [WriteModel] Box box,
         [Entity(nameof(PackMeal.RecipeId))] RecipeStock? recipeStock)
     {
-        throw new NotImplementedException("TODO: PackMeal -- return new MealPacked(...); or null to record nothing");
+        throw new NotImplementedException("TODO: PackMeal -- return new MealPacked(...);");
     }
 }
 
 // ===== ShopFloor/Boxes/SealBox.cs =====
-using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 using Wolverine.Persistence.EventSourcing;
 
@@ -560,18 +601,17 @@ public record SealBox(Guid BoxId);
 
 public static class SealBoxEndpoint
 {
-    public static ProblemDetails Validate(SealBox command, Box box)
+    public static IEnumerable<string> Validate(SealBox command, Box box)
     {
         var theBoxIsEmpty = false;   // TODO: when is "The box is empty" true?
-        if (theBoxIsEmpty) return new ProblemDetails { Detail = "The box is empty", Status = 400 };
-        return WolverineContinue.NoProblems;
+        if (theBoxIsEmpty) yield return "The box is empty";
     }
 
     [WolverinePost("/api/seal-box")]
     [EmptyResponse]
-    public static BoxSealed? Post(SealBox command, [WriteModel] Box box)
+    public static BoxSealed Post(SealBox command, [WriteModel] Box box)
     {
-        throw new NotImplementedException("TODO: SealBox -- return new BoxSealed(...); or null to record nothing");
+        throw new NotImplementedException("TODO: SealBox -- return new BoxSealed(...);");
     }
 }
 
@@ -601,9 +641,10 @@ namespace ShopFloor.Dispatch;
 
 public static class BoxSealedHandler
 {
-    public static IEnumerable<DispatchBox> Handle(BoxSealed boxSealed)
+    public static DispatchBox? Handle(BoxSealed boxSealed)
     {
-        throw new NotImplementedException("TODO: Dispatch Box -- return [new DispatchBox(...)];");
+        throw new NotImplementedException(
+            "TODO: Dispatch Box -- return new DispatchBox(...); or null to issue nothing");
     }
 }
 
@@ -628,8 +669,8 @@ public static class DispatchBoxHandler
     public static (EventsToAppend, OutgoingMessages) Handle(DispatchBox command, [WriteModel] Box box)
     {
         throw new NotImplementedException(
-            "TODO: Dispatch Box -- return (new EventsToAppend { new BoxDispatched(...) }, new OutgoingMessages { new " +
-            "BoxShipped(...) }); DispatchFailed instead when it fails");
+            "TODO: Dispatch Box -- var events = new EventsToAppend(); events += new BoxDispatched(...); return " +
+            "(events, new OutgoingMessages { new BoxShipped(...) }); DispatchFailed instead when it fails");
     }
 }
 
@@ -686,10 +727,9 @@ public record RecipeStockReported(Guid RecipeId, int Portions);
 
 public static class RecipeStockReportedHandler
 {
-    public static StockCounted? Handle(RecipeStockReported command, [WriteModel] Recipe recipe)
+    public static StockCounted Handle(RecipeStockReported command, [WriteModel] Recipe recipe)
     {
-        throw new NotImplementedException(
-            "TODO: Recipe Stock Reported -- return new StockCounted(...); or null to record nothing");
+        throw new NotImplementedException("TODO: Recipe Stock Reported -- return new StockCounted(...);");
     }
 }
 
@@ -755,10 +795,9 @@ public record MealSwapped(Guid BoxId, Guid RetiredRecipeId);
 
 public static class SwapMealHandler
 {
-    public static MealSwapped? Handle(SwapMeal command, [WriteModel] Box box)
+    public static MealSwapped Handle(SwapMeal command, [WriteModel] Box box)
     {
-        throw new NotImplementedException(
-            "TODO: Swap Retired Meal -- return new MealSwapped(...); or null to record nothing");
+        throw new NotImplementedException("TODO: Swap Retired Meal -- return new MealSwapped(...);");
     }
 }
 
@@ -791,17 +830,17 @@ WROTE Dispatch/DispatchBox.cs -- Dispatch Box: DispatchBoxHandler appended to th
 WROTE Dispatch/BoxSealedHandler.cs -- Dispatch Box: scaffolded. BoxSealedHandler reacts to BoxSealed by issuing DispatchBox, and DispatchBoxHandler decides.
 WROTE Boxes/BoxContentsEndpoint.cs -- GET /api/boxes/{boxId}: scaffolded.
 WROTE Boxes/OpenBox.cs -- OpenBox: OpenBoxEndpoint appended to the file that declares OpenBox.
-WROTE Boxes/PackMeal.cs -- PackMeal: 2 guard(s) written for the declared refusals "The box already holds four meals", "The recipe is sold out" -- each refuses with its message in place as a ProblemDetails; the rule behind each is a TODO.
+WROTE Boxes/PackMeal.cs -- PackMeal: 2 guard(s) written for the declared refusals "The box already holds four meals", "The recipe is sold out" -- each refuses with its message in place, yielded by Validate, which Wolverine.HTTP answers with a 400 ProblemDetails; the rule behind each is a TODO.
 WROTE Boxes/PackMeal.cs -- PackMeal: PackMealEndpoint appended to the file that declares PackMeal. Triggered by a person (TriggerKind.Human), so it is scaffolded as the HTTP endpoint a screen posts to, at the route write-specs --acts board posts to; declare .TriggeredBy(TriggerKind.MessageHandler) instead for a message handler the UI sends.
 WROTE Recipes/RecipeStockReported.cs -- Recipe Stock Reported: RecipeStockReportedHandler appended to the file that declares RecipeStockReported.
 EDIT Recipe Stock Reported: the handler takes RecipeStockReported in, but the listener that receives it from Kitchen is not generated. Listen where it arrives and name the system, e.g. opts.ListenToKafkaTopic("...").ExternalSystem("Kitchen"). If Kitchen is not a Wolverine application, choose how its messages are read (ReceiveRawJson<RecipeStockReported>(), CloudEvents, NServiceBus or MassTransit interop) before wiring it.
-WROTE Boxes/SealBox.cs -- SealBox: 1 guard(s) written for the declared refusals "The box is empty" -- each refuses with its message in place as a ProblemDetails; the rule behind each is a TODO.
+WROTE Boxes/SealBox.cs -- SealBox: 1 guard(s) written for the declared refusals "The box is empty" -- each refuses with its message in place, yielded by Validate, which Wolverine.HTTP answers with a 400 ProblemDetails; the rule behind each is a TODO.
 WROTE Boxes/SealBox.cs -- SealBox: SealBoxEndpoint appended to the file that declares SealBox.
 ⚠ WARN Swaps/SwapRetiredMeal.cs -- Swap Retired Meal: nothing the handler receives identifies the BoxesWithRecipes it reads, so [Entity] could not load it and it is not a parameter (Wolverine would refuse the handler with InvalidEntityLoadUsageException). An automation's todo list is a query over the read model: the handler says where to query it.
 WROTE Swaps/SwapMeal.cs -- Swap Retired Meal: SwapMealHandler appended to the file that declares SwapMeal.
 WROTE Swaps/SwapRetiredMeal.cs -- Swap Retired Meal: scaffolded. RecipeRetiredHandler reacts to RecipeRetired by issuing SwapMeal, and SwapMealHandler decides.
 WROTE Boxes/UnpackMeal.cs -- UnpackMeal: UnpackMealEndpoint appended to the file that declares UnpackMeal.
-WROTE Boxes/Box.cs -- ShopFloor.Boxes.Box (aggregate): added public void Apply(BoxOpened e); public void Apply(BoxDispatched e); public void Apply(DispatchFailed e); public void Apply(MealPacked e); public void Apply(BoxSealed e); public void Apply(MealSwapped e); public void Apply(MealUnpacked e) to the existing aggregate.
+WROTE Boxes/Box.cs -- ShopFloor.Boxes.Box (aggregate): added public void Apply(BoxOpened e); public void Apply(BoxDispatched _); public void Apply(DispatchFailed e); public void Apply(MealPacked e); public void Apply(BoxSealed _); public void Apply(MealSwapped e); public void Apply(MealUnpacked e) to the existing aggregate.
 WROTE Boxes/BoxContents.cs -- ShopFloor.Boxes.BoxContents (view): added public void Apply(BoxOpened e); public void Apply(MealPacked e); public void Apply(MealUnpacked e); public void Apply(MealSwapped e) to the existing view.
 EDIT Boxes/BoxContents.cs -- BoxContents (view): register the view as a live aggregation (as the model declares): opts.Projections.LiveStreamAggregation<BoxContents>(). Until a projection of it is registered, the model sees no code behind its slice.
 WROTE Swaps/BoxesWithRecipes.cs -- ShopFloor.Swaps.BoxesWithRecipes (view): added public void Apply(MealPacked e); public void Apply(MealUnpacked e) to the existing view.
@@ -818,10 +857,12 @@ WROTE ../ShopFloor.Specs/Boxes/OpenBox.cs -- OpenBox: pending specification 'Ope
 WROTE ../ShopFloor.Specs/Boxes/PackMeal.cs -- PackMeal: pending specification 'PackMeal/pack meal' for the declared slice.
 WROTE ../ShopFloor.Specs/Boxes/PackMeal.cs -- PackMeal: pending specification 'PackMeal/the box already holds four meals' for the declared refusal "The box already holds four meals".
 WROTE ../ShopFloor.Specs/Boxes/PackMeal.cs -- PackMeal: pending specification 'PackMeal/the recipe is sold out' for the declared refusal "The recipe is sold out".
+WROTE ../ShopFloor.Specs/Boxes/PackMealValidationTests.cs -- PackMeal: pending unit test(s) of PackMealEndpoint.Validate, one per declared refusal ("The box already holds four meals", "The recipe is sold out"), each skipped until its arrangement and rule are written.
 WROTE ../ShopFloor.Specs/Recipes/RecipeStockReported.cs -- Recipe Stock Reported: pending specification 'Recipe Stock Reported/recipe stock reported' for the declared slice.
 WROTE ../ShopFloor.Specs/Recipes/RecipeStock.cs -- RecipeStock: pending specification 'RecipeStock/recipe stock' for the declared slice.
 WROTE ../ShopFloor.Specs/Boxes/SealBox.cs -- SealBox: pending specification 'SealBox/seal box' for the declared slice.
 WROTE ../ShopFloor.Specs/Boxes/SealBox.cs -- SealBox: pending specification 'SealBox/the box is empty' for the declared refusal "The box is empty".
+WROTE ../ShopFloor.Specs/Boxes/SealBoxValidationTests.cs -- SealBox: pending unit test(s) of SealBoxEndpoint.Validate, one per declared refusal ("The box is empty"), each skipped until its arrangement and rule are written.
 WROTE ../ShopFloor.Specs/Swaps/SwapRetiredMeal.cs -- Swap Retired Meal: pending specification 'Swap Retired Meal/swap retired meal' for the declared slice.
 WROTE ../ShopFloor.Specs/Boxes/UnpackMeal.cs -- UnpackMeal: pending specification 'UnpackMeal/unpack meal' for the declared slice.
 WROTE ../ShopFloor.Specs/GlobalUsings.cs -- spec project: the spec project's global usings.

@@ -11,6 +11,9 @@ using JasperFx.Resources;
 using JasperFx.RuntimeCompiler;
 using Marten;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.DependencyInjection;
@@ -110,7 +113,10 @@ public class ScaffoldedShopFloor : IAsyncLifetime
             WolverineHttp = true,
             ImplicitUsings = true,
             MultiStreamProjectionBase = "Marten.Events.Projections.MultiStreamProjection",
-            StreamIdentity = StreamIdentity.AsGuid
+            StreamIdentity = StreamIdentity.AsGuid,
+            // What ScaffoldCommand reads off the host: Marten, with Marten.AspNetCore through WolverineFx.Http.Marten
+            EventStore = "marten",
+            StoreAspNetCoreReferenced = true
         });
 
         // As ScaffoldCommand writes the plan: new files, Apply methods inserted, handlers appended
@@ -394,6 +400,46 @@ public class GoldenScaffoldHostTests : IClassFixture<ScaffoldedShopFloor>, IAsyn
         source.ShouldNotBeNull();
         source.ShouldContain("recipeStock", Case.Sensitive, source);
         source.ShouldNotMatch(@"recipeStock\s*(==|is)\s*null", source);
+    }
+
+    [Fact]
+    public async Task the_streamed_view_query_is_a_404_for_a_box_that_does_not_exist()
+    {
+        // GH-6649: StreamAggregate<BoxContents> streams the view straight from Marten, and answers 404 for an unknown stream
+        _shop.Snapshot.ShouldContain("public static StreamAggregate<BoxContents> Get(Guid boxId, IDocumentSession session) => new(session, boxId);");
+
+        await _host.Scenario(x =>
+        {
+            x.Get.Url($"/api/boxes/{Guid.NewGuid()}");
+            x.StatusCodeShouldBe(404);
+        });
+    }
+
+    [Fact]
+    public void the_streamed_view_query_is_described_as_the_view_and_a_404()
+    {
+        // GH-6649: what OpenAPI reads -- a 200 with BoxContents' schema as JSON, and the 404
+        var endpoint = _host.Services.GetServices<EndpointDataSource>().SelectMany(x => x.Endpoints).OfType<RouteEndpoint>()
+            .Single(x => x.RoutePattern.RawText == "/api/boxes/{boxId}");
+        var produces = endpoint.Metadata.OfType<IProducesResponseTypeMetadata>().ToArray();
+
+        produces.ShouldContain(x => x.StatusCode == 200 && x.Type == _shop.App.GetType("ShopFloor.Boxes.BoxContents", true) &&
+                                    x.ContentTypes.Contains("application/json"));
+        produces.ShouldContain(x => x.StatusCode == 404);
+    }
+
+    [Fact]
+    public void a_scaffolded_validate_is_a_pure_function_yielding_nothing_until_its_rules_are_written()
+    {
+        // GH-6649: IEnumerable<string>, one yield per declared refusal behind a guard that is false until the rule is written,
+        // so the pending unit tests can call it directly
+        var endpoint = _shop.App.GetType("ShopFloor.Boxes.SealBoxEndpoint", true)!;
+        var validate = endpoint.GetMethod("Validate")!;
+        validate.ReturnType.ShouldBe(typeof(IEnumerable<string>));
+
+        var command = Activator.CreateInstance(_shop.App.GetType("ShopFloor.Boxes.SealBox", true)!, Guid.NewGuid())!;
+        var box = Activator.CreateInstance(_shop.App.GetType("ShopFloor.Boxes.Box", true)!)!;
+        ((IEnumerable<string>)validate.Invoke(null, [command, box])!).ShouldBeEmpty();
     }
 
     [Fact]

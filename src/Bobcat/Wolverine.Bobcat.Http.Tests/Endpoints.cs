@@ -62,6 +62,24 @@ public static class CancelAppointmentEndpoint
         => new(command.AppointmentId, command.Reason);
 }
 
+// GH-6649: the shape wolverine scaffold writes for a refusal, a message an IEnumerable<string> Validate yields, which
+// Wolverine.HTTP answers with a 400 ProblemDetails carrying it in "errors"
+public record RescheduleAppointment(Guid AppointmentId, string Patient);
+
+public static class RescheduleAppointmentEndpoint
+{
+    public static IEnumerable<string> Validate(RescheduleAppointment command, Appointment appointment)
+    {
+        var theAppointmentIsCancelled = appointment.Cancelled;
+        if (theAppointmentIsCancelled) yield return "A cancelled appointment can't be rescheduled";
+    }
+
+    [WolverinePost("/api/appointments/reschedule")]
+    [EmptyResponse]
+    public static PatientRenamed Post(RescheduleAppointment command, [WriteModel] Appointment appointment)
+        => new(command.AppointmentId, command.Patient);
+}
+
 public record AmbiguousRequest(string Name);
 
 public static class AmbiguousEndpoints
