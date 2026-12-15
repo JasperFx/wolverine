@@ -95,7 +95,8 @@ public class dataannotations_validation_middleware : IntegrationContext
         {
             x.Post.Url("/validate/account-compound");
             x.ContentTypeShouldBe("application/problem+json");
-            x.StatusCodeShouldBe(400);
+            // GH-6619: no body was posted, and an empty JSON body is a 422
+            x.StatusCodeShouldBe(422);
         });
 
         var problems = await results.ReadAsJsonAsync<HttpValidationProblemDetails>();

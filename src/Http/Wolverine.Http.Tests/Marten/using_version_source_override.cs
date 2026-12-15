@@ -38,7 +38,7 @@ public class using_version_source_override(AppFixture fixture) : IntegrationCont
     }
 
     [Fact]
-    public async Task wrong_version_from_route_argument_returns_500()
+    public async Task wrong_version_from_route_argument_returns_409()
     {
         var orderId = await CreateOrder();
 
@@ -47,7 +47,8 @@ public class using_version_source_override(AppFixture fixture) : IntegrationCont
         {
             x.Post.Json(new ShipOrderWithExpectedVersion(orderId, 99))
                 .ToUrl($"/orders/{orderId}/ship-with-expected-version/99");
-            x.StatusCodeShouldBe(500);
+            // GH-6619: a concurrency failure from any endpoint is a 409 ProblemDetails, no longer a 500
+            x.StatusCodeShouldBe(409);
         });
     }
 
@@ -94,7 +95,7 @@ public class using_version_source_override(AppFixture fixture) : IntegrationCont
     }
 
     [Fact]
-    public async Task wrong_version_from_request_body_returns_500()
+    public async Task wrong_version_from_request_body_returns_409()
     {
         var orderId = await CreateOrder();
 
@@ -102,7 +103,8 @@ public class using_version_source_override(AppFixture fixture) : IntegrationCont
         {
             x.Post.Json(new ShipOrderWithExpectedVersion(orderId, 99))
                 .ToUrl("/orders/ship-with-body-version");
-            x.StatusCodeShouldBe(500);
+            // GH-6619: a concurrency failure from any endpoint is a 409 ProblemDetails, no longer a 500
+            x.StatusCodeShouldBe(409);
         });
     }
 }

@@ -82,13 +82,14 @@ public class posting_json : IntegrationContext
     }
 
     [Fact]
-    public async Task post_json_garbage_get_400()
+    public async Task post_json_garbage_get_422()
     {
         var response = await Scenario(x =>
         {
             x.Post.Text("garbage").ToUrl("/question");
             x.WithRequestHeader("content-type", "application/json");
-            x.StatusCodeShouldBe(400);
+            // GH-6619: a JSON body that cannot be read is a 422
+            x.StatusCodeShouldBe(422);
         });
     }
 
