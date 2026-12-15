@@ -10,6 +10,7 @@ using Npgsql;
 using Wolverine.Marten;
 using Wolverine.Persistence;
 using Wolverine.Persistence.EventSourcing;
+using Wolverine.Tracking;
 using JasperFxCoordinator = JasperFx.Events.Daemon.IProjectionCoordinator;
 using MartenCoordinator = Marten.Events.Daemon.Coordination.IProjectionCoordinator;
 
@@ -54,12 +55,15 @@ public abstract class ManagedDistributionHost : IAsyncLifetime
     {
     }
 
+    // Whether the application itself runs Wolverine in Solo mode, rather than a test fixture overriding it
+    protected virtual bool SoloInTheApplication => true;
+
     public Task<IHost> BuildAndStartAsync()
     {
         var builder = Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
-                opts.Durability.Mode = DurabilityMode.Solo;
+                if (SoloInTheApplication) opts.Durability.Mode = DurabilityMode.Solo;
 
                 // The Solo loop re-drives every agent once a period; short, so a pause it undoes shows within the test
                 opts.Durability.CheckAssignmentPeriod = 250.Milliseconds();
@@ -200,6 +204,74 @@ public class resetting_under_managed_distribution(TallyHost app)
     }
 }
 
+// GH-6605: the application runs Balanced, as in production, and the test host overrides it with Wolverine's own Solo
+// mode, which is what the scaffolded TestSupport does under managed distribution: managed distribution runs every
+// projection on the one node, and starts faster than leader election
+public sealed class TestSupportShapedHost : ManagedDistributionHost
+{
+    protected override string Schema => "bobcat_managed_reset_test_support";
+
+    protected override bool SoloInTheApplication => false;
+
+    protected override void Configure(IHostBuilder builder)
+        => builder.ConfigureServices(services =>
+        {
+            services.DisableAllExternalWolverineTransports();
+            services.RunWolverineInSoloMode();
+        });
+}
+
+public class resetting_under_managed_distribution_in_a_test_support_host(TestSupportShapedHost app)
+    : WolverineSpec(app.Host), IClassFixture<TestSupportShapedHost>, IAsyncLifetime
+{
+    public async ValueTask InitializeAsync()
+    {
+        ProjectionTimeout = 15.Seconds();
+        await ResetAsync(TestContext.Current.CancellationToken);
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    [Fact]
+    public void the_test_host_runs_wolverine_in_solo_mode()
+        => app.Host.GetRuntime().Options.Durability.Mode.ShouldBe(DurabilityMode.Solo);
+
+    [Fact]
+    public async Task an_async_view_catches_up_in_one_specification()
+    {
+        var id = Guid.CreateVersion7();
+        await GivenEvents<Tally>(id, new TallyOpened(), new TallyCounted());
+
+        await WhenReceived(new CountTally(id));
+
+        await ThenReadModel<Tally>(id, Specify<Tally>().With(x => x.Count, 2));
+    }
+
+    [Fact]
+    public async Task an_async_view_catches_up_in_another_specification()
+    {
+        var id = Guid.CreateVersion7();
+        await WhenReceived(new OpenTally(id));
+
+        await ThenReadModel<Tally>(id, Specify<Tally>().With(x => x.Count, 0));
+    }
+
+    [Fact]
+    public async Task an_async_view_catches_up_across_resets_in_a_row()
+    {
+        for (var i = 1; i <= 2; i++)
+        {
+            await ResetAsync(TestContext.Current.CancellationToken);
+
+            var id = Guid.CreateVersion7();
+            await WhenReceived(new OpenTally(id));
+            for (var j = 0; j < i; j++) await WhenReceived(new CountTally(id));
+
+            await ThenReadModel<Tally>(id, Specify<Tally>().With(x => x.Count, i));
+        }
+    }
+}
+
 public sealed class SoloHelperHost : ManagedDistributionHost
 {
     protected override string Schema => "bobcat_managed_reset_solo";
@@ -221,5 +293,6 @@ public class marten_daemon_mode_is_solo_under_managed_distribution
         ex.Message.ShouldContain("UseWolverineManagedEventSubscriptionDistribution");
         ex.Message.ShouldContain("MartenDaemonModeIsSolo()");
         ex.Message.ShouldContain("ExplicitProjectionCoordinator");
+        ex.Message.ShouldContain("services.RunWolverineInSoloMode()");
     }
 }

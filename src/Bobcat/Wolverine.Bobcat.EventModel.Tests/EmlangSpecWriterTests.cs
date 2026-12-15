@@ -617,7 +617,9 @@ public class EmlangSpecWriterTests
         managed.ShouldContain("// The event store's projections run as Wolverine agents (UseWolverineManagedEventSubscriptionDistribution),");
         managed.ShouldNotContain("services.MartenDaemonModeIsSolo();");
         managed.ShouldNotContain("using Marten;");
-        managed.ShouldContain("services.RunWolverineInSoloMode();");
+        // Wolverine's solo mode is the daemon choice: once, with the explanation
+        managed.ShouldContain("// Wolverine in solo mode runs every one of them in this process.");
+        managed.Split("services.RunWolverineInSoloMode();").Length.ShouldBe(2);
 
         Should.Throw<ArgumentOutOfRangeException>(() => support("raven"));
     }

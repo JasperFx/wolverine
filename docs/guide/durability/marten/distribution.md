@@ -38,7 +38,22 @@ Combining the two would leave competing coordinators running against the same da
 startup** rather than let the projections silently stall. See [GH-3388](https://github.com/JasperFx/wolverine/issues/3388).
 That includes a test fixture: `MartenDaemonModeIsSolo()` added after the application's own registrations would put
 Marten's coordinator in front of Wolverine's, so a reset between tests paused the wrong one ([GH-6605](https://github.com/JasperFx/wolverine/issues/6605)).
-`RunWolverineInSoloMode()` already runs every projection in the test process.
+:::
+
+::: tip
+In a test host, use `services.RunWolverineInSoloMode()` instead of a store-side solo daemon. Wolverine's managed
+distribution runs every projection on the one node in Solo mode and the host starts faster. Bobcat's `ResetAsync()`
+pauses Wolverine's coordinator around each reset and resumes it afterwards.
+
+```cs
+await using var host = await AlbaHost.For<Program>(x => x.ConfigureServices(services =>
+{
+    services.DisableAllExternalWolverineTransports();
+
+    // Not services.MartenDaemonModeIsSolo(): Wolverine runs the projections
+    services.RunWolverineInSoloMode();
+}));
+```
 :::
 
 With this option, Wolverine is going to ensure that every single known asynchronous [event projection](https://martendb.io/events/projections/) and every [event

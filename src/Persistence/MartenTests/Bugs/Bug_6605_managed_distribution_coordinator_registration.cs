@@ -60,6 +60,7 @@ public class Bug_6605_managed_distribution_coordinator_registration : Postgresql
         ex.Message.ShouldContain("UseWolverineManagedEventSubscriptionDistribution");
         ex.Message.ShouldContain("MartenDaemonModeIsSolo()");
         ex.Message.ShouldContain("ExplicitProjectionCoordinator");
+        ex.Message.ShouldContain("services.RunWolverineInSoloMode()");
     }
 
     [Fact]

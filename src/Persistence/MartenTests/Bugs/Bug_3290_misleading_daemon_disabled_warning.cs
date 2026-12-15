@@ -143,6 +143,9 @@ public class Bug_3290_misleading_daemon_disabled_warning : PostgresqlContext
 
         ex.Message.ShouldContain("UseWolverineManagedEventSubscriptionDistribution");
         ex.Message.ShouldContain("MartenDaemonModeIsSolo");
+
+        // GH-6605: the test-time alternative
+        ex.Message.ShouldContain("services.RunWolverineInSoloMode()");
     }
 
     [Fact]
