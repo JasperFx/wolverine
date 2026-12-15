@@ -235,13 +235,19 @@ public class http_status_defaults_6619
     }
 
     [Fact]
-    public async Task the_409_is_still_described_only_where_the_filter_puts_it()
+    public async Task the_409_is_described_on_endpoints_that_can_write_to_a_store()
     {
-        // GH-6549's rule for the OpenAPI document is unchanged: the endpoints that commit or relay to handlers, which
-        // are the ones that can raise a conflict in the normal course of things
+        // The plain endpoint touches no store, returns nothing past its body and does not take the bus, so it cannot
+        // lose an optimistic concurrency race in the normal course of things. The store endpoints are in
+        // Marten/conflict_openapi_on_store_endpoints_6619
         await using var host = await startHostAsync();
 
         swaggerResponsesFor(host, HttpMethod.Post, "/status-6619/conflict/plain").ContainsKey("409").ShouldBeFalse();
+
+        // Cascading a message is a write a conflict can come out of
+        var cascading = swaggerResponsesFor(host, HttpMethod.Post, "/status-6619/cascades");
+        cascading.ContainsKey("409").ShouldBeTrue();
+        (cascading["409"].Content?.ContainsKey(ProblemJson) ?? false).ShouldBeTrue();
 
         var relaying = swaggerResponsesFor(host, HttpMethod.Post, "/status-6619/conflict/relay");
         relaying.ContainsKey("409").ShouldBeTrue();
@@ -468,6 +474,9 @@ public static class StatusDefaults6619Endpoints
 
     [WolverinePost("/status-6619/conflict/not-a-conflict")]
     public static string NotAConflict() => throw new InvalidOperationException("Not a conflict");
+
+    [WolverinePost("/status-6619/cascades")]
+    public static (string, RelayedConflict6619) Cascades() => ("cascaded", new RelayedConflict6619("cascaded"));
 
     [WolverinePost("/status-6619/conflict/relay")]
     public static Task Relay(RelayedConflict6619 command, IMessageBus bus) => bus.InvokeAsync(command);

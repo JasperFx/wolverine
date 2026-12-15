@@ -207,6 +207,12 @@ public partial class HttpChain : IEndpointConventionBuilder
         describeCommitFailureResults(builder);
         describeEmptyUnionResponse(builder);
 
+        // GH-6619. Last, so a 409 the endpoint or its middleware declares is not listed twice
+        if (DescribesConflict && !declaresStatus(builder, ConflictMapping.ConflictStatusCode))
+        {
+            builder.Metadata.Add(new ProducesProblemDetailsResponseTypeMetadata(ConflictMapping.ConflictStatusCode));
+        }
+
         if (RouteName.IsNotEmpty())
         {
             builder.Metadata.Add(new RouteNameMetadata(RouteName));
@@ -234,6 +240,12 @@ public partial class HttpChain : IEndpointConventionBuilder
 
     // GH-6565. Set by applyMetadata() for an endpoint that reads a JSON request body
     private bool _readsJsonBody;
+
+    /// <summary>
+    ///     GH-6619. Does the OpenAPI description list the 409 ProblemDetails a concurrency failure is answered with? Set
+    ///     by <see cref="Runtime.ConflictProblemPolicy" /> on the endpoints that can write to a store
+    /// </summary>
+    internal bool DescribesConflict { get; set; }
 
     /// <summary>
     ///     The OpenAPI responses of the <c>Validate</c>, <c>Before</c> and middleware methods. A method returning

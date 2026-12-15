@@ -125,11 +125,13 @@ public class concurrency_failures_relayed_through_the_message_bus_6549 : IAsyncL
     }
 
     [Fact]
-    public void a_get_relaying_a_query_through_the_bus_gets_no_409()
+    public void a_get_relaying_a_query_through_the_bus_is_left_out_of_the_filter_but_documents_the_409()
     {
-        // A read has nothing to conflict over (GH-6571), so the widened filter leaves GET and QUERY alone
+        // The filter leaves GET and QUERY alone (GH-6571), so there is no conflict middleware in its code. GH-6619: a
+        // GET that takes the message bus is not a side effect free read, and any endpoint now answers the 409 of the
+        // handler it relays to, so the document lists it
         ConflictMapping.IsTransactionalOrRelaysToHandlers(chainFor("GET", "/relay-6549/{id}")).ShouldBeFalse();
-        responsesFor(HttpMethod.Get, "/relay-6549/{id}").ContainsKey("409").ShouldBeFalse();
+        responsesFor(HttpMethod.Get, "/relay-6549/{id}").ContainsKey("409").ShouldBeTrue();
     }
 
     [Fact]

@@ -896,7 +896,7 @@ public class WolverineHttpOptions : Wolverine.ErrorHandling.IWithFailurePolicies
         _concurrencyFailureMapping = true;
 
         // GH-5985: the policy applies the middleware too, once the chain policies have settled IsTransactional
-        Policies.Add(new ConflictProblemPolicy(filter));
+        Policies.Add(new ConflictProblemPolicy(filter, this));
     }
 
     /// <summary>
@@ -924,10 +924,12 @@ public class WolverineHttpOptions : Wolverine.ErrorHandling.IWithFailurePolicies
     /// <c>DbUpdateConcurrencyException</c> included. <b>True by default from Wolverine 7.2.</b>
     ///
     /// <para>
-    /// The filter still decides which endpoints handle the conflict in their own generated code and describe the 409
-    /// in OpenAPI, the ones that can raise one in the normal course of things. Set this to false to confine the 409 to
-    /// those endpoints, as before 7.2, so a concurrency failure anywhere else escapes as an unhandled exception (a
-    /// 500). <see cref="DoNotMapConcurrencyFailuresToConflict"/> turns the whole mapping off, this included.
+    /// The filter still decides which endpoints handle the conflict in their own generated code. The OpenAPI document
+    /// lists the 409 on those and on every other endpoint that can write to a store
+    /// (<see cref="ConflictMapping.CanWriteToAStore"/>), but not on a GET or QUERY that only reads. Set this to false to
+    /// confine the 409, and its description, to the filtered endpoints, as before 7.2, so a concurrency failure
+    /// anywhere else escapes as an unhandled exception (a 500). <see cref="DoNotMapConcurrencyFailuresToConflict"/>
+    /// turns the whole mapping off, this included.
     /// </para>
     /// </summary>
     public bool AnswerConcurrencyFailuresOnEveryEndpoint { get; set; } = true;

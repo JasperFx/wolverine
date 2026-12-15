@@ -21,17 +21,26 @@ public partial class HttpChain : IMayBeReadOnlyChain
     {
         if (!IsReadOnlyEndpoint()) return false;
 
-        // Past the response body, everything an endpoint returns is a cascaded message, a side effect or a storage
-        // action, all of which need the transaction
-        var returned = HasResourceType() ? Method.Creates.Skip(1) : Method.Creates;
-        if (returned.Any()) return false;
-
-        var middlewareReturns = Middleware.Concat(Postprocessors).OfType<MethodCall>()
-            .SelectMany(x => x.Creates);
-        if (middlewareReturns.Any(x => isCascadeOrSideEffect(x.VariableType))) return false;
+        if (ReturnsMoreThanItsResponseBody()) return false;
 
         // An endpoint that takes the message bus may publish, and the transaction is what makes that an outbox
         return !RelaysThroughMessageBus();
+    }
+
+    /// <summary>
+    ///     Does this endpoint, or its middleware, return anything past its response body? Past the response body,
+    ///     everything an endpoint returns is a cascaded message, a side effect or a storage action, all of which need
+    ///     the transaction (GH-6571), and all of which can raise a concurrency failure when they are committed
+    ///     (GH-6619).
+    /// </summary>
+    internal bool ReturnsMoreThanItsResponseBody()
+    {
+        var returned = HasResourceType() ? Method.Creates.Skip(1) : Method.Creates;
+        if (returned.Any()) return true;
+
+        var middlewareReturns = Middleware.Concat(Postprocessors).OfType<MethodCall>()
+            .SelectMany(x => x.Creates);
+        return middlewareReturns.Any(x => isCascadeOrSideEffect(x.VariableType));
     }
 
     bool IMayBeReadOnlyChain.IsReadOnly(IServiceContainer container) => IsSideEffectFreeRead();

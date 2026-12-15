@@ -41,14 +41,14 @@ public class conflict_mapping_openapi_4512(AppFixture fixture) : IntegrationCont
     }
 
     [Fact]
-    public void chains_outside_the_filter_are_left_alone()
+    public void reads_outside_the_filter_are_left_alone()
     {
-        // The opt in takes the same predicate AddMiddleware does, and must not reach past it -- stamping
-        // every transactional chain in an application with a 409 it cannot actually produce would be its
-        // own kind of wrong.
+        // GH-6619. Every endpoint that can write to a store answers a concurrency failure with a 409 now, and says so,
+        // inside the filter or not. A GET or QUERY that only reads cannot produce one, and stamping it with a 409
+        // would be its own kind of wrong
         var others = HttpChains.Chains
             .Where(x => x.Method.HandlerType != typeof(ConcurrencyEndpoints))
-            .Take(25)
+            .Where(x => x.IsSideEffectFreeRead())
             .ToArray();
 
         others.ShouldNotBeEmpty();

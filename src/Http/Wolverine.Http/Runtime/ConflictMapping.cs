@@ -8,6 +8,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Wolverine.Middleware;
+using Wolverine.Persistence;
+using Wolverine.Persistence.Sagas;
 
 namespace Wolverine.Http.Runtime;
 
@@ -246,6 +248,25 @@ public static class ConflictMapping
 
         return !chain.IsReadOnlyEndpoint() && chain.RelaysThroughMessageBus();
     }
+
+    /// <summary>
+    /// GH-6619. Can this endpoint write to a store, and so lose an optimistic concurrency race and answer 409? True
+    /// for a transactional endpoint; one that takes <see cref="Wolverine.IMessageBus" /> or
+    /// <see cref="Wolverine.IMessageContext" />; one that returns cascaded messages, side effects or storage actions;
+    /// and one a persistence provider claims, because it takes a session, a <c>DbContext</c> or another store service,
+    /// or loads through <c>[Entity]</c>, an aggregate, a saga, <c>[WriteModel]</c> or a DCB boundary. A <c>GET</c> or
+    /// <c>QUERY</c> that only reads, which <c>AutoApplyTransactions()</c> leaves without a transaction (GH-6571), can't.
+    /// The OpenAPI description lists the 409 on these endpoints.
+    /// </summary>
+    public static bool CanWriteToAStore(HttpChain chain, GenerationRules rules, IServiceContainer container)
+    {
+        if (chain.IsTransactional) return true;
+        if (chain.IsSideEffectFreeRead()) return false;
+        if (chain.RelaysThroughMessageBus()) return true;
+        if (chain.ReturnsMoreThanItsResponseBody()) return true;
+
+        return rules.OrderedPersistenceProviders().ProvidersClaiming(chain, container).Count > 0;
+    }
 }
 
 /// <summary>
@@ -264,15 +285,41 @@ public static class ConflictMapping
 public class ConflictProblemPolicy : IHttpPolicy
 {
     private readonly Func<HttpChain, bool> _filter;
+    private readonly WolverineHttpOptions? _options;
 
     public ConflictProblemPolicy(Func<HttpChain, bool> filter)
     {
         _filter = filter;
     }
 
+    /// <summary>
+    /// GH-6619. With the options, the 409 is also described on every other endpoint that can write to a store
+    /// (<see cref="ConflictMapping.CanWriteToAStore" />) while
+    /// <see cref="WolverineHttpOptions.AnswerConcurrencyFailuresOnEveryEndpoint" /> is on, since those endpoints answer
+    /// a concurrency failure with a 409 too
+    /// </summary>
+    public ConflictProblemPolicy(Func<HttpChain, bool> filter, WolverineHttpOptions options) : this(filter)
+    {
+        _options = options;
+    }
+
     public void Apply(IReadOnlyList<HttpChain> chains, GenerationRules rules, IServiceContainer container)
     {
         var matching = chains.Where(_filter).ToArray();
+
+        // GH-6619. Every other endpoint answers a concurrency failure with a 409 as well (ConflictMapping.AnswerConflicts),
+        // so the ones that can write to a store say so in OpenAPI. Read when the policy runs, after the user's settings
+        if (_options is { AnswerConcurrencyFailuresOnEveryEndpoint: true })
+        {
+            foreach (var chain in chains.Except(matching))
+            {
+                if (ConflictMapping.CanWriteToAStore(chain, rules, container))
+                {
+                    chain.DescribesConflict = true;
+                }
+            }
+        }
+
         if (matching.Length == 0) return;
 
         // The conflict middleware is only OnException handlers, which wrap the whole chain wherever it is applied.
@@ -299,7 +346,8 @@ public class ConflictProblemPolicy : IHttpPolicy
 
         foreach (var chain in matching)
         {
-            chain.Metadata.ProducesProblem(ConflictMapping.ConflictStatusCode);
+            // Described when the endpoint is built, so a 409 the endpoint declares itself is not listed twice
+            chain.DescribesConflict = true;
         }
     }
 }
