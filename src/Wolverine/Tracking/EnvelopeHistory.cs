@@ -150,7 +150,12 @@ internal class EnvelopeHistory
         }
     }
 
-    public void RecordCrossApplication(EnvelopeRecord record)
+    /// <param name="record"></param>
+    /// <param name="leavesTheTrackedApplications">
+    ///     GH-6609. For a Sent record: no application the session tracks will receive the message, because its
+    ///     destination is an external system or nothing tracked listens to it
+    /// </param>
+    public void RecordCrossApplication(EnvelopeRecord record, bool leavesTheTrackedApplications = false)
     {
         lock (_lock)
         {
@@ -168,6 +173,13 @@ internal class EnvelopeHistory
                     // GH-6543. Sent through a stubbed transport (StubAllExternalTransports()), so it is never received:
                     // complete as soon as it is sent
                     if (NullSender.SendsNowhere(record.Envelope!.Sender))
+                    {
+                        record.IsComplete = true;
+                    }
+
+                    // GH-6609. Sent to an external system, or to a destination no tracked application listens to, so
+                    // no tracked application will receive it: complete as soon as it is sent, as a stubbed send is
+                    if (leavesTheTrackedApplications)
                     {
                         record.IsComplete = true;
                     }
