@@ -177,6 +177,14 @@ public static class ScaffoldNoticeCodes
     public const string ReadWithoutIdentity = "read-without-identity";
 
     /// <summary>
+    ///     GH-6602. An automation reacts to an event that does not identify the stream it decides against -- no
+    ///     <c>[Identity]</c>, <c>{Aggregate}Id</c> or <c>Id</c> member -- so its handler takes no <c>[WriteModel]</c>,
+    ///     which Wolverine would refuse when it compiles the handler. The automation should issue a command that carries
+    ///     the stream's id (<c>.Command&lt;T&gt;()</c>), whose own handler decides against the aggregate.
+    /// </summary>
+    public const string TriggerWithoutStreamId = "trigger-without-stream-id";
+
+    /// <summary>
     ///     GH-6047 (jasperfx#1308). The slice decides against an aggregate its definition marks <c>.Inferred()</c>; it
     ///     was scaffolded as declared. The import's code for the same guess.
     /// </summary>
@@ -668,6 +676,25 @@ public static class SliceScaffolder
     }
 
     /// <summary>
+    /// GH-6602. Whether the scaffold writes an automation as two handlers: one for the events it reacts to, issuing the
+    /// command the slice declares (<c>.Command&lt;T&gt;()</c>, a type other than those events), and one for that command,
+    /// which decides -- against the aggregate (<c>.Against&lt;T&gt;()</c>), starting a stream, through a DCB decider model or
+    /// appending what the slice emits, with a guard per declared refusal -- exactly as a command slice's handler would. The
+    /// event need not identify the stream, so it is never given <c>[WriteModel]</c>. <c>scaffold --pending-specs</c> asks
+    /// the same, so the automation's specification receives the event and expects the command it caused.
+    /// </summary>
+    public static bool HandsItsDecisionToACommand(EventModelSliceDescriptor slice)
+    {
+        var pattern = slice.Pattern ?? (slice.ConsumedEvents.Count > 0 ? SlicePattern.Automation
+            : slice.CommandType is not null ? SlicePattern.Command : (SlicePattern?)null);
+        if (pattern != SlicePattern.Automation || slice.ConsumedEvents.Count == 0) return false;
+        if (slice.CommandType is not { } command || slice.ConsumedEvents.Any(x => EventModelSliceDescriptor.SameType(x, command))) return false;
+
+        return slice.AggregateTypes.Count > 0 || slice.StartsStream is not null || slice.DeciderModel is not null ||
+               slice.AggregateDeclaration == AggregateDeclaration.DeciderModel || slice.EmittedEvents.Count > 0;
+    }
+
+    /// <summary>
     /// Whether the scaffold writes a command or query slice with this trigger as an HTTP endpoint rather than a handler:
     /// an <see cref="TriggerKind.Http"/> trigger, or a person's (<see cref="TriggerKind.Human"/>, a screen, which is where
     /// <c>write-specs --acts board</c> posts its examples, GH-6085), in an application that maps Wolverine HTTP endpoints.
@@ -1092,6 +1119,13 @@ public static class SliceScaffolder
 
         private void scaffoldAutomation(EventModelSliceDescriptor slice)
         {
+            // GH-6602: an automation that reacts to events and issues a command of its own, which decides
+            if (HandsItsDecisionToACommand(slice))
+            {
+                scaffoldAutomationAndItsCommand(slice);
+                return;
+            }
+
             // An automation reacts to its events -- one Handle per event on a single handler class -- or,
             // Automation<TCommand>(), is fired by the job scheduler
             if (slice.ConsumedEvents.Count > 1)
@@ -1111,6 +1145,86 @@ public static class SliceScaffolder
 
             writeSlice(slice, trigger, http: false);
         }
+
+        // GH-6602: the commands whose handler an automation's scaffold has written already, so a second automation
+        // issuing the same command does not write another
+        private readonly HashSet<string> _automationCommandHandlers = new(StringComparer.Ordinal);
+
+        /// <summary>
+        ///     GH-6602. <c>Automation("ArchiveItem").On&lt;PriceChanged&gt;().Command&lt;ArchiveItem&gt;().Against&lt;Cart&gt;()</c>:
+        ///     the event's handler issues the command, and the command's handler decides against the aggregate, as a
+        ///     command slice's would. The event, which need not identify any cart, is never given <c>[WriteModel]</c>.
+        /// </summary>
+        private void scaffoldAutomationAndItsCommand(EventModelSliceDescriptor slice)
+        {
+            var command = slice.CommandType!;
+            var identifier = IdentifierFor(slice.Name);
+            var path = pathFor(slice, identifier);
+
+            if (_options.FileExists(path))
+            {
+                Notices.Add(notice(ScaffoldNoticeCodes.FileExists, ScaffoldNoticeKind.Exists, slice.Name,
+                    "the file already exists and was left exactly as it is.", path));
+                return;
+            }
+
+            // A handler class Wolverine discovers by its suffix, named for the automation and apart from the
+            // command's handler, which is named for the command
+            var triggerClass = identifier + (identifier.EndsWith("Automation", StringComparison.Ordinal) ? "Handler" : "AutomationHandler");
+            var commandClass = IdentifierFor(command.Name) + "Handler";
+
+            var file = new SliceFile(this, namespaceFor(slice));
+            writeHandlerClass(file, slice, slice.ConsumedEvents, http: false, triggerClass, path, HandlerPart.IssuesCommand);
+
+            // The command has a handler of its own already, or will have: another slice handles it, or an automation
+            // scaffolded before this one wrote it
+            if (otherSliceHandling(slice, command) is { } other)
+            {
+                add(slice.Name, path, file,
+                    $" {triggerClass} issues {command.Name}; its handler is the '{other.Name}' slice's, so none was written here.");
+                return;
+            }
+
+            if (!_automationCommandHandlers.Add(command.Name))
+            {
+                add(slice.Name, path, file,
+                    $" {triggerClass} issues {command.Name}, whose handler another automation's skeleton has, so none was written here.");
+                return;
+            }
+
+            planEmittedEvents(slice);
+
+            // GH-4891: the command's handler goes into the file that declares the command, when there is one
+            var appendTo = appendTargetFor(slice, command);
+            if (appendTo is not null)
+            {
+                var commandFile = new SliceFile(this, null);
+                writeHandlerClass(commandFile, slice, [command], http: false, commandClass, appendTo, HandlerPart.DecidesCommand);
+                Files.Add(new ScaffoldFile(appendTo, commandFile.RenderBody())
+                {
+                    AppendClass = commandClass,
+                    Usings = commandFile.Namespaces.ToArray(),
+                    Namespace = namespaceOf(slice, command)
+                });
+                Notices.Add(notice(ScaffoldNoticeCodes.HandlerAppended, ScaffoldNoticeKind.Wrote, slice.Name,
+                    $"{commandClass} appended to the file that declares {command.Name}.", appendTo));
+            }
+            else
+            {
+                file.Body.BlankLine();
+                writeHandlerClass(file, slice, [command], http: false, commandClass, path, HandlerPart.DecidesCommand);
+            }
+
+            add(slice.Name, path, file, $" {triggerClass} reacts to {string.Join(", ", slice.ConsumedEvents.Select(x => x.Name))} by issuing {command.Name}, and {commandClass} decides.");
+        }
+
+        // GH-6602: a slice other than this automation that handles the command itself -- a Command slice, or an
+        // automation the job scheduler fires with it -- declared only, so scaffolded there, or with code behind it
+        private EventModelSliceDescriptor? otherSliceHandling(EventModelSliceDescriptor slice, TypeDescriptor command)
+            => _model.Slices.FirstOrDefault(x => !ReferenceEquals(x, slice) && x.CommandType is { } handled &&
+                                                 EventModelSliceDescriptor.SameType(handled, command) &&
+                                                 x.ConsumedEvents.Count == 0 &&
+                                                 (x.Pattern ?? SlicePattern.Command) is SlicePattern.Command or SlicePattern.Automation);
 
         private void scaffoldView(EventModelSliceDescriptor slice)
         {
@@ -1399,7 +1513,9 @@ public static class SliceScaffolder
                 aggregates.Add(started);
             }
 
-            var carrier = slice.ConsumedEvents.Count == 1 ? slice.ConsumedEvents[0] : slice.CommandType;
+            // GH-6602: an automation that hands its decision to a command of its own: the command carries the ids
+            var splits = HandsItsDecisionToACommand(slice);
+            var carrier = splits ? slice.CommandType : slice.ConsumedEvents.Count == 1 ? slice.ConsumedEvents[0] : slice.CommandType;
 
             bool mintedHere(TypeDescriptor aggregate)
                 => slice.StartsStream is { } stream && EventModelSliceDescriptor.SameType(stream, aggregate) && identityOf(aggregate).Minted;
@@ -1421,7 +1537,7 @@ public static class SliceScaffolder
             // GH-6370: a stub command carries the id of each read model it reads, so [Entity] can load it. Only a
             // command: an automation reacts to an event, and its todo list is a query, not a load by id. A Query
             // slice's message is stubbed by the query itself
-            if (slice.Pattern != SlicePattern.Query && slice.CommandType is { } command && carrier is not null &&
+            if (slice.Pattern != SlicePattern.Query && !splits && slice.CommandType is { } command && carrier is not null &&
                 EventModelSliceDescriptor.SameType(command, carrier) && _options.ResolveType(carrier) is null)
             {
                 foreach (var read in slice.ReadsFrom) stubMember(carrier.Name, readIdentity(read), read.Name + "Id");
@@ -1748,6 +1864,29 @@ public static class SliceScaffolder
                 return;
             }
 
+            planEmittedEvents(slice);
+
+            var file = new SliceFile(this, appendTo is null ? namespaceFor(slice) : null);
+            writeHandlerClass(file, slice, triggers, http, className, path, HandlerPart.Whole);
+
+            if (appendTo is not null)
+            {
+                Files.Add(new ScaffoldFile(appendTo, file.RenderBody())
+                {
+                    AppendClass = className,
+                    Usings = file.Namespaces.ToArray(),
+                    Namespace = namespaceOf(slice, firstTrigger)
+                });
+                Notices.Add(notice(ScaffoldNoticeCodes.HandlerAppended, ScaffoldNoticeKind.Wrote, slice.Name,
+                    $"{className} appended to the file that declares {triggerTypeFor(slice, firstTrigger).Name}.{note}", appendTo));
+                return;
+            }
+
+            add(slice.Name, path, file, note);
+        }
+
+        private void planEmittedEvents(EventModelSliceDescriptor slice)
+        {
             // The events this slice appends belong to the aggregates it works against. With more than one stream on
             // the slice, an event could belong to any of them, and planning it as an Apply on all of them is a cross
             // product, most of it wrong (GH-5360). So each event goes to its declared stream lane,
@@ -1803,19 +1942,42 @@ public static class SliceScaffolder
                     stateType(started, slice, isView: false).Events.AddRange(slice.EmittedEvents);
                 }
             }
+        }
 
-            var file = new SliceFile(this, appendTo is null ? namespaceFor(slice) : null);
+        /// <summary>
+        ///     One handler (or endpoint) class of a slice, written into <paramref name="file" />: the whole slice, or GH-6602
+        ///     one half of an automation that issues a command of its own.
+        /// </summary>
+        private void writeHandlerClass(SliceFile file, EventModelSliceDescriptor slice, IReadOnlyList<TypeDescriptor> triggers,
+            bool http, string className, string path, HandlerPart part)
+        {
             var writer = file.Body;
+            var identifier = IdentifierFor(slice.Name);
+
+            // GH-6602: the half of an automation that reacts to its events only issues the command; the command's own
+            // handler decides, appends and refuses
+            var issuesCommand = part == HandlerPart.IssuesCommand;
 
             // A stream the slice starts has no aggregate to load yet, so it is never a [WriteModel]
-            var aggregates = slice.AggregateTypes
-                .Where(x => slice.StartsStream is null || !EventModelSliceDescriptor.SameType(x, slice.StartsStream))
-                .ToList();
+            var aggregates = issuesCommand
+                ? new List<TypeDescriptor>()
+                : slice.AggregateTypes
+                    .Where(x => slice.StartsStream is null || !EventModelSliceDescriptor.SameType(x, slice.StartsStream))
+                    .ToList();
             // GH-4895: two or more aggregates are one IEventStream<T> each, so there is no single
             // aggregate for the typed shapes or for Validate
             var multiStream = aggregates.Count > 1;
             var aggregateType = multiStream ? null : aggregates.FirstOrDefault();
             writer.WriteLine($"// Scaffolded by `wolverine scaffold` from the declared Event Model slice '{slice.Name}'.");
+            if (issuesCommand)
+            {
+                writer.WriteLine($"// The automation reacts to {string.Join(", ", triggers.Select(x => x.Name))} by issuing {slice.CommandType!.Name}, whose own handler decides.");
+            }
+            else if (part == HandlerPart.DecidesCommand)
+            {
+                writer.WriteLine($"// The handler of {slice.CommandType!.Name}, the command the automation issues.");
+            }
+
             writer.WriteLine("// It is yours now: the scaffold never writes to this class again.");
             writer.Write($"BLOCK:public static class {className}");
             var firstMethod = true;
@@ -1840,14 +2002,37 @@ public static class SliceScaffolder
                 // GH-6370: the read models the handler queries rather than loads, said above the shape
                 var readTodos = new List<string>();
 
+                // GH-6602: [WriteModel] finds the stream by an id the message carries, and Wolverine refuses a handler
+                // whose message carries none when it compiles it -- the host stops, and every specification fails. An
+                // event an automation reacts to often identifies no stream (a price change fans out to every cart), so
+                // the handler is not given the aggregate it cannot load: it says to issue a command that carries the id
+                var withheld = aggregateType is not null && part == HandlerPart.Whole && reactsToEvent(slice, trigger) &&
+                               !carriesStreamId(trigger, aggregateType);
+                var decided = withheld ? null : aggregateType;
+                var decides = !issuesCommand && !withheld;
+
                 string? aggregateName = null;
                 string? aggregateArgument = null;
-                if (aggregateType is not null)
+                if (decided is not null)
                 {
                     file.Namespaces.Add("Wolverine.Persistence.EventSourcing");
-                    aggregateName = file.Use(aggregateType);
+                    aggregateName = file.Use(decided);
                     aggregateArgument = argumentFor(aggregateName);
                     parameters.Add($"[WriteModel] {aggregateName} {aggregateArgument}");
+                }
+                else if (withheld)
+                {
+                    var name = file.Use(aggregateType!);
+                    var appended = slice.EmittedEvents.Count == 0 ? "" : $" It appends {string.Join(", ", slice.EmittedEvents.Select(x => x.Name))}.";
+                    readTodos.Add($"// TODO: nothing on {triggerName} identifies the {name} stream, so it is not a [WriteModel] {name} parameter:");
+                    readTodos.Add("// Wolverine refuses a handler it cannot find the stream id for. Issue a command that carries the");
+                    readTodos.Add($"// {name}'s id -- declare .Command<T>() on the automation and scaffold again -- or give {triggerName} a {aggregateType!.Name}Id.{appended}");
+                    shape.Add($"// issue the command that decides against the {name}, and append its events in that command's handler");
+                    Notices.Add(notice(ScaffoldNoticeCodes.TriggerWithoutStreamId, ScaffoldNoticeKind.Warning, slice.Name,
+                        $"nothing on {triggerName} identifies the {name} stream the automation decides against, so its handler takes no [WriteModel] {name} " +
+                        "(Wolverine would refuse the handler when it compiles it, and the host would not start) and its body is a TODO. " +
+                        $"Declare the command the automation issues, .Command<T>() carrying the {name}'s id, and scaffold again: " +
+                        $"the automation's handler then issues it, and the command's handler decides against the {name}.", path));
                 }
 
                 // GH-4895: a command that decides against several streams takes each as an IEventStream<T>,
@@ -1883,7 +2068,7 @@ public static class SliceScaffolder
                 // Wolverine refuses a handler whose message carries neither (InvalidEntityLoadUsageException) the moment
                 // it compiles it. An automation's todo list is a query over a read model rather than a load by id, so
                 // a read the trigger does not identify is not a parameter: the handler says how to read it instead
-                foreach (var read in slice.ReadsFrom)
+                foreach (var read in slice.ReadsFrom.Where(_ => part != HandlerPart.DecidesCommand))
                 {
                     var name = file.Use(read);
                     if (identifiesRead(slice, trigger, read))
@@ -1899,9 +2084,12 @@ public static class SliceScaffolder
                     unidentifiedReads.Add(name);
                 }
 
-                var emitted = slice.EmittedEvents.Select(x => file.Use(x)).ToList();
+                var emitted = decides ? slice.EmittedEvents.Select(x => file.Use(x)).ToList() : new List<string>();
+                var startsStream = issuesCommand ? null : slice.StartsStream;
 
-                var outgoing = slice.PublishedMessages.ToList();
+                // GH-6602: the half that issues the command issues nothing else; what the slice publishes, its command's
+                // handler does
+                var outgoing = issuesCommand ? new List<TypeDescriptor>() : slice.PublishedMessages.ToList();
                 if (slice.CommandType is { } command && !EventModelSliceDescriptor.SameType(command, trigger))
                 {
                     // an automation issues its command
@@ -1911,7 +2099,7 @@ public static class SliceScaffolder
                 // GH-4889: a slice that appends at most one event to the stream it loads, and does nothing
                 // else, says what it emits in its signature -- TEvent? -- so it needs no [Emits]. Returning
                 // null appends nothing (GH-4309).
-                var typedEvent = aggregateType is not null && !multiStream && slice.StartsStream is null && emitted.Count == 1 &&
+                var typedEvent = decided is not null && !multiStream && startsStream is null && emitted.Count == 1 &&
                                  outgoing.Count == 0 && slice.ReadModelTypes.Count == 0;
 
                 // What the handler returns, in the store-agnostic vocabulary
@@ -1922,9 +2110,9 @@ public static class SliceScaffolder
 
                 // GH-6369: the decider as Validate takes it -- null when no event matched the query yet
                 string? deciderParameter = null;
-                var isDecider = slice.AggregateDeclaration == AggregateDeclaration.DeciderModel && slice.DeciderModel is not null;
+                var isDecider = !issuesCommand && slice.AggregateDeclaration == AggregateDeclaration.DeciderModel && slice.DeciderModel is not null;
 
-                if (slice.StartsStream is { } stream)
+                if (startsStream is { } stream)
                 {
                     file.Namespaces.Add("Wolverine.Persistence");
                     returns.Add("StartStream");
@@ -1982,7 +2170,7 @@ public static class SliceScaffolder
                     shape.Add($"// If the stream may not exist yet, make the parameter {aggregateName}?");
                     shape.Add("// -- [WriteModel] then does not require it");
                 }
-                else if (emitted.Count > 0 && aggregateType is not null)
+                else if (emitted.Count > 0 && decided is not null)
                 {
                     file.Namespaces.Add("Wolverine.Persistence.EventSourcing");
                     returns.Add("EventsToAppend");
@@ -1997,7 +2185,7 @@ public static class SliceScaffolder
                         shape.Add($"{streams[0].Argument}.AppendOne(new {e}(...));   // or {string.Join(" / ", streams.Skip(1).Select(x => x.Argument))}");
                     }
                 }
-                else if (slice.AggregateDeclaration == AggregateDeclaration.DeciderModel && slice.DeciderModel is { } model)
+                else if (!issuesCommand && slice.AggregateDeclaration == AggregateDeclaration.DeciderModel && slice.DeciderModel is { } model)
                 {
                     // GH-4865: a DCB decider model (jasperfx#994) is a self-aggregate. The handler takes it through
                     // [DcbModel], fetched by the EventTagQuery its Load method returns, and whatever it returns is
@@ -2091,7 +2279,7 @@ public static class SliceScaffolder
                             (alreadyRegistered.Count == 0 ? "" : $" The store registers {string.Join(", ", alreadyRegistered)} already.")));
                     }
                 }
-                else if (slice.AggregateDeclaration == AggregateDeclaration.DeciderModel)
+                else if (!issuesCommand && slice.AggregateDeclaration == AggregateDeclaration.DeciderModel)
                 {
                     // A decider model declared by a name no type answers to: nothing to take or fold
                     shape.Add("// TODO: this slice decides through a DCB decider model the scaffold cannot resolve.");
@@ -2128,7 +2316,7 @@ public static class SliceScaffolder
                     shape.Add($"return new OutgoingMessages {{ {string.Join(", ", outgoing.Select(x => $"new {file.Use(x)}(...)"))} }};");
                 }
 
-                foreach (var produced in slice.ReadModelTypes)
+                foreach (var produced in slice.ReadModelTypes.Where(_ => !issuesCommand))
                 {
                     file.Namespaces.Add("Wolverine.Persistence");
                     var name = file.Use(produced);
@@ -2252,21 +2440,6 @@ public static class SliceScaffolder
                     "it and it is not a parameter (Wolverine would refuse the handler with InvalidEntityLoadUsageException). " +
                     "An automation's todo list is a query over the read model: the handler says where to query it.", path));
             }
-
-            if (appendTo is not null)
-            {
-                Files.Add(new ScaffoldFile(appendTo, file.RenderBody())
-                {
-                    AppendClass = className,
-                    Usings = file.Namespaces.ToArray(),
-                    Namespace = namespaceOf(slice, firstTrigger)
-                });
-                Notices.Add(notice(ScaffoldNoticeCodes.HandlerAppended, ScaffoldNoticeKind.Wrote, slice.Name,
-                    $"{className} appended to the file that declares {triggerTypeFor(slice, firstTrigger).Name}.{note}", appendTo));
-                return;
-            }
-
-            add(slice.Name, path, file, note);
         }
 
         /// <summary>
@@ -2277,9 +2450,7 @@ public static class SliceScaffolder
         /// </summary>
         private string? appendTargetFor(EventModelSliceDescriptor slice, TypeDescriptor trigger)
         {
-            var reactsToEvent = slice.ConsumedEvents.Any(x => EventModelSliceDescriptor.SameType(x, trigger)) &&
-                                !(slice.CommandType is { } command && EventModelSliceDescriptor.SameType(command, trigger));
-            if (reactsToEvent) return null;
+            if (reactsToEvent(slice, trigger)) return null;
 
             if (_options.ResolveType(triggerTypeFor(slice, trigger)) is not { } type) return null;
             return _options.FindSourceFile(type);
@@ -2287,6 +2458,18 @@ public static class SliceScaffolder
 
         private static TypeDescriptor triggerTypeFor(EventModelSliceDescriptor slice, TypeDescriptor trigger)
             => slice.CommandType ?? trigger;
+
+        // Is this trigger an event the automation reacts to, rather than the command it handles?
+        private static bool reactsToEvent(EventModelSliceDescriptor slice, TypeDescriptor trigger)
+            => slice.ConsumedEvents.Any(x => EventModelSliceDescriptor.SameType(x, trigger)) &&
+               !(slice.CommandType is { } command && EventModelSliceDescriptor.SameType(command, trigger));
+
+        // GH-6602: does the message carry the id [WriteModel] finds this aggregate's stream by -- the rule the aggregate
+        // handler workflow reads it with at runtime for a real message, the member the scaffold gives a stub
+        private bool carriesStreamId(TypeDescriptor message, TypeDescriptor aggregate)
+            => _options.ResolveType(message) is { } type
+                ? streamIdMemberOf(aggregate, type) is not null
+                : stubHasMember(message.Name, "Id") || stubHasMember(message.Name, aggregate.Name + "Id");
 
         private string? namespaceOf(EventModelSliceDescriptor slice, TypeDescriptor trigger)
             => _options.ResolveType(triggerTypeFor(slice, trigger))?.Namespace;
@@ -2672,6 +2855,19 @@ public static class SliceScaffolder
                     else writer.WriteLine(text);
                 }
             }
+        }
+
+        // GH-6602: what one handler class of a slice is -- all of it, or one half of an automation that hands its
+        // decision to a command of its own
+        private enum HandlerPart
+        {
+            Whole,
+
+            // The automation's handler for the events it reacts to: it issues the command, and decides nothing
+            IssuesCommand,
+
+            // The command's handler: it decides, as a command slice's handler would
+            DecidesCommand
         }
 
         private sealed record StateType(TypeDescriptor Type, string[] Groups, bool IsView)

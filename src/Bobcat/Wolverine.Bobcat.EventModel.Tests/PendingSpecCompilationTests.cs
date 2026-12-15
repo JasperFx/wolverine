@@ -37,6 +37,10 @@ public class PendingSpecCompilationTests
 
         m.Slice("RemindPatient").Pattern(SlicePattern.Automation).On<AppointmentConfirmed>().Publishes<SendReminder>();
 
+        // GH-6602: an automation issuing a command of its own, which decides against the aggregate
+        m.Automation("ConfirmOnBooking").On<AppointmentBooked>().Command<ConfirmAppointment>().Against<Appointment>()
+            .Emits<AppointmentConfirmed>();
+
         m.Slice("GetAppointment").Pattern(SlicePattern.Query).TriggeredBy(TriggerKind.Http).Reads<Appointment>();
     }
 
@@ -48,7 +52,7 @@ public class PendingSpecCompilationTests
         var plan = PendingSpecScaffolder.Plan(request);
 
         plan.Skipped.ShouldBeEmpty();
-        plan.Specs.Count.ShouldBe(11);
+        plan.Specs.Count.ShouldBe(12);
 
         // The application: the types the model names exist in this assembly; what it declares by name only is in the
         // files the scaffold planned, and Program is what TestSupport.cs starts through Alba

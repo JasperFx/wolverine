@@ -400,16 +400,39 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                     return nothing("the automation declares no event it reacts to, so there is no act to specify.");
                 }
 
+                var others = slice.ConsumedEvents.Skip(1).Select(x => x.Name).ToList();
+                var alsoReacts = others.Count == 0 ? null : $"TODO: the slice also reacts to {string.Join(", ", others)}; each wants a specification of its own";
+
+                // GH-6602: an automation that hands its decision to a command of its own, as scaffold writes it: the
+                // event's handler issues the command, whose handler appends the events. So the act is the event, the
+                // command is what it caused (ThenMessageSent), and the events are read from the act's cascade
+                // (ThenCaused) -- the shape write-specs gives a board's automation (GH-6004)
+                if (SliceScaffolder.HandsItsDecisionToACommand(slice) && slice.CommandType is { } issued)
+                {
+                    named(trigger);
+                    curated.Trigger = new CuratedTrigger { Kind = nameof(TriggerKind.MessageHandler), Label = trigger.Name };
+
+                    var caused = new List<ScenarioOutcome>();
+                    caused.AddRange(slice.EmittedEvents.Select(x => new EventEmitted(named(x), None)));
+                    caused.AddRange(slice.PublishedMessages.Select(x => new MessageCaused(named(x), None, Scheduled: false)));
+
+                    return some(scenario(slice.Name) with
+                    {
+                        Act = new MessageReceived(named(issued), None),
+                        Outcomes = caused,
+                        Note = alsoReacts,
+                    });
+                }
+
                 var outcomes = new List<ScenarioOutcome>();
                 outcomes.AddRange(slice.EmittedEvents.Select(x => new EventEmitted(named(x), None)));
                 outcomes.AddRange(slice.PublishedMessages.Select(x => new MessageCaused(named(x), None, Scheduled: false)));
 
-                var others = slice.ConsumedEvents.Skip(1).Select(x => x.Name).ToList();
                 return some(scenario(slice.Name) with
                 {
                     Act = new MessageReceived(named(trigger), None),
                     Outcomes = outcomes,
-                    Note = others.Count == 0 ? null : $"TODO: the slice also reacts to {string.Join(", ", others)}; each wants a specification of its own",
+                    Note = alsoReacts,
                 });
             }
 
