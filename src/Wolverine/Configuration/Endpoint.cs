@@ -698,7 +698,35 @@ public abstract class Endpoint : ICircuitParameters, IDescribesProperties
     ///     or subscriber configuration.
     /// </summary>
     public string? ExternalSystemName { get; set; }
-    
+
+    /// <summary>
+    ///     GH-6609. Whether a message sent to this endpoint could arrive at <paramref name="listener" />, an application
+    ///     listener of a host a tracked session tracks. A tracked session that tracks external transports completes a
+    ///     send as soon as it is sent when no tracked host could receive it, rather than wait for a receive that never
+    ///     comes. By default a queue (or a socket) is received only where it is listened to, and any other broker
+    ///     endpoint (an exchange, a topic) might be routed by its broker to any listener of the same transport, since
+    ///     that routing cannot be seen from here. A transport overrides this when it knows better
+    /// </summary>
+    protected internal virtual bool couldBeReceivedAt(Endpoint listener, Envelope envelope)
+    {
+        if (listener.Uri == Uri) return true;
+
+        // A listener at a parent or child address, such as a database queue and its per-tenant copies
+        if (isParentOrChildOf(listener.Uri, Uri)) return true;
+
+        if (BrokerRole is "queue" or "socket") return false;
+
+        return listener.Uri.Scheme.EqualsIgnoreCase(Uri.Scheme);
+    }
+
+    private static bool isParentOrChildOf(Uri one, Uri other)
+    {
+        var first = one.ToString().TrimEnd('/') + "/";
+        var second = other.ToString().TrimEnd('/') + "/";
+        return first.StartsWith(second, StringComparison.OrdinalIgnoreCase) ||
+               second.StartsWith(first, StringComparison.OrdinalIgnoreCase);
+    }
+
     internal IEnumerable<IEnvelopeRule> RulesForIncoming()
     {
         foreach (var rule in IncomingRules)
