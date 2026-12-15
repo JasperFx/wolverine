@@ -578,7 +578,10 @@ public class ListenerConfiguration<TSelf, TEndpoint> : DelayedEndpointConfigurat
 
     public TSelf Named(string name)
     {
-        add(e => e.EndpointName = name);
+        // GH-6622: immediately, so an unstarted host (describe-event-model) sees the name too, and so does the handler
+        // graph, which is built before any endpoint compiles and binds [StickyHandler("name")] to an existing
+        // endpoint of that name first -- before this, it never found a .Named() listener and made local://name
+        applyImmediately(e => e.EndpointName = name);
         return this.As<TSelf>();
     }
 
