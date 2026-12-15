@@ -328,6 +328,21 @@ public class KafkaListenerConfigurationTests
     }
 
     [Fact]
+    public void receive_raw_json_and_external_system_are_on_the_topic_before_the_endpoint_compiles()
+    {
+        // GH-6603: describe-event-model, write-specs and scaffold never start the host, so the endpoint never
+        // compiles. The message type and the external system are metadata the event model reads off the endpoint
+        var topic = BuildTopic();
+
+        new KafkaListenerConfiguration(topic)
+            .ReceiveRawJson<RawJsonInventoryReported6603>()
+            .ExternalSystem("Inventory system");
+
+        topic.MessageType.ShouldBe(typeof(RawJsonInventoryReported6603));
+        topic.ExternalSystemName.ShouldBe("Inventory system");
+    }
+
+    [Fact]
     public void extend_consumer_configuration_null_throws()
     {
         Should.Throw<ArgumentNullException>(() =>
@@ -570,3 +585,5 @@ public class UseKafkaUsingNamedConnectionTests
         expression.ShouldNotBeNull();
     }
 }
+
+public record RawJsonInventoryReported6603(Guid ProductId, int Inventory);
