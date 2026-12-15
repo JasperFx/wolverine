@@ -204,6 +204,12 @@ public class AmazonSqsListenerConfiguration : ListenerConfiguration<AmazonSqsLis
         Type messageType,
         Action<JsonSerializerOptions>? configure = null)
     {
+        // GH-6624: the listener receives exactly this message type, said on the endpoint like Kafka's and NATS's
+        // ReceiveRawJson do. DefaultIncomingMessage applies immediately (GH-6603), so the Event Model binds the
+        // listener to the message's slice on an unstarted host (describe-event-model, write-specs, scaffold) too.
+        // At runtime the incoming MessageTypeRule it adds stamps the same message type name the mapper already sets.
+        DefaultIncomingMessage(messageType);
+
         add(e =>
         {
             JsonSerializerOptions serializerOptions = new JsonSerializerOptions();
