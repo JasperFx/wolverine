@@ -51,7 +51,8 @@ public class event_model_scaffold_4832
 
         file.Code.ShouldContain("namespace Clinic.Scheduling;");
         file.Code.ShouldContain("public static class ConfirmAppointmentEndpoint");
-        file.Code.ShouldContain("public static ProblemDetails Validate(ConfirmAppointmentRequest command, Appointment appointment)");
+        // GH-6621: no Validate where the model declares nothing to refuse
+        file.Code.ShouldNotContain("Validate(");
         file.Code.ShouldContain("[WolverinePost(\"/api/confirm-appointment\")]");
         file.Code.ShouldContain("[EmptyResponse]");
 
@@ -76,7 +77,7 @@ public class event_model_scaffold_4832
         code.ShouldContain("[WolverinePost(\"/api/open-appointment\")]");
         code.ShouldNotContain("[EmptyResponse]");
         code.ShouldContain("public static (CreationResponse<Guid>, StartStream) Post(ProposeAppointment command)");
-        code.ShouldContain("//     return (new CreationResponse<Guid>($\"/api/appointment/{id}\", id), Storage.StartStream<Appointment>(id, new AppointmentConfirmed(...)));");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("return (new CreationResponse<Guid>($\"/api/appointment/{id}\", id), Storage.StartStream<Appointment>(id, new AppointmentConfirmed(...)));");
     }
 
     [Fact]
@@ -91,8 +92,8 @@ public class event_model_scaffold_4832
         var insert = result.Files.Single(x => x.InsertInto is not null);
         insert.RelativePath.ShouldBe("Domain/Appointment.cs");
         insert.InsertInto.ShouldBe(nameof(Appointment));
-        insert.Code.ShouldContain("public void Apply(AppointmentConfirmed e)");
-        insert.Code.ShouldContain("// TODO: fold AppointmentConfirmed into the aggregate");
+        // GH-6621: the placeholder throws, with the shape to write in its message
+        insert.Code.ReplaceLineEndings("\n").ShouldContain("public void Apply(AppointmentConfirmed e)\n    => throw new NotImplementedException(\"TODO: Appointment.Apply(AppointmentConfirmed)\");");
 
         result.Notices.ShouldNotContain(x => x.Kind == ScaffoldNoticeKind.Edit);
         result.Notices.ShouldContain(x => x.Kind == ScaffoldNoticeKind.Wrote && x.Path == "Domain/Appointment.cs");
@@ -236,16 +237,13 @@ public class event_model_scaffold_4832
         // GH-5255. The scaffold renders through SourceWriter, so it writes the platform's line endings
         var insert = result.Files.Single(x => x.InsertInto == nameof(AppointmentBoard));
         var code = insert.Code.ReplaceLineEndings("\n");
-        code.ShouldContain("""
-                                  public static AppointmentBoard Create(AppointmentConfirmed e)
-                                  {
-                                      // TODO: build the view from AppointmentConfirmed, the first event it sees
-                                      throw new NotImplementedException("TODO: AppointmentBoard from AppointmentConfirmed");
-                                  }
-                                  """.ReplaceLineEndings("\n"));
+        // GH-6621: every placeholder throws, the shape to write in its message
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("public static AppointmentBoard Create(AppointmentConfirmed e)");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("\"TODO: AppointmentBoard.Create(AppointmentConfirmed) -- return new AppointmentBoard(...);\");");
         code.ShouldNotContain("Apply(AppointmentConfirmed e)");
-        code.ShouldContain("public AppointmentBoard Apply(AppointmentReminderScheduled e)");
-        code.ShouldContain("return this;");
+        var unwrapped = ScaffoldCompilation.Unwrapped(code);
+        unwrapped.ShouldContain("public AppointmentBoard Apply(AppointmentReminderScheduled e)");
+        unwrapped.ShouldContain("TODO: AppointmentBoard.Apply(AppointmentReminderScheduled) -- return this with { ... };");
         insert.Usings.ShouldContain("System");
     }
 
@@ -344,10 +342,10 @@ public class event_model_scaffold_4832
         var handler = result.Files.Single(x => x.RelativePath == Path.Combine("Features", "OpenCase.cs"));
         handler.Code.ShouldContain("public static class OpenCaseHandler");
         handler.Code.ShouldContain("public static StartStream Handle(PatientReferred patientReferred)");
-        handler.Code.ShouldContain("Storage.StartStream<ClinicCase>(id, new CaseOpened(...));");
+        ScaffoldCompilation.Unwrapped(handler.Code).ShouldContain("Storage.StartStream<ClinicCase>(id, new CaseOpened(...));");
 
         // GH-4888: a sequential Guid for the new stream, never a random one
-        handler.Code.ShouldContain("var id = Guid.CreateVersion7();");
+        ScaffoldCompilation.Unwrapped(handler.Code).ShouldContain("var id = Guid.CreateVersion7();");
         handler.Code.ShouldNotContain("NewGuid");
 
         // StartStream erases the event types, and the source generator reads them from the body (GH-4914)
@@ -406,8 +404,7 @@ public class event_model_scaffold_4832
             .Command<ConfirmAppointmentRequest>().Against<Appointment>().Emits<AppointmentConfirmed>())).Files.Single().Code;
 
         code.ShouldContain("public static AppointmentConfirmed? Handle(ConfirmAppointmentRequest command, [WriteModel] Appointment appointment)");
-        code.ShouldContain("or null when there is nothing to record");
-        code.ShouldContain("If the stream may not exist yet, make the parameter Appointment?");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("TODO: ConfirmAppointment -- return new AppointmentConfirmed(...); or null to record nothing");
         code.ShouldNotContain("[Emits(");
         code.ShouldNotContain("EventsToAppend");
     }
@@ -433,8 +430,7 @@ public class event_model_scaffold_4832
         var code = result.Files.Single().Code;
 
         code.ShouldContain("public static void Handle(ConfirmAppointmentRequest command)");
-        code.ShouldContain("TODO: the model names no aggregate this command decides against");
-        code.ShouldContain(".Against<T>(), once per stream, or .StartsStream<T>()");
+        code.ShouldContain("// TODO: declare the aggregate this decides against -- .Against<T>(), or .StartsStream<T>() -- and scaffold again");
         code.ShouldNotContain("AppendEvents");
 
         var warning = result.Notices.Single(x => x.Kind == ScaffoldNoticeKind.Warning);
@@ -464,9 +460,9 @@ public class event_model_scaffold_4832
         var code = result.Files.Single().Code;
 
         code.ShouldContain("public static StartStream Handle(ConfirmAppointmentRequest command)");
-        code.ShouldContain("var id = Guid.CreateVersion7();");
-        code.ShouldContain("return Storage.StartStream(id, new AppointmentConfirmed(...));");
-        code.ShouldNotContain("TODO: the model names no aggregate");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("var id = Guid.CreateVersion7();");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("return Storage.StartStream(id, new AppointmentConfirmed(...));");
+        code.ShouldNotContain("TODO: declare the aggregate");
         result.Notices.ShouldNotContain(x => x.Kind == ScaffoldNoticeKind.Warning);
     }
 
@@ -484,12 +480,11 @@ public class event_model_scaffold_4832
         code.ShouldContain("""
                                public static EventTagQuery Load(ReserveSeat command)
                                {
-                                   // The tags this decision reads; narrow it to the events it needs with .AndEventsOfType<...>()
                                    return EventTagQuery.For(command.Screening).Or(command.Customer);
                                }
                            """.ReplaceLineEndings("\n"));
         code.ShouldContain("public static SeatReserved Handle(ReserveSeat command, [DcbModel] SeatAvailability? seatAvailability)");
-        code.ShouldContain("return new SeatReserved(...);   // appended through the SeatAvailability boundary");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("return new SeatReserved(...); appended through the SeatAvailability boundary");
         code.ShouldNotContain("[WriteModel]");
 
         // A self-aggregate: the decider folds what the slice emits
@@ -517,7 +512,9 @@ public class event_model_scaffold_4832
                 MultiStreamProjectionBase = "Marten.Events.Projections.MultiStreamProjection"
             });
 
-        var projection = result.Files.Single(x => x.RelativePath == Path.Combine("Features", "AppointmentBoardProjection.cs")).Code;
+        // GH-6611: beside the view, whose class is declared in Domain/
+        var projection = result.Files.Single(x => x.RelativePath == Path.Combine("Domain", "AppointmentBoardProjection.cs")).Code;
+        projection.ShouldContain($"namespace {typeof(AppointmentBoard).Namespace};");
         projection.ShouldContain("public class AppointmentBoardProjection : Marten.Events.Projections.MultiStreamProjection<AppointmentBoard, Guid>");
         projection.ShouldContain("//     Identity<AppointmentConfirmed>(e => e.AppointmentBoardId);");
         projection.ShouldContain("//     Identity<AppointmentReminderScheduled>(e => e.AppointmentBoardId);");
@@ -582,7 +579,7 @@ public class event_model_scaffold_4832
             .DeciderModel<Appointment>().Emits<AppointmentConfirmed>()));
         var code = result.Files.Single(x => x.InsertInto is null).Code;
 
-        code.ShouldContain("throw new NotImplementedException(\"TODO: the tags ConfirmAppointmentRequest reads\");");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("\"TODO: the tags ConfirmAppointmentRequest reads -- return EventTagQuery.For(command.SomeId).Or(command.OtherId);\");");
         code.ShouldContain("[DcbModel] Appointment? appointment");
 
         var warning = result.Notices.Single(x => x.Kind == ScaffoldNoticeKind.Warning);
@@ -611,11 +608,15 @@ public class event_model_scaffold_4832
                                    {
                                """.ReplaceLineEndings("\n"));
         code.Split('\n').ShouldAllBe(line => line.Length <= 120);
-        code.ShouldContain("homeCheckStream.AppendOne(new HomeCheckAssignmentAcceptedEvent(...));   // or volunteerApplicationStream");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain(
+            "append each event to the stream it belongs to (homeCheckStream, volunteerApplicationStream): homeCheckStream.AppendOne(new HomeCheckAssignmentAcceptedEvent(...));");
 
         // IEventStream<T> erases the event types; the source generator reads AppendOne instead (GH-4914)
         code.ShouldNotContain("[Emits(");
-        result.Notices.ShouldNotContain(x => x.Kind == ScaffoldNoticeKind.Warning);
+
+        // GH-6621: nothing but the loud word that no slice starts either stream
+        result.Notices.Where(x => x.Kind == ScaffoldNoticeKind.Warning).Select(x => x.Code).Distinct()
+            .ShouldBe([ScaffoldNoticeCodes.StreamStartUndeclared]);
     }
 
     [Fact]
@@ -700,7 +701,7 @@ public class event_model_scaffold_4832
             .Emits<AppointmentConfirmed>()));
 
         result.Files.Single().Code.ShouldContain("[WriteModel(\"HomeCheckId\")] IEventStream<HomeCheck> homeCheckStream");
-        result.Notices.Single(x => x.Kind == ScaffoldNoticeKind.Warning)
+        result.Notices.Single(x => x.Kind == ScaffoldNoticeKind.Warning && x.Code == ScaffoldNoticeCodes.MissingStreamIdMember)
             .Message.ShouldContain("ConfirmAppointmentRequest has no HomeCheckId member");
     }
 
@@ -747,7 +748,8 @@ public class event_model_scaffold_4832
         // GH-6085: write-specs reads a query with WhenReading at SliceScaffolder.RouteFor(query)
         var result = plan(declared(m => m.Query<AppointmentBoard>("Board").TriggeredBy(TriggerKind.Human)));
 
-        result.Files.Single().Code.ShouldContain("public static class BoardEndpoint");
+        // GH-6621: an endpoint is named for the view it reads
+        result.Files.Single().Code.ShouldContain("public static class AppointmentBoardEndpoint");
         result.Notices.Single(x => x.Subject == "Board").Message.ShouldContain("GET endpoint");
 
         var withoutHttp = plan(declared(m => m.Query<AppointmentBoard>("Board").TriggeredBy(TriggerKind.Human)),
@@ -955,11 +957,11 @@ public class event_model_scaffold_4832
                 .Emits<AppointmentConfirmed>();
         }));
 
-        var code = result.Files.Single(x => x.RelativePath == Path.Combine("Features", "GetAppointment.cs")).Code;
-        code.ShouldContain("public static class GetAppointmentEndpoint");
+        // GH-6621: named for what it reads, and a query that returns what it read is one expression
+        var code = result.Files.Single(x => x.RelativePath == Path.Combine("Features", "AppointmentEndpoint.cs")).Code;
+        code.ShouldContain("public static class AppointmentEndpoint");
         code.ShouldContain("[WolverineGet(\"/api/appointment/{id}\")]");
-        code.ShouldContain("public static Appointment Get([ReadModel] Appointment appointment)");
-        code.ShouldContain("return appointment;");
+        code.ShouldContain("public static Appointment Get([ReadModel] Appointment appointment) => appointment;");
         code.ShouldContain("using Wolverine.Http;");
         code.ShouldContain("using Wolverine.Persistence.EventSourcing;");
 
@@ -1122,8 +1124,8 @@ public class event_model_scaffold_4832
         var open = result.Files.Single(x => x.RelativePath.EndsWith("OpenTicket.cs")).Code;
         open.ShouldContain("public record OpenTicketRequest;");
         open.ShouldContain("public record TicketOpened;");
-        open.ShouldContain("//     var id = new TicketId(Guid.CreateVersion7());");
-        open.ShouldContain("//     return Storage.StartStream<Ticket>(id.Value, new TicketOpened(...));");
+        ScaffoldCompilation.Unwrapped(open).ShouldContain("var id = new TicketId(Guid.CreateVersion7());");
+        ScaffoldCompilation.Unwrapped(open).ShouldContain("return Storage.StartStream<Ticket>(id.Value, new TicketOpened(...));");
 
         // A command against it carries it as a lone Id; a single-stream slice's events need not
         var close = result.Files.Single(x => x.RelativePath.EndsWith("CloseTicket.cs")).Code;
@@ -1147,7 +1149,7 @@ public class event_model_scaffold_4832
         var code = result.Files.Single(x => x.RelativePath.EndsWith("OpenTicket.cs")).Code;
 
         code.ShouldContain("public static (CreationResponse<TicketId>, StartStream) Post(OpenTicketRequest command)");
-        code.ShouldContain("//     return (new CreationResponse<TicketId>($\"/api/ticket/{id.Value}\", id), Storage.StartStream<Ticket>(id.Value, new TicketOpened(...)));");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("return (new CreationResponse<TicketId>($\"/api/ticket/{id.Value}\", id), Storage.StartStream<Ticket>(id.Value, new TicketOpened(...)));");
     }
 
     [Fact]
@@ -1161,8 +1163,8 @@ public class event_model_scaffold_4832
 
         var open = result.Files.Single(x => x.RelativePath.EndsWith("OpenTicket.cs")).Code;
         open.ShouldContain("public record OpenTicketRequest(string Id);");
-        open.ShouldContain("//     var id = command.Id;");
-        open.ShouldContain("//     return Storage.StartStream<Ticket>(id, new TicketOpened(...));");
+        ScaffoldCompilation.Unwrapped(open).ShouldContain("var id = command.Id;");
+        ScaffoldCompilation.Unwrapped(open).ShouldContain("return Storage.StartStream<Ticket>(id, new TicketOpened(...));");
         open.ShouldNotContain("CreateVersion7");
 
         ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
@@ -1180,7 +1182,7 @@ public class event_model_scaffold_4832
 
         var open = result.Files.Single(x => x.RelativePath.EndsWith("OpenTicket.cs")).Code;
         open.ShouldContain("public record OpenTicketRequest(TicketCode Id);");
-        open.ShouldContain("//     return Storage.StartStream<Ticket>(id.Value, new TicketOpened(...));");
+        ScaffoldCompilation.Unwrapped(open).ShouldContain("return Storage.StartStream<Ticket>(id.Value, new TicketOpened(...));");
         result.Files.Single(x => x.RelativePath == Path.Combine("Features", "Ticket.cs")).Code.ShouldContain("public TicketCode Id { get; set; }");
     }
 
@@ -1194,8 +1196,8 @@ public class event_model_scaffold_4832
             .StartsStream<ChargingStation>().Emits<ChargingStationRegistered>()));
         var code = result.Files.Single(x => x.RelativePath.EndsWith("RegisterChargingStation.cs")).Code;
 
-        code.ShouldContain("//     var id = command.StationId;");
-        code.ShouldContain("//     return Storage.StartStream<ChargingStation>(id, new ChargingStationRegistered(...));");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("var id = command.StationId;");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("return Storage.StartStream<ChargingStation>(id, new ChargingStationRegistered(...));");
         code.ShouldNotContain("ChargingStationId");
         result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.MissingStreamIdMember);
 
@@ -1209,7 +1211,7 @@ public class event_model_scaffold_4832
             .StartsStream<ChargingStation>().Emits<ChargingStationRegistered>()));
         var code = result.Files.Single(x => x.RelativePath.EndsWith("RegisterChargingStationWithId.cs")).Code;
 
-        code.ShouldContain("//     var id = command.StationId;");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("var id = command.StationId;");
         result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.MissingStreamIdMember);
     }
 
@@ -1220,8 +1222,8 @@ public class event_model_scaffold_4832
             .StartsStream<Locker>().Emits<LockerAssigned>()));
         var code = result.Files.Single(x => x.RelativePath.EndsWith("AssignLocker.cs")).Code;
 
-        code.ShouldContain("//     var id = command.Code;");
-        code.ShouldContain("//     return Storage.StartStream<Locker>(id.Value, new LockerAssigned(...));");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("var id = command.Code;");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("return Storage.StartStream<Locker>(id.Value, new LockerAssigned(...));");
         result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.MissingStreamIdMember);
 
         ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
@@ -1257,8 +1259,8 @@ public class event_model_scaffold_4832
         }));
         var code = result.Files.Single(x => x.RelativePath.EndsWith("AssignCabinet.cs")).Code;
 
-        code.ShouldContain("//     var id = command.Code;");
-        code.ShouldContain("//     return Storage.StartStream<Cabinet6521>(id.Value, new CabinetAssigned6521(...));");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("var id = command.Code;");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("return Storage.StartStream<Cabinet6521>(id.Value, new CabinetAssigned6521(...));");
         result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.MissingStreamIdMember);
         result.Files.Single(x => x.RelativePath == Path.Combine("Features", "Cabinet6521.cs")).Code
             .ShouldContain("public CabinetCode6521 Id { get; set; }");
@@ -1280,12 +1282,12 @@ public class event_model_scaffold_4832
         }));
 
         // Guid Id first, string Kiosk6520Id second: the string key
-        result.Files.Single(x => x.RelativePath.EndsWith("RegisterKiosk.cs")).Code
-            .ShouldContain("//     var id = command.Kiosk6520Id;");
+        ScaffoldCompilation.Unwrapped(result.Files.Single(x => x.RelativePath.EndsWith("RegisterKiosk.cs")).Code)
+            .ShouldContain("var id = command.Kiosk6520Id;");
 
         // Guid Kiosk6520Id first, string Id second: the Guid is not the stream's key, the string Id is
-        result.Files.Single(x => x.RelativePath.EndsWith("RenameKiosk.cs")).Code
-            .ShouldContain("//     var id = command.Id;");
+        ScaffoldCompilation.Unwrapped(result.Files.Single(x => x.RelativePath.EndsWith("RenameKiosk.cs")).Code)
+            .ShouldContain("var id = command.Id;");
 
         result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.MissingStreamIdMember);
     }
@@ -1302,8 +1304,8 @@ public class event_model_scaffold_4832
 
         var open = result.Files.Single(x => x.RelativePath.EndsWith("OpenTicket.cs")).Code;
         open.ShouldContain("public record OpenTicketRequest(string Id);");
-        open.ShouldContain("//     var id = command.Id;");
-        open.ShouldContain("//     return Storage.StartStream<Ticket>(id, new TicketOpened(...));");
+        ScaffoldCompilation.Unwrapped(open).ShouldContain("var id = command.Id;");
+        ScaffoldCompilation.Unwrapped(open).ShouldContain("return Storage.StartStream<Ticket>(id, new TicketOpened(...));");
         open.ShouldNotContain("CreateVersion7");
 
         result.Files.Single(x => x.RelativePath.EndsWith("CloseTicket.cs")).Code.ShouldContain("public record CloseTicketRequest(string Id);");
@@ -1514,8 +1516,11 @@ public class event_model_scaffold_4832
             m.View("AppointmentsQueue").From<AppointmentConfirmed>();
         }), configure: o => o.WolverineHttp = false); // the handlers: this project does not reference Wolverine.Http
 
-        // LogCall names no aggregate: written, as a TODO, with a warning (GH-4895)
-        result.Notices.Where(x => x.Kind != ScaffoldNoticeKind.Wrote && x.Kind != ScaffoldNoticeKind.Edit)
+        // LogCall names no aggregate: written, as a TODO, with a warning (GH-4895). GH-6621: and no slice starts the
+        // aggregates the others decide against, which is loud too
+        result.Notices.Where(x => x.Code == ScaffoldNoticeCodes.StreamStartUndeclared).Select(x => x.Subject)
+            .ShouldBe(["Appointment (aggregate)", "HomeCheck (aggregate)", "VolunteerApplication (aggregate)"], ignoreOrder: true);
+        result.Notices.Where(x => x.Kind != ScaffoldNoticeKind.Wrote && x.Kind != ScaffoldNoticeKind.Edit && x.Code != ScaffoldNoticeCodes.StreamStartUndeclared)
             .Select(x => x.Subject).ShouldBe(new[] { "LogCall" });
 
         ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
@@ -1525,6 +1530,15 @@ public class event_model_scaffold_4832
 /// <summary>Compile scaffolded files against everything this test process has loaded.</summary>
 public static class ScaffoldCompilation
 {
+    /// <summary>
+    ///     GH-6621: the scaffolded code with every placeholder message joined back into one literal, as it reads before the
+    ///     120-column margin splits it into concatenated pieces, and with its quotes unescaped, so a test reads the shape
+    ///     the message gives as plain text.
+    /// </summary>
+    public static string Unwrapped(string code)
+        => System.Text.RegularExpressions.Regex.Replace(code.ReplaceLineEndings("\n"), "\" \\+\\n\\s*\"", "")
+            .Replace("\\\"", "\"");
+
     public static string[] Errors(IEnumerable<ScaffoldFile> files)
     {
         var references = AppDomain.CurrentDomain.GetAssemblies()

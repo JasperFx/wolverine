@@ -215,6 +215,20 @@ public static class ScaffoldNoticeCodes
 
     /// <summary>GH-6047. The slice's trigger (its kind or its label) is marked <c>.Inferred()</c>.</summary>
     public const string InferredTrigger = EventModelInferredHints.InferredTrigger;
+
+    /// <summary>
+    ///     GH-6621. Slices decide against an aggregate whose stream no slice of the model starts with
+    ///     <c>.StartsStream&lt;T&gt;()</c>. Stream starts are never inferred, so every one of them was scaffolded to append to
+    ///     a stream that has to exist already; the notice names the slice that most likely starts it, the one emitting the
+    ///     aggregate's creation event.
+    /// </summary>
+    public const string StreamStartUndeclared = "stream-start-undeclared";
+
+    /// <summary>
+    ///     GH-6621 (GH-6610). A Translation slice's handler was written, but not the listener that brings the external
+    ///     system's message in: that wiring is the application's, and the notice says what it looks like.
+    /// </summary>
+    public const string TranslationListener = "translation-listener";
 }
 
 /// <summary>One line of the scaffold report.</summary>
@@ -286,6 +300,19 @@ public sealed record ScaffoldFile(string RelativePath, string Code)
     public string? Mode { get; init; }
 }
 
+/// <summary>GH-6621. When the scaffold advises a single-stream view's read model to be brought up to date.</summary>
+public enum ScaffoldViewLifecycle
+{
+    /// <summary>In the transaction that appends the events.</summary>
+    Inline,
+
+    /// <summary>By the async daemon afterwards.</summary>
+    Async,
+
+    /// <summary>Not stored: folded from the events whenever it is read.</summary>
+    Live
+}
+
 /// <summary>The planned files and the report.</summary>
 public sealed record ScaffoldPlan(IReadOnlyList<ScaffoldFile> Files, IReadOnlyList<ScaffoldNotice> Notices);
 
@@ -345,6 +372,21 @@ public sealed class SliceScaffoldOptions
     ///     slice reads, to register if they are not registered already.
     /// </summary>
     public IReadOnlyCollection<Type>? RegisteredTagTypes { get; set; }
+
+    /// <summary>
+    ///     GH-6621. The application's project turns on <c>ImplicitUsings</c>, so a scaffolded file leaves out the usings the
+    ///     SDK brings in already (<c>System</c>, <c>System.Collections.Generic</c>, <c>System.Linq</c>, ...).
+    ///     <c>wolverine scaffold</c> reads it from the application's .csproj. False keeps every using, which compiles
+    ///     either way.
+    /// </summary>
+    public bool ImplicitUsings { get; set; }
+
+    /// <summary>
+    ///     GH-6611. The folder, relative to the output directory, that holds the source file declaring an existing type, so a
+    ///     slice's new files go beside its chapter's types. Null reads the folder off <see cref="FindSourceFile" />, which
+    ///     is right when the output directory is the one that function reports paths from.
+    /// </summary>
+    public Func<Type, string?>? FolderFor { get; set; }
 }
 
 /// <summary>
@@ -494,7 +536,67 @@ public static class SliceScaffolder
         context.ScaffoldStateTypes();
         context.ScaffoldIdentityTypes();
 
-        return new ScaffoldPlan(context.Files, context.Notices);
+        // GH-6621: loud, so first -- every slice against such an aggregate was scaffolded to append to a stream that
+        // nothing starts
+        var notices = StreamStartNotices(model).Concat(context.Notices).ToList();
+        return new ScaffoldPlan(context.Files, notices);
+    }
+
+    private static readonly string[] CreationWords =
+        ["Created", "Started", "Opened", "Registered", "Initiated", "Begun", "Began", "Launched", "Submitted", "Placed", "Added"];
+
+    /// <summary>
+    ///     GH-6621. One notice per aggregate a declared-only slice decides against whose stream no slice of the model
+    ///     starts with <c>.StartsStream&lt;T&gt;()</c>. Stream starts are never inferred; the notice names the slice that
+    ///     likely starts it -- the one emitting the aggregate's creation event -- for the model to declare.
+    /// </summary>
+    public static IReadOnlyList<ScaffoldNotice> StreamStartNotices(EventModelDescriptor model)
+    {
+        var notices = new List<ScaffoldNotice>();
+        var aggregates = model.Slices.Where(IsDeclaredOnly)
+            .Where(x => x.AggregateDeclaration != AggregateDeclaration.DeciderModel)
+            .SelectMany(x => x.AggregateTypes)
+            .DistinctBy(x => x.Name)
+            .ToList();
+
+        foreach (var aggregate in aggregates)
+        {
+            if (model.Slices.Any(x => x.StartsStream is { } started && EventModelSliceDescriptor.SameType(started, aggregate))) continue;
+
+            var likely = LikelyStreamStart(model, aggregate);
+            var name = aggregate.Name;
+            var message = likely is { } found
+                ? $"no slice declares .StartsStream<{name}>(), so every slice against {name} was scaffolded to append to a stream that must exist already. " +
+                  $"Stream starts are never inferred: '{found.Slice.Name}' emits {found.Event.Name}, so it most likely starts the {name} stream. " +
+                  $"Declare .StartsStream<{name}>() on it (or on whichever slice does start it) and scaffold again."
+                : $"no slice declares .StartsStream<{name}>(), so every slice against {name} was scaffolded to append to a stream that must exist already. " +
+                  $"Stream starts are never inferred: declare .StartsStream<{name}>() on the slice that starts it and scaffold again.";
+
+            notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Warning, $"{name} (aggregate)", message) { Code = ScaffoldNoticeCodes.StreamStartUndeclared });
+        }
+
+        return notices;
+    }
+
+    /// <summary>
+    ///     GH-6621. The slice that most likely starts <paramref name="aggregate" />'s stream although none declares it: one
+    ///     deciding against it that emits its creation event -- <c>{Aggregate}Created</c>, else an event named for its
+    ///     aggregate and a creation word, else any event with a creation word, first-declared first.
+    /// </summary>
+    public static (EventModelSliceDescriptor Slice, TypeDescriptor Event)? LikelyStreamStart(EventModelDescriptor model, TypeDescriptor aggregate)
+    {
+        var candidates = model.Slices
+            .Where(x => x.AggregateTypes.Any(a => EventModelSliceDescriptor.SameType(a, aggregate)))
+            .SelectMany(x => x.EmittedEvents.Select(e => (Slice: x, Event: e)))
+            .ToList();
+
+        bool creation(string name) => CreationWords.Any(w => name.EndsWith(w, StringComparison.Ordinal));
+
+        var match = candidates.FirstOrDefault(x => x.Event.Name == aggregate.Name + "Created");
+        if (match.Slice is null) match = candidates.FirstOrDefault(x => x.Event.Name.StartsWith(aggregate.Name, StringComparison.Ordinal) && creation(x.Event.Name));
+        if (match.Slice is null) match = candidates.FirstOrDefault(x => x.Event.Name.EndsWith("Created", StringComparison.Ordinal));
+
+        return match.Slice is null ? null : match;
     }
 
     /// <summary>
@@ -735,6 +837,32 @@ public static class SliceScaffolder
         return match.Success ? match.Groups[1].Value : null;
     }
 
+    // GH-6621: the words an event that records a failure is named with
+    private static readonly string[] FailureWords = ["Failed", "Failure", "Rejected", "Refused", "Denied", "Declined", "Errored", "TimedOut"];
+
+    /// <summary>
+    ///     GH-6621. Whether an event records that the slice failed -- <c>CartPublicationFailed</c> -- rather than succeeded:
+    ///     the alternative to the slice's success, never appended beside it, so the skeleton's shape and the pending
+    ///     specifications keep the two apart.
+    /// </summary>
+    public static bool IsFailureEvent(string name) => FailureWords.Any(x => name.Contains(x, StringComparison.Ordinal));
+
+    /// <summary>
+    ///     GH-6621. The lifecycle the model declares for a view (<c>View&lt;T&gt;().Inline()/.Async()/.Live()</c>), read off
+    ///     the View slice that produces it; null when nothing declares one.
+    /// </summary>
+    public static ScaffoldViewLifecycle? DeclaredLifecycleOf(EventModelDescriptor model, TypeDescriptor view)
+        => model.Slices
+                .Where(x => x.ViewLifecycle is not null && x.ReadModelTypes.Any(v => EventModelSliceDescriptor.SameType(v, view)))
+                .Select(x => x.ViewLifecycle)
+                .FirstOrDefault() switch
+            {
+                ViewLifecycle.Inline => ScaffoldViewLifecycle.Inline,
+                ViewLifecycle.Async => ScaffoldViewLifecycle.Async,
+                ViewLifecycle.Live => ScaffoldViewLifecycle.Live,
+                _ => null
+            };
+
     /// <summary>
     ///     GH-6509. The raw type of an aggregate's stream id, which a store's <c>StartStream</c> and a specification's
     ///     <c>GivenEvents</c> take, read the way the scaffold reads the stream's identity (GH-4883): the
@@ -849,6 +977,10 @@ public static class SliceScaffolder
                     scaffoldQuery(slice);
                     break;
 
+                case SlicePattern.Translation:
+                    scaffoldTranslation(slice);
+                    break;
+
                 default:
                     Notices.Add(notice(ScaffoldNoticeCodes.NothingToScaffold, ScaffoldNoticeKind.Skipped, slice.Name,
                         pattern is null
@@ -911,6 +1043,33 @@ public static class SliceScaffolder
                         $"{slice.TriggerKind} triggers are not scaffolded."));
                     break;
             }
+        }
+
+        /// <summary>
+        ///     GH-6621 (GH-6610). A Translation takes an external system's message in and records what it means here: a
+        ///     message handler of the message (its <c>.Command&lt;T&gt;()</c>), deciding against what it declares and
+        ///     emitting what it declares, as a command slice's handler would. The listener that brings the message in is
+        ///     the application's wiring, so it is a notice, never generated.
+        /// </summary>
+        private void scaffoldTranslation(EventModelSliceDescriptor slice)
+        {
+            var message = slice.CommandType ?? (slice.ConsumedEvents.Count == 1 ? slice.ConsumedEvents[0] : null);
+            if (message is null)
+            {
+                Notices.Add(notice(ScaffoldNoticeCodes.NoCommandType, ScaffoldNoticeKind.Skipped, slice.Name,
+                    "the Translation slice declares no message it takes in. Declare it with .Command<T>()."));
+                return;
+            }
+
+            writeSlice(slice, message, http: false);
+
+            // A listener the model already sees -- .ExternalSystem(...) on it -- needs no word
+            if (slice.ExternalSystems.Any(x => x.Direction == ExternalSystemDirection.Inbound && !string.IsNullOrEmpty(x.EndpointUri))) return;
+
+            var system = slice.ExternalSystems.FirstOrDefault(x => x.Direction == ExternalSystemDirection.Inbound)?.Name ?? "the external system";
+            Notices.Add(notice(ScaffoldNoticeCodes.TranslationListener, ScaffoldNoticeKind.Edit, slice.Name,
+                $"the handler takes {message.Name} in, but the listener that receives it from {system} is not generated. Listen where it arrives and " +
+                $"name the system, e.g. opts.ListenToKafkaTopic(\"...\").ReceiveRawJson<{message.Name}>().ExternalSystem(\"{(system == "the external system" ? "..." : system)}\")."));
         }
 
         // GH-4975: an HTTP slice in an application that maps no Wolverine.Http endpoints would not compile
@@ -976,8 +1135,11 @@ public static class SliceScaffolder
         private void writeQuery(EventModelSliceDescriptor slice, bool http, string? note = null)
         {
             var identifier = IdentifierFor(slice.Name);
-            var className = identifier + (http ? "Endpoint" : "Handler");
             var reads = slice.ReadsFrom.ToList();
+
+            // GH-6621: an endpoint is named for the view it reads, CartItemsEndpoint, unless another query reads the same
+            // view or the application already has a type by that name
+            var className = http ? queryEndpointClassFor(slice, reads[0]) : identifier + "Handler";
 
             // The message a query handler answers: the declared query type, else one named for the slice. A
             // stub of it carries the identity of what it reads, so [ReadModel] / [Entity] can find it
@@ -998,7 +1160,7 @@ public static class SliceScaffolder
             }
 
             var appendTo = query is null ? null : appendTargetFor(slice, query);
-            var path = appendTo ?? pathFor(slice, identifier);
+            var path = appendTo ?? pathFor(slice, http ? className : identifier);
             if (appendTo is null && _options.FileExists(path))
             {
                 Notices.Add(notice(ScaffoldNoticeCodes.FileExists, ScaffoldNoticeKind.Exists, slice.Name,
@@ -1028,12 +1190,14 @@ public static class SliceScaffolder
             {
                 var name = file.Use(read);
                 var argument = argumentFor(name);
-                var aggregate = isAggregate(read);
+
+                // GH-6621: an aggregate, or a view projected from one stream, is fetched by its events ([ReadModel],
+                // FetchLatest, whatever its lifecycle -- a live view included); a multi-stream view or any other document
+                // is loaded by id ([Entity]). Both find "{Type}Id" or "Id" by themselves; any other route parameter is named
+                var fetched = isAggregate(read) || isSingleStreamView(read);
+                var attribute = fetched ? "ReadModel" : "Entity";
                 response ??= name;
 
-                // An aggregate is fetched by its events ([ReadModel], no lock); anything else is a document
-                // loaded by id ([Entity]). Both find "{Type}Id" or "Id" by themselves; any other route
-                // parameter is named
                 string? source = null;
                 if (http)
                 {
@@ -1045,7 +1209,7 @@ public static class SliceScaffolder
                     // startup (InvalidEntityLoadUsageException). The endpoint says to query it instead
                     if (parameter is null)
                     {
-                        unidentified.Add((name, aggregate ? "ReadModel" : "Entity"));
+                        unidentified.Add((name, attribute));
                         continue;
                     }
 
@@ -1060,16 +1224,13 @@ public static class SliceScaffolder
                     source = $"\"{read.Name}Id\"";
                 }
 
-                file.Namespaces.Add(aggregate ? "Wolverine.Persistence.EventSourcing" : "Wolverine.Persistence");
-                var attribute = aggregate ? "ReadModel" : "Entity";
+                file.Namespaces.Add(fetched ? "Wolverine.Persistence.EventSourcing" : "Wolverine.Persistence");
                 parameters.Add(source is null ? $"[{attribute}] {name} {argument}" : $"[{attribute}({source})] {name} {argument}");
 
                 // The response is the first thing read; when that one is queried by hand, so is the response
                 if (response == name) responseArgument ??= argument;
             }
 
-            writer.WriteLine($"// Scaffolded by `wolverine scaffold` from the declared Event Model slice '{slice.Name}'.");
-            writer.WriteLine("// It is yours now: the scaffold never writes to this class again.");
             writer.Write($"BLOCK:public static class {className}");
 
             if (http)
@@ -1080,25 +1241,34 @@ public static class SliceScaffolder
                     : $"[WolverineGet(\"{route}\")]");
             }
 
-            writer.Write(signature($"public static {response} {(http ? "Get" : "Handle")}", parameters));
-            foreach (var (name, attribute) in unidentified)
-            {
-                writer.WriteLine($"// TODO: nothing in the route {route} identifies the {name} to read, so it is not loaded by id.");
-                writer.WriteLine("// Query it in a Load/LoadAsync method on this class and take what it returns here, or give the");
-                writer.WriteLine($"// route a {{{argumentFor(name)}Id}} and take [{attribute}] {name} {argumentFor(name)}.");
-            }
+            var method = $"public static {response} {(http ? "Get" : "Handle")}";
+            var oneLine = $"{method}({string.Join(", ", parameters)})";
 
-            if (responseArgument is null)
+            // A query changes no state: what it read is the response, shaped here if it needs to be
+            if (responseArgument is not null && unidentified.Count == 0 && oneLine.Length + responseArgument.Length + 5 <= MaxSignatureLength)
             {
-                writer.WriteLine("// A query changes no state");
-                writer.WriteLine($"throw new NotImplementedException(\"TODO: {slice.Name}\");");
+                writer.WriteLine($"{oneLine} => {responseArgument};");
             }
             else
             {
-                writer.WriteLine("// A query changes no state. Shape the response here if it is not what was read");
-                writer.WriteLine($"return {responseArgument};");
+                writer.Write(signature(method, parameters));
+                foreach (var (name, attribute) in unidentified)
+                {
+                    writer.WriteLine($"// TODO: nothing in the route identifies the {name}: query it in a Load method, or add a {{{argumentFor(name)}Id}} route parameter for [{attribute}]");
+                }
+
+                if (responseArgument is null)
+                {
+                    foreach (var line in throwing(null, $"TODO: {slice.Name} -- return the {response} the query reads", 8)) writer.WriteLine(line);
+                }
+                else
+                {
+                    writer.WriteLine($"return {responseArgument};");
+                }
+
+                writer.FinishBlock();
             }
-            writer.FinishBlock();
+
             writer.FinishBlock();
 
             if (unidentified.Count > 0)
@@ -1114,7 +1284,7 @@ public static class SliceScaffolder
                 Files.Add(new ScaffoldFile(appendTo, file.RenderBody())
                 {
                     AppendClass = className,
-                    Usings = file.Namespaces.ToArray(),
+                    Usings = file.UsingsToAppend(),
                     Namespace = _options.ResolveType(query!)?.Namespace
                 });
                 Notices.Add(notice(ScaffoldNoticeCodes.HandlerAppended, ScaffoldNoticeKind.Wrote, slice.Name,
@@ -1124,6 +1294,26 @@ public static class SliceScaffolder
 
             add(slice.Name, path, file, note);
         }
+
+        // GH-6621: CartItemsEndpoint, for the view the query reads, unless that name is taken
+        private string queryEndpointClassFor(EventModelSliceDescriptor slice, TypeDescriptor read)
+        {
+            var named = IdentifierFor(read.Name) + "Endpoint";
+            var shared = _model.Slices.Any(x => !ReferenceEquals(x, slice) && IsDeclaredOnly(x) && x.Pattern == SlicePattern.Query &&
+                                                x.ReadsFrom.Count > 0 && EventModelSliceDescriptor.SameType(x.ReadsFrom[0], read));
+            var taken = _options.ResolveType(new TypeDescriptor(named, named, string.Empty)) is not null;
+
+            return shared || taken ? IdentifierFor(slice.Name) + "Endpoint" : named;
+        }
+
+        /// <summary>
+        ///     GH-6621. A view some View slice of the model projects from one stream: declared <c>AsSingleStream()</c>, or
+        ///     undeclared and not folded only from events appended through a DCB boundary (the scaffold's own default).
+        /// </summary>
+        private bool isSingleStreamView(TypeDescriptor read)
+            => _model.Slices.Any(x => x.Pattern == SlicePattern.View && x.ReadModelTypes.Any(v => EventModelSliceDescriptor.SameType(v, read)) &&
+                                      (x.ViewProjection ?? (foldsOnlyBoundaryEvents(x) ? ViewProjection.MultiStream : ViewProjection.SingleStream)) ==
+                                      ViewProjection.SingleStream);
 
         private void scaffoldAutomation(EventModelSliceDescriptor slice)
         {
@@ -1167,7 +1357,15 @@ public static class SliceScaffolder
         {
             var command = slice.CommandType!;
             var identifier = IdentifierFor(slice.Name);
+
+            // The event's handler is named for the event, PriceChangedHandler, and the command's for the command
+            var triggerClass = triggerHandlerClassFor(slice);
+            var commandClass = IdentifierFor(command.Name) + "Handler";
+
+            // GH-6611: beside the command, whose file the command's handler is appended to -- so the event's handler is
+            // named for its class when the slice's own name is the command's file
             var path = pathFor(slice, identifier);
+            if (appendTargetFor(slice, command) is { } commandSource && samePath(commandSource, path)) path = pathFor(slice, triggerClass);
 
             if (_options.FileExists(path))
             {
@@ -1175,10 +1373,6 @@ public static class SliceScaffolder
                     "the file already exists and was left exactly as it is.", path));
                 return;
             }
-
-            // The event's handler is named for the event, PriceChangedHandler, and the command's for the command
-            var triggerClass = triggerHandlerClassFor(slice);
-            var commandClass = IdentifierFor(command.Name) + "Handler";
 
             var file = new SliceFile(this, namespaceFor(slice));
             writeHandlerClass(file, slice, slice.ConsumedEvents, http: false, triggerClass, path, HandlerPart.IssuesCommand);
@@ -1210,7 +1404,7 @@ public static class SliceScaffolder
                 Files.Add(new ScaffoldFile(appendTo, commandFile.RenderBody())
                 {
                     AppendClass = commandClass,
-                    Usings = commandFile.Namespaces.ToArray(),
+                    Usings = commandFile.UsingsToAppend(),
                     Namespace = namespaceOf(slice, command)
                 });
                 Notices.Add(notice(ScaffoldNoticeCodes.HandlerAppended, ScaffoldNoticeKind.Wrote, slice.Name,
@@ -1338,7 +1532,7 @@ public static class SliceScaffolder
                 return;
             }
 
-            var path = pathFor(groupsOf(slice), name);
+            var path = pathFor(slice, name);
             if (_options.FileExists(path))
             {
                 Notices.Add(notice(ScaffoldNoticeCodes.FileExists, ScaffoldNoticeKind.Exists, $"{name} (projection)",
@@ -1351,8 +1545,6 @@ public static class SliceScaffolder
             var viewName = file.Use(view);
             var idType = identityTypeOf(_options.ResolveType(view));
 
-            writer.WriteLine($"// Scaffolded by `wolverine scaffold` for the multi-stream view '{view.Name}'.");
-            writer.WriteLine("// It is yours now: the scaffold never writes to this class again.");
             writer.Write($"BLOCK:public class {name} : {baseType}<{viewName}, {idType}>");
             writer.Write($"BLOCK:public {name}()");
             writer.WriteLine($"// TODO: which {viewName} each event belongs to, one rule per event the view folds:");
@@ -1585,7 +1777,8 @@ public static class SliceScaffolder
             if (slice.Pattern != SlicePattern.Query && !splits && slice.CommandType is { } command && carrier is not null &&
                 EventModelSliceDescriptor.SameType(command, carrier) && _options.ResolveType(carrier) is null)
             {
-                foreach (var read in slice.ReadsFrom) stubMember(carrier.Name, readIdentity(read), read.Name + "Id");
+                // GH-6621: by the member the model keys the read with, when it says
+                foreach (var read in slice.ReadsFrom) stubMember(carrier.Name, readIdentity(read), slice.ReadKeyFor(read) ?? read.Name + "Id");
             }
 
             // GH-6370: a stub command carries each tag its declared reads select by -- .Decides<T>().ByTag<TTag>(member)
@@ -1788,8 +1981,7 @@ public static class SliceScaffolder
                 file.Namespaces.Add("System.Text.Json");
                 file.Namespaces.Add("System.Text.Json.Serialization");
                 var converter = name + "JsonConverter";
-                writer.WriteLine($"// Scaffolded by `wolverine scaffold`: the strong-typed identity of {string.Join(", ", owners)}.");
-                writer.WriteLine("// Marten, Polecat and Fisher store it as the Guid it wraps, and JSON carries it as that bare Guid.");
+                writer.WriteLine("// Stored as the Guid it wraps, and carried in JSON as that bare Guid");
                 writer.WriteLine($"[JsonConverter(typeof({name}.{converter}))]");
                 writer.Write($"BLOCK:public readonly record struct {name}(Guid Value) : IParsable<{name}>");
                 writer.WriteLine($"public static {name} Parse(string s, IFormatProvider? provider) => new(Guid.Parse(s, provider));");
@@ -1855,7 +2047,7 @@ public static class SliceScaffolder
             var key = type.Name;
             if (!_stateTypes.TryGetValue(key, out var state))
             {
-                _stateTypes[key] = state = new StateType(type, groupsOf(slice), isView);
+                _stateTypes[key] = state = new StateType(type, homeOf(slice), isView);
             }
 
             return state;
@@ -1919,7 +2111,7 @@ public static class SliceScaffolder
                 Files.Add(new ScaffoldFile(appendTo, file.RenderBody())
                 {
                     AppendClass = className,
-                    Usings = file.Namespaces.ToArray(),
+                    Usings = file.UsingsToAppend(),
                     Namespace = namespaceOf(slice, firstTrigger)
                 });
                 Notices.Add(notice(ScaffoldNoticeCodes.HandlerAppended, ScaffoldNoticeKind.Wrote, slice.Name,
@@ -2013,17 +2205,6 @@ public static class SliceScaffolder
             // aggregate for the typed shapes or for Validate
             var multiStream = aggregates.Count > 1;
             var aggregateType = multiStream ? null : aggregates.FirstOrDefault();
-            writer.WriteLine($"// Scaffolded by `wolverine scaffold` from the declared Event Model slice '{slice.Name}'.");
-            if (issuesCommand)
-            {
-                writer.WriteLine($"// The automation reacts to {string.Join(", ", triggers.Select(x => x.Name))} by issuing {slice.CommandType!.Name}, whose own handler decides.");
-            }
-            else if (part == HandlerPart.DecidesCommand)
-            {
-                writer.WriteLine($"// The handler of {slice.CommandType!.Name}, the command the automation issues.");
-            }
-
-            writer.WriteLine("// It is yours now: the scaffold never writes to this class again.");
             writer.Write($"BLOCK:public static class {className}");
             var firstMethod = true;
 
@@ -2068,11 +2249,8 @@ public static class SliceScaffolder
                 else if (withheld)
                 {
                     var name = file.Use(aggregateType!);
-                    var appended = slice.EmittedEvents.Count == 0 ? "" : $" It appends {string.Join(", ", slice.EmittedEvents.Select(x => x.Name))}.";
-                    readTodos.Add($"// TODO: nothing on {triggerName} identifies the {name} stream, so it is not a [WriteModel] {name} parameter:");
-                    readTodos.Add("// Wolverine refuses a handler it cannot find the stream id for. Issue a command that carries the");
-                    readTodos.Add($"// {name}'s id -- declare .Command<T>() on the automation and scaffold again -- or give {triggerName} a {aggregateType!.Name}Id.{appended}");
-                    shape.Add($"// issue the command that decides against the {name}, and append its events in that command's handler");
+                    readTodos.Add($"// TODO: nothing on {triggerName} identifies the {name} stream: declare the .Command<T>() the automation issues, or give {triggerName} a {aggregateType!.Name}Id");
+                    shape.Add($"issue a command carrying the {name}'s id, and append {(slice.EmittedEvents.Count == 0 ? "its events" : string.Join(", ", slice.EmittedEvents.Select(x => x.Name)))} in that command's handler");
                     Notices.Add(notice(ScaffoldNoticeCodes.TriggerWithoutStreamId, ScaffoldNoticeKind.Warning, slice.Name,
                         $"nothing on {triggerName} identifies the {name} stream the automation decides against, so its handler takes no [WriteModel] {name} " +
                         "(Wolverine would refuse the handler when it compiles it, and the host would not start) and its body is a TODO. " +
@@ -2116,6 +2294,17 @@ public static class SliceScaffolder
                 foreach (var read in slice.ReadsFrom.Where(_ => part != HandlerPart.DecidesCommand))
                 {
                     var name = file.Use(read);
+
+                    // GH-6621: the model says which member of the message keys the read -- Reads<T, TMessage>(x => x.Key),
+                    // jasperfx#1427 -- so [Entity] loads it by that member. Nullable, for a key that may find nothing; the
+                    // explicit Required = false until [Entity] reads it off the nullability (GH-6625)
+                    if (slice.ReadKeyFor(read) is { Length: > 0 } key)
+                    {
+                        file.Namespaces.Add("Wolverine.Persistence");
+                        parameters.Add($"[Entity(nameof({triggerName}.{key}), Required = false)] {name}? {argumentFor(name)}");
+                        continue;
+                    }
+
                     if (identifiesRead(slice, trigger, read))
                     {
                         file.Namespaces.Add("Wolverine.Persistence");
@@ -2123,13 +2312,14 @@ public static class SliceScaffolder
                         continue;
                     }
 
-                    readTodos.Add($"// TODO: nothing on {triggerName} identifies the {name} to read, and [Entity] loads by a {read.Name}Id");
-                    readTodos.Add("// member, so it is not a parameter. Query it in a Load/LoadAsync method on this class and take");
-                    readTodos.Add($"// what it returns here, or give {triggerName} a {read.Name}Id and take [Entity] {name} {argumentFor(name)}.");
+                    readTodos.Add($"// TODO: read the {name}: query it in a Load method on this class, or give {triggerName} a {read.Name}Id for [Entity]");
                     unidentifiedReads.Add(name);
                 }
 
                 var emitted = decides ? slice.EmittedEvents.Select(x => file.Use(x)).ToList() : new List<string>();
+
+                // GH-6621: said after the shape, when the slice emits a failure event as the alternative to its success
+                string? failureNote = null;
                 var startsStream = issuesCommand ? null : slice.StartsStream;
 
                 // GH-6602: the half that issues the command issues nothing else; what the slice publishes, its command's
@@ -2211,23 +2401,26 @@ public static class SliceScaffolder
                 else if (typedEvent)
                 {
                     returns.Add($"{emitted[0]}?");
-                    shape.Add($"return new {emitted[0]}(...);   // or null when there is nothing to record");
-                    shape.Add($"// If the stream may not exist yet, make the parameter {aggregateName}?");
-                    shape.Add("// -- [WriteModel] then does not require it");
+                    shape.Add($"return new {emitted[0]}(...); or null to record nothing");
                 }
                 else if (emitted.Count > 0 && decided is not null)
                 {
                     file.Namespaces.Add("Wolverine.Persistence.EventSourcing");
                     returns.Add("EventsToAppend");
-                    shape.Add($"return new EventsToAppend {{ {string.Join(", ", emitted.Select(x => $"new {x}(...)"))} }};");
+
+                    // GH-6621: an event recording a failure is the alternative to the success, never appended beside it
+                    var failures = emitted.Where(IsFailureEvent).ToList();
+                    var successes = failures.Count == emitted.Count ? emitted : emitted.Except(failures).ToList();
+                    shape.Add($"return new EventsToAppend {{ {string.Join(", ", successes.Select(x => $"new {x}(...)"))} }};");
+                    if (failures.Count > 0 && failures.Count < emitted.Count) failureNote = $"{string.Join(" or ", failures)} instead when it fails";
                 }
                 else if (multiStream)
                 {
                     // Each event goes onto the stream it belongs to; the generator reads which from the body
-                    shape.Add("// Append each event to the stream it belongs to:");
+                    shape.Add($"append each event to the stream it belongs to ({string.Join(", ", streams.Select(x => x.Argument))}):");
                     foreach (var e in emitted)
                     {
-                        shape.Add($"{streams[0].Argument}.AppendOne(new {e}(...));   // or {string.Join(" / ", streams.Skip(1).Select(x => x.Argument))}");
+                        shape.Add($"{streams[0].Argument}.AppendOne(new {e}(...));");
                     }
                 }
                 else if (!issuesCommand && slice.AggregateDeclaration == AggregateDeclaration.DeciderModel && slice.DeciderModel is { } model)
@@ -2253,7 +2446,7 @@ public static class SliceScaffolder
                     if (emitted.Count == 1 && outgoing.Count == 0)
                     {
                         returns.Add(emitted[0]);
-                        shape.Add($"return new {emitted[0]}(...);   // appended through the {decider} boundary");
+                        shape.Add($"return new {emitted[0]}(...); appended through the {decider} boundary");
                     }
                     else if (emitted.Count > 0)
                     {
@@ -2337,7 +2530,6 @@ public static class SliceScaffolder
                     // starts a stream, so the shape is a stream with no aggregate type (GH-4892), and no warning
                     file.Namespaces.Add("Wolverine.Persistence");
                     returns.Add("StartStream");
-                    shape.Add("// Declared .NoAggregate(): a stream with no aggregate type");
                     shape.Add("var id = Guid.CreateVersion7();");
                     shape.Add($"return Storage.StartStream(id, {string.Join(", ", emitted.Select(x => $"new {x}(...)"))});");
                 }
@@ -2347,10 +2539,8 @@ public static class SliceScaffolder
                     // right for a slice that purely starts one, which the model has not said this one does --
                     // so no append to an untyped stream is guessed. The handler says what to declare.
                     var events = string.Join(", ", emitted.Select(x => $"new {x}(...)"));
-                    shape.Add("// TODO: the model names no aggregate this command decides against. Declare it on the");
-                    shape.Add("// slice -- .Against<T>(), once per stream, or .StartsStream<T>() when the slice starts one --");
-                    shape.Add("// and scaffold again. Only a slice that purely starts a stream may do without one:");
-                    shape.Add($"//     return Storage.StartStream(Guid.CreateVersion7(), {events});   // and return StartStream");
+                    shape.Add("// TODO: declare the aggregate this decides against -- .Against<T>(), or .StartsStream<T>() -- and scaffold again");
+                    shape.Add($"decide against an aggregate, or purely start a stream: return Storage.StartStream(Guid.CreateVersion7(), {events});");
                     Notices.Add(notice(ScaffoldNoticeCodes.NoAggregate, ScaffoldNoticeKind.Warning, slice.Name,
                         "the model names no aggregate this command decides against, so its handler is a TODO. Declare .Against<T>() (or .StartsStream<T>() if it only starts a stream) and scaffold again."));
                 }
@@ -2362,12 +2552,15 @@ public static class SliceScaffolder
                     file.Namespaces.Add("System.Collections.Generic");
                     var issued = file.Use(slice.CommandType!);
                     returns.Add($"IEnumerable<{issued}>");
-                    shape.Add($"// One {issued} per item on the automation's to-do list:");
-                    shape.Add($"return toDo.Select(item => new {issued}(...));");
+                    // GH-6621: with nothing to read, the event identifies the one item there is
+                    shape.Add(slice.ReadsFrom.Count == 0
+                        ? $"return [new {issued}(...)];"
+                        : $"return one {issued} per item on the automation's to-do list: toDo.Select(item => new {issued}(...))");
                 }
 
                 if (outgoing.Count > 0)
                 {
+                    file.Namespaces.Add("Wolverine");
                     returns.Add("OutgoingMessages");
                     shape.Add($"return new OutgoingMessages {{ {string.Join(", ", outgoing.Select(x => $"new {file.Use(x)}(...)"))} }};");
                 }
@@ -2379,6 +2572,18 @@ public static class SliceScaffolder
                     returns.Add($"IStorageAction<{name}>");
                     shape.Add($"return Storage.Insert(new {name}(...));");
                 }
+
+                // GH-6621: what a tuple-returning handler returns, as one return of the tuple
+                var returning = shape.Where(x => x.StartsWith("return ", StringComparison.Ordinal) && x.EndsWith(';')).ToList();
+                if (returning.Count > 1 && returning.Count == returns.Count)
+                {
+                    var tuple = $"return ({string.Join(", ", returning.Select(x => x["return ".Length..^1]))});";
+                    var first = shape.IndexOf(returning[0]);
+                    shape.RemoveAll(returning.Contains);
+                    shape.Insert(Math.Min(first, shape.Count), tuple);
+                }
+
+                if (failureNote is not null) shape.Add(failureNote);
 
                 var returnType = returns.Count switch
                 {
@@ -2404,13 +2609,10 @@ public static class SliceScaffolder
                     writer.Write($"BLOCK:public static EventTagQuery Load({triggerName} {triggerArgument})");
                     if (deciderLoad is null)
                     {
-                        writer.WriteLine("// The tags this decision reads -- a DCB tag is a strong-typed identifier:");
-                        writer.WriteLine("//     return EventTagQuery.For(command.SomeId).Or(command.OtherId);");
-                        writer.WriteLine($"throw new NotImplementedException(\"TODO: the tags {slice.Name} reads\");");
+                        foreach (var line in throwing(null, $"TODO: the tags {slice.Name} reads -- return EventTagQuery.For(command.SomeId).Or(command.OtherId);", 8)) writer.WriteLine(line);
                     }
                     else
                     {
-                        writer.WriteLine("// The tags this decision reads; narrow it to the events it needs with .AndEventsOfType<...>()");
                         writer.WriteLine(deciderLoad);
                     }
 
@@ -2418,10 +2620,12 @@ public static class SliceScaffolder
                     writer.BlankLine();
                 }
 
-                if (http)
+                if (http) file.Namespaces.Add("Wolverine.Http");
+
+                // GH-6621: a Validate only where the model declares something to refuse; one guard per refusal
+                if (http && refusals.Count > 0)
                 {
                     file.Namespaces.Add("Microsoft.AspNetCore.Mvc");
-                    file.Namespaces.Add("Wolverine.Http");
 
                     var validateParameters = aggregateArgument is null
                         ? new List<string> { $"{triggerName} {triggerArgument}" }
@@ -2431,16 +2635,9 @@ public static class SliceScaffolder
                     if (deciderParameter is not null) validateParameters.Add(deciderParameter);
 
                     writer.Write(signature("public static ProblemDetails Validate", validateParameters));
-                    if (refusals.Count > 0)
-                    {
-                        // An HTTP endpoint refuses with a ProblemDetails, which is what the spec reads the message from
-                        writeRefusalGuards(writer, refusals, reason => $"return new ProblemDetails {{ Detail = {literal(reason)}, Status = 400 }};");
-                    }
-                    else
-                    {
-                        writer.WriteLine("// TODO: the guards your specifications describe. Return a ProblemDetails to refuse the request.");
-                    }
 
+                    // An HTTP endpoint refuses with a ProblemDetails, which is what the spec reads the message from
+                    writeRefusalGuards(writer, refusals, reason => $"return new ProblemDetails {{ Detail = {literal(reason)}, Status = 400 }};");
                     writer.WriteLine("return WolverineContinue.NoProblems;");
                     writer.FinishBlock();
                     writer.BlankLine();
@@ -2468,14 +2665,11 @@ public static class SliceScaffolder
                 // GH-6047: the guesses this skeleton was written from, in the file as well as in the report
                 foreach (var todo in EventModelInferredHints.TodoLines(slice)) writer.WriteLine($"// {todo}");
 
+                // GH-6621: one short TODO per decision point; the shape to write goes in the exception's message
                 foreach (var todo in readTodos) writer.WriteLine(todo);
-                writer.WriteLine("// Fill this in and delete the throw -- the shape is:");
-                foreach (var line in shape)
-                {
-                    writer.WriteLine(line.StartsWith("//") ? line : $"//     {line}");
-                }
+                foreach (var todo in shape.Where(x => x.StartsWith("//", StringComparison.Ordinal))) writer.WriteLine(todo);
 
-                writer.WriteLine($"throw new NotImplementedException(\"TODO: {slice.Name}\");");
+                foreach (var line in throwing(null, TodoMessage(slice.Name, shape.Where(x => !x.StartsWith("//", StringComparison.Ordinal))), 8)) writer.WriteLine(line);
                 writer.FinishBlock();
 
                 if (refusals.Count > 0)
@@ -2494,7 +2688,8 @@ public static class SliceScaffolder
                 Notices.Add(notice(ScaffoldNoticeCodes.ReadWithoutIdentity, ScaffoldNoticeKind.Warning, slice.Name,
                     $"nothing the handler receives identifies the {string.Join(", ", unidentifiedReads)} it reads, so [Entity] could not load " +
                     "it and it is not a parameter (Wolverine would refuse the handler with InvalidEntityLoadUsageException). " +
-                    "An automation's todo list is a query over the read model: the handler says where to query it.", path));
+                    (isAutomation(slice) ? "An automation's todo list is a query over the read model: the handler says where to query it." : "The handler says where to read it."),
+                    path));
             }
         }
 
@@ -2543,10 +2738,36 @@ public static class SliceScaffolder
                 {
                     var name = _options.ResolveType(state.Type)?.ShortNameInCode() ?? IdentifierFor(state.Type.Name);
                     Notices.Add(notice(ScaffoldNoticeCodes.RegisterViewProjection, ScaffoldNoticeKind.Edit, $"{state.Type.Name} (view)",
-                        $"register the view with the event store as a single-stream projection: opts.Projections.Snapshot<{name}>(SnapshotLifecycle.Async). " +
-                        "Until a projection of it is registered, the model sees no code behind its slice.", path));
+                        registrationAdviceFor(state.Type, name) + " Until a projection of it is registered, the model sees no code behind its slice.", path));
                 }
             }
+        }
+
+        /// <summary>
+        ///     GH-6621. How to register a single-stream view: with the lifecycle the model declares for it, else Inline when
+        ///     a declared automation reads it -- the automation must see the view the same transaction wrote -- else Async.
+        ///     A live view is folded whenever it is read, so it is registered as a live aggregation and nothing more.
+        /// </summary>
+        private string registrationAdviceFor(TypeDescriptor view, string name)
+        {
+            var (lifecycle, why) = lifecycleOf(view);
+            return lifecycle switch
+            {
+                ScaffoldViewLifecycle.Live => $"register the view as a live aggregation{why}: opts.Projections.LiveStreamAggregation<{name}>().",
+                ScaffoldViewLifecycle.Inline => $"register the view with the event store as an Inline single-stream projection{why}: opts.Projections.Snapshot<{name}>(SnapshotLifecycle.Inline).",
+                _ => $"register the view with the event store as an Async single-stream projection{why}: opts.Projections.Snapshot<{name}>(SnapshotLifecycle.Async)."
+            };
+        }
+
+        /// <summary>GH-6621. The lifecycle the scaffold advises for a view, and why, said after the advice.</summary>
+        private (ScaffoldViewLifecycle Lifecycle, string Why) lifecycleOf(TypeDescriptor view)
+        {
+            if (DeclaredLifecycleOf(_model, view) is { } declared) return (declared, " (as the model declares)");
+
+            var reader = _model.Slices.FirstOrDefault(x => isAutomation(x) && x.ReadsFrom.Any(r => EventModelSliceDescriptor.SameType(r, view)));
+            return reader is null
+                ? (ScaffoldViewLifecycle.Async, "")
+                : (ScaffoldViewLifecycle.Inline, $" (the automation '{reader.Name}' reads it, so it must be current in the transaction that appends the events)");
         }
 
         /// <summary>The Apply methods one aggregate or view needs; the file it is declared or written in, when known.</summary>
@@ -2594,40 +2815,26 @@ public static class SliceScaffolder
                 {
                     var members = new SourceWriter();
                     var usings = new SortedSet<string>(StringComparer.Ordinal);
-                    var first = true;
+                    var self = existing.ShortNameInCode();
 
-                    // A record's members are init-only, so its Apply returns the new state -- the
-                    // immutable shape the stores fold a view or aggregate with -- rather than mutating
+                    // GH-6621: every placeholder throws, so a spec over an unfilled view or aggregate fails loudly rather
+                    // than reading back defaults. A record's members are init-only, so its Apply returns the new state --
+                    // the immutable shape the stores fold a view or aggregate with -- rather than mutating
                     foreach (var e in missing)
                     {
-                        if (!first) members.BlankLine();
-                        first = false;
-
                         var resolved = _options.ResolveType(e);
                         if (resolved?.Namespace is { } ns && ns != existing.Namespace) usings.Add(ns);
                         var name = resolved?.ShortNameInCode() ?? e.Name;
 
-                        if (creates(e))
-                        {
-                            usings.Add("System");
-                            members.Write($"BLOCK:public static {existing.ShortNameInCode()} Create({name} e)");
-                            members.WriteLine($"// TODO: build the {kind} from {name}, the first event it sees");
-                            members.WriteLine($"throw new NotImplementedException(\"TODO: {existing.ShortNameInCode()} from {name}\");");
-                        }
-                        else if (immutable)
-                        {
-                            members.Write($"BLOCK:public {existing.ShortNameInCode()} Apply({name} e)");
-                            members.WriteLine($"// TODO: fold {name} into the {kind}, as a copy: this with {{ ... }}");
-                            members.WriteLine("return this;");
-                        }
-                        else
-                        {
-                            members.Write($"BLOCK:public void Apply({name} e)");
-                            members.WriteLine($"// TODO: fold {name} into the {kind}");
-                        }
-
-                        members.FinishBlock();
+                        var (declaration, message) = creates(e)
+                            ? ($"public static {self} Create({name} e)", $"TODO: {self}.Create({name}) -- return new {self}(...);")
+                            : immutable
+                                ? ($"public {self} Apply({name} e)", $"TODO: {self}.Apply({name}) -- return this with {{ ... }};")
+                                : ($"public void Apply({name} e)", $"TODO: {self}.Apply({name})");
+                        foreach (var line in throwing(declaration, message, 4)) members.WriteLine(line);
                     }
+
+                    if (!_options.ImplicitUsings) usings.Add("System");
 
                     Files.Add(new ScaffoldFile(path, members.Code())
                     {
@@ -2648,7 +2855,7 @@ public static class SliceScaffolder
             }
 
             var identifier = IdentifierFor(state.Type.Name);
-            var filePath = pathFor(state.Groups, identifier);
+            var filePath = pathFor(state.Home, identifier);
             if (_options.FileExists(filePath))
             {
                 Notices.Add(notice(ScaffoldNoticeCodes.FileExists, ScaffoldNoticeKind.Exists, $"{state.Type.Name} ({kind})",
@@ -2657,21 +2864,19 @@ public static class SliceScaffolder
             }
 
             // A name-only aggregate or view: ours to write in full
-            var file = new SliceFile(this, namespaceFor(state.Groups));
+            var file = new SliceFile(this, state.Home.Namespace);
             var writer = file.Body;
 
-            writer.WriteLine($"// Scaffolded by `wolverine scaffold` for the declared {kind} '{state.Type.Name}'.");
             writer.Write($"BLOCK:public class {identifier}");
             // GH-4883: an aggregate is identified as its stream is; a view keeps a Guid
             writer.WriteLine($"public {(state.IsView ? "Guid" : file.Use(identityOf(state.Type)))} Id {{ get; set; }}");
+            writer.BlankLine();
 
+            // GH-6621: every placeholder throws, so a spec over an unfilled view or aggregate fails loudly
             foreach (var e in events)
             {
                 var name = file.Use(e);
-                writer.BlankLine();
-                writer.Write($"BLOCK:public void Apply({name} e)");
-                writer.WriteLine($"// TODO: fold {name} into the {kind}");
-                writer.FinishBlock();
+                foreach (var line in throwing($"public void Apply({name} e)", $"TODO: {identifier}.Apply({name})", 4)) writer.WriteLine(line);
             }
 
             writer.FinishBlock();
@@ -2717,19 +2922,80 @@ public static class SliceScaffolder
 
         // GH-4891: a folder, and a namespace, per chapter of the model -- Bobcat's ModelLayout, which has
         // no folder for a domain, so the file the scaffold adds and the ones Bobcat wrote agree
+        private static bool samePath(string first, string second)
+            => string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), StringComparison.OrdinalIgnoreCase);
+
         private static string[] groupsOf(EventModelSliceDescriptor slice)
             => string.IsNullOrWhiteSpace(slice.Chapter) ? [] : [IdentifierFor(slice.Chapter)];
 
-        private string namespaceFor(EventModelSliceDescriptor slice) => namespaceFor(groupsOf(slice));
+        private string namespaceFor(EventModelSliceDescriptor slice) => homeOf(slice).Namespace;
 
         private string namespaceFor(string[] groups)
             => string.Join(".", new[] { _options.RootNamespace }.Concat(groups));
 
-        private static string pathFor(EventModelSliceDescriptor slice, string identifier)
-            => pathFor(groupsOf(slice), identifier);
+        private string pathFor(EventModelSliceDescriptor slice, string identifier)
+            => pathFor(homeOf(slice), identifier);
+
+        private static string pathFor(Home home, string identifier)
+            => home.Folder.Length == 0 ? $"{identifier}.cs" : Path.Combine(home.Folder, $"{identifier}.cs");
 
         private static string pathFor(string[] groups, string identifier)
             => Path.Combine(groups.Prepend(FeaturesFolder).Append($"{identifier}.cs").ToArray());
+
+        // GH-6621 (GH-6611): where each slice's new files go, decided once per slice
+        private readonly Dictionary<string, Home> _homes = new(StringComparer.Ordinal);
+
+        /// <summary>
+        ///     GH-6611. One layout: a new file goes in the folder, and the namespace, where the slice's chapter already keeps
+        ///     its types -- the slice's own command, aggregate, view or decider first, then any of those a slice of the same
+        ///     chapter declares -- found through the source file that declares it. <c>Features/{Chapter}/</c> in
+        ///     <c>{RootNamespace}.{Chapter}</c> (GH-4891) is the fallback when no such type resolves to a file. Events and
+        ///     messages never decide it -- an automation's trigger, or a file of events named for the slice that emits them,
+        ///     may be another chapter's, or the very path the slice's own file would take -- nor do the views a slice reads.
+        /// </summary>
+        private Home homeOf(EventModelSliceDescriptor slice)
+        {
+            if (_homes.TryGetValue(slice.Name, out var known)) return known;
+
+            var groups = groupsOf(slice);
+            var home = homeAmong(ownTypesOf(slice))
+                       ?? (string.IsNullOrWhiteSpace(slice.Chapter)
+                           ? null
+                           : homeAmong(_model.Slices.Where(x => !ReferenceEquals(x, slice) && string.Equals(x.Chapter, slice.Chapter, StringComparison.Ordinal))
+                               .SelectMany(ownTypesOf)))
+                       ?? new Home(Path.Combine(groups.Prepend(FeaturesFolder).ToArray()), namespaceFor(groups));
+
+            _homes[slice.Name] = home;
+            return home;
+        }
+
+        private static IEnumerable<TypeDescriptor> ownTypesOf(EventModelSliceDescriptor slice)
+        {
+            if (slice.CommandType is { } command) yield return command;
+            if (slice.StartsStream is { } started) yield return started;
+            foreach (var type in slice.AggregateTypes.Concat(slice.ReadModelTypes)) yield return type;
+            if (slice.DeciderModel is { } decider) yield return decider;
+        }
+
+        private Home? homeAmong(IEnumerable<TypeDescriptor> types)
+        {
+            foreach (var type in types)
+            {
+                if (_options.ResolveType(type) is not { } resolved) continue;
+
+                var folder = _options.FolderFor is { } folderFor
+                    ? folderFor(resolved)
+                    : _options.FindSourceFile(resolved) is { } file ? Path.GetDirectoryName(file) ?? "" : null;
+                if (folder is null) continue;
+
+                return new Home(folder, resolved.Namespace ?? _options.RootNamespace);
+            }
+
+            return null;
+        }
+
+        /// <summary>GH-6611. The folder, relative to the output directory, and the namespace a slice's new files are written in.</summary>
+        private sealed record Home(string Folder, string Namespace);
 
         // A method's opening line as a BLOCK: directive. A signature too long to read on one line puts
         // each parameter on its own line instead
@@ -2792,8 +3058,6 @@ public static class SliceScaffolder
         /// </summary>
         private static void writeRefusalGuards(SourceWriter writer, IReadOnlyList<string> reasons, Func<string, string> refuse)
         {
-            writer.WriteLine("// One guard per refusal the Event Model declares with Refuses(\"...\"). Replace each `false`");
-            writer.WriteLine("// with the rule; the message is the one the specifications bind to.");
             var used = new HashSet<string>(StringComparer.Ordinal);
             foreach (var reason in reasons)
             {
@@ -2819,11 +3083,89 @@ public static class SliceScaffolder
             return candidate;
         }
 
+        /// <summary>
+        ///     GH-6621. What a placeholder's <c>NotImplementedException</c> says: the TODO, and the shape to write in its
+        ///     place -- <c>TODO: AddItem -- return new EventsToAppend { new ItemAdded(...) };</c>.
+        /// </summary>
+        internal static string TodoMessage(string subject, IEnumerable<string> shape)
+        {
+            var code = string.Join(" ", shape.Select(x => x.Trim()).Where(x => x.Length > 0));
+            return code.Length == 0 ? $"TODO: {subject}" : $"TODO: {subject} -- {code}";
+        }
+
+        /// <summary>
+        ///     GH-6621. A placeholder that throws, as lines no wider than the 120-column margin at <paramref name="indent" />:
+        ///     on one line when it fits, else <paramref name="declaration" /> (an expression-bodied member's signature) on a
+        ///     line of its own and the message split into concatenated pieces.
+        /// </summary>
+        private static List<string> throwing(string? declaration, string message, int indent)
+        {
+            const string call = "throw new NotImplementedException(";
+            var single = (declaration is null ? "" : declaration + " => ") + call + literal(message) + ");";
+            if (indent + single.Length <= MaxLineLength) return [single];
+
+            var lines = new List<string>();
+            string inner;
+            if (declaration is not null)
+            {
+                var arrow = "    => " + call + literal(message) + ");";
+                if (indent + arrow.Length <= MaxLineLength) return [declaration, arrow];
+
+                lines.Add(declaration);
+                lines.Add("    => " + call);
+                inner = "        ";
+            }
+            else
+            {
+                lines.Add(call);
+                inner = "    ";
+            }
+
+            // Each piece a literal of its own, " +" after all but the last, ");" after that
+            var width = MaxLineLength - indent - inner.Length - 2;
+            var pieces = new List<string>();
+            var current = "";
+            foreach (var word in message.Split(' '))
+            {
+                var candidate = current.Length == 0 ? word : current + " " + word;
+                if (current.Length > 0 && literal(candidate + " ").Length > width)
+                {
+                    pieces.Add(current + " ");
+                    current = word;
+                }
+                else
+                {
+                    current = candidate;
+                }
+            }
+
+            pieces.Add(current);
+            for (var i = 0; i < pieces.Count; i++)
+            {
+                lines.Add(inner + literal(pieces[i]) + (i < pieces.Count - 1 ? " +" : ");"));
+            }
+
+            return lines;
+        }
+
+        // The 120-column margin every scaffolded line keeps to
+        private const int MaxLineLength = 120;
+
+        private static bool isAutomation(EventModelSliceDescriptor slice)
+            => (slice.Pattern ?? (slice.ConsumedEvents.Count > 0 ? SlicePattern.Automation : null)) == SlicePattern.Automation;
+
         /// <summary>A reason as a C# string literal.</summary>
         private static string literal(string text)
             => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
         /// <summary>One file: its usings, the stub records for name-only types it is first to need, and its body.</summary>
+        // GH-6621: what the SDK's ImplicitUsings brings in for a Microsoft.NET.Sdk project (and so a Web one)
+        private static readonly string[] ImplicitNamespaces =
+        [
+            "System", "System.Collections.Generic", "System.IO", "System.Linq", "System.Net.Http", "System.Threading",
+            "System.Threading.Tasks"
+        ];
+
         private sealed class SliceFile
         {
             private readonly ScaffoldContext _context;
@@ -2837,7 +3179,19 @@ public static class SliceScaffolder
                 _namespace = @namespace;
             }
 
-            public SortedSet<string> Namespaces { get; } = new(StringComparer.Ordinal) { "System", "Wolverine" };
+            // GH-6621: only what the code names. System -- NotImplementedException, Guid -- unless the project's
+            // ImplicitUsings brings it in already
+            public SortedSet<string> Namespaces { get; } = new(StringComparer.Ordinal);
+
+            /// <summary>GH-6621. The usings the code needs, less the ones the project's ImplicitUsings brings in.</summary>
+            public string[] UsingsToAppend()
+            {
+                var usings = new SortedSet<string>(Namespaces, StringComparer.Ordinal);
+                if (_context._options.ImplicitUsings) usings.ExceptWith(ImplicitNamespaces);
+                else usings.Add("System");
+
+                return usings.ToArray();
+            }
 
             public SourceWriter Body { get; } = new();
 
@@ -2876,8 +3230,9 @@ public static class SliceScaffolder
             public string Render()
             {
                 var writer = new SourceWriter();
-                foreach (var ns in Namespaces) writer.UsingNamespace(ns);
-                writer.BlankLine();
+                var usings = UsingsToAppend().Where(x => x != _namespace).ToArray();
+                foreach (var ns in usings) writer.UsingNamespace(ns);
+                if (usings.Length > 0) writer.BlankLine();
                 writer.WriteLine($"namespace {_namespace};");
                 writer.BlankLine();
 
@@ -2926,7 +3281,7 @@ public static class SliceScaffolder
             DecidesCommand
         }
 
-        private sealed record StateType(TypeDescriptor Type, string[] Groups, bool IsView)
+        private sealed record StateType(TypeDescriptor Type, Home Home, bool IsView)
         {
             public List<TypeDescriptor> Events { get; } = new();
 
