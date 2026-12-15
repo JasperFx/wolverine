@@ -62,11 +62,36 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
         var options = services.GetService<WolverineOptions>();
         if (options is null) return null;
 
+        // GH-6630: the listeners a broker routing convention creates at startup, on a host that is never started too
+        DiscoverConventionalEndpointsOnUnstartedHost(services);
+
         // GH-4829: the domain policies the declared models carry decide each slice's Domain
         var domains = await EventModelSliceDomains.DeclaredAssignmentsAsync(services, token).ConfigureAwait(false);
 
         // GH-6005: the store's tag registry, and reflection where the runtime can do it
         return Describe(options, services.GetService<IGrpcEndpointManifest>(), domains, EventModelDerivation.For(services));
+    }
+
+    /// <summary>
+    ///     GH-6630. <c>describe-event-model</c>, <c>write-specs</c> and <c>scaffold</c> build the host and never start it,
+    ///     and a broker routing convention (<c>UseConventionalRouting()</c>) only creates its listeners and sender
+    ///     subscriptions when the host starts. Run that discovery here, without connecting to the broker, so the Event
+    ///     Model of an unstarted host has the conventional listeners a started one has. Does nothing on a started host,
+    ///     without a built-in broker routing convention, or before the handler graph has compiled (resolve the code file
+    ///     collections first, as the commands do). Idempotent with the startup discovery.
+    /// </summary>
+    internal static void DiscoverConventionalEndpointsOnUnstartedHost(IServiceProvider services)
+    {
+        // Checked on the options first, so an application without conventional broker routing never builds its
+        // runtime on this path
+        if (services.GetService<WolverineOptions>() is not { } options) return;
+        if (!options.HandlerGraph.HasCompiled) return;
+        if (!options.RoutingConventions.OfType<Wolverine.Runtime.Routing.IDiscoversEndpointsWithoutTheBroker>().Any()) return;
+
+        if (services.GetService<IWolverineRuntime>() is WolverineRuntime runtime)
+        {
+            runtime.DiscoverConventionalEndpointsForDescription();
+        }
     }
 
     /// <summary>
