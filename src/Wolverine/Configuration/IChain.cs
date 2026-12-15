@@ -235,6 +235,13 @@ public interface IChain
     List<Frame> PostCommitPostprocessors { get; }
 
     /// <summary>
+    ///     GH-6551. The <c>OnCommitFailed</c> methods of this chain, from its handler or endpoint type first and then
+    ///     from middleware, in the order they were found. They run in a catch block around the frames that commit
+    ///     the chain's unit of work.
+    /// </summary>
+    List<CommitFailureHandler> CommitFailureHandlers { get; }
+
+    /// <summary>
     ///     A description of this frame
     /// </summary>
     string Description { get; }

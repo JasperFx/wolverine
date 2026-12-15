@@ -136,7 +136,8 @@ internal class EnrollDbContextInTransaction : AsyncFrame, IFlushesMessages
 /// <see cref="EfCoreEnvelopeTransaction.CommitAsync(System.Threading.CancellationToken, bool)" /> for
 /// why that position matters. The emitted sequence is unchanged: commit, then flush.</para>
 /// </summary>
-internal class CommitEfCoreEnvelopeTransaction : AsyncFrame
+// GH-6551. The commit an OnCommitFailed method catches a failure of
+internal class CommitEfCoreEnvelopeTransaction : AsyncFrame, Wolverine.Persistence.ICommitFrame
 {
     private Variable _envelopeTransaction = null!;
     private Variable _cancellation = null!;

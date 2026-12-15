@@ -105,6 +105,11 @@ public abstract class Chain<TChain, TModifyAttribute> : IChain
     /// </summary>
     public List<Frame> PostCommitPostprocessors { get; } = [];
 
+    /// <summary>
+    ///     GH-6551. See <see cref="IChain.CommitFailureHandlers" />
+    /// </summary>
+    public List<CommitFailureHandler> CommitFailureHandlers { get; } = [];
+
     [IgnoreDescription]
     public Dictionary<string, object> Tags { get; } = new();
 
@@ -464,6 +469,16 @@ public abstract class Chain<TChain, TModifyAttribute> : IChain
                 var frame = new HandlerClassMiddlewareCall(this, handlerType, afterCommit);
                 ApplyParameterMatching(frame);
                 PostCommitPostprocessors.Add(frame);
+            }
+
+            // GH-6551. OnCommitFailed methods, ahead of any a middleware type contributes
+            var onCommitFaileds = MiddlewarePolicy.FilterMethods<WolverineOnCommitFailedAttribute>(this,
+                handlerType.GetMethods(), MiddlewarePolicy.OnCommitFailedMethodNames).ToArray();
+            var position = 0;
+            foreach (var onCommitFailed in onCommitFaileds)
+            {
+                CommitFailureHandlers.Insert(position++,
+                    CommitFailureHandler.For(this, handlerType, onCommitFailed, fromMiddleware: false));
             }
 
             // Discover OnException methods from handler types

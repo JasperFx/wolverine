@@ -175,7 +175,8 @@ internal class ScrapeDomainEvents : AsyncFrame
 /// <see cref="FlushOutboxAfterCommit" /> emitted immediately after it, so that a postprocessor can sit
 /// strictly between the two.</para>
 /// </summary>
-internal class CommitTransactionOpenedByTheOutbox : AsyncFrame
+// GH-6551. The commit an OnCommitFailed method catches a failure of
+internal class CommitTransactionOpenedByTheOutbox : AsyncFrame, Wolverine.Persistence.ICommitFrame
 {
     private readonly Type _dbContextType;
     private Variable _dbContext = null!;

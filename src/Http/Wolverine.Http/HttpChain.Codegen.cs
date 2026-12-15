@@ -455,7 +455,20 @@ public partial class HttpChain
             tryApplyHttpBindingsFromSignature(call);
         }
 
-        foreach (var frame in Postprocessors) yield return frame;
+        // GH-6551. The OnCommitFailed methods catch a failure of the commit frames among the postprocessors. While
+        // the error policies will still retry, defer or answer for the failure, they let it go by
+        var commitFailures = new Wolverine.Middleware.CommitFailureStyle
+        {
+            AnswersWithResponses = true,
+            Filter = ErrorPolicies == null
+                ? null
+                : $"{typeof(HttpErrorPolicyExecution).FullNameInCode()}.{nameof(HttpErrorPolicyExecution.ShouldHandleInEndpoint)}"
+        };
+
+        foreach (var frame in Wolverine.Middleware.CommitFailureFrame.Wrap(this, Postprocessors, rules, commitFailures))
+        {
+            yield return frame;
+        }
 
         // GH-3975: after EVERY postprocessor, including the persistence provider's commit frame.
         foreach (var frame in PostCommitPostprocessors) yield return frame;

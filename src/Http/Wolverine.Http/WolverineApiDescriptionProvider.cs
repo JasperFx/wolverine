@@ -1,7 +1,9 @@
 using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Wolverine.Http.Resources;
 
 namespace Wolverine.Http;
 
@@ -10,11 +12,31 @@ internal class WolverineApiDescriptionProvider : IApiDescriptionProvider
     private readonly WolverineHttpOptions _options;
     private readonly ILogger<WolverineApiDescriptionProvider> _logger;
 
+    private readonly bool _omitQuery;
+
+#if NET11_0_OR_GREATER
+    // Why QUERY is left out on .NET 11, where a compatible generator could describe it, or null when it is not
+    private readonly string? _queryOmittedBecause;
+    private int _queryOmissionLogged;
+#endif
+
     public WolverineApiDescriptionProvider(WolverineHttpOptions options,
-        ILogger<WolverineApiDescriptionProvider> logger)
+        ILogger<WolverineApiDescriptionProvider> logger, IServiceProviderIsService? registrations = null)
     {
         _options = options;
         _logger = logger;
+#if !NET11_0_OR_GREATER
+        // Swashbuckle 10 rejects QUERY during document generation.
+        _omitQuery = true;
+#else
+        // NSwag 14 emits QUERY in a 3.0 document. All generators share ApiExplorer.
+        _queryOmittedBecause = registrations == null
+            ? "the application's container cannot report its service registrations, so Wolverine cannot rule out NSwag"
+            : OpenApiGeneratorDetection.HasNSwag(registrations)
+                ? "NSwag is registered, and NSwag 14 would write it as a 'query' operation that OpenAPI 3.0 does not allow"
+                : null;
+        _omitQuery = _queryOmittedBecause != null;
+#endif
     }
 
     public void OnProvidersExecuting(ApiDescriptionProviderContext context)
@@ -28,6 +50,8 @@ internal class WolverineApiDescriptionProvider : IApiDescriptionProvider
         }
 
         warnIfTheRouteTableIsIncomplete();
+
+        List<string>? omittedQueries = null;
 
         foreach (var chain in graph.Chains)
         {
@@ -46,20 +70,27 @@ internal class WolverineApiDescriptionProvider : IApiDescriptionProvider
 
             foreach (var httpMethod in chain.HttpMethods)
             {
-                // OpenAPI 3.1 (and the Swashbuckle / Microsoft.OpenApi stack Wolverine emits with)
-                // has no representation for the QUERY verb (RFC 10008) — Swashbuckle throws a
-                // KeyNotFoundException mapping the method, which would break document generation for
-                // the whole app. Gracefully omit QUERY endpoints from the API description, matching
-                // ASP.NET Core's own behavior on OpenAPI 3.1. QUERY becomes a first-class operation
-                // in OpenAPI 3.2; first-class documentation can follow once the stack supports it.
-                if (string.Equals(httpMethod, "QUERY", StringComparison.OrdinalIgnoreCase))
+                if (_omitQuery && string.Equals(httpMethod, "QUERY", StringComparison.OrdinalIgnoreCase))
                 {
+                    (omittedQueries ??= []).Add(chain.RoutePattern!.RawText!);
                     continue;
                 }
 
                 context.Results.Add(chain.CreateApiDescription(httpMethod));
             }
         }
+
+#if NET11_0_OR_GREATER
+        // GH-6576. On .NET 11 a QUERY endpoint missing from the document is a choice made for this application, not
+        // a limitation every application has, so say which routes and why, once
+        if (omittedQueries != null && Interlocked.Exchange(ref _queryOmissionLogged, 1) == 0)
+        {
+            _logger.LogInformation(
+                "Wolverine left the HTTP QUERY endpoint(s) {Routes} out of ApiExplorer, and so out of every OpenAPI " +
+                "document in this application, because {Reason}. The routes still answer QUERY requests.",
+                string.Join(", ", omittedQueries), _queryOmittedBecause);
+        }
+#endif
     }
 
     /// <summary>

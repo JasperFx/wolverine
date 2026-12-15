@@ -33,6 +33,11 @@ public class MiddlewarePolicy : IChainPolicy
     public static readonly string[] OnExceptionMethodNames = ["OnException", "OnExceptionAsync"];
 
     /// <summary>
+    ///     GH-6551. Runs when the chain's transactional commit throws. See <see cref="CommitFailureFrame" />.
+    /// </summary>
+    public static readonly string[] OnCommitFailedMethodNames = ["OnCommitFailed", "OnCommitFailedAsync"];
+
+    /// <summary>
     /// A public static bool method with this name and a single exception parameter, declared next to an
     /// OnException method taking that same exception type, becomes a <c>when (...)</c> filter on the
     /// generated catch clause.
@@ -133,6 +138,9 @@ public class MiddlewarePolicy : IChainPolicy
         // frame, and Insert(0) is precisely what puts the After methods above on the wrong side of it.
         var afterCommits = applications.SelectMany(x => x.BuildAfterCommitCalls(chain, rules)).ToArray();
         chain.PostCommitPostprocessors.AddRange(afterCommits);
+
+        // GH-6551. After any the handler or endpoint type declares, in the order the middleware was registered
+        chain.CommitFailureHandlers.AddRange(applications.SelectMany(x => x.BuildOnCommitFailedHandlers(chain)));
 
         // Build exception handlers from all applications
         ApplyExceptionHandling(applications, rules, chain);
@@ -249,6 +257,7 @@ public class MiddlewarePolicy : IChainPolicy
         private readonly ConstructorInfo? _constructor;
         private readonly MethodInfo[] _finals;
         private readonly MethodInfo[] _onExceptions;
+        private readonly MethodInfo[] _onCommitFaileds;
         private readonly MethodInfo[] _onExceptionFilters;
 
         // GetConstructors / GetMethods walk over the middleware type, so the type has to arrive annotated with
@@ -287,6 +296,7 @@ public class MiddlewarePolicy : IChainPolicy
             _afterCommits = FilterMethods<WolverineAfterCommitAttribute>(chain, methods, AfterCommitMethodNames).ToArray();
             _finals = FilterMethods<WolverineFinallyAttribute>(chain, methods, FinallyMethodNames).ToArray();
             _onExceptions = FilterMethods<WolverineOnExceptionAttribute>(chain, methods, OnExceptionMethodNames).ToArray();
+            _onCommitFaileds = FilterMethods<WolverineOnCommitFailedAttribute>(chain, methods, OnCommitFailedMethodNames).ToArray();
             _onExceptionFilters = methods
                 .Where(x => x.IsStatic && x.Name == OnExceptionFilterMethodName && x.ReturnType == typeof(bool) &&
                             x.GetParameters().Length == 1)
@@ -296,7 +306,8 @@ public class MiddlewarePolicy : IChainPolicy
                 _afters.Length == 0 &&
                 _afterCommits.Length == 0 &&
                 _finals.Length == 0 &&
-                _onExceptions.Length == 0)
+                _onExceptions.Length == 0 &&
+                _onCommitFaileds.Length == 0)
             {
                 throw new InvalidWolverineMiddlewareException(middlewareType);
             }
@@ -501,6 +512,19 @@ public class MiddlewarePolicy : IChainPolicy
         }
 
         public bool HasOnExceptions => _onExceptions.Length > 0;
+
+        /// <summary>
+        ///     GH-6551. This middleware type's OnCommitFailed methods, for a chain it applies to
+        /// </summary>
+        public IEnumerable<CommitFailureHandler> BuildOnCommitFailedHandlers(IChain chain)
+        {
+            if (!Filter(chain)) yield break;
+
+            foreach (var method in _onCommitFaileds)
+            {
+                yield return CommitFailureHandler.For(chain, MiddlewareType, method, fromMiddleware: true);
+            }
+        }
         public bool HasFinally => _finals.Length > 0;
 
         private IEnumerable<Frame> buildAfters(IChain chain)

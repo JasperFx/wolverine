@@ -624,7 +624,7 @@ internal partial class EFCorePersistenceFrameProvider : IPersistenceFrameProvide
         var saveChangesAsync =
             dbContextType.GetMethod(nameof(DbContext.SaveChangesAsync), [typeof(CancellationToken)]);
 
-        var call = new MethodCall(dbContextType, saveChangesAsync!)
+        var call = new SaveChangesCall(dbContextType, saveChangesAsync!)
         {
             CommentText = "Added by EF Core Transaction Middleware"
         };
@@ -976,7 +976,7 @@ internal partial class EFCorePersistenceFrameProvider : IPersistenceFrameProvide
         var saveChangesAsync =
             dbType.GetMethod(nameof(DbContext.SaveChangesAsync), [typeof(CancellationToken)]);
 
-        var call = new MethodCall(dbType, saveChangesAsync!)
+        var call = new SaveChangesCall(dbType, saveChangesAsync!)
         {
             CommentText = "Added by EF Core Transaction Middleware"
         };

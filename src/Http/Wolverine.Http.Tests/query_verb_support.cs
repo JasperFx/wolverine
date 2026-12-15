@@ -82,9 +82,6 @@ public class query_verb_support : IntegrationContext
     [Fact]
     public void swagger_generation_still_succeeds_with_a_query_endpoint()
     {
-        // A QUERY endpoint must not break OpenAPI generation for the rest of the app. OpenAPI 3.1
-        // (what Swashbuckle emits here) has no QUERY operation, so the endpoint is gracefully omitted
-        // from the document rather than throwing.
         var generator = Host.Services.GetRequiredService<ISwaggerProvider>();
         var doc = generator.GetSwagger("default");
 
