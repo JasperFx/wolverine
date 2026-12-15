@@ -203,6 +203,32 @@ yourself:
 acknowledgement APIs depend on them.
 :::
 
+### Messages sent outside the tracked applications <Badge type="tip" text="7.2" />
+
+With `IncludeExternalTransports()` or `AlsoTrack()`, a tracked session waits for a message sent to a broker to be
+received by one of the applications it tracks: the host the session started from and every `AlsoTrack()` host. A
+message that leaves those applications, such as an outbound-only publish to an order system, is never received by any
+of them, so it is complete as soon as it is sent when:
+
+* its destination is declared as an external system with `.ExternalSystem("Order system")` on the subscriber, or
+* no tracked application has a listener that could receive it.
+
+A message a tracked application could receive still waits for the receive, so a round trip through a broker works as
+before. What counts as "could receive" depends on the transport. A queue (RabbitMQ, Azure Service Bus, SQS, a database
+queue) or a TCP port is received only where it is listened to, and a Kafka topic only where a listener on the same
+cluster subscribes to it. An exchange or a topic of any other broker (RabbitMQ, Azure Service Bus, SNS, Pulsar, NATS,
+MQTT, GCP Pub/Sub) is routed by the broker, which the session cannot see, so it waits whenever a tracked application
+listens on that broker. Declare such a destination with `.ExternalSystem(...)` when it leaves your applications:
+
+```cs
+// The application listens on RabbitMQ queues too, but this exchange is read by an outside system only
+opts.PublishMessage<CartPublished>().ToRabbitExchange("orders").ExternalSystem("Order system");
+```
+
+A destination the tracked applications listen to themselves always waits for the receive, even when its listener is
+declared as an external system. In Wolverine 7.1 and earlier every message sent to a broker waited for a receive, so a
+session tracking external transports timed out on an outbound-only publish.
+
 ### Messages fanned out by the broker
 
 A tracked session follows each message by its envelope id. When a broker fans one message out to several
@@ -985,7 +1011,8 @@ scheduled for later execution or delivery is automatically interpreted as "compl
 A message sent to an external transport is not a scheduled message: it is listed under `ITrackedSession.Sent` only. When the
 tracked session does not track external transports (no `IncludeExternalTransports()` and no `AlsoTrack()`), it does not wait for
 that message. Neither does any session when the host stubs its brokers (`StubAllExternalTransports()` or
-`DisableAllExternalWolverineTransports()`), since a stubbed broker never delivers it. In Wolverine 7.1.1 and earlier the message
+`DisableAllExternalWolverineTransports()`), since a stubbed broker never delivers it. A session that tracks external transports doesn't wait either
+when the message leaves the applications it tracks ([messages sent outside the tracked applications](#messages-sent-outside-the-tracked-applications)). In Wolverine 7.1.1 and earlier the message
 was listed under `Scheduled` as well, so replaying the scheduled messages sent it again. A session with
 `IncludeExternalTransports()` also timed out waiting for a message sent to a stubbed broker.
 

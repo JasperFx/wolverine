@@ -35,6 +35,15 @@ public class AmazonSnsTopic : Endpoint, IBrokerQueue
     internal AmazonSnsTransport Parent { get; }
 
     /// <summary>
+    /// GH-6609. SNS delivers a topic's messages to the SQS queues subscribed to it, which a tracked session cannot see
+    /// from here, so any SQS listener of a tracked host might receive what is sent to this topic
+    /// </summary>
+    protected internal override bool couldBeReceivedAt(Endpoint listener, Envelope envelope)
+    {
+        return base.couldBeReceivedAt(listener, envelope) || listener.Uri.Scheme.StartsWith("sqs", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     ///     Pluggable strategy for interoperability with non-Wolverine systems. Customizes how the incoming SNS requests
     ///     are read and how outgoing messages are written to SNS
     /// </summary>
