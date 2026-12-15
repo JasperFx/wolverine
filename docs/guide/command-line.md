@@ -1424,6 +1424,15 @@ Wolverine's store-agnostic style, so the same code runs on the in-memory prototy
 | a command or event declared **by name** | a command stub carries the stream it identifies as `Id`, or `{Aggregate}Id` each when it identifies several; an event carries ids only in a multi-stream or DCB slice |
 | `.Refuses("Course is full")` <Badge type="tip" text="7.0" /> | one guard per reason in the handler skeleton, the message in place: in an HTTP endpoint's `Validate`, `if (courseIsFull) return new ProblemDetails { Detail = "Course is full", Status = 400 };`; in a message handler's `Handle`, `if (courseIsFull) throw new InvalidOperationException("Course is full");`. Each `courseIsFull` is a local set to `false` with a TODO, because the rule is the one thing the model cannot say |
 
+An automation that reacts to an event the application appends itself (one another slice of the model `.Emits<T>()`)
+runs only when the event store forwards appended events to Wolverine handlers: `m.UseFastEventForwarding = true` inside
+`IntegrateWithWolverine(...)`, or a subscription (`PublishEventsToWolverine(...)`). When the host's event store integration
+does not forward, the report says so with one `forward-trigger-event` EDIT notice naming each such event, the slice that
+appends it and the automation that reacts to it <Badge type="tip" text="7.2" />. The automation's pending specification
+acts with the event itself and passes either way; a specification that acts on the slice appending the event (posting
+the command, or publishing the external message) is the one that proves the wiring. An event the automation consumes from
+an external system, `.On<T>().External("...")`, arrives on a listener and needs no forwarding.
+
 Every placeholder throws `NotImplementedException` -- handler and endpoint bodies, and `Apply` and `Create` methods
 too <Badge type="tip" text="7.2" /> -- with the shape to write in its message
 (`TODO: AddItem -- return new EventsToAppend { new ItemAdded(...) };`), so a slice nobody has filled in yet never stops
