@@ -1,3 +1,4 @@
+using JasperFx;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
 using Wolverine.ErrorHandling;
@@ -282,11 +283,16 @@ public sealed class HttpErrorPolicies
 }
 
 /// <summary>
-///     GH-6575. An error policy on an HTTP endpoint that cannot work there, found at startup
+///     GH-6575. An error policy on an HTTP endpoint that cannot work there, found at startup: a deferral to a message
+///     (<c>DeferToMessage()</c>, <c>[DeferToMessageOn]</c>) that the endpoint or the application cannot honour
 /// </summary>
 public class InvalidHttpErrorPolicyException : Exception
 {
     public InvalidHttpErrorPolicyException(string message) : base(message)
     {
+        HelpLink = WolverineErrorReference.For("invalid-http-error-policy-exception");
     }
+
+    /// <summary>The message, with a last line linking to this exception's page in the Wolverine error reference (GH-6186, GH-6634).</summary>
+    public override string Message => ExceptionHelpLink.AppendTo(base.Message, HelpLink);
 }

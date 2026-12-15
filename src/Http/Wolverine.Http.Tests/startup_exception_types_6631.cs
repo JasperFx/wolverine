@@ -37,6 +37,17 @@ public class startup_exception_types_6631
     }
 
     [Fact]
+    public void the_error_policy_exception_links_to_its_page_6634()
+    {
+        // GH-6634. Not an InvalidOperationException: it was new in 7.2 and derives from Exception
+        var ex = new InvalidHttpErrorPolicyException("Something is wrong");
+
+        ex.HelpLink.ShouldBe(WolverineErrorReference.For("invalid-http-error-policy-exception"));
+        ex.Message.ShouldStartWith("Something is wrong");
+        ex.Message.ShouldEndWith("See " + ex.HelpLink);
+    }
+
+    [Fact]
     public void a_named_route_argument_that_is_not_in_the_route()
     {
         var ex = Should.Throw<InvalidHttpBindingException>(() =>
