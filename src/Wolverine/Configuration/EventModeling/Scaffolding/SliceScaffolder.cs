@@ -1066,10 +1066,14 @@ public static class SliceScaffolder
             // A listener the model already sees -- .ExternalSystem(...) on it -- needs no word
             if (slice.ExternalSystems.Any(x => x.Direction == ExternalSystemDirection.Inbound && !string.IsNullOrEmpty(x.EndpointUri))) return;
 
+            // GH-6636: no interop mapper in the example. The system on the other end may be another Wolverine service
+            // sending envelopes; ReceiveRawJson<T>() is right only for plain JSON from something that is not Wolverine
             var system = slice.ExternalSystems.FirstOrDefault(x => x.Direction == ExternalSystemDirection.Inbound)?.Name ?? "the external system";
             Notices.Add(notice(ScaffoldNoticeCodes.TranslationListener, ScaffoldNoticeKind.Edit, slice.Name,
                 $"the handler takes {message.Name} in, but the listener that receives it from {system} is not generated. Listen where it arrives and " +
-                $"name the system, e.g. opts.ListenToKafkaTopic(\"...\").ReceiveRawJson<{message.Name}>().ExternalSystem(\"{(system == "the external system" ? "..." : system)}\")."));
+                $"name the system, e.g. opts.ListenToKafkaTopic(\"...\").ExternalSystem(\"{(system == "the external system" ? "..." : system)}\"). " +
+                $"If {system} is not a Wolverine application, choose how its messages are read (ReceiveRawJson<{message.Name}>(), CloudEvents, " +
+                "NServiceBus or MassTransit interop) before wiring it."));
         }
 
         // GH-4975: an HTTP slice in an application that maps no Wolverine.Http endpoints would not compile
@@ -2296,12 +2300,12 @@ public static class SliceScaffolder
                     var name = file.Use(read);
 
                     // GH-6621: the model says which member of the message keys the read -- Reads<T, TMessage>(x => x.Key),
-                    // jasperfx#1427 -- so [Entity] loads it by that member. Nullable, for a key that may find nothing; the
-                    // explicit Required = false until [Entity] reads it off the nullability (GH-6625)
+                    // jasperfx#1427 -- so [Entity] loads it by that member. Nullable, for a key that may find nothing:
+                    // [Entity] reads Required off the nullability (GH-6625), so a missing document is a null, not a 404
                     if (slice.ReadKeyFor(read) is { Length: > 0 } key)
                     {
                         file.Namespaces.Add("Wolverine.Persistence");
-                        parameters.Add($"[Entity(nameof({triggerName}.{key}), Required = false)] {name}? {argumentFor(name)}");
+                        parameters.Add($"[Entity(nameof({triggerName}.{key}))] {name}? {argumentFor(name)}");
                         continue;
                     }
 

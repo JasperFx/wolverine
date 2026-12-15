@@ -219,7 +219,8 @@ public class event_model_scaffold_rework_6621
             .Against<Basket6621>().Reads<Stock6621, AddToBasket6621>(x => x.ProductId).Emits<AddedToBasket6621>()));
 
         var code = result.Files.Single().Code;
-        code.ShouldContain("[Entity(nameof(AddToBasket6621.ProductId), Required = false)] Stock6621? stock6621");
+        code.ShouldContain("[Entity(nameof(AddToBasket6621.ProductId))] Stock6621? stock6621");
+        code.ShouldNotContain("Required = false");
         code.ShouldNotContain("TODO: read the Stock6621");
         result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.ReadWithoutIdentity);
 
@@ -241,7 +242,12 @@ public class event_model_scaffold_rework_6621
         code.ShouldContain("public static StockAdjusted6621? Handle(StockReported6621 command, [WriteModel] Stock6621 stock6621)");
 
         var listener = result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.TranslationListener);
-        listener.Message.ShouldContain("ReceiveRawJson<StockReported6621>().ExternalSystem(\"Warehouse\")");
+        // GH-6636: a plain listener naming the system, no interop mapper by default; the mappers are a choice to make
+        // only when the system is not a Wolverine application
+        listener.Message.ShouldContain("opts.ListenToKafkaTopic(\"...\").ExternalSystem(\"Warehouse\").");
+        listener.Message.ShouldNotContain(".ReceiveRawJson<StockReported6621>().ExternalSystem(");
+        listener.Message.ShouldContain(
+            "If Warehouse is not a Wolverine application, choose how its messages are read (ReceiveRawJson<StockReported6621>(), CloudEvents, NServiceBus or MassTransit interop) before wiring it.");
         result.Notices.ShouldNotContain(x => x.Subject == "Stock Reported 6621" && x.Code == ScaffoldNoticeCodes.NothingToScaffold);
     }
 

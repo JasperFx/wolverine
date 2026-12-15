@@ -123,6 +123,9 @@ public abstract class MessageRoutingConvention<[DynamicallyAccessedMembers(Dynam
                     {
                         if (bound) chain.RegisterEndpoint(endpoint);
                         endpoint.StickyHandlers.Add(handlerType);
+
+                        // GH-6637: an unbound chain is not stuck to its listener, so tell the Event Model which slice it feeds
+                        endpoint.RecordConventionalListenerBinding(messageType, handlerType);
                     }
                 }
             }
@@ -131,9 +134,14 @@ public abstract class MessageRoutingConvention<[DynamicallyAccessedMembers(Dynam
                 // GH-5136. The message type's own listener is for the chain that is not bound to an endpoint of
                 // its own; every bound chain -- one per handler type when there are several -- gets a listener
                 // named for the message type and its handler type
-                if (group.UnboundChains().Any())
+                if (group.UnboundChains().FirstOrDefault() is { } unbound)
                 {
-                    maybeCreateListenerForMessageOrHandlerType(transport, messageType, runtime);
+                    // GH-6637: the listener is for the one unbound chain, which is not stuck to it, so record the
+                    // binding for the Event Model -- without setting Endpoint.MessageType, which would stamp that type
+                    // on every message the listener receives (a shared queue or topic subscription receives several)
+                    var endpoint = maybeCreateListenerForMessageOrHandlerType(transport, messageType, runtime);
+                    endpoint?.RecordConventionalListenerBinding(messageType,
+                        Wolverine.Runtime.Handlers.MessageHandlerGroup.HandlerTypeOf(unbound));
                 }
 
                 foreach (var chain in group.BoundChains().ToArray())

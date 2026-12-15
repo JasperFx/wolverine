@@ -173,13 +173,15 @@ public class event_model_unstarted_host_6630
             system.Direction.ShouldBe(ExternalSystemDirection.Inbound);
         }
 
-        // InvoiceIssued's conventional listener is there too, with its external system
-        model.Slices.SelectMany(x => x.ExternalSystems)
-            .ShouldContain(x => x.Name == "Billing" && x.Direction == ExternalSystemDirection.Inbound &&
-                                x.EndpointUri == queueUri(queueFor<InvoiceIssued>()));
+        // InvoiceIssued's conventional listener is there too, with its external system, as the inbound edge of
+        // InvoiceIssued's own slice rather than a slice named for the queue (GH-6637)
+        var invoicing = model.Slices.Single(x => x.CommandType?.Name == nameof(InvoiceIssued));
+        invoicing.ExternalSystems.ShouldContain(x => x.Name == "Billing" && x.Direction == ExternalSystemDirection.Inbound &&
+                                                    x.EndpointUri == queueUri(queueFor<InvoiceIssued>()));
+        invoicing.TriggerKind.ShouldBe(TriggerKind.External);
+        model.Slices.ShouldNotContain(x => x.Name == queueFor<InvoiceIssued>());
 
         // and the outbound edge to the conventional sender, from the slice that publishes PaymentCaptured
-        var invoicing = model.Slices.Single(x => x.CommandType?.Name == nameof(InvoiceIssued));
         invoicing.ExternalSystems.ShouldContain(x =>
             x.Name == "Billing outbox" && x.Direction == ExternalSystemDirection.Outbound &&
             x.EndpointUri == $"rabbitmq://exchange/{queueFor<PaymentCaptured>()}");

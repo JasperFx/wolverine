@@ -700,6 +700,26 @@ public abstract class Endpoint : ICircuitParameters, IDescribesProperties
     public string? ExternalSystemName { get; set; }
 
     /// <summary>
+    ///     GH-6637. The handler chains a broker routing convention (<c>UseConventionalRouting()</c>) created this
+    ///     listener for, by message type and handler type, so the Event Model can bind the listener to those chains'
+    ///     slices as their inbound edge. Description only: unlike <see cref="MessageType" />, this changes nothing about
+    ///     how the endpoint receives, routes or deserializes, which matters for a conventional listener that receives
+    ///     several message types (a shared queue, a topic subscription). A chain stuck to this endpoint
+    ///     (<see cref="StickyHandlers" />, <c>chain.Endpoints</c>) is bound through that already.
+    /// </summary>
+    internal List<(Type MessageType, Type HandlerType)> ConventionalListenerBindings { get; } = new();
+
+    /// <summary>
+    ///     GH-6637. Record that a routing convention created this listener for the chain of <paramref name="messageType" />
+    ///     handled by <paramref name="handlerType" />. Idempotent.
+    /// </summary>
+    internal void RecordConventionalListenerBinding(Type messageType, Type handlerType)
+    {
+        if (ConventionalListenerBindings.Contains((messageType, handlerType))) return;
+        ConventionalListenerBindings.Add((messageType, handlerType));
+    }
+
+    /// <summary>
     ///     GH-6609. Whether a message sent to this endpoint could arrive at <paramref name="listener" />, an application
     ///     listener of a host a tracked session tracks. A tracked session that tracks external transports completes a
     ///     send as soon as it is sent when no tracked host could receive it, rather than wait for a receive that never

@@ -78,6 +78,18 @@ public class event_model_unstarted_host_6630
                 .ShouldContain(x => x.IsListener && x.ExternalSystemName == "Billing" &&
                                     x.QueueName.Contains(nameof(SqsInvoiceIssued), StringComparison.OrdinalIgnoreCase));
 
+            // GH-6637: and that queue is the inbound translation of SqsInvoiceIssued's own slice, not a slice of its own
+            var invoiceQueue = options.Transports.AllEndpoints().OfType<AmazonSqsQueue>()
+                .Single(x => x.IsListener && x.QueueName.Contains(nameof(SqsInvoiceIssued), StringComparison.OrdinalIgnoreCase));
+            invoiceQueue.MessageType.ShouldBeNull();
+            model.Slices.ShouldNotContain(x => x.Name == invoiceQueue.EndpointName);
+            var invoicing = model.Slices.Single(x => x.CommandType?.Name == nameof(SqsInvoiceIssued));
+            invoicing.TriggerKind.ShouldBe(TriggerKind.External);
+            invoicing.Pattern.ShouldBe(SlicePattern.Translation);
+            invoicing.ExternalSystems.ShouldContain(x => x.Name == "Billing" &&
+                                                        x.Direction == ExternalSystemDirection.Inbound &&
+                                                        x.EndpointUri == invoiceQueue.Uri.ToString());
+
             // and no client was ever built
             options.AmazonSqsTransport().Client.ShouldBeNull();
 
