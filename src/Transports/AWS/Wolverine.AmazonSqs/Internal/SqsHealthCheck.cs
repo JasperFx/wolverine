@@ -1,3 +1,4 @@
+using Amazon.SQS;
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -36,20 +37,73 @@ internal class SqsHealthCheck : WolverineTransportHealthCheck
                 "SQS client not yet initialized", DateTimeOffset.UtcNow, data);
         }
 
-        try
+        // GH-6638. Probe one of this transport's own queues with GetQueueAttributes, a permission any reader or
+        // sender of that queue already holds. ListQueues is an account-level action that takes no queue ARN, so an
+        // IAM role scoped to its own queue was denied it and a working transport read as Unhealthy
+        var probeQueue = ChooseProbeQueue();
+        if (probeQueue != null)
         {
-            // Lightweight probe: list queues with a limit
-            var response = await client.ListQueuesAsync("wolverine", cancellationToken);
-            data["QueueCount"] = response.QueueUrls?.Count ?? 0;
+            data["Probe"] = "GetQueueAttributes";
+            data["ProbeQueue"] = probeQueue.QueueName;
+
+            try
+            {
+                var queueUrl = probeQueue.QueueUrl;
+                if (queueUrl.IsEmpty())
+                {
+                    queueUrl = (await client.GetQueueUrlAsync(probeQueue.QueueName, cancellationToken)).QueueUrl;
+                }
+
+                var response = await client.GetQueueAttributesAsync(queueUrl,
+                    new List<string> { QueueAttributeName.QueueArn }, cancellationToken);
+
+                if (response.Attributes != null &&
+                    response.Attributes.TryGetValue(QueueAttributeName.QueueArn, out var queueArn))
+                {
+                    data["ProbeQueueArn"] = queueArn;
+                }
+            }
+            catch (Exception ex)
+            {
+                status = TransportHealthStatus.Unhealthy;
+                message = $"SQS connectivity check failed reading the attributes of queue '{probeQueue.QueueName}': {ex.Message}";
+            }
         }
-        catch (Exception ex)
+        else
         {
-            status = TransportHealthStatus.Unhealthy;
-            message = $"SQS connectivity check failed: {ex.Message}";
+            // No queue known to probe, so fall back to the account-level listing
+            data["Probe"] = "ListQueues";
+
+            try
+            {
+                var response = await client.ListQueuesAsync("wolverine", cancellationToken);
+                data["QueueCount"] = response.QueueUrls?.Count ?? 0;
+            }
+            catch (Exception ex)
+            {
+                status = TransportHealthStatus.Unhealthy;
+                message = $"SQS connectivity check failed: {ex.Message}";
+            }
         }
 
         return new TransportHealthResult(TransportName, Protocol, status, message,
             DateTimeOffset.UtcNow, data);
+    }
+
+    /// <summary>
+    /// GH-6638. The queue the health check probes: one the application listens to if there is one, since a reader
+    /// role surely holds GetQueueAttributes on that, otherwise any known queue. Within each group a queue whose URL
+    /// is already resolved is preferred, which saves the probe a GetQueueUrl call. Null when the transport knows no
+    /// queues at all.
+    /// </summary>
+    internal AmazonSqsQueue? ChooseProbeQueue()
+    {
+        var queues = _transport.Queues.ToArray();
+
+        return queues.FirstOrDefault(x => x.IsListener && x.QueueUrl.IsNotEmpty())
+               ?? queues.FirstOrDefault(x => x.IsListener)
+               ?? queues.FirstOrDefault(x => x.QueueUrl.IsNotEmpty())
+               ?? queues.FirstOrDefault();
     }
 
     public override async Task<long?> GetBrokerQueueDepthAsync(Uri endpointUri,
