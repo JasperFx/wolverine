@@ -141,6 +141,7 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
         var shapeTypes = new List<Type>();
         var scheduledBy = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var declaredPatterns = new Dictionary<string, SlicePattern>(StringComparer.Ordinal);
+        var conventionalListeners = conventionalListenersByChain(options);
 
         foreach (var (chain, slice) in DescribedSlices(options, domains, derivation))
         {
@@ -157,8 +158,16 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
             }
 
             // a sticky handler chain is bound to these listeners — that is what makes a listener the
-            // trigger of this slice (GH-3989)
-            if (chain.Endpoints.Count > 0)
+            // trigger of this slice (GH-3989). GH-6637: so is the listener a broker routing convention created for
+            // this chain, which is not stuck to it
+            var bound = chain.Endpoints.Select(x => x.Uri).ToList();
+            if (conventionalListeners.Count > 0 &&
+                conventionalListeners.TryGetValue((chain.MessageType, MessageHandlerGroup.HandlerTypeOf(chain)), out var conventional))
+            {
+                bound.AddRange(conventional);
+            }
+
+            if (bound.Count > 0)
             {
                 if (!stickyEndpoints.TryGetValue(slice.Name, out var uris))
                 {
@@ -166,7 +175,7 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
                     stickyEndpoints[slice.Name] = uris;
                 }
 
-                foreach (var endpoint in chain.Endpoints) uris.Add(endpoint.Uri);
+                foreach (var uri in bound) uris.Add(uri);
             }
             foreach (var aggregate in EventModelRoles.AggregatesFor(chain))
             {
@@ -198,6 +207,29 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
 
         // GH-4425: stamped LAST, after every rewrite above, so none of them can drop it.
         return StampOrigin(FinishModel(model), SourceSubject);
+    }
+
+    /// <summary>
+    ///     GH-6637. The listeners a broker routing convention created for each handler chain, by the chain's message
+    ///     type and handler type (<see cref="Endpoint.ConventionalListenerBindings" />). Such a chain is not stuck to its
+    ///     listener and the listener has no <see cref="Endpoint.MessageType" />, so without this the listener was a
+    ///     trigger-only slice named for the queue instead of the chain's slice's inbound edge.
+    /// </summary>
+    private static Dictionary<(Type MessageType, Type HandlerType), List<Uri>> conventionalListenersByChain(WolverineOptions options)
+    {
+        var bindings = new Dictionary<(Type MessageType, Type HandlerType), List<Uri>>();
+        foreach (var endpoint in options.Transports.AllEndpoints())
+        {
+            if (!endpoint.IsListener) continue;
+
+            foreach (var binding in endpoint.ConventionalListenerBindings)
+            {
+                if (!bindings.TryGetValue(binding, out var uris)) bindings[binding] = uris = new List<Uri>();
+                if (!uris.Contains(endpoint.Uri)) uris.Add(endpoint.Uri);
+            }
+        }
+
+        return bindings;
     }
 
     private static EventModelSliceSeed seedOf(HandlerChain chain)
