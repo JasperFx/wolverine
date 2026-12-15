@@ -30,7 +30,7 @@ internal class CreateMissingSagaFrame : SyncFrame
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.WriteComment($"Create a new instance of the saga state");
-        writer.Write($"{_saga.Usage} = new {_saga.VariableType.FullNameInCode()}();");
+        writer.Write($"{_saga.Usage} = {CreateNewSagaFrame.NewInstanceCode(_saga.VariableType)};");
         Next?.GenerateCode(method, writer);
     }
 
@@ -45,7 +45,7 @@ internal class CreateMissingSagaFrame : SyncFrame
         assertNoPostprocessorReadsTheSaga();
 
         writer.WriteComment("Create a new instance of the saga state");
-        writer.Write($"{_saga.FSharpAssignmentUsage} = {_saga.VariableType.FSharpName()}()");
+        writer.Write($"{_saga.FSharpAssignmentUsage} = {CreateNewSagaFrame.NewInstanceFSharpCode(_saga.VariableType)}");
         Next?.GenerateFSharpCode(method, writer);
     }
 
