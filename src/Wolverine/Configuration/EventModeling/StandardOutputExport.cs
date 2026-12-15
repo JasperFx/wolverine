@@ -26,18 +26,26 @@ internal static class StandardOutputExport
 
     /// <summary>Whether <paramref name="commandLine" /> runs an Event Model command that writes its output to standard output.</summary>
     internal static bool IsRequestedBy(IReadOnlyList<string> commandLine)
+        => IsRequestedBy(commandLine, Console.IsOutputRedirected);
+
+    /// <summary>
+    ///     As <see cref="IsRequestedBy(IReadOnlyList{string})" />, saying whether standard output is redirected: the
+    ///     plain-text <c>describe-event-model</c> report is what the command writes when it is, and a redirected report is a
+    ///     document for a file or a pipe as much as an export (the Wolverine 7.2 release rehearsal, F13).
+    /// </summary>
+    internal static bool IsRequestedBy(IReadOnlyList<string> commandLine, bool outputRedirected)
     {
         for (var i = 0; i < commandLine.Count; i++)
         {
             var arg = commandLine[i];
-            if (string.Equals(arg, Describe, StringComparison.OrdinalIgnoreCase)) return describeExports(commandLine, i);
+            if (string.Equals(arg, Describe, StringComparison.OrdinalIgnoreCase)) return describeExports(commandLine, i, outputRedirected);
             if (JsonCommands.Any(x => string.Equals(arg, x, StringComparison.OrdinalIgnoreCase))) return hasFlag(commandLine, i, "--json");
         }
 
         return false;
     }
 
-    private static bool describeExports(IReadOnlyList<string> commandLine, int index)
+    private static bool describeExports(IReadOnlyList<string> commandLine, int index, bool outputRedirected)
     {
         var exporting = false;
         for (var i = index + 1; i < commandLine.Count; i++)
@@ -47,7 +55,7 @@ internal static class StandardOutputExport
             if (isFlag(arg, "--mermaid") || isFlag(arg, "--emspec")) exporting = true;
         }
 
-        return exporting;
+        return exporting || outputRedirected;
     }
 
     private static bool hasFlag(IReadOnlyList<string> commandLine, int index, string flag)
