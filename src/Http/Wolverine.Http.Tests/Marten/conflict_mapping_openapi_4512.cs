@@ -48,7 +48,8 @@ public class conflict_mapping_openapi_4512(AppFixture fixture) : IntegrationCont
         // would be its own kind of wrong
         var others = HttpChains.Chains
             .Where(x => x.Method.HandlerType != typeof(ConcurrencyEndpoints))
-            .Where(x => x.IsSideEffectFreeRead())
+            // A [Transactional] QUERY that writes through its session commits, so it can conflict and says so
+            .Where(x => x.IsSideEffectFreeRead() && !x.IsTransactional)
             .ToArray();
 
         others.ShouldNotBeEmpty();
