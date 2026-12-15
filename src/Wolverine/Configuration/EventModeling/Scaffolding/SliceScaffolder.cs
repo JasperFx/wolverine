@@ -2412,7 +2412,7 @@ public static class SliceScaffolder
                     var failures = emitted.Where(IsFailureEvent).ToList();
                     var successes = failures.Count == emitted.Count ? emitted : emitted.Except(failures).ToList();
                     shape.Add($"return new EventsToAppend {{ {string.Join(", ", successes.Select(x => $"new {x}(...)"))} }};");
-                    if (successes != emitted) failureNote = $"{string.Join(" or ", failures)} instead when it fails";
+                    if (failures.Count > 0 && failures.Count < emitted.Count) failureNote = $"{string.Join(" or ", failures)} instead when it fails";
                 }
                 else if (multiStream)
                 {

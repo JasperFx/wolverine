@@ -344,14 +344,23 @@ public class GoldenScaffoldHostTests : IClassFixture<ScaffoldedShopFloor>, IAsyn
         };
 
         var compiler = _host.Services.GetRequiredService<IAssemblyGenerator>();
-        var compiled = 0;
+        var compiled = new List<string>();
         builder.TryBuildAndCompileAll((assembly, services) =>
         {
             compiler.Compile(assembly, services);
-            compiled++;
+            compiled.AddRange(assembly.GeneratedTypes.Select(x => x.TypeName));
         });
 
-        compiled.ShouldBeGreaterThan(10);
+        // The five endpoints and the five message handlers the scaffold wrote, each compiled
+        var names = string.Join(", ", compiled);
+        foreach (var expected in new[]
+                 {
+                     "open_box", "pack_meal", "unpack_meal", "seal_box", "boxes_boxId", "RecipeStockReported", "BoxSealed", "DispatchBox",
+                     "RecipeRetired", "SwapMeal"
+                 })
+        {
+            compiled.ShouldContain(x => x.Contains(expected, StringComparison.OrdinalIgnoreCase), $"{expected} is not among {names}");
+        }
     }
 
     [Fact]

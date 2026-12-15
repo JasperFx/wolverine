@@ -83,6 +83,31 @@ public class event_model_scaffold_rework_6621
         explicitly.ShouldContain("using System;");
     }
 
+    [Fact]
+    public void a_failure_event_is_the_alternative_in_the_shape_never_appended_beside_the_success()
+    {
+        var failing = plan(declared(m => m.Command<Checkout6621>().TriggeredBy(TriggerKind.MessageHandler)
+            .Against<Basket6621>().Emits<CheckedOut6621>().Emits<CheckoutFailed6621>()));
+        ScaffoldCompilation.Unwrapped(failing.Files.Single().Code)
+            .ShouldContain("TODO: Checkout6621 -- return new EventsToAppend { new CheckedOut6621(...) }; CheckoutFailed6621 instead when it fails");
+
+        var succeeding = plan(declared(m => m.Command<AddToBasket6621>().TriggeredBy(TriggerKind.MessageHandler)
+            .Against<Basket6621>().Emits<Basket6621Created>().Emits<AddedToBasket6621>()));
+        var code = ScaffoldCompilation.Unwrapped(succeeding.Files.Single().Code);
+        code.ShouldContain("return new EventsToAppend { new Basket6621Created(...), new AddedToBasket6621(...) };\");");
+        code.ShouldNotContain("when it fails");
+    }
+
+    [Fact]
+    public void a_tuple_returning_handler_returns_the_tuple_in_one_return()
+    {
+        var code = ScaffoldCompilation.Unwrapped(plan(declared(m => m.Command<Checkout6621>().TriggeredBy(TriggerKind.MessageHandler)
+            .Against<Basket6621>().Emits<CheckedOut6621>().Emits<AddedToBasket6621>().Publishes<RestockShelf6621>())).Files.Single().Code);
+
+        code.ShouldContain(
+            "return (new EventsToAppend { new CheckedOut6621(...), new AddedToBasket6621(...) }, new OutgoingMessages { new RestockShelf6621(...) });");
+    }
+
     // ------------------------------------------------------------------ stream starts
 
     [Fact]
@@ -292,6 +317,8 @@ public record Basket6621Created(Guid Basket6621Id);
 public record AddedToBasket6621(Guid Basket6621Id, Guid ProductId);
 
 public record CheckedOut6621(Guid Basket6621Id);
+
+public record CheckoutFailed6621(Guid Basket6621Id);
 
 public record RestockShelf6621(Guid ProductId);
 

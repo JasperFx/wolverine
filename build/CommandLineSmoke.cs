@@ -80,7 +80,8 @@ partial class Build
     string runQuickstartStandardOutput(string framework, string arguments)
     {
         var process = ProcessTasks.StartProcess("dotnet",
-            $"run --project {QuickstartSample} --framework {framework} -- {arguments:nq}",
+            // --no-build: the steps above built it, and `dotnet run` writes "Building..." to standard output itself
+            $"run --project {QuickstartSample} --framework {framework} --no-build -- {arguments:nq}",
             workingDirectory: RootDirectory, logOutput: false);
         process.WaitForExit();
 
