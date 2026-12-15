@@ -40,7 +40,7 @@ public static class InferredEmptyResponseEndpoints
     // No [EmptyResponse] needed: EventsToAppend is never a response body, so this endpoint
     // appends the events to the Order stream and answers 204 No Content
     [WolverinePost("/empty-inferred/events-to-append")]
-    public static EventsToAppend MarkReady(MarkItemsReadyInferred command, [WriteModel] Order order)
+    public static EventsToAppend MarkReady(MarkItemsReadyInferred command, [WriteAggregate] Order order)
     {
         var events = new EventsToAppend();
         foreach (var name in command.ItemNames) events.Add(new ItemReady(name));
@@ -78,7 +78,7 @@ public static class MoreInferredEmptyResponseEndpoints
     // The FIRST return value decides: a non-body type first means no body at all
     [WolverinePost("/empty-inferred/events-and-messages")]
     public static (EventsToAppend, OutgoingMessages) MarkReadyAndNotify(MarkItemsReadyAndNotify command,
-        [WriteModel] Order order)
+        [WriteAggregate] Order order)
     {
         var events = new EventsToAppend();
         foreach (var name in command.ItemNames) events.Add(new ItemReady(name));
@@ -100,7 +100,7 @@ public static class MoreInferredEmptyResponseEndpoints
 
     // [EmptyResponse] keeps working, and is now simply redundant on an endpoint like this one
     [WolverinePost("/empty-inferred/explicit"), EmptyResponse]
-    public static EventsToAppend MarkReadyExplicitly(MarkItemsReadyExplicitly command, [WriteModel] Order order)
+    public static EventsToAppend MarkReadyExplicitly(MarkItemsReadyExplicitly command, [WriteAggregate] Order order)
     {
         var events = new EventsToAppend();
         foreach (var name in command.ItemNames) events.Add(new ItemReady(name));

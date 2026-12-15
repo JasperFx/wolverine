@@ -215,7 +215,7 @@ public static class InferredEmptyResponseEndpoints
     // No [EmptyResponse] needed: EventsToAppend is never a response body, so this endpoint
     // appends the events to the Order stream and answers 204 No Content
     [WolverinePost("/empty-inferred/events-to-append")]
-    public static EventsToAppend MarkReady(MarkItemsReadyInferred command, [WriteModel] Order order)
+    public static EventsToAppend MarkReady(MarkItemsReadyInferred command, [WriteAggregate] Order order)
     {
         var events = new EventsToAppend();
         foreach (var name in command.ItemNames) events.Add(new ItemReady(name));
