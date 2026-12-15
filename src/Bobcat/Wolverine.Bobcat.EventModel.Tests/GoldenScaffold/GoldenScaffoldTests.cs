@@ -292,7 +292,9 @@ public class ScaffoldedShopFloor : IAsyncLifetime
 
             opts.Durability.Mode = DurabilityMode.Solo;
             opts.Policies.AutoApplyTransactions();
-            opts.Discovery.DisableConventionalDiscovery();
+            // The scaffolded application is the application assembly: its handlers are found by their Handler suffix, as
+            // they would be in the application itself
+            opts.ApplicationAssembly = App;
             opts.Discovery.IncludeAssembly(App);
         });
 
