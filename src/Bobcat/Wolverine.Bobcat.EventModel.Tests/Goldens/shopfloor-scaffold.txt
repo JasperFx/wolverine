@@ -543,7 +543,7 @@ public static class PackMealEndpoint
     public static MealPacked? Post(
         PackMeal command,
         [WriteModel] Box box,
-        [Entity(nameof(PackMeal.RecipeId), Required = false)] RecipeStock? recipeStock)
+        [Entity(nameof(PackMeal.RecipeId))] RecipeStock? recipeStock)
     {
         throw new NotImplementedException("TODO: PackMeal -- return new MealPacked(...); or null to record nothing");
     }
@@ -794,7 +794,7 @@ WROTE Boxes/OpenBox.cs -- OpenBox: OpenBoxEndpoint appended to the file that dec
 WROTE Boxes/PackMeal.cs -- PackMeal: 2 guard(s) written for the declared refusals "The box already holds four meals", "The recipe is sold out" -- each refuses with its message in place as a ProblemDetails; the rule behind each is a TODO.
 WROTE Boxes/PackMeal.cs -- PackMeal: PackMealEndpoint appended to the file that declares PackMeal. Triggered by a person (TriggerKind.Human), so it is scaffolded as the HTTP endpoint a screen posts to, at the route write-specs --acts board posts to; declare .TriggeredBy(TriggerKind.MessageHandler) instead for a message handler the UI sends.
 WROTE Recipes/RecipeStockReported.cs -- Recipe Stock Reported: RecipeStockReportedHandler appended to the file that declares RecipeStockReported.
-EDIT Recipe Stock Reported: the handler takes RecipeStockReported in, but the listener that receives it from Kitchen is not generated. Listen where it arrives and name the system, e.g. opts.ListenToKafkaTopic("...").ReceiveRawJson<RecipeStockReported>().ExternalSystem("Kitchen").
+EDIT Recipe Stock Reported: the handler takes RecipeStockReported in, but the listener that receives it from Kitchen is not generated. Listen where it arrives and name the system, e.g. opts.ListenToKafkaTopic("...").ExternalSystem("Kitchen"). If Kitchen is not a Wolverine application, choose how its messages are read (ReceiveRawJson<RecipeStockReported>(), CloudEvents, NServiceBus or MassTransit interop) before wiring it.
 WROTE Boxes/SealBox.cs -- SealBox: 1 guard(s) written for the declared refusals "The box is empty" -- each refuses with its message in place as a ProblemDetails; the rule behind each is a TODO.
 WROTE Boxes/SealBox.cs -- SealBox: SealBoxEndpoint appended to the file that declares SealBox.
 ⚠ WARN Swaps/SwapRetiredMeal.cs -- Swap Retired Meal: nothing the handler receives identifies the BoxesWithRecipes it reads, so [Entity] could not load it and it is not a parameter (Wolverine would refuse the handler with InvalidEntityLoadUsageException). An automation's todo list is a query over the read model: the handler says where to query it.
