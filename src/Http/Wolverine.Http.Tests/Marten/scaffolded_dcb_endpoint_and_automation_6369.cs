@@ -99,7 +99,7 @@ public static class ScaffoldedHotel
             .Where(x => !x.IsDynamic && !string.IsNullOrEmpty(x.Location))
             .Select(x => MetadataReference.CreateFromFile(x.Location));
 
-        var compilation = withEventSourceGenerator(CSharpCompilation.Create($"ScaffoldedHotel{Guid.NewGuid():N}",
+        var compilation = WithEventSourceGenerator(CSharpCompilation.Create($"ScaffoldedHotel{Guid.NewGuid():N}",
             plan.Files.Select(x => CSharpSyntaxTree.ParseText(x.Code, path: x.RelativePath)),
             references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable)));
@@ -115,7 +115,7 @@ public static class ScaffoldedHotel
     // GH-6379: an application's build runs JasperFx.Events.SourceGenerator over the scaffolded files, and a decider the
     // scaffold writes is folded by the dispatcher it generates, with no runtime fallback. So the harness runs it too,
     // the version the store packages bring in, from the NuGet packages folder
-    private static CSharpCompilation withEventSourceGenerator(CSharpCompilation compilation)
+    internal static CSharpCompilation WithEventSourceGenerator(CSharpCompilation compilation)
     {
         var version = typeof(IEvent).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
             .InformationalVersion.Split('+')[0];

@@ -156,15 +156,27 @@ public static class WolverineOptionsMartenExtensions
             expression.Services.AddSingleton<WolverineProjectionCoordinator>();
             expression.Services.AddSingleton<IProjectionCoordinator>(s => s.GetRequiredService<WolverineProjectionCoordinator>());
 
+            // GH-6605: and JasperFx's base interface, the one store-agnostic callers resolve (Bobcat's ResetAsync,
+            // CritterWatch). Without it they found no coordinator at all and truncated under running agents.
+            expression.Services.AddSingleton<JasperFx.Events.Daemon.IProjectionCoordinator>(s =>
+                s.GetRequiredService<WolverineProjectionCoordinator>());
+
             // GH-3388 — refuse a competing Marten-side daemon (Solo/HotCold) at host start, where
             // the store's options are final regardless of the order AddAsyncDaemon() was called in.
             ManagedDistributionDaemonModeValidator.Register(expression.Services, s =>
             {
                 var mode = ((DocumentStore)s.GetRequiredService<IDocumentStore>()).Options.Projections.AsyncMode;
-                return mode is JasperFx.Events.Daemon.DaemonMode.Solo or JasperFx.Events.Daemon.DaemonMode.HotCold
-                    ? ManagedDistributionDaemonModeValidator.MessageFor("Marten's async daemon", mode,
-                        $"Remove the Marten-side daemon choice (MartenDaemonModeIsSolo() / AddAsyncDaemon(DaemonMode.{mode}))")
-                    : null;
+                if (mode is JasperFx.Events.Daemon.DaemonMode.Solo or JasperFx.Events.Daemon.DaemonMode.HotCold)
+                {
+                    return ManagedDistributionDaemonModeValidator.MessageFor("Marten's async daemon", mode,
+                        $"Remove the Marten-side daemon choice (MartenDaemonModeIsSolo() / AddAsyncDaemon(DaemonMode.{mode}))");
+                }
+
+                // GH-6605: MartenDaemonModeIsSolo() leaves the mode alone but registers Marten's own coordinator
+                // over Wolverine's, which then shadows it for every caller that resolves one
+                return ManagedDistributionDaemonModeValidator.ShadowedCoordinatorMessage(s, "Marten",
+                    typeof(IProjectionCoordinator),
+                    "services.MartenDaemonModeIsSolo() (often in a test fixture) or AddAsyncDaemon(...)");
             });
         }
 

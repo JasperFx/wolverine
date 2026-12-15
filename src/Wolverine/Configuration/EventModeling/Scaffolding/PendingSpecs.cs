@@ -58,7 +58,11 @@ public sealed class PendingSpecRequest
     /// <summary>Whether the application maps Wolverine.Http endpoints, so an HTTP-triggered slice got an endpoint.</summary>
     public bool WolverineHttp { get; init; } = true;
 
-    /// <summary>The application's event store -- <c>marten</c>, <c>polecat</c> or <c>fisher</c> -- or null when it is none of them.</summary>
+    /// <summary>
+    ///     The application's event store -- <c>marten</c>, <c>polecat</c> or <c>fisher</c> -- or null when it is none of them. GH-6605:
+    ///     <c>wolverine</c> when Wolverine runs the store's projections as agents
+    ///     (<c>UseWolverineManagedEventSubscriptionDistribution</c>), so the test host names no store-side daemon.
+    /// </summary>
     public string? Store { get; init; }
 
     /// <summary>

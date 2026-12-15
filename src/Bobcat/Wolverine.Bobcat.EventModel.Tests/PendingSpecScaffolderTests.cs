@@ -288,6 +288,25 @@ public class PendingSpecScaffolderTests : IDisposable
     }
 
     [Fact]
+    public void an_automation_issuing_its_own_command_receives_the_event_and_expects_what_the_command_caused()
+    {
+        // GH-6602: scaffold writes the event's handler issuing ConfirmAppointment and the command's handler appending
+        // AppointmentConfirmed, so the specification acts with the event and reads the events from the cascade
+        var code = fileOf(plan(m => m.Automation("ConfirmOnBooking").On<AppointmentBooked>()
+            .Command<ConfirmAppointment>().Against<Appointment>().Emits<AppointmentConfirmed>()), "ConfirmOnBooking");
+
+        code.ShouldContain("// ConfirmOnBooking is an Automation, triggered by \"AppointmentBooked\"");
+        code.ShouldContain("""
+                                   await WhenReceived(Specify<AppointmentBooked>());
+
+                                   ThenCaused<AppointmentConfirmed>();
+                                   ThenMessageSent<ConfirmAppointment>();
+                           """.ReplaceLineEndings("\n"));
+        code.ShouldNotContain("WhenReceived(Specify<ConfirmAppointment>())");
+        code.ShouldNotContain("ThenEvents(");
+    }
+
+    [Fact]
     public void an_http_query_reads_at_the_route_scaffold_writes_with_the_stream_it_arranged()
     {
         var code = fileOf(plan(m =>

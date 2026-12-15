@@ -51,7 +51,7 @@ public class WriteSpecsInput
     [FlagAlias("app-project", true)]
     public string? AppProjectFlag { get; set; }
 
-    [Description("The application's event store -- marten, polecat or fisher -- which decides how the generated test host runs its async daemon")]
+    [Description("The application's event store -- marten, polecat or fisher, or wolverine when Wolverine runs its projections (UseWolverineManagedEventSubscriptionDistribution) -- which decides how the generated test host runs its async daemon")]
     [FlagAlias("store", true)]
     public string? StoreFlag { get; set; }
 
