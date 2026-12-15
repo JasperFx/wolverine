@@ -151,7 +151,8 @@ public class SubscriberConfiguration<T, TEndpoint> : DelayedEndpointConfiguratio
 
     public T ExternalSystem(string name)
     {
-        add(e => e.ExternalSystemName = name);
+        // GH-6603: metadata only, so an unstarted host (describe-event-model) sees it too
+        applyImmediately(e => e.ExternalSystemName = name);
         return this.As<T>();
     }
 

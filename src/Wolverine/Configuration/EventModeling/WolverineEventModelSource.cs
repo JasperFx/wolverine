@@ -425,10 +425,13 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
 
                 matched = true;
                 var label = $"{name} → {endpoint.EndpointName}";
+
+                // GH-6604, the GH-4181 rule: TriggerLabel is deliberately NOT claimed. The external system and the
+                // listener already ride on TriggerOrigin; a Derived claim on the label beat the label a declared
+                // translation gives ("The inventory system reports") and minted a SourceDisagreement per slice.
                 slices[i] = withExternalSystem(slice, new ExternalSystemDescriptor(name, ExternalSystemDirection.Inbound, uri), flipPattern: true)
                     with
                     {
-                        TriggerLabel = slice.TriggerLabel ?? label,
                         TriggerKind = TriggerKind.External,
                         TriggerOrigin = slice.TriggerOrigin ?? new PublisherOrigin { Label = label }
                     };
@@ -439,7 +442,8 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
                 // Nothing binds the listener to a slice — there is still a boundary to render
                 slices.Add(new EventModelSliceDescriptor(
                     endpoint.EndpointName,
-                    $"{name} → {endpoint.EndpointName}",
+                    // GH-6604: TriggerLabel unclaimed (GH-4181); the origin below names the system and the listener
+                    null,
                     null,
                     endpoint.MessageType is null ? null : JasperFx.Descriptors.TypeDescriptor.For(endpoint.MessageType),
                     null,
