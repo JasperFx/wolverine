@@ -46,14 +46,20 @@ public class event_model_scaffold_automation_command_6602
         => plan.Files.Single(x => x.RelativePath == Path.Combine("Features", name + ".cs")).Code.ReplaceLineEndings("\n");
 
     [Fact]
-    public void the_trigger_handler_issues_the_command_and_takes_no_write_model()
+    public void the_events_handler_is_named_for_the_event_and_issues_one_command_per_item_on_the_to_do_list()
     {
         var result = plan(declared(archiveItem));
         var code = fileOf(result, "ArchiveItem");
 
-        code.ShouldContain("public static class ArchiveItemAutomationHandler");
-        code.ShouldContain("public static OutgoingMessages Handle(PriceChanged priceChanged)");
-        code.ShouldContain("//     return new OutgoingMessages { new ArchiveItem(...) };");
+        code.ShouldContain("public static class PriceChangedHandler");
+        code.ShouldContain("public static IEnumerable<ArchiveItem> Handle(PriceChanged priceChanged)");
+        code.ShouldContain("using System.Collections.Generic;");
+        code.ShouldContain("""
+                                   // One ArchiveItem per item on the automation's to-do list:
+                                   //     return toDo.Select(item => new ArchiveItem(...));
+                           """.ReplaceLineEndings("\n"));
+        code.ShouldNotContain("OutgoingMessages");
+        result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.TriggerHandlerNamedForAutomation);
 
         // The todo list is a query: nothing on the event identifies it
         code.ShouldContain("// TODO: nothing on PriceChanged identifies the CartsWithProducts to read");
@@ -108,7 +114,7 @@ public class event_model_scaffold_automation_command_6602
         appended.Code.ShouldContain("public static ItemArchived? Handle(ArchiveItem command, [WriteModel] Cart cart)");
 
         var trigger = fileOf(result, "ArchiveItem");
-        trigger.ShouldContain("public static class ArchiveItemAutomationHandler");
+        trigger.ShouldContain("public static class PriceChangedHandler");
         trigger.ShouldNotContain("public static class ArchiveItemHandler");
     }
 
@@ -122,7 +128,7 @@ public class event_model_scaffold_automation_command_6602
         }));
 
         var automation = fileOf(result, "ArchiveOnPriceChange");
-        automation.ShouldContain("public static OutgoingMessages Handle(PriceChanged priceChanged)");
+        automation.ShouldContain("public static IEnumerable<ArchiveItem> Handle(PriceChanged priceChanged)");
         automation.ShouldNotContain("[WriteModel] Cart cart");
 
         // One handler for the command in the whole plan: the command slice's
@@ -141,10 +147,45 @@ public class event_model_scaffold_automation_command_6602
         // The command identifies the cart; the event it reacts to does not have to
         code.ShouldContain("public record ArchiveCartLineRequest(Guid Id);");
         code.ShouldContain("public record ProductRepriced;");
-        code.ShouldContain("public static OutgoingMessages Handle(ProductRepriced productRepriced)");
+        code.ShouldContain("public static class ProductRepricedHandler");
+        code.ShouldContain("public static IEnumerable<ArchiveCartLineRequest> Handle(ProductRepriced productRepriced)");
         code.ShouldContain("public static CartLineArchived? Handle(ArchiveCartLineRequest command, [WriteModel] Cart cart)");
 
         ScaffoldCompilation.Errors(result.Files.Where(x => x.InsertInto is null && x.AppendClass is null)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void two_automations_reacting_to_the_same_event_are_each_named_for_the_automation()
+    {
+        var result = plan(declared(m =>
+        {
+            archiveItem(m);
+            m.Automation("Reprice Wishlists").On<PriceChanged>().Command<RepriceWishlist>().Against<Wishlist>()
+                .Emits<WishlistRepriced>();
+        }));
+
+        fileOf(result, "ArchiveItem").ShouldContain("public static class ArchiveItemAutomationHandler");
+        fileOf(result, "RepriceWishlists").ShouldContain("public static class RepriceWishlistsAutomationHandler");
+        result.Files.ShouldNotContain(x => x.Code.Contains("class PriceChangedHandler"));
+
+        result.Notices.Where(x => x.Code == ScaffoldNoticeCodes.TriggerHandlerNamedForAutomation)
+            .Select(x => x.Subject).OrderBy(x => x).ShouldBe(["ArchiveItem", "Reprice Wishlists"]);
+
+        ScaffoldCompilation.Errors(result.Files.Where(x => x.InsertInto is null && x.AppendClass is null)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void a_type_the_application_already_has_by_the_events_handler_name_leaves_it_named_for_the_automation()
+    {
+        var result = plan(declared(m => m.Automation("Archive Discontinued").On<ProductDiscontinued>()
+            .Command<ArchiveItem>().Against<Cart>().Emits<ItemArchived>()));
+
+        var code = fileOf(result, "ArchiveDiscontinued");
+        code.ShouldContain("public static class ArchiveDiscontinuedAutomationHandler");
+        code.ShouldContain("public static IEnumerable<ArchiveItem> Handle(ProductDiscontinued productDiscontinued)");
+
+        result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.TriggerHandlerNamedForAutomation).Message
+            .ShouldContain($"already has a type named ProductDiscontinuedHandler ({typeof(ProductDiscontinuedHandler).FullName})");
     }
 
     [Fact]
@@ -177,6 +218,25 @@ public class event_model_scaffold_automation_command_6602
 public record PriceChanged(Guid ProductId, decimal Price);
 
 public record CartPriceChanged(Guid CartId, Guid ProductId);
+
+public record ProductDiscontinued(Guid ProductId);
+
+// What the application already calls its handler of ProductDiscontinued; ignored by the hosts in this test project
+[Wolverine.Attributes.WolverineIgnore]
+public static class ProductDiscontinuedHandler;
+
+public record RepriceWishlist(Guid WishlistId);
+
+public record WishlistRepriced;
+
+public class Wishlist
+{
+    public Guid Id { get; set; }
+
+    public void Apply(WishlistRepriced e)
+    {
+    }
+}
 
 public record ArchiveItem(Guid CartId, Guid ProductId);
 

@@ -93,7 +93,7 @@ public class scaffolded_automation_issuing_a_command_6602 : IAsyncLifetime
                 // Only what the scaffold wrote
                 opts.Discovery.DisableConventionalDiscovery();
                 opts.Discovery.IncludeAssembly(scaffolded);
-                opts.Discovery.IncludeType(scaffolded.GetType("ScaffoldedShop.ScaffoldArchiveItemAutomationHandler", true)!);
+                opts.Discovery.IncludeType(scaffolded.GetType("ScaffoldedShop.ScaffoldPriceChanged6602Handler", true)!);
                 opts.Discovery.IncludeType(scaffolded.GetType("ScaffoldedShop.ScaffoldArchiveItem6602Handler", true)!);
 
                 opts.Services.AddMarten(m =>
@@ -116,7 +116,7 @@ public class scaffolded_automation_issuing_a_command_6602 : IAsyncLifetime
     }
 
     [Fact]
-    public async Task the_automations_handler_takes_the_event_alone_and_runs()
+    public async Task the_events_handler_takes_the_event_alone_and_runs()
     {
         // Was InvalidOperationException, "Unable to determine an aggregate id for the parameter 'scaffoldCart6602'",
         // when Wolverine compiled the handler; now it reaches the skeleton's own throw
@@ -124,7 +124,7 @@ public class scaffolded_automation_issuing_a_command_6602 : IAsyncLifetime
             theHost.MessageBus().InvokeAsync(new ScaffoldPriceChanged6602(Guid.NewGuid(), 9.99m), TestContext.Current.CancellationToken));
 
         exception.Message.ShouldBe("TODO: Scaffold Archive Item");
-        exception.StackTrace!.ShouldContain("ScaffoldArchiveItemAutomationHandler.Handle");
+        exception.StackTrace!.ShouldContain("ScaffoldPriceChanged6602Handler.Handle");
     }
 
     [Fact]

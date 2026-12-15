@@ -185,6 +185,14 @@ public static class ScaffoldNoticeCodes
     public const string TriggerWithoutStreamId = "trigger-without-stream-id";
 
     /// <summary>
+    ///     GH-6602. The handler an automation's event gets, issuing the command the automation declares, is named for
+    ///     the event -- <c>PriceChangedHandler</c> -- unless the application already has a type by that name or another
+    ///     automation that issues a command of its own reacts to the same event. Then it is named for the automation,
+    ///     <c>{Automation}AutomationHandler</c>, and this notice says why.
+    /// </summary>
+    public const string TriggerHandlerNamedForAutomation = "trigger-handler-named-for-automation";
+
+    /// <summary>
     ///     GH-6047 (jasperfx#1308). The slice decides against an aggregate its definition marks <c>.Inferred()</c>; it
     ///     was scaffolded as declared. The import's code for the same guess.
     /// </summary>
@@ -1168,9 +1176,8 @@ public static class SliceScaffolder
                 return;
             }
 
-            // A handler class Wolverine discovers by its suffix, named for the automation and apart from the
-            // command's handler, which is named for the command
-            var triggerClass = identifier + (identifier.EndsWith("Automation", StringComparison.Ordinal) ? "Handler" : "AutomationHandler");
+            // The event's handler is named for the event, PriceChangedHandler, and the command's for the command
+            var triggerClass = triggerHandlerClassFor(slice);
             var commandClass = IdentifierFor(command.Name) + "Handler";
 
             var file = new SliceFile(this, namespaceFor(slice));
@@ -1216,6 +1223,44 @@ public static class SliceScaffolder
             }
 
             add(slice.Name, path, file, $" {triggerClass} reacts to {string.Join(", ", slice.ConsumedEvents.Select(x => x.Name))} by issuing {command.Name}, and {commandClass} decides.");
+        }
+
+        /// <summary>
+        ///     GH-6602. The class of the handler an automation's event gets: named for the event, <c>PriceChangedHandler</c>,
+        ///     as a hand-written handler of it would be. Named for the automation, <c>{Automation}AutomationHandler</c>, when
+        ///     it reacts to several events, and -- with a notice -- when the event's name is taken: the application already
+        ///     has a type by that name, or another automation that issues a command of its own reacts to the same event.
+        /// </summary>
+        private string triggerHandlerClassFor(EventModelSliceDescriptor slice)
+        {
+            var identifier = IdentifierFor(slice.Name);
+            var automationClass = identifier + (identifier.EndsWith("Automation", StringComparison.Ordinal) ? "Handler" : "AutomationHandler");
+            if (slice.ConsumedEvents.Count != 1) return automationClass;
+
+            var trigger = slice.ConsumedEvents[0];
+            var eventClass = IdentifierFor(trigger.Name) + "Handler";
+
+            var sharing = _model.Slices
+                .Where(x => !ReferenceEquals(x, slice) && IsDeclaredOnly(x) && HandsItsDecisionToACommand(x) &&
+                            x.ConsumedEvents.Count == 1 && EventModelSliceDescriptor.SameType(x.ConsumedEvents[0], trigger))
+                .Select(x => $"'{x.Name}'")
+                .ToList();
+
+            string? why = null;
+            if (sharing.Count > 0)
+            {
+                why = $"the automation(s) {string.Join(", ", sharing)} react to {trigger.Name} as well, and each issues a command of its own";
+            }
+            else if (_options.ResolveType(new TypeDescriptor(eventClass, eventClass, string.Empty)) is { } existing)
+            {
+                why = $"the application already has a type named {eventClass} ({existing.FullName})";
+            }
+
+            if (why is null) return eventClass;
+
+            Notices.Add(notice(ScaffoldNoticeCodes.TriggerHandlerNamedForAutomation, ScaffoldNoticeKind.Warning, slice.Name,
+                $"{trigger.Name}'s handler is named {automationClass}, not {eventClass}: {why}. Rename it if you like; Wolverine finds it by its Handler suffix."));
+            return automationClass;
         }
 
         // GH-6602: a slice other than this automation that handles the command itself -- a Command slice, or an
@@ -2090,7 +2135,7 @@ public static class SliceScaffolder
                 // GH-6602: the half that issues the command issues nothing else; what the slice publishes, its command's
                 // handler does
                 var outgoing = issuesCommand ? new List<TypeDescriptor>() : slice.PublishedMessages.ToList();
-                if (slice.CommandType is { } command && !EventModelSliceDescriptor.SameType(command, trigger))
+                if (!issuesCommand && slice.CommandType is { } command && !EventModelSliceDescriptor.SameType(command, trigger))
                 {
                     // an automation issues its command
                     outgoing.Insert(0, command);
@@ -2308,6 +2353,17 @@ public static class SliceScaffolder
                     shape.Add($"//     return Storage.StartStream(Guid.CreateVersion7(), {events});   // and return StartStream");
                     Notices.Add(notice(ScaffoldNoticeCodes.NoAggregate, ScaffoldNoticeKind.Warning, slice.Name,
                         "the model names no aggregate this command decides against, so its handler is a TODO. Declare .Against<T>() (or .StartsStream<T>() if it only starts a stream) and scaffold again."));
+                }
+
+                if (issuesCommand)
+                {
+                    // GH-6602: an automation's event fans out -- a price change touches every cart holding the product --
+                    // so its handler issues one command per item on the automation's to-do list, each cascaded
+                    file.Namespaces.Add("System.Collections.Generic");
+                    var issued = file.Use(slice.CommandType!);
+                    returns.Add($"IEnumerable<{issued}>");
+                    shape.Add($"// One {issued} per item on the automation's to-do list:");
+                    shape.Add($"return toDo.Select(item => new {issued}(...));");
                 }
 
                 if (outgoing.Count > 0)
