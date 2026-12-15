@@ -1510,7 +1510,8 @@ each set only when nothing else sets it, so a `Directory.Build.props` wins. The 
 solution (`dotnet sln add` for an `.sln`; an `.slnx` is edited in place, beside the application's project) rather than
 saying how. When the application listens to or publishes on a broker, `TestSupport.cs` still stubs it out with
 `DisableAllExternalWolverineTransports()`, with a comment above the call saying when to remove it, and the report says
-so too.
+so too. When no broker is in use yet but the Event Model declares external systems (`.ExternalSystem("Inventory system", ...)`,
+whose listener a translation's notice asks you to wire after the scaffold), the comment names those systems instead.
 
 For a command slice declared `.Command<ConfirmAppointment>().Against<Appointment>().Emits<AppointmentConfirmed>()`
 with two `Refuses(...)` reasons, that is three specifications:
