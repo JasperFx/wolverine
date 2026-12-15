@@ -229,6 +229,14 @@ public static class ScaffoldNoticeCodes
     ///     system's message in: that wiring is the application's, and the notice says what it looks like.
     /// </summary>
     public const string TranslationListener = "translation-listener";
+
+    /// <summary>
+    ///     A declared automation reacts to an event that a slice of this model appends, but the application's event store
+    ///     does not forward appended events to Wolverine handlers (<c>UseFastEventForwarding</c> is off), so the
+    ///     automation's handler would never run. The automation's own pending specification acts with the event itself
+    ///     and passes either way, so nothing else would say so.
+    /// </summary>
+    public const string ForwardTriggerEvent = "forward-trigger-event";
 }
 
 /// <summary>One line of the scaffold report.</summary>
@@ -387,6 +395,14 @@ public sealed class SliceScaffoldOptions
     ///     is right when the output directory is the one that function reports paths from.
     /// </summary>
     public Func<Type, string?>? FolderFor { get; set; }
+    /// <summary>
+    ///     Does the application's event store integration forward the events it appends to Wolverine handlers after
+    ///     commit -- <c>UseFastEventForwarding = true</c> inside <c>IntegrateWithWolverine(...)</c> on Marten, Polecat or
+    ///     Fisher? <c>wolverine scaffold</c> reads it from the host. When it is false, an automation reacting to an event
+    ///     this model appends gets a <c>forward-trigger-event</c> notice. Null when no event store integration is known,
+    ///     and nothing is said.
+    /// </summary>
+    public bool? ForwardsEventsOnCommit { get; set; }
 }
 
 /// <summary>
@@ -538,8 +554,50 @@ public static class SliceScaffolder
 
         // GH-6621: loud, so first -- every slice against such an aggregate was scaffolded to append to a stream that
         // nothing starts
-        var notices = StreamStartNotices(model).Concat(context.Notices).ToList();
+        var notices = StreamStartNotices(model).Concat(context.Notices).Concat(ForwardTriggerEventNotices(model, options)).ToList();
         return new ScaffoldPlan(context.Files, notices);
+    }
+
+    /// <summary>
+    ///     An automation reacting to an event that a slice of this model appends runs only if the event store forwards
+    ///     appended events to Wolverine. When the host says it does not (<see cref="SliceScaffoldOptions.ForwardsEventsOnCommit" />
+    ///     false), one notice names those events and their automations, and says how to turn forwarding on. Events the
+    ///     automation consumes from an external system (<c>.On&lt;T&gt;().External("...")</c>) arrive on a listener and
+    ///     need no forwarding.
+    /// </summary>
+    public static IReadOnlyList<ScaffoldNotice> ForwardTriggerEventNotices(EventModelDescriptor model, SliceScaffoldOptions options)
+    {
+        if (options.ForwardsEventsOnCommit != false) return [];
+
+        var triggers = model.Slices
+            .Where(IsDeclaredOnly)
+            .Where(x => x.Pattern == SlicePattern.Automation)
+            .SelectMany(automation => automation.ConsumedEvents
+                .Where(e => automation.ExternalSystemFor(e) is null)
+                .Select(e => (Automation: automation, Event: e, Appenders: model.Slices
+                    .Where(x => !ReferenceEquals(x, automation) && x.EmittedEvents.Any(emitted => EventModelSliceDescriptor.SameType(emitted, e)))
+                    .Select(x => x.Name)
+                    .Distinct()
+                    .ToList())))
+            .Where(x => x.Appenders.Count > 0)
+            .ToList();
+
+        if (triggers.Count == 0) return [];
+
+        var events = triggers.Select(x => x.Event.Name).Distinct().ToList();
+        var lines = triggers
+            .GroupBy(x => x.Event.Name)
+            .Select(g => $"{g.Key} (appended by {string.Join(", ", g.First().Appenders.Select(a => $"'{a}'"))}; " +
+                         $"reacted to by {string.Join(", ", g.Select(x => $"'{x.Automation.Name}'").Distinct())})");
+
+        var message =
+            $"the automations react to events this application appends -- {string.Join("; ", lines)} -- but the event store does not forward " +
+            "appended events to Wolverine handlers, so those automations would never run. Turn forwarding on inside IntegrateWithWolverine(...): " +
+            "m.UseFastEventForwarding = true; or forward the events through a subscription (PublishEventsToWolverine(...)), and then ignore this. " +
+            $"The automation's pending specification acts with {(events.Count == 1 ? "the event" : "each event")} itself, so it passes either way: " +
+            "a specification that acts on the slice appending the event is the one that proves the wiring.";
+
+        return [new ScaffoldNotice(ScaffoldNoticeKind.Edit, "event forwarding", message) { Code = ScaffoldNoticeCodes.ForwardTriggerEvent }];
     }
 
     private static readonly string[] CreationWords =

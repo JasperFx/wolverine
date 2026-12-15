@@ -45,6 +45,9 @@ public class MartenIntegration : IWolverineExtension, IEventForwarding, Wolverin
     /// faster than strictly ordered event subscriptions. Default is false
     /// </summary>
     public bool UseFastEventForwarding { get; set; }
+
+    /// <inheritdoc />
+    bool Wolverine.Persistence.EventSourcing.Forwarding.IEventForwarding.ForwardsEventsOnCommit => UseFastEventForwarding;
     
     /// <summary>
     /// Use this when using Wolverine to evenly distribute event projection and subscription

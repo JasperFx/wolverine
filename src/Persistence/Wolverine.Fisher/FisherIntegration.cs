@@ -39,6 +39,9 @@ public class FisherIntegration : IWolverineExtension, IEventForwarding, Wolverin
     /// </summary>
     public bool UseFastEventForwarding { get; set; }
 
+    /// <inheritdoc />
+    bool Wolverine.Persistence.EventSourcing.Forwarding.IEventForwarding.ForwardsEventsOnCommit => UseFastEventForwarding;
+
     /// <summary>
     ///     Run this store's async projections and subscriptions as Wolverine agents
     ///     (<see cref="Wolverine.Runtime.Agents.EventSubscriptionAgentFamily" />), the way
