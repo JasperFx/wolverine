@@ -610,6 +610,15 @@ public class EmlangSpecWriterTests
         marten.ShouldContain("        services.MartenDaemonModeIsSolo();");
 
         support("fisher").ShouldContain("// Fisher's AddAsyncDaemon() already runs in solo mode");
+
+        // GH-6605: Wolverine runs the projections, so no store-side daemon -- MartenDaemonModeIsSolo() would shadow its
+        // coordinator, and the host is refused at start
+        var managed = support(EmlangSpecWriter.WolverineManagedStore);
+        managed.ShouldContain("// The event store's projections run as Wolverine agents (UseWolverineManagedEventSubscriptionDistribution),");
+        managed.ShouldNotContain("services.MartenDaemonModeIsSolo();");
+        managed.ShouldNotContain("using Marten;");
+        managed.ShouldContain("services.RunWolverineInSoloMode();");
+
         Should.Throw<ArgumentOutOfRangeException>(() => support("raven"));
     }
 

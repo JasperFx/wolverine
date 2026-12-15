@@ -363,7 +363,8 @@ public class EventStoreAgents : IAsyncDisposable
         {
             StartsInRebuildMode = ProjectionsOnly,
             OnStarted = () => agentStartedAsync(databaseId),
-            OnStopped = () => agentStoppedAsync(databaseId)
+            OnStopped = () => agentStoppedAsync(databaseId),
+            IsStorePaused = () => _paused
         };
 
         _builtAgents[uri] = agent;
@@ -535,7 +536,82 @@ public class EventStoreAgents : IAsyncDisposable
             await daemon.StopAllAsync();
         }
     }
-    
+
+    // GH-6605: the store's projection coordinator is paused. Read by every agent this store builds, so one started
+    // during the pause is held rather than run
+    private volatile bool _paused;
+    private readonly SemaphoreSlim _pauseLock = new(1, 1);
+
+    /// <summary>
+    ///     GH-6605. Pause this store's projections on this node, for <c>IProjectionCoordinator.PauseAsync()</c>: a
+    ///     test's reset, a catch-up. Every agent running here is held -- its shard stopped, its assignment kept, its
+    ///     status Paused -- so NodeAgentController's GH-3519 wedge recovery cannot restart a shard in the middle of the
+    ///     pause, as it did when a pause only stopped the daemons underneath running agents. An agent started during
+    ///     the pause is held as well. Then the daemons are stopped, as before.
+    /// </summary>
+    internal async Task PauseAsync(CancellationToken cancellationToken)
+    {
+        await _pauseLock.WaitAsync(cancellationToken);
+        try
+        {
+            _paused = true;
+            foreach (var agent in _builtAgents.Values)
+            {
+                await agent.HoldAsync();
+            }
+
+            await StopAllAsync(cancellationToken);
+        }
+        finally
+        {
+            _pauseLock.Release();
+        }
+    }
+
+    /// <summary>
+    ///     GH-6605. Resume after <see cref="PauseAsync" />: start the shard of every agent the pause held. When it
+    ///     held none -- nothing ran here, or the coordinator was never paused -- start the daemons wholesale, as a
+    ///     resume always did.
+    /// </summary>
+    internal async Task ResumeAsync(CancellationToken cancellationToken)
+    {
+        await _pauseLock.WaitAsync(cancellationToken);
+        try
+        {
+            _paused = false;
+
+            var resumed = 0;
+            var failures = new List<Exception>();
+            foreach (var agent in _builtAgents.Values)
+            {
+                try
+                {
+                    if (await agent.ResumeHeldAsync()) resumed++;
+                }
+                catch (Exception e)
+                {
+                    // No longer held, so the wedge recovery restarts it on its next pass; the rest still resume
+                    resumed++;
+                    failures.Add(e);
+                }
+            }
+
+            if (resumed == 0)
+            {
+                await StartAllAsync(cancellationToken);
+            }
+
+            if (failures.Count > 0)
+            {
+                throw new AggregateException("Some projection shards could not be resumed", failures);
+            }
+        }
+        finally
+        {
+            _pauseLock.Release();
+        }
+    }
+
     /// <summary>
     /// GH-5092: the projection daemons this node is running right now, without building or subscribing
     /// anything. A daemon counts as running here when this node runs at least one subscription agent for its
