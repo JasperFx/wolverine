@@ -162,6 +162,13 @@ method on the aggregate type itself throws `Wolverine.Fisher.UnknownAggregateExc
 [What Happens When the Stream Is Missing](/guide/durability/marten/event-sourcing.html#what-happens-when-the-stream-is-missing)
 for the details and the ways to handle a missing stream yourself.
 
+When a handler only records events and needs nothing from the aggregate to decide, it can skip the load entirely
+and return `Storage.AppendEvents<Order>(command.OrderId, new OrderShipped(...))`: an unversioned append to the
+aggregate's stream, in the session's tenant, that starts the stream if it does not exist yet. It makes **no
+optimistic concurrency check**, so keep `[WriteModel]` for decisions that need the aggregate's state or a version
+check. See
+[Appending to an Aggregate's Stream Without Loading It](/guide/handlers/side-effects#appending-to-an-aggregate-s-stream-without-loading-it) <Badge type="tip" text="7.2" />.
+
 ### Reading a DCB Model <Badge type="tip" text="7.2" />
 
 `[ReadDcbModel]` works against Fisher as it does against Marten and Polecat: a GET endpoint or query handler reads the

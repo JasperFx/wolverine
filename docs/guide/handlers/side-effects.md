@@ -321,6 +321,64 @@ public static (AppendEvents, InvoiceApprovalNoticed) Handle(ApproveInvoiceAndNot
         new InvoiceApprovalNoticed(command.Id));
 ```
 
+### Appending to an Aggregate's Stream Without Loading It <Badge type="tip" text="7.2" />
+
+Plenty of handlers record events whose truth doesn't depend on the aggregate at all -- a translation of
+another system's report is the classic case. Taking a `[WriteModel] Product? product` parameter just so
+Wolverine knows which stream to write to loads an aggregate the handler never reads. Name the aggregate
+type on the append instead:
+
+```cs
+public static class RecordInventoryHandler
+{
+    // Records what the warehouse system reported. Nothing about the decision needs the Product's
+    // current state, so it is never loaded: the event goes straight onto the Product's stream
+    public static AppendEvents<Product> Handle(InventoryReported command)
+        => Storage.AppendEvents<Product>(command.ProductId, new InventoryChanged(command.Delta));
+}
+```
+
+`Storage.AppendEvents<T>(id, events...)` takes a `Guid` or a string stream key and returns an
+`AppendEvents<T>`. Like the untyped `AppendEvents`, it runs unchanged on Marten, Polecat, or Fisher, it
+appends in the tenant of the session the message is handled in (conjoined tenancy included), and it
+composes with any other return value -- several appends, cascaded messages, `OutgoingMessages` -- in a
+tuple:
+
+```cs
+public static (AppendEvents<Product>, AppendEvents<Product>, OutgoingMessages) Handle(MoveStock command)
+    => (Storage.AppendEvents<Product>(command.From, new InventoryChanged(-command.Quantity)),
+        Storage.AppendEvents<Product>(command.To, new InventoryChanged(command.Quantity)),
+        [new InventoryNoticed(command.From), new InventoryNoticed(command.To)]);
+```
+
+From an HTTP endpoint it is a side effect, not the response body:
+
+```cs
+[WolverinePost("/api/products/{productId}/inventory")]
+[EmptyResponse]
+public static AppendEvents<Product> Post(Guid productId, ReportInventory command)
+    => Storage.AppendEvents<Product>(productId, new InventoryChanged(command.Delta));
+```
+
+It is a plain, *unversioned* append: nothing is fetched first, and if the stream doesn't exist yet the
+append starts it. What the `T` adds over an untyped `Storage.AppendEvents(id, ...)` is twofold:
+
+* A stream the append starts is recorded as `T`'s stream, the same way the aggregate handler workflow
+  records it.
+* Wolverine's [derived Event Model](/tutorials/event-modeling) knows the handler writes to `T`, exactly as it
+  did when the handler took a `[WriteModel] T` parameter.
+
+::: warning No optimistic concurrency check
+`AppendEvents<T>` asserts no expected version, so it does not fail because something else appended to the
+stream after the handler started. If the handler needs the aggregate's current state to decide what
+happens, or needs the stream not to have moved on, use the
+[aggregate handler workflow](/guide/durability/marten/event-sourcing) instead: a `[WriteModel]` /
+`[WriteAggregate]` parameter (or `FetchForWriting` by hand), with `AlwaysEnforceConsistency` when even a
+no-op decision must be checked. When no write model is necessary, you don't care that much about
+concurrent appends: the store's ordinary commit-time errors and Wolverine's normal
+[error handling and retries](/guide/handlers/error-handling) are good enough.
+:::
+
 ### Deleting Documents and Retiring Streams <Badge type="tip" text="7.0" />
 
 The same mechanism covers the document and stream operations that used to need `MartenOps`,

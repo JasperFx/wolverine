@@ -330,6 +330,21 @@ member with the shared `JasperFx.IdentityAttribute` (i.e. `using JasperFx;`) and
 by both stores -- no per-store attribute alias is required.
 :::
 
+## Appending Events Without Loading the Aggregate <Badge type="tip" text="7.2" />
+
+A handler that only records events, and needs nothing from the aggregate to decide, can append to the aggregate's
+stream without loading it by returning the store-agnostic `Storage.AppendEvents<T>()`:
+
+```cs
+public static AppendEvents<Product> Handle(InventoryReported command)
+    => Storage.AppendEvents<Product>(command.ProductId, new InventoryChanged(command.Delta));
+```
+
+It is a plain, unversioned append in the session's tenant that starts the stream if it does not exist yet, and it
+makes **no optimistic concurrency check** -- use `[WriteAggregate]` / `[WriteModel]` when the handler needs the
+aggregate's state or a version check. See
+[Appending to an Aggregate's Stream Without Loading It](/guide/handlers/side-effects#appending-to-an-aggregate-s-stream-without-loading-it).
+
 ## Forwarding Events
 
 See [Event Forwarding](./event-forwarding) for more information.

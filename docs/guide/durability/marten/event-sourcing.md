@@ -757,6 +757,35 @@ public static class RaiseIfValidatedHandler
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/aggregate_handler_workflow.cs#L448-L463' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_passing_aggregate_into_validate_method' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+## Appending Events Without Loading the Aggregate <Badge type="tip" text="7.2" />
+
+The aggregate handler workflow exists to *decide* against the aggregate's current state and to protect that
+decision with optimistic concurrency. A handler that only *records* events -- one translating another system's
+report, say -- needs neither, and taking `[WriteAggregate] Product product` or `[WriteModel] Product? product`
+just to name the stream loads an aggregate nothing reads. Return `Storage.AppendEvents<T>()` instead:
+
+```cs
+public static class RecordInventoryHandler
+{
+    // No aggregate parameter: Product is never fetched
+    public static AppendEvents<Product> Handle(InventoryReported command)
+        => Storage.AppendEvents<Product>(command.ProductId, new InventoryChanged(command.Delta));
+}
+```
+
+The events go onto `Product`'s stream with that `Guid` (or string key) in the session's tenant, and a stream
+that doesn't exist yet is started as `Product`'s stream. It is store agnostic -- the same handler runs on Polecat
+and Fisher -- and composes with cascaded messages and other side effects in a tuple. See
+[Appending to an Aggregate's Stream Without Loading It](/guide/handlers/side-effects#appending-to-an-aggregate-s-stream-without-loading-it).
+
+::: warning
+`Storage.AppendEvents<T>()` makes **no optimistic concurrency check**. When the handler needs the aggregate's
+state, or needs to know the stream has not moved on since it was read, use `[WriteAggregate]` / `[WriteModel]`
+(or `FetchForWriting`) as described on this page, optionally with `AlwaysEnforceConsistency`. If no write model is
+necessary, concurrent appends are rarely worth worrying about, and Marten's ordinary commit-time errors plus
+Wolverine's normal error handling and retries are enough.
+:::
+
 ## Archiving Streams
 
 To mark a Marten event stream as archived from a Wolverine aggregate handler, just append the special Marten [Archived](https://martendb.io/events/archiving.html#archived-event)
