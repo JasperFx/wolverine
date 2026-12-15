@@ -1,6 +1,8 @@
 using Shouldly;
 using Wolverine.Configuration;
 using Wolverine.Marten;
+using Wolverine.Persistence;
+using Wolverine.Persistence.EventSourcing;
 using WolverineWebApi;
 
 namespace Wolverine.Http.Tests;
@@ -21,6 +23,20 @@ public class determining_valid_response_types
     [InlineData(typeof(List<IMartenOp>), false)]
     [InlineData(typeof(IMartenOp[]), false)]
     [InlineData(typeof(List<ItemCreated>), true)]
+    // GH-6647. Wolverine's non-body return types: an endpoint returning one of these first answers 204
+    [InlineData(typeof(EventsToAppend), false)]
+    [InlineData(typeof(ISideEffect), false)]
+    [InlineData(typeof(IMartenOp), false)]
+    [InlineData(typeof(StoreDoc<ItemCreated>), false)]
+    [InlineData(typeof(IStartStream), false)]
+    [InlineData(typeof(IStorageAction<ItemCreated>), false)]
+    [InlineData(typeof(Insert<ItemCreated>), false)]
+    [InlineData(typeof(UnitOfWork<ItemCreated>), false)]
+    [InlineData(typeof(AppendEvents), false)]
+    [InlineData(typeof(StartStream), false)]
+    // ...but the response types that carry a body stay bodies
+    [InlineData(typeof(CreationResponse), true)]
+    [InlineData(typeof(AcceptResponse), true)]
     public void is_valid_response_type(Type type, bool canBeResponse)
     {
         HttpChain.IsValidResponseType(type).ShouldBe(canBeResponse);
