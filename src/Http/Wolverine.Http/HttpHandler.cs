@@ -1256,11 +1256,16 @@ public abstract partial class HttpHandler
         catch (Exception e)
         {
             var logger = context.RequestServices.GetService<ILogger<T>>();
-            logger?.LogError(e, "Error trying to deserialize JSON from incoming HTTP body at {Url} to type {Type}",
-                context.Request.Path, typeof(T).FullNameInCode());
 
             if (e is JsonException jsonException)
             {
+                // A body the client sent that is not valid JSON for T is the client's error, answered below with a
+                // ProblemDetails saying where it broke. Logged at Debug, as a body Kestrel refused is (GH-4933): at
+                // Error, every malformed request any client sends wrote an application failure with a full stack
+                // trace (the Wolverine 7.2 release rehearsal, F18)
+                logger?.LogDebug(e, "The JSON body at {Url} could not be read as {Type}; answered {StatusCode}",
+                    context.Request.Path, typeof(T).FullNameInCode(), _options.InvalidRequestBodyStatusCode);
+
                 // GH-6619. A 422 by default: the request was understood, its body could not be processed. Query
                 // string, header and route values that do not parse stay a 400
                 var status = _options.InvalidRequestBodyStatusCode;
@@ -1280,6 +1285,10 @@ public abstract partial class HttpHandler
             }
             else
             {
+                // A server-side serialization problem (below), so an Error with the exception
+                logger?.LogError(e, "Error trying to deserialize JSON from incoming HTTP body at {Url} to type {Type}",
+                    context.Request.Path, typeof(T).FullNameInCode());
+
                 // GH-4528: this used to be a naked `StatusCode = 400` -- no ProblemDetails, no body, no
                 // Content-Type. The client learned nothing and the only clue was the server log.
                 //
