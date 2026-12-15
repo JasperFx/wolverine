@@ -584,7 +584,8 @@ public class ListenerConfiguration<TSelf, TEndpoint> : DelayedEndpointConfigurat
 
     public TSelf ExternalSystem(string name)
     {
-        add(e => e.ExternalSystemName = name);
+        // GH-6603: metadata only, so an unstarted host (describe-event-model) sees it too
+        applyImmediately(e => e.ExternalSystemName = name);
         return this.As<TSelf>();
     }
 
@@ -648,7 +649,8 @@ public class ListenerConfiguration<TSelf, TEndpoint> : DelayedEndpointConfigurat
     /// <returns></returns>
     public TSelf DefaultIncomingMessage(Type messageType)
     {
-        add(e => e.MessageType = messageType);
+        // GH-6603: metadata only, so an unstarted host (describe-event-model) sees it too
+        applyImmediately(e => e.MessageType = messageType);
         return this.As<TSelf>();
     }
 
