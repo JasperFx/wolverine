@@ -90,6 +90,8 @@
     <PackageVersion Include="JsonSchema.Net" Version="9.7.0" />
   </ItemGroup>
   <ItemGroup>
+    <!-- JasperFx 3.27.0 (jasperfx#1427): optional Event Model fields only, keyed reads (Reads<TReadModel, TMessage>(key),
+         ReadKeys / ReadKeyFor / KeyMember) and a declarable ViewLifecycle; no API breaks. -->
     <!-- JasperFx 3.26.0 (jasperfx#1403, #1409, #1423, #1425): AggregateVersioning.VersionMemberFor(Type), the one public,
          trim-safe version-member rule the decider workflow now calls instead of its own copy (GH-6478); the projection
          coordinator logs a failed lock attempt at Warning and a pause's cancellations at Debug; the aggregate evolver
@@ -122,19 +124,19 @@
          of the rc.4 stores; 3.20.1 (jasperfx#1325) holds a per-identity rebuild requested before the shard's first
          commit is recorded instead of refusing it. JasperFx 3.19 (jasperfx#1307, #1308): Example Mapping (rules and questions) and .Inferred() hints on the
          event-model descriptor, GH-6047. 3.18 (jasperfx#1300) brought specification bodies, GH-6019 -->
-    <PackageVersion Include="JasperFx" Version="3.26.0" />
-    <PackageVersion Include="JasperFx.Events" Version="3.26.0" />
-    <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.26.0" />
-    <PackageVersion Include="JasperFx.Events.InMemory" Version="3.26.0" />
+    <PackageVersion Include="JasperFx" Version="3.27.0" />
+    <PackageVersion Include="JasperFx.Events" Version="3.27.0" />
+    <PackageVersion Include="JasperFx.Events.SourceGenerator" Version="3.27.0" />
+    <PackageVersion Include="JasperFx.Events.InMemory" Version="3.27.0" />
     <!-- Opt-in (GH-6596): no WolverineFx package references it. Only the test projects that exercise saga or document
          Where / OrderBy text do, as an application that wants those filters would. -->
-    <PackageVersion Include="JasperFx.DynamicLinq" Version="3.26.0" />
+    <PackageVersion Include="JasperFx.DynamicLinq" Version="3.27.0" />
     <!-- RuntimeCompiler is on its own line (the Roslyn compiler package), not the JasperFx one:
          6.0.0 goes with JasperFx 3.0 (net10.0;net11.0, Roslyn 5.9). 5.0.1 was jasperfx#1086,
          AssemblyGenerator sharing one Roslyn MetadataReference per assembly path across
          compilations instead of re-reading every referenced PE image into native memory each time. -->
     <PackageVersion Include="JasperFx.RuntimeCompiler" Version="6.0.0" />
-    <PackageVersion Include="JasperFx.SourceGenerator" Version="3.26.0" />
+    <PackageVersion Include="JasperFx.SourceGenerator" Version="3.27.0" />
     <PackageVersion Include="Lamar.Microsoft.DependencyInjection" Version="16.0.0" />
     <PackageVersion Include="Marten" Version="10.2.0" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.2" />
