@@ -541,7 +541,9 @@ To read the model rather than export it, `describe-event-model` (GH-4917) <Badge
 slice's trigger, command, aggregate (and whether it came from a `ForAggregate` default, `NoAggregate()` or a DCB
 decider), the events it emits, what it publishes, reads and produces, the code behind it, its specifications and
 its hotspots, with a summary per chapter. In a terminal it is a tree; redirected, it is plain text to paste into
-an issue or a pull request.
+an issue or a pull request, and standard output carries the report alone: the host's console logging, and
+anything else written while the host is built, goes to standard error <Badge type="tip" text="7.2" />. A read the model
+keys (`.Reads<Inventories, AddItem>(x => x.ProductId)`) says which member picks the record: `reads: Inventories by ProductId`.
 
 ```bash
 dotnet run -- describe-event-model

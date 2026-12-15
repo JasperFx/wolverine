@@ -87,8 +87,11 @@ public class DescribeEventModelCommand : JasperFxAsyncCommand<DescribeEventModel
         // GH-6084: an export on standard output is for a pipe or a redirect, so nothing else may reach it. Everything
         // the host writes while it is built -- its console logging, Wolverine's discovery, any Spectre.Console
         // output -- goes to standard error instead, and the export alone to the standard output this started with.
-        // With --out the export goes to the file, and the console is left as it is.
-        if (!input.Exporting || input.OutFlag.IsNotEmpty())
+        // With --out the export goes to the file, and the console is left as it is. The plain-text report is the same
+        // kind of document whenever standard output is redirected, which is when it is chosen: `describe-event-model >
+        // model.txt` put the host's log lines ahead of the tree (the Wolverine 7.2 release rehearsal, F13)
+        var documentOnStandardOutput = input.OutFlag.IsEmpty() && (input.Exporting || Console.IsOutputRedirected);
+        if (!documentOnStandardOutput)
         {
             return await execute(input, Console.Out, toStandardError: false);
         }
