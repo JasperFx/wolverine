@@ -1265,6 +1265,24 @@ which is also the request type a Wolverine.HTTP endpoint is named for -- and the
 stub *is* the real type, so these joins are exact, and a role declared by name matches the type of that name. The
 same guards apply to every one of them, and a slice joined on an earlier key is never joined again on a later one.
 
+An automation that hears its event through a handler of its own has two handlers: one for the event, which issues
+the command, and one for the command. The trigger join cannot rename the first to the automation's name, because
+the second already holds it. Since 7.2, a declared `Automation(...).On<T>().Command<C>()` **claims** the handler of
+`T` that publishes `C`, or that publishes nothing the code can read, such as an `OutgoingMessages`. Its slice is
+dropped, and its handler is recorded as an additional entry point of the automation's slice, so the model shows
+one `ArchiveItem` slice instead of `ArchiveItem` plus a stray `PriceChanged`:
+
+```cs
+model.Automation(nameof(ArchiveItem))
+    .On<PriceChanged>()       // PriceChangedHandler.Handle(PriceChanged) issues ArchiveItem
+    .Command<ArchiveItem>()   // ArchiveItemHandler.Handle(ArchiveItem) decides
+    .Emits<ItemArchived>();
+```
+
+This works when both handlers are methods of one class, too. Nothing is claimed when two automations hear `T`, or
+when `T`'s handler publishes the commands of several automations. A specification that acts by receiving `T` links
+to the automation, because no slice handles `T` as its command any more.
+
 ### One message, several modules
 
 In a modular monolith, every module's handler of the same message is
