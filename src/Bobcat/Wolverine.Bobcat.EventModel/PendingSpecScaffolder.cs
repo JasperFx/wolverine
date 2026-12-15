@@ -150,17 +150,16 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
         }
 
         // The project around them, when the directory has none, and what the application needs for them to run
-        var project = SpecProjectWriter.Plan(new SpecProjectRequest(plan.SpecsDirectory, plan.SpecsNamespace, request.Model.Name,
-            SpecProjectWriter.FindAppProject(request.OutputDirectory)));
+        var appProject = SpecProjectWriter.FindAppProject(request.OutputDirectory);
+        var project = SpecProjectWriter.Plan(new SpecProjectRequest(plan.SpecsDirectory, plan.SpecsNamespace, request.Model.Name, appProject)
+        {
+            // GH-6621: no banners in anything the scaffold writes
+            Banners = false
+        });
 
         foreach (var file in project.Files)
         {
-            // The project writer is write-specs' own, and says so in the files' headers. An XML comment cannot hold
-            // "--", so an MSBuild file names the scaffold without the option's dashes, or MSBuild refuses to load it
-            var writtenBy = Path.GetExtension(file.Path) is ".csproj" or ".props" or ".targets"
-                ? "Written by the pending-specs scaffold"
-                : "Written by `scaffold --pending-specs`";
-            var content = file.Content.Replace("Written by `write-specs`", writtenBy);
+            var content = file.Content;
             write(file.Path, content);
             files.Add(new ScaffoldFile(relative(file.Path), content));
             notices.Add(projectFile(Path.GetExtension(file.Path) == ".csproj"
@@ -168,7 +167,33 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                 : "written with the spec project.", relative(file.Path)));
         }
 
-        foreach (var callout in project.Callouts.Where(x => x.Code != ImportCalloutCodes.SpecProjectFileKept))
+        // GH-6621: the spec project goes into the solution, rather than a warning saying how to put it there
+        var csproj = project.Files.Concat(project.Kept).Select(x => x.Path)
+            .FirstOrDefault(x => x.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase));
+        var solved = new HashSet<ImportCallout>();
+        foreach (var callout in project.Callouts.Where(x => x.Code == ImportCalloutCodes.SpecProjectNotInSolution && x.File is { Length: > 0 } && csproj is not null))
+        {
+            var solution = callout.File!;
+            var failure = request.DryRun ? null : SpecProjectWriter.AddToSolution(solution, csproj!, appProject);
+            if (failure is not null) continue;
+
+            solved.Add(callout);
+            files.Add(new ScaffoldFile(relative(solution), "") { Mode = "merge" });
+            notices.Add(projectFile($"added the spec project, {Path.GetFileName(csproj)}, to {Path.GetFileName(solution)}.", relative(solution)));
+        }
+
+        // GH-6621 (GH-6610): the test host stubs out the application's brokers, and TestSupport.cs says when to stop
+        if (request.ExternalTransports.Count > 0 && files.Any(x => x.RelativePath.EndsWith(EmlangSpecWriter.TestSupportFile, StringComparison.Ordinal)))
+        {
+            notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Edit, "spec project",
+                    $"the application listens to or publishes on {string.Join(" and ", request.ExternalTransports)}, which the test host stubs out with " +
+                    "DisableAllExternalWolverineTransports() so the specifications need no broker. Remove that line in TestSupport.cs to run them " +
+                    "against a real broker, and track the messages that go out to it with IncludeExternalTransports().",
+                    relative(supportPath))
+                { Code = ScaffoldNoticeCodes.SpecProjectCheck });
+        }
+
+        foreach (var callout in project.Callouts.Where(x => x.Code != ImportCalloutCodes.SpecProjectFileKept && !solved.Contains(x)))
         {
             notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Warning, "spec project",
                     callout.Fix is { Length: > 0 } fix ? $"{callout.Message} Fix: {fix.Replace("\n", " ")}" : callout.Message,
@@ -209,7 +234,10 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
         foreach (var slice in request.Model.Slices.Where(SliceScaffolder.IsDeclaredOnly).OrderBy(x => x.Name, StringComparer.Ordinal))
         {
-            if (slice.Specifications.Count > 0)
+            // GH-6621: a specification with a body and nothing written for it is an example the model carries, which the
+            // skeletons arrange from; only a specification the model links to -- one that is written -- means the slice
+            // is specified already
+            if (slice.Specifications.Any(x => x.Body is null))
             {
                 notices.Add(skipped(slice,
                     $"the model already binds {slice.Specifications.Count} specification(s) to the slice ({string.Join(", ", slice.Specifications.Select(x => $"'{x.Identity}'"))}), so no pending specification was written."));
@@ -262,7 +290,12 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
         if (planned.Count == 0) return new PendingSpecPlan(specsDirectory, specsNamespace, [], [], notices);
 
         var generated = EmlangSpecWriter.WriteSkeletons(model, scenarios, known.Namespaces, request.RootNamespace, specsNamespace, request.Store,
-            StringKeyedStreams(request.Model, request.ResolveType, request.StreamIdentity));
+            new EmlangSpecWriter.SkeletonOptions
+            {
+                StringKeyedStreams = StringKeyedStreams(request.Model, request.ResolveType, request.StreamIdentity),
+                SingleStreamViews = SingleStreamViews(request.Model),
+                ExternalTransports = request.ExternalTransports
+            });
 
         // GlobalUsings.cs, TestSupport.cs, then one file per slice with scenarios, in the model's order
         var specs = new List<(PendingSpec, string)>();
@@ -294,6 +327,18 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
         return keyed;
     }
+
+    /// <summary>
+    /// GH-6621 (GH-6610): the views, by name, a View slice of the model projects from one stream -- declared
+    /// <c>AsSingleStream()</c>, or not declared at all, the scaffold's own default -- so a skeleton reads each with
+    /// <c>ThenSingleReadModel&lt;T&gt;()</c>, whatever its lifecycle.
+    /// </summary>
+    internal static IReadOnlyCollection<string> SingleStreamViews(EventModelDescriptor model)
+        => model.Slices
+            .Where(x => x.Pattern == SlicePattern.View && x.ViewProjection != ViewProjection.MultiStream)
+            .SelectMany(x => x.ReadModelTypes)
+            .Select(x => x.Name)
+            .ToHashSet(StringComparer.Ordinal);
 
     /// <summary>One slice as the writer reads it, the scenarios it gets, and every type they name.</summary>
     internal sealed record Lowered(CuratedSlice Slice, IReadOnlyList<ScenarioModel> Scenarios, IReadOnlyList<TypeDescriptor> Types, string? Reason = null);
@@ -355,17 +400,24 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                     .ToList();
                 var (given, note) = curated.Dcb ? ([], null) : givenFor(model, slice, against, named);
 
-                var outcomes = new List<ScenarioOutcome>();
-                foreach (var emitted in slice.EmittedEvents)
+                EventEmitted emittedOutcome(TypeDescriptor emitted)
                 {
                     // The stream is said only where it decides the assertion: the one a pure stream start starts, and
                     // each stream's own events when the command decides against several
                     var stream = against.Count == 0 ? slice.StartsStream?.Name
                         : against.Count > 1 ? slice.StreamFor(emitted)?.Name
                         : null;
-                    outcomes.Add(new EventEmitted(named(emitted), None) { Stream = stream });
+                    return new EventEmitted(named(emitted), None) { Stream = stream };
                 }
 
+                // GH-6621: one specification per outcome. An event that records a failure -- CartPublicationFailed -- is
+                // an alternative to the success, never emitted beside it, so it gets a specification of its own
+                var failures = slice.EmittedEvents.Where(x => IsFailureEvent(x.Name)).ToList();
+                var successes = slice.EmittedEvents.Where(x => !failures.Contains(x)).ToList();
+                if (successes.Count == 0) (successes, failures) = (failures, []);
+
+                var outcomes = new List<ScenarioOutcome>();
+                outcomes.AddRange(successes.Select(emittedOutcome));
                 outcomes.AddRange(slice.PublishedMessages.Select(x => new MessageCaused(named(x), None, Scheduled: false)));
                 if (outcomes.Count == 0) outcomes.Add(new NothingEmitted());
 
@@ -373,23 +425,67 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
                 var all = new List<ScenarioModel> { scenario(slice.Name) with { GivenEvents = given, Act = act, Outcomes = outcomes, Note = note } };
 
-                // One per declared refusal, named for its reason; a name two reasons share is numbered
                 var methods = new HashSet<string>(StringComparer.Ordinal) { EmlangSpecWriter.MethodName(slice.Name) };
-                foreach (var reason in slice.RejectionReasons.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.Ordinal))
+                string unique(string name)
                 {
-                    var name = reason;
-                    for (var i = 2; !methods.Add(EmlangSpecWriter.MethodName(name)); i++) name = $"{reason} {i}";
+                    var candidate = name;
+                    for (var i = 2; !methods.Add(EmlangSpecWriter.MethodName(candidate)); i++) candidate = $"{name} {i}";
+                    return candidate;
+                }
 
-                    all.Add(scenario(name) with
+                foreach (var failure in failures)
+                {
+                    all.Add(scenario(unique(SliceScaffolder.IdentifierFor(failure.Name))) with
                     {
                         GivenEvents = given,
                         Act = act,
+                        Outcomes = [emittedOutcome(failure)],
+                        Note = join(note, $"TODO: what makes {slice.Name} record {failure.Name} rather than succeed"),
+                    });
+                }
+
+                // One per declared refusal, named for its reason; a name two reasons share is numbered. GH-6621: arranged
+                // from the model's example of that refusal when it has one, else a TODO for the events that make it true
+                foreach (var reason in slice.RejectionReasons.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.Ordinal))
+                {
+                    var example = exampleGivenFor(model, slice, reason, named);
+                    all.Add(scenario(unique(reason)) with
+                    {
+                        GivenEvents = example ?? given,
+                        Act = act,
                         Outcomes = [new Refusal(reason, RefusalKind.Refused, [])],
-                        Note = note,
+                        Note = example is null ? join(note, "TODO: the events that make this refusal true") : note,
                     });
                 }
 
                 return some(all.ToArray());
+            }
+
+            case SlicePattern.Translation:
+            {
+                // GH-6621 (GH-6610): as scaffold writes it, a message handler of the external message; the message is
+                // published by the external system, so the act is WhenPublished
+                if ((slice.CommandType ?? slice.ConsumedEvents.FirstOrDefault()) is not { } message)
+                {
+                    return nothing("the Translation slice declares no message it takes in, so there is no act to specify.");
+                }
+
+                var against = slice.AggregateTypes.ToList();
+                var (given, note) = givenFor(model, slice, against, named);
+                foreach (var aggregate in against) named(aggregate);
+
+                var outcomes = new List<ScenarioOutcome>();
+                outcomes.AddRange(slice.EmittedEvents.Select(x => new EventEmitted(named(x), None) { Stream = slice.StartsStream?.Name }));
+                outcomes.AddRange(slice.PublishedMessages.Select(x => new MessageCaused(named(x), None, Scheduled: false)));
+                if (outcomes.Count == 0) outcomes.Add(new NothingEmitted());
+
+                return some(scenario(slice.Name) with
+                {
+                    GivenEvents = given,
+                    Act = new MessagePublished(named(message), None),
+                    Outcomes = outcomes,
+                    Note = note,
+                });
             }
 
             case SlicePattern.Automation:
@@ -412,16 +508,28 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                     named(trigger);
                     curated.Trigger = new CuratedTrigger { Kind = nameof(TriggerKind.MessageHandler), Label = trigger.Name };
 
+                    // GH-6621: one specification per outcome, a failure event apart from the success
+                    var failures = slice.EmittedEvents.Where(x => IsFailureEvent(x.Name)).ToList();
+                    var successes = slice.EmittedEvents.Where(x => !failures.Contains(x)).ToList();
+                    if (successes.Count == 0) (successes, failures) = (failures, []);
+
                     var caused = new List<ScenarioOutcome>();
-                    caused.AddRange(slice.EmittedEvents.Select(x => new EventEmitted(named(x), None)));
+                    caused.AddRange(successes.Select(x => new EventEmitted(named(x), None)));
                     caused.AddRange(slice.PublishedMessages.Select(x => new MessageCaused(named(x), None, Scheduled: false)));
 
-                    return some(scenario(slice.Name) with
+                    var automations = new List<ScenarioModel>
+                    {
+                        scenario(slice.Name) with { Act = new MessageReceived(named(issued), None), Outcomes = caused, Note = alsoReacts }
+                    };
+
+                    automations.AddRange(failures.Select(failure => scenario(SliceScaffolder.IdentifierFor(failure.Name)) with
                     {
                         Act = new MessageReceived(named(issued), None),
-                        Outcomes = caused,
-                        Note = alsoReacts,
-                    });
+                        Outcomes = [new EventEmitted(named(failure), None)],
+                        Note = join(alsoReacts, $"TODO: what makes {issued.Name} record {failure.Name} rather than succeed"),
+                    }));
+
+                    return some(automations.ToArray());
                 }
 
                 var outcomes = new List<ScenarioOutcome>();
@@ -440,12 +548,7 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             {
                 if (slice.ReadModelTypes.Count == 0) return nothing("the View slice declares no read model, so there is nothing to expect.");
 
-                // Each folded event on the stream the model says it is stored on; whatever starts a stream first
-                var given = slice.ConsumedEvents
-                    .Select(x => (Event: x, Stream: streamOf(model, x), Starts: model.Slices.Any(s => s.StartsStream is not null && emits(s, x))))
-                    .OrderByDescending(x => x.Starts)
-                    .Select(x => new GivenEvent(named(x.Event), None) { Stream = x.Stream is null ? null : named(x.Stream) })
-                    .ToList();
+                var given = viewGiven(model, slice, named);
 
                 return some(scenario(slice.Name) with
                 {
@@ -464,6 +567,14 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                 var aggregate = model.Slices.Any(s => s.AggregateTypes.Concat(s.StartsStream is { } started ? [started] : [])
                     .Any(x => EventModelSliceDescriptor.SameType(x, read)));
                 var (given, note) = aggregate ? givenFor(model, slice, [read], named) : ([], null);
+
+                // GH-6621: a view the model projects is read off the stream its events arranged, so the route addresses that
+                // stream's id rather than a default
+                if (!aggregate && model.Slices.FirstOrDefault(x => x.Pattern == SlicePattern.View &&
+                                                                   x.ReadModelTypes.Any(v => EventModelSliceDescriptor.SameType(v, read))) is { } view)
+                {
+                    given = viewGiven(model, view, named);
+                }
 
                 if (SliceScaffolder.ScaffoldsHttp(slice.TriggerKind, wolverineHttp))
                 {
@@ -508,6 +619,51 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
     private static string? join(string? first, string second) => first is null ? second : first + "\n" + second;
 
+    // GH-6621: the words an event that records a failure is named with -- an alternative outcome to the success
+    private static readonly string[] FailureWords = ["Failed", "Failure", "Rejected", "Refused", "Denied", "Declined", "Errored", "TimedOut"];
+
+    /// <summary>GH-6621. Whether an event records that the slice failed -- <c>CartPublicationFailed</c> -- rather than succeeded.</summary>
+    internal static bool IsFailureEvent(string name) => FailureWords.Any(x => name.Contains(x, StringComparison.Ordinal));
+
+    /// <summary>
+    /// The events a View slice folds, as givens: each on the stream the model says it is stored on, whatever starts a
+    /// stream first.
+    /// </summary>
+    private static IReadOnlyList<GivenEvent> viewGiven(EventModelDescriptor model, EventModelSliceDescriptor view, Func<TypeDescriptor, string> named)
+        => view.ConsumedEvents
+            .Select(x => (Event: x, Stream: streamOf(model, x), Starts: model.Slices.Any(s => s.StartsStream is not null && emits(s, x))))
+            .OrderByDescending(x => x.Starts)
+            .Select(x => new GivenEvent(named(x.Event), None) { Stream = x.Stream is null ? null : named(x.Stream) })
+            .ToList();
+
+    /// <summary>
+    /// GH-6621. The givens of the model's example of <paramref name="reason"/>: a specification body on the slice that
+    /// refuses with it. Null when the model has none, or one that names an event the model does not know.
+    /// </summary>
+    private static IReadOnlyList<GivenEvent>? exampleGivenFor(EventModelDescriptor model, EventModelSliceDescriptor slice, string reason,
+        Func<TypeDescriptor, string> named)
+    {
+        var example = slice.Specifications
+            .Select(x => x.Body)
+            .FirstOrDefault(x => x is not null && x.Outcomes.Any(o => o.Kind == SpecificationOutcomeKind.Refusal &&
+                                                                       string.Equals(o.Reason, reason, StringComparison.Ordinal)));
+        if (example is null || example.GivenEvents.Count == 0) return null;
+
+        var events = model.Slices.SelectMany(x => x.EmittedEvents.Concat(x.ConsumedEvents)).ToList();
+        var given = new List<GivenEvent>();
+        foreach (var arranged in example.GivenEvents)
+        {
+            if (events.FirstOrDefault(x => x.Name == arranged.Event) is not { } type) return null;
+
+            var stream = arranged.Stream is { Length: > 0 } declared
+                ? model.Slices.SelectMany(x => x.AggregateTypes.Concat(x.StartsStream is { } s ? [s] : [])).FirstOrDefault(x => x.Name == declared)
+                : streamOf(model, type);
+            given.Add(new GivenEvent(named(type), None) { Stream = stream is null ? null : named(stream) });
+        }
+
+        return given;
+    }
+
     private static bool emits(EventModelSliceDescriptor slice, TypeDescriptor @event)
         => slice.EmittedEvents.Any(x => EventModelSliceDescriptor.SameType(x, @event));
 
@@ -531,7 +687,17 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
             if (starting.Count == 0)
             {
-                notes.Add($"TODO: the model declares no slice that starts {article(aggregate.Name)} {aggregate.Name} stream, so the events it has already recorded are not arranged here");
+                // GH-6621: stream starts are never inferred. The slice likeliest to start the stream is named, and when it
+                // is this one, the declaration it lacks is what the TODO says
+                var name = aggregate.Name;
+                notes.Add(SliceScaffolder.LikelyStreamStart(model, aggregate) switch
+                {
+                    { } likely when ReferenceEquals(likely.Slice, slice) =>
+                        $"TODO: {slice.Name} emits {likely.Event.Name}: if it starts the {name} stream, declare .StartsStream<{name}>() on it and scaffold again; else arrange the {name}'s events here",
+                    { } likely =>
+                        $"TODO: arrange the events the {name} stream already has; no slice declares .StartsStream<{name}>() ('{likely.Slice.Name}' likely starts it)",
+                    _ => $"TODO: arrange the events the {name} stream already has; no slice declares .StartsStream<{name}>()"
+                });
                 continue;
             }
 
@@ -541,8 +707,6 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
         return (given, notes.Count == 0 ? null : string.Join("\n", notes));
     }
-
-    private static string article(string noun) => noun.Length > 0 && "AEIOUaeiou".Contains(noun[0]) ? "an" : "a";
 
     /// <summary>The one aggregate whose stream the model stores an event on, when it says: a declared lane, a stream start, a sole aggregate.</summary>
     private static TypeDescriptor? streamOf(EventModelDescriptor model, TypeDescriptor @event)

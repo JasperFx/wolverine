@@ -115,6 +115,25 @@ public class WriteSpecsCommand : JasperFxAsyncCommand<WriteSpecsInput>
 
     public override async Task<bool> Execute(WriteSpecsInput input)
     {
+        if (!input.JsonFlag) return await execute(input, Console.Out);
+
+        // GH-6612: standard output carries the JSON alone. Anything else written to the console during the run goes to
+        // standard error; Wolverine already moved the host's console logging there when it read --json off the process's
+        // command line
+        var stdout = Console.Out;
+        Console.SetOut(Console.Error);
+        try
+        {
+            return await execute(input, stdout);
+        }
+        finally
+        {
+            Console.SetOut(stdout);
+        }
+    }
+
+    private async Task<bool> execute(WriteSpecsInput input, TextWriter stdout)
+    {
         if (!File.Exists(input.FilePath))
         {
             await Console.Error.WriteLineAsync($"No file at {input.FilePath}");
@@ -155,7 +174,8 @@ public class WriteSpecsCommand : JasperFxAsyncCommand<WriteSpecsInput>
 
         if (input.JsonFlag)
         {
-            await Console.Out.WriteLineAsync(ImportJson.Write(model, run.Callouts, run.Report, run.Files));
+            await stdout.WriteLineAsync(ImportJson.Write(model, run.Callouts, run.Report, run.Files));
+            await stdout.FlushAsync();
         }
 
         return true;
