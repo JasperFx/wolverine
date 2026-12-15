@@ -19,6 +19,9 @@ internal static class OpenApiGeneratorDetection
         ("NSwag.AspNetCore.OpenApiDocumentRegistration", "NSwag", OpenApiGenerators.NSwag)
     ];
 
+    public static bool HasNSwag(IServiceProviderIsService services)
+        => findTypes("NSwag.AspNetCore.OpenApiDocumentRegistration").Any(services.IsService);
+
     /// <summary>
     ///     The names of the registered generators that cannot describe several cases on one status code, such as
     ///     "Swashbuckle", or null when there are none. A generator the application registered its own

@@ -25,6 +25,7 @@
         <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
         <!-- GH-6406: a union with several cases on one status code is refused while Swashbuckle is registered -->
         <PackageReference Include="Swashbuckle.AspNetCore" />
+        <PackageReference Include="NSwag.AspNetCore" />
         <PackageReference Include="Microsoft.NET.Test.Sdk" />
         <PackageReference Include="Shouldly" />
         <PackageReference Include="xunit.v3" />
