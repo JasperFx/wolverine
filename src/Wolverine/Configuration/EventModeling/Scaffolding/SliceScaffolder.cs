@@ -2290,6 +2290,11 @@ public static class SliceScaffolder
                 // GH-6370: the read models the handler queries rather than loads, said above the shape
                 var readTodos = new List<string>();
 
+                // The documents the handler loads with [Entity], as an HTTP endpoint's Validate takes them: the same type
+                // and name with no attribute, so its guards see what the body sees (7.2 rehearsal, F10). Wolverine passes
+                // the value the endpoint already loaded
+                var loadedReads = new List<string>();
+
                 // GH-6602: [WriteModel] finds the stream by an id the message carries, and Wolverine refuses a handler
                 // whose message carries none when it compiles it -- the host stops, and every specification fails. An
                 // event an automation reacts to often identifies no stream (a price change fans out to every cart), so
@@ -2364,6 +2369,7 @@ public static class SliceScaffolder
                     {
                         file.Namespaces.Add("Wolverine.Persistence");
                         parameters.Add($"[Entity(nameof({triggerName}.{key}))] {name}? {argumentFor(name)}");
+                        loadedReads.Add($"{name}? {argumentFor(name)}");
                         continue;
                     }
 
@@ -2371,6 +2377,7 @@ public static class SliceScaffolder
                     {
                         file.Namespaces.Add("Wolverine.Persistence");
                         parameters.Add($"[Entity] {name} {argumentFor(name)}");
+                        loadedReads.Add($"{name} {argumentFor(name)}");
                         continue;
                     }
 
@@ -2705,6 +2712,10 @@ public static class SliceScaffolder
                     var validateParameters = aggregateArgument is null
                         ? new List<string> { $"{triggerName} {triggerArgument}" }
                         : new List<string> { $"{triggerName} {triggerArgument}", $"{aggregateName} {aggregateArgument}" };
+
+                    // F10: and on every document the endpoint loads, so a refusal like "The product is out of stock" can see
+                    // the Inventories it is about
+                    validateParameters.AddRange(loadedReads);
 
                     // GH-6369: a DCB endpoint's guards decide on the model its Load query folds
                     if (deciderParameter is not null) validateParameters.Add(deciderParameter);

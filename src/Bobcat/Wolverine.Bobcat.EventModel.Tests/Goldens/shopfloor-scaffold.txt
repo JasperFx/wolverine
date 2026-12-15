@@ -529,7 +529,7 @@ public record PackMeal(Guid BoxId, Guid RecipeId);
 
 public static class PackMealEndpoint
 {
-    public static ProblemDetails Validate(PackMeal command, Box box)
+    public static ProblemDetails Validate(PackMeal command, Box box, RecipeStock? recipeStock)
     {
         var theBoxAlreadyHoldsFourMeals = false;   // TODO: when is "The box already holds four meals" true?
         if (theBoxAlreadyHoldsFourMeals) return new ProblemDetails { Detail = "The box already holds four meals", Status = 400 };
