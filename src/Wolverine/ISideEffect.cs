@@ -92,6 +92,30 @@ internal class SideEffectPolicy : IChainPolicy
         }
     }
 
+    /// <summary>
+    ///     GH-6551. The frame that runs a side effect an OnCommitFailed method returned. That method is only built when
+    ///     the code is generated, after this policy has run, so the return action is made here rather than attached to
+    ///     the variable.
+    /// </summary>
+    internal static Frame BuildExecutionFrame(Variable effect)
+    {
+        if (effect.VariableType.CanBeCastTo(typeof(ISideEffectAware)) || effect.VariableType == typeof(ISideEffect))
+        {
+            throw new InvalidSideEffectException(
+                $"An OnCommitFailed method can return a side effect with a public {SyncMethod}/{AsyncMethod} method, but not {effect.VariableType.FullNameInCode()}");
+        }
+
+        var method = findMethod(effect.VariableType) ?? throw new InvalidSideEffectException(
+            $"Invalid Wolverine side effect exception for {effect.VariableType.FullNameInCode()}, no public {SyncMethod}/{AsyncMethod} method found");
+
+        return new IfElseNullGuardFrame.IfNullGuardFrame(effect,
+            new MethodCall(effect.VariableType, method)
+            {
+                Target = effect,
+                CommentText = "The side effect an OnCommitFailed method returned"
+            });
+    }
+
     private static void applySideEffectExecution(Variable effect, IChain chain)
     {
         if (effect.VariableType == typeof(ISideEffect))

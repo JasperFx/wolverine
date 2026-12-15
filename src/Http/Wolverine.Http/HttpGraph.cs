@@ -456,6 +456,9 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
         // GH-6575. Once every policy has had its say, and before the OpenAPI metadata is built
         foreach (var chain in _chains) chain.ResolveErrorPolicies(logger);
 
+        // GH-6551
+        foreach (var chain in _chains) chain.ResolveCommitFailures();
+
         // GH-6284. The generated status endpoints, once the starting routes are final
         addOperationStatusEndpoints(wolverineHttpOptions, routePrefixPolicy);
 

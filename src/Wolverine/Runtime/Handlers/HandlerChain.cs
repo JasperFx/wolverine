@@ -821,7 +821,8 @@ public class HandlerChain : Chain<HandlerChain, ModifyHandlerChainAttribute>, IW
             .Concat(Handlers)
             .Concat(handlerReturnValueFrames)
             .Concat(causation)
-            .Concat(Postprocessors)
+            // GH-6551. The OnCommitFailed methods catch a failure of the commit frames among the postprocessors
+            .Concat(CommitFailureFrame.Wrap(this, Postprocessors, rules, CommitFailureStyle.MessageHandler))
             // GH-3975: after EVERY postprocessor, which is what makes "after the commit" structural rather
             // than a position that policy ordering can silently move.
             .Concat(PostCommitPostprocessors)

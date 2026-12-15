@@ -452,7 +452,8 @@ public static class PolecatStorageActionApplier
     }
 }
 
-internal class DocumentSessionSaveChanges : MethodCall
+// GH-6551. The commit an OnCommitFailed method catches a failure of
+internal class DocumentSessionSaveChanges : MethodCall, Wolverine.Persistence.ICommitFrame
 {
     public DocumentSessionSaveChanges() : base(typeof(IDocumentSession), ReflectionHelper.GetMethod<IDocumentSession>(x => x.SaveChangesAsync(default))!)
     {
