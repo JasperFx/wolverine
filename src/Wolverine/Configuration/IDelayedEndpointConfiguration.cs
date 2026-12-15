@@ -73,7 +73,8 @@ public abstract class DelayedEndpointConfiguration<TEndpoint> : IDelayedEndpoint
 
     /// <summary>
     ///     GH-6603. For pure metadata that describes the endpoint rather than changes how it runs
-    ///     (<c>.ExternalSystem("...")</c>, <c>DefaultIncomingMessage&lt;T&gt;()</c>): set on the endpoint right
+    ///     (<c>.ExternalSystem("...")</c>, <c>DefaultIncomingMessage&lt;T&gt;()</c>, <c>.Named("...")</c> since
+    ///     GH-6622): set on the endpoint right
     ///     away, so a host that is built but never started -- <c>describe-event-model</c>, <c>write-specs</c>,
     ///     <c>scaffold</c> -- sees it, and still registered as delayed configuration so that it lands in the
     ///     same order as before when the endpoint compiles (after the endpoint policies), and so the lazily
