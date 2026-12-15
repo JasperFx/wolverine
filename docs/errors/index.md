@@ -38,6 +38,7 @@ Wolverine.HTTP refuses an endpoint or configuration that cannot work at startup,
 - [InvalidHttpBindingException](./invalid-http-binding-exception)
 - [InvalidHttpDeduplicationException](./invalid-http-deduplication-exception)
 - [InvalidHttpEndpointException](./invalid-http-endpoint-exception)
+- [InvalidHttpErrorPolicyException](./invalid-http-error-policy-exception)
 - [InvalidOperationStatusEndpointException](./invalid-operation-status-endpoint-exception)
 - [InvalidUnionResponseException](./invalid-union-response-exception)
 - [InvalidWolverineHttpConfigurationException](./invalid-wolverine-http-configuration-exception)

@@ -167,6 +167,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                                 {text: 'InvalidHttpBindingException', link: '/errors/invalid-http-binding-exception'},
                                 {text: 'InvalidHttpDeduplicationException', link: '/errors/invalid-http-deduplication-exception'},
                                 {text: 'InvalidHttpEndpointException', link: '/errors/invalid-http-endpoint-exception'},
+                                {text: 'InvalidHttpErrorPolicyException', link: '/errors/invalid-http-error-policy-exception'},
                                 {text: 'InvalidListenerConfigurationException', link: '/errors/invalid-listener-configuration-exception'},
                                 {text: 'InvalidOperationStatusEndpointException', link: '/errors/invalid-operation-status-endpoint-exception'},
                                 {text: 'InvalidPulsarUriException', link: '/errors/invalid-pulsar-uri-exception'},
