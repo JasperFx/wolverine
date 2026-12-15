@@ -289,6 +289,21 @@ public class streaming_endpoints_6581 : IAsyncLifetime
             .ShouldContain(x => x.StatusCode == 200 && x.Type == typeof(IReadOnlyList<PcStreamedInvoice>));
     }
 
+    // Polecat 6.2 (polecat#1228): the pagers describe their 200 as the envelope they write, not as object
+    [Fact]
+    public void the_pagers_are_described_as_their_page_envelopes()
+    {
+        metadataFor("/pc-streaming/invoices/paged")
+            .ShouldContain(x => x.StatusCode == 200 && x.Type == typeof(PagedResult<PcStreamedInvoice>));
+        apiDescriptionFor("/pc-streaming/invoices/paged").SupportedResponseTypes
+            .ShouldContain(x => x.StatusCode == 200 && x.Type == typeof(PagedResult<PcStreamedInvoice>));
+
+        metadataFor("/pc-streaming/invoices/by-cursor")
+            .ShouldContain(x => x.StatusCode == 200 && x.Type == typeof(CursorPagedResult<PcStreamedInvoice>));
+        apiDescriptionFor("/pc-streaming/invoices/by-cursor").SupportedResponseTypes
+            .ShouldContain(x => x.StatusCode == 200 && x.Type == typeof(CursorPagedResult<PcStreamedInvoice>));
+    }
+
     private IProducesResponseTypeMetadata[] metadataFor(string route)
     {
         return theHost.Services.GetServices<EndpointDataSource>()
@@ -357,6 +372,14 @@ public static class PolecatStreamingEndpoints
             OnFoundStatus = StatusCodes.Status202Accepted,
             ContentType = "application/vnd.wolverine.invoice+json"
         };
+
+    [WolverineGet("/pc-streaming/invoices/paged")]
+    public static StreamPaged<PcStreamedInvoice> GetPaged(int pageNumber, int pageSize, IQuerySession session)
+        => new(session.Query<PcStreamedInvoice>().OrderBy(x => x.Id), pageNumber, pageSize);
+
+    [WolverineGet("/pc-streaming/invoices/by-cursor")]
+    public static StreamPagedByCursor<PcStreamedInvoice> GetByCursor(string? cursor, int pageSize, IQuerySession session)
+        => new(session.Query<PcStreamedInvoice>(), cursor, pageSize);
 
     [WolverineGet("/pc-streaming/invoices/none")]
     public static StreamMany<PcStreamedInvoice> GetNone(IQuerySession session)

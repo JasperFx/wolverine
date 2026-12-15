@@ -2598,8 +2598,14 @@ public class CritterStackScenario
             return;
         }
 
-        compareSequence(nameOf(unwrap(expected).GetType()), subject is null ? Array.Empty<object>() : new[] { subject }, new[] { expected });
+        compareSequence(expectedNoun(expected), subject is null ? Array.Empty<object>() : new[] { subject }, new[] { expected });
     }
+
+    // GH-6597: how an expectation's type reads in a cell or a problem. A collection expectation (Expect.InAnyOrder(…),
+    // Expect.Exactly(…), a bare collection or an Expect.Value of one) is about any collection, so it reads "collection"
+    // rather than ExpectedItems or List`1, as Bobcat's own cells name it (bobcat#960)
+    private static string expectedNoun(object expected)
+        => PartialMatching.IsCollectionExpectation(expected) ? "collection" : nameOf(unwrap(expected).GetType());
 
     // ---- the clock (ClockGrammars, as recorded steps) ------------------------------------------
     // Each freezes or moves the ambient BobcatClock, which is what relative TODAY/NOW cells resolve against
@@ -2756,8 +2762,14 @@ public class CritterStackScenario
         {
             var expectedValue = i < expected.Count ? unwrap(expected[i]) : null;
             var actualValue = i < actual.Count ? actual[i] : null;
+            var expectedName = expectedValue is null ? null : expectedNoun(expected[i]);
 
-            check(noun, actualValue is null ? null : nameOf(actualValue.GetType()), expectedValue is null ? null : nameOf(expectedValue.GetType()), i);
+            // GH-6597: the type rule is Bobcat's (bobcat#960), so a List`1, a T[] and an Expect.InAnyOrder(…) make the same
+            // claim about a collection, which reads as one in the cell
+            var isExpectedType = expectedValue is not null && actualValue is not null && PartialMatching.IsExpectedType(actualValue, expected[i]);
+            var actualName = actualValue is null ? null : isExpectedType ? expectedName : nameOf(actualValue.GetType());
+
+            check(noun, actualName, expectedName, i);
 
             if (expectedValue is null)
             {
@@ -2767,19 +2779,19 @@ public class CritterStackScenario
 
             if (actualValue is null)
             {
-                problems.Add($"[{i}] {nameOf(expectedValue.GetType())} is missing");
+                problems.Add($"[{i}] {expectedName} is missing");
                 continue;
             }
 
-            if (actualValue.GetType() != expectedValue.GetType())
+            if (!isExpectedType)
             {
-                problems.Add($"[{i}] expected {nameOf(expectedValue.GetType())} but was {nameOf(actualValue.GetType())}");
+                problems.Add($"[{i}] expected {expectedName} but was {nameOf(actualValue.GetType())}");
                 continue;
             }
 
             var leaves = ObjectComparison.Compare(actualValue, expectedValue,
                 (expected[i] as IExpectedValue)?.Rules ?? ComparisonRules.None);
-            if (!row(leaves, i)) problems.Add($"[{i}] {nameOf(expectedValue.GetType())}: {describeLeaves(leaves)}");
+            if (!row(leaves, i)) problems.Add($"[{i}] {expectedName}: {describeLeaves(leaves)}");
         }
 
         fact(problems.Count == 0, string.Join(Environment.NewLine, problems));

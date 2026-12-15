@@ -985,12 +985,13 @@ Wolverine.HTTP needs nothing extra for any of them: they are `IResult` values th
 `StreamMany<T>` and `StreamAggregate<T>` behave the same on all three stores, with these differences:
 
 * **`StreamAggregate<T>` takes the store's session.** Marten's takes an `IDocumentSession`, Polecat's and Fisher's an
-  `IQuerySession`. Polecat's also requires a parameterless constructor (`where T : class, new()`).
-* **Fisher's `StreamOne<T>` reads its ETag from the document's version.** A document type needs
-  `UseOptimisticConcurrency()` (or `[UseOptimisticConcurrency]`, or `IVersioned`) to have one. For any other type, set
-  `EmitETag = false`, or the request fails.
-* **Fisher's `StreamAggregate<T>` has no `ContentType` to set** and answers `application/json; charset=utf-8`.
-* **Paging differs.** Marten's and Polecat's `StreamPaged<T>` write a paged envelope; Fisher's writes a plain array
-  with the total in an `x-total-count` header, and its `StreamPagedByCursor<T>` the next cursor in `x-next-cursor`.
-  Polecat's `StreamPaged<T>` and `StreamPagedByCursor<T>`, and Fisher's `StreamPagedByCursor<T>`, describe their `200`
-  as `object` rather than the page type, so an OpenAPI client sees no shape for them.
+  `IQuerySession`, which an `IDocumentSession` converts to, so Marten's call shape compiles on all three. Since
+  Polecat 6.2 none of them requires a parameterless constructor (`where T : class`).
+* **Fisher's `StreamOne<T>` reads its ETag from the document's version.** A document type has one with
+  `UseOptimisticConcurrency()` (or `[UseOptimisticConcurrency]`, or `IVersioned`) or numeric revisions. Since Fisher 2.1
+  any other type is served without an ETag, as with `EmitETag = false`; Fisher 2.0 failed the request.
+* **Paging writes the same envelope everywhere.** Since Fisher 2.1 its `StreamPaged<T>` writes Marten's
+  `PagedResult<T>` envelope rather than a plain array, and still sends the total in an `x-total-count` header; its
+  `StreamPagedByCursor<T>` also sends the next cursor in `x-next-cursor`. Since Polecat 6.2 and Fisher 2.1 every
+  `StreamPaged<T>` and `StreamPagedByCursor<T>` describes its `200` as `PagedResult<T>` or `CursorPagedResult<T>`, so an
+  OpenAPI client sees the page's shape.
