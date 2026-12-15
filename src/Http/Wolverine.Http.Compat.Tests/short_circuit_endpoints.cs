@@ -79,7 +79,7 @@ public class short_circuit_endpoints : IAsyncLifetime
     [Fact]
     public void a_short_circuited_form_endpoint_is_refused_at_startup()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidHttpEndpointException>(() =>
             HttpChain.ChainFor<ShortCircuitFormEndpoints>(x => x.PostForm(null!)).BuildEndpoint(RouteWarmup.Lazy));
 
         ex.Message.ShouldContain("[ShortCircuit]");
@@ -90,7 +90,7 @@ public class short_circuit_endpoints : IAsyncLifetime
     [Fact]
     public void a_short_circuited_ValidateAntiforgery_endpoint_is_refused_at_startup()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidHttpEndpointException>(() =>
             HttpChain.ChainFor<ShortCircuitFormEndpoints>(x => x.PostJsonRequired(null!)).BuildEndpoint(RouteWarmup.Lazy));
 
         ex.Message.ShouldContain("[ShortCircuit]");

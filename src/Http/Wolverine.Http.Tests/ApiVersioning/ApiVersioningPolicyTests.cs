@@ -101,7 +101,7 @@ public class ApiVersioningPolicyTests
         var chain = HttpChain.ChainFor<UnversionedOrdersHandler>(x => x.Get());
         chain.DisplayName = "GET /orders (unversioned)";
 
-        var ex = Should.Throw<InvalidOperationException>(() => Apply(policy, chain));
+        var ex = Should.Throw<InvalidApiVersioningException>(() => Apply(policy, chain));
         ex.Message.ShouldContain("GET /orders (unversioned)");
     }
 
@@ -135,7 +135,7 @@ public class ApiVersioningPolicyTests
         var policy = new ApiVersioningPolicy(opts);
         var chain = HttpChain.ChainFor<UnversionedOrdersHandler>(x => x.Get());
 
-        var ex = Should.Throw<InvalidOperationException>(() => Apply(policy, chain));
+        var ex = Should.Throw<InvalidApiVersioningException>(() => Apply(policy, chain));
         ex.Message.ShouldContain("DefaultVersion must be set");
     }
 
@@ -197,7 +197,7 @@ public class ApiVersioningPolicyTests
         chain1.DisplayName = "OrdersV1Handler";
         chain2.DisplayName = "OrdersV1DuplicateHandler";
 
-        var ex = Should.Throw<InvalidOperationException>(() => Apply(policy, chain1, chain2));
+        var ex = Should.Throw<InvalidApiVersioningException>(() => Apply(policy, chain1, chain2));
         ex.Message.ShouldContain("GET");
         ex.Message.ShouldContain("/orders");
         ex.Message.ShouldContain("1.0");
@@ -261,7 +261,7 @@ public class ApiVersioningPolicyTests
         var policy = new ApiVersioningPolicy(opts);
         var chain = HttpChain.ChainFor<OrdersV1Handler>(x => x.Get());
 
-        Should.Throw<InvalidOperationException>(() =>
+        Should.Throw<InvalidApiVersioningException>(() =>
             policy.Apply(new[] { chain }, new GenerationRules(), null!))
             .Message.ShouldContain("{version}");
     }

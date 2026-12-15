@@ -60,7 +60,7 @@ internal class RouteParameterStrategy : IParameterStrategy
                 return true;
             }
 
-            throw new InvalidOperationException(
+            throw new InvalidHttpBindingException(
                 $"Unable to find a route argument '{att.Name}' specified on parameter '{parameter.Name}' of {chain.Method.HandlerType.FullNameInCode()}.{chain.Method.Method.Name}()");
         }
 

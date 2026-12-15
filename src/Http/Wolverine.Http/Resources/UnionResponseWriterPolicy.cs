@@ -132,7 +132,7 @@ internal static class UnionResponse
         var nested = cases.FirstOrDefault(x => x.CaseType.IsUnion());
         if (nested != null)
         {
-            throw new NotSupportedException(
+            throw new InvalidUnionResponseException(
                 $"The union {unionType.FullNameInCode()} cannot be used as an HTTP response: its case {nested.CaseType.FullNameInCode()} is a union itself. " +
                 "List the cases of the inner union on the outer one instead.");
         }
@@ -163,7 +163,7 @@ internal static class UnionResponse
         // Only plain cases written as JSON share a status code: one content type, and a schema per case type
         if (shared.Any(x => x.Kind != UnionCaseKind.Json))
         {
-            throw new InvalidOperationException(
+            throw new InvalidUnionResponseException(
                 $"The union {unionType.FullNameInCode()} cannot be used as an HTTP response: its cases {caseNames} " +
                 $"would all be written with status code {shared.Key}, and only cases written as JSON can share a status code, " +
                 "not a string or a ProblemDetails. Mark the case types with different [ProducesResponseType] status codes.");
@@ -171,7 +171,7 @@ internal static class UnionResponse
 
         if (refusedBy != null)
         {
-            throw new InvalidOperationException(
+            throw new InvalidUnionResponseException(
                 $"The union {unionType.FullNameInCode()} cannot be used as an HTTP response in this application: its cases {caseNames} " +
                 $"would all be written with status code {shared.Key}, and {refusedBy} cannot describe several bodies for one status code. " +
                 "Microsoft.AspNetCore.OpenApi (AddOpenApi()) describes them as oneOf by itself. For Swashbuckle or NSwag, copy the oneOf " +
@@ -194,7 +194,7 @@ internal class UnionResponseWriterPolicy : IResourceWriterPolicy
 
         if (UsesNewtonsoft && cases.Any(x => x.Kind is UnionCaseKind.Json or UnionCaseKind.HttpAware))
         {
-            throw new NotSupportedException(
+            throw new InvalidUnionResponseException(
                 $"{chain.Description} returns the union {chain.ResourceType!.FullNameInCode()}, and a union response is only written with System.Text.Json. " +
                 "This application uses Newtonsoft.Json for HTTP serialization.");
         }

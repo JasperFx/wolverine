@@ -128,7 +128,7 @@ internal class FromClaimStrategy : IParameterStrategy
         var raw = type.IsNullable() ? type.GetInnerTypeFromNullable() : type;
         if (raw == typeof(string) || RouteParameterStrategy.CanParse(raw)) return;
 
-        throw new InvalidOperationException(
+        throw new InvalidHttpBindingException(
             $"HTTP endpoint {chain.Method.HandlerType.FullNameInCode()}.{chain.Method.Method.Name} binds the parameter " +
             $"'{parameter.Name}' of type {type.FullNameInCode()} with {attribute}, but that only binds a string or a type " +
             "Wolverine can parse from a string (numbers, Guid, enums, dates, booleans and their nullable versions).");

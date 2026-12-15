@@ -309,7 +309,7 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
         var unbuilt = _chains.Where(x => x.Endpoint == null).ToArray();
         if (unbuilt.Length == 0) return;
 
-        throw new InvalidOperationException(
+        throw new InvalidWolverineHttpConfigurationException(
             $"Code generation reached {nameof(HttpGraph)}.{nameof(BuildFiles)} before {nameof(DiscoverEndpoints)} had built the endpoint for {unbuilt.Length} of {_chains.Count} HTTP chain(s): {string.Join(", ", unbuilt.Select(x => x.ToString()))}. " +
             "The IEndpointMetadataProvider roots in the generated HttpAotRoots block are recorded while each endpoint is built, so generating now would emit a rooting block that is silently missing them and a Native AOT image that fails at startup. " +
             "Call MapWolverineEndpoints() on the application before handing it to RunJasperFxCommands().");

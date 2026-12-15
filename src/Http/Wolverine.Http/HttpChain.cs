@@ -956,7 +956,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         // GH-6275
         if (member.HasAttribute<ProblemDetailsIfMissingAttribute>() && member.HasAttribute<NotFoundIfMissingAttribute>())
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpEndpointException(
                 $"HTTP endpoint {Method.HandlerType.FullNameInCode()}.{Method.Method.Name} has both " +
                 $"[ProblemDetailsIfMissing] and [NotFoundIfMissing] on the same {level}. These are mutually " +
                 "exclusive -- keep whichever one you meant.");
@@ -964,7 +964,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
 
         if (member.HasAttribute<NoContentIfMissingAttribute>() && member.HasAttribute<NotFoundIfMissingAttribute>())
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpEndpointException(
                 $"HTTP endpoint {Method.HandlerType.FullNameInCode()}.{Method.Method.Name} has both " +
                 $"[NoContentIfMissing] and [NotFoundIfMissing] on the same {level}. These are mutually " +
                 "exclusive -- keep whichever one you meant.");
@@ -982,7 +982,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
             ? $"[NoContentIfMissing] is declared on {Method.HandlerType.FullNameInCode()}, which also holds this endpoint. Either move it onto the individual GET/QUERY methods in that class, or mark this one [NotFoundIfMissing]"
             : $"[NoContentIfMissing] is declared on {Method.HandlerType.FullNameInCode()}.{Method.Method.Name}. Remove it";
 
-        throw new InvalidOperationException(
+        throw new InvalidHttpEndpointException(
             $"HTTP endpoint {Method.HandlerType.FullNameInCode()}.{Method.Method.Name} is mapped to " +
             $"{(_httpMethods.Count == 0 ? "no HTTP method" : _httpMethods.Join("/"))} {RoutePattern?.RawText}, " +
             $"but {placement}. An empty 204 in place of a response body is only meaningful on the safe, side " +
@@ -1134,7 +1134,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
             return;
         }
 
-        throw new InvalidOperationException(
+        throw new InvalidHttpBindingException(
             $"HTTP endpoint {Method.HandlerType.FullNameInCode()}.{Method.Method.Name} is mapped to " +
             $"{_httpMethods.Join("/")} {RoutePattern?.RawText}, but declares a request body because {why}. " +
             $"A {_httpMethods.Join("/")} request carries no body, so ASP.NET Core would drop this endpoint from " +
@@ -1151,7 +1151,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
 
         if (other == null) return;
 
-        throw new InvalidOperationException(
+        throw new InvalidHttpBindingException(
             $"HTTP endpoint {Method.HandlerType.FullNameInCode()}.{Method.Method.Name} takes a MultipartReader, " +
             $"which streams the request body, but also reads the body through {other}. The body can only be read " +
             "once: read every part from the MultipartReader instead.");
@@ -1185,7 +1185,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
                 ? "A Stream or PipeReader hands the endpoint the body itself, which can only be read once. Bind the raw body as a byte[], ReadOnlyMemory<byte> or string to read it beside a JSON body, or read everything from the stream."
                 : "Only a JSON request body can be read beside a raw body.";
 
-            throw new InvalidOperationException(
+            throw new InvalidHttpBindingException(
                 $"HTTP endpoint {Method.HandlerType.FullNameInCode()}.{Method.Method.Name} binds the raw request body to a " +
                 $"{type.NameInCode()} parameter, but also reads the body through {other}. {advice}");
         }
@@ -1266,7 +1266,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
     {
         if (!requiresValidation || !IsShortCircuited()) return;
 
-        throw new InvalidOperationException(
+        throw new InvalidHttpEndpointException(
             $"HTTP endpoint {Method.HandlerType.FullNameInCode()}.{Method.Method.Name} ({_httpMethods.Join("/")} {RoutePattern?.RawText}) " +
             "is marked [ShortCircuit] but requires antiforgery (CSRF) validation" +
             (IsFormData || FileParameters.Any() || StreamsMultipartBody ? ", which form and file upload endpoints get by default" : "") +
@@ -1364,7 +1364,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         }
         else if (variable.VariableType != parameterType)
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpBindingException(
                 $"The form value parameter '{key}' cannot be used for multiple target types");
         }
 
@@ -1423,7 +1423,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         }
         else if (variable.VariableType != parameterType)
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpBindingException(
                 $"The query string parameter '{key}' cannot be used for multiple target types");
         }
 

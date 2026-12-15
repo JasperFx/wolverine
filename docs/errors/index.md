@@ -30,6 +30,19 @@ The link stays out of what an API client sees <Badge type="tip" text="7.0" />: t
 - [UnknownPartitionedHandlerTypeException](./unknown-partitioned-handler-type-exception)
 - [WolverineRequestReplyException](./wolverine-request-reply-exception)
 
+## HTTP endpoints <Badge type="tip" text="7.2" />
+
+Wolverine.HTTP refuses an endpoint or configuration that cannot work at startup, with one of these. Each derives from `InvalidOperationException`, which it threw before 7.2.
+
+- [InvalidApiVersioningException](./invalid-api-versioning-exception)
+- [InvalidHttpBindingException](./invalid-http-binding-exception)
+- [InvalidHttpDeduplicationException](./invalid-http-deduplication-exception)
+- [InvalidHttpEndpointException](./invalid-http-endpoint-exception)
+- [InvalidHttpErrorPolicyException](./invalid-http-error-policy-exception)
+- [InvalidOperationStatusEndpointException](./invalid-operation-status-endpoint-exception)
+- [InvalidUnionResponseException](./invalid-union-response-exception)
+- [InvalidWolverineHttpConfigurationException](./invalid-wolverine-http-configuration-exception)
+
 ## Sagas
 
 - [IndeterminateSagaStateIdException](./indeterminate-saga-state-id-exception)

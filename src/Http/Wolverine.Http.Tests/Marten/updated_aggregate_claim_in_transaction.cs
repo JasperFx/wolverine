@@ -228,7 +228,7 @@ public class updated_aggregate_claim_in_transaction_under_quick_append : IAsyncL
         var graph = theHost.Services.GetRequiredService<WolverineHttpOptions>().Endpoints!;
         var chain = graph.Chains.Single(x => x.RoutePattern!.RawText == "/claimed-counter/increment");
 
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidHttpDeduplicationException>(() =>
             chain.As<ICodeFile>().InitializeSynchronously(graph.Rules, graph, theHost.Services));
 
         ex.Message.ShouldContain("/claimed-counter/increment");

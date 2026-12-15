@@ -90,7 +90,7 @@ internal class QueryStringBindingFrame : SyncFrame
 
         var constructors = queryType.GetConstructors();
         if (constructors.Length > 1)
-            throw new ArgumentOutOfRangeException(nameof(queryType),
+            throw new InvalidHttpBindingException(
                 $"Wolverine can only bind a query string to a type with only one public constructor. {queryType.FullNameInCode()} has multiple constructors");
 
         _constructor = constructors.Single();

@@ -28,35 +28,35 @@ public class deduplicated_with_response_declaration
     [Fact]
     public void no_scope_is_refused_at_startup()
     {
-        Should.Throw<InvalidOperationException>(() => HttpChain.ChainFor(typeof(UnscopedDeduplicatedResponse), "Post"))
+        Should.Throw<InvalidHttpDeduplicationException>(() => HttpChain.ChainFor(typeof(UnscopedDeduplicatedResponse), "Post"))
             .Message.ShouldContain("needs a DeduplicationScope");
     }
 
     [Fact]
     public void combining_with_deduplicated_is_refused_at_startup()
     {
-        Should.Throw<InvalidOperationException>(() => HttpChain.ChainFor(typeof(DoublyDeduplicatedResponse), "Post"))
+        Should.Throw<InvalidHttpDeduplicationException>(() => HttpChain.ChainFor(typeof(DoublyDeduplicatedResponse), "Post"))
             .Message.ShouldContain("both [Deduplicated] and [DeduplicatedWithResponse]");
     }
 
     [Fact]
     public void an_endpoint_with_no_resource_is_refused_at_startup()
     {
-        Should.Throw<NotSupportedException>(() => HttpChain.ChainFor(typeof(ResourcelessDeduplicatedResponse), "Post"))
+        Should.Throw<InvalidHttpDeduplicationException>(() => HttpChain.ChainFor(typeof(ResourcelessDeduplicatedResponse), "Post"))
             .Message.ShouldContain("returns no resource");
     }
 
     [Fact]
     public void a_result_that_is_never_written_as_json_is_refused_at_startup()
     {
-        Should.Throw<NotSupportedException>(() => HttpChain.ChainFor(typeof(FileResultDeduplicatedResponse), "Post"))
+        Should.Throw<InvalidHttpDeduplicationException>(() => HttpChain.ChainFor(typeof(FileResultDeduplicatedResponse), "Post"))
             .Message.ShouldContain(nameof(FileContentHttpResult));
     }
 
     [Fact]
     public void a_result_interface_no_replayable_result_implements_is_refused_at_startup()
     {
-        Should.Throw<NotSupportedException>(() =>
+        Should.Throw<InvalidHttpDeduplicationException>(() =>
                 HttpChain.ChainFor(typeof(ContentInterfaceDeduplicatedResponse), "Post"))
             .Message.ShouldContain(nameof(ITextResult));
     }
@@ -64,7 +64,7 @@ public class deduplicated_with_response_declaration
     [Fact]
     public void a_custom_nested_result_is_refused_at_startup()
     {
-        Should.Throw<NotSupportedException>(() =>
+        Should.Throw<InvalidHttpDeduplicationException>(() =>
                 HttpChain.ChainFor(typeof(EnvelopeResultDeduplicatedResponse), "Post"))
             .Message.ShouldContain(nameof(EnvelopeResult));
     }
@@ -78,7 +78,7 @@ public class deduplicated_with_response_declaration
     [Fact]
     public void a_negative_window_is_refused_at_startup()
     {
-        Should.Throw<InvalidOperationException>(() =>
+        Should.Throw<InvalidHttpDeduplicationException>(() =>
                 HttpChain.ChainFor(typeof(NegativeWindowDeduplicatedResponse), "Post"))
             .Message.ShouldContain("WindowInSeconds = -1");
     }
@@ -218,7 +218,7 @@ public class deduplicated_with_response_declaration
     [Fact]
     public void an_unknown_scope_is_refused_at_startup()
     {
-        Should.Throw<InvalidOperationException>(() =>
+        Should.Throw<InvalidHttpDeduplicationException>(() =>
                 HttpChain.ChainFor(typeof(UnknownScopeDeduplicatedResponse), "Post"))
             .Message.ShouldContain("unknown DeduplicationScope value 8");
     }
@@ -226,7 +226,7 @@ public class deduplicated_with_response_declaration
     [Fact]
     public async Task a_requirement_a_policy_sets_is_validated_at_startup()
     {
-        var ex = await Should.ThrowAsync<InvalidOperationException>(() => startAsync(new CapturingLoggerProvider(),
+        var ex = await Should.ThrowAsync<InvalidHttpDeduplicationException>(() => startAsync(new CapturingLoggerProvider(),
             endpoint: typeof(PolicyDeduplicatedResponse),
             configure: chain => chain.DeduplicatedWithResponse =
                 new DeduplicatedWithResponseRequirement { Scope = DeduplicationScope.None }));

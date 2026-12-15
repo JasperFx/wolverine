@@ -306,7 +306,7 @@ public class missing_response_body_metadata_and_validation
     [Fact]
     public void throws_when_no_content_if_missing_is_used_on_a_post()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidHttpEndpointException>(() =>
             HttpChain.ChainFor<PostWithNoContentIfMissing>(x => x.Post(null!)));
 
         ex.Message.ShouldContain("POST");
@@ -316,7 +316,7 @@ public class missing_response_body_metadata_and_validation
     [Fact]
     public void throws_when_a_class_level_attribute_reaches_a_non_read_endpoint()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidHttpEndpointException>(() =>
             HttpChain.ChainFor<ClassWithNoContentIfMissingAndADelete>(x => x.Delete(null!)));
 
         ex.Message.ShouldContain("Move it onto the individual GET/QUERY methods");
@@ -333,7 +333,7 @@ public class missing_response_body_metadata_and_validation
     [Fact]
     public void throws_when_both_attributes_are_on_the_same_member()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidHttpEndpointException>(() =>
             HttpChain.ChainFor<ContradictoryEndpoint>(x => x.Get(null!)));
 
         ex.Message.ShouldContain("mutually exclusive");

@@ -18,7 +18,7 @@ public class bodyless_method_request_body_guard_3648
     [Fact]
     public void throws_for_a_get_decorated_with_accepts_content_type()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidHttpBindingException>(() =>
             HttpChain.ChainFor<GetWithAcceptsContentType>(x => x.Get(null!)));
 
         ex.Message.ShouldContain("GET");
@@ -29,7 +29,7 @@ public class bodyless_method_request_body_guard_3648
     [Fact]
     public void throws_for_a_get_whose_asparameters_type_binds_from_a_form()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidHttpBindingException>(() =>
             HttpChain.ChainFor<GetWithFormMembers>(x => x.Get(null!)));
 
         ex.Message.ShouldContain("bind from a form");
@@ -38,7 +38,7 @@ public class bodyless_method_request_body_guard_3648
     [Fact]
     public void throws_for_a_get_taking_a_file_parameter()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidHttpBindingException>(() =>
             HttpChain.ChainFor<GetWithFileParameter>(x => x.Get(null!)));
 
         ex.Message.ShouldContain("read from a form");

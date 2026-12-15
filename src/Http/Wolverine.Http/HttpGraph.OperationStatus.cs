@@ -65,7 +65,7 @@ public partial class HttpGraph
 
         if (retention <= TimeSpan.Zero)
         {
-            throw new InvalidOperationException(
+            throw new InvalidWolverineHttpConfigurationException(
                 $"{nameof(WolverineHttpOptions)}.{nameof(WolverineHttpOptions.OperationStatusRetention)} must be a positive period, or null to delete a completed saga right away. It is {retention}");
         }
 
@@ -114,12 +114,12 @@ public partial class HttpGraph
         var configuration = start.Method.Method.GetCustomAttributes(typeof(OperationStatusEndpointAttribute), true)
             .OfType<OperationStatusEndpointAttribute>().FirstOrDefault() ?? new OperationStatusEndpointAttribute();
 
-        var startRoute = start.RoutePattern?.RawText ?? throw new InvalidOperationException(
+        var startRoute = start.RoutePattern?.RawText ?? throw new InvalidOperationStatusEndpointException(
             $"Endpoint {start} returns {start.ResourceType!.ShortNameInCode()} but has no route");
 
         if (!operationType.CanBeCastTo<Saga>())
         {
-            throw new InvalidOperationException(
+            throw new InvalidOperationStatusEndpointException(
                 $"Endpoint {startRoute} returns {start.ResourceType!.ShortNameInCode()}, but {operationType.FullNameInCode()} is not a saga or an actor. Only a saga or an actor has a status to report");
         }
 
@@ -136,7 +136,7 @@ public partial class HttpGraph
         }
         else
         {
-            throw new InvalidOperationException(
+            throw new InvalidOperationStatusEndpointException(
                 $"Endpoint {startRoute} returns {start.ResourceType!.ShortNameInCode()}, but saga {operationType.FullNameInCode()} does not implement {typeof(IOperationStatus<>).Name.Replace("`1", "")}<TResult>, which says how its state maps to the answers of its status endpoint");
         }
 
@@ -144,7 +144,7 @@ public partial class HttpGraph
 
         if (ChainFor("GET", route) is { } existing)
         {
-            throw new InvalidOperationException(
+            throw new InvalidOperationStatusEndpointException(
                 $"The status endpoint of {startRoute} would be GET {route}, which is already mapped to {existing}. Give it another route with [{nameof(OperationStatusEndpointAttribute).Replace("Attribute", "")}(\"...\")]");
         }
 
@@ -203,7 +203,7 @@ public partial class HttpGraph
         {
             if (startPattern.GetParameter(OperationStatusLink.IdParameter) != null)
             {
-                throw new InvalidOperationException(
+                throw new InvalidOperationStatusEndpointException(
                     $"Endpoint {startRoute} returns an AcceptedOperation, and its route already has an '{{{OperationStatusLink.IdParameter}}}' parameter, so the default status route {startRoute}/{{{OperationStatusLink.IdParameter}}}/status would have it twice. Give the status endpoint its own route with [OperationStatusEndpoint(\"...\")]");
             }
 
@@ -213,7 +213,7 @@ public partial class HttpGraph
         var pattern = RoutePatternFactory.Parse(route);
         if (pattern.GetParameter(OperationStatusLink.IdParameter) == null)
         {
-            throw new InvalidOperationException(
+            throw new InvalidOperationStatusEndpointException(
                 $"The status route {route} of endpoint {startRoute} must have an '{{{OperationStatusLink.IdParameter}}}' parameter for the identity of the saga or actor");
         }
 
@@ -222,7 +222,7 @@ public partial class HttpGraph
             if (parameter.Name == OperationStatusLink.IdParameter) continue;
             if (startPattern.GetParameter(parameter.Name) == null)
             {
-                throw new InvalidOperationException(
+                throw new InvalidOperationStatusEndpointException(
                     $"The status route {route} of endpoint {startRoute} has a '{parameter.Name}' parameter that the starting route does not have, so its Location could not be written");
             }
         }
