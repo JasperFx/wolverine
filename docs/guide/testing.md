@@ -203,7 +203,7 @@ yourself:
 acknowledgement APIs depend on them.
 :::
 
-### Messages sent outside the tracked applications <Badge type="tip" text="7.2" />
+### Messages sent outside the tracked applications <Badge type="tip" text="7.2" /> {#messages-sent-outside-the-tracked-applications}
 
 With `IncludeExternalTransports()` or `AlsoTrack()`, a tracked session waits for a message sent to a broker to be
 received by one of the applications it tracks: the host the session started from and every `AlsoTrack()` host. A
