@@ -61,7 +61,7 @@ public class event_model_scaffold_http_4832
         confirm.ShouldContain("public static class ConfirmAppointmentEndpoint");
         confirm.ShouldContain($"[WolverinePost(\"{SliceScaffolder.RouteFor("ConfirmAppointment")}\")]");
 
-        plan.Files.Single(x => x.RelativePath.EndsWith("Card.cs")).Code.ShouldContain("[WolverineGet(");
+        plan.Files.Single(x => x.RelativePath.EndsWith("AppointmentCardEndpoint.cs")).Code.ShouldContain("[WolverineGet(");
 
         compile(plan).ShouldBeEmpty();
     }
@@ -78,11 +78,11 @@ public class event_model_scaffold_http_4832
 
         var plan = planFor(builder, strongTypedIds: false);
 
-        var get = plan.Files.Single(x => x.RelativePath.EndsWith("GetAppointment.cs")).Code;
+        var get = plan.Files.Single(x => x.RelativePath.EndsWith("AppointmentEndpoint.cs")).Code;
         get.ShouldContain("[WolverineGet(\"/api/appointment/{id}\")]");
         get.ShouldContain("public static Appointment Get([ReadModel] Appointment appointment)");
 
-        plan.Files.Single(x => x.RelativePath.EndsWith("Card.cs")).Code
+        plan.Files.Single(x => x.RelativePath.EndsWith("AppointmentCardEndpoint.cs")).Code
             .ShouldContain("public static AppointmentCard Get([Entity] AppointmentCard appointmentCard)");
 
         compile(plan).ShouldBeEmpty();
@@ -103,7 +103,7 @@ public class event_model_scaffold_http_4832
 
         plan.Files.Single(x => x.RelativePath.EndsWith("OpenTicket.cs")).Code
             .ShouldContain("public static (CreationResponse<TicketId>, StartStream) Post(OpenTicketRequest command)");
-        plan.Files.Single(x => x.RelativePath.EndsWith("GetTicket.cs")).Code
+        plan.Files.Single(x => x.RelativePath.EndsWith("TicketEndpoint.cs")).Code
             .ShouldContain("public static Ticket Get([ReadModel] Ticket ticket)");
 
         compile(plan).ShouldBeEmpty();

@@ -276,7 +276,7 @@ public class deduplicated_with_response_claim_in_transaction_fallback_throws : I
     [Fact]
     public void an_endpoint_that_inherits_the_default_and_cannot_take_it_fails()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidHttpDeduplicationException>(() =>
             deduplicated_with_response_claim_in_transaction_default.compile(theHost, "/claim-default/after-commit"));
 
         ex.Message.ShouldContain("/claim-default/after-commit");
@@ -287,7 +287,7 @@ public class deduplicated_with_response_claim_in_transaction_fallback_throws : I
     [Fact]
     public void an_endpoint_without_a_store_that_can_claim_in_its_transaction_fails()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidHttpDeduplicationException>(() =>
             deduplicated_with_response_claim_in_transaction_default.compile(theHost, "/claim-default/no-session"));
 
         ex.Message.ShouldContain("/claim-default/no-session");
@@ -297,7 +297,7 @@ public class deduplicated_with_response_claim_in_transaction_fallback_throws : I
     [Fact]
     public void an_endpoint_that_asks_for_it_and_cannot_take_it_fails()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidHttpDeduplicationException>(() =>
             deduplicated_with_response_claim_in_transaction_default.compile(theHost,
                 "/marten-deduplicated-response/after-commit-read"));
 

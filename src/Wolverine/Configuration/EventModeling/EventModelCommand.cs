@@ -85,6 +85,10 @@ public static class WolverineEventModelExport
     public static async Task<EventModelSetDescriptor> AssembleSetAsync(IServiceProvider services,
         string? serviceName = null, CancellationToken token = default)
     {
+        // GH-6630: before any source reads the endpoints, so Wolverine.HTTP's outbound edges see the conventional
+        // senders an unstarted host would otherwise lack as well
+        WolverineEventModelSource.DiscoverConventionalEndpointsOnUnstartedHost(services);
+
         var discovered = await EventModelDiscovery.DiscoverAsync(services, token).ConfigureAwait(false);
         // GH-6553: a pattern the declared model gives a slice wins over the one the code derives
         var aligned = EventModelSliceAlignment.AlignDeclaredPatterns(
@@ -150,9 +154,44 @@ public static class WolverineEventModelExport
         return set with
         {
             Models = set.Models
-                .Select(x => modelName.IsEmpty() || x.Name == modelName ? EventModelSpecifications.Link(x, specifications) : x)
+                .Select(x => modelName.IsEmpty() || x.Name == modelName
+                    ? EventModelSpecifications.Link(x, BindTriggerSpecifications(x, specifications))
+                    : x)
                 .ToList()
         };
+    }
+
+    /// <summary>
+    ///     GH-6608. A specification that acts by receiving an automation's trigger event
+    ///     (<c>WhenReceived(new PriceChanged(…))</c>) binds by that event's type, and once the automation has claimed
+    ///     its trigger handler (<see cref="EventModelSliceAlignment.AlignSliceNames" />) no slice handles that type as
+    ///     its command any more, so the specification linked nowhere. Such a binding is pointed at the one Automation
+    ///     slice that hears the event, in the binding's domain when it names one. A binding naming its slice, or one
+    ///     some slice still handles as its command, is left as it is.
+    /// </summary>
+    internal static IReadOnlyList<SpecificationBindingDescriptor> BindTriggerSpecifications(EventModelDescriptor model,
+        IReadOnlyList<SpecificationBindingDescriptor> specifications)
+    {
+        List<SpecificationBindingDescriptor>? rebound = null;
+
+        for (var i = 0; i < specifications.Count; i++)
+        {
+            var binding = specifications[i];
+            if (binding.SliceName is not null || binding.CommandType is not { } trigger) continue;
+            if (model.Slices.Any(x => x.CommandType is { } command && EventModelSliceDescriptor.SameType(command, trigger))) continue;
+
+            var hearing = model.Slices
+                .Where(x => x.Pattern == SlicePattern.Automation)
+                .Where(x => x.ConsumedEvents.Any(e => EventModelSliceDescriptor.SameType(e, trigger)))
+                .Where(x => binding.Domain is null || string.Equals(x.Domain, binding.Domain, StringComparison.Ordinal))
+                .ToList();
+            if (hearing.Count != 1) continue;
+
+            rebound ??= specifications.ToList();
+            rebound[i] = binding with { SliceName = hearing[0].Name };
+        }
+
+        return rebound ?? specifications;
     }
 
     /// <summary>

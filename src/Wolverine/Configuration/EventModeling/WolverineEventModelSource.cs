@@ -62,11 +62,36 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
         var options = services.GetService<WolverineOptions>();
         if (options is null) return null;
 
+        // GH-6630: the listeners a broker routing convention creates at startup, on a host that is never started too
+        DiscoverConventionalEndpointsOnUnstartedHost(services);
+
         // GH-4829: the domain policies the declared models carry decide each slice's Domain
         var domains = await EventModelSliceDomains.DeclaredAssignmentsAsync(services, token).ConfigureAwait(false);
 
         // GH-6005: the store's tag registry, and reflection where the runtime can do it
         return Describe(options, services.GetService<IGrpcEndpointManifest>(), domains, EventModelDerivation.For(services));
+    }
+
+    /// <summary>
+    ///     GH-6630. <c>describe-event-model</c>, <c>write-specs</c> and <c>scaffold</c> build the host and never start it,
+    ///     and a broker routing convention (<c>UseConventionalRouting()</c>) only creates its listeners and sender
+    ///     subscriptions when the host starts. Run that discovery here, without connecting to the broker, so the Event
+    ///     Model of an unstarted host has the conventional listeners a started one has. Does nothing on a started host,
+    ///     without a built-in broker routing convention, or before the handler graph has compiled (resolve the code file
+    ///     collections first, as the commands do). Idempotent with the startup discovery.
+    /// </summary>
+    internal static void DiscoverConventionalEndpointsOnUnstartedHost(IServiceProvider services)
+    {
+        // Checked on the options first, so an application without conventional broker routing never builds its
+        // runtime on this path
+        if (services.GetService<WolverineOptions>() is not { } options) return;
+        if (!options.HandlerGraph.HasCompiled) return;
+        if (!options.RoutingConventions.OfType<Wolverine.Runtime.Routing.IDiscoversEndpointsWithoutTheBroker>().Any()) return;
+
+        if (services.GetService<IWolverineRuntime>() is WolverineRuntime runtime)
+        {
+            runtime.DiscoverConventionalEndpointsForDescription();
+        }
     }
 
     /// <summary>
@@ -116,6 +141,7 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
         var shapeTypes = new List<Type>();
         var scheduledBy = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var declaredPatterns = new Dictionary<string, SlicePattern>(StringComparer.Ordinal);
+        var conventionalListeners = conventionalListenersByChain(options);
 
         foreach (var (chain, slice) in DescribedSlices(options, domains, derivation))
         {
@@ -132,8 +158,16 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
             }
 
             // a sticky handler chain is bound to these listeners — that is what makes a listener the
-            // trigger of this slice (GH-3989)
-            if (chain.Endpoints.Count > 0)
+            // trigger of this slice (GH-3989). GH-6637: so is the listener a broker routing convention created for
+            // this chain, which is not stuck to it
+            var bound = chain.Endpoints.Select(x => x.Uri).ToList();
+            if (conventionalListeners.Count > 0 &&
+                conventionalListeners.TryGetValue((chain.MessageType, MessageHandlerGroup.HandlerTypeOf(chain)), out var conventional))
+            {
+                bound.AddRange(conventional);
+            }
+
+            if (bound.Count > 0)
             {
                 if (!stickyEndpoints.TryGetValue(slice.Name, out var uris))
                 {
@@ -141,7 +175,7 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
                     stickyEndpoints[slice.Name] = uris;
                 }
 
-                foreach (var endpoint in chain.Endpoints) uris.Add(endpoint.Uri);
+                foreach (var uri in bound) uris.Add(uri);
             }
             foreach (var aggregate in EventModelRoles.AggregatesFor(chain))
             {
@@ -173,6 +207,29 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
 
         // GH-4425: stamped LAST, after every rewrite above, so none of them can drop it.
         return StampOrigin(FinishModel(model), SourceSubject);
+    }
+
+    /// <summary>
+    ///     GH-6637. The listeners a broker routing convention created for each handler chain, by the chain's message
+    ///     type and handler type (<see cref="Endpoint.ConventionalListenerBindings" />). Such a chain is not stuck to its
+    ///     listener and the listener has no <see cref="Endpoint.MessageType" />, so without this the listener was a
+    ///     trigger-only slice named for the queue instead of the chain's slice's inbound edge.
+    /// </summary>
+    private static Dictionary<(Type MessageType, Type HandlerType), List<Uri>> conventionalListenersByChain(WolverineOptions options)
+    {
+        var bindings = new Dictionary<(Type MessageType, Type HandlerType), List<Uri>>();
+        foreach (var endpoint in options.Transports.AllEndpoints())
+        {
+            if (!endpoint.IsListener) continue;
+
+            foreach (var binding in endpoint.ConventionalListenerBindings)
+            {
+                if (!bindings.TryGetValue(binding, out var uris)) bindings[binding] = uris = new List<Uri>();
+                if (!uris.Contains(endpoint.Uri)) uris.Add(endpoint.Uri);
+            }
+        }
+
+        return bindings;
     }
 
     private static EventModelSliceSeed seedOf(HandlerChain chain)
@@ -425,10 +482,13 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
 
                 matched = true;
                 var label = $"{name} → {endpoint.EndpointName}";
+
+                // GH-6604, the GH-4181 rule: TriggerLabel is deliberately NOT claimed. The external system and the
+                // listener already ride on TriggerOrigin; a Derived claim on the label beat the label a declared
+                // translation gives ("The inventory system reports") and minted a SourceDisagreement per slice.
                 slices[i] = withExternalSystem(slice, new ExternalSystemDescriptor(name, ExternalSystemDirection.Inbound, uri), flipPattern: true)
                     with
                     {
-                        TriggerLabel = slice.TriggerLabel ?? label,
                         TriggerKind = TriggerKind.External,
                         TriggerOrigin = slice.TriggerOrigin ?? new PublisherOrigin { Label = label }
                     };
@@ -439,7 +499,8 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
                 // Nothing binds the listener to a slice — there is still a boundary to render
                 slices.Add(new EventModelSliceDescriptor(
                     endpoint.EndpointName,
-                    $"{name} → {endpoint.EndpointName}",
+                    // GH-6604: TriggerLabel unclaimed (GH-4181); the origin below names the system and the listener
+                    null,
                     null,
                     endpoint.MessageType is null ? null : JasperFx.Descriptors.TypeDescriptor.For(endpoint.MessageType),
                     null,

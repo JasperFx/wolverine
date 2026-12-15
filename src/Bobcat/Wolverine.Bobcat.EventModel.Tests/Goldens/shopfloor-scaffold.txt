@@ -1,0 +1,833 @@
+// ===== ShopFloor.Specs/AssemblyAttributes.cs =====
+using Bobcat;
+using Microsoft.AspNetCore.Mvc.Testing;
+
+// The model these specifications contribute slices to. Event Model sources merge by model name, and the
+// application's is its Wolverine ServiceName, so this must say the same or the slices float off on their own.
+[assembly: EventModelName("ShopFloor")]
+
+// Every specification resets the event store before it runs, so they run one at a time.
+[assembly: Xunit.v3.Parallelization(Mode = Xunit.Sdk.ParallelMode.None)]
+
+// Where the application's content root is, for Alba's WebApplicationFactory: relative to this project's
+// bin/<configuration>/<framework>/ folder, and used only when the marker file is really there, so a
+// different output layout falls back to the factory's own search.
+[assembly: WebApplicationFactoryContentRoot("ShopFloor", "../../../../ShopFloor", "ShopFloor.csproj", "1")]
+
+// ===== ShopFloor.Specs/Boxes/BoxContents.cs =====
+namespace ShopFloor.Specs.Boxes;
+
+[BobcatFeature("BoxContents")]
+[BobcatSlice(SliceType = typeof(BoxContents))]
+public class box_contents_specs(AppFixture app) : ShopFloorSpec(app)
+{
+    [BobcatSpec(Pending = true)]
+    public async Task box_contents()
+    {
+        var theBox = Guid.CreateVersion7();
+
+        await GivenEvents<Box>(theBox,
+            Specify<BoxOpened>(),
+            Specify<MealPacked>(),
+            Specify<MealUnpacked>(),
+            Specify<MealSwapped>());
+
+        await ThenSingleReadModel<BoxContents>();
+    }
+}
+
+// ===== ShopFloor.Specs/Boxes/GETApiBoxesBoxId.cs =====
+namespace ShopFloor.Specs.Boxes;
+
+[BobcatFeature("GET /api/boxes/{boxId}")]
+[BobcatSlice(SliceName = "GET /api/boxes/{boxId}")]
+public class get_api_boxes_box_id_specs(AppFixture app) : ShopFloorHttpSpec(app)
+{
+    [BobcatSpec(Pending = true)]
+    public async Task get_api_boxes_box_id()
+    {
+        // TODO: what the response holds
+
+        var theBox = Guid.CreateVersion7();
+
+        await GivenEvents<Box>(theBox,
+            Specify<BoxOpened>(),
+            Specify<MealPacked>(),
+            Specify<MealUnpacked>(),
+            Specify<MealSwapped>());
+
+        var response = await WhenReading<BoxContents>("/api/boxes/{boxId}", theBox);
+    }
+}
+
+// ===== ShopFloor.Specs/Boxes/OpenBox.cs =====
+namespace ShopFloor.Specs.Boxes;
+
+[BobcatFeature("OpenBox")]
+[BobcatSlice(SliceType = typeof(OpenBox))]
+public class open_box_specs(AppFixture app) : ShopFloorHttpSpec(app)
+{
+    [BobcatSpec(Pending = true)]
+    public async Task open_box()
+    {
+        await WhenPosted(Specify<OpenBox>(), "/api/open-box");
+
+        await ThenStreamIsStartedWithEvents<Box>(Specify<BoxOpened>());
+    }
+}
+
+// ===== ShopFloor.Specs/Boxes/PackMeal.cs =====
+namespace ShopFloor.Specs.Boxes;
+
+[BobcatFeature("PackMeal")]
+[BobcatSlice(SliceType = typeof(PackMeal))]
+public class pack_meal_specs(AppFixture app) : ShopFloorHttpSpec(app)
+{
+    [BobcatSpec(Pending = true)]
+    public async Task pack_meal()
+    {
+        var theBox = Guid.CreateVersion7();
+
+        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+
+        await WhenPosted(Specify<PackMeal>(), "/api/pack-meal");
+
+        ThenEvents(typeof(MealPacked));
+    }
+
+    [BobcatSpec(Pending = true)]
+    public async Task the_box_already_holds_four_meals()
+    {
+        var theBox = Guid.CreateVersion7();
+
+        await GivenEvents<Box>(theBox,
+            Specify<BoxOpened>(),
+            Specify<MealPacked>(),
+            Specify<MealPacked>(),
+            Specify<MealPacked>(),
+            Specify<MealPacked>());
+
+        await WhenPosted(Specify<PackMeal>(), "/api/pack-meal");
+
+        await ThenRefusedWithProblem(Specify<ProblemDetails>().With(x => x.Detail, "The box already holds four meals"));
+        ThenNoEvents();
+    }
+
+    [BobcatSpec(Pending = true)]
+    public async Task the_recipe_is_sold_out()
+    {
+        // TODO: the events that make this refusal true
+
+        var theBox = Guid.CreateVersion7();
+
+        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+
+        await WhenPosted(Specify<PackMeal>(), "/api/pack-meal");
+
+        await ThenRefusedWithProblem(Specify<ProblemDetails>().With(x => x.Detail, "The recipe is sold out"));
+        ThenNoEvents();
+    }
+}
+
+// ===== ShopFloor.Specs/Boxes/SealBox.cs =====
+namespace ShopFloor.Specs.Boxes;
+
+[BobcatFeature("SealBox")]
+[BobcatSlice(SliceType = typeof(SealBox))]
+public class seal_box_specs(AppFixture app) : ShopFloorHttpSpec(app)
+{
+    [BobcatSpec(Pending = true)]
+    public async Task seal_box()
+    {
+        var theBox = Guid.CreateVersion7();
+
+        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+
+        await WhenPosted(Specify<SealBox>(), "/api/seal-box");
+
+        ThenEvents(typeof(BoxSealed));
+    }
+
+    [BobcatSpec(Pending = true)]
+    public async Task the_box_is_empty()
+    {
+        // TODO: the events that make this refusal true
+
+        var theBox = Guid.CreateVersion7();
+
+        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+
+        await WhenPosted(Specify<SealBox>(), "/api/seal-box");
+
+        await ThenRefusedWithProblem(Specify<ProblemDetails>().With(x => x.Detail, "The box is empty"));
+        ThenNoEvents();
+    }
+}
+
+// ===== ShopFloor.Specs/Boxes/UnpackMeal.cs =====
+namespace ShopFloor.Specs.Boxes;
+
+[BobcatFeature("UnpackMeal")]
+[BobcatSlice(SliceType = typeof(UnpackMeal))]
+public class unpack_meal_specs(AppFixture app) : ShopFloorHttpSpec(app)
+{
+    [BobcatSpec(Pending = true)]
+    public async Task unpack_meal()
+    {
+        var theBox = Guid.CreateVersion7();
+
+        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+
+        await WhenPosted(Specify<UnpackMeal>(), "/api/unpack-meal");
+
+        ThenEvents(typeof(MealUnpacked));
+    }
+}
+
+// ===== ShopFloor.Specs/Dispatch/DispatchBox.cs =====
+namespace ShopFloor.Specs.Dispatch;
+
+// Dispatch Box is an automation, triggered by "BoxSealed"
+[BobcatFeature("Dispatch Box")]
+[BobcatSlice(SliceType = typeof(DispatchBox))]
+public class dispatch_box_specs(AppFixture app) : ShopFloorSpec(app)
+{
+    [BobcatSpec(Pending = true)]
+    public async Task dispatch_box()
+    {
+        await WhenReceived(Specify<BoxSealed>());
+
+        ThenCaused<BoxDispatched>();
+        ThenMessageSent<DispatchBox>();
+        ThenMessageSent<BoxShipped>();
+    }
+
+    [BobcatSpec(Pending = true)]
+    public async Task dispatch_failed()
+    {
+        // TODO: what makes DispatchBox record DispatchFailed rather than succeed
+
+        await WhenReceived(Specify<BoxSealed>());
+
+        ThenCaused<DispatchFailed>();
+        ThenMessageSent<DispatchBox>();
+    }
+}
+
+// ===== ShopFloor.Specs/GlobalUsings.cs =====
+global using System;
+global using System.Threading.Tasks;
+global using Bobcat;
+global using Bobcat.Xunit;
+global using Wolverine.Bobcat;
+global using Wolverine.Bobcat.Http;
+global using Xunit;
+global using Microsoft.AspNetCore.Mvc;
+global using ShopFloor.Boxes;
+global using ShopFloor.Dispatch;
+global using ShopFloor.Recipes;
+global using ShopFloor.Swaps;
+
+// ===== ShopFloor.Specs/Recipes/RecipeStock.cs =====
+namespace ShopFloor.Specs.Recipes;
+
+[BobcatFeature("RecipeStock")]
+[BobcatSlice(SliceType = typeof(RecipeStock))]
+public class recipe_stock_specs(AppFixture app) : ShopFloorSpec(app)
+{
+    [BobcatSpec(Pending = true)]
+    public async Task recipe_stock()
+    {
+        var theRecipe = Guid.CreateVersion7();
+
+        await GivenEvents<Recipe>(theRecipe, Specify<StockCounted>());
+
+        await ThenSingleReadModel<RecipeStock>();
+    }
+}
+
+// ===== ShopFloor.Specs/Recipes/RecipeStockReported.cs =====
+namespace ShopFloor.Specs.Recipes;
+
+[BobcatFeature("Recipe Stock Reported")]
+[BobcatSlice(SliceType = typeof(RecipeStockReported))]
+public class recipe_stock_reported_specs(AppFixture app) : ShopFloorSpec(app)
+{
+    [BobcatSpec(Pending = true)]
+    public async Task recipe_stock_reported()
+    {
+        // TODO: arrange the events the Recipe stream already has; no slice declares .StartsStream<Recipe>()
+
+        await WhenPublished(Specify<RecipeStockReported>());
+
+        ThenEvents(typeof(StockCounted));
+    }
+}
+
+// ===== ShopFloor.Specs/ShopFloor.Specs.csproj =====
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    An xUnit v3 test host on Microsoft.Testing.Platform 2: `dotnet test`
+    runs it in the platform's mode (see global.json), and Microsoft.NET.Test.Sdk with
+    xunit.runner.visualstudio is the bridge Rider and Visual Studio discover tests through.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>ShopFloor.Specs</RootNamespace>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+    <!-- BOBCAT037: the generator's step interceptors live in Bobcat.Generated. The Bobcat.Generators
+         package adds this too; stated here so the project builds the same without its props. -->
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);Bobcat.Generated</InterceptorsNamespaces>
+  </PropertyGroup>
+
+  <!-- Override any of these with -p:Name=Version or in a Directory.Build.props. -->
+  <PropertyGroup>
+    <BobcatVersion Condition="'$(BobcatVersion)' == ''">*</BobcatVersion>
+    <WolverineFxBobcatVersion Condition="'$(WolverineFxBobcatVersion)' == ''">*</WolverineFxBobcatVersion>
+    <XunitV3Version Condition="'$(XunitV3Version)' == ''">*</XunitV3Version>
+    <AlbaVersion Condition="'$(AlbaVersion)' == ''">*</AlbaVersion>
+    <MicrosoftNETTestSdkVersion Condition="'$(MicrosoftNETTestSdkVersion)' == ''">*</MicrosoftNETTestSdkVersion>
+    <XunitRunnerVisualStudioVersion Condition="'$(XunitRunnerVisualStudioVersion)' == ''">*</XunitRunnerVisualStudioVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="$(XunitV3Version)" />
+    <PackageReference Include="Bobcat" Version="$(BobcatVersion)" />
+    <PackageReference Include="Bobcat.Xunit" Version="$(BobcatVersion)" />
+    <PackageReference Include="Bobcat.Generators" Version="$(BobcatVersion)">
+      <IncludeAssets>analyzers; build; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="WolverineFx.Bobcat" Version="$(WolverineFxBobcatVersion)" />
+    <PackageReference Include="WolverineFx.Bobcat.Http" Version="$(WolverineFxBobcatVersion)" />
+    <PackageReference Include="Alba" Version="$(AlbaVersion)" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="$(MicrosoftNETTestSdkVersion)" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="$(XunitRunnerVisualStudioVersion)">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ShopFloor\ShopFloor.csproj" />
+  </ItemGroup>
+
+</Project>
+
+// ===== ShopFloor.Specs/Swaps/BoxesWithRecipes.cs =====
+namespace ShopFloor.Specs.Swaps;
+
+[BobcatFeature("BoxesWithRecipes")]
+[BobcatSlice(SliceType = typeof(BoxesWithRecipes))]
+public class boxes_with_recipes_specs(AppFixture app) : ShopFloorSpec(app)
+{
+    [BobcatSpec(Pending = true)]
+    public async Task boxes_with_recipes()
+    {
+        var theBox = Guid.CreateVersion7();
+
+        await GivenEvents<Box>(theBox,
+            Specify<MealPacked>(),
+            Specify<MealUnpacked>());
+
+        await ThenSingleReadModel<BoxesWithRecipes>();
+    }
+}
+
+// ===== ShopFloor.Specs/Swaps/SwapRetiredMeal.cs =====
+namespace ShopFloor.Specs.Swaps;
+
+// Swap Retired Meal is an automation, triggered by "RecipeRetired"
+[BobcatFeature("Swap Retired Meal")]
+[BobcatSlice(SliceName = "Swap Retired Meal")]
+public class swap_retired_meal_specs(AppFixture app) : ShopFloorSpec(app)
+{
+    [BobcatSpec(Pending = true)]
+    public async Task swap_retired_meal()
+    {
+        await WhenReceived(Specify<RecipeRetired>());
+
+        ThenCaused<MealSwapped>();
+        ThenMessageSent<SwapMeal>();
+    }
+}
+
+// ===== ShopFloor.Specs/TestSupport.cs =====
+using Alba;
+using Marten;
+using Wolverine;
+
+namespace ShopFloor.Specs;
+
+/// <summary>
+/// The application under test: its own host, configured as it is in production and started once for
+/// every specification. Alba needs the application's Program to be public, so the application
+/// declares <c>public partial class Program;</c>.
+/// </summary>
+/// <remarks>
+/// The specifications use the application's own database and schema, so the data a failing
+/// specification leaves behind is where a developer would look for it.
+/// </remarks>
+public class AppFixture : IAsyncLifetime
+{
+    public IAlbaHost Host { get; private set; } = null!;
+
+    public async ValueTask InitializeAsync()
+        => Host = await AlbaHost.For<Program>(x => x.ConfigureServices(services =>
+        {
+            // The application listens to or publishes on TCP Sockets; this stubs them out, so the
+            // specifications need no broker. Remove it to run them against a real one, and track what goes
+            // out to it with IncludeExternalTransports()
+            services.DisableAllExternalWolverineTransports();
+            services.RunWolverineInSoloMode();
+
+            // Marten's async daemon, in solo mode so projections run in this process
+            services.MartenDaemonModeIsSolo();
+
+            // Under xUnit v3 the test project is the entry assembly, which Wolverine would otherwise
+            // adopt as the application assembly, and then find no handlers or endpoints in
+            services.ConfigureWolverine(opts => opts.ApplicationAssembly = typeof(Program).Assembly);
+        }));
+
+    public async ValueTask DisposeAsync() => await Host.DisposeAsync();
+}
+
+/// <summary>
+/// Every specification shares the one host and runs one at a time, because each resets the event store.
+/// </summary>
+[CollectionDefinition("ShopFloor")]
+public class ShopFloorCollection : ICollectionFixture<AppFixture>;
+
+/// <summary>
+/// The base of every specification: the Given/When/Then vocabulary, and a reset before each test.
+/// ResetAsync resets every event store the host registers (Marten, Polecat or Fisher), so each
+/// specification starts from an empty store. Nothing is torn down afterwards, on purpose.
+/// </summary>
+[Collection("ShopFloor")]
+public abstract class ShopFloorSpec(AppFixture app) : WolverineSpec(app.Host), IAsyncLifetime
+{
+    public async ValueTask InitializeAsync() => await ResetAsync();
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+/// <summary>
+/// The base of a specification whose act is an HTTP request or a query: the same host through Alba, with
+/// WhenPosted, WhenReading and the response assertions of WolverineFx.Bobcat.Http, and the same reset.
+/// </summary>
+[Collection("ShopFloor")]
+public abstract class ShopFloorHttpSpec(AppFixture app) : WolverineHttpSpec(app.Host), IAsyncLifetime
+{
+    public async ValueTask InitializeAsync() => await ResetAsync();
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+// ===== ShopFloor.slnx =====
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="ShopFloor/ShopFloor.csproj" />
+    <Project Path="ShopFloor.Specs/ShopFloor.Specs.csproj" />
+  </Folder>
+</Solution>
+
+// ===== ShopFloor/Boxes/Box.cs =====
+using ShopFloor.Dispatch;
+using ShopFloor.Swaps;
+
+namespace ShopFloor.Boxes;
+
+public class Box
+{
+    public Guid Id { get; set; }
+    public int Meals { get; set; }
+
+    public void Apply(BoxOpened e) => throw new NotImplementedException("TODO: Box.Apply(BoxOpened)");
+    public void Apply(BoxDispatched e) => throw new NotImplementedException("TODO: Box.Apply(BoxDispatched)");
+    public void Apply(DispatchFailed e) => throw new NotImplementedException("TODO: Box.Apply(DispatchFailed)");
+    public void Apply(MealPacked e) => throw new NotImplementedException("TODO: Box.Apply(MealPacked)");
+    public void Apply(BoxSealed e) => throw new NotImplementedException("TODO: Box.Apply(BoxSealed)");
+    public void Apply(MealSwapped e) => throw new NotImplementedException("TODO: Box.Apply(MealSwapped)");
+    public void Apply(MealUnpacked e) => throw new NotImplementedException("TODO: Box.Apply(MealUnpacked)");
+}
+
+// ===== ShopFloor/Boxes/BoxContents.cs =====
+using ShopFloor.Swaps;
+
+namespace ShopFloor.Boxes;
+
+public class BoxContents
+{
+    public Guid Id { get; set; }
+    public List<Guid> Recipes { get; set; } = new();
+
+    public void Apply(BoxOpened e) => throw new NotImplementedException("TODO: BoxContents.Apply(BoxOpened)");
+    public void Apply(MealPacked e) => throw new NotImplementedException("TODO: BoxContents.Apply(MealPacked)");
+    public void Apply(MealUnpacked e) => throw new NotImplementedException("TODO: BoxContents.Apply(MealUnpacked)");
+    public void Apply(MealSwapped e) => throw new NotImplementedException("TODO: BoxContents.Apply(MealSwapped)");
+}
+
+// ===== ShopFloor/Boxes/BoxContentsEndpoint.cs =====
+using Wolverine.Http;
+using Wolverine.Persistence.EventSourcing;
+
+namespace ShopFloor.Boxes;
+
+public static class BoxContentsEndpoint
+{
+    [WolverineGet("/api/boxes/{boxId}")]
+    public static BoxContents Get([ReadModel("boxId")] BoxContents boxContents) => boxContents;
+}
+
+// ===== ShopFloor/Boxes/BoxEvents.cs =====
+namespace ShopFloor.Boxes;
+
+public record BoxOpened(Guid BoxId, Guid SubscriberId);
+
+public record MealPacked(Guid BoxId, Guid RecipeId);
+
+public record MealUnpacked(Guid BoxId, Guid RecipeId);
+
+public record BoxSealed(Guid BoxId);
+
+// ===== ShopFloor/Boxes/OpenBox.cs =====
+using Wolverine.Http;
+using Wolverine.Persistence;
+
+namespace ShopFloor.Boxes;
+
+public record OpenBox(Guid SubscriberId);
+
+public static class OpenBoxEndpoint
+{
+    [WolverinePost("/api/open-box")]
+    public static (CreationResponse<Guid>, StartStream) Post(OpenBox command)
+    {
+        throw new NotImplementedException(
+            "TODO: OpenBox -- var id = Guid.CreateVersion7(); return (new CreationResponse<Guid>($\"/api/box/{id}\", " +
+            "id), Storage.StartStream<Box>(id, new BoxOpened(...)));");
+    }
+}
+
+// ===== ShopFloor/Boxes/PackMeal.cs =====
+using Microsoft.AspNetCore.Mvc;
+using ShopFloor.Recipes;
+using Wolverine.Http;
+using Wolverine.Persistence;
+using Wolverine.Persistence.EventSourcing;
+
+namespace ShopFloor.Boxes;
+
+public record PackMeal(Guid BoxId, Guid RecipeId);
+
+public static class PackMealEndpoint
+{
+    public static ProblemDetails Validate(PackMeal command, Box box)
+    {
+        var theBoxAlreadyHoldsFourMeals = false;   // TODO: when is "The box already holds four meals" true?
+        if (theBoxAlreadyHoldsFourMeals) return new ProblemDetails { Detail = "The box already holds four meals", Status = 400 };
+        var theRecipeIsSoldOut = false;   // TODO: when is "The recipe is sold out" true?
+        if (theRecipeIsSoldOut) return new ProblemDetails { Detail = "The recipe is sold out", Status = 400 };
+        return WolverineContinue.NoProblems;
+    }
+
+    [WolverinePost("/api/pack-meal")]
+    [EmptyResponse]
+    public static MealPacked? Post(
+        PackMeal command,
+        [WriteModel] Box box,
+        [Entity(nameof(PackMeal.RecipeId))] RecipeStock? recipeStock)
+    {
+        throw new NotImplementedException("TODO: PackMeal -- return new MealPacked(...); or null to record nothing");
+    }
+}
+
+// ===== ShopFloor/Boxes/SealBox.cs =====
+using Microsoft.AspNetCore.Mvc;
+using Wolverine.Http;
+using Wolverine.Persistence.EventSourcing;
+
+namespace ShopFloor.Boxes;
+
+public record SealBox(Guid BoxId);
+
+public static class SealBoxEndpoint
+{
+    public static ProblemDetails Validate(SealBox command, Box box)
+    {
+        var theBoxIsEmpty = false;   // TODO: when is "The box is empty" true?
+        if (theBoxIsEmpty) return new ProblemDetails { Detail = "The box is empty", Status = 400 };
+        return WolverineContinue.NoProblems;
+    }
+
+    [WolverinePost("/api/seal-box")]
+    [EmptyResponse]
+    public static BoxSealed? Post(SealBox command, [WriteModel] Box box)
+    {
+        throw new NotImplementedException("TODO: SealBox -- return new BoxSealed(...); or null to record nothing");
+    }
+}
+
+// ===== ShopFloor/Boxes/UnpackMeal.cs =====
+using Wolverine.Http;
+using Wolverine.Persistence.EventSourcing;
+
+namespace ShopFloor.Boxes;
+
+public record UnpackMeal(Guid BoxId, Guid RecipeId);
+
+public static class UnpackMealEndpoint
+{
+    [WolverinePost("/api/unpack-meal")]
+    [EmptyResponse]
+    public static MealUnpacked? Post(UnpackMeal command, [WriteModel] Box box)
+    {
+        throw new NotImplementedException(
+            "TODO: UnpackMeal -- return new MealUnpacked(...); or null to record nothing");
+    }
+}
+
+// ===== ShopFloor/Dispatch/BoxSealedHandler.cs =====
+using ShopFloor.Boxes;
+
+namespace ShopFloor.Dispatch;
+
+public static class BoxSealedHandler
+{
+    public static IEnumerable<DispatchBox> Handle(BoxSealed boxSealed)
+    {
+        throw new NotImplementedException("TODO: Dispatch Box -- return [new DispatchBox(...)];");
+    }
+}
+
+// ===== ShopFloor/Dispatch/DispatchBox.cs =====
+using ShopFloor.Boxes;
+using Wolverine;
+using Wolverine.Persistence.EventSourcing;
+
+namespace ShopFloor.Dispatch;
+
+public record DispatchBox(Guid BoxId);
+
+public record BoxDispatched(Guid BoxId);
+
+public record DispatchFailed(Guid BoxId, string Reason);
+
+// What the courier's system is told, outside the event store
+public record BoxShipped(Guid BoxId);
+
+public static class DispatchBoxHandler
+{
+    public static (EventsToAppend, OutgoingMessages) Handle(DispatchBox command, [WriteModel] Box box)
+    {
+        throw new NotImplementedException(
+            "TODO: Dispatch Box -- return (new EventsToAppend { new BoxDispatched(...) }, new OutgoingMessages { new " +
+            "BoxShipped(...) }); DispatchFailed instead when it fails");
+    }
+}
+
+// ===== ShopFloor/Program.cs =====
+using JasperFx;
+using Wolverine;
+using Wolverine.Http;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Host.UseWolverine(ShopFloor.ShopFloorHost.Configure);
+builder.Services.AddWolverineHttp();
+
+var app = builder.Build();
+app.MapWolverineEndpoints();
+return await app.RunJasperFxCommands(args);
+
+public partial class Program;
+
+// ===== ShopFloor/Recipes/Recipe.cs =====
+namespace ShopFloor.Recipes;
+
+public class Recipe
+{
+    public Guid Id { get; set; }
+
+    public void Apply(StockCounted e) => throw new NotImplementedException("TODO: Recipe.Apply(StockCounted)");
+}
+
+// ===== ShopFloor/Recipes/RecipeEvents.cs =====
+namespace ShopFloor.Recipes;
+
+public record StockCounted(Guid RecipeId, int Portions);
+
+public record RecipeRetired(Guid RecipeId);
+
+// ===== ShopFloor/Recipes/RecipeStock.cs =====
+namespace ShopFloor.Recipes;
+
+public class RecipeStock
+{
+    public Guid Id { get; set; }
+    public int Portions { get; set; }
+
+    public void Apply(StockCounted e) => throw new NotImplementedException("TODO: RecipeStock.Apply(StockCounted)");
+}
+
+// ===== ShopFloor/Recipes/RecipeStockReported.cs =====
+using Wolverine.Persistence.EventSourcing;
+
+namespace ShopFloor.Recipes;
+
+// What the kitchen's system sends, as raw JSON
+public record RecipeStockReported(Guid RecipeId, int Portions);
+
+public static class RecipeStockReportedHandler
+{
+    public static StockCounted? Handle(RecipeStockReported command, [WriteModel] Recipe recipe)
+    {
+        throw new NotImplementedException(
+            "TODO: Recipe Stock Reported -- return new StockCounted(...); or null to record nothing");
+    }
+}
+
+// ===== ShopFloor/ShopFloor.csproj =====
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WolverineFx.Http.Marten" Version="7.2.0" />
+    <PackageReference Include="WolverineFx.RuntimeCompilation" Version="7.2.0" />
+  </ItemGroup>
+</Project>
+
+// ===== ShopFloor/ShopFloorHost.cs =====
+using Wolverine;
+using Wolverine.Configuration;
+using Wolverine.Transports.Tcp;
+
+namespace ShopFloor;
+
+public static class ShopFloorHost
+{
+    public const int KitchenPort = 5996;
+
+    public static void Configure(WolverineOptions opts)
+    {
+        opts.ServiceName = "ShopFloor";
+
+        // DefaultIncomingMessage<T> is what ReceiveRawJson<T> does on the Kafka and NATS listeners
+        ((ListenerConfiguration)opts.ListenAtPort(KitchenPort))
+            .DefaultIncomingMessage<ShopFloor.Recipes.RecipeStockReported>()
+            .ExternalSystem("Kitchen");
+    }
+}
+
+// ===== ShopFloor/Swaps/BoxesWithRecipes.cs =====
+using ShopFloor.Boxes;
+
+namespace ShopFloor.Swaps;
+
+public class BoxesWithRecipes
+{
+    public Guid Id { get; set; }
+    public List<Guid> Recipes { get; set; } = new();
+
+    public void Apply(MealPacked e) => throw new NotImplementedException("TODO: BoxesWithRecipes.Apply(MealPacked)");
+    public void Apply(MealUnpacked e)
+        => throw new NotImplementedException("TODO: BoxesWithRecipes.Apply(MealUnpacked)");
+}
+
+// ===== ShopFloor/Swaps/SwapMeal.cs =====
+using ShopFloor.Boxes;
+using Wolverine.Persistence.EventSourcing;
+
+namespace ShopFloor.Swaps;
+
+public record SwapMeal(Guid BoxId, Guid RetiredRecipeId);
+
+public record MealSwapped(Guid BoxId, Guid RetiredRecipeId);
+
+public static class SwapMealHandler
+{
+    public static MealSwapped? Handle(SwapMeal command, [WriteModel] Box box)
+    {
+        throw new NotImplementedException(
+            "TODO: Swap Retired Meal -- return new MealSwapped(...); or null to record nothing");
+    }
+}
+
+// ===== ShopFloor/Swaps/SwapRetiredMeal.cs =====
+using ShopFloor.Recipes;
+
+namespace ShopFloor.Swaps;
+
+public static class RecipeRetiredHandler
+{
+    public static IEnumerable<SwapMeal> Handle(RecipeRetired recipeRetired)
+    {
+        // TODO: read the BoxesWithRecipes: query it in a Load method on this class, or give RecipeRetired a BoxesWithRecipesId for [Entity]
+        throw new NotImplementedException(
+            "TODO: Swap Retired Meal -- return one SwapMeal per item on the automation's to-do list: " +
+            "toDo.Select(item => new SwapMeal(...))");
+    }
+}
+
+// ===== global.json =====
+{
+  "test": {
+    "runner": "Microsoft.Testing.Platform"
+  }
+}
+
+// ===== notices =====
+⚠ WARN Recipe (aggregate): no slice declares .StartsStream<Recipe>(), so every slice against Recipe was scaffolded to append to a stream that must exist already. Stream starts are never inferred: declare .StartsStream<Recipe>() on the slice that starts it and scaffold again.
+WROTE Dispatch/DispatchBox.cs -- Dispatch Box: DispatchBoxHandler appended to the file that declares DispatchBox.
+WROTE Dispatch/BoxSealedHandler.cs -- Dispatch Box: scaffolded. BoxSealedHandler reacts to BoxSealed by issuing DispatchBox, and DispatchBoxHandler decides.
+WROTE Boxes/BoxContentsEndpoint.cs -- GET /api/boxes/{boxId}: scaffolded.
+WROTE Boxes/OpenBox.cs -- OpenBox: OpenBoxEndpoint appended to the file that declares OpenBox.
+WROTE Boxes/PackMeal.cs -- PackMeal: 2 guard(s) written for the declared refusals "The box already holds four meals", "The recipe is sold out" -- each refuses with its message in place as a ProblemDetails; the rule behind each is a TODO.
+WROTE Boxes/PackMeal.cs -- PackMeal: PackMealEndpoint appended to the file that declares PackMeal. Triggered by a person (TriggerKind.Human), so it is scaffolded as the HTTP endpoint a screen posts to, at the route write-specs --acts board posts to; declare .TriggeredBy(TriggerKind.MessageHandler) instead for a message handler the UI sends.
+WROTE Recipes/RecipeStockReported.cs -- Recipe Stock Reported: RecipeStockReportedHandler appended to the file that declares RecipeStockReported.
+EDIT Recipe Stock Reported: the handler takes RecipeStockReported in, but the listener that receives it from Kitchen is not generated. Listen where it arrives and name the system, e.g. opts.ListenToKafkaTopic("...").ExternalSystem("Kitchen"). If Kitchen is not a Wolverine application, choose how its messages are read (ReceiveRawJson<RecipeStockReported>(), CloudEvents, NServiceBus or MassTransit interop) before wiring it.
+WROTE Boxes/SealBox.cs -- SealBox: 1 guard(s) written for the declared refusals "The box is empty" -- each refuses with its message in place as a ProblemDetails; the rule behind each is a TODO.
+WROTE Boxes/SealBox.cs -- SealBox: SealBoxEndpoint appended to the file that declares SealBox.
+⚠ WARN Swaps/SwapRetiredMeal.cs -- Swap Retired Meal: nothing the handler receives identifies the BoxesWithRecipes it reads, so [Entity] could not load it and it is not a parameter (Wolverine would refuse the handler with InvalidEntityLoadUsageException). An automation's todo list is a query over the read model: the handler says where to query it.
+WROTE Swaps/SwapMeal.cs -- Swap Retired Meal: SwapMealHandler appended to the file that declares SwapMeal.
+WROTE Swaps/SwapRetiredMeal.cs -- Swap Retired Meal: scaffolded. RecipeRetiredHandler reacts to RecipeRetired by issuing SwapMeal, and SwapMealHandler decides.
+WROTE Boxes/UnpackMeal.cs -- UnpackMeal: UnpackMealEndpoint appended to the file that declares UnpackMeal.
+WROTE Boxes/Box.cs -- ShopFloor.Boxes.Box (aggregate): added public void Apply(BoxOpened e); public void Apply(BoxDispatched e); public void Apply(DispatchFailed e); public void Apply(MealPacked e); public void Apply(BoxSealed e); public void Apply(MealSwapped e); public void Apply(MealUnpacked e) to the existing aggregate.
+WROTE Boxes/BoxContents.cs -- ShopFloor.Boxes.BoxContents (view): added public void Apply(BoxOpened e); public void Apply(MealPacked e); public void Apply(MealUnpacked e); public void Apply(MealSwapped e) to the existing view.
+EDIT Boxes/BoxContents.cs -- BoxContents (view): register the view as a live aggregation (as the model declares): opts.Projections.LiveStreamAggregation<BoxContents>(). Until a projection of it is registered, the model sees no code behind its slice.
+WROTE Swaps/BoxesWithRecipes.cs -- ShopFloor.Swaps.BoxesWithRecipes (view): added public void Apply(MealPacked e); public void Apply(MealUnpacked e) to the existing view.
+EDIT Swaps/BoxesWithRecipes.cs -- BoxesWithRecipes (view): register the view with the event store as an Inline single-stream projection (the automation 'Swap Retired Meal' reads it, so it must be current in the transaction that appends the events): opts.Projections.Snapshot<BoxesWithRecipes>(SnapshotLifecycle.Inline). Until a projection of it is registered, the model sees no code behind its slice.
+WROTE Recipes/Recipe.cs -- ShopFloor.Recipes.Recipe (aggregate): added public void Apply(StockCounted e) to the existing aggregate.
+WROTE Recipes/RecipeStock.cs -- ShopFloor.Recipes.RecipeStock (view): added public void Apply(StockCounted e) to the existing view.
+EDIT Recipes/RecipeStock.cs -- RecipeStock (view): register the view with the event store as an Async single-stream projection (as the model declares): opts.Projections.Snapshot<RecipeStock>(SnapshotLifecycle.Async). Until a projection of it is registered, the model sees no code behind its slice.
+WROTE ../ShopFloor.Specs/Boxes/BoxContents.cs -- BoxContents: pending specification 'BoxContents/box contents' for the declared slice.
+WROTE ../ShopFloor.Specs/Swaps/BoxesWithRecipes.cs -- BoxesWithRecipes: pending specification 'BoxesWithRecipes/boxes with recipes' for the declared slice.
+WROTE ../ShopFloor.Specs/Dispatch/DispatchBox.cs -- Dispatch Box: pending specification 'Dispatch Box/dispatch box' for the declared slice.
+WROTE ../ShopFloor.Specs/Dispatch/DispatchBox.cs -- Dispatch Box: pending specification 'Dispatch Box/dispatch failed' for the declared slice.
+WROTE ../ShopFloor.Specs/Boxes/GETApiBoxesBoxId.cs -- GET /api/boxes/{boxId}: pending specification 'GET /api/boxes/{boxId}/get api boxes box id' for the declared slice.
+WROTE ../ShopFloor.Specs/Boxes/OpenBox.cs -- OpenBox: pending specification 'OpenBox/open box' for the declared slice.
+WROTE ../ShopFloor.Specs/Boxes/PackMeal.cs -- PackMeal: pending specification 'PackMeal/pack meal' for the declared slice.
+WROTE ../ShopFloor.Specs/Boxes/PackMeal.cs -- PackMeal: pending specification 'PackMeal/the box already holds four meals' for the declared refusal "The box already holds four meals".
+WROTE ../ShopFloor.Specs/Boxes/PackMeal.cs -- PackMeal: pending specification 'PackMeal/the recipe is sold out' for the declared refusal "The recipe is sold out".
+WROTE ../ShopFloor.Specs/Recipes/RecipeStockReported.cs -- Recipe Stock Reported: pending specification 'Recipe Stock Reported/recipe stock reported' for the declared slice.
+WROTE ../ShopFloor.Specs/Recipes/RecipeStock.cs -- RecipeStock: pending specification 'RecipeStock/recipe stock' for the declared slice.
+WROTE ../ShopFloor.Specs/Boxes/SealBox.cs -- SealBox: pending specification 'SealBox/seal box' for the declared slice.
+WROTE ../ShopFloor.Specs/Boxes/SealBox.cs -- SealBox: pending specification 'SealBox/the box is empty' for the declared refusal "The box is empty".
+WROTE ../ShopFloor.Specs/Swaps/SwapRetiredMeal.cs -- Swap Retired Meal: pending specification 'Swap Retired Meal/swap retired meal' for the declared slice.
+WROTE ../ShopFloor.Specs/Boxes/UnpackMeal.cs -- UnpackMeal: pending specification 'UnpackMeal/unpack meal' for the declared slice.
+WROTE ../ShopFloor.Specs/GlobalUsings.cs -- spec project: the spec project's global usings.
+WROTE ../ShopFloor.Specs/TestSupport.cs -- spec project: the fixture and the base specification classes; it starts the application's own host through Alba.
+WROTE ../ShopFloor.Specs/ShopFloor.Specs.csproj -- spec project: the spec project, on xunit.v3 and Microsoft.Testing.Platform; the directory had none.
+WROTE ../ShopFloor.Specs/AssemblyAttributes.cs -- spec project: written with the spec project.
+WROTE ../global.json -- spec project: written with the spec project.
+WROTE ../ShopFloor.slnx -- spec project: added the spec project, ShopFloor.Specs.csproj, to ShopFloor.slnx.
+EDIT ../ShopFloor.Specs/TestSupport.cs -- spec project: the application listens to or publishes on TCP Sockets, which the test host stubs out with DisableAllExternalWolverineTransports() so the specifications need no broker. Remove that line in TestSupport.cs to run them against a real broker, and track the messages that go out to it with IncludeExternalTransports().

@@ -162,10 +162,17 @@ public static class WolverineOptionsFisherExtensions
             expression.Services.AddSingleton<IProjectionCoordinator>(s =>
                 s.GetRequiredService<WolverineProjectionCoordinator>());
 
+            // GH-6605: and JasperFx's base interface, the one store-agnostic callers resolve (Bobcat's ResetAsync,
+            // CritterWatch)
+            expression.Services.AddSingleton<JasperFx.Events.Daemon.IProjectionCoordinator>(s =>
+                s.GetRequiredService<WolverineProjectionCoordinator>());
+
             // Fisher's Solo mode hosts its own daemon as JasperFx's IProjectionCoordinator, and Wolverine's agents
-            // would run the same projections against the same SQLite file beside it.
+            // would run the same projections against the same SQLite file beside it. Wolverine's own coordinator is
+            // registered under that interface too (GH-6605), so it is the one registration that does not count.
             ManagedDistributionDaemonModeValidator.Register(expression.Services, s =>
-                s.GetServices<JasperFx.Events.Daemon.IProjectionCoordinator>().Any()
+                s.GetServices<JasperFx.Events.Daemon.IProjectionCoordinator>()
+                    .Any(x => x is not Wolverine.Persistence.EventSourcing.Distribution.WolverineProjectionCoordinator)
                     ? FisherDaemonConflict.MessageFor("Fisher's async daemon")
                     : null);
         }

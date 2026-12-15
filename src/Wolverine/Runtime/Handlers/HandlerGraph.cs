@@ -59,6 +59,10 @@ public partial class HandlerGraph : ICodeFileCollectionWithServices, IWithFailur
 
     private bool _hasCompiled;
 
+    // GH-6630. Whether Compile() has run, either at startup or on a host that is built but never started (the code file
+    // collections resolved by describe-event-model, write-specs and scaffold)
+    internal bool HasCompiled => _hasCompiled;
+
     private bool _hasGrouped;
 
     private object _messageTypesLock = new();

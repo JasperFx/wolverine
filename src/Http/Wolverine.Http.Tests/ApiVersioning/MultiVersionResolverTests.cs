@@ -129,7 +129,7 @@ public class MultiVersionResolverTests
     {
         var method = MethodOf<ClassWithMissingMapToHandler>(nameof(ClassWithMissingMapToHandler.Handle));
 
-        var ex = Should.Throw<InvalidOperationException>(() => ApiVersionResolver.ResolveVersions(method));
+        var ex = Should.Throw<InvalidApiVersioningException>(() => ApiVersionResolver.ResolveVersions(method));
         ex.Message.ShouldContain("MapToApiVersion");
         ex.Message.ShouldContain("ClassWithMissingMapToHandler");
         ex.Message.ShouldContain("3.0");
@@ -141,7 +141,7 @@ public class MultiVersionResolverTests
     {
         var method = MethodOf<MapToWithoutClassHandler>(nameof(MapToWithoutClassHandler.Handle));
 
-        var ex = Should.Throw<InvalidOperationException>(() => ApiVersionResolver.ResolveVersions(method));
+        var ex = Should.Throw<InvalidApiVersioningException>(() => ApiVersionResolver.ResolveVersions(method));
         ex.Message.ShouldContain("MapToApiVersion");
         ex.Message.ShouldContain("MapToWithoutClassHandler");
     }
@@ -151,7 +151,7 @@ public class MultiVersionResolverTests
     {
         var method = MethodOf<BothApiVersionAndMapToHandler>(nameof(BothApiVersionAndMapToHandler.Handle));
 
-        var ex = Should.Throw<InvalidOperationException>(() => ApiVersionResolver.ResolveVersions(method));
+        var ex = Should.Throw<InvalidApiVersioningException>(() => ApiVersionResolver.ResolveVersions(method));
         ex.Message.ShouldContain("[ApiVersion]");
         ex.Message.ShouldContain("[MapToApiVersion]");
     }

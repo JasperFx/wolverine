@@ -57,9 +57,12 @@ public class fisher_managed_event_subscription_distribution_5094 : IAsyncLifetim
         _host.Services.GetServices<IEventSubscriptionAgentFamily>().ShouldHaveSingleItem();
         _host.Services.GetServices<IAgentFamily>().OfType<EventSubscriptionAgentFamily>().ShouldHaveSingleItem();
 
-        // Wolverine runs the daemon, not Fisher's own hosted service
-        _host.Services.GetServices<IProjectionCoordinator>().ShouldBeEmpty();
-        _host.Services.GetRequiredService<FisherCoordinator>().GetType().Name.ShouldBe("WolverineProjectionCoordinator");
+        // Wolverine runs the daemon, not Fisher's own hosted service. GH-6605: JasperFx's coordinator interface resolves
+        // to Wolverine's one coordinator, so store-agnostic callers (Bobcat's ResetAsync) pause it; nothing else is there
+        var wolverine = _host.Services.GetRequiredService<FisherCoordinator>();
+        wolverine.GetType().Name.ShouldBe("WolverineProjectionCoordinator");
+        _host.Services.GetServices<IProjectionCoordinator>().ShouldHaveSingleItem().ShouldBeSameAs(wolverine);
+        _host.Services.GetServices<IHostedService>().OfType<IProjectionCoordinator>().ShouldBeEmpty();
     }
 
     [Fact]

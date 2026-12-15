@@ -1410,7 +1410,7 @@ WolverineFx does not reference it, so an application that wants those filters re
 JasperFx:
 
 ```xml
-<PackageReference Include="JasperFx.DynamicLinq" Version="3.25.0" />
+<PackageReference Include="JasperFx.DynamicLinq" Version="3.27.0" />
 ```
 
 There is nothing to register: JasperFx finds the engine when the package is deployed with the application. Without it,

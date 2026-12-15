@@ -145,13 +145,15 @@ public class SubscriberConfiguration<T, TEndpoint> : DelayedEndpointConfiguratio
 
     public T Named(string name)
     {
-        add(e => e.EndpointName = name);
+        // GH-6622: metadata only, so an unstarted host (describe-event-model) sees it too
+        applyImmediately(e => e.EndpointName = name);
         return this.As<T>();
     }
 
     public T ExternalSystem(string name)
     {
-        add(e => e.ExternalSystemName = name);
+        // GH-6603: metadata only, so an unstarted host (describe-event-model) sees it too
+        applyImmediately(e => e.ExternalSystemName = name);
         return this.As<T>();
     }
 

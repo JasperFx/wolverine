@@ -151,7 +151,7 @@ public class kestrel_backed_request_bodies : IAsyncLifetime
     }
 
     [Fact]
-    public async Task an_optional_body_sent_chunked_with_zero_bytes_is_a_400()
+    public async Task an_optional_body_sent_chunked_with_zero_bytes_is_a_422()
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/kestrel/optional-body")
         {
@@ -165,7 +165,8 @@ public class kestrel_backed_request_bodies : IAsyncLifetime
         // Kestrel says CanHaveBody for a chunked request, so this is an EMPTY body rather than a missing
         // one: it is read, there is no JSON in it, and the answer is the 400 minimal APIs give here.
         // GH-4935, question 1, decided as minimal API parity
-        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        // GH-6619: a 422 from Wolverine, where minimal APIs answer 400
+        response.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
     }
 
     [Fact]

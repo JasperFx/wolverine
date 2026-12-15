@@ -17,6 +17,7 @@ using Wolverine.Runtime.Agents;
 using Wolverine.Runtime.Batching;
 using Wolverine.Runtime.Handlers;
 using Wolverine.Runtime.Partitioning;
+using Wolverine.Runtime.Routing;
 using Wolverine.Runtime.Scheduled;
 using Wolverine.Runtime.Serialization;
 using Wolverine.Runtime.WorkerQueues;
@@ -1495,9 +1496,8 @@ public partial class WolverineRuntime
         }
     }
 
-    private void discoverListenersFromConventions()
+    private List<Type> conventionallyRoutedMessageTypes()
     {
-        // Let any registered routing conventions discover listener endpoints
         var handledMessageTypes = Handlers.Groups.Select(x => x.MessageType).ToList();
 
         // Include batch element types so that conventional routing creates listeners for
@@ -1509,6 +1509,49 @@ public partial class WolverineRuntime
                 handledMessageTypes.Add(batch.ElementType);
             }
         }
+
+        return handledMessageTypes;
+    }
+
+    /// <summary>
+    /// GH-6630. <c>describe-event-model</c>, <c>write-specs</c> and <c>scaffold</c> build the host and never start it,
+    /// so the listeners (and sender subscriptions) a broker routing convention creates at startup -- RabbitMQ, Azure
+    /// Service Bus, Amazon SQS or GCP Pub/Sub <c>UseConventionalRouting()</c> -- never existed there, and the Event
+    /// Model had no inbound edge, external system or binding for the messages that arrive through them. This runs the
+    /// same discovery the start does, for the conventions known to only create and configure endpoint objects, so the
+    /// endpoints exist on the unstarted host as they would on a started one. It opens no broker connection and builds
+    /// no sending agent: no transport is initialized and no endpoint is compiled. Nothing on a started host, nor on a
+    /// host whose external transports are stubbed or that runs as a mediator only -- the start discovers none there
+    /// either. The discovery is idempotent, so a host started after this still discovers each listener once.
+    /// Needs the handler graph compiled, as the Event Model itself does.
+    /// </summary>
+    internal void DiscoverConventionalEndpointsForDescription()
+    {
+        if (_hasStarted || Options.ExternalTransportsAreStubbed || !Handlers.HasCompiled) return;
+        if (Options.Durability.Mode == DurabilityMode.MediatorOnly) return;
+
+        var conventions = Options.RoutingConventions.OfType<IDiscoversEndpointsWithoutTheBroker>().ToArray();
+        if (conventions.Length == 0) return;
+
+        var handledMessageTypes = conventionallyRoutedMessageTypes();
+
+        // In the order the start runs them: every convention's listeners, then every convention's senders
+        foreach (var convention in conventions)
+        {
+            convention.DiscoverListeners(this, handledMessageTypes);
+        }
+
+        foreach (var convention in conventions)
+        {
+            convention.PreregisterSenders(handledMessageTypes, this);
+        }
+    }
+
+    private void discoverListenersFromConventions()
+    {
+        // Let any registered routing conventions discover listener endpoints
+        var handledMessageTypes = conventionallyRoutedMessageTypes();
+
         if (!Options.ExternalTransportsAreStubbed)
         {
             foreach (var routingConvention in Options.RoutingConventions)

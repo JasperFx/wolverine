@@ -57,3 +57,13 @@ public interface IMessageRoutingConvention
 }
 
 #endregion
+
+/// <summary>
+///     GH-6630. Marks a routing convention whose <see cref="IMessageRoutingConvention.DiscoverListeners" /> and
+///     <see cref="IMessageRoutingConvention.PreregisterSenders" /> only create and configure endpoint objects -- no
+///     broker connection, no sending agent -- and are idempotent, so a host that is built but never started
+///     (<c>describe-event-model</c>, <c>write-specs</c>, <c>scaffold</c>) can run them to describe the conventional
+///     listeners the started host would have. The built-in <c>MessageRoutingConvention&lt;,,,&gt;</c> base class is one;
+///     a custom <see cref="IMessageRoutingConvention" /> is not run on that path, since nothing says it is safe to.
+/// </summary>
+internal interface IDiscoversEndpointsWithoutTheBroker : IMessageRoutingConvention;

@@ -662,31 +662,21 @@ And then let it write:
 dotnet run -- scaffold
 ```
 
-The scaffold uses the same `Features/{Chapter}/` layout and `{Root}.{Chapter}` namespaces that the board import writes,
-so an implementation lands right next to its command. `ConfirmAppointment` is triggered by a person at a screen
-(`TriggerKind.Human`), so in an application that maps Wolverine.HTTP endpoints, as this one does, it is written as the
-HTTP endpoint the screen posts to, added to the end of `Features/BookingAppointments/ConfirmAppointment.cs`:
+The scaffold writes each new file beside the chapter's types it finds in the application, and falls back to the same
+`Features/{Chapter}/` layout and `{Root}.{Chapter}` namespaces that the board import writes, so an implementation lands
+right next to its command. `ConfirmAppointment` is triggered by a person at a screen (`TriggerKind.Human`), so in an
+application that maps Wolverine.HTTP endpoints, as this one does, it is written as the HTTP endpoint the screen posts
+to, added to the end of `Features/BookingAppointments/ConfirmAppointment.cs`:
 
 ```csharp
-// Scaffolded by `wolverine scaffold` from the declared Event Model slice 'ConfirmAppointment'.
-// It is yours now: the scaffold never writes to this class again.
 public static class ConfirmAppointmentEndpoint
 {
-    public static ProblemDetails Validate(ConfirmAppointment command, Appointment appointment)
-    {
-        // TODO: the guards your specifications describe. Return a ProblemDetails to refuse the request.
-        return WolverineContinue.NoProblems;
-    }
-
     [WolverinePost("/api/confirm-appointment")]
     [EmptyResponse]
     public static AppointmentConfirmed? Post(ConfirmAppointment command, [WriteModel] Appointment appointment)
     {
-        // Fill this in and delete the throw -- the shape is:
-        //     return new AppointmentConfirmed(...);   // or null when there is nothing to record
-        // If the stream may not exist yet, make the parameter Appointment?
-        // -- [WriteModel] then does not require it
-        throw new NotImplementedException("TODO: ConfirmAppointment");
+        throw new NotImplementedException(
+            "TODO: ConfirmAppointment -- return new AppointmentConfirmed(...); or null to record nothing");
     }
 }
 ```
@@ -695,9 +685,13 @@ A few things to note about what the scaffold does:
 
 * The skeletons are always in Wolverine's store-agnostic style using `[WriteModel]`, `StartStream`, `EventsToAppend` and
   `IStorageAction<T>`, so the same code runs on Marten, Polecat, Fisher or the in-memory prototyping store
-* Method bodies throw `NotImplementedException`, so a slice nobody has filled in yet never stops the rest of the
-  application from compiling
+* Every placeholder throws `NotImplementedException` with the shape to write in its message, `Apply` methods included,
+  so a slice nobody has filled in yet never stops the rest of the application from compiling, and a specification over
+  it fails loudly
+* A `Validate` method is written only when the slice declares a refusal with `Refuses("...")`, one guard per reason
 * An existing aggregate or view gets the `Apply` methods it's missing added to the end of its class
+* Stream starts are never inferred: when no slice declares `.StartsStream<Appointment>()`, the report opens with a
+  `stream-start-undeclared` warning naming the slice that most likely starts the stream
 * When a slice works against more than one stream, say it decides against `Lead` and starts an `Account` stream, say
   which stream each event goes to with `.Emits<LeadConvertedToAccount>().OnStream<Lead>()`. Without that, an event
   goes to the one aggregate that already has an `Apply` or `Create` for it, and an event nothing settles gets no

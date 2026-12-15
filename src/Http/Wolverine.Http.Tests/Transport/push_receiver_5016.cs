@@ -75,7 +75,7 @@ public class push_receiver_5016
         builder.Host.UseWolverine();
         var app = builder.Build();
 
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidWolverineHttpConfigurationException>(() =>
             app.MapWolverinePushReceiver("/_wolverine/push/orders", new FakePubsubPushMapper(), _ => { }));
         ex.Message.ShouldContain("authorization decision");
     }

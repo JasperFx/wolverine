@@ -98,6 +98,13 @@ public static class EmlangSpecWriter
     /// <summary>The spec project's global usings, so each specification file holds only its specification.</summary>
     public const string GlobalUsingsFile = "GlobalUsings.cs";
 
+    /// <summary>
+    /// GH-6605. The store value (<c>--store</c>, or what <c>wolverine scaffold</c> reads from the host) for an event store
+    /// whose projections Wolverine runs as agents (<c>UseWolverineManagedEventSubscriptionDistribution</c>), so the test
+    /// host names no store-side daemon.
+    /// </summary>
+    public const string WolverineManagedStore = "wolverine";
+
     /// <param name="board">
     /// The board the model was imported from, whose steps declare streams and identities and whose tests the
     /// import may have attached to no slice; null for a model a reader lowered itself (a dcb.events Playground
@@ -174,17 +181,53 @@ public static class EmlangSpecWriter
     public static GeneratedSpecs WriteSkeletons(ImportedEventModel model,
         IReadOnlyDictionary<CuratedSlice, IReadOnlyList<ScenarioModel>> scenarios, IReadOnlyList<string> appNamespaces, string ns,
         string? specsNamespace, string? store, IReadOnlyCollection<string> stringKeyedStreams)
+        => WriteSkeletons(model, scenarios, appNamespaces, ns, specsNamespace, store,
+            new SkeletonOptions { StringKeyedStreams = stringKeyedStreams });
+
+    /// <inheritdoc cref="WriteSkeletons(ImportedEventModel, IReadOnlyDictionary{CuratedSlice, IReadOnlyList{ScenarioModel}}, IReadOnlyList{string}, string, string?, string?)"/>
+    /// <param name="options">What else <c>scaffold</c> knows about the application (GH-6509, GH-6621).</param>
+    public static GeneratedSpecs WriteSkeletons(ImportedEventModel model,
+        IReadOnlyDictionary<CuratedSlice, IReadOnlyList<ScenarioModel>> scenarios, IReadOnlyList<string> appNamespaces, string ns,
+        string? specsNamespace, string? store, SkeletonOptions options)
         => write(null, model, ns, specsNamespace, store, StrongTypedIds.None, ActStyle.Board,
-            new Skeletons(scenarios, appNamespaces, stringKeyedStreams.ToHashSet(StringComparer.Ordinal)), CodeDeclarations.None);
+            new Skeletons(scenarios, appNamespaces, options.StringKeyedStreams.ToHashSet(StringComparer.Ordinal),
+                options.SingleStreamViews.ToHashSet(StringComparer.Ordinal), options.ExternalTransports), CodeDeclarations.None);
 
     /// <summary>
-    /// What turns the writer to pending skeletons (GH-6009): the scenarios, the namespaces their types are in, and the
-    /// streams keyed by a string (GH-6509).
+    /// What <c>scaffold --pending-specs</c> knows about the application beyond the model, for the skeletons it writes.
+    /// </summary>
+    public sealed record SkeletonOptions
+    {
+        /// <summary>
+        /// GH-6509: the streams, by aggregate name, the application keys by a string. Each is arranged with a string literal;
+        /// every other stream keeps its <c>Guid.CreateVersion7()</c>.
+        /// </summary>
+        public IReadOnlyCollection<string> StringKeyedStreams { get; init; } = [];
+
+        /// <summary>
+        /// GH-6621 (GH-6610): the views, by name, projected from one stream and keyed by its id. A specification reads one
+        /// with <c>ThenSingleReadModel&lt;T&gt;()</c> -- <c>FetchLatest</c> on the scenario's stream -- which works whatever
+        /// the view's lifecycle, a live aggregation included.
+        /// </summary>
+        public IReadOnlyCollection<string> SingleStreamViews { get; init; } = [];
+
+        /// <summary>
+        /// GH-6621 (GH-6610): the external transports the application listens to or publishes on, by name. The test host
+        /// still stubs them out, and says when to stop.
+        /// </summary>
+        public IReadOnlyList<string> ExternalTransports { get; init; } = [];
+    }
+
+    /// <summary>
+    /// What turns the writer to pending skeletons (GH-6009): the scenarios, the namespaces their types are in, the
+    /// streams keyed by a string (GH-6509), the single-stream views and the external transports (GH-6621).
     /// </summary>
     private sealed record Skeletons(
         IReadOnlyDictionary<CuratedSlice, IReadOnlyList<ScenarioModel>> Scenarios,
         IReadOnlyList<string> Namespaces,
-        IReadOnlySet<string> StringKeyedStreams);
+        IReadOnlySet<string> StringKeyedStreams,
+        IReadOnlySet<string> SingleStreamViews,
+        IReadOnlyList<string> ExternalTransports);
 
     /// <summary>The command a generated file says it came from.</summary>
     private static string toolOf(Skeletons? skeletons) => skeletons is null ? "`write-specs`" : "`scaffold --pending-specs`";
@@ -208,7 +251,8 @@ public static class EmlangSpecWriter
         var context = new Context(model, identities, acts)
         {
             Skeleton = skeletons is not null, Declared = declared, Board = board,
-            StringKeyedStreams = skeletons?.StringKeyedStreams ?? new HashSet<string>()
+            StringKeyedStreams = skeletons?.StringKeyedStreams ?? new HashSet<string>(),
+            SingleStreamViews = skeletons?.SingleStreamViews ?? new HashSet<string>()
         };
         context.Declare(model);
         if (board is not null) context.Declare(board);
@@ -238,7 +282,9 @@ public static class EmlangSpecWriter
             // view), and C# refuses a member named for its enclosing type (CS0542). The class name is
             // not part of the identity, [BobcatFeature] is, so the class gives way, never the method.
             var methodNames = scenarios.Select(x => MethodName(x.Model.Name)).ToHashSet(StringComparer.Ordinal);
-            var classCandidate = FeatureClassName(slice.Name);
+
+            // GH-6621: a skeleton's class is {slice}_specs
+            var classCandidate = skeletons is null ? FeatureClassName(slice.Name) : SkeletonClassName(slice.Name);
             if (methodNames.Contains(classCandidate)) classCandidate += "_feature";
             var className = unique(classNames, classCandidate);
             features++;
@@ -286,7 +332,8 @@ public static class EmlangSpecWriter
 
             writer.FinishBlock();
 
-            var fileName = CSharpModelWriter.Identifiers.Sanitize(slice.Name);
+            // GH-6621: a skeleton's file is named as scaffold names the slice's own, GET /api/carts/{id} -> GETApiCartsId
+            var fileName = skeletons is null ? CSharpModelWriter.Identifiers.Sanitize(slice.Name) : SliceScaffolder.IdentifierFor(slice.Name);
             bodies.Add((ModelLayout.ChapterFolder(slice.Chapter), fileName.Length == 0 ? className : fileName, writer.Code()));
         }
 
@@ -349,7 +396,7 @@ public static class EmlangSpecWriter
         var files = new List<GeneratedFile>
         {
             new(GlobalUsingsFile, writeGlobalUsings(appNamespaces, context, skeletons)),
-            new(TestSupportFile, writeTestSupport(root, modelName, store, toolOf(skeletons)))
+            new(TestSupportFile, writeTestSupport(root, modelName, store, toolOf(skeletons), skeletons))
         };
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { GlobalUsingsFile, TestSupportFile };
         foreach (var (chapter, fileName, body) in bodies)
@@ -378,8 +425,8 @@ public static class EmlangSpecWriter
         switch (test.Status)
         {
             case var _ when skeleton:
-                // GH-6009: no example gave the steps a value, so it cannot pass yet whatever the code does
-                writer.WriteLine("// Declared in the event model with no example behind it yet: give the steps their values, then make it a [Fact]");
+                // GH-6009: no example gave the steps a value, so it cannot pass yet whatever the code does. GH-6621: the
+                // attribute says it, once
                 writer.WriteLine("[BobcatSpec(Pending = true)]");
                 break;
             case ScenarioStatus.Pending:
@@ -454,10 +501,13 @@ public static class EmlangSpecWriter
     private static string writeSpecFile(string ns, string body, bool skeleton)
     {
         var builder = new StringBuilder();
-        builder.Append(skeleton
-            ? "// Scaffolded by `scaffold --pending-specs` (WolverineFx.Bobcat.EventModel) from the declared Event Model. It is yours now: nothing regenerates it.\n"
-            : "// Generated by `write-specs` (WolverineFx.Bobcat.EventModel) from the model's examples. Nothing regenerates it.\n");
-        builder.Append('\n');
+
+        // GH-6621: no banner on what the scaffold writes
+        if (!skeleton)
+        {
+            builder.Append("// Generated by `write-specs` (WolverineFx.Bobcat.EventModel) from the model's examples. Nothing regenerates it.\n");
+            builder.Append('\n');
+        }
         builder.Append($"namespace {ns};\n");
         builder.Append('\n');
         builder.Append(body.TrimEnd('\n', '\r'));
@@ -507,6 +557,9 @@ public static class EmlangSpecWriter
         return name.Contains('_') ? name : name + "_slice";
     }
 
+    /// <summary>GH-6621. A pending skeleton's class name: the slice in snake case, then <c>_specs</c>.</summary>
+    public static string SkeletonClassName(string slice) => snake(slice) + "_specs";
+
     /// <summary>A test's method name: snake case.</summary>
     public static string MethodName(string test) => snake(test);
 
@@ -524,22 +577,17 @@ public static class EmlangSpecWriter
     private static string writeGlobalUsings(IReadOnlyList<string> appNamespaces, Context context, Skeletons? skeletons)
     {
         var builder = new StringBuilder();
-        builder.Append($"// Generated by {toolOf(skeletons)} (WolverineFx.Bobcat.EventModel). Nothing regenerates this file.\n");
-        builder.Append("//\n");
+
+        // GH-6621: no banner, and none of the stale words about pending skeletons, on what the scaffold writes
         if (skeletons is null)
         {
+            builder.Append($"// Generated by {toolOf(skeletons)} (WolverineFx.Bobcat.EventModel). Nothing regenerates this file.\n");
+            builder.Append("//\n");
             builder.Append("// The specifications hold one test per example in the model, each value a partial object that\n");
             builder.Append("// names only what the example names. Run the import again and it adds a specification for each\n");
             builder.Append("// new example, without touching the ones here.\n");
+            builder.Append('\n');
         }
-        else
-        {
-            builder.Append("// The specifications are pending skeletons, one per declared slice with no specification yet and one\n");
-            builder.Append("// per refusal it declares: the steps name their types and no values. A slice that has a specification\n");
-            builder.Append("// is never written to again.\n");
-        }
-
-        builder.Append('\n');
 
         var namespaces = new List<string> { "System", "System.Threading.Tasks", "Bobcat", "Bobcat.Xunit", "Wolverine.Bobcat", "Wolverine.Bobcat.Http", "Xunit" };
         if (context.UsesProblemDetails) namespaces.Add("Microsoft.AspNetCore.Mvc");
@@ -565,14 +613,28 @@ public static class EmlangSpecWriter
     /// <c>IEventStore</c>, and <c>ResetAsync</c> resets every event store the host registers. Only how
     /// the store's async daemon runs differs, which <paramref name="store"/> decides. A slice whose act is
     /// an HTTP request or a query gets the second base class, over <c>WolverineHttpSpec</c> (GH-6004).
+    /// <para>
+    /// GH-6605: <see cref="WolverineManagedStore"/> is a store whose projections Wolverine runs as agents
+    /// (<c>UseWolverineManagedEventSubscriptionDistribution</c>). <c>RunWolverineInSoloMode()</c> is then the daemon
+    /// choice: managed distribution runs every projection on the one node, and starts faster in Solo mode. The fixture
+    /// names no store-side daemon: <c>MartenDaemonModeIsSolo()</c> would register Marten's own coordinator over
+    /// Wolverine's, which Wolverine refuses at start.
+    /// </para>
     /// </remarks>
-    private static string writeTestSupport(string ns, string modelName, string? store, string tool = "`write-specs`")
+    private static string writeTestSupport(string ns, string modelName, string? store, string tool = "`write-specs`", Skeletons? skeletons = null)
     {
         var daemon = store?.Trim().ToLowerInvariant() switch
         {
             "marten" => new[] { "// Marten's async daemon, in solo mode so projections run in this process", "services.MartenDaemonModeIsSolo();" },
             "polecat" => ["// Polecat's async daemon runs in solo mode where the application calls AddAsyncDaemon(DaemonMode.Solo)"],
             "fisher" => ["// Fisher's AddAsyncDaemon() already runs in solo mode"],
+            WolverineManagedStore =>
+            [
+                "// The event store's projections run as Wolverine agents (UseWolverineManagedEventSubscriptionDistribution):",
+                "// Wolverine in solo mode runs every one of them in this process. No store-side daemon here --",
+                "// MartenDaemonModeIsSolo() or AddAsyncDaemon(...) would compete with them, and Wolverine refuses the host",
+                "services.RunWolverineInSoloMode();"
+            ],
             null or "" =>
             [
                 "// For async projections, run the store's daemon in solo mode, in this process:",
@@ -580,12 +642,18 @@ public static class EmlangSpecWriter
                 "//   Polecat: AddAsyncDaemon(DaemonMode.Solo) where the application configures Polecat",
                 "//   Fisher:  AddAsyncDaemon() already runs in solo mode"
             ],
-            var other => throw new ArgumentOutOfRangeException(nameof(store), other, "The store is marten, polecat or fisher")
+            var other => throw new ArgumentOutOfRangeException(nameof(store), other, $"The store is marten, polecat, fisher or {WolverineManagedStore}")
         };
 
         using var writer = new SourceWriter();
-        writer.WriteLine($"// Generated by {tool} (WolverineFx.Bobcat.EventModel). Nothing regenerates this file.");
-        writer.BlankLine();
+
+        // GH-6621: no banner on what the scaffold writes
+        if (skeletons is null)
+        {
+            writer.WriteLine($"// Generated by {tool} (WolverineFx.Bobcat.EventModel). Nothing regenerates this file.");
+            writer.BlankLine();
+        }
+
         writer.WriteLine("using Alba;");
         if (store?.Trim().ToLowerInvariant() == "marten") writer.WriteLine("using Marten;");
         writer.WriteLine("using Wolverine;");
@@ -607,8 +675,19 @@ public static class EmlangSpecWriter
         writer.WriteLine("public async ValueTask InitializeAsync()");
         writer.WriteLine("    => Host = await AlbaHost.For<Program>(x => x.ConfigureServices(services =>");
         writer.WriteLine("    {");
+
+        // GH-6621 (GH-6610): the host talks to a broker, which the line below stubs out -- say so, and when to stop
+        if (skeletons?.ExternalTransports is { Count: > 0 } transports)
+        {
+            writer.WriteLine($"        // The application listens to or publishes on {string.Join(" and ", transports)}; this stubs them out, so the");
+            writer.WriteLine("        // specifications need no broker. Remove it to run them against a real one, and track what goes");
+            writer.WriteLine("        // out to it with IncludeExternalTransports()");
+        }
+
         writer.WriteLine("        services.DisableAllExternalWolverineTransports();");
-        writer.WriteLine("        services.RunWolverineInSoloMode();");
+
+        // GH-6605: a store Wolverine runs the projections of has the call in its daemon lines instead, as the daemon choice
+        if (store?.Trim().ToLowerInvariant() != WolverineManagedStore) writer.WriteLine("        services.RunWolverineInSoloMode();");
         writer.BlankLine();
         foreach (var line in daemon) writer.WriteLine("        " + line);
         writer.BlankLine();
@@ -671,6 +750,9 @@ public static class EmlangSpecWriter
         /// empty for a board, whose stubs and locals take their identity types from the board itself.
         /// </summary>
         public IReadOnlySet<string> StringKeyedStreams { get; init; } = new HashSet<string>();
+
+        /// <summary>GH-6621: the views a skeleton reads with <c>ThenSingleReadModel&lt;T&gt;()</c> (<see cref="SkeletonOptions.SingleStreamViews"/>).</summary>
+        public IReadOnlySet<string> SingleStreamViews { get; init; } = new HashSet<string>();
 
         /// <summary>
         /// The primitive a stream's key is minted as when no strong-typed identifier types it. A skeleton's is
@@ -933,6 +1015,9 @@ public static class EmlangSpecWriter
         private readonly Ref? _trigger;
         private readonly Ref? _foreign;
         private readonly Ref? _query;
+
+        // GH-6621: what a skeleton's GET reads, when it names it
+        private readonly string? _readBody;
         private readonly List<Ref> _emitted = [];
         private readonly List<(ReadModelOutcome Outcome, Ref Document, List<Ref> Rows)> _views = [];
         private readonly List<Refusal> _refusals = [];
@@ -985,6 +1070,10 @@ public static class EmlangSpecWriter
                     break;
                 case MessagePublished published:
                     _command = new Ref(EmlangElementKind.Command, published.Message, published.Values, raw(EmlangElementKind.Command, published.Message));
+                    break;
+                case HttpRequest { Method: var method, Body: { Length: > 0 } read } when context.Skeleton && method.Equals("GET", StringComparison.OrdinalIgnoreCase):
+                    // GH-6621: a skeleton's GET names what it reads, which is no command: a read appends nothing to expect
+                    _readBody = read;
                     break;
                 case HttpRequest http:
                     if (http.Body is { Length: > 0 } body)
@@ -1513,7 +1602,9 @@ public static class EmlangSpecWriter
             if (method == "GET")
             {
                 // A GET is a read: of the read model the example expects, else of what the body names
-                var read = _views.Count > 0 ? document(_views[0].Document.Label) : _command?.TypeName ?? "object";
+                var read = _views.Count > 0 ? document(_views[0].Document.Label)
+                    : _readBody is not null ? document(_readBody)
+                    : _command?.TypeName ?? "object";
                 _lines.Add($"var response = await WhenReading<{read}>({quote(template)}{arguments});");
                 return;
             }
@@ -1556,8 +1647,9 @@ public static class EmlangSpecWriter
                             ?? http.Values.FirstOrDefault(x => sameName(x.Key, name)).Value;
                 if (value is null && _context.Skeleton)
                 {
-                    // A skeleton has no example: the stream it arranged is the likeliest thing the route addresses
-                    values.Add(anyIdentity() ?? $"default /* TODO: {comment(name)} */");
+                    // A skeleton has no example: the stream it arranged is the likeliest thing the route addresses.
+                    // GH-6621: else a key of its own, never `default`
+                    values.Add(anyIdentity() ?? mint(_readBody is { } read ? TypeName(read) : EmlangImport.PascalName(name), "Guid"));
                     continue;
                 }
 
@@ -1809,6 +1901,13 @@ public static class EmlangSpecWriter
                 foreach (var emitted in _emitted.Where(x => !_context.Elements.Contains(x.TypeName))) _context.Elements.Add(emitted.TypeName);
                 _lines.Add($"ThenEvents({string.Join(", ", _emitted.Select(x => $"typeof({x.TypeName})"))});");
             }
+            else if (_emitted.Count > 0 && _context.Skeleton && _trigger is not null && !_emitted.Any(x => hasValues(x) || x.Tags.Count > 0))
+            {
+                // GH-6602: the same for an automation, whose events the command its trigger caused appends: each is
+                // read from the act's cascade by its type alone
+                foreach (var emitted in _emitted.Where(x => !_context.Elements.Contains(x.TypeName))) _context.Elements.Add(emitted.TypeName);
+                foreach (var emitted in _emitted) _lines.Add($"ThenCaused<{emitted.TypeName}>();");
+            }
             else if (_emitted.Count > 0)
             {
                 call(eventsVerb, _emitted.Select(partial).ToList(), ");");
@@ -1928,6 +2027,17 @@ public static class EmlangSpecWriter
                     var set = outcome.Match == MatchMode.Subset ? "Expect.Containing(" : "Expect.InAnyOrder(";
                     call($"await {store}ThenDocuments<{typeName}>({set}", rows.Select(partial).ToList(), "));");
                     return;
+            }
+
+            // GH-6621 (GH-6610): a skeleton's view projected from one stream, keyed by that stream's id, is read with
+            // FetchLatest on the scenario's stream -- whatever its lifecycle, where ThenReadModel<T>(id) loads a stored
+            // document and fails for a live aggregation
+            if (_context.Skeleton && _context.SingleStreamViews.Contains(typeName) && outcome.Shape == ReadModelShape.Single)
+            {
+                _lines.Add(!hasValues(view)
+                    ? $"await {store}ThenSingleReadModel<{typeName}>();"
+                    : rendered($"await {store}ThenSingleReadModel<{typeName}>(", partial(view), ");"));
+                return;
             }
 
             // No identity in the example: a singleton view, the only one of its type

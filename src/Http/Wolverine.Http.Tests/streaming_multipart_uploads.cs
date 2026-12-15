@@ -102,7 +102,7 @@ public class streaming_multipart_upload_guards
     [Fact]
     public void refuses_a_second_reader_of_the_body()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidHttpBindingException>(() =>
             HttpChain.ChainFor<MultipartReaderAndFormFile>(x => x.Post(null!, null!)));
 
         ex.Message.ShouldContain("file parameter 'file'");
@@ -128,7 +128,7 @@ public class streaming_multipart_upload_guards
     [Fact]
     public void refuses_a_get()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidHttpBindingException>(() =>
             HttpChain.ChainFor<MultipartReaderOnGet>(x => x.Get(null!)));
 
         ex.Message.ShouldContain("would return 404");

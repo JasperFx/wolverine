@@ -265,7 +265,7 @@ nothing itself, but when it relays to a handler with `bus.InvokeAsync()`, a conc
 transaction comes back out of `InvokeAsync()`. Before 7.2 that answered 500; it is now the same 409 ProblemDetails,
 and the endpoint's OpenAPI description lists the 409. Pass `ConflictMapping.IsTransactional` as the filter for the
 7.0 behaviour. A `GET` or `QUERY` endpoint that only reads is not transactional under `AutoApplyTransactions()` from
-7.2, so it gets no 409 either; see
+7.2, so its OpenAPI description lists no 409; see
 [Read-only HTTP Endpoints](/guide/durability/marten/transactional-middleware#read-only-http-endpoints).
 
 ```csharp
@@ -277,6 +277,47 @@ public static class ClaimEndpoint
     public static Task Post(ClaimSlot command, IMessageBus bus) => bus.InvokeAsync(command);
 }
 ```
+
+### A 409 from Any Endpoint <Badge type="tip" text="7.2" />
+
+The filter decides which endpoints handle a conflict in their own generated code and describe the 409 in OpenAPI. From
+7.2 a concurrency failure that escapes **any** other endpoint is answered with the same 409 ProblemDetails as well,
+rather than a 500: a `GET`, an endpoint that calls `SaveChangesAsync()` on a session it was given without being
+transactional, an endpoint calling a service that throws one. Every exception the mapping covers counts, along with:
+
+- `DcbConcurrencyException` and `SagaConcurrencyException`, which are `ConcurrencyException`s
+- EF Core's `DbUpdateConcurrencyException`, recognized by name since Wolverine.Http does not reference EF Core
+- an `AggregateException` made of nothing but these
+
+The ProblemDetails factory passed to `MapConcurrencyFailuresToConflict(toProblemDetails: ...)` shapes these 409s too.
+An endpoint with [error policies](#error-policies-on-http-endpoints) leaves the failure to them first, exactly as an endpoint under the
+filter does: a retry runs before the 409, and `Discard()` lets the exception go on up the pipeline. A response that has
+already started is left alone.
+
+The OpenAPI description lists the 409 `application/problem+json` on every endpoint that can write to a store
+(`ConflictMapping.CanWriteToAStore`), not only on the ones the filter selects. That covers an endpoint that:
+
+- is transactional
+- takes `IMessageBus` or `IMessageContext`
+- returns cascaded messages, side effects or storage actions
+- takes a session, a `DbContext` or another store service, or loads through `[Entity]`, an aggregate, a saga,
+  `[WriteModel]` or a DCB boundary
+
+A `GET` or `QUERY` that only reads, which `AutoApplyTransactions()` leaves without a transaction, lists no 409, and a
+409 the endpoint declares itself is not listed twice. An endpoint that touches no store, like one that throws a
+`ConcurrencyException` from its own code, still answers 409 but doesn't list it.
+
+To confine the 409 and its description to the filtered endpoints, as before 7.2, turn the rest off:
+
+```csharp
+app.MapWolverineEndpoints(opts =>
+{
+    // A concurrency failure outside the filter escapes as a 500 again
+    opts.AnswerConcurrencyFailuresOnEveryEndpoint = false;
+});
+```
+
+`DoNotMapConcurrencyFailuresToConflict()` and `RestoreV6Defaults()` turn the whole mapping off, this included.
 
 ### Retrying a Concurrency Failure Before Answering 409
 
@@ -641,7 +682,35 @@ rule.
 | `RespondWithProblemDetails(status)`                     | Answers with a `ProblemDetails` of that status.                                                                                           |
 | `RespondWith(e => TypedResults...)`                     | Answers with a typed result. The result type describes itself to OpenAPI.                                                                 |
 | `DeferToMessage()`, `[DeferToMessageOn]`                | Hands the request to a durable local queue as a message and answers 202 Accepted. See [deferring](#deferring-a-request-to-a-message).     |
-| Requeue, move to the error queue, scheduled retry, pausing a listener, `DoThenRetry()`, custom actions | Message handlers only. In the shared application-wide rules they are logged at Debug level and passed over for a request. Declared for HTTP, at the endpoint or in `MapWolverineEndpoints()`, they are refused at startup. So are `[ScheduleRetry]`, `[RequeueOn]` and `[MoveToErrorQueueOn]` on an endpoint. |
+| `MoveToErrorQueue()`, `[MoveToErrorQueueOn]` <Badge type="tip" text="7.2" /> | Declared for HTTP, on the endpoint or in `MapWolverineEndpoints()`: lets the exception bubble up. It decides, so no later rule runs, not even an application-wide retry. The endpoint answers the way it would with no policy: the 409 [conflict mapping](#concurrency-conflicts-as-409) for a concurrency failure, an `OnCommitFailed` method if it has one. Unlike `Discard()`, the endpoint's own handling still answers. In the shared application-wide rules it is passed over like the actions below. |
+| Requeue, scheduled retry, `[ScheduleRetry]`, `[RequeueOn]`, pausing a listener, `DoThenRetry()`, custom actions | Message handlers only. Wherever they are declared, they are logged at Debug level and passed over for a request, and the decision passes to the next rule, as `InvokeAsync()` does. Before 7.2 they were refused at startup when declared for HTTP; now the application starts. |
+
+#### Opting one command out of an application-wide concurrency retry <Badge type="tip" text="7.2" />
+
+The same rule can serve message handlers and endpoints. Retry a lost optimistic concurrency race everywhere, and opt out
+the commands that carry the version they expect, because a retry can never succeed for them:
+
+```csharp
+builder.Host.UseWolverine(opts =>
+{
+    opts.Policies.OnException<ConcurrencyException>()
+        .RetryWithCooldown(50.Milliseconds(), 100.Milliseconds(), 250.Milliseconds())
+        .Then.ScheduleRetry(5.Seconds())
+        .Then.MoveToErrorQueue();
+});
+
+public static class RenameCartEndpoint
+{
+    // The command says which version it expects. Retrying can't help, so answer 409 at once
+    [MoveToErrorQueueOn(typeof(ConcurrencyException))]
+    [WolverinePost("/carts/{id}/rename")]
+    public static CartRenamed Post(RenameCart command, [WriteAggregate] Cart cart) => new(command.Name);
+}
+```
+
+On a message handler, `[MoveToErrorQueueOn]` moves the message to the error queue at once. On an HTTP endpoint it answers
+409 at once, with no retry. Without the attribute, an endpoint runs the cooldown retries first and then answers 409. The
+scheduled retry and the error queue are passed over for a request.
 
 An action on its own decides what happens. After `.Then`, it runs once the retries before it are used up. That
 happens when their attempts run out, when `[MaximumAttempts]` is reached, or when the retry budget runs out:

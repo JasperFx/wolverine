@@ -69,7 +69,7 @@ internal static class ApiVersionNeutralResolver
         return classHasNeutral;
     }
 
-    private static InvalidOperationException BuildConflict(string identity) =>
+    private static InvalidApiVersioningException BuildConflict(string identity) =>
         new($"'{identity}' declares both {ApiVersionAttributeName} and {ApiVersionNeutralAttributeName}. " +
             "These attributes are mutually exclusive on the same target — pick one.");
 

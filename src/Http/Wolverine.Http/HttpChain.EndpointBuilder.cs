@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
 using Microsoft.AspNetCore.Routing;
 using Wolverine.Http.Resources;
+using Wolverine.Http.Runtime;
 
 namespace Wolverine.Http;
 
@@ -158,6 +159,13 @@ public partial class HttpChain : IEndpointConventionBuilder
             }
         }
 
+        // GH-6619. A concurrency failure from any endpoint is a 409, not only from the ones carrying the conflict
+        // middleware. Innermost, where the generated code's own catch would be
+        if (_parent.AnswersConflictsOnEveryEndpoint is { } conflictOptions)
+        {
+            requestDelegate = ConflictMapping.AnswerConflicts(requestDelegate, conflictOptions);
+        }
+
         // GH-5206. Whether this endpoint claims inside its transaction is only known once its code is generated,
         // which may be on its first request; the wrapper does nothing unless the generated code arms it
         if (DeduplicatedWithResponse != null || Deduplication != null)
@@ -199,6 +207,12 @@ public partial class HttpChain : IEndpointConventionBuilder
         describeCommitFailureResults(builder);
         describeEmptyUnionResponse(builder);
 
+        // GH-6619. Last, so a 409 the endpoint or its middleware declares is not listed twice
+        if (DescribesConflict && !declaresStatus(builder, ConflictMapping.ConflictStatusCode))
+        {
+            builder.Metadata.Add(new ProducesProblemDetailsResponseTypeMetadata(ConflictMapping.ConflictStatusCode));
+        }
+
         if (RouteName.IsNotEmpty())
         {
             builder.Metadata.Add(new RouteNameMetadata(RouteName));
@@ -226,6 +240,12 @@ public partial class HttpChain : IEndpointConventionBuilder
 
     // GH-6565. Set by applyMetadata() for an endpoint that reads a JSON request body
     private bool _readsJsonBody;
+
+    /// <summary>
+    ///     GH-6619. Does the OpenAPI description list the 409 ProblemDetails a concurrency failure is answered with? Set
+    ///     by <see cref="Runtime.ConflictProblemPolicy" /> on the endpoints that can write to a store
+    /// </summary>
+    internal bool DescribesConflict { get; set; }
 
     /// <summary>
     ///     The OpenAPI responses of the <c>Validate</c>, <c>Before</c> and middleware methods. A method returning
@@ -283,12 +303,14 @@ public partial class HttpChain : IEndpointConventionBuilder
             builder.Metadata.Add(new ProducesProblemDetailsResponseTypeMetadata(StatusCodes.Status422UnprocessableEntity));
         }
 
-        // GH-6565. A malformed, empty or wrong-typed request body is answered with a 400 ProblemDetails ("Invalid JSON
-        // format"), in a Native AOT application as well now, so the document says so. Last, and only when nothing
-        // above described a 400 already, so the endpoint carries one 400 whatever the reasons for it
-        if (_readsJsonBody && !declaresStatus(builder, StatusCodes.Status400BadRequest))
+        // GH-6565. A malformed, empty or wrong-typed request body is answered with a ProblemDetails ("Invalid JSON
+        // format"), in a Native AOT application as well now, so the document says so. GH-6619: a 422 by default
+        // (WolverineHttpOptions.InvalidRequestBodyStatusCode), where it was a 400. Last, and only when nothing above
+        // described that status already, so the endpoint carries one of it whatever the reasons for it
+        var invalidBodyStatus = _parent.InvalidRequestBodyStatusCode;
+        if (_readsJsonBody && !declaresStatus(builder, invalidBodyStatus))
         {
-            builder.Metadata.Add(new ProducesProblemDetailsResponseTypeMetadata());
+            builder.Metadata.Add(new ProducesProblemDetailsResponseTypeMetadata(invalidBodyStatus));
         }
     }
 

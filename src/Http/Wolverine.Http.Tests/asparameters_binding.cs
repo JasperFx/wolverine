@@ -223,7 +223,8 @@ public class asparameters_binding : IntegrationContext
                 .QueryString("Name", "Jeremy")
                 .QueryString("Age", "51");
 
-            x.StatusCodeShouldBe(400);
+            // GH-6619: a JSON body that cannot be read is a 422
+            x.StatusCodeShouldBe(422);
         });
     }
 
@@ -250,12 +251,13 @@ public class asparameters_binding : IntegrationContext
     // Alba always reports CanHaveBody, so a scenario that sends nothing at all lands here, exactly as
     // the same scenario against a minimal API endpoint does.
     [Fact]
-    public async Task nullable_from_body_with_an_empty_body_the_server_cannot_rule_out_is_a_400()
+    public async Task nullable_from_body_with_an_empty_body_the_server_cannot_rule_out_is_a_422()
     {
         await Scenario(x =>
         {
             x.Post.Url("/api/3135/optional-body?Name=Jeremy");
-            x.StatusCodeShouldBe(400);
+            // GH-6619: a JSON body that cannot be read is a 422
+            x.StatusCodeShouldBe(422);
         });
     }
 
@@ -295,7 +297,7 @@ public class asparameters_binding : IntegrationContext
     // a body (CanHaveBody is true), so it is read, and there is no JSON in it. 400, as minimal APIs
     // answer it. GH-4935, question 1.
     [Fact]
-    public async Task nullable_from_body_sent_chunked_but_empty_is_a_400()
+    public async Task nullable_from_body_sent_chunked_but_empty_is_a_422()
     {
         var request = new HttpRequestMessage(HttpMethod.Post, "/api/3135/optional-body?Name=Jeremy")
         {
@@ -305,7 +307,8 @@ public class asparameters_binding : IntegrationContext
 
         var response = await Host.Server.CreateClient().SendAsync(request, TestContext.Current.CancellationToken);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        // GH-6619: a 422
+        response.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
     }
 
     // GH-4935, question 2, decided as minimal API parity: a top-level NULLABLE body parameter is an
@@ -358,7 +361,8 @@ public class asparameters_binding : IntegrationContext
         {
             x.Post.Url("/api/4935/required-body-param");
             x.ConfigureHttpContext(c => c.Request.ContentLength = 0);
-            x.StatusCodeShouldBe(400);
+            // GH-6619: a JSON body that cannot be read is a 422
+            x.StatusCodeShouldBe(422);
         });
     }
 
@@ -369,7 +373,8 @@ public class asparameters_binding : IntegrationContext
         await Scenario(x =>
         {
             x.Post.Url($"/api/3135/journey/{Guid.NewGuid()}/passenger");
-            x.StatusCodeShouldBe(400);
+            // GH-6619: a JSON body that cannot be read is a 422
+            x.StatusCodeShouldBe(422);
         });
     }
 }

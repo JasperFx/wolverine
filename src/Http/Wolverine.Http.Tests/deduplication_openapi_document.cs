@@ -29,7 +29,8 @@ namespace Wolverine.Http.Tests;
 /// </para>
 ///
 /// <para>
-/// The host below deliberately sets an application-wide default of 422 so the same fixture also
+/// The host below deliberately sets an application-wide default of 423 (not 422, which every JSON body endpoint
+/// lists for an unreadable body since GH-6619) so the same fixture also
 /// proves the document and the runtime agree about a duplicate -- a disagreement there is a contract
 /// lie that no request-level test would catch.
 /// </para>
@@ -63,7 +64,7 @@ public class deduplication_openapi_document : IAsyncLifetime
 
         theHost = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
         {
-            opts.DefaultDuplicateStatusCode = 422;
+            opts.DefaultDuplicateStatusCode = 423;
 
             opts.CustomizeHttpEndpointDiscovery(q =>
                 q.Excludes.WithCondition("Not a deduplication OpenAPI test endpoint",
@@ -96,10 +97,10 @@ public class deduplication_openapi_document : IAsyncLifetime
     {
         var operation = operationFor("/dedup-api/inherits");
 
-        operation.Responses!.ContainsKey("422")
+        operation.Responses!.ContainsKey("423")
             .ShouldBeTrue("the duplicate refusal must appear as a response in the OpenAPI document");
 
-        (operation.Responses!["422"].Content?.ContainsKey(ProblemDetails) ?? false)
+        (operation.Responses!["423"].Content?.ContainsKey(ProblemDetails) ?? false)
             .ShouldBeTrue("a refusal is written as a problem document, and the document must say so");
     }
 
@@ -121,7 +122,7 @@ public class deduplication_openapi_document : IAsyncLifetime
 
         operation.Responses!.ContainsKey("409")
             .ShouldBeTrue("an endpoint that stated 409 must advertise 409");
-        operation.Responses!.ContainsKey("422")
+        operation.Responses!.ContainsKey("423")
             .ShouldBeFalse("the application default must not appear on an endpoint that overrode it");
     }
 
@@ -159,7 +160,7 @@ public class deduplication_openapi_document : IAsyncLifetime
         {
             x.Post.Json(new DedupRequest("replay")).ToUrl("/dedup-api/inherits");
             x.WithRequestHeader("Idempotency-Key", key);
-            x.StatusCodeShouldBe(422);
+            x.StatusCodeShouldBe(423);
         });
 
         var advertised = operationFor("/dedup-api/inherits").Responses!.Keys;

@@ -279,7 +279,7 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
         var options = serviceProvider.GetService<WolverineHttpOptions>();
         if (options == null)
         {
-            throw new InvalidOperationException($"Required usage of IServiceCollection.{nameof(AddWolverineHttp)}() is necessary for Wolverine.HTTP to function correctly");
+            throw new InvalidWolverineHttpConfigurationException($"Required usage of IServiceCollection.{nameof(AddWolverineHttp)}() is necessary for Wolverine.HTTP to function correctly");
         }
 
         // This let's Wolverine weave in middleware that might return ProblemDetails
@@ -332,6 +332,7 @@ public static class WolverineHttpEndpointRouteBuilderExtensions
         options.Endpoints.RejectUnparseableQueryValues = options.RejectUnparseableQueryValues;
         options.Endpoints.RejectUnparseableHeaderValues = options.RejectUnparseableHeaderValues;
         options.Endpoints.RejectNullRequestBodies = options.RejectNullRequestBodies;
+        options.Endpoints.InvalidRequestBodyStatusCode = options.InvalidRequestBodyStatusCode;
         options.Endpoints.MissingResourceBody = options.MissingResourceBody;
         options.Endpoints.UseBindAsyncForParameters = options.UseBindAsyncForParameters;
         options.Endpoints.NegotiateMediaTypes = options.NegotiateMediaTypes;

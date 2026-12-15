@@ -66,10 +66,10 @@ public static class OptionalBodyEndpoint
 ```
 
 OpenAPI reports the request body as not required. A non-nullable body parameter stays required, and a request
-without a body gets a 400.
+without a body gets a 422 (a 400 before 7.2, see [unreadable request bodies](#unreadable-request-bodies)).
 
-A required body sent as the JSON literal `null` gets a 400 with ProblemDetails as well, as it would from a minimal API
-or an MVC controller. That is `WolverineHttpOptions.RejectNullRequestBodies`, true by default from Wolverine 7.0. Set
+A required body sent as the JSON literal `null` gets the same 422 with ProblemDetails, as it would get a refusal from a
+minimal API or an MVC controller. That is `WolverineHttpOptions.RejectNullRequestBodies`, true by default from Wolverine 7.0. Set
 it to false in `MapWolverineEndpoints()`, or call `RestoreV6Defaults()`, to run the endpoint with a null body as 6.x
 did. A body declared where nullable reference types are disabled binds null in either mode, because Wolverine can't
 tell whether it may be null.
@@ -83,11 +83,11 @@ Wolverine decides whether a request *has* a body the way minimal APIs do, by ask
 sent with `Transfer-Encoding: chunked`, from an `HttpClient` `StreamContent` of unknown length, or over HTTP/2
 without a `content-length` header, is bound rather than mistaken for a missing one. The flip side is the same as
 in minimal APIs: when the server says the request can have a body and there is nothing in it, for instance a
-chunked request with zero bytes, that is an *empty* body, not a missing one, and it is answered with a 400
+chunked request with zero bytes, that is an *empty* body, not a missing one, and it is answered with a 422
 rather than bound as null. `Content-Length: 0` is always a missing body.
 
 That last point matters in tests. An Alba scenario always reports that the request can have a body, so a scenario
-that posts nothing at all to an optional-body endpoint gets a 400, just as it would against a minimal API. Send
+that posts nothing at all to an optional-body endpoint gets a 422, where a minimal API answers 400. Send
 the no-body case with an explicit `Content-Length: 0`, which is what `HttpClient` sends for a bodiless POST:
 
 ```cs
@@ -96,6 +96,48 @@ await host.Scenario(x =>
     x.Post.Url("/api/optional-body");
     x.ConfigureHttpContext(c => c.Request.ContentLength = 0);
     x.StatusCodeShouldBe(200);
+});
+```
+
+## Unreadable Request Bodies <Badge type="tip" text="7.2" />
+
+A JSON request body that cannot be read as the endpoint's request type is answered with **422 Unprocessable Entity**
+and a ProblemDetails body. That covers a malformed body, an empty one, a wrong-typed one such as `"abc"` for a `decimal`
+member, and the JSON literal `null` for a required body. A malformed or wrong-typed body's problem is titled
+`Invalid JSON format` and carries the `lineNumber` and `bytePositionInLine` the parser stopped at:
+
+```json
+{
+  "type": "https://httpstatuses.com/422",
+  "title": "Invalid JSON format",
+  "status": 422,
+  "detail": "The JSON value could not be converted to PlaceOrder. Path: $.total | LineNumber: 0 | BytePositionInLine: 31.",
+  "instance": "/orders",
+  "lineNumber": 0,
+  "bytePositionInLine": 31
+}
+```
+
+The OpenAPI description of every endpoint that reads a JSON body lists that 422 as `application/problem+json`, unless
+the endpoint already declares a 422 itself. The same holds in a Native AOT application; see
+[source generated JSON](/guide/aot).
+
+Before 7.2 all of these answered 400, which made a body the server could not read look the same to a client as a
+business rule refusing the request. Those other refusals are unchanged:
+
+- A query string, header or route value that cannot be parsed is still a 400.
+- A `Validate` method, a validator or any other middleware that refuses the request with ProblemDetails is still a
+  400, unless it sets another status.
+- A body the server itself refused before any JSON was read, such as one over the size limit or a malformed chunk,
+  keeps the status the server gave it.
+
+To answer 400 again, set the status in `MapWolverineEndpoints()`. `RestoreV6Defaults()` sets it back to 400 as well, and
+an explicit setting wins over both:
+
+```csharp
+app.MapWolverineEndpoints(opts =>
+{
+    opts.InvalidRequestBodyStatusCode = 400;
 });
 ```
 

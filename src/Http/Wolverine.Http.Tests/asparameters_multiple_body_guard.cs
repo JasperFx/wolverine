@@ -14,7 +14,7 @@ public class asparameters_multiple_body_guard
     [Fact]
     public void throws_when_more_than_one_from_body_member()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidHttpBindingException>(() =>
             HttpChain.ChainFor<TwoBodyEndpoint>(x => x.Post(null!)));
 
         ex.Message.ShouldContain("more than one [FromBody]");

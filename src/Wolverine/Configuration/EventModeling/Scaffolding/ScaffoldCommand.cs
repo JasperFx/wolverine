@@ -7,6 +7,7 @@ using JasperFx.Core;
 using JasperFx.Descriptors;
 using JasperFx.Events.EventModeling;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Wolverine.Configuration.EventModeling.Scaffolding;
 
@@ -79,13 +80,23 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
         Usage("Scaffold every declared-only slice into the current directory");
     }
 
-    public override async Task<bool> Execute(ScaffoldInput input)
+    public override Task<bool> Execute(ScaffoldInput input)
+    {
+        // GH-6612: with --json, standard output carries the JSON alone. Everything the host writes while it is built --
+        // its console logging, Wolverine's discovery, the application's own Console.WriteLine -- goes to standard error
+        return input.JsonFlag
+            ? StandardOutputExport.OnStandardErrorAsync((stdout, routeLogging) => execute(input, stdout, routeLogging))
+            : execute(input, Console.Out, _ => null);
+    }
+
+    private static async Task<bool> execute(ScaffoldInput input, TextWriter stdout, Func<IHost, IDisposable?> routeLogging)
     {
         DynamicCodeBuilder.WithinCodegenCommand = true;
 
         try
         {
             using var host = input.BuildHost();
+            using var routed = routeLogging(host);
 
             // Not started: resolving the code file collections compiles the handler graph, as event-model does
             _ = host.Services.GetServices<ICodeFileCollection>().ToArray();
@@ -146,12 +157,18 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
             var wolverineHttp = await mapsWolverineHttpEndpointsAsync(host.Services);
             var streamIdentity = StreamIdentityOf(host.Services);
 
+            var findSourceFile = SourceFiles.Finder(Directory.GetCurrentDirectory());
             var plan = SliceScaffolder.Plan(model, new SliceScaffoldOptions
             {
                 RootNamespace = rootNamespace,
                 ResolveType = resolveType,
                 FileExists = path => File.Exists(Path.Combine(output, path)),
-                FindSourceFile = SourceFiles.Finder(Directory.GetCurrentDirectory()),
+                FindSourceFile = findSourceFile,
+                // GH-6611: the source finder reports paths from the current directory; new files are written under --output
+                FolderFor = type => findSourceFile(type) is { } file
+                    ? Path.GetRelativePath(output, Path.GetDirectoryName(Path.GetFullPath(file)) ?? output)
+                    : null,
+                ImplicitUsings = ImplicitUsingsIn(Directory.GetCurrentDirectory()),
                 MultiStreamProjectionBase = multiStreamProjectionBaseOf(host.Services),
                 WolverineHttp = wolverineHttp,
                 StrongTypedIds = input.StrongTypedIdsFlag,
@@ -228,7 +245,8 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                     SpecsNamespace = input.SpecsNamespaceFlag.IsNotEmpty() ? input.SpecsNamespaceFlag : null,
                     ResolveType = resolveType,
                     WolverineHttp = wolverineHttp,
-                    Store = storeOf(host.Services),
+                    Store = StoreOf(host.Services),
+                    ExternalTransports = ExternalTransportsOf(options),
                     StreamIdentity = streamIdentity,
                     DryRun = input.DryRunFlag
                 });
@@ -238,7 +256,8 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
             if (input.JsonFlag)
             {
                 // GH-4928: nothing but the JSON on stdout, so a tool can parse it whole
-                Console.WriteLine(SliceScaffolder.ToJson(report, model.Name, output, input.DryRunFlag));
+                await stdout.WriteLineAsync(SliceScaffolder.ToJson(report, model.Name, output, input.DryRunFlag));
+                await stdout.FlushAsync();
                 return true;
             }
 
@@ -437,6 +456,45 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
         }
     }
 
+    /// <summary>
+    ///     GH-6621. Whether the application project in <paramref name="directory" /> -- the one .csproj there, the project
+    ///     <c>dotnet run</c> runs -- turns on <c>ImplicitUsings</c>, so a scaffolded file leaves out the usings the SDK brings
+    ///     in already. False when there is no single project, or it does not say.
+    /// </summary>
+    internal static bool ImplicitUsingsIn(string directory)
+    {
+        try
+        {
+            var projects = Directory.GetFiles(directory, "*.csproj");
+            if (projects.Length != 1) return false;
+
+            var match = Regex.Match(File.ReadAllText(projects[0]), @"<ImplicitUsings>\s*(\w+)\s*</ImplicitUsings>", RegexOptions.IgnoreCase);
+            return match.Success && match.Groups[1].Value.ToLowerInvariant() is "enable" or "true";
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6621 (GH-6610). The external transports the host listens to or publishes on -- every transport but the local
+    ///     queues and the stubs -- by name, so the spec project's test host says why it stubs them out.
+    /// </summary>
+    internal static IReadOnlyList<string> ExternalTransportsOf(WolverineOptions options)
+    {
+        var names = new List<string>();
+        foreach (var transport in options.Transports)
+        {
+            if (transport.Protocol is "local" or "stub") continue;
+
+            var used = transport.Endpoints().Any(x => x.Role == EndpointRole.Application && (x.IsListener || x.Subscriptions.Count > 0));
+            if (used && !names.Contains(transport.Name)) names.Add(transport.Name);
+        }
+
+        return names;
+    }
+
     // GH-4975: Wolverine.Http registers its Event Model source in AddWolverineHttp(), and the source only
     // describes anything once MapWolverineEndpoints() has built the endpoint graph -- which a host built for
     // a command has done, because Program.cs maps its endpoints before it hands over to the command line
@@ -457,15 +515,24 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
         }
     }
 
-    // GH-6009: the store decides how the spec project's test host runs the async daemon, as write-specs --store does
-    private static string? storeOf(IServiceProvider services)
-        => services.GetServices<JasperFx.Events.IEventStore>().FirstOrDefault()?.GetType().Assembly.GetName().Name switch
+    // GH-6009: the store decides how the spec project's test host runs the async daemon, as write-specs --store does.
+    // GH-6605: "wolverine" when Wolverine runs the store's projections as agents, so the fixture names no store-side
+    // daemon (MartenDaemonModeIsSolo() would shadow Wolverine's coordinator, and the host is refused at start)
+    internal static string? StoreOf(IServiceProvider services)
+    {
+        var store = services.GetServices<JasperFx.Events.IEventStore>().FirstOrDefault()?.GetType().Assembly.GetName().Name switch
         {
             "Marten" => "marten",
             "Polecat" => "polecat",
             "Fisher" => "fisher",
             _ => null
         };
+
+        // Registered only under UseWolverineManagedEventSubscriptionDistribution, and asked without building anything
+        return store is not null && services.GetService<IServiceProviderIsService>()?.IsService(typeof(Wolverine.Runtime.Agents.IEventSubscriptionAgentFamily)) == true
+            ? "wolverine"
+            : store;
+    }
 
     // GH-6531: how the host's event store keys its streams, so a stream nothing else names an identity for is keyed the
     // way the store will key it. Null when the host has no event store, or one that cannot say

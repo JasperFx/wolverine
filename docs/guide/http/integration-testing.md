@@ -425,7 +425,7 @@ var tracked = await Host.TrackActivity()
 |--------|---------|
 | `Timeout(TimeSpan)` | Override how long to wait for all activity to complete |
 | `DoNotAssertOnExceptionsDetected()` | Useful when testing error handling -- normally the session throws if any handler threw |
-| `IncludeExternalTransports()` | Track messages to external brokers (disabled by default when using `DisableAllExternalWolverineTransports`) |
+| `IncludeExternalTransports()` | Track messages to external brokers (disabled by default when using `DisableAllExternalWolverineTransports`). A message that no tracked application can receive, such as one to an `.ExternalSystem(...)` destination, completes when it is sent |
 | `IgnoreMessageType<T>()` | Exclude specific message types from tracking (useful for background polling) |
 | `AlsoTrack(otherHost)` | Track message activity across multiple Wolverine hosts in the same process |
 | `WaitForMessageToBeReceivedAt<T>(host)` | Don't complete until a specific message type arrives at a specific host |

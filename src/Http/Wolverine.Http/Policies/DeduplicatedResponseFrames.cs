@@ -100,7 +100,7 @@ internal class ScopeDeduplicationIdFrame : SyncFrame
         // Refuse rather than collapse every tenant into one namespace.
         if (!chain.TryFindVariableByName(typeof(string), PersistenceConstants.TenantIdVariableName, out var tenant))
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpDeduplicationException(
                 $"{_chainDescription} asks for [DeduplicatedWithResponse({nameof(DeduplicationScope)}.{nameof(DeduplicationScope.Tenant)})], but has no tenant id detection to scope by. Configure it with WolverineHttpOptions.TenantId, or drop Tenant from the scope. See GH-4742");
         }
 

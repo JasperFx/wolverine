@@ -698,7 +698,55 @@ public abstract class Endpoint : ICircuitParameters, IDescribesProperties
     ///     or subscriber configuration.
     /// </summary>
     public string? ExternalSystemName { get; set; }
-    
+
+    /// <summary>
+    ///     GH-6637. The handler chains a broker routing convention (<c>UseConventionalRouting()</c>) created this
+    ///     listener for, by message type and handler type, so the Event Model can bind the listener to those chains'
+    ///     slices as their inbound edge. Description only: unlike <see cref="MessageType" />, this changes nothing about
+    ///     how the endpoint receives, routes or deserializes, which matters for a conventional listener that receives
+    ///     several message types (a shared queue, a topic subscription). A chain stuck to this endpoint
+    ///     (<see cref="StickyHandlers" />, <c>chain.Endpoints</c>) is bound through that already.
+    /// </summary>
+    internal List<(Type MessageType, Type HandlerType)> ConventionalListenerBindings { get; } = new();
+
+    /// <summary>
+    ///     GH-6637. Record that a routing convention created this listener for the chain of <paramref name="messageType" />
+    ///     handled by <paramref name="handlerType" />. Idempotent.
+    /// </summary>
+    internal void RecordConventionalListenerBinding(Type messageType, Type handlerType)
+    {
+        if (ConventionalListenerBindings.Contains((messageType, handlerType))) return;
+        ConventionalListenerBindings.Add((messageType, handlerType));
+    }
+
+    /// <summary>
+    ///     GH-6609. Whether a message sent to this endpoint could arrive at <paramref name="listener" />, an application
+    ///     listener of a host a tracked session tracks. A tracked session that tracks external transports completes a
+    ///     send as soon as it is sent when no tracked host could receive it, rather than wait for a receive that never
+    ///     comes. By default a queue (or a socket) is received only where it is listened to, and any other broker
+    ///     endpoint (an exchange, a topic) might be routed by its broker to any listener of the same transport, since
+    ///     that routing cannot be seen from here. A transport overrides this when it knows better
+    /// </summary>
+    protected internal virtual bool couldBeReceivedAt(Endpoint listener, Envelope envelope)
+    {
+        if (listener.Uri == Uri) return true;
+
+        // A listener at a parent or child address, such as a database queue and its per-tenant copies
+        if (isParentOrChildOf(listener.Uri, Uri)) return true;
+
+        if (BrokerRole is "queue" or "socket") return false;
+
+        return listener.Uri.Scheme.EqualsIgnoreCase(Uri.Scheme);
+    }
+
+    private static bool isParentOrChildOf(Uri one, Uri other)
+    {
+        var first = one.ToString().TrimEnd('/') + "/";
+        var second = other.ToString().TrimEnd('/') + "/";
+        return first.StartsWith(second, StringComparison.OrdinalIgnoreCase) ||
+               second.StartsWith(first, StringComparison.OrdinalIgnoreCase);
+    }
+
     internal IEnumerable<IEnvelopeRule> RulesForIncoming()
     {
         foreach (var rule in IncomingRules)

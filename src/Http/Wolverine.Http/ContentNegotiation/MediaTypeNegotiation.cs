@@ -56,7 +56,7 @@ internal sealed class ContentTypeReader
             var parameters = method.GetParameters();
             if (parameters.Length != 1 || parameters[0].ParameterType != typeof(HttpContext))
             {
-                throw new InvalidOperationException(
+                throw new InvalidHttpBindingException(
                     $"[Reads(\"{att.ContentType}\")] method {handlerType.FullNameInCode()}.{method.Name} must take a single HttpContext argument");
             }
 
@@ -71,7 +71,7 @@ internal sealed class ContentTypeReader
 
             if (!returned.CanBeCastTo(requestType))
             {
-                throw new InvalidOperationException(
+                throw new InvalidHttpBindingException(
                     $"[Reads(\"{att.ContentType}\")] method {handlerType.FullNameInCode()}.{method.Name} returns " +
                     $"{method.ReturnType.FullNameInCode()}, but the request body is {requestType.FullNameInCode()}");
             }

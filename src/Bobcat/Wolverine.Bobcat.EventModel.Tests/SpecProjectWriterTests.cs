@@ -99,7 +99,13 @@ public sealed class SpecProjectWriterTests : IDisposable
         packages.Keys.ShouldBe(
             ["xunit.v3", "Bobcat", "Bobcat.Xunit", "Bobcat.Generators", "WolverineFx.Bobcat", "WolverineFx.Bobcat.Http", "Alba", "Microsoft.NET.Test.Sdk", "xunit.runner.visualstudio"],
             ignoreOrder: true);
-        packages["xunit.v3"].ShouldBe("4.0.2");
+        // GH-6621 (GH-6610): every version a property, each pinned beside BobcatVersion
+        packages["xunit.v3"].ShouldBe("$(XunitV3Version)");
+        packages["Alba"].ShouldBe("$(AlbaVersion)");
+        packages["Microsoft.NET.Test.Sdk"].ShouldBe("$(MicrosoftNETTestSdkVersion)");
+        packages["xunit.runner.visualstudio"].ShouldBe("$(XunitRunnerVisualStudioVersion)");
+        csproj.Descendants("XunitV3Version").Single().Value.ShouldBe("4.0.2");
+        csproj.Descendants("XunitV3Version").Single().Attribute("Condition")!.Value.ShouldBe("'$(XunitV3Version)' == ''");
         packages["Bobcat"].ShouldBe("$(BobcatVersion)");
         packages["WolverineFx.Bobcat"].ShouldBe("$(WolverineFxBobcatVersion)");
 
@@ -229,7 +235,8 @@ public sealed class SpecProjectWriterTests : IDisposable
 
         var result = plan(app(ReadyProgram, ReadyCsproj));
         var csproj = XDocument.Parse(contentOf(result, "Shelter.Specs.csproj"));
-        csproj.Descendants("PackageReference").Single(x => x.Attribute("Include")!.Value == "Alba").Attribute("Version")!.Value.ShouldBe(alba);
+        csproj.Descendants("PackageReference").Single(x => x.Attribute("Include")!.Value == "Alba").Attribute("Version")!.Value.ShouldBe("$(AlbaVersion)");
+        csproj.Descendants("AlbaVersion").Single().Value.ShouldBe(alba);
     }
 
     private static string repositoryRoot()

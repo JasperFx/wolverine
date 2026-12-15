@@ -115,10 +115,15 @@ or as an Azure blob, once its type is registered with `UseAzureBlobStoragePersis
 [Azure Blob Storage integration](/guide/durability/azure-blob-storage). In both cases the identity is
 mapped to an object key or blob name by the function you registered, rather than by the store.
 
-By default, Wolverine is assuming that any parameter value marked with `[Entity]` is required, so if the `Todo2` entity was not found in the database, then:
+By default, an `[Entity]` parameter that is not annotated nullable is required, so if the `Todo2` entity was not found in the database, then:
 
 * As a message handler, it will just log that the entity could not be found and otherwise exit cleanly without doing any further processing
 * As an HTTP endpoint, the handler would write out a status code of 404 (not found) and exit otherwise
+
+A parameter annotated nullable, `[Entity] Todo2? todo`, is not required: a missing entity is handed to your method as
+`null`, so your own null branch decides what a miss means, and the endpoint's OpenAPI description lists no 404 for
+it. <Badge type="tip" text="7.2" /> This is the same rule `[WriteModel]` and `[ReadModel]` follow; see
+[required-ness from the nullable annotation](#required-ness-from-the-nullable-annotation) below.
 
 You can choose a different answer with the `OnMissing` property:
 
@@ -176,7 +181,8 @@ even if you wrote `Required = false`. Running the endpoint body with a null enti
 empty body anyway buys nothing, and it is the one combination where "not required" and "answer 204"
 contradict each other. This does not apply to message handlers or to other HTTP methods.
 
-If you genuinely don't need the `[Entity]` value to be required, you can do this instead:
+If you genuinely don't need the `[Entity]` value to be required, annotate the parameter nullable, or say so explicitly
+as here, which also works where nullable reference types are disabled:
 
 <!-- snippet: sample_using_not_required_entity_attribute -->
 <a id='snippet-sample_using_not_required_entity_attribute'></a>
@@ -883,19 +889,31 @@ Missing-model behavior matches `[Entity]` as well: `Required`, `MissingMessage` 
 what they mean there, and both attributes honor the
 [global entity defaults](#global-entity-defaults) below.
 
-On `[WriteModel]` <Badge type="tip" text="6.27" /> and `[ReadModel]` <Badge type="tip" text="6.27.1" />,
-`Required` **defaults to the opposite of the parameter's nullable annotation** -- `Order order` is
-required and gets a not-found guard, `Order? order` is not and is handed to your method as `null` so
-your own null branch runs. Setting `Required` explicitly overrides the annotation either way.
+#### Required-ness from the nullable annotation
 
-::: warning The store-specific spellings keep the old default
-`[WriteAggregate]`, `[ReadAggregate]` and `[Entity]` **do not** infer from the annotation. They all
-predate it, and quietly dropping a not-found guard from existing code is a change that only shows up
-at runtime -- so they keep their unconditional `Required = true`. Say `Required = false` explicitly on
-those, or move to `[WriteModel]` / `[ReadModel]`.
+On `[WriteModel]` <Badge type="tip" text="6.27" />, `[ReadModel]` <Badge type="tip" text="6.27.1" /> and `[Entity]`
+<Badge type="tip" text="7.2" />, `Required` **defaults to the opposite of the parameter's nullable annotation** --
+`Order order` is required and gets a not-found guard, `Order? order` is not and is handed to your method as `null` so
+your own null branch runs. Setting `Required` explicitly overrides the annotation either way. On an HTTP endpoint the
+OpenAPI description follows: a 404 (or whatever `OnMissing` answers) is listed only for a required parameter.
+
+On `[Entity]`, and the attributes built on it such as `[Document]`, `[FromMarten]` and `[FromEfCore]`, an attribute that
+says what a miss should do -- `OnMissing` or `MissingMessage` -- reads as required too, so
+`[Entity(OnMissing = OnMissing.ProblemDetailsWith400)] Order? order` still refuses a missing order with a 400.
+
+::: warning Behaviour change in 7.2 for `[Entity]`
+Before 7.2, `[Entity]` was required whatever the annotation, so `[Entity] Order? order` still answered 404 (or stopped
+the message handler) and the method's null branch never ran. From 7.2 that method runs with a `null`. Code that wrote
+`T?` and still relies on the 404 needs `Required = true`.
+:::
+
+::: warning The store-specific aggregate spellings keep the old default
+`[WriteAggregate]` and `[ReadAggregate]` **do not** infer from the annotation. They predate it, and quietly dropping a
+not-found guard from existing code is a change that only shows up at runtime -- so they keep their unconditional
+`Required = true`. Say `Required = false` explicitly on those, or move to `[WriteModel]` / `[ReadModel]`.
 
 In a project compiled with `<Nullable>disable</Nullable>` the annotation cannot be read, so
-`[WriteModel]` and `[ReadModel]` also fall back to `Required = true`.
+`[WriteModel]`, `[ReadModel]` and `[Entity]` also fall back to `Required = true`.
 :::
 
 ::: warning Every return value is an event

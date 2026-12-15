@@ -367,7 +367,7 @@ public class deduplicated_with_response : IAsyncLifetime
         // find a tenant id variable), so assert it at the codegen surface. Driving it through a request
         // instead makes the test depend on whether the hosting environment installs an exception page: CI
         // runs Development, where this answers 500 and Alba's own assertion fires first.
-        var ex = Should.Throw<InvalidOperationException>(() => compile("/deduplicated-response/tenant"));
+        var ex = Should.Throw<InvalidHttpDeduplicationException>(() => compile("/deduplicated-response/tenant"));
 
         ex.Message.ShouldContain("tenant id detection");
     }
@@ -452,7 +452,7 @@ public class deduplicated_with_response : IAsyncLifetime
     {
         // Same as a_tenant_scope_needs_tenant_detection: a codegen-time refusal, asserted where it is
         // raised rather than through a request whose surfacing depends on the hosting environment.
-        var ex = Should.Throw<NotSupportedException>(() => compile("/deduplicated-response/text"));
+        var ex = Should.Throw<InvalidHttpDeduplicationException>(() => compile("/deduplicated-response/text"));
 
         ex.Message.ShouldContain("System.Text.Json");
     }
@@ -460,7 +460,7 @@ public class deduplicated_with_response : IAsyncLifetime
     [Fact]
     public void a_result_a_custom_writer_policy_writes_is_refused()
     {
-        var ex = Should.Throw<NotSupportedException>(() => compile("/deduplicated-response/custom-written-result"));
+        var ex = Should.Throw<InvalidHttpDeduplicationException>(() => compile("/deduplicated-response/custom-written-result"));
 
         ex.Message.ShouldContain("System.Text.Json");
     }

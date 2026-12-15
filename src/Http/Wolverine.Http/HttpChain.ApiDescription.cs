@@ -337,7 +337,7 @@ public partial class HttpChain
             }
         }
 
-        throw new InvalidOperationException(
+        throw new InvalidHttpBindingException(
             $"Could not find a public static method '{methodName}' returning {returnType.FullNameInCode()} on endpoint types: {handlerTypes.Select(t => t.FullNameInCode()).Join(", ")}");
     }
 

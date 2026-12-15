@@ -54,11 +54,13 @@ public class OpenApiEndpoints
     [WolverineGet("/openapi/nocontent")]
     public NoContent Empty() => TypedResults.NoContent();
 
-    [ExpectMatch(OperationType.Get, "/expect/nocontent")]
+    // GH-6619. A side effect can write to a store, so the endpoint describes the 409 a concurrency failure answers
+    [ExpectMatch(OperationType.Get, "/expect/nocontent-conflict")]
     [WolverineGet("/openapi/sideeffect")]
     public static SimpleSideEffect SideEffect() => new SimpleSideEffect();
 
-    [ExpectMatch(OperationType.Post, "/expect/nocontent")]
+    // GH-6619. A cascaded message can write to a store, so the endpoint describes the 409 a concurrency failure answers
+    [ExpectMatch(OperationType.Post, "/expect/nocontent-conflict")]
     [WolverinePost("/openapi/empty"), EmptyResponse]
     public HttpMessage1 PostCommand()
     {
@@ -69,6 +71,8 @@ public class OpenApiEndpoints
     {
         app.MapGet("/expect/nocontent", () => TypedResults.NoContent());
         app.MapPost("/expect/nocontent", () => TypedResults.NoContent());
+        app.MapGet("/expect/nocontent-conflict", () => TypedResults.NoContent()).ProducesProblem(409);
+        app.MapPost("/expect/nocontent-conflict", () => TypedResults.NoContent()).ProducesProblem(409);
         app.MapGet("/expect/string", () => "hello, world");
         app.MapGet("/expect/json", () => TypedResults.Json(new Reservation())).Produces(404);
         app.MapGet("/expect/getresult",  () => Results.Ok("a string")).ProducesProblem(400).Produces(404).Produces<string>(contentType: "text/plain");

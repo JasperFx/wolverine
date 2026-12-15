@@ -56,6 +56,16 @@ namespace Wolverine.Configuration.EventModeling;
 ///         exact, and a declaration by name (no assembly) matches the type of that name. A slice joined on
 ///         an earlier key is never joined again on a later one.
 ///     </para>
+///     <para>
+///         <b>An automation claims its trigger handler</b> (GH-6608). An automation that hears its event through
+///         a handler of its own (<c>PriceChangedHandler</c> issuing <c>ArchiveItem</c>) has two handlers, and the
+///         trigger join above cannot rename the first once the second has made a slice of the automation's name.
+///         A declared <c>Automation(...).On&lt;T&gt;().Command&lt;C&gt;()</c> then claims the derived slice whose
+///         handler takes <c>T</c> and publishes <c>C</c> (or publishes nothing the code can read): that slice is
+///         dropped and its handler recorded on <see cref="EventModelSliceDescriptor.AdditionalEntryPoints" /> of the
+///         slice named for the automation. Nothing is claimed when two automations hear <c>T</c>, or when
+///         <c>T</c>'s handler publishes the commands of several automations.
+///     </para>
 /// </remarks>
 public static class EventModelSliceAlignment
 {
@@ -78,6 +88,9 @@ public static class EventModelSliceAlignment
         {
             changed |= align(current, join, joined);
         }
+
+        // GH-6608: last, so a trigger handler that one of the joins above could rename is renamed instead
+        changed |= claimTriggerHandlers(current, joined);
 
         // Sources that already agreed on a name come back untouched, not merely equal: nothing
         // downstream should have to tell an alignment that did nothing from one that did.
@@ -272,6 +285,105 @@ public static class EventModelSliceAlignment
     }
 
     private sealed record Candidate(int Descriptor, int Slice, string Name, EventModelProvenance Rung, JoinKey Key);
+
+    private sealed record DeclaredAutomation(string Name, EventModelProvenance Rung, TypeDescriptor Trigger, TypeDescriptor Command);
+
+    // GH-6608. A declared Automation(...).On<T>().Command<C>() claims the slice a higher rung derived for the handler
+    // of T that publishes C -- or whose publications the code cannot read (an OutgoingMessages, an IMessageBus):
+    // that slice is dropped and its handler recorded as an entry point of the slice named for the automation in the
+    // same descriptor, which the merge then folds with the declaration. Only the declaration says the two handlers are
+    // one automation (GH-4829, GH-6553), so nothing here is claimed without one, and it is left alone when two
+    // automations hear T, or when T's handler publishes the commands of several automations.
+    private static bool claimTriggerHandlers(EventModelDescriptor[] descriptors, HashSet<(int Descriptor, int Slice)> joined)
+    {
+        var automations = descriptors
+            .SelectMany(x => x.Slices)
+            .Where(x => x.Pattern == SlicePattern.Automation && x.ConsumedEvents.Count == 1 && x.CommandType is not null)
+            .Select(x => new DeclaredAutomation(x.Name, x.Provenance ?? EventModelProvenance.Declared, x.ConsumedEvents[0],
+                x.CommandType!))
+            .ToList();
+        if (automations.Count == 0) return false;
+
+        var claimed = new Dictionary<(int Descriptor, int Slice), int>();
+        foreach (var automation in automations)
+        {
+            if (automations.Any(other => !string.Equals(other.Name, automation.Name, StringComparison.Ordinal) &&
+                                         EventModelSliceDescriptor.SameType(other.Trigger, automation.Trigger)))
+            {
+                continue;
+            }
+
+            for (var i = 0; i < descriptors.Length; i++)
+            {
+                var slices = descriptors[i].Slices;
+
+                var handlers = Enumerable.Range(0, slices.Count)
+                    .Where(j => !joined.Contains((i, j)) && !claimed.ContainsKey((i, j)))
+                    .Where(j => !string.Equals(slices[j].Name, automation.Name, StringComparison.Ordinal))
+                    .Where(j => slices[j].Pattern is not (SlicePattern.View or SlicePattern.Query))
+                    .Where(j => slices[j].CommandType is { } command && EventModelSliceDescriptor.SameType(command, automation.Trigger))
+                    .Where(j => (slices[j].Provenance ?? EventModelProvenance.Declared).Outranks(automation.Rung))
+                    .ToList();
+
+                // one handler of T in this descriptor, or none can be told apart from the others
+                if (handlers.Count != 1) continue;
+                var handler = slices[handlers[0]];
+                if (!publishesOnlyTheCommandOf(handler, automation, automations)) continue;
+
+                var target = Enumerable.Range(0, slices.Count)
+                    .Where(j => string.Equals(slices[j].Name, automation.Name, StringComparison.Ordinal))
+                    .Where(j => slices[j].CommandType is { } command && EventModelSliceDescriptor.SameType(command, automation.Command))
+                    .Cast<int?>()
+                    .FirstOrDefault();
+                if (target is null) continue;
+
+                claimed[(i, handlers[0])] = target.Value;
+            }
+        }
+
+        if (claimed.Count == 0) return false;
+
+        foreach (var group in claimed.GroupBy(x => x.Key.Descriptor))
+        {
+            var descriptor = descriptors[group.Key];
+            var slices = descriptor.Slices.ToList();
+
+            foreach (var claim in group)
+            {
+                var handler = slices[claim.Key.Slice];
+                var target = slices[claim.Value];
+                var entryPoint = new EventModelEntryPoint(handler.TriggerKind ?? TriggerKind.MessageHandler,
+                    handler.HandlerType, handler.HandlerMethod, handler.Origin);
+
+                if (target.AdditionalEntryPoints.Any(x => sameEntryPoint(x, entryPoint))) continue;
+                slices[claim.Value] = target with { AdditionalEntryPoints = target.AdditionalEntryPoints.Append(entryPoint).ToList() };
+            }
+
+            var dropped = group.Select(x => x.Key.Slice).ToHashSet();
+            descriptors[group.Key] = descriptor with { Slices = slices.Where((_, j) => !dropped.Contains(j)).ToList() };
+        }
+
+        return true;
+    }
+
+    // C is published, or nothing the code can read is; and no other automation's command is published alongside it
+    private static bool publishesOnlyTheCommandOf(EventModelSliceDescriptor handler, DeclaredAutomation automation,
+        IReadOnlyList<DeclaredAutomation> automations)
+    {
+        var commandsOfOthers = automations
+            .Where(x => !string.Equals(x.Name, automation.Name, StringComparison.Ordinal))
+            .Any(other => handler.PublishedMessages.Any(x => EventModelSliceDescriptor.SameType(x, other.Command)));
+        if (commandsOfOthers) return false;
+
+        if (handler.PublishedMessages.Any(x => EventModelSliceDescriptor.SameType(x, automation.Command))) return true;
+
+        return handler.PublishedMessages.Count == 0 && handler.EmittedEvents.Count == 0;
+    }
+
+    private static bool sameEntryPoint(EventModelEntryPoint first, EventModelEntryPoint second)
+        => first.Kind == second.Kind
+           && string.Equals(first.HandlerType?.FullName, second.HandlerType?.FullName, StringComparison.Ordinal)
+           && string.Equals(first.HandlerMethod, second.HandlerMethod, StringComparison.Ordinal);
 
     private static bool align(EventModelDescriptor[] descriptors, Func<EventModelSliceDescriptor, JoinKey?> keyOf,
         HashSet<(int Descriptor, int Slice)> joined)

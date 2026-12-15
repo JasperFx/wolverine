@@ -114,7 +114,7 @@ public class union_responses_6406 : IAsyncLifetime
     [Fact]
     public void cases_on_one_status_code_are_refused_with_swashbuckle_or_nswag()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidUnionResponseException>(() =>
             UnionResponse.TryRead(typeof(SeatOutcome), "NSwag", out _));
 
         ex.Message.ShouldContain(nameof(SeatHeld));
@@ -127,7 +127,7 @@ public class union_responses_6406 : IAsyncLifetime
     [Fact]
     public void only_json_cases_can_share_a_status_code()
     {
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidUnionResponseException>(() =>
             UnionResponse.TryRead(typeof(MixedContentOn200), null, out _));
 
         ex.Message.ShouldContain("only cases written as JSON can share a status code");
@@ -154,7 +154,7 @@ public class union_responses_6406_with_swashbuckle
                 configureWolverine: opts => opts.Discovery.IncludeType(typeof(ShipOrderHandler)));
         });
 
-        var refusal = ex.FindInnerException<InvalidOperationException>(x => x.Message.Contains("Swashbuckle"));
+        var refusal = ex.FindInnerException<InvalidUnionResponseException>(x => x.Message.Contains("Swashbuckle"));
         refusal.ShouldNotBeNull(ex.ToString());
         refusal.Message.ShouldContain(nameof(SeatOutcome));
         refusal.Message.ShouldContain(nameof(WolverineHttpOptions.UnionOneOfFiltersRegistered));

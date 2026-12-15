@@ -65,7 +65,7 @@ public partial class HttpChain
         {
             if (explicitlyAsked)
             {
-                throw new InvalidOperationException(
+                throw new InvalidHttpEndpointException(
                     $"HTTP endpoint {Method.HandlerType.FullNameInCode()}.{Method.Method.Name} is marked [ConditionalRequest], " +
                     $"but its response type {(HasResourceType() ? ResourceType!.FullNameInCode() : "(none)")} has no version member" +
                     (memberName == null
@@ -80,7 +80,7 @@ public partial class HttpChain
         {
             if (explicitlyAsked)
             {
-                throw new InvalidOperationException(
+                throw new InvalidHttpEndpointException(
                     $"HTTP endpoint {Method.HandlerType.FullNameInCode()}.{Method.Method.Name} is marked [ConditionalRequest], " +
                     "but neither loads an entity or aggregate with a version member ([Entity], [ReadAggregate], [WriteAggregate], ...) " +
                     "nor returns a resource with one.");

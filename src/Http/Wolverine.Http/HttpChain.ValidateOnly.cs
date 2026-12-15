@@ -60,7 +60,7 @@ public partial class HttpChain
 
         if (refusal != null && explicitlyAsked)
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpEndpointException(
                 $"HTTP endpoint {endpoint} asks for validate-only requests, but {refusal}.");
         }
 

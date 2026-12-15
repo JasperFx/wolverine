@@ -16,6 +16,7 @@ namespace Wolverine.Http.Tests;
 
 /// <summary>
 /// GH-6565. A Native AOT application's HTTP JSON options carry only its own source generated context. Writing the 400
+/// (a 422 since GH-6619)
 /// for a malformed, empty or wrong-typed body needs metadata for the <c>long</c> line number Wolverine puts in
 /// <c>ProblemDetails.Extensions</c>, so that 400 threw <c>NotSupportedException</c> and Kestrel answered 500 with no
 /// body. Reproduced here under the JIT by giving the options nothing but a source generated context, exactly as a
@@ -67,7 +68,8 @@ public class malformed_bodies_with_only_a_source_generated_context_6565 : IAsync
         {
             x.Post.Text(body).ToUrl("/aot-6565/orders");
             x.WithRequestHeader("Content-Type", "application/json");
-            x.StatusCodeShouldBe(400);
+            // GH-6619: a 422, where GH-6565 answered 400
+            x.StatusCodeShouldBe(422);
             x.ContentTypeShouldBe("application/problem+json");
         });
 
@@ -88,7 +90,7 @@ public class malformed_bodies_with_only_a_source_generated_context_6565 : IAsync
     }
 
     [Fact]
-    public async Task a_truncated_body_is_a_400_problem()
+    public async Task a_truncated_body_is_a_422_problem()
     {
         var problem = await postRaw("""{"customer":""");
 
@@ -98,17 +100,17 @@ public class malformed_bodies_with_only_a_source_generated_context_6565 : IAsync
     }
 
     [Fact]
-    public async Task a_wrong_typed_body_is_a_400_problem()
+    public async Task a_wrong_typed_body_is_a_422_problem()
     {
         var problem = await postRaw("""{"total":"abc"}""");
         problem.Title.ShouldBe("Invalid JSON format");
     }
 
     [Fact]
-    public async Task an_empty_body_is_a_400_problem()
+    public async Task an_empty_body_is_a_422_problem()
     {
         var problem = await postRaw("");
-        problem.Status.ShouldBe(400);
+        problem.Status.ShouldBe(422);
     }
 
     [Fact]
@@ -121,13 +123,13 @@ public class malformed_bodies_with_only_a_source_generated_context_6565 : IAsync
     }
 
     [Fact]
-    public void the_400_is_in_the_endpoint_metadata()
+    public void the_422_is_in_the_endpoint_metadata()
     {
         var chain = theHost.Services.GetRequiredService<WolverineHttpOptions>().Endpoints!
             .ChainFor("POST", "/aot-6565/orders")!;
 
         chain.BuildEndpoint(RouteWarmup.Lazy).Metadata.OfType<IProducesResponseTypeMetadata>()
-            .ShouldContain(x => x.StatusCode == 400 && x.Type == typeof(ProblemDetails)
+            .ShouldContain(x => x.StatusCode == 422 && x.Type == typeof(ProblemDetails)
                                                     && x.ContentTypes.Contains("application/problem+json"));
     }
 }

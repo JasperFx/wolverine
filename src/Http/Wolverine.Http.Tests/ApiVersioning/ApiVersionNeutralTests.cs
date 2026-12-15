@@ -231,7 +231,7 @@ public class ApiVersionNeutralTests
         var policy = new ApiVersioningPolicy(opts);
         var chain = HttpChain.ChainFor<ConflictingClassHandler>(x => x.Get());
 
-        var ex = Should.Throw<InvalidOperationException>(() => Apply(policy, chain));
+        var ex = Should.Throw<InvalidApiVersioningException>(() => Apply(policy, chain));
         ex.Message.ShouldContain(nameof(ConflictingClassHandler));
         ex.Message.ShouldContain(ApiVersionNeutralResolver.ApiVersionAttributeName);
         ex.Message.ShouldContain(ApiVersionNeutralResolver.ApiVersionNeutralAttributeName);
@@ -245,7 +245,7 @@ public class ApiVersionNeutralTests
         var policy = new ApiVersioningPolicy(opts);
         var chain = HttpChain.ChainFor<ConflictingMethodHandler>(x => x.Get());
 
-        var ex = Should.Throw<InvalidOperationException>(() => Apply(policy, chain));
+        var ex = Should.Throw<InvalidApiVersioningException>(() => Apply(policy, chain));
         ex.Message.ShouldContain(nameof(ConflictingMethodHandler));
         ex.Message.ShouldContain(nameof(ConflictingMethodHandler.Get));
         ex.Message.ShouldContain(ApiVersionNeutralResolver.ApiVersionAttributeName);
@@ -310,7 +310,7 @@ public class ApiVersionNeutralTests
         var first = HttpChain.ChainFor<HealthHandler>(x => x.Get());
         var second = HttpChain.ChainFor<DuplicateHealthHandler>(x => x.Get());
 
-        var ex = Should.Throw<InvalidOperationException>(() => Apply(policy, first, second));
+        var ex = Should.Throw<InvalidApiVersioningException>(() => Apply(policy, first, second));
         ex.Message.ShouldContain("GET");
         ex.Message.ShouldContain("/health");
         ex.Message.ShouldContain(nameof(HealthHandler));

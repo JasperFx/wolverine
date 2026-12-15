@@ -77,7 +77,7 @@ public class event_model_scaffold_refusals_6006
 
         // the guard comes before the shape of the decision, which is what the throw at the end is for
         code.IndexOf("if (appointmentIsAlreadyConfirmed)", StringComparison.Ordinal)
-            .ShouldBeLessThan(code.IndexOf("Fill this in and delete the throw", StringComparison.Ordinal));
+            .ShouldBeLessThan(code.IndexOf("throw new NotImplementedException", StringComparison.Ordinal));
 
         result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.RefusalGuards).Message.ShouldContain("by throwing");
 
@@ -101,12 +101,13 @@ public class event_model_scaffold_refusals_6006
     }
 
     [Fact]
-    public void a_slice_without_refusals_keeps_the_todo_and_gets_no_guard_notice()
+    public void a_slice_without_refusals_gets_no_validate_and_no_guard_notice()
     {
         var result = plan(declared(m => m.Slice("ConfirmAppointment").TriggeredBy(TriggerKind.Http)
             .Command<ConfirmAppointmentRequest>().Against<Appointment>().Emits<AppointmentConfirmed>()));
 
-        result.Files.Single().Code.ShouldContain("// TODO: the guards your specifications describe.");
+        // GH-6621: nothing to refuse, so no Validate at all
+        result.Files.Single().Code.ShouldNotContain("Validate(");
         result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.RefusalGuards);
     }
 

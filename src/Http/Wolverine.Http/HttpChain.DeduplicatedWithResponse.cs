@@ -103,38 +103,38 @@ public partial class HttpChain
     {
         if (requirement.InheritsScope)
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpDeduplicationException(
                 $"[DeduplicatedWithResponse] on {Description} needs a {nameof(DeduplicationScope)}: it names none, and no WolverineHttpOptions.DeduplicateWithResponse() call covers this endpoint to give it one. Pass a scope to the attribute, or widen that call's filter. See GH-5617");
         }
 
         if (requirement.Scope == DeduplicationScope.None)
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpDeduplicationException(
                 $"[DeduplicatedWithResponse] on {Description} needs a {nameof(DeduplicationScope)}: a stored response is replayed to anyone who presents the same key and request. Use DeduplicationScope.User, or Tenant | User. See GH-4742");
         }
 
         // An undefined bit would pass as "scoped" while scoping by nothing.
         if ((requirement.Scope & ~KnownDeduplicationScopes) != 0)
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpDeduplicationException(
                 $"[DeduplicatedWithResponse] on {Description} has an unknown {nameof(DeduplicationScope)} value {(int)requirement.Scope}. See GH-4742");
         }
 
         if (Deduplication != null)
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpDeduplicationException(
                 $"{Description} has both [Deduplicated] and [DeduplicatedWithResponse]. Use one. See GH-4742");
         }
 
         if (!HasResourceType())
         {
-            throw new NotSupportedException(
+            throw new InvalidHttpDeduplicationException(
                 $"[DeduplicatedWithResponse] on {Description} returns no resource, so a repeat has no response to replay. Use [Deduplicated] instead. See GH-4742");
         }
 
         if (typeof(IResult).IsAssignableFrom(ResourceType) && !HttpHandler.CanReplayResultOf(ResourceType!))
         {
-            throw new NotSupportedException(
+            throw new InvalidHttpDeduplicationException(
                 $"{Description} has [DeduplicatedWithResponse], which replays the response as its status, System.Text.Json body and Location, but this endpoint returns {ResourceType!.FullNameInCode()}, which writes its response another way. Return Ok, Created, Accepted, NoContent, StatusCode or Empty results, or a resource written as JSON. See GH-4742");
         }
     }
@@ -325,7 +325,7 @@ public partial class HttpChain
 
         if (_parent.ThrowWhenClaimInTransactionFallsBack)
         {
-            throw new InvalidOperationException(asked
+            throw new InvalidHttpDeduplicationException(asked
                 ? $"[DeduplicatedWithResponse(ClaimInTransaction = true)] on {endpoint} cannot claim inside its transaction, because {reason}. WolverineHttpOptions.ThrowWhenClaimInTransactionFallsBack refuses the claim-and-release fallback. See GH-5160"
                 : $"[DeduplicatedWithResponse] on {endpoint} cannot claim inside its transaction despite WolverineHttpOptions.DefaultClaimInTransaction, because {reason}. WolverineHttpOptions.ThrowWhenClaimInTransactionFallsBack refuses the claim-and-release fallback. See GH-5160");
         }
@@ -361,7 +361,7 @@ public partial class HttpChain
             !Postprocessors.OfType<MethodCall>().Any(x =>
                 x.Method.DeclaringType == typeof(IResult) && x.Method.Name == nameof(IResult.ExecuteAsync)))
         {
-            throw new NotSupportedException(
+            throw new InvalidHttpDeduplicationException(
                 $"{Description} has [DeduplicatedWithResponse], which replays the response as System.Text.Json, but this endpoint writes its response another way. See GH-4742");
         }
     }

@@ -208,7 +208,7 @@ public class union_responses : IAsyncLifetime
         // GH-6406. Allowed, and described as oneOf, unless Swashbuckle or NSwag is registered
         UnionResponse.TryRead(typeof(TwoCasesWithOneStatusCode), out _).ShouldBeTrue();
 
-        var ex = Should.Throw<InvalidOperationException>(() =>
+        var ex = Should.Throw<InvalidUnionResponseException>(() =>
             UnionResponse.TryRead(typeof(TwoCasesWithOneStatusCode), "Swashbuckle", out _));
 
         ex.Message.ShouldContain(nameof(Shipped));
@@ -219,7 +219,7 @@ public class union_responses : IAsyncLifetime
     [Fact]
     public void a_case_that_is_itself_a_union_is_refused()
     {
-        Should.Throw<NotSupportedException>(() => UnionResponse.TryRead(typeof(NestedOutcome), out _))
+        Should.Throw<InvalidUnionResponseException>(() => UnionResponse.TryRead(typeof(NestedOutcome), out _))
             .Message.ShouldContain(nameof(ShipOutcome));
     }
 
@@ -229,7 +229,7 @@ public class union_responses : IAsyncLifetime
         var policy = new UnionResponseWriterPolicy { UsesNewtonsoft = true };
         var chain = _host.Chain("/union/ship/{kind}");
 
-        Should.Throw<NotSupportedException>(() => policy.TryApply(chain))
+        Should.Throw<InvalidUnionResponseException>(() => policy.TryApply(chain))
             .Message.ShouldContain("System.Text.Json");
     }
 
@@ -238,7 +238,7 @@ public class union_responses : IAsyncLifetime
     {
         var chain = HttpChain.ChainFor(typeof(DeduplicatedUnionEndpoint), nameof(DeduplicatedUnionEndpoint.Post));
 
-        Should.Throw<NotSupportedException>(() => chain.DetermineFrames(new GenerationRules()).ToList())
+        Should.Throw<InvalidHttpDeduplicationException>(() => chain.DetermineFrames(new GenerationRules()).ToList())
             .Message.ShouldContain("[DeduplicatedWithResponse]");
     }
 

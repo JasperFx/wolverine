@@ -11,7 +11,7 @@ using Wolverine.Http.FluentValidation;
 namespace Wolverine.Http.Tests;
 
 /// <summary>
-/// GH-5976. A non-nullable body sent as JSON <c>null</c> answers 400, as an empty body does, when
+/// GH-5976. A non-nullable body sent as JSON <c>null</c> answers 422 (400 before GH-6619), as an empty body does, when
 /// <see cref="WolverineHttpOptions.RejectNullRequestBodies"/> is on. Minimal APIs and MVC both refuse it.
 /// </summary>
 public class binding_a_json_null_body : IAsyncLifetime
@@ -34,13 +34,13 @@ public class binding_a_json_null_body : IAsyncLifetime
     [InlineData("/json-null/from-body")]
     [InlineData("/json-null/as-parameters/required")]
     [InlineData("/json-null/as-parameters/required-parameter")]
-    public async Task a_json_null_required_body_is_a_400(string url)
+    public async Task a_json_null_required_body_is_a_422(string url)
     {
         var result = await theHost.Scenario(x =>
         {
             postJsonNull(x, url);
             x.ContentTypeShouldBe("application/problem+json");
-            x.StatusCodeShouldBe(400);
+            x.StatusCodeShouldBe(422);
         });
 
         var problem = await result.ReadAsJsonAsync<ProblemDetails>();
@@ -55,19 +55,19 @@ public class binding_a_json_null_body : IAsyncLifetime
         {
             postJsonNull(x, "/json-null/validated");
             x.ContentTypeShouldBe("application/problem+json");
-            x.StatusCodeShouldBe(400);
+            x.StatusCodeShouldBe(422);
         });
     }
 
     [Fact]
-    public async Task an_empty_required_body_is_still_a_400()
+    public async Task an_empty_required_body_is_a_422()
     {
         await theHost.Scenario(x =>
         {
             x.Post.Text("").ToUrl("/json-null/required");
             x.ConfigureHttpContext(c => c.Request.ContentType = "application/json");
             x.ContentTypeShouldBe("application/problem+json");
-            x.StatusCodeShouldBe(400);
+            x.StatusCodeShouldBe(422);
         });
     }
 
@@ -99,12 +99,12 @@ public class binding_a_json_null_body : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_json_null_struct_body_is_still_invalid_json()
+    public async Task a_json_null_struct_body_is_invalid_json()
     {
         var result = await theHost.Scenario(x =>
         {
             postJsonNull(x, "/json-null/struct");
-            x.StatusCodeShouldBe(400);
+            x.StatusCodeShouldBe(422);
         });
 
         (await result.ReadAsJsonAsync<ProblemDetails>())!.Title.ShouldBe("Invalid JSON format");

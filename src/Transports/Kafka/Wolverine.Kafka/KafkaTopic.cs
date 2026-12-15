@@ -288,6 +288,21 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     /// </summary>
     protected virtual string[] listenedTopicNames => [TopicName];
 
+    /// <summary>
+    /// GH-6609. A Kafka topic is consumed where a listener on the same cluster subscribes to it, alone or in a topic
+    /// group, and nowhere else. So a tracked session completes a send to a topic no tracked host listens to as soon as
+    /// it is sent, even when the application listens to other topics
+    /// </summary>
+    protected internal override bool couldBeReceivedAt(Endpoint listener, Envelope envelope)
+    {
+        if (listener.Uri == Uri) return true;
+        if (listener is not KafkaTopic topic || !topic.Uri.Scheme.EqualsIgnoreCase(Uri.Scheme)) return false;
+
+        // A send can name its topic on the envelope (DeliveryOptions.TopicName)
+        var listened = topic.listenedTopicNames;
+        return listened.Contains(TopicName) || (envelope.TopicName != null && listened.Contains(envelope.TopicName));
+    }
+
     public override ValueTask<IListener> BuildListenerAsync(IWolverineRuntime runtime, IReceiver receiver)
     {
         EnvelopeMapper ??= BuildMapper(runtime);

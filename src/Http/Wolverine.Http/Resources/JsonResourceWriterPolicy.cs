@@ -25,7 +25,7 @@ internal class JsonResourceWriterPolicy : IResourceWriterPolicy
             {
                 if (NewtonsoftCodeGen is null)
                 {
-                    throw new InvalidOperationException(
+                    throw new InvalidWolverineHttpConfigurationException(
                         $"{nameof(JsonUsage)}.{nameof(JsonUsage.NewtonsoftJson)} is selected for HTTP JSON serialization, " +
                         "but no Newtonsoft codegen hook is registered. Install the WolverineFx.Http.Newtonsoft NuGet package " +
                         "and call opts.UseNewtonsoftJsonForSerialization() inside MapWolverineEndpoints. " +

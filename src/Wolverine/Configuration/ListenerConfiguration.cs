@@ -209,13 +209,32 @@ public class ListenerConfiguration<TSelf, TEndpoint> : DelayedEndpointConfigurat
     /// <returns></returns>
     public TSelf ListenOnlyAtLeader()
     {
-        add(e =>
-        {
-            e.ListenerScope = ListenerScope.PinnedToLeader;
-            e.IsListener = true;
-        });
+        // GH-6629: IsListener immediately, so an unstarted host (describe-event-model) sees a listener
+        markAsListenerImmediately(null);
+        add(e => e.ListenerScope = ListenerScope.PinnedToLeader);
 
         return this.As<TSelf>();
+    }
+
+    /// <summary>
+    ///     GH-6629. <see cref="Endpoint.IsListener" /> and the optional endpoint name of the exclusive / strictly
+    ///     ordered / leader-pinned listener options are metadata the Event Model reads, so they go through
+    ///     <see cref="DelayedEndpointConfiguration{TEndpoint}.applyImmediately" /> like <see cref="Named" />: a host
+    ///     that is built but never started (<c>describe-event-model</c>, <c>write-specs</c>, <c>scaffold</c>) sees
+    ///     them, and the delayed copy still lands when the endpoint compiles, after the endpoint policies. How the
+    ///     listener runs (scope, parallelism, listener count) stays delayed configuration.
+    /// </summary>
+    private void markAsListenerImmediately(string? endpointName)
+    {
+        applyImmediately(e =>
+        {
+            e.IsListener = true;
+
+            if (endpointName.IsNotEmpty())
+            {
+                e.EndpointName = endpointName;
+            }
+        });
     }
 
     public TSelf ListenWithStrictOrdering(string? endpointName = null)
@@ -224,17 +243,13 @@ public class ListenerConfiguration<TSelf, TEndpoint> : DelayedEndpointConfigurat
             throw new NotSupportedException(
                 $"Wolverine cannot use the {nameof(ListenWithStrictOrdering)} option for local queues. {nameof(Sequential)}() would work for strict ordering *within a single node*, but you will have to use an external message queue for strictly ordering globally across the entire application (assuming your application is clustered)");
         
+        // GH-6629: the listener and its name immediately, the way it runs at compile time
+        markAsListenerImmediately(endpointName);
         add(e =>
         {
-            e.IsListener = true;
             e.ListenerScope = ListenerScope.Exclusive;
             e.MaxDegreeOfParallelism = 1;
             e.ListenerCount = 1;
-
-            if (endpointName.IsNotEmpty())
-            {
-                e.EndpointName = endpointName;
-            }
         });
 
         return this.As<TSelf>();
@@ -273,17 +288,13 @@ public class ListenerConfiguration<TSelf, TEndpoint> : DelayedEndpointConfigurat
             throw new NotSupportedException(
                 $"Wolverine cannot use the {nameof(ExclusiveNodeWithParallelism)} option for local queues. Use an external message queue for exclusive node processing across a clustered application.");
 
+        // GH-6629: the listener and its name immediately, the way it runs at compile time
+        markAsListenerImmediately(endpointName);
         add(e =>
         {
-            e.IsListener = true;
             e.ListenerScope = ListenerScope.Exclusive;
             e.MaxDegreeOfParallelism = maxParallelism;
             e.ListenerCount = 1; // Single listener instance for exclusive node
-
-            if (endpointName.IsNotEmpty())
-            {
-                e.EndpointName = endpointName;
-            }
         });
 
         return this.As<TSelf>();
@@ -318,17 +329,13 @@ public class ListenerConfiguration<TSelf, TEndpoint> : DelayedEndpointConfigurat
             throw new NotSupportedException(
                 $"Wolverine cannot use the {nameof(ExclusiveNodeWithSessionOrdering)} option for local queues. Use an external message queue for exclusive node processing across a clustered application.");
 
+        // GH-6629: the listener and its name immediately, the way it runs at compile time
+        markAsListenerImmediately(endpointName);
         add(e =>
         {
-            e.IsListener = true;
             e.ListenerScope = ListenerScope.Exclusive;
             e.MaxDegreeOfParallelism = maxParallelSessions;
             e.ListenerCount = maxParallelSessions; // Multiple listeners for different sessions
-
-            if (endpointName.IsNotEmpty())
-            {
-                e.EndpointName = endpointName;
-            }
         });
 
         return this.As<TSelf>();
@@ -578,13 +585,17 @@ public class ListenerConfiguration<TSelf, TEndpoint> : DelayedEndpointConfigurat
 
     public TSelf Named(string name)
     {
-        add(e => e.EndpointName = name);
+        // GH-6622: immediately, so an unstarted host (describe-event-model) sees the name too, and so does the handler
+        // graph, which is built before any endpoint compiles and binds [StickyHandler("name")] to an existing
+        // endpoint of that name first -- before this, it never found a .Named() listener and made local://name
+        applyImmediately(e => e.EndpointName = name);
         return this.As<TSelf>();
     }
 
     public TSelf ExternalSystem(string name)
     {
-        add(e => e.ExternalSystemName = name);
+        // GH-6603: metadata only, so an unstarted host (describe-event-model) sees it too
+        applyImmediately(e => e.ExternalSystemName = name);
         return this.As<TSelf>();
     }
 
@@ -648,7 +659,8 @@ public class ListenerConfiguration<TSelf, TEndpoint> : DelayedEndpointConfigurat
     /// <returns></returns>
     public TSelf DefaultIncomingMessage(Type messageType)
     {
-        add(e => e.MessageType = messageType);
+        // GH-6603: metadata only, so an unstarted host (describe-event-model) sees it too
+        applyImmediately(e => e.MessageType = messageType);
         return this.As<TSelf>();
     }
 

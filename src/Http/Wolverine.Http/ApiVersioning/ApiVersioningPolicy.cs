@@ -125,14 +125,14 @@ internal sealed class ApiVersioningPolicy : IHttpPolicy
                     break;
 
                 case UnversionedPolicy.RequireExplicit:
-                    throw new InvalidOperationException(
+                    throw new InvalidApiVersioningException(
                         $"Endpoint '{Identify(chain)}' does not declare an [ApiVersion] attribute. " +
                         $"The current UnversionedPolicy is '{UnversionedPolicy.RequireExplicit}', which requires every endpoint " +
                         "to carry an explicit version. To opt an endpoint out of versioning, mark it with [ApiVersionNeutral].");
 
                 case UnversionedPolicy.AssignDefault:
                     chain.ApiVersion = _options.DefaultVersion
-                        ?? throw new InvalidOperationException(
+                        ?? throw new InvalidApiVersioningException(
                             "DefaultVersion must be set when UnversionedPolicy is AssignDefault.");
                     break;
             }
@@ -207,7 +207,7 @@ internal sealed class ApiVersioningPolicy : IHttpPolicy
             // Neutral chains likewise have unique OperationIds, so the same naming works for both
             // describe() callers.
             var names = string.Join(", ", conflict.Select(c => c.OperationId));
-            throw new InvalidOperationException(describe(conflict.Key, names));
+            throw new InvalidApiVersioningException(describe(conflict.Key, names));
         }
     }
 
@@ -236,7 +236,7 @@ internal sealed class ApiVersioningPolicy : IHttpPolicy
         if (!chains.Any(c => c.ApiVersion is not null))
             return;
 
-        throw new InvalidOperationException(
+        throw new InvalidApiVersioningException(
             $"WolverineApiVersioningOptions.UrlSegmentPrefix is set to '{_options.UrlSegmentPrefix}' which does not contain the required '{{version}}' token. All versioned endpoints would map to the same URL prefix. Set UrlSegmentPrefix to null to disable URL-segment versioning, or include '{{version}}' in the prefix template (e.g. 'v{{version}}' or 'api/v{{version}}').");
     }
 

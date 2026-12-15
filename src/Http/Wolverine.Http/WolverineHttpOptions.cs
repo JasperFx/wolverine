@@ -476,8 +476,9 @@ public class WolverineHttpOptions : Wolverine.ErrorHandling.IWithFailurePolicies
 
     /// <summary>
     /// When true, a request body sent as JSON <c>null</c> for a non-nullable body parameter, or a non-nullable
-    /// <c>[FromBody]</c> member of an <c>[AsParameters]</c> type, answers 400 with ProblemDetails, the same answer
-    /// an empty body gets, as ASP.NET Core minimal APIs and MVC do. A nullable body is optional and binds null in
+    /// <c>[FromBody]</c> member of an <c>[AsParameters]</c> type, answers with a ProblemDetails of
+    /// <see cref="InvalidRequestBodyStatusCode"/> (422 from 7.2, GH-6619), the same answer an empty body gets, as
+    /// ASP.NET Core minimal APIs and MVC refuse it. A nullable body is optional and binds null in
     /// either mode, and so does a body declared where nullable reference types are disabled, which says nothing
     /// about whether it may be null. <b>True by default from Wolverine 7.0</b> (GH-5976). Set it to false, or call
     /// <c>WolverineOptions.RestoreV6Defaults()</c>, for the 6.x behavior, where the endpoint runs with a null
@@ -490,6 +491,23 @@ public class WolverineHttpOptions : Wolverine.ErrorHandling.IWithFailurePolicies
     }
 
     private bool? _rejectNullRequestBodies;
+
+    /// <summary>
+    /// GH-6619. The status a JSON request body that cannot be read is answered with, as a ProblemDetails: a malformed,
+    /// empty or wrong-typed body, and a JSON <c>null</c> for a body that is required (see
+    /// <see cref="RejectNullRequestBodies"/>). <b>422 Unprocessable Entity by default from Wolverine 7.2</b>, and the
+    /// OpenAPI document of every endpoint that reads a JSON body describes it. It was 400 before 7.2; set it to 400,
+    /// or call <c>WolverineOptions.RestoreV6Defaults()</c>, for that, and an explicit setting wins over both.
+    /// Query string, header and route values that cannot be parsed are still a 400, and so is a request body the
+    /// server itself refused (a malformed chunk, say), which keeps the status the server gave it.
+    /// </summary>
+    public int InvalidRequestBodyStatusCode
+    {
+        get => _invalidRequestBodyStatusCode ?? StatusCodes.Status422UnprocessableEntity;
+        set => _invalidRequestBodyStatusCode = value;
+    }
+
+    private int? _invalidRequestBodyStatusCode;
 
     /// <summary>
     /// The claim type whose value is relayed as the user name when <c>WolverineOptions.EnableRelayOfUserName</c>
@@ -859,7 +877,9 @@ public class WolverineHttpOptions : Wolverine.ErrorHandling.IWithFailurePolicies
     /// <param name="filter">
     /// Which chains the mapping applies to. Defaults to <see cref="ConflictMapping.IsTransactionalOrRelaysToHandlers" />:
     /// the transactional chains, which commit a unit of work, plus the endpoints that relay to message handlers through
-    /// <c>IMessageBus</c> (GH-6549), whose handlers' concurrency failures come back out of <c>InvokeAsync()</c>.
+    /// <c>IMessageBus</c> (GH-6549), whose handlers' concurrency failures come back out of <c>InvokeAsync()</c>. These
+    /// handle the conflict in their own generated code and describe the 409 in OpenAPI. GH-6619: a concurrency failure
+    /// from any other endpoint is answered 409 too, unless <see cref="AnswerConcurrencyFailuresOnEveryEndpoint"/> is off.
     /// </param>
     /// <param name="toProblemDetails">
     /// Optional factory that builds the ProblemDetails for the exception instead of the default, whose
@@ -876,12 +896,14 @@ public class WolverineHttpOptions : Wolverine.ErrorHandling.IWithFailurePolicies
         _concurrencyFailureMapping = true;
 
         // GH-5985: the policy applies the middleware too, once the chain policies have settled IsTransactional
-        Policies.Add(new ConflictProblemPolicy(filter));
+        Policies.Add(new ConflictProblemPolicy(filter, this));
     }
 
     /// <summary>
     /// GH-5195. Opt out of the Wolverine 7.0 default that maps concurrency failures onto a 409 ProblemDetails
-    /// on the transactional chains and the endpoints relaying through IMessageBus, so they escape as unhandled exceptions (a 500) as they did in 6.x.
+    /// on the transactional chains and the endpoints relaying through IMessageBus, and from 7.2 on every other endpoint
+    /// (<see cref="AnswerConcurrencyFailuresOnEveryEndpoint"/>), so they escape as unhandled exceptions (a 500) as they
+    /// did in 6.x.
     /// <c>WolverineOptions.RestoreV6Defaults()</c> does the same. An explicit
     /// <see cref="MapConcurrencyFailuresToConflict"/> call (or a store's variant of it) still applies.
     /// </summary>
@@ -892,6 +914,31 @@ public class WolverineHttpOptions : Wolverine.ErrorHandling.IWithFailurePolicies
 
     // null = the 7.0 default decides, true = mapped explicitly, false = opted out
     private bool? _concurrencyFailureMapping;
+
+    /// <summary>
+    /// GH-6619. While concurrency failures are mapped onto a 409 (the default, see
+    /// <see cref="MapConcurrencyFailuresToConflict"/>), a concurrency failure from <b>any</b> endpoint answers 409
+    /// ProblemDetails, not only from the chains the mapping's filter selects: a GET, an endpoint that calls
+    /// <c>SaveChangesAsync()</c> on a session it was given without being transactional, a service that throws one.
+    /// Covers everything <see cref="ConflictMapping.IsConflict(Exception)"/> does, EF Core's
+    /// <c>DbUpdateConcurrencyException</c> included. <b>True by default from Wolverine 7.2.</b>
+    ///
+    /// <para>
+    /// The filter still decides which endpoints handle the conflict in their own generated code. The OpenAPI document
+    /// lists the 409 on those and on every other endpoint that can write to a store
+    /// (<see cref="ConflictMapping.CanWriteToAStore"/>), but not on a GET or QUERY that only reads. Set this to false to
+    /// confine the 409, and its description, to the filtered endpoints, as before 7.2, so a concurrency failure
+    /// anywhere else escapes as an unhandled exception (a 500). <see cref="DoNotMapConcurrencyFailuresToConflict"/>
+    /// turns the whole mapping off, this included.
+    /// </para>
+    /// </summary>
+    public bool AnswerConcurrencyFailuresOnEveryEndpoint { get; set; } = true;
+
+    /// <summary>
+    /// GH-6619. True once <see cref="ResolveVersionDefaults"/> has settled that concurrency failures are mapped onto a
+    /// 409, by default or by an explicit <see cref="MapConcurrencyFailuresToConflict"/>
+    /// </summary>
+    internal bool ConcurrencyFailuresMapped => _concurrencyFailureMapping == true;
 
     /// <summary>
     /// GH-4516. Map an <b>unknown</b> tenant id onto a 404 ProblemDetails instead of letting it escape as an
@@ -959,6 +1006,9 @@ public class WolverineHttpOptions : Wolverine.ErrorHandling.IWithFailurePolicies
         _rejectUnparseableQueryValues ??= v7;
         _rejectUnparseableHeaderValues ??= v7;
         _rejectNullRequestBodies ??= v7;
+        _invalidRequestBodyStatusCode ??= v7
+            ? StatusCodes.Status422UnprocessableEntity
+            : StatusCodes.Status400BadRequest;
         _applyCorrelationIdHeaderToAllEndpoints ??= v7;
         _openApiNaming ??= v7 ? OpenApiNamingStyle.HandlerNames : OpenApiNamingStyle.GeneratedFileNames;
 

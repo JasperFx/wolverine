@@ -115,7 +115,7 @@ public class DeduplicatedWithResponseAttribute : ModifyHttpChainAttribute
     {
         if (WindowInSeconds < 0)
         {
-            throw new InvalidOperationException(
+            throw new InvalidHttpDeduplicationException(
                 $"[DeduplicatedWithResponse(WindowInSeconds = {WindowInSeconds})] on {chain.Description} must be zero (the host-wide window) or positive. See GH-4742");
         }
 

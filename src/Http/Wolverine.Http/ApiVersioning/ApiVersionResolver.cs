@@ -17,7 +17,7 @@ internal static class ApiVersionResolver
     /// </summary>
     /// <param name="method">The handler method.</param>
     /// <returns>An ordered, distinct list of <see cref="ApiVersionResolution"/>; empty when no version attributes are present.</returns>
-    /// <exception cref="InvalidOperationException">Thrown when both <c>[ApiVersion]</c> and <c>[MapToApiVersion]</c> are declared on the same method, or when <c>[MapToApiVersion]</c> lists a version not declared on the class.</exception>
+    /// <exception cref="InvalidApiVersioningException">Thrown when both <c>[ApiVersion]</c> and <c>[MapToApiVersion]</c> are declared on the same method, or when <c>[MapToApiVersion]</c> lists a version not declared on the class.</exception>
     public static IReadOnlyList<ApiVersionResolution> ResolveVersions(MethodInfo method)
     {
         var methodApiVersionAttrs = method.GetCustomAttributes<ApiVersionAttribute>(inherit: false).ToList();
@@ -25,7 +25,7 @@ internal static class ApiVersionResolver
 
         if (methodApiVersionAttrs.Count > 0 && methodMapToAttrs.Count > 0)
         {
-            throw new InvalidOperationException(
+            throw new InvalidApiVersioningException(
                 $"Handler method '{MethodIdentity(method)}' declares both [ApiVersion] and [MapToApiVersion] attributes. " +
                 "Use only one: [ApiVersion] sets versions independently of the class; " +
                 "[MapToApiVersion] selects a subset of the class-level versions.");
@@ -48,7 +48,7 @@ internal static class ApiVersionResolver
             if (classApiVersionAttrs.Count == 0)
             {
                 var className = method.DeclaringType?.FullName ?? method.DeclaringType?.Name ?? "?";
-                throw new InvalidOperationException(
+                throw new InvalidApiVersioningException(
                     $"Handler method '{MethodIdentity(method)}' has [MapToApiVersion] but the declaring class '{className}' has no [ApiVersion] attribute. " +
                     "[MapToApiVersion] only filters class-level versions; declare class-level [ApiVersion] first.");
             }
@@ -62,7 +62,7 @@ internal static class ApiVersionResolver
                 var className = method.DeclaringType?.FullName ?? method.DeclaringType?.Name ?? "?";
                 var missingList = string.Join(", ", missing.Select(v => v.ToString()));
                 var classList = string.Join(", ", classVersions.Select(v => v.ToString()));
-                throw new InvalidOperationException(
+                throw new InvalidApiVersioningException(
                     $"Handler method '{MethodIdentity(method)}' has [MapToApiVersion({missingList})] but the declaring class '{className}' " +
                     $"only declares [ApiVersion] for [{classList}]. [MapToApiVersion] must list a subset of class-level versions.");
             }

@@ -204,8 +204,9 @@ public class event_model_derived_round_two_on_a_host_6005 : IAsyncLifetime
         _paymentsPort = PortFinder.GetAvailablePort();
         _auditPort = PortFinder.GetAvailablePort();
 
-        // Started, as external_system_3989's host is: a listener's .ExternalSystem(), .Named() and
-        // DefaultIncomingMessage<T>() are endpoint configuration that is applied when the endpoint compiles
+        // Started, as external_system_3989's host is: a listener's .Named() is endpoint configuration that is
+        // applied when the endpoint compiles. (.ExternalSystem() and DefaultIncomingMessage<T>() are set right
+        // away since GH-6603; external_system_unstarted_host_6603 covers the unstarted host.)
         _host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
