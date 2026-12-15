@@ -5,9 +5,6 @@
         <PackageId>WolverineFx.RavenDb</PackageId>
         <GenerateAssemblyProductAttribute>false</GenerateAssemblyProductAttribute>
         <GenerateAssemblyCopyrightAttribute>false</GenerateAssemblyCopyrightAttribute>
-        <GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
-        <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
-        <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
         <!--
           AOT-compatible (#2746). Reflective surface limited to:
           - RavenDbPersistenceFrameProvider.DetermineStorageActionFrame

@@ -414,6 +414,25 @@ partial class Build : NukeBuild
             }
 
             Log.Information("All {Count} projects declaring a <PackageId> are in the Pack list", declaresPackageId.Length);
+
+            // The Wolverine 7.2 release rehearsal: 47 of the 61 shipped assemblies had AssemblyVersion 0.0.0.0 and no file
+            // or informational version, because their .csproj turned the SDK's version attributes off (a pattern from the
+            // days of a shared AssemblyInfo file nobody supplies any more). Every package ships its <Version>; fail the
+            // moment a project turns one of those attributes off again
+            var unversioned = NugetProjects
+                .Select(x => x.Path.ToString())
+                .Where(path => Regex.IsMatch(File.ReadAllText(path),
+                    @"<GenerateAssembly(Version|FileVersion|InformationalVersion)Attribute>\s*false\s*<", RegexOptions.IgnoreCase))
+                .OrderBy(x => x)
+                .ToArray();
+
+            if (unversioned.Length > 0)
+            {
+                throw new Exception(
+                    $"{unversioned.Length} packed project(s) turn off the SDK's assembly version attributes, so their assembly would ship as 0.0.0.0 with no file or informational version:{Environment.NewLine}" +
+                    string.Join(Environment.NewLine, unversioned.Select(x => "  - " + Path.GetRelativePath(RootDirectory, x))) +
+                    $"{Environment.NewLine}Remove <GenerateAssemblyVersionAttribute>, <GenerateAssemblyFileVersionAttribute> and <GenerateAssemblyInformationalVersionAttribute> set to false.");
+            }
         });
 
     Target Pack => _ => _
