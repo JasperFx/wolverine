@@ -673,10 +673,17 @@ public static class EmlangSpecWriter
         public IReadOnlySet<string> StringKeyedStreams { get; init; } = new HashSet<string>();
 
         /// <summary>
-        /// The primitive a stream's key is minted as when no strong-typed identifier types it: <c>string</c> for a stream the
-        /// application keys by a string (GH-6509), else <c>Guid</c>.
+        /// The primitive a stream's key is minted as when no strong-typed identifier types it. A skeleton's is
+        /// <c>string</c> for a stream the application keys by a string (GH-6509), else <c>Guid</c>. A board's is the
+        /// board's own identity type for the stream (GH-6530), by the rule Bobcat types the aggregate stub's <c>Id</c>
+        /// and the <c>Id</c> of a command against it with (<see cref="CSharpModelWriter.StreamIdentityType"/>,
+        /// bobcat#957), so a spec whose givens never name the identity still arranges a string-keyed stream with a string.
         /// </summary>
-        public string StreamKeyOf(string stream) => StringKeyedStreams.Contains(stream) ? "string" : "Guid";
+        public string StreamKeyOf(string stream)
+        {
+            if (StringKeyedStreams.Contains(stream)) return "string";
+            return Skeleton ? "Guid" : CSharpModelWriter.StreamIdentityType(Model, stream);
+        }
 
         /// <summary>What the application's compiled definitions declare (GH-6075, GH-6077); none when there are none.</summary>
         public CodeDeclarations Declared { get; init; } = CodeDeclarations.None;
@@ -2114,7 +2121,8 @@ public static class EmlangSpecWriter
             var owner = stream ?? "Stream";
             if (_streams.TryGetValue(owner, out var minted)) return minted;
 
-            // GH-6509: a stream the application keys by a string gets a string, as its handler starts it
+            // GH-6509 / GH-6530: a stream keyed by a string gets a string, as its handler starts it and as the stub's Id is
+            // typed, whether or not a given event names the identity
             var variable = mint(owner, _context.Ids.IdOf(owner) ?? (stream is null ? "Guid" : _context.StreamKeyOf(owner)));
             _streams[owner] = variable;
             return variable;

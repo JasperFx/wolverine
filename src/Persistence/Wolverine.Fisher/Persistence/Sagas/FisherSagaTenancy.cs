@@ -19,7 +19,7 @@ namespace Wolverine.Fisher.Persistence.Sagas;
 internal static class FisherSagaTenancy
 {
     // Every tenant whose data the file holds, as Fisher records them on the database (fisher#698)
-    private static IEnumerable<string> tenantsOf(FisherDatabase database) => database.TenantIds;
+    private static IEnumerable<string> tenantsOf(FisherDatabase database) => database.TenantIdsSnapshot;
 
     /// <summary>
     ///     GH-6535. Whether the store has a default tenant to read without naming one: a single database does, and a store
@@ -38,25 +38,29 @@ internal static class FisherSagaTenancy
                        store.Options.Schema.MappingFor(sagaType).TenancyStyle == TenancyStyle.Conjoined;
 
     /// <summary>
-    ///     GH-6535. Every tenant of a store with a database file per tenant, which the single message store does not show.
-    ///     Nothing for a store with one database. Conjoined tenants in one file are not listed yet.
+    ///     GH-6535 / GH-6579. The tenants, never the default one, whose sagas of a type the single message store does not
+    ///     show. With a database file per tenant, every tenant of every file. With one file, every tenant with conjoined
+    ///     documents of the saga type in it, read from the type's <c>tenant_id</c> column through Fisher's
+    ///     <see cref="FisherDatabase.ListTenantIdsForAsync(Type, CancellationToken)" /> (fisher#770), which looks the table
+    ///     up in the catalog and never creates it (GH-6429). Nothing for a single file whose saga type is not conjoined.
     /// </summary>
     public static SagaDocumentTenants KnownTenants(IDocumentStore store)
     {
-        return (_, _) =>
+        return async (sagaType, ct) =>
         {
             if (store.Tenancy.Cardinality == DatabaseCardinality.Single)
             {
-                return Task.FromResult<IReadOnlyList<string>>([]);
+                var conjoined = await store.Tenancy.Default.ListTenantIdsForAsync(sagaType, ct).ConfigureAwait(false);
+                return withoutTheDefaultTenant(conjoined);
             }
 
-            IReadOnlyList<string> tenants = store.Tenancy.AllDatabases()
-                .SelectMany(tenantsOf)
-                .Where(x => !x.Equals(StorageConstants.DefaultTenantId, StringComparison.OrdinalIgnoreCase))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-
-            return Task.FromResult(tenants);
+            return withoutTheDefaultTenant(store.Tenancy.AllDatabases().SelectMany(tenantsOf));
         };
     }
+
+    private static IReadOnlyList<string> withoutTheDefaultTenant(IEnumerable<string> tenants)
+        => tenants
+            .Where(x => !x.Equals(StorageConstants.DefaultTenantId, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 }

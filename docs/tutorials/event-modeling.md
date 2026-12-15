@@ -834,12 +834,13 @@ goes unseen. See [Naming the events a signature cannot carry](/guide/command-lin
 :::
 
 ::: tip
-A message handler's slice pattern is the one thing Wolverine often can't tell from the code, because the same handler
-signature could be a person asking (a `Command`) or the system reacting (an `Automation`). If a slice shows up without a
-pattern, `[SlicePattern(SlicePattern.Command)]` on the handler fills the gap. <!-- Jeremy to review --> A message another
-handler returns is derived as an `Automation`, so a command your automation issues needs the same attribute if the board
-draws it as a `Command`. The attribute works on an HTTP endpoint method too <Badge type="tip" text="7.0" />. See
-[What the derived source will not claim](/guide/command-line#what-the-derived-source-will-not-claim) for the whole rule.
+A message handler's slice pattern is the one thing Wolverine can't tell from the code, because the same handler signature
+could be a person asking (a `Command`) or the system reacting (an `Automation`). <Badge type="tip" text="7.2" /> So a
+message handler is a `Command` unless something declares otherwise, an HTTP `GET` is a `Query` and every other verb a
+`Command`, and an inbound external system makes a `Translation`. Automation is only ever declared: the pattern your model
+gives a slice wins, with no attribute on the handler and no hotspot, and `[SlicePattern(SlicePattern.Automation)]` on the
+handler or endpoint says it next to the code. <!-- Jeremy to review --> See
+[How a slice's pattern is decided](/guide/command-line#how-a-slice-s-pattern-is-decided) for the whole rule.
 :::
 
 ### Seeing the Model

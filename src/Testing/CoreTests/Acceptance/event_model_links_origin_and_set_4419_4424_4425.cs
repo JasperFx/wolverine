@@ -47,21 +47,16 @@ public class reads_are_separate_from_writes_4419
     }
 }
 
-// GH-4419 §1. FinishModel used to carry a private copy of the cross-slice join. It is now re-based on
-// EventModelDescriptor.Links (EventModelLinks.Compute upstream), so the pattern this derives and the arrow
-// a viewer draws cannot disagree.
-public class automation_is_derived_from_the_model_links_4419
+// GH-4419 §1 re-based FinishModel's Automation promotion on EventModelDescriptor.Links. GH-6553 dropped the promotion:
+// Automation is only ever declared. The links are still there for a viewer to draw, but they classify nothing.
+public class automation_is_not_derived_from_the_model_links_6553
 {
     private static EventModelDescriptor modelWith(params EventModelSliceDescriptor[] slices)
         => WolverineEventModelSource.FinishModel(new EventModelDescriptor("app", slices));
 
     [Fact]
-    public void a_slice_whose_trigger_type_is_another_slices_event_is_an_automation()
+    public void a_slice_whose_trigger_type_is_another_slices_event_is_not_promoted()
     {
-        // The deliberate widening. The old scan compared only CommandType, so a slice triggered by an
-        // event through TriggerType — what a declared "when this happens" arrow contributes to a merged
-        // model — stayed a Command. Upstream's join matches CommandType *or* TriggerType, and the link's
-        // ToElementId says which end matched.
         var cause = EventModelSliceDescriptor.Named("revise") with
         {
             EmittedEvents = new[] { TypeDescriptor.For(typeof(LedgerRevised)) }
@@ -73,12 +68,11 @@ public class automation_is_derived_from_the_model_links_4419
             TriggerKind = TriggerKind.MessageHandler
         };
 
-        modelWith(cause, effect).Slices.Single(x => x.Name == "react")
-            .Pattern.ShouldBe(SlicePattern.Automation);
+        modelWith(cause, effect).Slices.Single(x => x.Name == "react").Pattern.ShouldBeNull();
     }
 
     [Fact]
-    public void the_classification_and_the_link_are_the_same_fact()
+    public void the_link_is_still_drawn_but_classifies_nothing()
     {
         var cause = EventModelSliceDescriptor.Named("revise") with
         {
@@ -88,30 +82,15 @@ public class automation_is_derived_from_the_model_links_4419
         var effect = EventModelSliceDescriptor.Named("react") with
         {
             CommandType = TypeDescriptor.For(typeof(LedgerRevised)),
-            TriggerKind = TriggerKind.MessageHandler
+            TriggerKind = TriggerKind.MessageHandler,
+            Pattern = SlicePattern.Command
         };
 
         var model = modelWith(cause, effect);
 
-        // Same model, same evidence: the slice is an Automation *because* it is the To end of this link.
         model.Links.ShouldContain(x =>
             x.Kind == EventModelLinkKind.EventTriggers && x.FromSlice == "revise" && x.ToSlice == "react");
-        model.Slices.Single(x => x.Name == "react").Pattern.ShouldBe(SlicePattern.Automation);
-    }
-
-    [Fact]
-    public void a_slice_that_republishes_what_it_handles_still_does_not_promote_itself()
-    {
-        // Previously guarded by comparing producer names to the slice's own; now it comes for free,
-        // because upstream never links a slice to itself.
-        var loop = EventModelSliceDescriptor.Named("loop") with
-        {
-            CommandType = TypeDescriptor.For(typeof(LedgerRevised)),
-            EmittedEvents = new[] { TypeDescriptor.For(typeof(LedgerRevised)) },
-            TriggerKind = TriggerKind.MessageHandler
-        };
-
-        modelWith(loop).Slices.Single().Pattern.ShouldBeNull();
+        model.Slices.Single(x => x.Name == "react").Pattern.ShouldBe(SlicePattern.Command);
     }
 }
 

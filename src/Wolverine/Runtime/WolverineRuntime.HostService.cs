@@ -506,7 +506,6 @@ public partial class WolverineRuntime
             // GH-6575. Checks that need the message routing, such as Wolverine.Http's deferral of a request to a durable
             // local queue. Before the runtime reports itself started, so a failed check fails the start
             runChecksAfterRoutingIsKnown();
-
             // GH-6566. After routing, which is what says which message types are serialized and with what. Static mode with
             // reflection-based System.Text.Json off only
             assertJsonTypeInfo(routesArePrepopulated: mode is not (DurabilityMode.MediatorOnly or DurabilityMode.Serverless

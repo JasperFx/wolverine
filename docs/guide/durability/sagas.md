@@ -1883,7 +1883,8 @@ additive to what the signature already says, and they accumulate when repeated. 
 - `SagaMethodDescriptor.Messages` and `SagaMethodDescriptor.Scheduled`, so CritterWatch's saga view draws them too.
 - The derived Event Model (`describe-event-model`). A declared message is one of the slice's published messages, and
   the slice that handles a scheduled one is recorded as "scheduled by" the declaring slice, just like a returned
-  `ScheduledMessage<T>`. A declared message also counts as evidence that its handler is an `Automation`.
+  `ScheduledMessage<T>`. It doesn't make its handler an `Automation`: from 7.2 a pattern is only ever declared, with
+  `[SlicePattern]` or in the Event Model (see [How a slice's pattern is decided](/guide/command-line#how-a-slice-s-pattern-is-decided)).
 <!-- Jeremy to review -->
 
 ### Actors and their reminders <Badge type="tip" text="7.0" />

@@ -81,7 +81,7 @@ internal class MartenMessageDatabaseSource : TenantedMessageDatabaseSource<IMart
             Name = database.Identifier ?? new NpgsqlConnectionStringBuilder(settings.ConnectionString).Database!
         };
 
-        store.TenantIds.AddRange(database.TenantIds.Distinct());
+        foreach (var tenantId in database.TenantIdsSnapshot) store.AddTenantId(tenantId);
 
         // GH-5620
         if (_store is DocumentStore documentStore)

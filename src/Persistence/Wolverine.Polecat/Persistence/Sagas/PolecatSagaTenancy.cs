@@ -1,4 +1,3 @@
-using System.Reflection;
 using JasperFx;
 using JasperFx.Descriptors;
 using JasperFx.MultiTenancy;
@@ -12,20 +11,12 @@ namespace Wolverine.Polecat.Persistence.Sagas;
 /// </summary>
 internal static class PolecatSagaTenancy
 {
-    // Polecat 6.1 decides a document type's tenancy in one place, StoreOptions.TenancyStyleFor(Type), which is not public.
-    // Without it, the event store's tenancy style is the rule Polecat falls back on for a type with no opt-in of its own
-    private static readonly MethodInfo? _tenancyStyleFor = typeof(StoreOptions).GetMethod("TenancyStyleFor",
-        BindingFlags.Instance | BindingFlags.NonPublic, [typeof(Type)]);
-
+    // Polecat decides a document type's tenancy in one place, StoreOptions.TenancyStyleFor(Type): the store-wide policy,
+    // a per-type opt-in, or conjoined events. Public since Polecat 6.2 (polecat#1221). Wolverine 7.1 read it by
+    // reflection as a non-public method, which stopped finding it once it became public and fell back to the event
+    // store's tenancy style, missing a per-type or policy opt-in
     private static bool isConjoined(IDocumentStore store, Type sagaType)
-    {
-        if (_tenancyStyleFor?.Invoke(store.Options, [sagaType]) is TenancyStyle style)
-        {
-            return style == TenancyStyle.Conjoined;
-        }
-
-        return store.Options.Events.TenancyStyle == TenancyStyle.Conjoined;
-    }
+        => store.Options.TenancyStyleFor(sagaType) == TenancyStyle.Conjoined;
 
     private static bool isSingleDatabase(IDocumentStore store)
         => store.Options.Tenancy is not { } tenancy || tenancy.Cardinality == DatabaseCardinality.Single;

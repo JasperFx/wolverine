@@ -206,6 +206,36 @@ internal partial class EFCorePersistenceFrameProvider : IPersistenceFrameProvide
         return key.GetKeyType();
     }
 
+    /// <summary>
+    ///     GH-6552. The property EF Core maps as the primary key of <paramref name="entityType" />, leaving out the
+    ///     <c>TenantId</c> of a partitioned conjoined key as <see cref="DetermineSagaIdType" /> does. Null for a
+    ///     composite key, a shadow key property or an entity the DbContext does not map.
+    /// </summary>
+    public MemberInfo? DetermineIdentityMember(Type entityType, IChain chain, IServiceContainer container)
+    {
+        try
+        {
+            var dbContextType = DetermineDbContextType(entityType, container);
+            using var nested = container.Services.CreateScope();
+            var context = (DbContext)nested.ServiceProvider.GetRequiredService(dbContextType);
+            var key = context.Model.FindEntityType(entityType)?.FindPrimaryKey();
+            if (key == null) return null;
+
+            var identityProperties = key.Properties
+                .Where(x => x.Name != nameof(IHasTenantId.TenantId))
+                .ToArray();
+
+            return identityProperties.Length == 1
+                ? (MemberInfo?)identityProperties[0].PropertyInfo ?? identityProperties[0].FieldInfo
+                : null;
+        }
+        catch (Exception)
+        {
+            // Diagnostic only: DetermineSagaIdType and the load frame report an unmapped entity
+            return null;
+        }
+    }
+
     public bool TryBuildAllFrame(Type entityType, IServiceContainer container,
         [NotNullWhen(true)] out Frame? frame,
         [NotNullWhen(true)] out Variable? result)

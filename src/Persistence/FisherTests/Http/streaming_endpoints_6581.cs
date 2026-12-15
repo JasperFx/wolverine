@@ -164,6 +164,62 @@ public class streaming_endpoints_6581 : IAsyncLifetime
         result.Context.Response.Headers.ContainsKey("ETag").ShouldBeFalse();
     }
 
+    // Fisher 2.1 (fisher#769): a document type with no version is served without an ETag; Fisher 2.0 answered it with a 500
+    [Fact]
+    public async Task stream_one_serves_an_unversioned_document_without_an_etag()
+    {
+        var note = new FiUnversionedNote { Id = Guid.NewGuid(), Text = "hello" };
+        await using (var session = theStore.LightweightSession())
+        {
+            session.Store(note);
+            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var result = await theHost.Scenario(x =>
+        {
+            x.Get.Url($"/fi-streaming/note/{note.Id}");
+            x.StatusCodeShouldBe(200);
+        });
+
+        result.Context.Response.Headers.ContainsKey("ETag").ShouldBeFalse();
+        (await result.ReadAsJsonAsync<FiUnversionedNote>())!.Text.ShouldBe("hello");
+    }
+
+    // ───────────────────────── StreamPaged<T> ─────────────────────────
+
+    // Fisher 2.1 (fisher#769): the page is Marten's PagedResult<T> envelope, not a bare array, and the total is still
+    // sent in x-total-count
+    [Fact]
+    public async Task stream_paged_writes_the_paged_envelope()
+    {
+        for (var i = 0; i < 3; i++) await storeInvoice(approved: true);
+
+        var result = await theHost.Scenario(x =>
+        {
+            x.Get.Url("/fi-streaming/invoices/paged?pageNumber=1&pageSize=2");
+            x.StatusCodeShouldBe(200);
+            x.ContentTypeShouldBe("application/json");
+        });
+
+        var page = await result.ReadAsJsonAsync<PagedResult<FiStreamedInvoice>>();
+        page!.PageNumber.ShouldBe(1);
+        page.PageSize.ShouldBe(2);
+        page.Items.Length.ShouldBe(2);
+        page.TotalItemCount.ShouldBeGreaterThanOrEqualTo(3);
+        result.Context.Response.Headers[StreamPaged<FiStreamedInvoice>.TotalCountHeader].ToString()
+            .ShouldBe(page.TotalItemCount.ToString());
+    }
+
+    [Fact]
+    public void stream_paged_is_described_as_the_paged_envelope()
+    {
+        metadataFor("/fi-streaming/invoices/paged")
+            .ShouldContain(x => x.StatusCode == 200 && x.Type == typeof(PagedResult<FiStreamedInvoice>));
+
+        apiDescriptionFor("/fi-streaming/invoices/paged").SupportedResponseTypes
+            .ShouldContain(x => x.StatusCode == 200 && x.Type == typeof(PagedResult<FiStreamedInvoice>));
+    }
+
     // ───────────────────────── StreamMany<T> ─────────────────────────
 
     [Fact]
@@ -319,6 +375,13 @@ public class FiStreamedInvoice
     public bool Approved { get; set; }
 }
 
+// No UseOptimisticConcurrency: a document with no version, which Fisher 2.1's StreamOne<T> serves without an ETag
+public class FiUnversionedNote
+{
+    public Guid Id { get; set; }
+    public string Text { get; set; } = "";
+}
+
 public class FiStreamedTally
 {
     public Guid Id { get; set; }
@@ -363,6 +426,14 @@ public static class FisherStreamingEndpoints
             OnFoundStatus = StatusCodes.Status202Accepted,
             ContentType = "application/vnd.wolverine.invoice+json"
         };
+
+    [WolverineGet("/fi-streaming/note/{id}")]
+    public static StreamOne<FiUnversionedNote> GetNote(Guid id, IQuerySession session)
+        => new(session.Query<FiUnversionedNote>().Where(x => x.Id == id));
+
+    [WolverineGet("/fi-streaming/invoices/paged")]
+    public static StreamPaged<FiStreamedInvoice> GetPaged(int pageNumber, int pageSize, IQuerySession session)
+        => new(session.Query<FiStreamedInvoice>().Where(x => x.Approved).OrderBy(x => x.Id), pageNumber, pageSize);
 
     [WolverineGet("/fi-streaming/invoices/none")]
     public static StreamMany<FiStreamedInvoice> GetNone(IQuerySession session)

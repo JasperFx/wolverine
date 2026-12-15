@@ -174,25 +174,32 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
 
     private async Task<IReadOnlyList<string>> knownTenantsAsync(Type sagaType, CancellationToken ct)
     {
-        if (KnownTenants == null) return [];
+        IEnumerable<string?> tenants = KnownTenants == null ? [] : await KnownTenants(sagaType, ct).ConfigureAwait(false);
 
-        var tenants = await KnownTenants(sagaType, ct).ConfigureAwait(false);
-        return tenants.Where(x => SagaTermination.TenantOf(x) != null).Distinct().ToArray();
+        // GH-6579. An ancillary store's own tenant databases. The count sweep of the main message database is the only
+        // one that counts this store's sagas (an ancillary store's databases carry none, see SagaCountSweep), so each
+        // tenant kept in one of them is a tenant the main database's sweep counts for this store's saga types
+        if (_ancillaryStoreType != null && canScopeToTenant(sagaType))
+        {
+            tenants = tenants.Concat(SagaCountSweep.AllTenantsCounted(_runtime, _ancillaryStoreType));
+        }
+
+        return tenants.Where(x => SagaTermination.TenantOf(x) != null).Select(x => x!).Distinct().ToArray();
     }
 
     /// <summary>
     ///     GH-6533. The tenants the retention sweep visits for <paramref name="sagaType" />: every tenant the saga count
-    ///     sweep counts across the message databases (<see cref="SagaCountSweep.AllTenantsCounted" />) for the main store,
-    ///     plus the tenants the store keeps apart without a database of their own, less the default tenant of a store that
-    ///     has none.
+    ///     sweep counts across the message databases (<see cref="SagaCountSweep.AllTenantsCounted(IWolverineRuntime, Type)" />)
+    ///     of this store's message store, plus the tenants the store keeps apart without a database of their own, less the
+    ///     default tenant of a store that has none.
     /// </summary>
     private async Task<IReadOnlyList<string?>> retentionTenantsAsync(Type sagaType, CancellationToken ct)
     {
         // A store without tenancy for the saga type keeps every tenant's sagas where the default tenant's are
         if (!canScopeToTenant(sagaType)) return HasDefaultTenant ? [null] : [];
 
-        // An ancillary store's tenancy is its own, not the main message store's
-        var tenants = (_ancillaryStoreType == null ? SagaCountSweep.AllTenantsCounted(_runtime) : [null]).ToList();
+        // An ancillary store's tenancy is its own, not the main message store's: GH-6579, its own tenant databases
+        var tenants = SagaCountSweep.AllTenantsCounted(_runtime, _ancillaryStoreType).ToList();
         foreach (var tenant in await knownTenantsAsync(sagaType, ct).ConfigureAwait(false))
         {
             if (!tenants.Contains(tenant)) tenants.Add(tenant);

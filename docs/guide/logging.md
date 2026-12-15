@@ -1479,6 +1479,9 @@ Which node counts, and against which database, follows the envelope counts exact
 * The **main** message database carries the default tenant's counts for every saga storage in the application:
   lightweight saga tables, Marten, Polecat, Fisher, EF Core, RavenDB, CosmosDB and an ancillary store's sagas alike. The
   count is the saga storage's own, wherever it keeps the sagas; the `database` tag says which durability agent counted.
+* The main message database also carries each tenant a saga storage keeps apart without a message database of its
+  own, counted tenant by tenant: conjoined tenants on Marten, Polecat and a single Fisher file (read from the saga
+  document table's tenant column, which is looked up and never created), and each tenant of Fisher's tenant files.
 * Under database-per-tenant message storage, each **tenant database** carries the counts of the tenants kept in it,
   read from that tenant's own saga storage (the tenant's database, a Marten session for the tenant, or the `DbContext`
   Wolverine builds for the tenant).

@@ -16,7 +16,8 @@ namespace Wolverine.Persistence;
 /// storage's own, wherever it keeps its sagas. Under database-per-tenant message storage each tenant database carries
 /// the tenants assigned to it. A database that is neither, such as an ancillary store's, carries none. GH-6534 / GH-6535:
 /// the main message database also carries each tenant a saga storage keeps apart there without a message database of
-/// its own (<see cref="ISagaKnownTenants" />), such as each conjoined tenant, counted one by one.
+/// its own (<see cref="ISagaKnownTenants" />), such as each conjoined tenant, counted one by one. GH-6579: and each tenant
+/// of an ancillary store's own tenant databases, for that store's saga types only.
 /// </remarks>
 internal static class SagaCountSweep
 {
@@ -25,8 +26,14 @@ internal static class SagaCountSweep
     /// message database, and the tenant ids kept in it when it is a tenant database of database-per-tenant storage.
     /// </summary>
     public static IReadOnlyList<string?> TenantsCountedWith(IWolverineRuntime runtime, IMessageStore store)
+        => tenantsCountedWith(runtime.Storage, store);
+
+    /// <summary>
+    /// The tenants whose sagas <paramref name="storage" /> (the main message store, or an ancillary store's) keeps in
+    /// <paramref name="store" />: see <see cref="TenantsCountedWith" />.
+    /// </summary>
+    private static IReadOnlyList<string?> tenantsCountedWith(IMessageStore? storage, IMessageStore store)
     {
-        var storage = runtime.Storage;
         if (storage is MultiTenantedMessageStore multiTenanted)
         {
             var tenants = new List<string?>();
@@ -66,8 +73,18 @@ internal static class SagaCountSweep
     /// databases.
     /// </summary>
     public static IReadOnlyList<string?> AllTenantsCounted(IWolverineRuntime runtime)
+        => AllTenantsCounted(runtime, null);
+
+    /// <summary>
+    /// GH-6579. <see cref="AllTenantsCounted(IWolverineRuntime)" /> for the message store that goes with a saga storage:
+    /// the main message store's when <paramref name="ancillaryStoreType" /> is null, else the ancillary store's own, so
+    /// that each tenant database of an ancillary store with a database per tenant is visited too. Only the default
+    /// tenant for an ancillary store that keeps one database, or none Wolverine knows of.
+    /// </summary>
+    public static IReadOnlyList<string?> AllTenantsCounted(IWolverineRuntime runtime, Type? ancillaryStoreType)
     {
-        if (runtime.Storage is not MultiTenantedMessageStore multiTenanted) return [null];
+        var storage = ancillaryStoreType == null ? runtime.Storage : ancillaryStorageOf(runtime, ancillaryStoreType);
+        if (storage is not MultiTenantedMessageStore multiTenanted) return [null];
 
         var tenants = new List<string?>();
         var stores = new List<IMessageStore> { multiTenanted.Main };
@@ -78,13 +95,19 @@ internal static class SagaCountSweep
 
         foreach (var store in stores)
         {
-            foreach (var tenant in TenantsCountedWith(runtime, store))
+            foreach (var tenant in tenantsCountedWith(multiTenanted, store))
             {
                 if (!tenants.Contains(tenant)) tenants.Add(tenant);
             }
         }
 
         return tenants;
+    }
+
+    private static IMessageStore? ancillaryStorageOf(IWolverineRuntime runtime, Type ancillaryStoreType)
+    {
+        var stores = runtime.Stores;
+        return stores.HasAncillaryStoreFor(ancillaryStoreType) ? stores.FindAncillaryStore(ancillaryStoreType) : null;
     }
 
     private static bool sameDatabase(IMessageStore? one, IMessageStore other)

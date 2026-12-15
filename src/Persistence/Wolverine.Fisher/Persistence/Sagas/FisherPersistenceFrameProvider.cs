@@ -41,15 +41,29 @@ internal partial class FisherPersistenceFrameProvider : IPersistenceFrameProvide
 
     public Type DetermineSagaIdType(Type sagaType, IServiceContainer container)
     {
-        var idProp = sagaType.GetProperty("Id", BindingFlags.Public | BindingFlags.Instance);
-        if (idProp == null) return typeof(Guid);
+        // GH-6552: the member Fisher maps as the identity -- [Identity], else Id -- rather than a property named Id
+        // only, so a document keyed by [Identity] public string Code reports string, not the Guid default
+        var idMember = identityMemberOf(sagaType);
+        if (idMember == null) return typeof(Guid);
 
-        // GH-3942, which Polecat got and Fisher did not (GH-5142): unwrap Nullable<T> so the stores agree on an
-        // aggregate's id type. For `public AlertId? Id { get; set; }` the property verbatim is Nullable<AlertId>,
-        // which WriteModelAttribute.FindIdentity treats as non-primitive, so it skipped the IdentifiedBy<T>
-        // escape hatch and went looking for a Nullable<AlertId> member on the message that exists nowhere.
-        return Nullable.GetUnderlyingType(idProp.PropertyType) ?? idProp.PropertyType;
+        var idType = idMember is PropertyInfo property ? property.PropertyType : ((FieldInfo)idMember).FieldType;
+
+        // GH-3942, which Polecat got and Fisher did not (GH-5142): unwrap Nullable<T>, so the stores agree on an aggregate's id type.
+        // For `public AlertId? Id { get; set; }` the member verbatim is Nullable<AlertId>, which
+        // WriteModelAttribute.FindIdentity treats as non-primitive, so it skipped the IdentifiedBy<T> escape hatch and
+        // went looking for a Nullable<AlertId> member on the message that exists nowhere.
+        return Nullable.GetUnderlyingType(idType) ?? idType;
     }
+
+    /// <summary>
+    ///     GH-6552. The member Fisher maps as the identity of <paramref name="entityType" />: an <c>[Identity]</c>
+    ///     member, else <c>Id</c>, by JasperFx's shared document identity convention.
+    /// </summary>
+    public MemberInfo? DetermineIdentityMember(Type entityType, IChain chain, IServiceContainer container)
+        => identityMemberOf(entityType);
+
+    private static MemberInfo? identityMemberOf(Type entityType)
+        => JasperFx.DocumentIdentity.FindIdMember(entityType, _ => true);
 
     /// <inheritdoc />
     /// <remarks>

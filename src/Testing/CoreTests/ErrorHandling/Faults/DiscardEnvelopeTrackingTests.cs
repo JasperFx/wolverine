@@ -40,12 +40,13 @@ public class DiscardEnvelopeTrackingTests
             .When(x => x.CompleteAsync())
             .Do(_ => throw new InvalidOperationException("transient broker commit failure"));
 
-        var continuation = new DiscardEnvelope(new Exception("original"));
+        var original = new Exception("original");
+        var continuation = new DiscardEnvelope(original);
 
         // Should not propagate.
         await continuation.ExecuteAsync(lifecycle, runtime, DateTimeOffset.UtcNow, activity: null);
 
-        tracker.Received(1).DiscardedEnvelope(envelope);
+        shouldHaveReportedTheDiscardOnce(tracker, envelope, original);
         logger.Received().Log(
             LogLevel.Error,
             Arg.Any<EventId>(),
@@ -60,10 +61,21 @@ public class DiscardEnvelopeTrackingTests
         var (lifecycle, envelope, runtime, tracker, _) = CreateRuntime();
         runtime.Logger.Returns(NullLogger.Instance);
 
-        var continuation = new DiscardEnvelope(new Exception());
+        var original = new Exception();
+        var continuation = new DiscardEnvelope(original);
 
         await continuation.ExecuteAsync(lifecycle, runtime, DateTimeOffset.UtcNow, activity: null);
 
-        tracker.Received(1).DiscardedEnvelope(envelope);
+        shouldHaveReportedTheDiscardOnce(tracker, envelope, original);
+    }
+
+    // GH-6557 moved the error policy's discard to the DiscardedEnvelope(envelope, exception) overload, so a tracked
+    // session's Discarded record carries the exception the message failed with. A substitute records the overload it
+    // was called through and never runs the default interface method that forwards to DiscardedEnvelope(envelope), so
+    // the discard is reported exactly once, through the two-argument overload, with the policy's exception (GH-6592).
+    private static void shouldHaveReportedTheDiscardOnce(IMessageTracker tracker, Envelope envelope, Exception exception)
+    {
+        tracker.Received(1).DiscardedEnvelope(envelope, exception);
+        tracker.DidNotReceive().DiscardedEnvelope(Arg.Any<Envelope>());
     }
 }

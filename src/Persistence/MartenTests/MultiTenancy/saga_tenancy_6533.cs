@@ -62,6 +62,71 @@ public class saga_tenancy_per_database_6533 : SagaDatabasePerTenantCompliance
     }
 }
 
+// GH-6579: the same sagas in an ANCILLARY Marten store with a database per tenant, next to a main store with one
+// database. The main message store knows nothing of the ancillary store's tenants, so the count sweep counted none of
+// them and the retention sweep visited only a default tenant the ancillary store does not have
+public class saga_tenancy_ancillary_per_database_6579 : SagaDatabasePerTenantCompliance
+{
+    private string _red = null!;
+    private string _blue = null!;
+
+    protected override async Task CreateDatabasesAsync()
+    {
+        _red = await createAsync(Red);
+        _blue = await createAsync(Blue);
+    }
+
+    private static async Task<string> createAsync(string tenant)
+    {
+        var name = Servers.PostgresDatabaseName == "postgres"
+            ? $"marten_saga_ancillary_{tenant}"
+            : $"{Servers.PostgresDatabaseName}_marten_saga_ancillary_{tenant}";
+
+        await using var conn = new NpgsqlConnection(Servers.PostgresConnectionString);
+        await conn.OpenAsync();
+        if (!await conn.DatabaseExists(name))
+        {
+            await new DatabaseSpecification().BuildDatabase(conn, name);
+        }
+
+        return new NpgsqlConnectionStringBuilder(Servers.PostgresConnectionString) { Database = name }.ConnectionString;
+    }
+
+    protected override void ConfigureStorage(WolverineOptions opts)
+    {
+        opts.Services.AddMarten(m =>
+            {
+                m.DisableNpgsqlLogging = true;
+                m.Connection(Servers.PostgresConnectionString);
+                m.DatabaseSchemaName = "saga_ancillary_main";
+            })
+            .IntegrateWithWolverine(w => w.MessageStorageSchemaName = "saga_ancillary_main_wolverine");
+
+        opts.Services.AddMartenStore<ISagaTenancyAncillaryStore>(m =>
+            {
+                m.DisableNpgsqlLogging = true;
+                m.DatabaseSchemaName = "saga_ancillary_mt";
+                m.MultiTenantedDatabases(tenancy =>
+                {
+                    tenancy.AddSingleTenantDatabase(_red, Red);
+                    tenancy.AddSingleTenantDatabase(_blue, Blue);
+                });
+            })
+            .IntegrateWithWolverine(w =>
+            {
+                w.SchemaName = "saga_ancillary_mt_wolverine";
+                w.MainConnectionString = Servers.PostgresConnectionString;
+            });
+
+        // The compliance sagas live in the ancillary store
+        opts.Policies.UseAncillaryStorageFromNamespace(typeof(ISagaTenancyAncillaryStore), typeof(CountedSaga).Namespace!);
+
+        opts.Services.AddResourceSetupOnStartup();
+    }
+}
+
+public interface ISagaTenancyAncillaryStore : IDocumentStore;
+
 // GH-6534 / GH-6533: conjoined Marten sagas are counted and swept per known tenant, with a default tenant
 public class saga_tenancy_conjoined_6534 : SagaConjoinedTenancyCompliance
 {

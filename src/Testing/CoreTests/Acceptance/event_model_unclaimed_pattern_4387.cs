@@ -8,21 +8,21 @@ using Xunit;
 
 namespace CoreTests.Acceptance.EventModel4387;
 
-// GH-4387: an inbound message that appends events is a Command slice or an Automation slice depending
-// on WHY it arrived -- a person asked for it, or the system reacted to something -- and a handler
-// signature cannot tell the two apart. Claiming Command unconditionally put the Derived rung on a role
-// only a declaration can fill, where per-role precedence made the guess beat the board and minted a
-// SourceDisagreement per automation for the privilege. Same reasoning GH-4181 applied to TriggerLabel.
+// GH-4387 left a message handler's pattern unclaimed, because an inbound message is a Command or an Automation
+// depending on WHY it arrived, and promoted it to Automation when another slice produced its message. GH-6553
+// replaced both: with nothing declared a message handler is a Command, Automation is only ever declared, and a
+// pattern the declared model gives a slice wins over the derived one in the alignment ahead of the merge
+// (EventModelSliceAlignment.AlignDeclaredPatterns), so it neither loses to the code nor raises a disagreement.
 public class unclaimed_pattern_for_message_handlers_4387
 {
     private static HandlerChain chainFor<THandler>(System.Linq.Expressions.Expression<Action<THandler>> expression)
         => HandlerChain.For(expression, new HandlerGraph());
 
     [Fact]
-    public void a_message_handler_leaves_the_pattern_unclaimed()
+    public void a_message_handler_is_a_command_by_default()
     {
         EventModelRoles.ForHandlerChain(chainFor<ProposeHomeCheckAppointmentHandler>(
-            x => ProposeHomeCheckAppointmentHandler.Handle(null!))).Pattern.ShouldBeNull();
+            x => ProposeHomeCheckAppointmentHandler.Handle(null!))).Pattern.ShouldBe(SlicePattern.Command);
     }
 
     [Fact]
@@ -36,17 +36,21 @@ public class unclaimed_pattern_for_message_handlers_4387
             Pattern = SlicePattern.Automation
         }).WithProvenance(EventModelProvenance.Declared);
 
-        var merged = board.Merge(derived);
+        // GH-6553: the code now says Command, and the declared Automation still wins, through the alignment
+        var aligned = EventModelSliceAlignment.AlignDeclaredPatterns([
+            new EventModelDescriptor("app", [board]),
+            new EventModelDescriptor("app", [derived])
+        ]);
+        var merged = aligned[0].Slices.Single().Merge(aligned[1].Slices.Single());
 
         merged.Pattern.ShouldBe(SlicePattern.Automation);
-        merged.ProvenanceFor(EventModelRole.Pattern).ShouldBe(EventModelProvenance.Declared);
         merged.Hotspots.ShouldNotContain(x => x.Origin == HotspotOrigin.SourceDisagreement);
     }
 
     [Fact]
-    public void the_role_is_still_claimed_where_the_model_actually_answers_it()
+    public void a_message_another_slice_emits_is_still_a_command()
     {
-        // an event another slice emits is evidence, not a guess -- the derived rung claims Automation
+        // GH-6553: another slice producing the message is no longer evidence of an Automation
         var propose = EventModelRoles.ForHandlerChain(chainFor<ProposeHomeCheckAppointmentHandler>(
             x => ProposeHomeCheckAppointmentHandler.Handle(null!)));
 
@@ -59,42 +63,40 @@ public class unclaimed_pattern_for_message_handlers_4387
         var model = WolverineEventModelSource.FinishModel(
             new EventModelDescriptor("app", new[] { propose, react }));
 
-        model.Slices.Single(x => x.Name == "react").Pattern.ShouldBe(SlicePattern.Automation);
+        // the hand-built slice declared no pattern, and nothing promotes it
+        model.Slices.Single(x => x.Name == "react").Pattern.ShouldBeNull();
+        model.Slices.Single(x => x.Name == nameof(HomeCheckAssignmentAccepted)).Pattern.ShouldBe(SlicePattern.Command);
     }
 
     [Fact]
-    public void a_cascaded_message_promotes_its_handler_the_same_way_an_emitted_event_does()
+    public void a_cascaded_message_leaves_its_handler_a_command()
     {
         // The shape of most Wolverine services, and of the Quickstart sample: no event sourcing at
-        // all, one handler returning a message another handler picks up. Reading only EmittedEvents
-        // meant an application like this derived no pattern on any slice.
+        // all, one handler returning a message another handler picks up. Every slice is a Command.
         var create = EventModelRoles.ForHandlerChain(chainFor<CreateIssueHandler>(
             x => CreateIssueHandler.Handle(null!)));
         create.PublishedMessages.Select(x => x.Name).ShouldBe(new[] { nameof(IssueCreated) });
 
         var react = EventModelRoles.ForHandlerChain(chainFor<IssueCreatedHandler>(
             x => IssueCreatedHandler.Handle(null!)));
-        react.Pattern.ShouldBeNull();
+        react.Pattern.ShouldBe(SlicePattern.Command);
 
         var model = WolverineEventModelSource.FinishModel(
             new EventModelDescriptor("app", new[] { create, react }));
 
-        model.Slices.Single(x => x.Name == nameof(IssueCreated)).Pattern.ShouldBe(SlicePattern.Automation);
-        // nothing in the model originates CreateIssue, so that one stays unclaimed
-        model.Slices.Single(x => x.Name == nameof(CreateIssue)).Pattern.ShouldBeNull();
+        model.Slices.Single(x => x.Name == nameof(IssueCreated)).Pattern.ShouldBe(SlicePattern.Command);
+        model.Slices.Single(x => x.Name == nameof(CreateIssue)).Pattern.ShouldBe(SlicePattern.Command);
     }
 
     [Fact]
-    public void a_slice_that_republishes_what_it_handles_does_not_promote_itself()
+    public void a_slice_that_republishes_what_it_handles_is_a_command()
     {
-        // A loop says nothing about how the message first arrives, and self-promotion would make
-        // every retry-ish handler an automation
         var loop = EventModelRoles.ForHandlerChain(chainFor<EchoHandler>(x => EchoHandler.Handle(null!)));
 
         var model = WolverineEventModelSource.FinishModel(
             new EventModelDescriptor("app", new[] { loop }));
 
-        model.Slices.Single().Pattern.ShouldBeNull();
+        model.Slices.Single().Pattern.ShouldBe(SlicePattern.Command);
     }
 
     [Fact]
@@ -119,12 +121,15 @@ public class unclaimed_pattern_for_message_handlers_4387
     }
 
     [Fact]
-    public void a_scheduled_slice_is_an_automation_because_its_trigger_says_so()
+    public void a_scheduled_slice_is_a_command_unless_declared()
     {
-        // "events *or a schedule* -> processor -> command / message", in SlicePattern's own words. The
-        // trigger kind answers the question the signature could not, so the role is claimed.
-        EventModelRoles.ForHandlerChain(chainFor<SweepStaleAppointmentsHandler>(
-            x => SweepStaleAppointmentsHandler.Handle(null!))).Pattern.ShouldBe(SlicePattern.Automation);
+        // GH-6553: Automation is never inferred, not even from a TimeoutMessage trigger. The trigger kind still says
+        // the scheduler fires it.
+        var slice = EventModelRoles.ForHandlerChain(chainFor<SweepStaleAppointmentsHandler>(
+            x => SweepStaleAppointmentsHandler.Handle(null!)));
+
+        slice.Pattern.ShouldBe(SlicePattern.Command);
+        slice.TriggerKind.ShouldBe(TriggerKind.JobScheduler);
     }
 
     [Fact]
