@@ -197,13 +197,70 @@ public class http_error_policy_decisions
     }
 
     [Fact]
-    public void message_only_actions_declared_for_http_are_refused()
+    public void scheduled_retries_and_requeues_declared_for_http_are_passed_over()
     {
-        theHttpRules.OnException<DivideByZeroException>().ScheduleRetry(1.Seconds());
+        // GH-6627. Not refused any more: passed over for the next rule, exactly as in the shared rules
+        theEndpointRules.OnException<DivideByZeroException>().ScheduleRetry(1.Seconds());
+        theHttpRules.OnException<DivideByZeroException>().Requeue();
+        theGlobalRules.OnException<DivideByZeroException>().RetryOnce();
 
-        Should.Throw<InvalidHttpErrorPolicyException>(() =>
-                HttpErrorPolicies.AssertHttpMeaning(theHttpRules.Failures, "MapWolverineEndpoints()"))
-            .Message.ShouldContain("only applies to message handlers");
+        decide(policies(), new DivideByZeroException(), 1).Kind.ShouldBe(HttpFailureActionKind.Retry);
+    }
+
+    [Fact]
+    public void move_to_error_queue_on_the_endpoint_decides_and_lets_the_exception_bubble()
+    {
+        // GH-6627. The per-command opt-out from an application-wide retry: no retry, and the endpoint's own handling
+        // (the 409 conflict mapping, OnCommitFailed) answers
+        theEndpointRules.OnException<DivideByZeroException>().MoveToErrorQueue();
+        theGlobalRules.OnException<DivideByZeroException>()
+            .RetryWithCooldown(50.Milliseconds(), 100.Milliseconds())
+            .Then.ScheduleRetry(5.Seconds())
+            .Then.MoveToErrorQueue();
+
+        var p = policies();
+        decide(p, new DivideByZeroException(), 1).Kind.ShouldBe(HttpFailureActionKind.Stop);
+    }
+
+    [Fact]
+    public void move_to_error_queue_in_map_wolverine_endpoints_decides_too()
+    {
+        theHttpRules.OnException<DivideByZeroException>().MoveToErrorQueue();
+        theGlobalRules.OnException<DivideByZeroException>().RetryOnce();
+
+        decide(policies(), new DivideByZeroException(), 1).Kind.ShouldBe(HttpFailureActionKind.Stop);
+    }
+
+    [Fact]
+    public void move_to_error_queue_in_the_shared_rules_is_still_passed_over()
+    {
+        theGlobalRules.OnException<DivideByZeroException>().MoveToErrorQueue();
+        theGlobalRules.OnException<DivideByZeroException>().RetryOnce();
+
+        decide(policies(), new DivideByZeroException(), 1).Kind.ShouldBe(HttpFailureActionKind.Retry);
+    }
+
+    [Fact]
+    public void discard_on_the_endpoint_still_propagates()
+    {
+        theEndpointRules.OnException<DivideByZeroException>().Discard();
+        theGlobalRules.OnException<DivideByZeroException>().RetryOnce();
+
+        decide(policies(), new DivideByZeroException(), 1).Kind.ShouldBe(HttpFailureActionKind.Propagate);
+    }
+
+    [Fact]
+    public void the_global_retry_then_schedule_then_error_queue_chain_retries_then_stops_for_http()
+    {
+        theGlobalRules.OnException<DivideByZeroException>()
+            .RetryWithCooldown(50.Milliseconds(), 100.Milliseconds())
+            .Then.ScheduleRetry(5.Seconds())
+            .Then.MoveToErrorQueue();
+        var p = policies();
+
+        decide(p, new DivideByZeroException(), 1).Kind.ShouldBe(HttpFailureActionKind.Retry);
+        decide(p, new DivideByZeroException(), 2).Kind.ShouldBe(HttpFailureActionKind.Retry);
+        decide(p, new DivideByZeroException(), 3).Kind.ShouldBe(HttpFailureActionKind.Stop);
     }
 
     [Fact]

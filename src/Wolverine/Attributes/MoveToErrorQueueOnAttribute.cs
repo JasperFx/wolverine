@@ -22,7 +22,8 @@ public class MoveToErrorQueueOnAttribute : ModifyHandlerChainAttribute, IFailure
     }
 
     /// <summary>
-    ///     GH-6575. A message handler only: a Wolverine.Http endpoint refuses it at startup
+    ///     GH-6627. On a Wolverine.Http endpoint it means "let the exception bubble up": no retry, not even an
+    ///     application-wide one, and the endpoint answers as it would with no policy (a 409 for a concurrency failure)
     /// </summary>
     public void Configure(IWithFailurePolicies chain)
     {

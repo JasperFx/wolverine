@@ -379,7 +379,6 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
         HttpFailures = wolverineHttpOptions.Failures;
         RetryBudget = wolverineHttpOptions.RetryBudget;
         ApplyGlobalErrorPolicies = wolverineHttpOptions.ApplyGlobalErrorPolicies;
-        HttpErrorPolicies.AssertHttpMeaning(wolverineHttpOptions.Failures, "MapWolverineEndpoints()");
         HttpErrorPolicies.AssertNoDeferral(wolverineHttpOptions.Failures, "MapWolverineEndpoints()");
         if (ApplyGlobalErrorPolicies)
         {
