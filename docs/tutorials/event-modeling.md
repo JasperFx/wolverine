@@ -673,13 +673,16 @@ public static class ConfirmAppointmentEndpoint
 {
     [WolverinePost("/api/confirm-appointment")]
     [EmptyResponse]
-    public static AppointmentConfirmed? Post(ConfirmAppointment command, [WriteModel] Appointment appointment)
+    public static AppointmentConfirmed Post(ConfirmAppointment command, [WriteModel] Appointment appointment)
     {
-        throw new NotImplementedException(
-            "TODO: ConfirmAppointment -- return new AppointmentConfirmed(...); or null to record nothing");
+        throw new NotImplementedException("TODO: ConfirmAppointment -- return new AppointmentConfirmed(...);");
     }
 }
 ```
+
+The one event is returned non-nullable because the command records it whenever it's accepted <Badge type="tip" text="7.2" />.
+It's `AppointmentConfirmed?`, null to record nothing, only when the model has an example of the command recording nothing
+(a specification body with a `NothingEmitted()` outcome).
 
 A few things to note about what the scaffold does:
 
@@ -688,7 +691,22 @@ A few things to note about what the scaffold does:
 * Every placeholder throws `NotImplementedException` with the shape to write in its message, `Apply` methods included,
   so a slice nobody has filled in yet never stops the rest of the application from compiling, and a specification over
   it fails loudly
-* A `Validate` method is written only when the slice declares a refusal with `Refuses("...")`, one guard per reason
+* A `Validate` method is written only when the slice declares a refusal with `Refuses("...")`. It is
+  `public static IEnumerable<string> Validate(...)` with one guarded `yield return "<reason>";` per reason, which
+  Wolverine.HTTP answers with a 400 `ProblemDetails` carrying the messages in its `errors`. Because it's a pure function,
+  `--pending-specs` also writes a pending unit test per reason that calls it directly <Badge type="tip" text="7.2" />.
+  A message handler refuses by throwing instead
+* Several events are an `EventsToAppend`, built one event a line, `events += new ItemAdded(...);`, and an `Apply` whose
+  event carries nothing but its stream's id names the parameter `_` <Badge type="tip" text="7.2" />
+* A GET of an aggregate or a view projected from one stream streams it straight from the store with Marten's, Polecat's or
+  Fisher's `StreamAggregate<T>` (a 200 with the view's JSON, or a 404), instead of loading it with `[ReadModel]` and
+  serializing it again <Badge type="tip" text="7.2" />
+* An automation whose event identifies the one aggregate its command decides against issues `TCommand?`; one that fans
+  out over a to-do list issues `IEnumerable<TCommand>` <Badge type="tip" text="7.2" />
+* The aggregates and views the scaffold declares itself are mutable classes with `void Apply` methods by default.
+  `--documents immutable` (or `[assembly: ScaffoldDocuments(ScaffoldDocuments.Immutable)]`) writes records instead, built
+  by a static `Create` and folded by `Apply` methods that return a copy with a `with` expression: more allocations, but no
+  state is ever changed in place <Badge type="tip" text="7.2" />
 * An existing aggregate or view gets the `Apply` methods it's missing added to the end of its class
 * Stream starts are never inferred: when no slice declares `.StartsStream<Appointment>()`, the report opens with a
   `stream-start-undeclared` warning naming the slice that most likely starts the stream
@@ -731,7 +749,10 @@ dotnet run -- scaffold --pending-specs
 It writes one pending WolverineFx.Bobcat specification for every declared-only slice and one more for every declared
 refusal, into the same spec project `write-specs` uses, and the spec project itself when there isn't one yet. Every
 one is `[BobcatSpec(Pending = true)]`: it compiles and it's reported as skipped instead of red, because a declaration
-has no values to give the steps. Fill in the values, make it a `[Fact]`, and it counts. It needs the
+has no values to give the steps. Fill in the values, make it a `[Fact]`, and it counts. A refusal's specification ends
+`ThenRefusedWith("<reason>")`, which finds the reason among the `errors` an endpoint's `Validate` yields. For each such
+endpoint there's also `{Slice}ValidationTests.cs`, plain xUnit tests of `Validate`, one per reason, skipped until you
+arrange what makes the refusal true <Badge type="tip" text="7.2" />. It needs the
 `WolverineFx.Bobcat.EventModel` package in the application, and a slice that already has a specification gets nothing.
 See [Pending specifications for declared slices](/guide/command-line#pending-specifications-for-declared-slices) for
 what each kind of slice gets.

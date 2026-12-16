@@ -272,7 +272,7 @@ public partial class WolverineHttpScenario : WolverineScenario
             return status switch
             {
                 >= 200 and < 300 => outcome,
-                >= 400 and < 500 => outcome with { Refusal = $"{status}: {responseBody}" },
+                >= 400 and < 500 => outcome with { Refusal = $"{status}: {ReadableBody(responseBody)}" },
                 _ => outcome with
                 {
                     Error = outcome.Error ?? new SpecificationFailedException($"{verb} {route} answered {status}: {responseBody}")
@@ -282,6 +282,29 @@ public partial class WolverineHttpScenario : WolverineScenario
 
         if (command is null) await ActAsync(step, dispatch, complete);
         else await ActAsync(step, command, dispatch, complete);
+    }
+
+    /// <summary>
+    /// GH-6649. A refusal's body as a person reads it: JSON written again without escaping the characters
+    /// System.Text.Json escapes by default, so a reason such as <c>The cart can't hold more</c> in a ProblemDetails'
+    /// <c>detail</c> or <c>errors</c> reads as written and <c>ThenRefusedWith</c> finds it. Anything that is not JSON
+    /// is left as it is.
+    /// </summary>
+    internal static string ReadableBody(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return body ?? "";
+
+        try
+        {
+            return System.Text.Json.Nodes.JsonNode.Parse(body)?.ToJsonString(new System.Text.Json.JsonSerializerOptions
+            {
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            }) ?? body;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return body;
+        }
     }
 
     /// <summary>

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Diagnostics.CodeAnalysis;
 using Alba;
 using Fisher;
+using Fisher.AspNetCore;
 using JasperFx;
 using JasperFx.Events;
 using Microsoft.AspNetCore.Builder;
@@ -90,11 +91,14 @@ public class scaffolded_endpoint_shapes : IAsyncLifetime
             x.StatusCodeShouldBe(204);
         });
 
-        await theHost.Scenario(x =>
+        // GH-6649: Validate yields the refusal, which Wolverine.HTTP answers with a 400 ProblemDetails carrying it in "errors"
+        var refused = await theHost.Scenario(x =>
         {
             x.Post.Json(new NoteScaffoldLedger(ledger, "")).ToUrl("/api/scaffold-shapes/note-scaffold-ledger");
             x.StatusCodeShouldBe(400);
         });
+        JsonDocument.Parse(await refused.ReadAsTextAsync()).RootElement.GetProperty("errors").EnumerateArray()
+            .Select(x => x.GetString()).ShouldBe(["A note needs some text"]);
 
         (await eventsOn(ledger)).Select(x => x.GetType()).ShouldBe([typeof(ScaffoldLedgerOpened), typeof(ScaffoldLedgerNoted)]);
     }
@@ -124,6 +128,24 @@ public class scaffolded_endpoint_shapes : IAsyncLifetime
 
         (await eventsOn(ledger)).Last().ShouldBeOfType<ScaffoldLedgerNoted>();
         (await eventsOn(journal)).Last().ShouldBeOfType<ScaffoldJournalNoted>();
+    }
+
+    [Fact]
+    public async Task a_streamed_query_is_a_404_for_a_stream_that_does_not_exist_and_described_as_the_aggregate()
+    {
+        // GH-6649: Fisher.AspNetCore's StreamAggregate<T>, as the scaffold writes a GET of an aggregate on Fisher
+        await theHost.Scenario(x =>
+        {
+            x.Get.Url($"/api/scaffold-ledger/{Guid.NewGuid()}");
+            x.StatusCodeShouldBe(404);
+        });
+
+        var endpoint = theHost.Services.GetServices<Microsoft.AspNetCore.Routing.EndpointDataSource>().SelectMany(x => x.Endpoints)
+            .OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>()
+            .Single(x => x.RoutePattern.RawText == "/api/scaffold-ledger/{id}");
+        var produces = endpoint.Metadata.OfType<Microsoft.AspNetCore.Http.Metadata.IProducesResponseTypeMetadata>().ToArray();
+        produces.ShouldContain(x => x.StatusCode == 200 && x.Type == typeof(ScaffoldLedger) && x.ContentTypes.Contains("application/json"));
+        produces.ShouldContain(x => x.StatusCode == 404);
     }
 
     [Fact]
@@ -274,14 +296,16 @@ public static class OpenScaffoldLedgerEndpoint
 // One event onto the stream it loads, guarded by Validate (GH-4889)
 public static class NoteScaffoldLedgerEndpoint
 {
-    public static ProblemDetails Validate(NoteScaffoldLedger command, ScaffoldLedger scaffoldLedger)
-        => string.IsNullOrEmpty(command.Note)
-            ? new ProblemDetails { Detail = "A note needs some text", Status = 400 }
-            : WolverineContinue.NoProblems;
+    // GH-6649: a yield return per declared refusal
+    public static IEnumerable<string> Validate(NoteScaffoldLedger command, ScaffoldLedger scaffoldLedger)
+    {
+        var theNoteIsEmpty = string.IsNullOrEmpty(command.Note);
+        if (theNoteIsEmpty) yield return "A note needs some text";
+    }
 
     [WolverinePost("/api/scaffold-shapes/note-scaffold-ledger")]
     [EmptyResponse]
-    public static ScaffoldLedgerNoted? Post(NoteScaffoldLedger command, [WriteModel] ScaffoldLedger scaffoldLedger)
+    public static ScaffoldLedgerNoted Post(NoteScaffoldLedger command, [WriteModel] ScaffoldLedger scaffoldLedger)
         => new(command.Note);
 }
 
@@ -302,14 +326,12 @@ public static class NoteScaffoldBothEndpoint
     }
 }
 
-// GH-4975: a Query over HTTP -- a GET reading an aggregate by its events ([ReadModel], no lock)
+// GH-4975: a Query over HTTP -- a GET reading an aggregate by its events. GH-6649: on Fisher it streams the aggregate with
+// Fisher.AspNetCore's StreamAggregate<T>
 public static class GetScaffoldLedgerEndpoint
 {
     [WolverineGet("/api/scaffold-ledger/{id}")]
-    public static ScaffoldLedger Get([ReadModel] ScaffoldLedger scaffoldLedger)
-    {
-        return scaffoldLedger;
-    }
+    public static StreamAggregate<ScaffoldLedger> Get(Guid id, IQuerySession session) => new(session, id);
 }
 
 // GH-4883: what --strong-typed-ids writes for the identity, the aggregate, its messages and its endpoints

@@ -61,7 +61,7 @@ public class event_model_inferred_hints_6047
 
         // Generation still proceeds, and the guess is in the file too
         var code = result.Files.Single(x => x.Code.Contains("ConfirmAppointmentRequest command")).Code;
-        code.ShouldContain("public static AppointmentConfirmed? Handle(ConfirmAppointmentRequest command, [WriteModel] Appointment appointment)");
+        code.ShouldContain("public static AppointmentConfirmed Handle(ConfirmAppointmentRequest command, [WriteModel] Appointment appointment)");
         code.ShouldContain("// TODO: inferred: decides against Appointment -- a guess on the model. Decide it, then delete .Inferred()");
         code.IndexOf("TODO: inferred:", StringComparison.Ordinal)
             .ShouldBeLessThan(code.IndexOf("throw new NotImplementedException", StringComparison.Ordinal));
