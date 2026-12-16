@@ -61,6 +61,13 @@ public interface IMessageDeduplicator
     /// non-transactional chain — see <see cref="IDeduplicationStore.ReleaseAsync" /> for why skipping it
     /// would permanently poison the id.
     /// </summary>
+    /// <param name="cancellation">
+    /// The token of the execution that failed. Generated code still passes it, but Wolverine's own implementation
+    /// ignores it and releases with <see cref="CancellationToken.None" />, because a cancelled execution (host
+    /// shutdown, a handler timeout, a gRPC caller that cancelled) must still give the claim back. A custom
+    /// implementation should ignore it as well: observing it would leave the id claimed until it expires
+    /// exactly when cancelling that token is what failed the execution. GH-6679.
+    /// </param>
     ValueTask ReleaseAsync(string deduplicationId, Type? ancillaryStoreMarker, CancellationToken cancellation);
 }
 
@@ -138,7 +145,10 @@ internal class MessageDeduplicator : IMessageDeduplicator
     {
         try
         {
-            await storeFor(ancillaryStoreMarker).ReleaseAsync(deduplicationId, cancellation).ConfigureAwait(false);
+            // Not the execution's token: when its cancellation is what failed the execution, the claim must still be
+            // given back, or the id stays claimed until it expires
+            await storeFor(ancillaryStoreMarker).ReleaseAsync(deduplicationId, CancellationToken.None)
+                .ConfigureAwait(false);
         }
         catch (Exception e)
         {

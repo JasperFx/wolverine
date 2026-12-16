@@ -96,6 +96,19 @@ public static partial class ScaffoldNoticeCodes
     /// </summary>
     public const string RegisterViewProjection = "register-view-projection";
 
+    /// <summary>
+    ///     GH-6713. A declared-only View slice declares the projection that builds it (<c>Projects&lt;TProjection&gt;()</c>),
+    ///     which is to be registered with the event store. The view is not given Apply methods, and no snapshot is advised.
+    /// </summary>
+    public const string RegisterDeclaredProjection = "register-declared-projection";
+
+    /// <summary>
+    ///     GH-6713. A declared-only View slice is joined to no registered projection, while the event store registers one or
+    ///     more that name no document they write (a batch <c>IProjection</c>). If one of them builds the view, it is to be
+    ///     declared on the view with <c>Projects&lt;TProjection&gt;()</c>, or made to name the view's document.
+    /// </summary>
+    public const string DeclareViewProjection = "declare-view-projection";
+
     /// <summary>A command deciding against several streams has no {Aggregate}Id member for one of them.</summary>
     public const string MissingStreamIdMember = "missing-stream-id-member";
 
@@ -508,6 +521,14 @@ public sealed class SliceScaffoldOptions
     ///     and nothing is said.
     /// </summary>
     public bool? StoreAspNetCoreReferenced { get; set; }
+
+    /// <summary>
+    ///     GH-6713. The projections the event store registers that name no document they write -- a batch
+    ///     <c>IProjection</c> registered under a name that is not its view's -- which <c>wolverine scaffold</c> reads from the
+    ///     host (<c>EventModelProjections.NamingNoDocument</c>). A declared-only view is given a
+    ///     <see cref="ScaffoldNoticeCodes.DeclareViewProjection" /> notice naming them, since one may be what builds it.
+    /// </summary>
+    public IReadOnlyList<TypeDescriptor> ProjectionsNamingNoDocument { get; set; } = [];
 }
 
 /// <summary>
@@ -1977,8 +1998,18 @@ public static class SliceScaffolder
                 return;
             }
 
+            // GH-6713: the model says which projection builds the view, so the projection folds the events, not the view,
+            // and the slice stays declared-only only until that projection is registered
+            if (slice.ProjectionTypes.Count > 0)
+            {
+                foreach (var view in slice.ReadModelTypes) adviseDeclaredProjection(slice, view);
+                return;
+            }
+
             foreach (var view in slice.ReadModelTypes)
             {
+                adviseUnnamedProjections(view);
+
                 var state = stateType(view, slice, isView: true);
                 state.Events.AddRange(slice.ConsumedEvents);
 
@@ -2015,9 +2046,63 @@ public static class SliceScaffolder
             return view.ConsumedEvents.All(e =>
             {
                 var emitters = _model.Slices.Where(s => s.EmittedEvents.Any(x => EventModelSliceDescriptor.SameType(x, e))).ToList();
-                return emitters.Count > 0 && emitters.All(s =>
-                    s.AggregateDeclaration == AggregateDeclaration.DeciderModel && s.AggregateTypes.Count == 0 && s.StartsStream is null);
+                return emitters.Count > 0 && emitters.All(appendsThroughABoundary);
             });
+        }
+
+        // GH-6713: a slice deciding through a DCB boundary. Declared, it says Decides<T>(); once its handler is written, the
+        // code derives the boundary model as its aggregate (a [DcbModel] parameter, AggregateKind.BoundaryModel), which
+        // GH-6370's test read as an aggregate stream, so a view of an implemented DCB slice's events was advised a
+        // single-stream Snapshot<T>()
+        private bool appendsThroughABoundary(EventModelSliceDescriptor slice)
+        {
+            if (slice.StartsStream is not null) return false;
+
+            var declared = slice.AggregateDeclaration == AggregateDeclaration.DeciderModel;
+            if (!declared && slice.Reads.Count == 0) return false;
+
+            return slice.AggregateTypes.All(a =>
+                slice.DeciderModel is { } decider && EventModelSliceDescriptor.SameType(decider, a) ||
+                slice.Reads.Any(r => EventModelSliceDescriptor.SameType(r.Type, a)) ||
+                _model.Aggregates.Any(x => x.Kind == AggregateKind.BoundaryModel && EventModelSliceDescriptor.SameType(x.Type, a)));
+        }
+
+        // GH-6713: the projection the view declares, to register. Not the view's own Apply methods: the projection folds
+        private void adviseDeclaredProjection(EventModelSliceDescriptor slice, TypeDescriptor view)
+        {
+            var viewName = _options.ResolveType(view)?.ShortNameInCode() ?? IdentifierFor(view.Name);
+            var (lifecycle, why) = lifecycleOf(view);
+            var registeredAs = lifecycle == ScaffoldViewLifecycle.Inline ? "Inline" : "Async";
+
+            foreach (var projection in slice.ProjectionTypes)
+            {
+                var name = _options.ResolveType(projection)?.ShortNameInCode() ?? IdentifierFor(projection.Name);
+                var write = _options.ResolveType(projection) is null
+                    ? $"write {name}, the projection the model declares builds {viewName}, and register it"
+                    : $"register {name}, the projection the model declares builds {viewName},";
+
+                Notices.Add(notice(ScaffoldNoticeCodes.RegisterDeclaredProjection, ScaffoldNoticeKind.Edit, $"{view.Name} (view)",
+                    $"{write} with the event store{why}: opts.Projections.Add(new {name}(), ProjectionLifecycle.{registeredAs}). " +
+                    $"The view gets no Apply methods, because {name} folds the events. Until {name} is registered, the model sees no code behind its slice."));
+            }
+        }
+
+        // GH-6713: the store registers projections that name no document, and this view is joined to none of them; one of
+        // them may be what builds it, in which case a snapshot of the view is the wrong advice
+        private void adviseUnnamedProjections(TypeDescriptor view)
+        {
+            if (_options.ProjectionsNamingNoDocument.Count == 0) return;
+
+            var viewName = _options.ResolveType(view)?.ShortNameInCode() ?? IdentifierFor(view.Name);
+            var names = _options.ProjectionsNamingNoDocument.Select(x => x.Name).Distinct(StringComparer.Ordinal).ToList();
+            var example = names[0];
+
+            Notices.Add(notice(ScaffoldNoticeCodes.DeclareViewProjection, ScaffoldNoticeKind.Edit, $"{view.Name} (view)",
+                $"the event store registers {string.Join(", ", names)}, which name{(names.Count == 1 ? "s" : "")} no document {(names.Count == 1 ? "it writes" : "they write")}, so the model " +
+                $"cannot tell whether {(names.Count == 1 ? "it builds" : "one of them builds")} {viewName}. If {(names.Count == 1 ? "it does" : "one does")}, declare it on the view, " +
+                $"model.View<{viewName}>().Projects<{example}>(), or name the document at registration, " +
+                $"opts.Projections.Add(new {example}(), lifecycle, asyncConfiguration: x => x.DeleteViewTypeOnTeardown<{viewName}>()), " +
+                "and the advice below to register the view as a projection of its own does not apply."));
         }
 
         // wolverine#4865: a view declared AsMultiStream() is one read model per identity that many streams'
