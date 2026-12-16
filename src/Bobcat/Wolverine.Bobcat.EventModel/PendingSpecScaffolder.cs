@@ -112,7 +112,7 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
         var plan = Plan(request);
         var files = new List<ScaffoldFile>();
         var notices = new List<ScaffoldNotice>(plan.Skipped);
-        if (plan.Specs.Count == 0) return new PendingSpecResult(files, notices);
+        if (plan.Specs.Count == 0 && plan.Contracts.Count == 0) return new PendingSpecResult(files, notices);
 
         string relative(string path) => Path.GetRelativePath(request.OutputDirectory, path).Replace('\\', '/');
         string full(string file) => Path.Combine(plan.SpecsDirectory, file.Replace('/', Path.DirectorySeparatorChar));
@@ -191,6 +191,7 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
         }
 
         // GH-6685: the raw-JSON contract tests and the Given vocabulary are written once, then gain what they lack
+        var contractsWritten = false;
         foreach (var file in plan.Files.Where(x => IsMergedFile(x.Path)))
         {
             var givens = file.Path.StartsWith(GivenVocabulary.Folder + "/", StringComparison.Ordinal);
@@ -223,6 +224,7 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
             if (givens) continue;
 
+            contractsWritten = true;
             foreach (var contract in plan.Contracts.Where(x => added is null || added.Any(a => a.EndsWith("." + x.Method, StringComparison.Ordinal))))
             {
                 notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Wrote, contract.Slice,
@@ -238,7 +240,9 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             }
         }
 
-        if (written.Count == 0) return new PendingSpecResult(files, notices);
+        // GH-6703: a contract test added on its own still brings its message's namespace into the global usings, when this
+        // run planned specifications; a run that planned none only adds to a spec project that has them already
+        if ((written.Count == 0 && !contractsWritten) || plan.Specs.Count == 0) return new PendingSpecResult(files, notices);
 
         // GlobalUsings.cs gains the namespaces it lacks; TestSupport.cs is written once and never merged into
         var usings = plan.Files.Single(x => x.Path == EmlangSpecWriter.GlobalUsingsFile);
@@ -479,7 +483,7 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                 .ToList(), slice));
         }
 
-        if (planned.Count == 0) return new PendingSpecPlan(specsDirectory, specsNamespace, [], [], notices);
+        if (planned.Count == 0) return contractsOnly(request, specsDirectory, specsNamespace, notices);
 
         var stringKeyed = StringKeyedStreams(request.Model, request.ResolveType, request.StreamIdentity);
 
@@ -538,8 +542,12 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             }
         }
 
-        // GH-6685: a raw-JSON contract test per translation whose listener reads raw JSON, in one file
-        var contracts = RawJsonContractWriter.Plan(request, planned.Select(x => x.Declared).ToList(), specsNamespace);
+        // GH-6685: a raw-JSON contract test per translation whose listener reads raw JSON, in one file. GH-6703: every such
+        // translation, whether or not this run plans its specifications -- its handler may be written already, and its
+        // listener wired after the run that wrote them
+        // The global usings the spec project has, and those this run merges into them
+        var usings = files.Single(x => x.Path == EmlangSpecWriter.GlobalUsingsFile).Content + existingGlobalUsings(specsDirectory);
+        var contracts = RawJsonContractWriter.Plan(request, translationsOf(request.Model), specsNamespace, type => contractTypeName(type, usings));
         if (contracts.File is { } contractsFile)
         {
             // The message is the translation's own, whose namespace its specification already brought into the global usings
@@ -547,6 +555,51 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
         }
 
         return new PendingSpecPlan(specsDirectory, specsNamespace, files, specs, notices) { Shadowed = shadowed, Contracts = contracts.Tests };
+    }
+
+    // GH-6703: the translations, in the order the specifications are planned in
+    private static IEnumerable<EventModelSliceDescriptor> translationsOf(EventModelDescriptor model)
+        => model.Slices.Where(x => x.Pattern == SlicePattern.Translation).OrderBy(x => x.Name, StringComparer.Ordinal);
+
+    private static string existingGlobalUsings(string specsDirectory)
+    {
+        var path = Path.Combine(specsDirectory, EmlangSpecWriter.GlobalUsingsFile);
+        return File.Exists(path) ? File.ReadAllText(path) : "";
+    }
+
+    // A message type as a contract test names it: its own name where the spec project's global usings bring its namespace in
+    private static string contractTypeName(Type type, string globalUsings)
+        => type.Namespace is not { Length: > 0 } ns || globalUsings.Contains($"global using {ns};", StringComparison.Ordinal)
+            ? type.Name
+            : "global::" + type.FullName!.Replace('+', '.');
+
+    /// <summary>
+    /// GH-6703. No slice gets a pending specification this run, but a translation's listener reads raw JSON: its contract
+    /// test still goes into the spec project, which an earlier run wrote. Without one there is no fixture for the test to
+    /// run in, so it is reported instead, and written by the run that writes the spec project.
+    /// </summary>
+    private static PendingSpecPlan contractsOnly(PendingSpecRequest request, string specsDirectory, string specsNamespace,
+        List<ScaffoldNotice> notices)
+    {
+        var contracts = RawJsonContractWriter.Plan(request, translationsOf(request.Model), specsNamespace,
+            type => contractTypeName(type, existingGlobalUsings(specsDirectory)));
+        if (contracts.File is not { } file) return new PendingSpecPlan(specsDirectory, specsNamespace, [], [], notices);
+
+        if (!File.Exists(Path.Combine(specsDirectory, EmlangSpecWriter.TestSupportFile)))
+        {
+            foreach (var contract in contracts.Tests)
+            {
+                notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Skipped, contract.Slice,
+                        $"pending raw-JSON contract test {contract.Method} not written: {contract.Listener} reads each message as {contract.Message} " +
+                        $"(ReceiveRawJson<T>()), but {specsDirectory} has no spec project ({EmlangSpecWriter.TestSupportFile}) for it to run in. " +
+                        "The run that writes the first pending specification writes the spec project and the test with it.")
+                    { Code = ScaffoldNoticeCodes.PendingSpecSkipped });
+            }
+
+            return new PendingSpecPlan(specsDirectory, specsNamespace, [], [], notices);
+        }
+
+        return new PendingSpecPlan(specsDirectory, specsNamespace, [file], [], notices) { Contracts = contracts.Tests };
     }
 
     /// <summary>

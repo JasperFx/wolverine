@@ -1528,6 +1528,14 @@ dotnet run -- scaffold --documents immutable   # the aggregates and views it dec
 See [Declaring the Model in Code](https://shared-libs.jasperfx.net/event-modeling/declaring) in the JasperFx
 documentation for how to write the stub model this command needs.
 
+**What counts as code behind a slice** <Badge type="tip" text="7.2" />: a message handler, an HTTP endpoint or gRPC
+service for its command or trigger, or a registered projection of its view. An endpoint is not: a listener that
+receives the slice's command (`ListenToKafkaTopic("...").ReceiveRawJson<T>()`, `DefaultIncomingMessage<T>()`), the
+`.ExternalSystem("...")` it names, and the translation slice Wolverine derives from them fold into the declared slice
+and give it its trigger and external system, but the slice stays declared-only until its handler exists. So a
+translation whose listener you wire before you write its handler is still scaffolded: its handler skeleton, its pending
+specification and, with `--pending-specs`, its [raw-JSON contract test](#a-raw-json-contract-test-per-translation).
+
 <!-- Jeremy to review -->
 | Flag | What it does |
 | --- | --- |
@@ -1975,6 +1983,23 @@ transport keeps its contract test, which then reads the sample with the endpoint
 TODO saying raw reading isn't supported there yet. To take a sample on through the handler as well, act with
 `WhenReceivedRaw(uri, json)` in a specification. The file is written once, and a later run adds the tests of new
 translations to it.
+
+The contract test follows the listener, not the slice's state <Badge type="tip" text="7.2" />: every translation whose
+message a raw-JSON listener reads gets one, whether or not its handler is written yet, so the order you work in doesn't
+matter. Wire the listener first and the first run writes the handler skeleton, the pending specification and the
+contract test together. Scaffold first, as the `translation-listener` notice suggests, then wire the listener and write
+the handler, and the next run adds only the contract test, to the existing `Contracts/RawJsonContracts.cs`:
+
+```
+Every slice of the Event Model 'Hotel' already has code behind it; the scaffold has 1 file(s) to add to the spec project. Output: ...
+WROTE ../Hotel.Specs/Contracts/RawJsonContracts.cs -- ExtendBookingWindow: pending raw-JSON contract test the_weekly_clock_sends_week_elapsed: kafka://topic/week-elapsed reads each message as WeekElapsed (ReceiveRawJson<T>()), ...
+```
+
+A test that's already in the file is never written again. A message whose namespace the spec project's
+`GlobalUsings.cs` doesn't bring in is named `global::`-qualified. When the run writes no pending specification and
+there's no spec project yet (no `TestSupport.cs` in the spec directory), the contract test has no fixture to run in, so
+it is reported as `SKIPPED` instead, and the run that writes the first pending specification writes it with the spec
+project.
 
 ## Writing Specifications from a Board <Badge type="tip" text="7.0" />
 

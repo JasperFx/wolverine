@@ -571,18 +571,47 @@ public static class SliceScaffolder
         => new(kind, subject, message, path) { Code = code };
 
     /// <summary>Is this slice declared, with nothing derived from code behind it yet?</summary>
+    /// <remarks>
+    ///     GH-6703: code behind a slice is a handler, an HTTP endpoint or gRPC service, or a registered projection, which
+    ///     claim its handler, its aggregates, its events or its view. What an endpoint says about a slice is not: a
+    ///     listener receiving the slice's command (<c>ReceiveRawJson&lt;T&gt;()</c>, <c>DefaultIncomingMessage&lt;T&gt;()</c>),
+    ///     the external system it names, and the trigger, pattern and slice Wolverine derives from them claim only
+    ///     <see cref="EdgeRoles" />, so a declared translation whose listener is wired but whose handler is not written
+    ///     yet is still declared-only, and the scaffold still writes its skeleton and its pending specifications.
+    /// </remarks>
     public static bool IsDeclaredOnly(EventModelSliceDescriptor slice)
     {
         var declared = false;
         foreach (var role in Enum.GetValues<EventModelRole>())
         {
             if (slice.ProvenanceFor(role) is not { } rung) continue;
-            if (rung > EventModelProvenance.Declared) return false;
+            if (!EdgeRoles.Contains(role) && rung.Outranks(EventModelProvenance.Declared)) return false;
             declared = true;
         }
 
         return declared;
     }
+
+    /// <summary>
+    ///     GH-6703. The roles a source above the declaration can claim on a slice with no code behind it: what a listener,
+    ///     an <c>ExternalSystem(...)</c> on an endpoint, and the translation slice Wolverine derives from them say -- the
+    ///     trigger, the pattern, the command the listener reads, the external system and its events, the source -- and the
+    ///     merge's own hotspots. None of them makes a declared slice implemented.
+    /// </summary>
+    internal static readonly IReadOnlySet<EventModelRole> EdgeRoles = new HashSet<EventModelRole>
+    {
+        EventModelRole.TriggerLabel,
+        EventModelRole.TriggerType,
+        EventModelRole.TriggerKind,
+        EventModelRole.TriggerOrigin,
+        EventModelRole.TriggeredBy,
+        EventModelRole.Pattern,
+        EventModelRole.CommandType,
+        EventModelRole.ExternalSystems,
+        EventModelRole.ExternalEvents,
+        EventModelRole.Origin,
+        EventModelRole.Hotspots
+    };
 
     /// <summary>Plan the skeletons for every declared-only slice of <paramref name="model" />.</summary>
     /// <summary>
