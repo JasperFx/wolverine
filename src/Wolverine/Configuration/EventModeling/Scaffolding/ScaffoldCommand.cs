@@ -320,12 +320,16 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
     internal static string Headline(EventModelDescriptor model, ScaffoldPlan report, string output, bool dryRun)
     {
         var declaredOnly = model.Slices.Count(SliceScaffolder.IsDeclaredOnly);
+        var files = report.Files.Select(x => x.RelativePath).Distinct(StringComparer.Ordinal).Count();
         if (declaredOnly == 0)
         {
-            return $"Every slice of the Event Model '{model.Name}' already has code behind it; nothing to scaffold.";
+            // GH-6703: a raw-JSON contract test is still added for a translation whose handler exists
+            return files == 0
+                ? $"Every slice of the Event Model '{model.Name}' already has code behind it; nothing to scaffold."
+                : $"Every slice of the Event Model '{model.Name}' already has code behind it; the scaffold has {files} file(s) to add to the spec project. " +
+                  $"Output: {output}{(dryRun ? " (dry run, nothing written)" : "")}";
         }
 
-        var files = report.Files.Select(x => x.RelativePath).Distinct(StringComparer.Ordinal).Count();
         var work = files == 0
             ? "the scaffold has nothing left to write for them, and the notices below say what is left"
             : $"the scaffold has {files} file(s) to write for them";

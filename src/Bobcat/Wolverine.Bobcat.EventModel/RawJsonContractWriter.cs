@@ -27,8 +27,18 @@ internal static class RawJsonContractWriter
     /// <summary>The tests planned, and the file holding them; no file when no translation reads raw JSON.</summary>
     public sealed record Planned(IReadOnlyList<ContractTest> Tests, GeneratedFile? File);
 
-    public static Planned Plan(PendingSpecRequest request, IReadOnlyList<EventModelSliceDescriptor> slices, string specsNamespace)
+    /// <param name="request">The scaffold's request: the listeners, and how to resolve a message's type.</param>
+    /// <param name="slices">The slices to look at; only the translations among them whose message a raw-JSON listener reads get a test.</param>
+    /// <param name="specsNamespace">The spec project's namespace.</param>
+    /// <param name="typeName">
+    /// GH-6703: how the tests name each message type. Its own name where the spec project's global usings bring its namespace
+    /// in, its <c>global::</c> name where they do not -- a translation whose handler exists gets its test with no
+    /// specification of this run beside it to bring the namespace in.
+    /// </param>
+    public static Planned Plan(PendingSpecRequest request, IEnumerable<EventModelSliceDescriptor> slices, string specsNamespace,
+        Func<Type, string>? typeName = null)
     {
+        typeName ??= x => x.Name;
         var tests = new List<ContractTest>();
         var blocks = new List<string>();
         var fallback = false;
@@ -46,7 +56,7 @@ internal static class RawJsonContractWriter
             var method = EmlangSpecWriter.MethodName(system is null ? $"{message.Name} is read from raw json" : $"the {system} sends {message.Name}");
             for (var i = 2; !methods.Add(method); i++) method = EmlangSpecWriter.MethodName($"{method} {i}");
 
-            var (block, unvalued) = test(slice, message, type, listener, system, method);
+            var (block, unvalued) = test(slice, message, type, typeName(type), listener, system, method);
             fallback |= !listener.SupportsRawMessageReading;
             blocks.Add(block);
             tests.Add(new ContractTest(slice.Name, method, listener.Uri.ToString(), message.Name, unvalued)
@@ -120,7 +130,7 @@ internal static class RawJsonContractWriter
 
     [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Design-time scaffold: the application's own types, read to write code against them.")]
     private static (string Block, IReadOnlyList<string> Unvalued) test(EventModelSliceDescriptor slice, JasperFx.Descriptors.TypeDescriptor message,
-        Type type, RawJsonListener listener, string? system, string method)
+        Type type, string typeName, RawJsonListener listener, string? system, string method)
     {
         // The model's first example that gives the message values
         var values = slice.Specifications
@@ -180,8 +190,8 @@ internal static class RawJsonContractWriter
         lines.Add("            \"\"\";");
         lines.Add("");
         lines.Add(supported
-            ? $"        var received = await Listener({quote(listener.Uri.ToString())}).ReadRawMessageAsync<{message.Name}>(sent);"
-            : $"        var received = Assert.IsType<{message.Name}>(ReadWithTheEndpointsSerializer({quote(listener.Uri.ToString())}, sent));");
+            ? $"        var received = await Listener({quote(listener.Uri.ToString())}).ReadRawMessageAsync<{typeName}>(sent);"
+            : $"        var received = Assert.IsType<{typeName}>(ReadWithTheEndpointsSerializer({quote(listener.Uri.ToString())}, sent));");
         lines.Add("");
         if (asserts.Count == 0)
         {
