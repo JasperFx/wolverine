@@ -782,10 +782,15 @@ model.Message<PriceChanged>().Delivery(DeliveryGuarantee.FireAndForget);
 model.Message("ExternalInventoryChanged").Delivery(DeliveryGuarantee.EffectivelyOnce).Sequential();
 ```
 
-The guarantees are `FireAndForget`, `AtMostOnce`, `AtLeastOnce` and `EffectivelyOnce` (at least once, plus
-de-duplication). The orderings are `Unordered` (the default), `Sequential()` and `OrderedBy(key)`. What each one asks of
-Wolverine's configuration is in [Delivery Guarantees and Ordering](/tutorials/event-modeling#delivery-guarantees-and-ordering)
-in the Event Modeling tutorial.
+The guarantees are `FireAndForget` (may be lost, never retried), `AtMostOnce` (never handled twice, may be lost),
+`AtLeastOnce` (never lost once the sending transaction commits, may be handled twice, so the handler must be
+idempotent) and `EffectivelyOnce` (at least once, plus explicit de-duplication, so a duplicate has no effect; not
+exactly-once delivery). The orderings are `Unordered` (the default, in parallel), `Sequential()` (one at a time) and
+`OrderedBy(key)` (in order per key, in parallel across keys). What each one means and when to choose it is in the
+JasperFx documentation, [Delivery and Ordering of Messages](https://shared-libs.jasperfx.net/event-modeling/declaring.html#delivery-and-ordering-of-messages),
+and what each one asks of Wolverine's configuration is in
+[Delivery Guarantees and Ordering](/tutorials/event-modeling#delivery-guarantees-and-ordering) in the Event Modeling
+tutorial.
 
 Wolverine reports what the configuration actually does, as an observation for every endpoint a message crosses: the
 endpoints it is routed to, and the endpoints its handler listens on. It reads the configuration only, and does so on a
@@ -806,14 +811,19 @@ and its listener.
 | A Kafka topic, which keys each record by the envelope's group id, and a partitioned topology (`PublishToPartitionedLocalMessaging`, `GlobalPartitioned`) | sender `Ordering = OrderedBy` with the partitioning rule's member, else `Unordered` |
 
 A durable endpoint in an application with no message persistence uses neither the outbox nor the inbox, and is reported
-that way. Sequential processing is per node: across a cluster, only a listener pinned to one node with
+that way. The durable inbox's own check of the message id is not reported as de-duplication: it catches the same
+delivery arriving again, not the same business message sent twice, so only `[Deduplicated]` takes a durable listener to
+`EffectivelyOnce`. An in-memory idempotency guard is reported as de-duplication, but only on a listener that isn't
+durable, which never delivers more than `AtMostOnce`. Sequential processing is per node: across a cluster, only a listener pinned to one node with
 `ListenWithStrictOrdering()` keeps one sequence.
 
 JasperFx infers the guarantee and ordering the application delivers as built from those observations. Durable outbox
 and durable inbox give `AtLeastOnce`, and de-duplication on top gives `EffectivelyOnce`; an inline sender that does not
 redeliver, with listeners that don't retry, gives `AtMostOnce`; a buffered end gives `FireAndForget`. When the ends
-disagree, the weakest link decides, and a note names it. A declaration the inference does not keep is a
-`SourceDisagreement` hotspot on the model, marked as a delivery or an ordering disagreement, and `describe-event-model`
+disagree, the weakest link decides, and a note names it. A guarantee is a decision rather than a floor, so a stronger
+configuration still disagrees with a weaker declaration: a declared `AtMostOnce` on a durable endpoint may be handled
+twice. The one exception is `EffectivelyOnce`, which keeps a declared `AtLeastOnce`. A declaration the inference does not
+keep is a `SourceDisagreement` hotspot on the model, marked as a delivery or an ordering disagreement, and `describe-event-model`
 prints it with the model's other hotspots. A new **Messages** section then shows each message: its declaration, what
 the configuration delivers as built, and one line per observed endpoint. For a message declared `AtLeastOnce` on a
 buffered local queue:
@@ -834,8 +844,10 @@ array, and the Event Model canvas (event-model-vue 0.25) draws them as badges on
 
 A message nobody declared is never a disagreement, but one case gets a question: a slice that appends events **and**
 publishes or sends a message with no declared delivery guarantee gets the standard `Question`, `Must CartPublished
-commit with the slice's events? Declare its delivery guarantee: ...`. Declaring an ordering alone does not answer it.
-Nothing else asks.
+commit with the slice's events? Declare its delivery guarantee: ...`. If the events commit and the message is lost, or
+the message goes out and the events roll back, the rest of the system sees something that didn't happen, so the answer
+is `AtLeastOnce` or `EffectivelyOnce` when the message must commit with the events, and `FireAndForget` or `AtMostOnce`
+when it doesn't have to. Declaring an ordering alone does not answer it. Nothing else asks.
 
 `scaffold` turns every unmet declaration into a [notice](#delivery-and-ordering-notices) with the configuration line
 that would meet it.
@@ -1581,7 +1593,9 @@ the scaffold prints a `⚠ WARN` notice with the exact configuration line that w
 ```
 
 The notices only advise. The scaffold never changes configuration, and the durable outbox and inbox in particular are
-per-endpoint choices to discuss with the team rather than defaults. The lines it names:
+per-route choices to discuss with the team, never defaults
+([What it means for Wolverine](https://shared-libs.jasperfx.net/event-modeling/declaring.html#what-it-means-for-wolverine)
+in the JasperFx documentation). The lines it names:
 
 | Declared | Not met by | The line |
 | --- | --- | --- |
