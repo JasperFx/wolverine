@@ -256,7 +256,7 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
         // GH-5415: an event-sourced saga the application keeps Live has no snapshot to load, so aggregate its stream
         if (saga is null && entry.SagaType.CanBeCastTo<EventSourcedSaga>())
         {
-            saga = await aggregateAsync(entry.SagaType, identity, 0, null, ct, tenant).ConfigureAwait(false);
+            saga = await aggregateAsync(entry.SagaType, coercedId, 0, null, ct, tenant).ConfigureAwait(false);
         }
 
         return saga is null ? null : buildInstance(entry.SagaType, identity, saga);
@@ -687,6 +687,10 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
         };
     }
 
+    [UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "Builds a strong-typed saga id from the value it wraps; the id type is rooted by the saga type, as for the aggregate load.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2067",
+        Justification = "Builds a strong-typed saga id from the value it wraps; the id type is rooted by the saga type, as for the aggregate load.")]
     private static object? coerceIdentity(object identity, Type targetIdType)
     {
         if (identity is null) return null;
@@ -697,6 +701,18 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaStoreDiag
         // reads upstream as "saga not found", which is right for a mistyped id.
         try
         {
+            // GH-6701: a strong-typed id is built from the value it wraps, itself coerced from the text or value given
+            var keyType = EventSourcedSagaPolicy.KeyTypeOf(targetIdType);
+            if (keyType != targetIdType)
+            {
+                if (coerceIdentity(identity, keyType) is not { } key) return null;
+
+                var valueType = ValueTypeInfo.ForType(targetIdType);
+                return valueType.Ctor != null
+                    ? valueType.Ctor.Invoke([key])
+                    : valueType.Builder!.Invoke(null, [key]);
+            }
+
             if (targetIdType == typeof(Guid) && identity is string s) return Guid.Parse(s);
             if (targetIdType == typeof(int) && identity is string si) return int.Parse(si);
             if (targetIdType == typeof(long) && identity is string sl) return long.Parse(sl);
