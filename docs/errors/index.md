@@ -32,7 +32,17 @@ The link stays out of what an API client sees <Badge type="tip" text="7.0" />: t
 
 ## HTTP endpoints <Badge type="tip" text="7.2" />
 
-Wolverine.HTTP refuses an endpoint or configuration that cannot work at startup, with one of these. Each derives from `InvalidOperationException`, which it threw before 7.2.
+Wolverine.HTTP refuses an endpoint or configuration that cannot work at startup, with one of these. Before 7.2 most
+of these refusals threw a plain `InvalidOperationException`, and every type below except
+`InvalidHttpErrorPolicyException` (new in 7.2) still derives from it. Some refusals threw something else, so a
+`catch` written for the old type no longer matches them:
+
+| Refusal | Before 7.2 | From 7.2 |
+| --- | --- | --- |
+| A `[FromQuery]` type with more than one public constructor | `ArgumentOutOfRangeException` | `InvalidHttpBindingException` |
+| Some `[DeduplicatedWithResponse]` refusals | `NotSupportedException` | `InvalidHttpDeduplicationException` |
+| Some union response refusals | `NotSupportedException` | `InvalidUnionResponseException` |
+
 
 - [InvalidApiVersioningException](./invalid-api-versioning-exception)
 - [InvalidHttpBindingException](./invalid-http-binding-exception)
