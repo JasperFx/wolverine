@@ -118,6 +118,16 @@ public static class ShopFloorApp
             public record SealBox(Guid BoxId);
             """,
 
+        ["ShopFloor/Boxes/RelabelBox.cs"] = """
+            namespace ShopFloor.Boxes;
+
+            public record RelabelBox(Guid BoxId, string Label);
+
+            public record BoxRelabelled(Guid BoxId, string Label);
+
+            public record LabelPrinted(Guid BoxId, string Label);
+            """,
+
         ["ShopFloor/Boxes/BoxEvents.cs"] = """
             namespace ShopFloor.Boxes;
 
@@ -257,6 +267,10 @@ public static class ShopFloorApp
                 GivenEvents = [new GivenEventDescriptor("BoxOpened")],
                 Outcomes = [SpecificationOutcomeDescriptor.NothingEmitted()]
             });
+
+        // GH-6649 (GH-6647): two events, so an EventsToAppend first, which Wolverine.HTTP answers 204 without [EmptyResponse]
+        m.Slice("RelabelBox").InChapter("Boxes").TriggeredBy(TriggerKind.Http)
+            .Command("RelabelBox").Against("Box").Emits("BoxRelabelled").Emits("LabelPrinted");
 
         m.Slice("SealBox").InChapter("Boxes").TriggeredBy(TriggerKind.Http)
             .Command("SealBox").Against("Box").Emits("BoxSealed")

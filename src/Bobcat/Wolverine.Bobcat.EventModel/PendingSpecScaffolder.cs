@@ -597,6 +597,10 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                     .Where(x => slice.StartsStream is null || !EventModelSliceDescriptor.SameType(x, slice.StartsStream))
                     .ToList();
                 var (given, note) = givenFor(model, slice, against, named);
+
+                // GH-6649 (GH-6648): a translation the scaffold writes to append with Storage.AppendEvents<T> loads nothing,
+                // and the append starts the stream when it is missing, so a stream nothing starts is no TODO to arrange
+                if (SliceScaffolder.AppendsWithoutLoading(slice) && given.Count == 0) note = null;
                 foreach (var aggregate in against.Concat(slice.StartsStream is { } started && against.Count == 0 ? [started] : [])) named(aggregate);
 
                 var outcomes = new List<ScenarioOutcome>();

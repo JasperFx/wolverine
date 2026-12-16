@@ -361,11 +361,11 @@ public class GoldenScaffoldHostTests : IClassFixture<ScaffoldedShopFloor>, IAsyn
             compiled.AddRange(assembly.GeneratedTypes.Select(x => x.TypeName));
         });
 
-        // The five endpoints and the five message handlers the scaffold wrote, each compiled
+        // The six endpoints and the five message handlers the scaffold wrote, each compiled
         var names = string.Join(", ", compiled);
         foreach (var expected in new[]
                  {
-                     "open_box", "pack_meal", "unpack_meal", "seal_box", "boxes_boxId", "RecipeStockReported", "BoxSealed", "DispatchBox",
+                     "open_box", "pack_meal", "unpack_meal", "seal_box", "relabel_box", "boxes_boxId", "RecipeStockReported", "BoxSealed", "DispatchBox",
                      "RecipeRetired", "SwapMeal"
                  })
         {
@@ -413,6 +413,21 @@ public class GoldenScaffoldHostTests : IClassFixture<ScaffoldedShopFloor>, IAsyn
             x.Get.Url($"/api/boxes/{Guid.NewGuid()}");
             x.StatusCodeShouldBe(404);
         });
+    }
+
+    [Fact]
+    public void an_endpoint_returning_events_to_append_first_is_a_204_without_empty_response()
+    {
+        // GH-6649 (GH-6647): the scaffold writes no [EmptyResponse] where Wolverine.HTTP infers no body by itself
+        var relabel = _shop.Files.Single(x => x.Path == "ShopFloor/Boxes/RelabelBox.cs").Content;
+        relabel.ShouldContain("public static EventsToAppend Post(RelabelBox command, [WriteModel] Box box)");
+        relabel.ShouldNotContain("[EmptyResponse]");
+
+        var endpoint = _host.Services.GetServices<EndpointDataSource>().SelectMany(x => x.Endpoints).OfType<RouteEndpoint>()
+            .Single(x => x.RoutePattern.RawText == "/api/relabel-box");
+        var produces = endpoint.Metadata.OfType<IProducesResponseTypeMetadata>().ToArray();
+        produces.ShouldContain(x => x.StatusCode == 204);
+        produces.ShouldNotContain(x => x.StatusCode == 200);
     }
 
     [Fact]

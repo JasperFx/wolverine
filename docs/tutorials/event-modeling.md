@@ -706,6 +706,13 @@ A few things to note about what the scaffold does:
   serializing it again <Badge type="tip" text="7.2" />
 * An automation whose event identifies the one aggregate its command decides against issues `TCommand?`; one that fans
   out over a to-do list issues `IEnumerable<TCommand>` <Badge type="tip" text="7.2" />
+* `[EmptyResponse]` is written only where the endpoint's first return would otherwise be the response body, as with
+  `ConfirmAppointment`'s one event above. An endpoint returning `EventsToAppend`, `OutgoingMessages` or another side
+  effect first answers 204 without it <Badge type="tip" text="7.2" />
+* A translation records what the other system reports, as reported, so it doesn't load the aggregate: it returns
+  `Storage.AppendEvents<Product>(command.ProductId, new InventoryChanged(...))`, which appends without loading anything
+  and starts the stream when it's missing. There is no optimistic concurrency check; the generated comment says to take
+  `[WriteModel]` or `[WriteAggregate]` instead if the decision needs one <Badge type="tip" text="7.2" />
 * The aggregates and views the scaffold declares itself are mutable classes with `void Apply` methods by default.
   `--documents immutable` (or `[assembly: ScaffoldDocuments(ScaffoldDocuments.Immutable)]`) writes records instead, built
   by a static `Create` and folded by `Apply` methods that return a copy with a `with` expression: more allocations, but no

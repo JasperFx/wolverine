@@ -242,7 +242,18 @@ public class event_model_scaffold_rework_6621
 
         var code = codeOf(result, "Features", "StockReported6621.cs");
         code.ShouldContain("public static class StockReported6621Handler");
-        code.ShouldContain("public static StockAdjusted6621 Handle(StockReported6621 command, [WriteModel] Stock6621 stock6621)");
+        // GH-6649 (GH-6648): it records the report as reported, so it appends without loading the Stock6621
+        code.ShouldContain("public static AppendEvents<Stock6621> Handle(StockReported6621 command)");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain(
+            "return Storage.AppendEvents<Stock6621>(command.Stock6621Id, new StockAdjusted6621(...));");
+        code.ShouldNotContain("[WriteModel] Stock6621 stock6621");
+        ScaffoldCompilation.Errors(result.Files.Where(x => x.InsertInto is null)).ShouldBeEmpty();
+
+        // A refusal is a decision on the aggregate's state, so a translation that declares one keeps its [WriteModel]
+        var refusing = codeOf(plan(declared(m => m.Translation("Stock Reported 6621").Command<StockReported6621>()
+            .TriggeredBy("The warehouse reports", TriggerKind.External)
+            .Against<Stock6621>().Emits<StockAdjusted6621>().Refuses("The stock is closed"))), "Features", "StockReported6621.cs");
+        refusing.ShouldContain("public static StockAdjusted6621 Handle(StockReported6621 command, [WriteModel] Stock6621 stock6621)");
 
         var listener = result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.TranslationListener);
         // GH-6636: a plain listener naming the system, no interop mapper by default; the mappers are a choice to make
