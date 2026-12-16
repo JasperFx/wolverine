@@ -280,6 +280,24 @@ model.Message<CartPublished>().Delivery(DeliveryGuarantee.AtLeastOnce).OrderedBy
 model.Message<PriceChanged>().Delivery(DeliveryGuarantee.FireAndForget);
 ```
 
+A guarantee is a promise about failure, what happens to the message when a process crashes, a broker drops a
+connection or a handler throws, and each stronger one costs more. Declare the weakest one the design can live with:
+
+- **`FireAndForget`**: the message may be lost on a crash or a broker failure, and is never retried. For telemetry,
+  cache invalidation and notifications whose loss is harmless.
+- **`AtMostOnce`**: never handled twice, but it may be lost: no redelivery, no retries. For a side effect that must not
+  repeat, where a duplicate is worse than a miss, such as charging a card through a payment API that isn't idempotent.
+- **`AtLeastOnce`**: never lost once the transaction that sends it commits, but it may be handled more than once, after
+  a crash or by a retry. The handler must be idempotent.
+- **`EffectivelyOnce`**: `AtLeastOnce` plus explicit de-duplication, so a duplicate has no effect. This is **not**
+  exactly-once delivery: the message can still arrive twice, and the second copy is recognised and skipped.
+
+The orderings are `Unordered` (the default: in parallel), `Sequential()` (one at a time, at the cost of all
+parallelism: a slow or failing message holds up every message behind it) and `OrderedBy(key)` (in order per key, in
+parallel across keys, usually what a design means by "in order"). The JasperFx documentation explains each value, when
+to choose it and how the model compares it with the code in
+[Delivery and Ordering of Messages](https://shared-libs.jasperfx.net/event-modeling/declaring.html#delivery-and-ordering-of-messages).
+
 Each guarantee asks something of both ends of the trip. In Wolverine terms:
 
 | Guarantee | Sender | Listener | Also |
@@ -287,16 +305,22 @@ Each guarantee asks something of both ends of the trip. In Wolverine terms:
 | `FireAndForget` | buffered (`BufferedInMemory()`, the default for most endpoints and local queues) | buffered | nothing survives a crash; fine for a price ticker |
 | `AtMostOnce` | inline (`SendInline()`), with no sending failure rule that retries | inline or buffered, with no error policy that retries or requeues | a message may be lost, never handled twice |
 | `AtLeastOnce` | the durable outbox (`UseDurableOutbox()`) with message persistence | the durable inbox (`UseDurableInbox()`) | a message may be handled twice, so write the handler to be idempotent |
-| `EffectivelyOnce` | the durable outbox | the durable inbox, and `[Deduplicated]` on the handler | at least once, with the second delivery recognised and skipped |
+| `EffectivelyOnce` | the durable outbox | the durable inbox, and `[Deduplicated]` on the handler | at least once, with the second delivery recognised by a business id and skipped |
+
+The de-duplication `EffectivelyOnce` asks for is [`[Deduplicated]`](/guide/durability/idempotency#logical-message-deduplication),
+keyed on something that identifies the business message. The durable inbox already discards a message id it has stored
+([Idempotent Message Delivery](/guide/durability/idempotency)), but that only catches the same delivery arriving again,
+not a producer that sends the same business message twice with two ids, so on its own it counts as `AtLeastOnce`.
 
 The durable outbox and inbox are a choice you make per endpoint, with your team, rather than something to turn on
 everywhere: they cost a database write per message, and a `FireAndForget` notification doesn't need them. For a local
 queue the two are the same switch, `opts.LocalQueue("...").UseDurableInbox()`, or `opts.Policies.UseDurableLocalQueues()`
 for every local queue.
 
-The orderings are `Unordered` (the default), `Sequential()`, one message at a time (`.Sequential()` on the listener,
-one listener), and `OrderedBy(key)`, in order per key (`PartitionProcessingByGroupId(...)` on the listener with a
-message partitioning rule on the key, or a Kafka topic keyed by it).
+For the orderings, `Sequential()` is `.Sequential()` on the listener with one listener
+([`ListenWithStrictOrdering()`](/guide/messaging/listeners#strictly-ordered-listeners) to keep one sequence across a
+cluster), and `OrderedBy(key)` is [`PartitionProcessingByGroupId(...)`](/guide/messaging/partitioning#partitioned-processing-at-any-endpoint)
+on the listener with a message partitioning rule on the key, or a Kafka topic keyed by it.
 
 Wolverine reads what each endpoint really does and JasperFx works out what the application delivers as built, the
 weakest end deciding. A declaration the configuration does not meet is a hotspot, `describe-event-model` shows each
