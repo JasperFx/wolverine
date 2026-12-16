@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Handlers;
 using Wolverine.Runtime.Routing;
+using Wolverine.Tracking;
 
 namespace Wolverine.Bobcat;
 
@@ -35,10 +36,40 @@ public partial class WolverineScenario
     /// the act's tracked session carried: their handlers never ran, so whatever they would have appended is missing.
     /// That is event forwarding being off, which a MISSING row alone does not say.
     /// </summary>
-    protected override string causedHint() => unforwardedEvents() is { Length: > 0 } hint ? Environment.NewLine + hint : "";
+    /// <remarks>GH-6673: and a handler in the act's cascade that stopped before it ran, on a required entity it did not find.</remarks>
+    protected override string causedHint()
+        => string.Concat(new[] { unforwardedEvents(), stoppedHandlers() }.OfType<string>().Select(x => Environment.NewLine + x));
 
-    // GH-6654: the same sentence after a message step that found nothing sent
-    private string unforwardedSuffix() => unforwardedEvents() is { Length: > 0 } hint ? " " + hint : "";
+    /// <summary>GH-6673. A handler the act ran that stopped before it ran, on a required entity it did not find.</summary>
+    protected override string emittedHint() => stoppedHandlers() is { Length: > 0 } hint ? Environment.NewLine + hint : "";
+
+    // GH-6654: the same sentences after a message step that found nothing sent
+    private string unforwardedSuffix()
+        => string.Concat(new[] { unforwardedEvents(), stoppedHandlers() }.OfType<string>().Select(x => " " + x));
+
+    /// <summary>
+    /// GH-6673. The handlers in the act's tracked session that stopped before they ran because a required entity they load
+    /// (<c>[Entity]</c>, <c>[ReadModel]</c>, <c>[WriteModel]</c>) was not found. A message handler logs that and stops,
+    /// and Wolverine counts it a success, so whatever the handler would have appended or sent is missing with nothing
+    /// failed to say why.
+    /// </summary>
+    private string? stoppedHandlers()
+    {
+        if (LastAct.Session is not { } session) return null;
+
+        var stopped = session.AllRecordsInOrder()
+            .Where(x => x is { MessageEventType: MessageEventType.MessageSucceeded, StoppedBecause: not null })
+            .Select(x => $"{(x.Message is { } message ? nameOf(message.GetType()) : x.Envelope?.MessageType ?? "A message")} was handled, " +
+                         $"but its handler stopped before it ran: {x.StoppedBecause}.")
+            .Distinct()
+            .ToList();
+
+        if (stopped.Count == 0) return null;
+
+        return string.Join(" ", stopped) +
+               " A message handler logs a missing required entity and stops: arrange it in the Givens, or make a miss fail " +
+               "the handler with OnMissing = OnMissing.ThrowException.";
+    }
 
     private string? unforwardedEvents()
     {

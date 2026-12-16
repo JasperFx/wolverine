@@ -989,6 +989,14 @@ public static class EntityIsNotNullGuard<T>
             logger.LogInformation(
                 "Not processing envelope {Id} because the required entity {EntityType} ('{VariableName}') cannot be found",
                 envelope.Id, typeof(T).FullNameInCode(), entityVariableName);
+
+            // GH-6673: the execution still counts as a success, so say on the envelope why nothing ran, for a tracked
+            // session's records (Wolverine.Bobcat's message activity report) to show
+            if (envelope != null)
+            {
+                envelope.StoppedBecause = $"the required {typeof(T).NameInCode()} ('{entityVariableName}') was not found";
+            }
+
             return HandlerContinuation.Stop;
         }
 

@@ -106,6 +106,59 @@ public class rehearsal_failure_diagnostics(DiagnosticsHost app) : WolverineSpec(
     }
 
     [Fact]
+    public async Task the_activity_report_says_a_cascaded_handler_stopped_on_a_missing_entity_6673()
+    {
+        var recording = await Recordings.RecordAsync(async () =>
+        {
+            await WhenReceived(new SubmitOrder(Guid.NewGuid()));
+            ThenCaused<OrderPublished>();
+        });
+
+        // Wolverine counts the stop a success; the report says it was one, and why
+        var events = recording.Reports.OfType<MessageActivityReport>().Single().Cells
+            .Where(x => x.Name == "event").Select(x => x.DisplayText).ToList();
+        events.ShouldContain(x => x.StartsWith("MessageSucceeded, but the handler stopped: the required OrderData (") &&
+                                  x.EndsWith(") was not found"));
+
+        // Only the stopped handler's success says so, not the act's own
+        events.Count(x => x == "MessageSucceeded").ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task a_missing_caused_event_names_the_cascaded_handler_that_stopped_6673()
+    {
+        await WhenReceived(new SubmitOrder(Guid.NewGuid()));
+
+        var message = Should.Throw<SpecificationFailedException>(() => ThenCaused<OrderPublished>()).Message;
+
+        message.ShouldContain("MISSING");
+        message.ShouldContain("PublishOrder was handled, but its handler stopped before it ran: the required OrderData (");
+        message.ShouldContain("OnMissing = OnMissing.ThrowException");
+    }
+
+    [Fact]
+    public async Task a_missing_event_names_the_acts_own_handler_that_stopped_6673()
+    {
+        await WhenReceived(new PublishOrder(Guid.NewGuid()));
+
+        Should.Throw<SpecificationFailedException>(() => ThenEvents(typeof(OrderPublished)))
+            .Message.ShouldContain("PublishOrder was handled, but its handler stopped before it ran");
+    }
+
+    [Fact]
+    public async Task a_handler_that_found_its_entity_gets_no_stopped_hint_6673()
+    {
+        var theOrder = Guid.NewGuid();
+        await GivenReadModel(new OrderData { Id = theOrder });
+
+        await WhenReceived(new PublishOrder(theOrder));
+
+        // It ran: its event is there, and a step that misses something else says nothing about a stop
+        ThenEvents(typeof(OrderPublished));
+        Should.Throw<SpecificationFailedException>(() => ThenEvents(typeof(JournalPosted))).Message.ShouldNotContain("stopped");
+    }
+
+    [Fact]
     public async Task a_caused_event_that_is_missing_for_another_reason_gets_no_forwarding_hint_6654()
     {
         // OpenJournal appends nothing, so there is no event whose handler could have been starved
@@ -143,7 +196,9 @@ public sealed class DiagnosticsHost : IAsyncLifetime
                     .IncludeType(typeof(JournalHandlers))
                     .IncludeType(typeof(ChangePriceHandler))
                     .IncludeType(typeof(ArchiveOnPriceChangeHandler))
-                    .IncludeType(typeof(ArchiveItemHandler));
+                    .IncludeType(typeof(ArchiveItemHandler))
+                    .IncludeType(typeof(SubmitOrderHandler))
+                    .IncludeType(typeof(PublishOrderHandler));
             })
             .StartAsync();
 
@@ -232,4 +287,27 @@ public static class ArchiveOnPriceChangeHandler
 public static class ArchiveItemHandler
 {
     public static ItemArchived Handle(ArchiveItem command, [WriteModel] Item item) => new(command.ItemId);
+}
+
+// GH-6673: an automation whose required entity is missing stops with a log line, and Wolverine counts it a success
+public record SubmitOrder(Guid OrderId);
+
+public record PublishOrder(Guid OrderId);
+
+public record OrderPublished(Guid OrderId);
+
+public class OrderData
+{
+    public Guid Id { get; set; }
+}
+
+public static class SubmitOrderHandler
+{
+    public static PublishOrder Handle(SubmitOrder command) => new(command.OrderId);
+}
+
+public static class PublishOrderHandler
+{
+    public static StartStream Handle(PublishOrder command, [Entity(nameof(PublishOrder.OrderId))] OrderData data)
+        => Storage.StartStream<Journal>(command.OrderId, new OrderPublished(command.OrderId));
 }
