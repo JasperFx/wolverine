@@ -1894,9 +1894,9 @@ public class CritterStackScenario
 
         if (partial is not null)
         {
+            // GH-6687: the summary names every member that disagreed, with its values, not only the first failed cell
             var run = PropertyCells.Verify(thrown, partial);
-            if (!run.Succeeded && !recording)
-                throw failureOf($"{typeof(TException).Name} did not match: {string.Join(", ", PropertyCells.Disagreeing(run))}");
+            if (!run.Succeeded) fail(DidNotMatch(typeof(TException).Name, run));
         }
 
         return thrown;
@@ -2600,10 +2600,7 @@ public class CritterStackScenario
     {
         using var step = ScenarioRecorder.Step("Then", $"the {nameOf(subject.GetType())} has");
         var run = PropertyCells.Verify(subject, expected);
-        if (!run.Succeeded && !recording)
-        {
-            throw failureOf($"{nameOf(subject.GetType())} did not match: {string.Join(", ", PropertyCells.Disagreeing(run))}");
-        }
+        if (!run.Succeeded) fail(DidNotMatch(nameOf(subject.GetType()), run));
     }
 
     /// <summary>
@@ -2655,11 +2652,11 @@ public class CritterStackScenario
                 return;
             }
 
+            // GH-6687: recorded or not, the step's summary names every member that disagreed, with its values. A recorded
+            // step without a failure of its own is summarised by its first failed cell alone (ThenMatches, ThenAggregate,
+            // ThenReadModel, ThenSingleReadModel, ThenSingleDocument and the saga steps all judge here)
             var run = PropertyCells.Verify(subject, partial);
-            if (!run.Succeeded && !recording)
-            {
-                throw failureOf($"{nameOf(partial.Type)} did not match: {string.Join(", ", PropertyCells.Disagreeing(run))}");
-            }
+            if (!run.Succeeded) fail(DidNotMatch(nameOf(partial.Type), run));
 
             return;
         }
@@ -2862,6 +2859,23 @@ public class CritterStackScenario
         }
 
         fact(problems.Count == 0, string.Join(Environment.NewLine, problems) + suffix);
+    }
+
+    /// <summary>
+    /// GH-6687. "<paramref name="subject" /> did not match: " and every member of <paramref name="run" /> that disagreed,
+    /// each with what was expected and what was there, capped at <see cref="ValueDifferences.Shown" /> with "…and N more".
+    /// </summary>
+    /// <remarks>
+    /// The step's one-line summary is this message. Without it, a gathered table's summary is only its first failed cell,
+    /// so a second wrong member was visible only in the grid and read, on the first pass, as if it had held.
+    /// </remarks>
+    internal static string DidNotMatch(string subject, TableRun run)
+    {
+        var wrong = run.Cells.Where(x => x.Status is not (ResultStatus.ok or ResultStatus.success)).ToList();
+        var shown = wrong.Take(ValueDifferences.Shown).Select(x => $"{x.Name}: {x.DisplayText}");
+        var more = wrong.Count > ValueDifferences.Shown ? $"; …and {wrong.Count - ValueDifferences.Shown} more" : "";
+
+        return $"{subject} did not match: {string.Join("; ", shown)}{more}";
     }
 
     /// <summary>An expected value's value; anything else as it is.</summary>

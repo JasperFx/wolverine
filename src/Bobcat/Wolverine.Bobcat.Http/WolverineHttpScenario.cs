@@ -468,10 +468,9 @@ public partial class WolverineHttpScenario : WolverineScenario
 
         if (partial is not null)
         {
+            // GH-6687: the summary names every member that disagreed, with its values, not only the first failed cell
             var run = PropertyCells.Verify(problem, partial);
-            if (!run.Succeeded && !Verdicts.Recording)
-                throw new SpecificationFailedException(
-                    $"ProblemDetails did not match: {string.Join(", ", PropertyCells.Disagreeing(run))}");
+            if (!run.Succeeded) Verdicts.Fail(DidNotMatch("ProblemDetails", run));
         }
 
         return problem;
