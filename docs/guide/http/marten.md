@@ -322,6 +322,10 @@ public static (OrderStatus, Events) Post(MarkItemReady command, Order order)
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/Marten/Orders.cs#L239-L268' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_returning_multiple_events_from_http_endpoint' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+When `Events` (or `EventsToAppend`, or a `MartenOps` side effect) is the *first* or only return value instead, there is
+no response body to send, and the endpoint answers `204 No Content` without needing `[EmptyResponse]`. See
+[inferred empty responses](/guide/http/endpoints#inferred-empty-responses). <Badge type="tip" text="7.2" />
+
 ### Responding with the Updated Aggregate
 
 See the documentation from the message handlers on using [UpdatedAggregate](/guide/durability/marten/event-sourcing.html#returning-the-updated-aggregate) for more background on this topic. 

@@ -102,6 +102,33 @@ public class posting_commands(AppHost app) : WolverineHttpSpec(app.Host)
     }
 
     [Fact]
+    public async Task a_refusal_validate_yields_is_found_in_the_problem_details_errors_as_written()
+    {
+        // GH-6649: the scaffold's IEnumerable<string> Validate. Its message is one of the ProblemDetails' errors, not the
+        // detail, and its apostrophe is escaped in the JSON, so the refusal text is the body read back as written
+        var id = await scheduled();
+        await GivenEventsOn<Appointment>(id, new AppointmentCancelled(id, "moved away"));
+
+        var recording = await Recordings.RecordAsync(async () =>
+        {
+            await WhenPosted(new RescheduleAppointment(id, "Ann"), "/api/appointments/reschedule");
+            ThenRefusedWith("A cancelled appointment can't be rescheduled");
+            ThenNoEvents();
+        });
+
+        recording.GatheredFailures().ShouldBeNull();
+        LastAct.Refusal.ShouldNotBeNull().ShouldStartWith("400: ");
+    }
+
+    [Fact]
+    public void a_refusal_body_is_read_back_without_the_default_json_escaping()
+    {
+        WolverineHttpScenario.ReadableBody("{\"errors\":[\"can\\u0027t \\u003C1\\u003E\"]}").ShouldBe("{\"errors\":[\"can't <1>\"]}");
+        WolverineHttpScenario.ReadableBody("not json").ShouldBe("not json");
+        WolverineHttpScenario.ReadableBody("").ShouldBe("");
+    }
+
+    [Fact]
     public async Task a_problem_details_that_disagrees_fails()
     {
         var id = await scheduled();

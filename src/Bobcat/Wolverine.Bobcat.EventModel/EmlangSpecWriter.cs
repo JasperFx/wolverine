@@ -2009,15 +2009,17 @@ public static class EmlangSpecWriter
                     _lines.Add($"ThenRefusedWith({naming});");
                     break;
 
-                case RefusalKind.ProblemDetails or RefusalKind.Refused when _http && mentioned.Count == 0:
-                    // An endpoint refuses with ProblemDetails, and the reason is its detail
+                case RefusalKind.ProblemDetails when _http && mentioned.Count == 0:
+                    // A refusal the source says is a ProblemDetails answer, and the reason is its detail. GH-6649: a plain
+                    // refusal is not: the endpoint scaffold writes refuses with the messages its Validate yields, which
+                    // Wolverine.HTTP answers in the ProblemDetails' "errors", and ThenRefusedWith reads the reason from either
                     _context.UsesProblemDetails = true;
                     _lines.Add($"await ThenRefusedWithProblem(Specify<ProblemDetails>().With(x => x.Detail, {quote(refusal.Reason)}));");
                     break;
 
                 default:
-                    // Holds for a message and for an endpoint both: the refusal's text, or its ProblemDetails, naming
-                    // each value the reason mentions
+                    // Holds for a message and for an endpoint both: the refusal's text, or its ProblemDetails (its detail or
+                    // its errors), naming each value the reason mentions
                     _lines.Add($"ThenRefusedWith({naming});");
                     break;
             }

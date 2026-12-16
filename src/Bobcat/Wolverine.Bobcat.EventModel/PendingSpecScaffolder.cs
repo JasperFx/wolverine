@@ -120,6 +120,33 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                         : $"pending specification '{spec.Identity}' for the declared refusal \"{spec.Refusal}\".",
                     relative(path)) { Code = ScaffoldNoticeCodes.PendingSpec });
             }
+
+            // GH-6649: beside the specifications of an endpoint whose Validate the scaffold wrote, a pending unit test per
+            // refusal that calls that pure function directly
+            foreach (var slice in plan.Specs.Where(x => x.File == file.Path).Select(x => x.Spec.Slice).Distinct(StringComparer.Ordinal))
+            {
+                if (request.Plan.Validations.FirstOrDefault(x => x.Slice == slice) is not { } validation) continue;
+
+                var testsFile = file.Path[..^".cs".Length] + "ValidationTests.cs";
+                var testsPath = full(testsFile);
+                if (File.Exists(testsPath))
+                {
+                    notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Exists, slice,
+                            "the validation tests file already exists and was left exactly as it is.", relative(testsPath))
+                        { Code = ScaffoldNoticeCodes.FileExists });
+                    continue;
+                }
+
+                var globalUsings = plan.Files.Single(x => x.Path == EmlangSpecWriter.GlobalUsingsFile).Content;
+                var tests = ValidationTests(validation, namespaceOf(file.Content) ?? plan.SpecsNamespace, globalUsings);
+                write(testsPath, tests);
+                files.Add(new ScaffoldFile(relative(testsPath), tests));
+                notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Wrote, slice,
+                        $"pending unit test(s) of {validation.ClassName}.Validate, one per declared refusal " +
+                        $"({string.Join(", ", validation.Refusals.Select(x => $"\"{x}\""))}), each skipped until its arrangement and rule are written.",
+                        relative(testsPath))
+                    { Code = ScaffoldNoticeCodes.PendingSpec });
+            }
         }
 
         if (written.Count == 0) return new PendingSpecResult(files, notices);
@@ -207,6 +234,65 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
         return new PendingSpecResult(files, notices);
     }
+
+    /// <summary>
+    /// GH-6649. The pending unit tests of one endpoint's <c>Validate</c>: plain xUnit, one skipped test per declared refusal,
+    /// each building the arguments with Bobcat's <c>Specify&lt;T&gt;().Build()</c> and asserting that the refusal's message
+    /// is among what <c>Validate</c> yields. The arrangement that makes the refusal true is the TODO.
+    /// </summary>
+    internal static string ValidationTests(ScaffoldValidation validation, string @namespace, string globalUsings)
+    {
+        var lines = new List<string>();
+        var usings = validation.Namespaces
+            .Where(x => x != @namespace && !globalUsings.Contains($"global using {x};", StringComparison.Ordinal))
+            .ToList();
+        foreach (var ns in usings) lines.Add($"using {ns};");
+        if (usings.Count > 0) lines.Add("");
+
+        lines.Add($"namespace {@namespace};");
+        lines.Add("");
+        lines.Add($"public class {EmlangSpecWriter.MethodName(validation.Slice)}_validation_tests");
+        lines.Add("{");
+
+        var types = validation.Parameters.Select(x => x.Type.TrimEnd('?')).ToList();
+        var arguments = string.Join(", ", validation.Parameters.Select(x => x.Name));
+        var described = types.Count switch
+        {
+            1 => types[0],
+            _ => string.Join(", ", types.Take(types.Count - 1)) + " and " + types[^1]
+        };
+
+        var methods = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < validation.Refusals.Count; i++)
+        {
+            var reason = validation.Refusals[i];
+            var method = EmlangSpecWriter.MethodName(reason);
+            for (var n = 2; !methods.Add(method); n++) method = EmlangSpecWriter.MethodName($"{reason} {n}");
+
+            if (i > 0) lines.Add("");
+            lines.Add($"    [Fact(Skip = \"Pending: arrange what makes the refusal true, write its rule in {validation.ClassName}.Validate, then remove Skip\")]");
+            lines.Add($"    public void {method}()");
+            lines.Add("    {");
+            lines.Add($"        // TODO: the {described} that make {quote(reason)} true");
+            for (var p = 0; p < validation.Parameters.Count; p++)
+            {
+                lines.Add($"        var {validation.Parameters[p].Name} = Specifications.Specify<{types[p]}>().Build();");
+            }
+
+            lines.Add("");
+            lines.Add($"        Assert.Contains({quote(reason)}, {validation.ClassName}.Validate({arguments}));");
+            lines.Add("    }");
+        }
+
+        lines.Add("}");
+        return string.Join("\n", lines) + "\n";
+    }
+
+    private static string quote(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+
+    // The namespace a generated specification file declares
+    private static string? namespaceOf(string content)
+        => Regex.Match(content, @"^namespace\s+([\w.]+)\s*;", RegexOptions.Multiline) is { Success: true } match ? match.Groups[1].Value : null;
 
     private static ScaffoldNotice projectFile(string message, string path)
         => new(ScaffoldNoticeKind.Wrote, "spec project", message, path) { Code = ScaffoldNoticeCodes.SpecProjectFile };
@@ -397,6 +483,23 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
         ScenarioModel scenario(string name) => new(name) { Slice = slice.Name, Chapter = slice.Chapter, Pattern = curated.Pattern, Status = ScenarioStatus.Pending };
 
+        // F5: for a slice declared StartsOrAppendsTo<T>(), the specification onto a stream that exists: arranged with the
+        // slice's own events, and expecting the ones that do not create the stream (CartCreated is appended only once)
+        ScenarioModel? appendingTo(IReadOnlyList<TypeDescriptor> emitted, ScenarioAct act, string? note)
+        {
+            if (!slice.StartsOrAppends || slice.StartsStream is not { } stream || emitted.Count == 0) return null;
+
+            var appended = emitted.Where(x => !SliceScaffolder.IsCreationEvent(x.Name, stream.Name)).ToList();
+            var streamName = named(stream);
+            return scenario($"{SliceScaffolder.IdentifierFor(slice.Name)} to an existing {stream.Name}") with
+            {
+                GivenEvents = emitted.Select(x => new GivenEvent(named(x), None) { Stream = streamName }).ToList(),
+                Act = act,
+                Outcomes = (appended.Count > 0 ? appended : emitted).Select(x => new EventEmitted(named(x), None)).ToList(),
+                Note = join(note, $"TODO: the events the {stream.Name} stream already has; this specification appends to it"),
+            };
+        }
+
         switch (pattern)
         {
             case SlicePattern.Command:
@@ -457,6 +560,10 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                     });
                 }
 
+                // 7.2 rehearsal, F5 (jasperfx#1430): a slice that starts its stream or appends to it is specified both ways.
+                // The specification above starts the stream; this one acts on a stream that exists already
+                if (appendingTo(successes, act, note) is { } appending) all.Add(appending with { Name = unique(appending.Name) });
+
                 // One per declared refusal, named for its reason; a name two reasons share is numbered. GH-6621: arranged
                 // from the model's example of that refusal when it has one, else a TODO for the events that make it true
                 foreach (var reason in slice.RejectionReasons.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.Ordinal))
@@ -497,13 +604,19 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                 outcomes.AddRange(slice.PublishedMessages.Select(x => new MessageCaused(named(x), None, Scheduled: false)));
                 if (outcomes.Count == 0) outcomes.Add(new NothingEmitted());
 
-                return some(scenario(slice.Name) with
+                var published = new MessagePublished(named(message), None);
+                var translated = scenario(slice.Name) with
                 {
                     GivenEvents = given,
-                    Act = new MessagePublished(named(message), None),
+                    Act = published,
                     Outcomes = outcomes,
                     Note = note,
-                });
+                };
+
+                // F5: the first report about a product starts its stream, a later one appends to it
+                return appendingTo(slice.EmittedEvents, published, note) is { } appending
+                    ? some(translated, appending)
+                    : some(translated);
             }
 
             case SlicePattern.Automation:

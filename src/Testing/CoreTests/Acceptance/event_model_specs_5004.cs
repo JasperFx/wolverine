@@ -115,9 +115,13 @@ public class event_model_specs_5004
         var missing = Path.Combine(Path.GetTempPath(), "no-such-specs-5004.dll");
         var input = new DescribeEventModelInput { HostBuilder = hostBuilder(), SpecsFlag = [missing] };
 
+        // Both streams: when the test host's own standard output is redirected, describe-event-model keeps standard
+        // output for the report alone and writes everything else, this failure included, to standard error
         var output = new StringWriter();
         var original = Console.Out;
+        var originalError = Console.Error;
         Console.SetOut(output);
+        Console.SetError(output);
 
         bool succeeded;
         try
@@ -127,6 +131,7 @@ public class event_model_specs_5004
         finally
         {
             Console.SetOut(original);
+            Console.SetError(originalError);
         }
 
         succeeded.ShouldBeFalse();

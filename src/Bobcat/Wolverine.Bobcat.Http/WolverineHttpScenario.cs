@@ -273,7 +273,7 @@ public partial class WolverineHttpScenario : WolverineScenario
             return status switch
             {
                 >= 200 and < 300 => outcome,
-                >= 400 and < 500 => outcome with { Refusal = $"{status}: {responseBody}" },
+                >= 400 and < 500 => outcome with { Refusal = $"{status}: {ReadableBody(responseBody)}" },
                 _ => outcome with
                 {
                     Error = outcome.Error ?? new SpecificationFailedException($"{verb} {route} answered {status}: {responseBody}")
@@ -294,6 +294,29 @@ public partial class WolverineHttpScenario : WolverineScenario
     // GH-6655: the last act was an HTTP call that failed without an answer to read -- the endpoint's exception reached
     // the test's in-memory server rather than becoming a 500
     private bool httpActThrew => LastResponse is null && LastAct.Error is not null && ReferenceEquals(httpRoot._httpAct, LastAct);
+
+    /// <summary>
+    /// GH-6649. A refusal's body as a person reads it: JSON written again without escaping the characters
+    /// System.Text.Json escapes by default, so a reason such as <c>The cart can't hold more</c> in a ProblemDetails'
+    /// <c>detail</c> or <c>errors</c> reads as written and <c>ThenRefusedWith</c> finds it. Anything that is not JSON
+    /// is left as it is.
+    /// </summary>
+    internal static string ReadableBody(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return body ?? "";
+
+        try
+        {
+            return System.Text.Json.Nodes.JsonNode.Parse(body)?.ToJsonString(new System.Text.Json.JsonSerializerOptions
+            {
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            }) ?? body;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return body;
+        }
+    }
 
     /// <summary>
     /// POST <paramref name="command" /> to the endpoint that accepts its type and hand back the 2xx

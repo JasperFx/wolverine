@@ -14,3 +14,13 @@ public class StockedProduct
 {
     public Guid Id { get; set; }
 }
+
+// For PendingSpecStartsOrAppendsTests (Wolverine 7.2 release rehearsal, F5)
+public record AddToCart(Guid ShoppingCartId, Guid StockedProductId);
+public record ShoppingCartCreated(Guid ShoppingCartId);
+public record AddedToCart(Guid ShoppingCartId, Guid StockedProductId);
+
+public class ShoppingCart
+{
+    public Guid Id { get; set; }
+}

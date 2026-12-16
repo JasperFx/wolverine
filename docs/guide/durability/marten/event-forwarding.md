@@ -209,6 +209,12 @@ services.AddMarten(connectionString).IntegrateWithWolverine(x => ForwardSecondEv
 Each store's own `IEventForwarding` and `EventForwardingTransform<T>` (in `Wolverine.Marten`, `Wolverine.Polecat` and
 `Wolverine.Fisher`) are `[Obsolete]` in 7.0 and will be removed in 8.0. Until then, those namespaces still carry the
 old names, so refer to the core interface through a `using` alias as above.
+
+From 7.2, the core interface also has `bool ForwardsEventsOnCommit`, a default member that answers `false`. Marten,
+Polecat and Fisher answer it with their `UseFastEventForwarding` setting. `wolverine scaffold` reads it, without
+starting the host, to warn with a `forward-trigger-event` notice when a declared automation reacts to an event the
+application appends that is never forwarded to Wolverine handlers (see [scaffold](/guide/command-line)). A custom
+`IEventForwarding` implementation that forwards appended events on commit should override it to return `true`.
 :::
 
 ## Overriding Side-Effect Message Metadata <Badge type="tip" text="5.x" />
