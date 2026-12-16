@@ -1,0 +1,231 @@
+using Bobcat;
+using Bobcat.Engine;
+using IntegrationTests;
+using JasperFx.Events.Projections;
+using Marten;
+using Microsoft.Extensions.Hosting;
+using Wolverine.Marten;
+using Wolverine.Persistence;
+using Wolverine.Persistence.EventSourcing;
+
+namespace Wolverine.Bobcat.Tests;
+
+// The Wolverine 7.2 release rehearsal's spec-failure diagnostics: each failure names its likeliest cause rather than
+// only what it found missing. GH-6652 (the inner-exception chain), GH-6653 (an unregistered view), GH-6654 (an event
+// never forwarded to its handler).
+[Collection(nameof(DiagnosticsCollection))]
+public class rehearsal_failure_diagnostics(DiagnosticsHost app) : WolverineSpec(app.Host)
+{
+    [Fact]
+    public async Task an_act_failure_carries_the_inner_exception_chain_6652()
+    {
+        await WhenReceived(new FailWrapped());
+
+        var message = Should.Throw<SpecificationFailedException>(() => ThenEmitted<JournalPosted>()).Message;
+
+        message.ShouldStartWith("The act failed: InvalidOperationException: Could not post the journal");
+        message.ShouldContain(" ---> NotImplementedException: TODO: post the journal");
+    }
+
+    [Fact]
+    public async Task an_aggregate_whose_apply_throws_names_the_apply_to_write_6652()
+    {
+        var theJournal = Guid.NewGuid();
+        await GivenEvents<Journal>(theJournal, new JournalOpened(theJournal));
+
+        await WhenReceived(new PostToJournal(theJournal));
+
+        // The rehearsal's case: Marten's ApplyEventException ("Failure to apply event #1") wrapping the TODO the
+        // scaffolded Apply body throws, which is the line that says what to do
+        Should.Throw<SpecificationFailedException>(() => ThenEmitted<JournalPosted>())
+            .Message.ShouldContain("NotImplementedException: TODO: Journal.Apply(JournalOpened)");
+    }
+
+    [Fact]
+    public async Task the_recorded_step_carries_the_inner_exception_too_6652()
+    {
+        var recording = await Recordings.RecordAsync(async () =>
+        {
+            await WhenReceived(new FailWrapped());
+            ThenEmitted<JournalPosted>();
+        });
+
+        var then = recording.Step("JournalPosted is emitted");
+        then.Status.ShouldBe(ResultStatus.failed);
+        recording.GatheredFailures()!.ShouldContain(" ---> NotImplementedException: TODO: post the journal");
+    }
+
+    [Fact]
+    public async Task a_view_no_projection_builds_says_it_is_not_registered_6653()
+    {
+        var message = (await Should.ThrowAsync<SpecificationFailedException>(() =>
+            ThenReadModel<UnregisteredView>(Guid.NewGuid()))).Message;
+
+        message.ShouldContain("no projection registered with the store builds an UnregisteredView");
+        message.ShouldContain("opts.Projections.Snapshot<UnregisteredView>(SnapshotLifecycle.Inline)");
+        message.ShouldNotContain("nothing routed to this id");
+    }
+
+    [Fact]
+    public async Task a_registered_view_with_no_document_keeps_the_routing_sentence_6653()
+    {
+        var message = (await Should.ThrowAsync<SpecificationFailedException>(() =>
+            ThenReadModel<Item>(Guid.NewGuid()))).Message;
+
+        message.ShouldContain("either nothing routed to this id or its identity rule differs");
+        message.ShouldNotContain("no projection registered");
+    }
+
+    [Fact]
+    public async Task a_missing_caused_event_says_its_trigger_was_never_forwarded_6654()
+    {
+        var theItem = Guid.NewGuid();
+        await WhenReceived(new ChangePrice(theItem));
+
+        var message = Should.Throw<SpecificationFailedException>(() => ThenCaused<ItemArchived>()).Message;
+
+        message.ShouldContain("MISSING");
+        message.ShouldContain("PriceChanged was appended and Wolverine handles it (ArchiveOnPriceChangeHandler), but no message carried it");
+        message.ShouldContain("UseFastEventForwarding");
+
+        // PriceAudited was appended too, but nothing waits for it, so it is not the explanation
+        message.ShouldNotContain("PriceAudited was appended");
+    }
+
+    [Fact]
+    public async Task a_message_never_sent_says_its_trigger_was_never_forwarded_6654()
+    {
+        await WhenReceived(new ChangePrice(Guid.NewGuid()));
+
+        Should.Throw<SpecificationFailedException>(() => ThenMessageSent<ArchiveItem>())
+            .Message.ShouldContain("PriceChanged was appended and Wolverine handles it");
+    }
+
+    [Fact]
+    public async Task a_caused_event_that_is_missing_for_another_reason_gets_no_forwarding_hint_6654()
+    {
+        // OpenJournal appends nothing, so there is no event whose handler could have been starved
+        await WhenReceived(new OpenJournal(Guid.NewGuid()));
+
+        Should.Throw<SpecificationFailedException>(() => ThenCaused<ItemArchived>())
+            .Message.ShouldNotContain("never forwarded");
+    }
+}
+
+public sealed class DiagnosticsHost : IAsyncLifetime
+{
+    public IHost Host { get; private set; } = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        Host = await Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                opts.Services.AddMarten(m =>
+                    {
+                        m.Connection(Servers.PostgresConnectionString);
+                        m.DatabaseSchemaName = "bobcat_diagnostics";
+                        m.DisableNpgsqlLogging = true;
+                        m.Projections.Snapshot<Item>(SnapshotLifecycle.Inline);
+
+                        // Journal is aggregated live, and UnregisteredView is never registered (GH-6653)
+                    })
+                    // Event forwarding deliberately off: the rehearsal's dead automation (GH-6654)
+                    .IntegrateWithWolverine();
+
+                opts.Policies.AutoApplyTransactions();
+
+                opts.Discovery.DisableConventionalDiscovery()
+                    .IncludeType(typeof(JournalHandlers))
+                    .IncludeType(typeof(ChangePriceHandler))
+                    .IncludeType(typeof(ArchiveOnPriceChangeHandler))
+                    .IncludeType(typeof(ArchiveItemHandler));
+            })
+            .StartAsync();
+
+        await Host.CleanAllMartenDataAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await Host.StopAsync();
+        Host.Dispose();
+    }
+}
+
+[CollectionDefinition(nameof(DiagnosticsCollection))]
+public class DiagnosticsCollection : ICollectionFixture<DiagnosticsHost>;
+
+public record FailWrapped;
+
+public record OpenJournal(Guid JournalId);
+
+public record PostToJournal(Guid JournalId);
+
+public record JournalOpened(Guid JournalId);
+
+public record JournalPosted(Guid JournalId);
+
+/// <summary>A scaffolded aggregate whose Apply body is still the TODO.</summary>
+public class Journal
+{
+    public Guid Id { get; set; }
+
+    public void Apply(JournalOpened e) => throw new NotImplementedException("TODO: Journal.Apply(JournalOpened)");
+}
+
+public static class JournalHandlers
+{
+    public static void Handle(FailWrapped command)
+        => throw new InvalidOperationException("Could not post the journal",
+            new NotImplementedException("TODO: post the journal"));
+
+    public static void Handle(OpenJournal command)
+    {
+    }
+
+    public static JournalPosted Handle(PostToJournal command, [WriteModel] Journal journal) => new(command.JournalId);
+}
+
+/// <summary>Never registered as a projection (GH-6653).</summary>
+public class UnregisteredView
+{
+    public Guid Id { get; set; }
+}
+
+public record ChangePrice(Guid ItemId);
+
+public record PriceChanged(Guid ItemId);
+
+public record PriceAudited(Guid ItemId);
+
+public record ArchiveItem(Guid ItemId);
+
+public record ItemArchived(Guid ItemId);
+
+public class Item
+{
+    public Guid Id { get; set; }
+    public bool Archived { get; set; }
+
+    public void Apply(PriceChanged e) => Id = e.ItemId;
+    public void Apply(PriceAudited e) { }
+    public void Apply(ItemArchived e) => Archived = true;
+}
+
+public static class ChangePriceHandler
+{
+    public static StartStream Handle(ChangePrice command)
+        => Storage.StartStream<Item>(command.ItemId, new PriceChanged(command.ItemId), new PriceAudited(command.ItemId));
+}
+
+// The automation: it only ever runs when PriceChanged is forwarded to Wolverine
+public static class ArchiveOnPriceChangeHandler
+{
+    public static ArchiveItem Handle(PriceChanged e) => new(e.ItemId);
+}
+
+public static class ArchiveItemHandler
+{
+    public static ItemArchived Handle(ArchiveItem command, [WriteModel] Item item) => new(command.ItemId);
+}
