@@ -204,6 +204,7 @@ public static class EmlangSpecWriter
             {
                 GivenIdentity = options.GivenIdentity,
                 StreamEvents = options.StreamEvents,
+                TagEvents = options.TagEvents,
                 DeliveryFailures = options.DeliveryFailures
             }, CodeDeclarations.None, options.Givens);
 
@@ -248,6 +249,13 @@ public static class EmlangSpecWriter
         public IReadOnlyList<(string Aggregate, string Event)> StreamEvents { get; init; } = [];
 
         /// <summary>
+        /// GH-6714: every event of a DCB model that is on no aggregate's stream, by the vocabulary class of the tag type it
+        /// carries (<c>Room</c> for <c>RoomNumber</c>), in the model's order, so a DCB model has a shared Given vocabulary per
+        /// tag type as an aggregate's stream has one per aggregate. <c>Tag</c> is the tag type's name.
+        /// </summary>
+        public IReadOnlyList<(string Vocabulary, string Tag, string Event)> TagEvents { get; init; } = [];
+
+        /// <summary>
         /// GH-6685: the slices whose published messages go to an endpoint with sending failure rules, each with a
         /// pending specification of its own that makes delivery fail, by the slice's name.
         /// </summary>
@@ -289,6 +297,7 @@ public static class EmlangSpecWriter
     {
         public Func<string, string, (string Member, string Type)?>? GivenIdentity { get; init; }
         public IReadOnlyList<(string Aggregate, string Event)> StreamEvents { get; init; } = [];
+        public IReadOnlyList<(string Vocabulary, string Tag, string Event)> TagEvents { get; init; } = [];
         public IReadOnlyDictionary<string, IReadOnlyList<DeliveryFailure>> DeliveryFailures { get; init; } = new Dictionary<string, IReadOnlyList<DeliveryFailure>>();
     }
 
@@ -376,6 +385,13 @@ public static class EmlangSpecWriter
         foreach (var (aggregate, @event) in skeletons?.StreamEvents ?? streamEventsOf(model, context))
         {
             givens.Declare(aggregate, @event, context.GivenIdentityOf(@event, aggregate));
+        }
+
+        // GH-6714: and every event of a DCB model, on no stream, gets its factory in the class of the tag type it carries
+        foreach (var (vocabulary, tag, @event) in skeletons?.TagEvents ?? [])
+        {
+            givens.DeclareTag(vocabulary, tag, @event);
+            context.TagGivens.TryAdd(@event, vocabulary);
         }
 
         // Bodies first: what they name decides the stubs, and so the namespaces to bring in
@@ -938,39 +954,52 @@ public static class EmlangSpecWriter
         writer.Write("BLOCK:public class AppFixture : IAsyncLifetime");
         writer.WriteLine("public IAlbaHost Host { get; private set; } = null!;");
         writer.BlankLine();
-        writer.WriteLine("public async ValueTask InitializeAsync()");
-        writer.WriteLine("    => Host = await AlbaHost.For<Program>(x => x.ConfigureServices(services =>");
-        writer.WriteLine("    {");
+
+        // GH-6714: a host that fails to start says why in every specification's failure, and DisposeAsync leaves a host
+        // that was never built alone. It disposed it, so each specification reported a NullReferenceException instead,
+        // and the cause was only in the log
+        writer.Write("BLOCK:public async ValueTask InitializeAsync()");
+        writer.Write("BLOCK:try");
+        writer.WriteLine("Host = await AlbaHost.For<Program>(x => x.ConfigureServices(services =>");
+        writer.WriteLine("{");
 
         // GH-6621 (GH-6610): the host talks to a broker, which the line below stubs out -- say so, and when to stop
         if (skeletons?.ExternalTransports is { Count: > 0 } transports)
         {
-            writer.WriteLine($"        // The application listens to or publishes on {OxfordList(transports)}; this stubs them out, so the");
-            writer.WriteLine("        // specifications need no broker. Remove it to run them against a real one, and track what goes");
-            writer.WriteLine("        // out to it with IncludeExternalTransports()");
+            writer.WriteLine($"    // The application listens to or publishes on {OxfordList(transports)}; this stubs them out, so the");
+            writer.WriteLine("    // specifications need no broker. Remove it to run them against a real one, and track what goes");
+            writer.WriteLine("    // out to it with IncludeExternalTransports()");
         }
         else if (skeletons?.ExternalSystems is { Count: > 0 } systems)
         {
             // F11: no listener or publishing rule yet, but the model says the application talks to systems outside it
             // GH-6684: "the inventory, pricing, and order systems", not "Inventory system and Pricing system and ..."
-            writer.WriteLine($"        // The application talks to {ExternalSystemsPhrase(systems)} through a transport; this stubs every");
-            writer.WriteLine("        // external transport out, so the specifications need no broker. Remove it to run them against a");
-            writer.WriteLine("        // real one, and track what goes out to it with IncludeExternalTransports()");
+            writer.WriteLine($"    // The application talks to {ExternalSystemsPhrase(systems)} through a transport; this stubs every");
+            writer.WriteLine("    // external transport out, so the specifications need no broker. Remove it to run them against a");
+            writer.WriteLine("    // real one, and track what goes out to it with IncludeExternalTransports()");
         }
 
-        writer.WriteLine("        services.DisableAllExternalWolverineTransports();");
+        writer.WriteLine("    services.DisableAllExternalWolverineTransports();");
 
         // GH-6605: a store Wolverine runs the projections of has the call in its daemon lines instead, as the daemon choice
-        if (store?.Trim().ToLowerInvariant() != WolverineManagedStore) writer.WriteLine("        services.RunWolverineInSoloMode();");
+        if (store?.Trim().ToLowerInvariant() != WolverineManagedStore) writer.WriteLine("    services.RunWolverineInSoloMode();");
         writer.BlankLine();
-        foreach (var line in daemon) writer.WriteLine("        " + line);
+        foreach (var line in daemon) writer.WriteLine("    " + line);
         writer.BlankLine();
-        writer.WriteLine("        // Under xUnit v3 the test project is the entry assembly, which Wolverine would otherwise");
-        writer.WriteLine("        // adopt as the application assembly, and then find no handlers or endpoints in");
-        writer.WriteLine("        services.ConfigureWolverine(opts => opts.ApplicationAssembly = typeof(Program).Assembly);");
-        writer.WriteLine("    }));");
+        writer.WriteLine("    // Under xUnit v3 the test project is the entry assembly, which Wolverine would otherwise");
+        writer.WriteLine("    // adopt as the application assembly, and then find no handlers or endpoints in");
+        writer.WriteLine("    services.ConfigureWolverine(opts => opts.ApplicationAssembly = typeof(Program).Assembly);");
+        writer.WriteLine("}));");
+        writer.FinishBlock();
+        writer.Write("BLOCK:catch (Exception e)");
+        writer.WriteLine("throw new InvalidOperationException($\"The application did not start: {e.GetBaseException().Message}\", e);");
+        writer.FinishBlock();
+        writer.FinishBlock();
         writer.BlankLine();
-        writer.WriteLine("public async ValueTask DisposeAsync() => await Host.DisposeAsync();");
+        writer.WriteLine("// Null when the host never started: InitializeAsync says why");
+        writer.Write("BLOCK:public async ValueTask DisposeAsync()");
+        writer.WriteLine("if (Host is not null) await Host.DisposeAsync();");
+        writer.FinishBlock();
         writer.FinishBlock();
         writer.BlankLine();
         writer.WriteLine("/// <summary>");
@@ -1046,6 +1075,9 @@ public static class EmlangSpecWriter
 
         /// <summary>GH-6685: the shared Given vocabulary the specifications arrange through, one class per aggregate.</summary>
         public GivenVocabulary Givens { get; init; } = GivenVocabulary.Empty([]);
+
+        /// <summary>GH-6714: the vocabulary class, by event, of each DCB event on no stream: the class of the tag type it carries.</summary>
+        public Dictionary<string, string> TagGivens { get; } = new(StringComparer.Ordinal);
 
         /// <summary>
         /// GH-6685: what a skeleton knows of an event's stream identity -- the member holding the stream's id, and its type --
@@ -1314,6 +1346,9 @@ public static class EmlangSpecWriter
         private readonly List<Ref> _contextModels = [];
         private readonly Ref? _command;
         private readonly Ref? _trigger;
+
+        // GH-6714: the command an automation issues, when the act is the event the automation reacts to
+        private readonly string? _issuedByTheTrigger;
         private readonly Ref? _foreign;
         private readonly Ref? _query;
 
@@ -1427,6 +1462,15 @@ public static class EmlangSpecWriter
                 && slice.Trigger?.Label is { Length: > 0 } trigger && TypeName(trigger) != _command.TypeName && context.IsEvent(TypeName(trigger)))
             {
                 _trigger = new Ref(EmlangElementKind.Event, trigger, NoValues, NoRaw);
+            }
+
+            // GH-6714: an automation's to-do-list example acts on the event the automation reacts to itself, so what it
+            // expects is read as the trigger's would be: events from the act's cascade, and "nothing" as no command issued
+            if (slice?.Pattern == "Automation" && _command is not null && _trigger is null && model.Act is MessageReceived
+                && slice.ConsumedEvents.Any(x => TypeName(x) == _command.TypeName)
+                && slice.Command is { Length: > 0 } issued && TypeName(issued) != _command.TypeName)
+            {
+                _issuedByTheTrigger = TypeName(issued);
             }
 
             foreach (var outcome in model.Outcomes)
@@ -1847,7 +1891,18 @@ public static class EmlangSpecWriter
         /// </summary>
         private PartialSpec spoken(string? stream, string key, PartialSpec spec)
         {
-            if (stream is null) return spec;
+            if (stream is null)
+            {
+                // GH-6714: a DCB event, on no stream, from the Given vocabulary of the tag type it carries
+                // (a factory the developer gave a parameter of their own keeps the event a partial here)
+                if (_context.TagGivens.TryGetValue(spec.TypeName, out var vocabulary) &&
+                    _context.Givens.For(vocabulary, spec.TypeName, null) is { TakesKey: false } tagged)
+                {
+                    spec.Head = $"{tagged.Name}()";
+                }
+
+                return spec;
+            }
 
             var identity = _context.GivenIdentityOf(spec.TypeName, stream);
             var factory = _context.Givens.For(stream, spec.TypeName, identity);
@@ -1866,13 +1921,14 @@ public static class EmlangSpecWriter
         private void clockIs(string clock)
         {
             var text = clock.Trim();
-            if (DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+            // GH-6714: as constructors, which bobcat preview reads as values
+            if (DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
             {
-                _lines.Add($"GivenTheDateIs(DateOnly.Parse({quote(text)}));");
+                _lines.Add($"GivenTheDateIs({DateLiterals.Of(date)});");
             }
-            else if (DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out _))
+            else if (DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at))
             {
-                _lines.Add($"GivenTheTimeIs(DateTimeOffset.Parse({quote(text)}));");
+                _lines.Add($"GivenTheTimeIs({DateLiterals.Of(at) ?? $"DateTimeOffset.Parse({quote(text)})"});");
             }
             else
             {
@@ -2226,12 +2282,15 @@ public static class EmlangSpecWriter
                 // dcb.events' "then nothing": accepted, and nothing appended -- by the cascade, too, for an
                 // automation, whose events come from the command its trigger caused (GH-6556)
                 _lines.Add("ThenTheActSucceeded();");
-                _lines.Add(_trigger is not null ? "ThenNothingCaused();" : "ThenNoEvents();");
+                _lines.Add(_trigger is not null ? "ThenNothingCaused();"
+                    // GH-6714: the to-do list had nothing on it, so the automation issued no command
+                    : _issuedByTheTrigger is { } issued ? $"ThenNoMessageSent<{issued}>();"
+                    : "ThenNoEvents();");
             }
 
             // An automation's events are appended by the command its trigger caused, so they are read from the
             // act's cascade (ThenCaused), not the act's own appends (ThenEvents)
-            var eventsVerb = _trigger is not null ? "ThenCaused(" : "ThenEvents(";
+            var eventsVerb = _trigger is not null || _issuedByTheTrigger is not null ? "ThenCaused(" : "ThenEvents(";
 
             foreach (var ignored in _emitted.Where(x => x.Ignored.Count > 0))
             {
@@ -2256,7 +2315,7 @@ public static class EmlangSpecWriter
                 var elsewhere = _emitted.Where(x => streamName(x) is not { } stream || !decidedAgainst.Contains(stream)).Select(partial).ToList();
                 if (elsewhere.Count > 0) call("ThenEmitted(", elsewhere, ");");
             }
-            else if (_emitted.Count > 0 && !arranged && _actKey is null && _trigger is null
+            else if (_emitted.Count > 0 && !arranged && _actKey is null && _trigger is null && _issuedByTheTrigger is null
                      && _emitted.Select(streamName).Distinct().ToList() is [{ } started])
             {
                 // The act starts the stream, with an id its handler assigns: one paragraph, "a VolunteerApplication
@@ -2264,13 +2323,13 @@ public static class EmlangSpecWriter
                 // Asynchronous -- it reads the stream back -- so awaited, or the spec ends before it checks
                 call($"await {store}ThenStreamIsStartedWithEvents<{started}>(", _emitted.Select(partial).ToList(), ");");
             }
-            else if (_emitted.Count > 0 && _context.Skeleton && _trigger is null && !_emitted.Any(x => hasValues(x) || x.Tags.Count > 0))
+            else if (_emitted.Count > 0 && _context.Skeleton && _trigger is null && _issuedByTheTrigger is null && !_emitted.Any(x => hasValues(x) || x.Tags.Count > 0))
             {
                 // GH-6009: a skeleton knows the types the slice declares it emits and nothing of their values
                 foreach (var emitted in _emitted.Where(x => !_context.Elements.Contains(x.TypeName))) _context.Elements.Add(emitted.TypeName);
                 _lines.Add($"ThenEvents({string.Join(", ", _emitted.Select(x => $"typeof({x.TypeName})"))});");
             }
-            else if (_emitted.Count > 0 && _context.Skeleton && _trigger is not null && !_emitted.Any(x => hasValues(x) || x.Tags.Count > 0))
+            else if (_emitted.Count > 0 && _context.Skeleton && (_trigger is not null || _issuedByTheTrigger is not null) && !_emitted.Any(x => hasValues(x) || x.Tags.Count > 0))
             {
                 // GH-6602: the same for an automation, whose events the command its trigger caused appends: each is
                 // read from the act's cascade by its type alone
@@ -2836,8 +2895,15 @@ public static class EmlangSpecWriter
             "bool" when bool.TryParse(trimmed, out var b) => b ? "true" : "false",
             "Guid" when Guid.TryParse(trimmed, out _) => $"Guid.Parse({quote(trimmed)})",
             "Guid" => $"Guid.CreateVersion7() /* {comment(trimmed)} in the model */",
+            // GH-6714: dates and times as constructors, which bobcat preview reads as values; Parse only for what no
+            // constructor says exactly
+            "DateTimeOffset" when DateLiterals.DateTimeOffsetOf(trimmed) is { } constructed => constructed,
             "DateTimeOffset" when DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, out _) => $"DateTimeOffset.Parse({quote(trimmed)})",
-            "DateOnly" when DateOnly.TryParse(trimmed, CultureInfo.InvariantCulture, out _) => $"DateOnly.Parse({quote(trimmed)})",
+            "DateOnly" when DateLiterals.DateOnlyOf(trimmed) is { } constructed => constructed,
+            "DateTime" when DateLiterals.DateTimeOf(trimmed) is { } constructed => constructed,
+            "DateTime" when DateTime.TryParse(trimmed, CultureInfo.InvariantCulture, out _) => $"DateTime.Parse({quote(trimmed)})",
+            "TimeOnly" when DateLiterals.TimeOnlyOf(trimmed) is { } constructed => constructed,
+            "TimeOnly" when TimeOnly.TryParse(trimmed, CultureInfo.InvariantCulture, out _) => $"TimeOnly.Parse({quote(trimmed)})",
             "TimeSpan" when TimeSpan.TryParse(trimmed, CultureInfo.InvariantCulture, out _) => $"TimeSpan.Parse({quote(trimmed)})",
             _ => $"default /* {comment(trimmed)} in the model */"
         };

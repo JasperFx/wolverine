@@ -366,6 +366,13 @@ public sealed record ScaffoldFile(string RelativePath, string Code)
     public IReadOnlyList<string> Usings { get; init; } = Array.Empty<string>();
 
     /// <summary>
+    ///     GH-6714. Attributes, by name without brackets, to put on the declaration of the class
+    ///     <see cref="InsertInto" /> names when it does not carry them already: <c>BoundaryAggregate</c> on a DCB decider
+    ///     that gets its <c>Apply</c> methods.
+    /// </summary>
+    public IReadOnlyList<string> Attributes { get; init; } = Array.Empty<string>();
+
+    /// <summary>
     ///     The namespace the appended code belongs in, used only when the file has no file-scoped
     ///     namespace for it to land in.
     /// </summary>
@@ -831,6 +838,16 @@ public static class SliceScaffolder
 
         var lineStart = text.LastIndexOf('\n', declaration.Index) + 1;
         var indent = new string(text.Skip(lineStart).TakeWhile(char.IsWhiteSpace).ToArray());
+
+        // GH-6714: the attributes the class lacks, each on a line of its own above the declaration
+        var attributes = file.Attributes.Where(x => !hasAttribute(text, lineStart, declaration.Index, x)).ToList();
+        if (attributes.Count > 0)
+        {
+            var lines = string.Concat(attributes.Select(x => $"{indent}[{x}]\n"));
+            text = text[..lineStart] + lines + text[lineStart..];
+            declaration = Regex.Match(text, $@"\b(class|record|struct)\s+{Regex.Escape(file.InsertInto)}\b");
+            lineStart += lines.Length;
+        }
         var members = string.Join("\n", file.Code.Replace("\r\n", "\n").TrimEnd().Split('\n')
             .Select(x => x.Length == 0 ? x : indent + "    " + x));
 
@@ -868,6 +885,27 @@ public static class SliceScaffolder
         var before = text[..close].TrimEnd();
         var inserted = before + (before.EndsWith('{') ? "\n" : "\n\n") + members + "\n" + indent + text[close..];
         return withUsings(inserted, file, newline);
+    }
+
+    // Whether the declaration already carries the attribute: before it on its line, or on a line of attributes above it
+    private static bool hasAttribute(string text, int lineStart, int declaration, string attribute)
+    {
+        var pattern = new Regex($@"\[\s*(?:[\w.]+\.)?{Regex.Escape(attribute)}(?:Attribute)?\b");
+        if (pattern.IsMatch(text[lineStart..declaration])) return true;
+
+        var end = lineStart - 1;
+        while (end > 0)
+        {
+            var start = text.LastIndexOf('\n', end - 1) + 1;
+            var line = text[start..end].Trim();
+            if (!line.StartsWith('[') && !line.StartsWith("//", StringComparison.Ordinal)) break;
+
+            // A comment that names the attribute ("[BoundaryAggregate] goes on once it has Apply methods") is no attribute
+            if (line.StartsWith('[') && pattern.IsMatch(line)) return true;
+            end = start - 1;
+        }
+
+        return false;
     }
 
     private static string withUsings(string inserted, ScaffoldFile file, string newline)
@@ -1990,10 +2028,14 @@ public static class SliceScaffolder
             var name = IdentifierFor(view.Name) + "Projection";
             var registration = $"opts.Projections.Add<{name}>(ProjectionLifecycle.Async)";
 
+            // GH-6714 (jasperfx#1420): a view of boundary events keyed by one tag they all carry is a SingleTagProjection
+            var singleTag = slice.ViewProjection is null && foldsOnlyBoundaryEvents(slice) ? singleTagProjectionOf(slice, view) : null;
+
             if (_options.MultiStreamProjectionBase is not { } baseType)
             {
                 Notices.Add(notice(ScaffoldNoticeCodes.WriteMultiStreamProjection, ScaffoldNoticeKind.Edit, $"{view.Name} (view)",
-                    $"the view is a multi-stream projection. Write {name}, a multi-stream projection of {view.Name} that says which {view.Name} each event belongs to, and register it with an Async lifecycle: {registration}."));
+                    $"the view is a multi-stream projection. Write {name}, a multi-stream projection of {view.Name} that says which {view.Name} each event belongs to, and register it with an Async lifecycle: {registration}." +
+                    (singleTag is null ? "" : $" Or, keyed by the {singleTag.Value.Tag} tag every event it folds carries, register the store's {singleTag.Value.Projection} instead, with no projection class of your own.")));
                 return;
             }
 
@@ -2023,6 +2065,13 @@ public static class SliceScaffolder
             {
                 writer.WriteLine("// or, keyed by a DCB tag the events carry, one rule for them all:");
                 writer.WriteLine("//     IdentityFromTag<TTag>();");
+
+                // GH-6714 (jasperfx#1420): or no class at all, when one tag keys the view
+                if (singleTag is { } fit)
+                {
+                    writer.WriteLine($"// or, since every event the view folds carries the {fit.Tag} tag, no class of your own: register the store's");
+                    writer.WriteLine($"//     {fit.Projection}");
+                }
             }
 
             writer.FinishBlock();
@@ -2031,6 +2080,33 @@ public static class SliceScaffolder
 
             Notices.Add(notice(ScaffoldNoticeCodes.RegisterMultiStreamProjection, ScaffoldNoticeKind.Edit, $"{view.Name} (view)",
                 $"register {name} with an Async lifecycle: {registration}.", path));
+        }
+
+        /// <summary>
+        ///     GH-6714 (jasperfx#1420). The <c>SingleTagProjection&lt;TDoc, TTag&gt;</c> a view of DCB boundary events fits: one
+        ///     document per value of the one tag every event it folds carries, as the model reports their tags. Null when the
+        ///     events share no tag, or more than one, or one the model has no type for.
+        /// </summary>
+        private (string Tag, string Projection)? singleTagProjectionOf(EventModelSliceDescriptor slice, TypeDescriptor view)
+        {
+            var known = EventModelBoundaryQueries.KnownEventTags(_model);
+            IEnumerable<string>? shared = null;
+            foreach (var e in slice.ConsumedEvents)
+            {
+                if (known.FirstOrDefault(x => EventModelSliceDescriptor.SameType(x.Event, e)) is not { } tags) return null;
+                shared = shared is null ? tags.Tags.ToList() : shared.Intersect(tags.Tags, StringComparer.Ordinal).ToList();
+            }
+
+            if (shared?.ToList() is not [var tag]) return null;
+            if (_model.Tags.FirstOrDefault(x => string.Equals(x.Name, tag, StringComparison.Ordinal))?.Type is not { Name.Length: > 0 } tagType) return null;
+
+            var store = (_options.EventStore ?? "marten").Trim().ToLowerInvariant() switch
+            {
+                "polecat" => "Polecat.Projections",
+                "fisher" => "Fisher.Projections",
+                _ => "Marten.Events.Projections"
+            };
+            return (tagType.Name, $"opts.Projections.Add(new {store}.SingleTagProjection<{IdentifierFor(view.Name)}, {tagType.Name}>(), ProjectionLifecycle.Async);");
         }
 
         // GH-4883: the identity of each aggregate, decided once, and the strong-typed ids the scaffold writes
@@ -2300,38 +2376,166 @@ public static class SliceScaffolder
                 : null;
 
         /// <summary>
-        ///     GH-6379. The events a DCB slice's boundary reads into its decider model, from what the model declares: for
-        ///     each tag the slice reads the decider by (<c>.Decides&lt;T&gt;().ByTag&lt;TTag&gt;(...)</c>), the events its
-        ///     boundary query selects by that tag (<see cref="EventModelBoundaryQueries.For" />) and every event a slice
-        ///     of the model tags with it, whichever slice appends it. Nothing is read out of a method body.
+        ///     GH-6714. One tag term of a DCB slice's boundary as the scaffold writes it: the events the term reads, which
+        ///     <c>Load</c> narrows the tag to with <c>AndEventsOfType</c> and the decider gets <c>Apply</c> methods for, and the
+        ///     events the model tags with the same tag that were left out, which the <c>Load</c> TODO names.
         /// </summary>
-        private IReadOnlyList<TypeDescriptor> boundaryEventsOf(EventModelSliceDescriptor slice, TypeDescriptor decider)
-        {
-            var tags = slice.Reads
-                .Where(x => x.Kind == BoundaryReadKind.Model && EventModelSliceDescriptor.SameType(x.Type, decider))
-                .Select(x => x.Tag)
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
-            if (tags.Count == 0) return Array.Empty<TypeDescriptor>();
+        /// <param name="Tag">The tag, as the model's tag catalogue names it.</param>
+        /// <param name="Reads">The events the term reads. Empty when nothing narrows it: the term then reads every event carrying the tag.</param>
+        /// <param name="LeftOut">The events carrying the tag that <paramref name="Reads" /> leaves out.</param>
+        /// <param name="Declared">The read named its own events (jasperfx#1382), so nothing was left out by the scaffold.</param>
+        internal sealed record BoundaryTerm(string Tag, IReadOnlyList<TypeDescriptor> Reads, IReadOnlyList<TypeDescriptor> LeftOut, bool Declared);
 
-            var found = new List<TypeDescriptor>();
-            void take(TypeDescriptor type)
+        /// <summary>
+        ///     GH-6714 (was GH-6379). What a DCB slice's boundary reads by <paramref name="tag" />. The model cannot say which
+        ///     events a read selects (<c>.Decides&lt;T&gt;().ByTag&lt;TTag&gt;(...)</c> has no event-type form), so unless the
+        ///     read names them itself (<see cref="BoundaryReadDescriptor.EventTypes" />, jasperfx#1382), the term is narrowed
+        ///     to what the slice's own declarations show it reads: the events it appends, the events its examples arrange
+        ///     before the act (<c>GivenEvents</c>), and the events a decider that exists already applies -- each only when it
+        ///     can carry the tag. Every other event the model tags with the tag is left out, for the <c>Load</c> TODO to
+        ///     name. Before GH-6714 the term read every one of them, so a booking raced every roll and cleaning of the room.
+        /// </summary>
+        private BoundaryTerm boundaryTermOf(EventModelSliceDescriptor slice, TypeDescriptor decider, string tag)
+        {
+            static void take(List<TypeDescriptor> found, TypeDescriptor type)
             {
                 if (!found.Any(x => EventModelSliceDescriptor.SameType(x, type))) found.Add(type);
             }
 
-            foreach (var term in EventModelBoundaryQueries.For(_model, slice).Terms.Where(x => tags.Contains(x.Tag, StringComparer.Ordinal)))
+            var known = EventModelBoundaryQueries.KnownEventTags(_model);
+            var query = EventModelBoundaryQueries.For(_model, slice).Terms
+                .Where(x => string.Equals(x.Tag, tag, StringComparison.Ordinal))
+                .SelectMany(x => x.EventTypes)
+                .ToList();
+
+            // jasperfx#1382: a read that names the events it selects says it all; the boundary query already holds them
+            if (slice.Reads.Any(x => string.Equals(x.Tag, tag, StringComparison.Ordinal) && x.EventTypes.Count > 0))
             {
-                foreach (var e in term.EventTypes) take(e);
+                var declared = new List<TypeDescriptor>();
+                foreach (var e in query) take(declared, e);
+                return new BoundaryTerm(tag, declared, [], true);
             }
 
-            foreach (var tagged in EventModelBoundaryQueries.KnownEventTags(_model)
-                         .Where(x => x.Tags.Any(t => tags.Contains(t, StringComparer.Ordinal))))
+            var candidates = new List<TypeDescriptor>();
+            foreach (var e in query) take(candidates, e);
+            foreach (var tagged in known.Where(x => x.Tags.Contains(tag, StringComparer.Ordinal))) take(candidates, tagged.Event);
+
+            var evidence = new List<TypeDescriptor>();
+            foreach (var e in slice.EmittedEvents) take(evidence, e);
+            foreach (var e in arrangedEventsOf(slice)) take(evidence, e);
+            if (_options.ResolveType(decider) is { } existing)
             {
-                take(tagged.Event);
+                foreach (var e in EventModelRoles.AppliedEventsOf(existing)) take(evidence, e);
             }
 
-            return found;
+            var reads = evidence.Where(e => carries(known, e, tag)).ToList();
+            var leftOut = candidates.Where(e => !reads.Any(x => EventModelSliceDescriptor.SameType(x, e))).ToList();
+            return new BoundaryTerm(tag, reads, leftOut, false);
+        }
+
+        // An event no slice reports tags for may carry any of them, as EventModelBoundaryQueries reads it
+        private static bool carries(IReadOnlyList<EmittedEventTags> known, TypeDescriptor eventType, string tag)
+            => known.FirstOrDefault(x => EventModelSliceDescriptor.SameType(x.Event, eventType)) is not { } tags ||
+               tags.Tags.Contains(tag, StringComparer.Ordinal);
+
+        /// <summary>
+        ///     GH-6714. The events the slice's examples arrange before the act (<c>GivenEvents</c>), by the names the model
+        ///     knows, in the order they first appear. An automation's example acting on the event it reacts to is the event
+        ///     handler's, not the command's, and is left out.
+        /// </summary>
+        private IEnumerable<TypeDescriptor> arrangedEventsOf(EventModelSliceDescriptor slice)
+        {
+            var events = _model.Slices
+                .SelectMany(x => x.EmittedEvents.Concat(x.ConsumedEvents).Concat(x.EventTags.Select(t => t.Event)))
+                .ToList();
+
+            foreach (var body in slice.Specifications.Select(x => x.Body).OfType<SpecificationBody>())
+            {
+                if (body.Act?.Subject is { } subject && slice.ConsumedEvents.Any(x => x.Name == subject)) continue;
+
+                foreach (var given in body.GivenEvents)
+                {
+                    if (events.FirstOrDefault(x => x.Name == given.Event) is { } type) yield return type;
+                }
+            }
+        }
+
+        /// <summary>
+        ///     GH-6714. The tag term of each query term <c>Load</c> writes, keyed by the term's tag type: the model's tag of
+        ///     that type, if the model has one.
+        /// </summary>
+        private string? tagNameOf(string tagType)
+            => _model.Tags.FirstOrDefault(x => x.Type is { } type && string.Equals(type.Name, tagType, StringComparison.Ordinal))?.Name;
+
+        /// <summary>
+        ///     GH-6714. The body of a DCB slice's <c>Load</c>: the query, each tag narrowed with <c>AndEventsOfType</c> to the
+        ///     events its <see cref="BoundaryTerm" /> reads, under one TODO naming the events carrying each tag that were
+        ///     left out. One line when it fits, else one term per line.
+        /// </summary>
+        private IReadOnlyList<string> boundaryLoad(EventModelSliceDescriptor slice, IReadOnlyList<(string Expression, string Type, Type? Clr)> tags,
+            IReadOnlyDictionary<string, BoundaryTerm> boundary, SliceFile file)
+        {
+            var terms = new List<string>();
+            var leftOut = new List<string>();
+            for (var i = 0; i < tags.Count; i++)
+            {
+                var (expression, type, _) = tags[i];
+                var head = i == 0 ? $"For({expression})" : $"Or({expression})";
+                if (tagNameOf(type) is not { } tag || !boundary.TryGetValue(tag, out var term))
+                {
+                    terms.Add(head);
+                    continue;
+                }
+
+                // AndEventsOfType takes up to six types, and a second call adds to the first
+                var reads = term.Reads.Select(file.Use).ToList();
+                terms.Add(head + string.Concat(reads.Chunk(6).Select(x => $".AndEventsOfType<{string.Join(", ", x)}>()")));
+
+                if (term.LeftOut.Count == 0) continue;
+                var names = string.Join(", ", term.LeftOut.Select(x => x.Name));
+                leftOut.Add(term.Reads.Count == 0
+                    ? $"by {type}, which reads every event carrying it until it is narrowed: {names}"
+                    : $"by {type}: {names}");
+            }
+
+            var lines = new List<string>();
+            if (leftOut.Count > 0)
+            {
+                var todo = "TODO: the events this boundary reads. The model can't declare them yet (.Decides<T>().ByTag<TTag>() takes no " +
+                           $"event types), so each tag reads only what {slice.Name} appends, what its examples arrange and what the decider " +
+                           $"applies already. Add any of these the decision also needs -- {string.Join("; ", leftOut)}";
+                lines.AddRange(commentLines(todo, 112));
+            }
+
+            var single = $"return EventTagQuery.{string.Join(".", terms)};";
+            if (single.Length + 8 <= 120)
+            {
+                lines.Add(single);
+                return lines;
+            }
+
+            lines.Add("return EventTagQuery");
+            for (var i = 0; i < terms.Count; i++) lines.Add($"    .{terms[i]}{(i == terms.Count - 1 ? ";" : "")}");
+            return lines;
+        }
+
+        // A comment wrapped at word boundaries, each line starting "// "
+        private static IEnumerable<string> commentLines(string text, int width)
+        {
+            var line = new StringBuilder();
+            foreach (var word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (line.Length > 0 && line.Length + 1 + word.Length > width)
+                {
+                    yield return "// " + line;
+                    line.Clear();
+                }
+
+                if (line.Length > 0) line.Append(' ');
+                line.Append(word);
+            }
+
+            if (line.Length > 0) yield return "// " + line;
         }
 
         // GH-6370: a read bound by convention takes its value from the command member named like the tag --
@@ -2875,7 +3079,7 @@ public static class SliceScaffolder
                 var returns = new List<string>();
 
                 // GH-4865: a DCB slice's Load body, the EventTagQuery its decision reads; null for a TODO
-                string? deciderLoad = null;
+                IReadOnlyList<string>? deciderLoad = null;
 
                 // GH-6369: the decider as Validate takes it -- null when no event matched the query yet
                 string? deciderParameter = null;
@@ -3021,11 +3225,12 @@ public static class SliceScaffolder
                     parameters.Add($"[DcbModel] {decider}? {argumentFor(decider)}");
                     deciderParameter = $"{decider}? {argumentFor(decider)}";
 
-                    // The decider folds what the slice emits and, GH-6379, what its boundary reads: the events the
-                    // tags it is declared to read by -- .Decides<T>().ByTag<TTag>(...) -- cover in the model
+                    // The decider folds what the slice emits and, GH-6379, what its boundary reads. GH-6714: only the
+                    // events the slice's declarations show it reads (boundaryTermOf), not every event carrying the tag.
+                    // GH-6714: it is a [BoundaryAggregate], marked where the scaffold writes its Apply methods
                     var deciderState = stateType(model, slice, isView: false);
+                    deciderState.Boundary = true;
                     deciderState.Events.AddRange(slice.EmittedEvents);
-                    deciderState.Events.AddRange(boundaryEventsOf(slice, model));
 
                     if (emitted.Count == 1 && outgoing.Count == 0 && !refusalRecordsNothing)
                     {
@@ -3050,10 +3255,18 @@ public static class SliceScaffolder
                                    : _dcbTags.TryGetValue(slice.Name, out var tag) && stubHasMember(triggerTypeFor(slice, trigger).Name, "Id")
                                        ? [($"{triggerArgument}.Id", tag.TypeName, null)]
                                        : (IReadOnlyList<(string Expression, string Type, Type? Clr)>)[]);
-                    deciderLoad = tags.Count == 0
-                        ? null
-                        : $"return EventTagQuery.For({tags[0].Expression})" +
-                          string.Concat(tags.Skip(1).Select(x => $".Or({x.Expression})")) + ";";
+                    // GH-6714: each tag the decision reads -- the declared reads, and the tag of each term Load writes --
+                    // narrowed to the events the slice's declarations show it reads
+                    var termTags = slice.Reads
+                        .Where(x => x.Kind == BoundaryReadKind.Model && EventModelSliceDescriptor.SameType(x.Type, model))
+                        .Select(x => x.Tag)
+                        .Concat(tags.Select(x => tagNameOf(x.Type)).OfType<string>())
+                        .Distinct(StringComparer.Ordinal)
+                        .ToList();
+                    var boundary = termTags.ToDictionary(x => x, x => boundaryTermOf(slice, model, x), StringComparer.Ordinal);
+                    foreach (var term in boundary.Values) deciderState.Events.AddRange(term.Reads);
+
+                    deciderLoad = tags.Count == 0 ? null : boundaryLoad(slice, tags, boundary, file);
 
                     if (tags.Count == 0)
                     {
@@ -3064,11 +3277,15 @@ public static class SliceScaffolder
                     }
 
                     // GH-6370: a [BoundaryAggregate] is folded by the evolver the source generator writes for it, so
-                    // registering it as a live aggregation is advice the DCB guidance says not to follow
+                    // registering it as a live aggregation is advice the DCB guidance says not to follow. GH-6714: nor is it
+                    // for a decider not marked yet, which the scaffold marks where it writes the Apply methods
                     var boundaryAggregate = _options.ResolveType(model) is { } deciderType && isBoundaryAggregate(deciderType);
+                    var markDecider = $"{decider} is marked [BoundaryAggregate] (JasperFx.Events.Aggregation) where the scaffold writes its Apply methods " +
+                                      "-- mark it yourself if it has them all already -- so the source generator writes the evolver [DcbModel] " +
+                                      "fetches it with, and it needs no registration of its own: no live single-stream aggregation.";
                     var registerDecider = boundaryAggregate
                         ? $". {decider} is a [BoundaryAggregate], folded by the evolver the source generator writes, so it needs no registration of its own."
-                        : $", and {decider} as a live single-stream aggregation, so [DcbModel] can fetch it by tags.";
+                        : ". " + markDecider;
 
                     // GH-6379: only the tag types the store does not register already, when the scaffold can see the
                     // store's registrations (run against a host); otherwise every one, "if you haven't already"
@@ -3085,8 +3302,8 @@ public static class SliceScaffolder
                         if (!boundaryAggregate)
                         {
                             Notices.Add(notice(ScaffoldNoticeCodes.RegisterDcbTags, ScaffoldNoticeKind.Edit, slice.Name,
-                                $"the event store registers the tag type(s) the decision reads ({string.Join(", ", alreadyRegistered)}) already; " +
-                                $"register {decider} as a live single-stream aggregation, so [DcbModel] can fetch it by tags."));
+                                $"the event store registers the tag type(s) the decision reads ({string.Join(", ", alreadyRegistered)}) already. " +
+                                markDecider));
                         }
                     }
                     else
@@ -3197,7 +3414,7 @@ public static class SliceScaffolder
                     }
                     else
                     {
-                        writer.WriteLine(deciderLoad);
+                        foreach (var line in deciderLoad) writer.WriteLine(line);
                     }
 
                     writer.FinishBlock();
@@ -3581,19 +3798,28 @@ public static class SliceScaffolder
 
                     if (!_options.ImplicitUsings) usings.Add("System");
 
+                    // GH-6714: a DCB decider gets [BoundaryAggregate] with its Apply methods. Not before: on a class with none
+                    // it is error JFXEVT007, so a stub declared ahead of the scaffold goes in plain
+                    var marks = markBoundaryAggregate(state, existing);
+                    if (marks) usings.Add(BoundaryAggregateNamespace);
+
                     Files.Add(new ScaffoldFile(path, members.Code())
                     {
                         InsertInto = existing.Name,
-                        Usings = usings.ToArray()
+                        Usings = usings.ToArray(),
+                        Attributes = marks ? [BoundaryAggregateAttribute] : []
                     });
                     Notices.Add(notice(ScaffoldNoticeCodes.ApplyMethodsAdded, ScaffoldNoticeKind.Wrote, $"{existing.FullName} ({kind})",
-                        $"added {signatures} to the existing {kind}.", path));
+                        $"added {signatures} to the existing {kind}" +
+                        (marks ? $" and marked it [{BoundaryAggregateAttribute}], so the source generator writes the evolver [DcbModel] fetches it with." : "."),
+                        path));
                     return path;
                 }
 
                 // No source file to edit: say exactly what to add, so whoever picks this up need not guess
                 Notices.Add(notice(ScaffoldNoticeCodes.ApplyMethodsByHand, ScaffoldNoticeKind.Edit, $"{existing.FullName} ({kind})",
                     $"the {kind} already exists, so it was not rewritten. Add these methods to it by hand: {signatures}" +
+                    (markBoundaryAggregate(state, existing) ? $", and mark it [{BoundaryAggregateAttribute}] ({BoundaryAggregateNamespace})" : "") +
                     $". Its source file was not found; search for the declaration of {existing.Name}.",
                     path));
                 return path;
@@ -3651,6 +3877,7 @@ public static class SliceScaffolder
                     .ToList();
                 if (starters.Count == 0 && events.Count > 0) starters.Add(events[0]);
 
+                writeBoundaryAggregate(state, events, file);
                 writer.Write($"BLOCK:public record {identifier}({idType} Id)");
                 foreach (var e in events)
                 {
@@ -3667,6 +3894,7 @@ public static class SliceScaffolder
                 return filePath;
             }
 
+            writeBoundaryAggregate(state, events, file);
             writer.Write($"BLOCK:public class {identifier}");
             writer.WriteLine($"public {idType} Id {{ get; set; }}");
             writer.BlankLine();
@@ -3684,6 +3912,22 @@ public static class SliceScaffolder
             writer.FinishBlock();
             add($"{state.Type.Name} ({kind})", filePath, file);
             return filePath;
+        }
+
+        private const string BoundaryAggregateAttribute = "BoundaryAggregate";
+        private const string BoundaryAggregateNamespace = "JasperFx.Events.Aggregation";
+
+        // GH-6714: a DCB decider the scaffold gives Apply methods, which is not marked [BoundaryAggregate] yet
+        private static bool markBoundaryAggregate(StateType state, Type existing)
+            => state.Boundary && !state.IsView && !isBoundaryAggregate(existing);
+
+        // GH-6714: a DCB decider the scaffold writes whole is a [BoundaryAggregate] from the start, when it folds anything
+        private static void writeBoundaryAggregate(StateType state, IReadOnlyList<TypeDescriptor> events, SliceFile file)
+        {
+            if (!state.Boundary || state.IsView || events.Count == 0) return;
+
+            file.Namespaces.Add(BoundaryAggregateNamespace);
+            file.Body.WriteLine($"[{BoundaryAggregateAttribute}]");
         }
 
         /// <summary>
@@ -4165,6 +4409,12 @@ public static class SliceScaffolder
 
             /// <summary>A view some declared-only slice folds as a multi-stream projection, which has its own registration notice.</summary>
             public bool MultiStream { get; set; }
+
+            /// <summary>
+            ///     GH-6714. A DCB slice's decider model: marked <c>[BoundaryAggregate]</c> where the scaffold writes its
+            ///     <c>Apply</c> methods, so the source generator writes the evolver <c>[DcbModel]</c> fetches it with.
+            /// </summary>
+            public bool Boundary { get; set; }
         }
     }
 
