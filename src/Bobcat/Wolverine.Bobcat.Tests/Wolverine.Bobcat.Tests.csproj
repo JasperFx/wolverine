@@ -34,6 +34,9 @@
         <ProjectReference Include="..\..\Persistence\Wolverine.Polecat\Wolverine.Polecat.csproj" />
         <ProjectReference Include="..\..\Persistence\Wolverine.Fisher\Wolverine.Fisher.csproj" />
         <ProjectReference Include="..\..\Wolverine.RuntimeCompilation\Wolverine.RuntimeCompilation.csproj" />
+        <!-- GH-6688: a stubbed Kafka listener and publisher, for WhenReceivedRaw and the sending-failure steps. No broker
+             is needed: the transports are stubbed -->
+        <ProjectReference Include="..\..\Transports\Kafka\Wolverine.Kafka\Wolverine.Kafka.csproj" />
     </ItemGroup>
 
     <ItemGroup>

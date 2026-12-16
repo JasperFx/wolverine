@@ -828,6 +828,9 @@ public partial class WolverineScenario : CritterStackScenario
         var correlationId = Guid.NewGuid().ToString();
         ActCorrelationId = correlationId;
 
+        // GH-6688: the act's send attempts to stubbed endpoints are the ones after this
+        markSendAttempts();
+
         var tracking = trackActivity().WithCorrelationId(correlationId);
 
         // GH-5554 / GH-5556: what the Givens armed for this act -- a condition its session waits for, a seam to disarm

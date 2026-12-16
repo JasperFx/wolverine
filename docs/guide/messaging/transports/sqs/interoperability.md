@@ -52,6 +52,21 @@ using var host = await Host.CreateDefaultBuilder()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/AWS/Wolverine.AmazonSqs.Tests/Samples/Bootstrapping.cs#L385-L399' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_publish_raw_json_in_sqs' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+### Testing the contract <Badge type="tip" text="7.2" />
+
+The payload a system that is not Wolverine sends is a contract. `ReadRawMessageAsync()` reads a sample payload exactly as
+this endpoint's listener would: through its own envelope mapper (`ReceiveRawJsonMessage()`'s, which deserializes with the `JsonSerializerOptions` it was given: case-sensitive and PascalCase unless you configure them) and the serializer the handler pipeline
+picks. It needs no running broker, so the test host can stub its transports:
+
+```csharp
+var listener = host.GetRuntime().Endpoints.EndpointFor(new Uri("sqs://incoming"))!;
+var received = await listener.ReadRawMessageAsync<Message1>(json);
+```
+
+See [reading a raw message as the listener would](/guide/messaging/transports/kafka#reading-a-raw-message-as-the-listener-would)
+for the overloads and what they throw, and Bobcat's [`WhenReceivedRaw`](/guide/testing-with-bobcat#raw-messages) to
+take the payload on through the handler.
+
 ## Advanced Interoperability
 
 For any kind of advanced interoperability between Wolverine and any other kind of application communicating with your

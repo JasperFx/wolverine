@@ -199,6 +199,68 @@ usual retry and circuit breaker behavior.
 
 Wolverine tracks sending attempts separately from handler processing attempts through the `Envelope.SendAttempts` property. This counter is incremented each time a sending failure policy is evaluated, and is used internally by the failure rule infrastructure to determine which action slot to execute (e.g., retry twice, then move to error queue on the third failure).
 
+## Proving a Rule in a Specification <Badge type="tip" text="7.2" />
+
+A sending failure rule runs only when a broker refuses a send, which is hard to arrange against a real broker. In a test
+host whose external transports are stubbed (`opts.StubAllExternalTransports()` or
+`services.DisableAllExternalWolverineTransports()`), [make the sends to the endpoint fail](/guide/testing#making-stubbed-sends-fail)
+and the endpoint's own sending agent runs the rule exactly as it would in production. Each attempt is
+[recorded](/guide/testing#counting-send-attempts), so the specification can count the retries and read the outbox
+instead of timing the cooldowns or querying the outbox table by hand.
+
+Take an endpoint that sends through the durable outbox, a choice this application made for that endpoint, retries
+three times and then records the failure:
+
+```csharp
+opts.PublishMessage<CartPublished>()
+    .ToKafkaTopic("published-carts")
+    .UseDurableOutbox()
+    .ConfigureSending(sending => sending.OnException<Exception>()
+        .RetryWithCooldown(100.Milliseconds(), 250.Milliseconds(), 500.Milliseconds())
+        .Then.CustomAction(async (_, lifecycle, _) =>
+        {
+            if (lifecycle.Envelope?.Message is CartPublished cart)
+            {
+                await lifecycle.PublishAsync(new RecordPublicationFailure(cart.CartId));
+            }
+
+            // Out of the outbox: nothing retries it from here
+            await lifecycle.CompleteAsync();
+        }, "Record the cart's failed publication"));
+```
+
+A [Bobcat specification](/guide/testing-with-bobcat#delivery) proves the whole path with
+`ThenSendAttempts` and `ThenNoOutgoingEnvelopesFor`:
+
+```csharp
+private static readonly Uri OrderSystem = new("kafka://topic/published-carts");
+
+[Fact]
+public async Task a_cart_the_order_system_never_receives_has_its_publication_failed()
+{
+    Host.SimulateSendFailures(OrderSystem);
+    try
+    {
+        await WhenReceived(new PublishCart(cartId));
+
+        // The first send and the rule's three retries
+        await ThenSendAttempts(OrderSystem, 4);
+
+        // The rule's custom action took the envelope out of the outbox
+        await ThenNoOutgoingEnvelopesFor(OrderSystem);
+        await ThenOutboxIsEmpty();
+    }
+    finally
+    {
+        Host.RestoreSends(OrderSystem);
+    }
+}
+```
+
+Both steps wait for the retries, which outlive the act. Remove the `ConfigureSending(...)` and the spec fails on exactly
+those steps: the sending agent keeps retrying, so the attempts don't stop at 4 and the envelope stays in the outbox.
+Without Bobcat, read `host.SendAttempts(destination)` and `runtime.Storage.Admin.AllOutgoingAsync()` yourself.
+
 ## How It Works
 
 Sending failure policies are evaluated *before* the existing circuit breaker logic in the sending agent. The evaluation flow is:
