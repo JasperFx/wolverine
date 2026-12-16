@@ -524,10 +524,12 @@ Some failures have a likely cause in how the application is wired rather than in
 
 - **The inner exceptions of a failed act.** `The act failed: …` (and `but the act threw …`, `handling it failed, so it
   arranged nothing: …`) lists the exception, then one ` ---> Type: message` line per inner exception, every inner
-  exception of an `AggregateException` included. An `ApplyEventException: Failure to apply event #1 …` therefore
-  shows the `NotImplementedException: TODO: Cart.Apply(CartCreated)` inside it. An inner message the outer one already
-  quotes is shown once. A step that *throws* such an exception itself (a live aggregation in `ThenAggregate`, say)
-  gets the same chain from Bobcat 1.4.1 on.
+  exception of an `AggregateException` included, so a wrapper's `InvalidOperationException: Could not post the order`
+  is followed by the ` ---> NotImplementedException: TODO: …` inside it. An inner message the outer one already quotes is
+  shown once: since JasperFx 3.28 an `ApplyEventException` names the event, the projected type and its inner exception
+  itself (`Failure to apply event #1 Id(…) (CartCreated) to Cart: NotImplementedException: TODO: Cart.Apply(CartCreated)`),
+  so no line repeats it. A step that *throws* such an exception itself (a live aggregation in `ThenAggregate`, say)
+  gets the same chain from the Bobcat release after 1.4.0 on.
 - **A view nothing builds.** `ThenReadModel<T>` / `ThenDocument<T>` with no document says `no projection registered with
   the store builds a T, so nothing could have written one`, with the registration to add
   (`opts.Projections.Snapshot<T>(SnapshotLifecycle.Inline)`, or `opts.Projections.Add<TProjection>(…)`). It does this

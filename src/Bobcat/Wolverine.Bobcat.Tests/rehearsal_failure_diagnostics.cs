@@ -35,10 +35,14 @@ public class rehearsal_failure_diagnostics(DiagnosticsHost app) : WolverineSpec(
 
         await WhenReceived(new PostToJournal(theJournal));
 
-        // The rehearsal's case: Marten's ApplyEventException ("Failure to apply event #1") wrapping the TODO the
-        // scaffolded Apply body throws, which is the line that says what to do
-        Should.Throw<SpecificationFailedException>(() => ThenEmitted<JournalPosted>())
-            .Message.ShouldContain("NotImplementedException: TODO: Journal.Apply(JournalOpened)");
+        // The rehearsal's case: Marten's ApplyEventException wrapping the TODO the scaffolded Apply body throws, which
+        // is the line that says what to do. Since JasperFx 3.28 (jasperfx#1433) the ApplyEventException's own message
+        // names the event, the projected type and that inner exception, so the chain does not repeat it
+        var message = Should.Throw<SpecificationFailedException>(() => ThenEmitted<JournalPosted>()).Message;
+
+        message.ShouldStartWith("The act failed: ApplyEventException: Failure to apply event #");
+        message.ShouldContain("(JournalOpened) to Journal: NotImplementedException: TODO: Journal.Apply(JournalOpened)");
+        message.Split("TODO: Journal.Apply(JournalOpened)").Length.ShouldBe(2, "the inner message is said once");
     }
 
     [Fact]
