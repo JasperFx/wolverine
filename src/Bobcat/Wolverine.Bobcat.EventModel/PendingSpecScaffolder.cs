@@ -30,7 +30,11 @@ public sealed record PendingSpecPlan(
     string SpecsNamespace,
     IReadOnlyList<GeneratedFile> Files,
     IReadOnlyList<(PendingSpec Spec, string File)> Specs,
-    IReadOnlyList<ScaffoldNotice> Skipped);
+    IReadOnlyList<ScaffoldNotice> Skipped)
+{
+    /// <summary>GH-6666: what qualifies a type name a namespace would shadow, for the validation tests written beside the files.</summary>
+    internal ShadowedTypeNames? Shadowed { get; init; }
+}
 
 /// <summary>
 /// GH-6009: <c>wolverine scaffold --pending-specs</c>. Writes one pending WolverineFx.Bobcat specification per
@@ -139,6 +143,7 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
                 var globalUsings = plan.Files.Single(x => x.Path == EmlangSpecWriter.GlobalUsingsFile).Content;
                 var tests = ValidationTests(validation, namespaceOf(file.Content) ?? plan.SpecsNamespace, globalUsings);
+                if (plan.Shadowed is { } shadowed) tests = shadowed.Qualify(tests);
                 write(testsPath, tests);
                 files.Add(new ScaffoldFile(relative(testsPath), tests));
                 notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Wrote, slice,
@@ -256,10 +261,12 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
         var types = validation.Parameters.Select(x => x.Type.TrimEnd('?')).ToList();
         var arguments = string.Join(", ", validation.Parameters.Select(x => x.Name));
-        var described = types.Count switch
+        // GH-6666: a type the scaffold wrote global::-qualified is described by its own name
+        var names = types.Select(x => x.StartsWith("global::", StringComparison.Ordinal) ? x["global::".Length..].Split('.')[^1] : x).ToList();
+        var described = names.Count switch
         {
-            1 => types[0],
-            _ => string.Join(", ", types.Take(types.Count - 1)) + " and " + types[^1]
+            1 => names[0],
+            _ => string.Join(", ", names.Take(names.Count - 1)) + " and " + names[^1]
         };
 
         var methods = new HashSet<string>(StringComparer.Ordinal);
@@ -388,14 +395,19 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                 ExternalSystems = ExternalSystemsOf(request.Model)
             });
 
+        // GH-6666: a chapter named after a type the specifications name -- InChapter("Cart") beside the aggregate Cart --
+        // makes that name the chapter's namespace, so the type is written global::-qualified wherever it would be shadowed
+        var shadowed = known.Shadowing(request.Model, request.RootNamespace, specsNamespace, generated.Files);
+        var files = generated.Files.Select(x => x with { Content = shadowed.Qualify(x.Content) }).ToList();
+
         // GlobalUsings.cs, TestSupport.cs, then one file per slice with scenarios, in the model's order
         var specs = new List<(PendingSpec, string)>();
         for (var i = 0; i < planned.Count; i++)
         {
-            foreach (var spec in planned[i].Specs) specs.Add((spec, generated.Files[i + 2].Path));
+            foreach (var spec in planned[i].Specs) specs.Add((spec, files[i + 2].Path));
         }
 
-        return new PendingSpecPlan(specsDirectory, specsNamespace, generated.Files, specs, notices);
+        return new PendingSpecPlan(specsDirectory, specsNamespace, files, specs, notices) { Shadowed = shadowed };
     }
 
     /// <summary>
@@ -754,6 +766,14 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
     private static string? join(string? first, string second) => first is null ? second : first + "\n" + second;
 
+    /// <summary>Every type the model names, on any slice or as an aggregate.</summary>
+    internal static IEnumerable<TypeDescriptor> TypesOf(EventModelDescriptor model)
+        => model.Aggregates.Select(x => x.Type).Concat(model.Slices.SelectMany(slice =>
+                new[] { slice.CommandType, slice.StartsStream, slice.DeciderModel }.OfType<TypeDescriptor>()
+                    .Concat(slice.AggregateTypes).Concat(slice.ReadModelTypes).Concat(slice.EmittedEvents)
+                    .Concat(slice.PublishedMessages).Concat(slice.ConsumedEvents).Concat(slice.ReadsFrom)))
+            .DistinctBy(x => x.Name);
+
     /// <summary>GH-6621. Whether an event records that the slice failed -- <c>CartPublicationFailed</c> -- rather than succeeded.</summary>
     internal static bool IsFailureEvent(string name) => SliceScaffolder.IsFailureEvent(name);
 
@@ -865,6 +885,9 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
         private readonly Dictionary<string, string?> _planned = new(StringComparer.Ordinal);
         private readonly SortedSet<string> _namespaces = new(StringComparer.Ordinal);
 
+        // GH-6666: every namespace the scaffold's own files are in
+        private readonly HashSet<string> _plannedNamespaces = new(StringComparer.Ordinal);
+
         public KnownTypes(PendingSpecRequest request)
         {
             _resolve = request.ResolveType;
@@ -875,9 +898,47 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                 var ns = file.InsertInto is not null ? null
                     : FileNamespace.Match(file.Code) is { Success: true } declared ? declared.Groups[1].Value
                     : file.Namespace;
+                if (ns is { Length: > 0 }) _plannedNamespaces.Add(ns);
 
                 foreach (Match type in Declaration.Matches(file.Code)) _planned.TryAdd(type.Groups[1].Value, ns);
             }
+        }
+
+        /// <summary>
+        /// GH-6666. The type names the specifications may write, each with the namespace it is declared in, and every
+        /// namespace the spec project compiles against as far as the scaffold knows: the application's -- its root, its
+        /// chapters', its types' -- and the spec project's own.
+        /// </summary>
+        public ShadowedTypeNames Shadowing(EventModelDescriptor model, string rootNamespace, string specsNamespace, IReadOnlyList<GeneratedFile> specs)
+        {
+            var types = new Dictionary<string, string>(StringComparer.Ordinal);
+            var namespaces = new List<string> { rootNamespace, specsNamespace };
+            namespaces.AddRange(_plannedNamespaces);
+
+            foreach (var type in TypesOf(model))
+            {
+                if (_resolve(type) is not { IsNested: false, IsGenericType: false } real) continue;
+
+                types.TryAdd(real.Name, real.Namespace ?? "");
+                if (real.Namespace is { Length: > 0 } ns) namespaces.Add(ns);
+            }
+
+            foreach (var (name, ns) in _planned)
+            {
+                if (ns is not null) types.TryAdd(name, ns);
+            }
+
+            // The spec project's own: the fixture and base classes of TestSupport.cs, and every chapter's namespace
+            foreach (var file in specs)
+            {
+                if (FileNamespace.Match(file.Content) is not { Success: true } declared) continue;
+
+                var ns = declared.Groups[1].Value;
+                namespaces.Add(ns);
+                foreach (Match type in Declaration.Matches(file.Content)) types.TryAdd(type.Groups[1].Value, ns);
+            }
+
+            return new ShadowedTypeNames(types, namespaces);
         }
 
         public IReadOnlyList<string> Namespaces => _namespaces.ToList();
