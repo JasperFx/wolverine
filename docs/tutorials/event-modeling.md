@@ -176,6 +176,9 @@ For command slices, the model needs to say *where* the decision is made, because
 * `Against<T>()` says the slice decides against an existing aggregate's stream, which is going to turn into a
   `[WriteModel]` parameter in a Wolverine handler
 * `StartsStream<T>()` says the slice starts a brand new stream, which is going to turn into a `StartStream` return value
+* `StartsOrAppendsTo<T>()` (JasperFx 3.28, Wolverine 7.2) says the slice starts the stream when it does not exist yet
+  and appends to it when it does, like a cart that begins with its first item. It turns into a nullable
+  `[WriteModel] T?` parameter, and the creation events are appended only when there is no stream yet
 * `NoAggregate()` says the slice deliberately decides against nothing
 * `ForAggregate<T>()` on the builder sets a default aggregate for every *command* slice in that definition that
   doesn't use any of the above
