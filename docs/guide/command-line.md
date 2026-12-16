@@ -202,6 +202,9 @@ the "Wolverine" section of the report describes:
 * "Listeners" - a tabular list of all the configured listening endpoints, including local queues, within the system and
   information about how they are configured
 * "Error Handling" - a preview of the active message failure policies active within the system
+* "Sending Failure Rules" <Badge type="tip" text="7.2" /> - the global [sending failure rules](/guide/messaging/sending-error-handling)
+  from `opts.SendingFailure`, then each sending endpoint's own rules from `ConfigureSending(...)`, with what each rule
+  does on every send attempt. When there are none, a line says so
 * "Saga Flows" <Badge type="tip" text="7.0" /> - each saga's flow, actors included, as a Mermaid diagram, the same
   Markdown [`saga-flow`](#drawing-saga-flows) writes. Only when the application has sagas
 * "Stored Messages With Unknown Message Types" <Badge type="tip" text="7.0" /> - stored messages whose type no handler

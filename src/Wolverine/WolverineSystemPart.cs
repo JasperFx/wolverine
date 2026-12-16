@@ -83,6 +83,11 @@ internal class WolverineSystemPart : SystemPartBase
             WriteListeners();
             AnsiConsole.WriteLine();
             WriteErrorHandling();
+            AnsiConsole.WriteLine();
+
+            // GH-6680
+            WriteSendingFailureRules();
+            AnsiConsole.WriteLine();
 
             // GH-5670
             if (WriteSagaFlows())
@@ -415,6 +420,88 @@ internal class WolverineSystemPart : SystemPartBase
         }
     }
     
+
+    /// <summary>
+    /// GH-6680. The sending failure rules: the global ones from <see cref="WolverineOptions.SendingFailure"/> and each
+    /// sending endpoint's own from <c>ConfigureSending(...)</c>, which are tried before the global ones. Senders are
+    /// built first, the way <see cref="WriteSendingEndpoints"/> does, so a <c>ConfigureSending(...)</c> applied by
+    /// delayed or conventional routing configuration is in place.
+    /// </summary>
+    /// <param name="console">Defaults to <see cref="AnsiConsole.Console"/></param>
+    /// <returns>Whether any sending failure rule was written</returns>
+    public bool WriteSendingFailureRules(IAnsiConsole? console = null)
+    {
+        console ??= AnsiConsole.Console;
+
+        // Forces Wolverine to find and build the sending agents, which compiles their endpoints
+        var messageTypes = _runtime.Options.Discovery.FindAllMessages(_runtime.Options.HandlerGraph);
+        foreach (var messageType in messageTypes) _runtime.RoutingFor(messageType);
+
+        var global = _runtime.Options.SendingFailure;
+
+        var endpoints = _runtime.Endpoints.ActiveSendingAgents()
+            .Select(x => x.Endpoint)
+            .Concat(_runtime.Options.Transports.SelectMany(x => x.Endpoints()))
+            .Where(x => x.SendingFailure is { HasAnyRules: true })
+            .Distinct()
+            .OrderBy(x => x.Uri.ToString())
+            .ToArray();
+
+        console.Write(new Rule("Sending Failure Rules") { Justification = Justify.Left });
+
+        if (!global.HasAnyRules && endpoints.Length == 0)
+        {
+            console.MarkupLine(
+                "[gray]No sending failure rules. A failed send is retried, and enough failures in a row trip the sending endpoint's circuit breaker[/]");
+            return false;
+        }
+
+        console.WriteLine("An endpoint's own rules (ConfigureSending()) are tried before the global sending failure rules.");
+        console.WriteLine("A failure that no rule matches is retried, and trips the circuit breaker as usual.");
+        console.WriteLine();
+
+        if (global.HasAnyRules)
+        {
+            console.Write(SendingFailureTree("Global Sending Failure Rules", global));
+        }
+
+        foreach (var endpoint in endpoints)
+        {
+            if (global.HasAnyRules) console.WriteLine();
+
+            var title = $"Sending to {endpoint.Uri} ({endpoint.EndpointName})";
+            if (global.HasAnyRules) title += ", then the global sending failure rules";
+
+            console.Write(SendingFailureTree(title, endpoint.SendingFailure!));
+        }
+
+        return true;
+    }
+
+    internal static Tree SendingFailureTree(string title, SendingFailurePolicies policies)
+    {
+        var tree = new Tree(title.EscapeMarkup());
+        foreach (var rule in policies.Failures)
+        {
+            var node = tree.AddNode(rule.Match.Description.EscapeMarkup());
+            foreach (var slot in rule)
+            {
+                node.AddNode($"Send attempt {slot.Attempt}: {slot.Describe()}".EscapeMarkup());
+            }
+
+            if (rule.InfiniteSlot != null)
+            {
+                var prefix = rule.Any() ? "Every send attempt after that" : "Every send attempt";
+                node.AddNode($"{prefix}: {rule.InfiniteSlot.Describe()}".EscapeMarkup());
+            }
+            else
+            {
+                node.AddNode("After that: Move to error queue");
+            }
+        }
+
+        return tree;
+    }
 
     internal static string ErrorHandlingTitleFor(HandlerChain chain)
     {
