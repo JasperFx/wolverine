@@ -109,6 +109,21 @@ public static partial class ScaffoldNoticeCodes
     /// </summary>
     public const string DeclareViewProjection = "declare-view-projection";
 
+    /// <summary>
+    ///     GH-6720. A declared-only View slice's view has a projection class in the application, named for it
+    ///     (<c>{View}Projection</c>), that is not registered with the event store yet. The projection folds the events, so
+    ///     the view is not given Apply methods; the notice says to register the class, and names any event the class
+    ///     does not fold yet.
+    /// </summary>
+    public const string RegisterExistingProjection = "register-existing-projection";
+
+    /// <summary>
+    ///     GH-6716. A query endpoint streams its view with the event store's <c>StreamAggregate&lt;T&gt;</c>, which writes the
+    ///     store's JSON: PascalCase by default on Marten, where a response Wolverine serializes is camelCase. The notice
+    ///     points at the documentation of the difference; nothing is configured.
+    /// </summary>
+    public const string StreamResponseCasing = "stream-response-casing";
+
     /// <summary>A command deciding against several streams has no {Aggregate}Id member for one of them.</summary>
     public const string MissingStreamIdMember = "missing-stream-id-member";
 
@@ -591,6 +606,12 @@ public sealed class SliceScaffoldOptions
 /// </remarks>
 public static class SliceScaffolder
 {
+    /// <summary>
+    ///     GH-6716. Where the JSON casing of a store's streamed responses (<c>StreamAggregate&lt;T&gt;</c> and the other
+    ///     <c>Stream*</c> results), against the casing of the responses Wolverine serializes, is documented.
+    /// </summary>
+    public const string StreamResponseCasingDocs = "https://wolverinefx.net/guide/http/marten.html#json-casing-of-streamed-responses";
+
     /// <summary>The folder every scaffolded file is written under, as Bobcat's <c>ModelLayout</c> does.</summary>
     public const string FeaturesFolder = "Features";
 
@@ -1822,6 +1843,13 @@ public static class SliceScaffolder
             writer.WriteLine($"public static StreamAggregate<{name}> Get({idType} {parameter}, {session} session) => new(session, {parameter});");
             writer.FinishBlock();
 
+            // GH-6716: the endpoint writes the store's JSON, not Wolverine's. Said once per endpoint, and nothing configured
+            var casing = storeNamespace == "Marten"
+                ? "PascalCase by default on Marten, where a response Wolverine serializes is camelCase"
+                : $"camelCase by default on {storeNamespace}, as a response Wolverine serializes is, until either is configured otherwise";
+            Notices.Add(notice(ScaffoldNoticeCodes.StreamResponseCasing, ScaffoldNoticeKind.Wrote, slice.Name,
+                $"GET {route} writes the {name} as the event store stores its JSON ({casing}). To make the two match, see {StreamResponseCasingDocs}"));
+
             if (_options.StoreAspNetCoreReferenced == false)
             {
                 Notices.Add(notice(ScaffoldNoticeCodes.ReferenceStoreAspNetCore, ScaffoldNoticeKind.Edit, slice.Name,
@@ -2008,23 +2036,35 @@ public static class SliceScaffolder
 
             foreach (var view in slice.ReadModelTypes)
             {
+                // GH-6720: the application has a projection class named for the view, which folds it. The view itself
+                // gets no Apply methods -- they would be dead code beside the projection's -- only the advice to register it
+                if (existingProjectionOf(view) is { } existing)
+                {
+                    stateType(view, slice, isView: true);
+                    adviseExistingProjection(slice, view, existing);
+                    continue;
+                }
+
                 adviseUnnamedProjections(view);
 
                 var state = stateType(view, slice, isView: true);
-                state.Events.AddRange(slice.ConsumedEvents);
 
                 // Undeclared is the default, a single-stream view -- unless every event it folds is appended through
                 // a DCB boundary, so belongs to no stream of its own and a single-stream snapshot of it can't be (GH-6370)
                 switch (slice.ViewProjection ?? (foldsOnlyBoundaryEvents(slice) ? ViewProjection.MultiStream : ViewProjection.SingleStream))
                 {
+                    // GH-6720: a multi-stream view is built by a projection class, which folds the events, so the Apply
+                    // methods go on that class and none on the view
                     case ViewProjection.MultiStream:
                         state.MultiStream = true;
                         scaffoldMultiStreamProjection(slice, view);
                         break;
 
                     // GH-6124: nothing else registers a single-stream view, and until something does the slice
-                    // stays declared-only however many of its methods the scaffold has written
+                    // stays declared-only however many of its methods the scaffold has written. A snapshot folds the
+                    // view through its own Apply methods, so they go on the view
                     case ViewProjection.SingleStream:
+                        state.Events.AddRange(slice.ConsumedEvents);
                         state.Snapshot = true;
                         break;
                 }
@@ -2105,9 +2145,108 @@ public static class SliceScaffolder
                 "and the advice below to register the view as a projection of its own does not apply."));
         }
 
+        /// <summary>
+        ///     GH-6720. The application's projection class named for a view, <c>{View}Projection</c>: a type that derives from
+        ///     or implements a projection type of the store (<c>MultiStreamProjection</c>, <c>SingleTagProjection</c>,
+        ///     <c>EventProjection</c>, <c>IProjection</c>, ...), or declares fold methods of its own. A class of that name that
+        ///     is neither is not taken for the view's projection.
+        /// </summary>
+        private Type? existingProjectionOf(TypeDescriptor view)
+        {
+            var name = IdentifierFor(view.Name) + "Projection";
+            if (_options.ResolveType(new TypeDescriptor(name, name, string.Empty)) is not { IsClass: true, IsAbstract: false } type) return null;
+
+            return isProjectionType(type) || foldMethodsOf(type).Any() ? type : null;
+        }
+
+        [UnconditionalSuppressMessage("Trimming", "IL2070",
+            Justification = "CLI scaffold path, run against a built-but-not-started host; never dispatch.")]
+        private static bool isProjectionType(Type type)
+        {
+            for (var current = type.BaseType; current is not null && current != typeof(object); current = current.BaseType)
+            {
+                if (current.Name.Contains("Projection", StringComparison.Ordinal)) return true;
+            }
+
+            return type.GetInterfaces().Any(x => x.Name.Contains("Projection", StringComparison.Ordinal));
+        }
+
+        // GH-6720: the conventional methods a projection class folds events with, declared on the class itself
+        private static readonly string[] FoldMethodNames =
+            ["Apply", "ApplyAsync", "Create", "CreateAsync", "Project", "ProjectAsync", "ShouldDelete", "Evolve", "EvolveAsync", "DetermineAction", "DetermineActionAsync"];
+
+        // GH-6720: methods that fold whatever event comes, rather than one event type each
+        private static readonly string[] FoldEveryEventMethodNames =
+            ["Evolve", "EvolveAsync", "DetermineAction", "DetermineActionAsync"];
+
+        [UnconditionalSuppressMessage("Trimming", "IL2070",
+            Justification = "CLI scaffold path, run against a built-but-not-started host; never dispatch.")]
+        private static IEnumerable<MethodInfo> foldMethodsOf(Type type)
+            => type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
+                .Where(x => FoldMethodNames.Contains(x.Name) && x.GetParameters().Length > 0);
+
+        /// <summary>
+        ///     GH-6720. The events of <paramref name="events" /> no fold method of <paramref name="projection" /> takes: none when
+        ///     it folds with a catch-all (<c>Evolve</c>, a batch <c>IProjection</c>'s <c>ApplyAsync(..., IReadOnlyList&lt;IEvent&gt;, ...)</c>),
+        ///     since what that folds is its own code's business.
+        /// </summary>
+        private static List<TypeDescriptor> eventsNotFoldedBy(Type projection, IReadOnlyList<TypeDescriptor> events)
+        {
+            var methods = foldMethodsOf(projection).ToList();
+            if (methods.Any(x => FoldEveryEventMethodNames.Contains(x.Name))) return [];
+
+            var folded = new List<Type>();
+            foreach (var parameter in methods.SelectMany(x => x.GetParameters()))
+            {
+                var type = parameter.ParameterType;
+                if (type.IsGenericType && type.GetGenericArguments() is [var argument] && type.Name.StartsWith("IEvent", StringComparison.Ordinal))
+                {
+                    type = argument;
+                }
+
+                // a batch projection's ApplyAsync(IDocumentOperations, IReadOnlyList<IEvent>, CancellationToken) folds every event
+                if (type != typeof(string) && typeof(System.Collections.IEnumerable).IsAssignableFrom(type)) return [];
+
+                folded.Add(type);
+            }
+
+            return events.Where(e => !folded.Any(f => EventModelSliceDescriptor.SameType(TypeDescriptor.For(f), e))).ToList();
+        }
+
+        [UnconditionalSuppressMessage("Trimming", "IL2070",
+            Justification = "CLI scaffold path, run against a built-but-not-started host; never dispatch.")]
+        private static bool hasParameterlessConstructor(Type type) => type.GetConstructor(Type.EmptyTypes) is not null;
+
+        // GH-6720: the view has a projection class of the application's, which folds it, so the view gets no Apply methods
+        private void adviseExistingProjection(EventModelSliceDescriptor slice, TypeDescriptor view, Type projection)
+        {
+            var viewName = _options.ResolveType(view)?.ShortNameInCode() ?? IdentifierFor(view.Name);
+            var name = projection.ShortNameInCode();
+            var (lifecycle, why) = lifecycleOf(view);
+            var registeredAs = lifecycle == ScaffoldViewLifecycle.Inline ? "Inline" : "Async";
+
+            // What neither the projection nor the view folds yet
+            var appliedByView = _options.ResolveType(view) is { } viewType ? EventModelRoles.AppliedEventsOf(viewType) : [];
+            var missing = eventsNotFoldedBy(projection, slice.ConsumedEvents)
+                .Where(e => !appliedByView.Any(a => EventModelSliceDescriptor.SameType(a, e)))
+                .ToList();
+            var parameter = argumentFor(viewName);
+            var toAdd = missing.Count == 0
+                ? ""
+                : $" It folds none of {string.Join(", ", missing.Select(x => x.Name))} yet: give it " +
+                  string.Join("; ", missing.Select(e => $"public void Apply({e.Name} e, {viewName} {parameter})")) + ".";
+
+            Notices.Add(notice(ScaffoldNoticeCodes.RegisterExistingProjection, ScaffoldNoticeKind.Edit, $"{view.Name} (view)",
+                $"{name} builds {viewName}, so the view gets no Apply methods: {name} folds the events. Register it with the event store{why}, " +
+                $"if it is not registered yet: opts.Projections.Add(new {name}({(hasParameterlessConstructor(projection) ? "" : "...")}), ProjectionLifecycle.{registeredAs}). " +
+                $"Until it is, the model sees no code behind its slice.{toAdd}",
+                _options.FindSourceFile(projection)));
+        }
+
         // wolverine#4865: a view declared AsMultiStream() is one read model per identity that many streams'
-        // events group into. The view folds them itself, through the Apply methods it gets like any view; what a
-        // multi-stream projection adds is the identity rule, which the model cannot say, and an Async registration
+        // events group into. What a multi-stream projection adds is the identity rule, which the model cannot say, and
+        // an Async registration. GH-6720: the projection folds the events too, through the Apply methods the scaffold
+        // writes on it, so the view itself gets none
         private void scaffoldMultiStreamProjection(EventModelSliceDescriptor slice, TypeDescriptor view)
         {
             var name = IdentifierFor(view.Name) + "Projection";
@@ -2116,11 +2255,40 @@ public static class SliceScaffolder
             // GH-6714 (jasperfx#1420): a view of boundary events keyed by one tag they all carry is a SingleTagProjection
             var singleTag = slice.ViewProjection is null && foldsOnlyBoundaryEvents(slice) ? singleTagProjectionOf(slice, view) : null;
 
+            // GH-6720: what the projection folds: every event the view consumes, but those an existing view applies itself
+            var existingView = _options.ResolveType(view);
+            var appliedByView = existingView is null ? [] : EventModelRoles.AppliedEventsOf(existingView);
+            var folds = slice.ConsumedEvents
+                .GroupBy(x => x.Name, StringComparer.Ordinal).Select(x => x.First())
+                .Where(e => !appliedByView.Any(a => EventModelSliceDescriptor.SameType(a, e)))
+                .ToList();
+            folds = folds.Where(isStarting).Concat(folds.Where(e => !isStarting(e))).ToList();
+
+            var immutable = existingView is not null ? isRecord(existingView) : (_options.Documents ?? ScaffoldDocuments.Mutable) == ScaffoldDocuments.Immutable;
+            var viewIdentifier = existingView?.ShortNameInCode() ?? IdentifierFor(view.Name);
+            var parameter = argumentFor(viewIdentifier);
+
+            // A record has nothing to fold its first event into, so the projection creates it from that event -- the one
+            // that starts its stream, or the first it folds -- unless the view has a Create of its own
+            var creates = immutable && folds.Count > 0 && (existingView is null || !hasCreate(existingView)) ? folds[0] : null;
+
+            List<(string Declaration, string Message)> foldMethods(Func<TypeDescriptor, string> eventName, string viewType) => folds.Select(e =>
+            {
+                var type = eventName(e);
+                return ReferenceEquals(e, creates)
+                    ? ($"public {viewType} Create({type} e)", $"TODO: {name}.Create({type}) -- return new {viewIdentifier}(...);")
+                    : immutable
+                        ? ($"public {viewType} Apply({type} e, {viewType} {parameter})", $"TODO: {name}.Apply({type}) -- return {parameter} with {{ ... }};")
+                        : ($"public void Apply({type} e, {viewType} {parameter})", $"TODO: {name}.Apply({type})");
+            }).ToList();
+
             if (_options.MultiStreamProjectionBase is not { } baseType)
             {
+                var signatures = foldMethods(e => e.Name, viewIdentifier).Select(x => x.Declaration).ToList();
                 Notices.Add(notice(ScaffoldNoticeCodes.WriteMultiStreamProjection, ScaffoldNoticeKind.Edit, $"{view.Name} (view)",
                     $"the view is a multi-stream projection. Write {name}, a multi-stream projection of {view.Name} that says which {view.Name} each event belongs to, and register it with an Async lifecycle: {registration}." +
-                    (singleTag is null ? "" : $" Or, keyed by the {singleTag.Value.Tag} tag every event it folds carries, register the store's {singleTag.Value.Projection} instead, with no projection class of your own.")));
+                    (signatures.Count == 0 ? "" : $" It folds the events, so the view gets no Apply methods: give {name} {string.Join("; ", signatures)}.") +
+                    (singleTag is null ? "" : $" Or, keyed by the {singleTag.Value.Tag} tag every event it folds carries, derive {name} from the store's {singleTag.Value.Projection} in place of the identity rules.")));
                 return;
             }
 
@@ -2151,15 +2319,27 @@ public static class SliceScaffolder
                 writer.WriteLine("// or, keyed by a DCB tag the events carry, one rule for them all:");
                 writer.WriteLine("//     IdentityFromTag<TTag>();");
 
-                // GH-6714 (jasperfx#1420): or no class at all, when one tag keys the view
+                // GH-6714 (jasperfx#1420): or the store's SingleTagProjection as the base, when one tag keys the view.
+                // GH-6720: as a base class, not registered bare, so the Apply methods below keep folding the view
                 if (singleTag is { } fit)
                 {
-                    writer.WriteLine($"// or, since every event the view folds carries the {fit.Tag} tag, no class of your own: register the store's");
+                    writer.WriteLine($"// or, since every event the view folds carries the {fit.Tag} tag, derive this class from the store's");
                     writer.WriteLine($"//     {fit.Projection}");
+                    writer.WriteLine($"// in place of the identity rules: it keys each {viewName} by that tag");
                 }
             }
 
             writer.FinishBlock();
+
+            // GH-6720: the projection folds the events, so its Apply methods are here and the view has none. Each throws
+            // until it is filled in, so a spec over the view fails loudly (GH-6621)
+            var methods = foldMethods(e => file.Use(e), viewName);
+            if (methods.Count > 0) writer.BlankLine();
+            foreach (var (declaration, message) in methods)
+            {
+                foreach (var line in throwing(declaration, message, 4)) writer.WriteLine(line);
+            }
+
             writer.FinishBlock();
             add($"{name} (projection)", path, file);
 
@@ -2168,7 +2348,7 @@ public static class SliceScaffolder
         }
 
         /// <summary>
-        ///     GH-6714 (jasperfx#1420). The <c>SingleTagProjection&lt;TDoc, TTag&gt;</c> a view of DCB boundary events fits: one
+        ///     GH-6714 (jasperfx#1420). The <c>SingleTagProjection&lt;TDoc, TTag&gt;</c> base a view of DCB boundary events fits: one
         ///     document per value of the one tag every event it folds carries, as the model reports their tags. Null when the
         ///     events share no tag, or more than one, or one the model has no type for.
         /// </summary>
@@ -2191,7 +2371,8 @@ public static class SliceScaffolder
                 "fisher" => "Fisher.Projections",
                 _ => "Marten.Events.Projections"
             };
-            return (tagType.Name, $"opts.Projections.Add(new {store}.SingleTagProjection<{IdentifierFor(view.Name)}, {tagType.Name}>(), ProjectionLifecycle.Async);");
+            // GH-6720: the base class to derive the view's projection from, which keeps the Apply methods the scaffold writes on it
+            return (tagType.Name, $"{store}.SingleTagProjection<{IdentifierFor(view.Name)}, {tagType.Name}>");
         }
 
         // GH-4883: the identity of each aggregate, decided once, and the strong-typed ids the scaffold writes

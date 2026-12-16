@@ -41,9 +41,17 @@ public static class ScaffoldedHotel
 
         // GH-6379: a decider the scaffold writes, reading the room by the tag ScaffoldAddRoom appends
         // ScaffoldRoomAdded under, so it folds that event as well as the one it emits
+        // GH-6714: the boundary reads only what the slice's declarations show it reads, so the example arranging the room
+        // is what puts ScaffoldRoomAdded in the query and gives the decider its Apply
         model.Command<ScaffoldBookRoom>().TriggeredBy("The Guest books a room", TriggerKind.Http)
             .Decides("ScaffoldBookingDecision").ByTag<ScaffoldRoomNumber>(nameof(ScaffoldBookRoom.RoomNumber))
-            .Emits<ScaffoldRoomBooked>().TaggedBy<ScaffoldRoomNumber>();
+            .Emits<ScaffoldRoomBooked>().TaggedBy<ScaffoldRoomNumber>()
+            .LinksToSpecification("ScaffoldBookRoom/Books an added room", new SpecificationBody
+            {
+                GivenEvents = [new GivenEventDescriptor(nameof(ScaffoldRoomAdded))],
+                Act = SpecificationActDescriptor.MessageReceived(nameof(ScaffoldBookRoom), new Dictionary<string, string>()),
+                Outcomes = [SpecificationOutcomeDescriptor.EventEmitted(nameof(ScaffoldRoomBooked), new Dictionary<string, string>())]
+            });
 
         // Nothing on ScaffoldRoomAdded identifies the booking window: the todo list is a query. GH-6379: in a
         // chapter of its own, though ScaffoldRoomAdded is declared in the Rooms chapter's file
@@ -144,13 +152,12 @@ public class scaffolded_dcb_endpoint_and_automation_shapes_6369
     {
         var code = ScaffoldedHotel.CodeFor(ScaffoldedHotel.Plan(), "ScaffoldAddRoom.cs");
 
-        // GH-6369: Load is only the load step; the route and [EmptyResponse] sit on Post
-        code.ShouldContain("""
-                               public static EventTagQuery Load(ScaffoldAddRoom command)
-                               {
-                                   return EventTagQuery.For(new ScaffoldRoomNumber(command.RoomNumber));
-                               }
-                           """.ReplaceLineEndings("\n"));
+        // GH-6369: Load is only the load step; the route and [EmptyResponse] sit on Post. GH-6714: narrowed to what the
+        // slice appends, under a TODO naming the other events carrying the tag
+        code.ShouldContain("public static EventTagQuery Load(ScaffoldAddRoom command)");
+        code.ShouldContain("For(new ScaffoldRoomNumber(command.RoomNumber))", customMessage: code);
+        code.ShouldContain(".AndEventsOfType<ScaffoldRoomAdded>()", customMessage: code);
+        code.ShouldContain("TODO: the events this boundary reads", customMessage: code);
         // GH-6379: the model is null until an event matches the query, and [DcbModel] is not Required
         code.ShouldContain("""
                                [WolverinePost("/api/scaffold-add-room")]
