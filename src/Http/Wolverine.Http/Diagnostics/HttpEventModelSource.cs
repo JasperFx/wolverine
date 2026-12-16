@@ -50,7 +50,10 @@ internal sealed class HttpEventModelSource : IEventModelDefinitionSource
         var domains = await EventModelSliceDomains.DeclaredAssignmentsAsync(services, token).ConfigureAwait(false);
 
         // GH-6005: the store's tag registry, and reflection where the runtime can do it
-        return Describe(_wolverineOptions, graph.Chains, domains, EventModelDerivation.For(services));
+        var model = Describe(_wolverineOptions, graph.Chains, domains, EventModelDerivation.For(services));
+
+        // GH-6682: what each endpoint a message an HTTP endpoint publishes crosses does to deliver it
+        return EventModelDelivery.ObserveFrom(services, model, Array.Empty<Type>());
     }
 
     /// <summary>Describe every routed HTTP chain as an Event Model slice.</summary>

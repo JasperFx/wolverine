@@ -770,6 +770,76 @@ confirm it`), and code that disagrees says to correct it.
 `event-model` needs nothing new: the JSON it writes carries the slice's `rules`, `exampleMap`, `ruleHotspots`,
 `inferredHints` and `inferredHintHotspots`, and a question's `isQuestion`, as JasperFx serializes them.
 
+### Delivery guarantees and ordering <Badge type="tip" text="7.2" />
+
+<!-- Jeremy to review -->
+A model can say how each message type must be delivered and in what order (JasperFx 3.29, jasperfx#1438). The
+declaration is per message type, at model level, so every slice that publishes or handles the type inherits it:
+
+```csharp
+model.Message<CartPublished>().Delivery(DeliveryGuarantee.AtLeastOnce).OrderedBy(x => x.CartId);
+model.Message<PriceChanged>().Delivery(DeliveryGuarantee.FireAndForget);
+model.Message("ExternalInventoryChanged").Delivery(DeliveryGuarantee.EffectivelyOnce).Sequential();
+```
+
+The guarantees are `FireAndForget`, `AtMostOnce`, `AtLeastOnce` and `EffectivelyOnce` (at least once, plus
+de-duplication). The orderings are `Unordered` (the default), `Sequential()` and `OrderedBy(key)`. What each one asks of
+Wolverine's configuration is in [Delivery Guarantees and Ordering](/tutorials/event-modeling#delivery-guarantees-and-ordering)
+in the Event Modeling tutorial.
+
+Wolverine reports what the configuration actually does, as an observation for every endpoint a message crosses: the
+endpoints it is routed to, and the endpoints its handler listens on. It reads the configuration only, and does so on a
+host that was never started too. Local queues count: the queue a handled message is routed to is both its sender
+and its listener.
+
+| What Wolverine reads | Observation |
+| --- | --- |
+| The endpoint's mode: `Durable`, `BufferedInMemory`, `Inline` (`NativeAck` reads as `Inline`, since the broker holds the delivery) | `Durability`: `Durable`, `Buffered`, `Inline` |
+| A durable sender with a message store, so `UseDurableOutbox()`, `opts.Policies.UseDurableOutboxOnAllSendingEndpoints()` or `UseDurableLocalQueues()` with persistence configured | sender `UsesOutbox` |
+| A durable listener with a message store: `UseDurableInbox()`, `opts.Policies.UseDurableInboxOnAllListeners()`, `UseDurableLocalQueues()` | listener `UsesInbox` |
+| `[Deduplicated]` on the handler (logical de-duplication), or an in-memory idempotency guard on a non-durable listener | listener `Deduplicated` |
+| A durable sender (the outbox sends again what was not acknowledged); an inline sender with a sending failure rule that retries | sender `Redelivers` |
+| A durable or native-ack listener, or an error policy that retries or requeues the message (`RetryTimes`, `RetryWithCooldown`, `ScheduleRetry`, `Requeue`, `MaximumAttempts` above 1), on the chain or globally | listener `Redelivers` |
+| `PartitionProcessingByGroupId(...)` on the listener, with a message partitioning rule that groups the message by a member (`ByPropertyNamed`, inferred grouping, `ByMessage<T>()` with an unnamed key, `ByTenantId()`) | listener `Ordering = OrderedBy`, `OrderingKey` |
+| `Sequential()` or `ListenWithStrictOrdering()`: one listener (`ListenerCount(1)`) and no parallelism; an inline listener with one listener | listener `Ordering = Sequential` |
+| Any other listener | listener `Ordering = Unordered` |
+| A Kafka topic, which keys each record by the envelope's group id, and a partitioned topology (`PublishToPartitionedLocalMessaging`, `GlobalPartitioned`) | sender `Ordering = OrderedBy` with the partitioning rule's member, else `Unordered` |
+
+A durable endpoint in an application with no message persistence uses neither the outbox nor the inbox, and is reported
+that way. Sequential processing is per node: across a cluster, only a listener pinned to one node with
+`ListenWithStrictOrdering()` keeps one sequence.
+
+JasperFx infers the guarantee and ordering the application delivers as built from those observations. Durable outbox
+and durable inbox give `AtLeastOnce`, and de-duplication on top gives `EffectivelyOnce`; an inline sender that does not
+redeliver, with listeners that don't retry, gives `AtMostOnce`; a buffered end gives `FireAndForget`. When the ends
+disagree, the weakest link decides, and a note names it. A declaration the inference does not keep is a
+`SourceDisagreement` hotspot on the model, marked as a delivery or an ordering disagreement, and `describe-event-model`
+prints it with the model's other hotspots. A new **Messages** section then shows each message: its declaration, what
+the configuration delivers as built, and one line per observed endpoint. For a message declared `AtLeastOnce` on a
+buffered local queue:
+
+```
+! SourceDisagreement: Delivery of CartPublished: declared AtLeastOnce, but the configuration delivers FireAndForget: observed sender local://shopping.cartpublished/: Buffered, no outbox; listener local://shopping.cartpublished/: Buffered, no inbox, unordered
+
+Messages (delivery and ordering: declared, then as built)
+  CartPublished: AtLeastOnce
+    inferred FireAndForget, unordered
+    observed sender local://shopping.cartpublished/: Buffered, no outbox
+    observed listener local://shopping.cartpublished/: Buffered, no inbox, unordered
+```
+
+When only one end is weak, the hotspot names it instead of listing every endpoint: `the sender on
+rabbitmq://queue/carts is buffered`. `event-model` writes the observations and the inference on the model's `messages`
+array, and the Event Model canvas (event-model-vue 0.25) draws them as badges on each message card.
+
+A message nobody declared is never a disagreement, but one case gets a question: a slice that appends events **and**
+publishes or sends a message with no declared delivery guarantee gets the standard `Question`, `Must CartPublished
+commit with the slice's events? Declare its delivery guarantee: ...`. Declaring an ordering alone does not answer it.
+Nothing else asks.
+
+`scaffold` turns every unmet declaration into a [notice](#delivery-and-ordering-notices) with the configuration line
+that would meet it.
+
 ### Drawing the model as a Mermaid diagram <Badge type="tip" text="7.0" />
 
 `event-model --format mermaid` writes the same assembled model as a Mermaid
@@ -1496,6 +1566,36 @@ UNKNOWN BookAppointment: trigger Unknown -- no HTTP endpoint, message handler or
 A stub type that already exists -- an aggregate or a view -- is never rewritten: `EDIT` names the file it is declared in
 and the exact `Apply` methods it is missing. And a command slice whose trigger neither the declaration nor the code
 reveals is reported as `UNKNOWN` rather than guessed.
+
+### Delivery and ordering notices <Badge type="tip" text="7.2" />
+
+<!-- Jeremy to review -->
+For every [declared delivery guarantee or ordering](#delivery-guarantees-and-ordering) an observed endpoint does not meet,
+the scaffold prints a `⚠ WARN` notice with the exact configuration line that would meet it and the endpoint it goes on,
+`delivery-not-met` or `ordering-not-met` in `--json`:
+
+```
+⚠ WARN CartPublished: to deliver CartPublished AtLeastOnce, the sender needs .UseDurableOutbox() on the subscriber rule that sends it to rabbitmq://queue/carts, or opts.Policies.UseDurableOutboxOnAllSendingEndpoints(); the durable outbox is a choice to make with your team, not a default. The scaffold changes no configuration.
+⚠ WARN CartPublished: to deliver CartPublished AtLeastOnce, the listener needs .UseDurableInbox() on the listener rabbitmq://queue/carts, or opts.Policies.UseDurableInboxOnAllListeners(); the durable inbox is a choice to make with your team, not a default. The scaffold changes no configuration.
+⚠ WARN CartPublished: to keep CartPublished sequential, the local queue local://shopping.cartpublished/ needs opts.LocalQueue("shopping.cartpublished").Sequential(). The scaffold changes no configuration.
+```
+
+The notices only advise. The scaffold never changes configuration, and the durable outbox and inbox in particular are
+per-endpoint choices to discuss with the team rather than defaults. The lines it names:
+
+| Declared | Not met by | The line |
+| --- | --- | --- |
+| `AtLeastOnce`, `EffectivelyOnce` | a sender | `.UseDurableOutbox()` on the subscriber rule, or `opts.Policies.UseDurableOutboxOnAllSendingEndpoints()` |
+| `AtLeastOnce`, `EffectivelyOnce` | a listener | `.UseDurableInbox()` on the listener, or `opts.Policies.UseDurableInboxOnAllListeners()` |
+| `AtLeastOnce`, `EffectivelyOnce` | a local queue | `opts.LocalQueue("...").UseDurableInbox()`, or `opts.Policies.UseDurableLocalQueues()` |
+| `AtLeastOnce`, `EffectivelyOnce` | a durable endpoint with no message store | message persistence, such as `opts.PersistMessagesWithPostgresql(...)` |
+| `EffectivelyOnce` | a durable listener that does not de-duplicate | `[Deduplicated]` on the handler |
+| `AtMostOnce` | a sender | `.SendInline()` on the subscriber rule (a local queue never sends inline) |
+| `AtMostOnce` | a listener | `.ProcessInline()` or `.BufferedInMemory()`, and no error policy that retries or requeues the message |
+| `FireAndForget` | either end | `.BufferedInMemory()` |
+| `Sequential()` | a listener | `.Sequential()` (and `.ListenerCount(1)`), `opts.LocalQueue("...").Sequential()` for a local queue |
+| `OrderedBy(key)` | a listener | `.PartitionProcessingByGroupId(PartitionSlots.Five)`, with `opts.MessagePartitioning.ByMessage<T>(x => x.Key.ToString())` |
+| `OrderedBy(key)` | a Kafka sender with no group id | `opts.MessagePartitioning.ByMessage<T>(x => x.Key.ToString())` |
 
 ### Inferred hints <Badge type="tip" text="7.0" />
 

@@ -336,7 +336,8 @@ internal class LocalTransport : TransportBase<LocalQueue>, ILocalMessageRoutingC
             listener.As<IDelayedEndpointConfiguration>().Apply();
         }
 
-        queue.HandledMessageTypes.Add(messageType);
+        // GH-6682: the Event Model may assign the queues on an unstarted host before a start assigns them again
+        if (!queue.HandledMessageTypes.Contains(messageType)) queue.HandledMessageTypes.Add(messageType);
 
         Assignments[messageType] = queue;
 

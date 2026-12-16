@@ -261,7 +261,11 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                 }
             }
 
-            var report = plan with { Notices = plan.Notices.Concat(found).ToList() };
+            // GH-6682: advice for each declared delivery guarantee or ordering the configuration does not meet
+            var report = plan with
+            {
+                Notices = plan.Notices.Concat(found).Concat(ScaffoldDeliveryNotices.For(model)).ToList()
+            };
 
             if (pendingSpecs is not null)
             {

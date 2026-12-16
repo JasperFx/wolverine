@@ -1547,6 +1547,23 @@ public partial class WolverineRuntime
         }
     }
 
+    private bool _localQueuesDescribed;
+
+    /// <summary>
+    ///     GH-6682. The local queues each handled message type is routed to, assigned on a host that is never started, as
+    ///     <c>describe-event-model</c> and <c>scaffold</c> build it, so the Event Model can report the queue a message goes
+    ///     through. The same assignment a real start makes, run once; nothing is started. Nothing on a started host, before
+    ///     the handler graph has compiled, or in a durability mode without local queues.
+    /// </summary>
+    internal void DiscoverLocalQueuesForDescription()
+    {
+        if (_hasStarted || _localQueuesDescribed || !Handlers.HasCompiled) return;
+        if (Options.Durability.Mode is not (DurabilityMode.Balanced or DurabilityMode.Solo)) return;
+
+        _localQueuesDescribed = true;
+        Options.LocalRouting.DiscoverListeners(this, conventionallyRoutedMessageTypes());
+    }
+
     private void discoverListenersFromConventions()
     {
         // Let any registered routing conventions discover listener endpoints

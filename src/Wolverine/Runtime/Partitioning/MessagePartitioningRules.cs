@@ -268,6 +268,36 @@ public class MessagePartitioningRules
         return null;
     }
 
+    /// <summary>
+    ///     GH-6682. Whether these rules give <paramref name="messageType" /> a group id, and the member it is read from
+    ///     when a rule can name it: a partitioned topology's own rules first, then the application-wide ones, in the
+    ///     order <see cref="DetermineGroupId" /> tries them. Rules that cannot describe themselves are passed over.
+    /// </summary>
+    internal bool TryDescribeGrouping(Type messageType, out string? member)
+    {
+        IGroupingRule[] topologyRules;
+        try
+        {
+            topologyRules = TopologyGroupingFor(messageType) ?? [];
+        }
+        catch (InvalidOperationException)
+        {
+            // Ambiguous between two topologies; the application cannot start like this, and says so at startup
+            topologyRules = [];
+        }
+
+        foreach (var rule in topologyRules.Concat(_rules))
+        {
+            if (rule is IDescribesGrouping describes && describes.TryDescribeGrouping(messageType, out member))
+            {
+                return true;
+            }
+        }
+
+        member = null;
+        return false;
+    }
+
     internal void TopologyGroupingChanged()
     {
         _hasTopologyGrouping = true;
@@ -384,9 +414,19 @@ internal interface IGrouper
     string ToGroupId(object message);
 }
 
-internal class ExplicitGrouping : IGroupingRule
+internal class ExplicitGrouping : IGroupingRule, IDescribesGrouping
 {
     private ImHashMap<Type, IGrouper> _groupers = ImHashMap<Type, IGrouper>.Empty;
+
+    // GH-6682: the member each message type is grouped by, for the Event Model
+    private ImHashMap<Type, string> _members = ImHashMap<Type, string>.Empty;
+
+    public bool TryDescribeGrouping(Type messageType, out string? member)
+    {
+        var found = _members.TryFind(messageType, out var name);
+        member = found ? name : null;
+        return found;
+    }
 
     public bool TryFindIdentity(Envelope envelope, out string groupId)
     {
@@ -403,6 +443,7 @@ internal class ExplicitGrouping : IGroupingRule
     public void AddMessageType(Type messageType, PropertyInfo property)
     {
         _groupers = _groupers.AddOrUpdate(messageType, Groupers.For(messageType, property));
+        _members = _members.AddOrUpdate(messageType, property.Name);
     }
 }
 
@@ -497,9 +538,16 @@ internal class Grouper<TConcrete, TProperty> : IGrouper
 /// Grouping rule for SequencedMessage types that uses the Order property as the group id.
 /// Messages with null or zero Order get a random group id so they are not partitioned together.
 /// </summary>
-internal class SequencedMessageGroupingRule : IGroupingRule
+internal class SequencedMessageGroupingRule : IGroupingRule, IDescribesGrouping
 {
     private readonly Type _messageType;
+
+    // GH-6682
+    public bool TryDescribeGrouping(Type messageType, out string? member)
+    {
+        member = nameof(SequencedMessage.Order);
+        return messageType == _messageType;
+    }
 
     public SequencedMessageGroupingRule(Type messageType)
     {
@@ -523,8 +571,15 @@ internal class SequencedMessageGroupingRule : IGroupingRule
 /// GH-4484. Groups a message a saga handles by the saga-id envelope header, for a message type with no saga id member
 /// of its own. Built once at startup by <see cref="MessagePartitioningRules.UseInferredMessageGrouping" />
 /// </summary>
-internal class SagaIdHeaderGrouping : IGroupingRule
+internal class SagaIdHeaderGrouping : IGroupingRule, IDescribesGrouping
 {
+    // GH-6682: the saga id envelope header, which no member of the message carries
+    public bool TryDescribeGrouping(Type messageType, out string? member)
+    {
+        member = "SagaId";
+        return Handles(messageType);
+    }
+
     private ImHashMap<Type, bool> _messageTypes = ImHashMap<Type, bool>.Empty;
 
     public void AddMessageType(Type messageType) => _messageTypes = _messageTypes.AddOrUpdate(messageType, true);

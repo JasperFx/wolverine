@@ -21,6 +21,9 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     // Strictly an identifier for the endpoint
     public const string WolverineTopicsName = "wolverine.topics";
 
+    // GH-6682: a record's key is the envelope's group id when it has one, else its partition key (KafkaEnvelopeMapper)
+    internal override bool KeysSendsByGroupId => true;
+
     [IgnoreDescription]
     public KafkaTransport Parent { get; }
 
