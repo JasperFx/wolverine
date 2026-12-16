@@ -21,6 +21,11 @@ namespace Wolverine.Bobcat;
 // review in SPEC-REVIEW-5415.md.
 public partial class WolverineScenario
 {
+    // GH-6720: an awaitable step with no Event Model role of its own carries [EventModelRole(SliceRole.Document, ...)].
+    // A Document role reaches only the specification's resolved types (no slot on a slice, nothing on its body), and
+    // it is what makes BOBCAT043 report a forgotten await on Bobcat 1.5.0, which does not read [StepText] as a step
+    // yet (bobcat#973). The run-time rendering is [StepText]'s and is unchanged; a [Then] would record every call twice.
+
     private SagaHistoryPage? _historyPage;
     private SagaHistoryPageRequest? _historyRequest;
     private SagaInstanceState? _sagaAt;
@@ -35,6 +40,7 @@ public partial class WolverineScenario
     /// through <see cref="ISagaHistoryDiagnostics.ReadSagaHistoryAsync" />, as CritterWatch reads it. Reads
     /// "page 1 of the OrderFulfillment saga #OrderFulfillment's history is read, 2 events to a page".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("page {page} of the {TSaga} saga {sagaId}'s history is read, {pageSize} events to a page")]
     public Task WhenTheSagaHistoryIsRead<TSaga>(object sagaId, int page = 1, int pageSize = 50) where TSaga : Saga
     {
@@ -54,6 +60,7 @@ public partial class WolverineScenario
     /// <paramref name="version" /> of its stream (<see cref="ISagaHistoryDiagnostics.ReadSagaAtAsync(string, object, long, CancellationToken)" />).
     /// Reads "the OrderFulfillment saga #OrderFulfillment is read as it was at version 2".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the {TSaga} saga {sagaId} is read as it was at version {version}")]
     public Task WhenTheSagaIsReadAtVersion<TSaga>(object sagaId, long version) where TSaga : Saga
     {
@@ -70,6 +77,7 @@ public partial class WolverineScenario
     /// <paramref name="described" /> says what the moment was, since a timestamp reads badly: "when it was paid".
     /// Reads "the OrderFulfillment saga #OrderFulfillment is read as it was when it was paid".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the {TSaga} saga {sagaId} is read as it was {described}")]
     public Task WhenTheSagaIsReadAsOf<TSaga>(object sagaId, DateTimeOffset timestamp, string described) where TSaga : Saga
     {
@@ -184,6 +192,7 @@ public partial class WolverineScenario
     /// GH-5415. Wolverine's description of the <typeparamref name="TSaga" /> saga (<c>SagaDescriptor.SupportsHistory</c>)
     /// says its history can be read. Reads "the OrderFulfillment saga's history can be read".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the {TSaga} saga's history can be read")]
     public Task ThenTheSagaSupportsHistory<TSaga>() where TSaga : Saga
         => inStep(ScenarioRecorder.Step("Then", $"the {nameOf(typeof(TSaga))} saga's history can be read"), async () =>
@@ -240,6 +249,7 @@ public partial class WolverineScenario
     /// (<see cref="Saga.CompletedAt" />), and it is still there. For an event-sourced saga the completion time is the
     /// timestamp of the last event of its stream, the terminal event. Reads "the OrderFulfillment saga #OrderFulfillment is completed".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the {TSaga} saga {sagaId} is completed")]
     public Task ThenTheSagaIsCompleted<TSaga>(object sagaId) where TSaga : Saga
     {
@@ -273,6 +283,7 @@ public partial class WolverineScenario
     /// GH-5415. The <typeparamref name="TSaga" /> saga with this identity exists and has not completed. Reads
     /// "the OrderFulfillment saga #OrderFulfillment is still open".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the {TSaga} saga {sagaId} is still open")]
     public Task ThenTheSagaIsStillOpen<TSaga>(object sagaId) where TSaga : Saga
     {
@@ -291,6 +302,7 @@ public partial class WolverineScenario
     /// wrote, not a live aggregation of its stream -- matches <paramref name="expected" />. Reads
     /// "the OrderFulfillment saga #OrderFulfillment's snapshot matches TotalAmount: 100".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the {TSaga} saga {sagaId}'s snapshot matches {expected}")]
     public Task ThenTheSagaSnapshot<TSaga>(object sagaId, object expected) where TSaga : Saga
     {
@@ -322,6 +334,7 @@ public partial class WolverineScenario
     /// Wolverine registers), or a <see cref="ProjectionLifecycle.Live" /> aggregation with no snapshot. Read off the
     /// store's own description of its projections. Reads "the OrderFulfillment saga is kept as an Inline snapshot".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the {TSaga} saga is kept as an {lifecycle} snapshot")]
     public Task ThenTheSagaIsKeptAs<TSaga>(ProjectionLifecycle lifecycle) where TSaga : Saga
     {
@@ -345,6 +358,7 @@ public partial class WolverineScenario
     /// Explorer calls -- opens the <typeparamref name="TSaga" /> saga with this identity, and it matches
     /// <paramref name="expected" />. Reads "the saga explorer shows the OrderFulfillment saga #OrderFulfillment with TotalAmount: 100".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the saga explorer shows the {TSaga} saga {sagaId} with {expected}")]
     public Task ThenTheSagaExplorerShows<TSaga>(object sagaId, object expected) where TSaga : Saga
     {
@@ -386,6 +400,7 @@ public partial class WolverineScenario
     /// removed (an event-sourced saga's stream archived, its snapshot deleted). Reads
     /// "the completed OrderFulfillment sagas are swept 31 days later", or "... swept now".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the completed {TSaga} sagas are swept {later} later")]
     public Task WhenCompletedSagasAreSwept<TSaga>(TimeSpan later) where TSaga : Saga
     {
@@ -422,6 +437,7 @@ public partial class WolverineScenario
     /// GH-5415. The stream of the event-sourced <typeparamref name="TSaga" /> saga with this identity is archived: its
     /// events are kept, out of the way. Reads "the OrderFulfillment saga #OrderFulfillment's stream is archived".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the {TSaga} saga {sagaId}'s stream is archived")]
     public Task ThenTheSagaStreamIsArchived<TSaga>(object sagaId) where TSaga : Saga => thenArchived<TSaga>(sagaId, true);
 
@@ -429,6 +445,7 @@ public partial class WolverineScenario
     /// GH-5415. The stream of the event-sourced <typeparamref name="TSaga" /> saga with this identity is not archived.
     /// Reads "the OrderFulfillment saga #OrderFulfillment's stream is not archived".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the {TSaga} saga {sagaId}'s stream is not archived")]
     public Task ThenTheSagaStreamIsNotArchived<TSaga>(object sagaId) where TSaga : Saga => thenArchived<TSaga>(sagaId, false);
 
@@ -472,6 +489,7 @@ public partial class WolverineScenario
     /// <see cref="ThenTheServiceRefusedToStart" /> judge; the spec's own host is not involved. Reads
     /// "a service starts with an OrderFulfillment saga keyed by an int".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(description))]
     [StepText("a service starts {description}")]
     public async Task WhenAServiceStarts(string description, Action<WolverineOptions> configure)
     {

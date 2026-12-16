@@ -1084,6 +1084,28 @@ Bobcat's [Reviewing Specifications Without Running Them](https://bobcat.jasperfx
 what is read from source, the last run's snapshots that fill in a step it cannot read, `--docs` and `--json`, and
 [the Specifications tab](https://bobcat.jasperfx.net/bobcat-ui#the-specifications-tab).
 
+### A forgotten `await` is BOBCAT043 {#a-forgotten-await}
+
+Most steps here return a `Task`, and a few (`ThenEvents`, `ThenNoEvents`) do not, so a spec cannot simply await
+everything. A call to an awaitable step without `await` runs its assertion unobserved: it can finish after the
+scenario has closed, and a failure in it never fails the test. The compiler says only CS4014, and nothing at all in a
+synchronous test. Bobcat's generator reports such a call as
+[BOBCAT043](https://bobcat.jasperfx.net/diagnostics#bobcat043), at the call:
+
+```cs
+ThenSendAttempts(Rooms, 2);        // BOBCAT043: 'ThenSendAttempts' returns Task and is not awaited
+await ThenSendAttempts(Rooms, 2);  // what was meant
+```
+
+BOBCAT043 knows a step by its attributes. On Bobcat 1.5.0 those are a step attribute (`[Given]`…`[Step]`) or an Event
+Model attribute, but not `[StepText]`, so every awaitable step in WolverineFx.Bobcat also carries an Event Model
+attribute. A step that plays no role in the model carries `[EventModelRole(SliceRole.Document, ...)]`: a
+Document role puts nothing on a slice or on a specification's body. A Task-returning step on a vocabulary of your own
+that declares only `[StepText]` needs the same until a Bobcat release reads `[StepText]` as a step
+([bobcat#973](https://github.com/JasperFx/bobcat/issues/973)). Don't add `[Then]` instead: a step attribute makes the
+generator record the call as a step of its own, on top of the step the method records itself. The one step that can't
+carry a marker yet is the no-argument `AfterAsyncDaemonsCatchUpAsync()`, because a role has to name a parameter.
+
 ## The Event Model, from the vocabulary {#the-event-model-from-the-vocabulary}
 
 Every step above that names a command, an aggregate, an event, a read model, a document or a message carries
