@@ -246,6 +246,19 @@ public class unpack_meal_specs(AppFixture app) : ShopFloorHttpSpec(app)
 
         ThenEvents(typeof(MealUnpacked));
     }
+
+    [BobcatSpec(Pending = true)]
+    public async Task a_meal_the_box_does_not_hold_changes_nothing()
+    {
+        var theBox = Guid.CreateVersion7();
+
+        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+
+        await WhenPosted(Specify<UnpackMeal>(), "/api/unpack-meal");
+
+        ThenTheActSucceeded();
+        ThenNoEvents();
+    }
 }
 
 // ===== ShopFloor.Specs/Dispatch/DispatchBox.cs =====
@@ -912,6 +925,7 @@ WROTE ../ShopFloor.Specs/Boxes/SealBox.cs -- SealBox: pending specification 'Sea
 WROTE ../ShopFloor.Specs/Boxes/SealBoxValidationTests.cs -- SealBox: pending unit test(s) of SealBoxEndpoint.Validate, one per declared refusal ("The box is empty"), each skipped until its arrangement and rule are written.
 WROTE ../ShopFloor.Specs/Swaps/SwapRetiredMeal.cs -- Swap Retired Meal: pending specification 'Swap Retired Meal/swap retired meal' for the declared slice.
 WROTE ../ShopFloor.Specs/Boxes/UnpackMeal.cs -- UnpackMeal: pending specification 'UnpackMeal/unpack meal' for the declared slice.
+WROTE ../ShopFloor.Specs/Boxes/UnpackMeal.cs -- UnpackMeal: pending specification 'UnpackMeal/a meal the box does not hold changes nothing' for the model's example in which the command records nothing.
 WROTE ../ShopFloor.Specs/GlobalUsings.cs -- spec project: the spec project's global usings.
 WROTE ../ShopFloor.Specs/TestSupport.cs -- spec project: the fixture and the base specification classes; it starts the application's own host through Alba.
 WROTE ../ShopFloor.Specs/ShopFloor.Specs.csproj -- spec project: the spec project, on xunit.v3 and Microsoft.Testing.Platform; the directory had none.

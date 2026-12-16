@@ -759,7 +759,9 @@ dotnet run -- scaffold --pending-specs
 It writes one pending WolverineFx.Bobcat specification for every declared-only slice and one more for every declared
 refusal, into the same spec project `write-specs` uses, and the spec project itself when there isn't one yet. Every
 one is `[BobcatSpec(Pending = true)]`: it compiles and it's reported as skipped instead of red, because a declaration
-has no values to give the steps. Fill in the values, make it a `[Fact]`, and it counts. A refusal's specification ends
+has no values to give the steps. A specification arranged from one of the model's examples
+(`LinksToSpecification(identity, body)`) carries that example's values <Badge type="tip" text="7.2" />. Fill in what's
+missing, make it a `[Fact]`, and it counts. A refusal's specification ends
 `ThenRefusedWith("<reason>")`, which finds the reason among the `errors` an endpoint's `Validate` yields. For each such
 endpoint there's also `{Slice}ValidationTests.cs`, plain xUnit tests of `Validate`, one per reason, skipped until you
 arrange what makes the refusal true <Badge type="tip" text="7.2" />. It needs the

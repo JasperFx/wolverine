@@ -1090,6 +1090,19 @@ public static class SliceScaffolder
         return match.Success ? match.Groups[1].Value : null;
     }
 
+    /// <summary>
+    ///     GH-6670. The route the scaffold gives the GET of a Query slice it writes as an HTTP endpoint: the slice's own,
+    ///     declared on its trigger or as its name (<c>Query&lt;T&gt;("GET /api/availability")</c>, GH-6370), else
+    ///     <c>/api/{read-model}/{id}</c> for the first read model it reads -- the route a scaffolded stream start's
+    ///     <c>Location</c> points at. Null for a slice that reads nothing and declares no route. The Event Model joins a
+    ///     declared Query to the GET the code derives at this route (<see cref="EventModelSliceAlignment" />), so the
+    ///     endpoint the scaffold wrote claims the slice it was written for.
+    /// </summary>
+    public static string? QueryRouteFor(EventModelSliceDescriptor slice)
+        => slice.TriggerOrigin?.HttpRoute is { Length: > 0 } declared ? declared
+            : RouteNamedBy(slice.Name)
+              ?? (slice.ReadsFrom.Count > 0 ? RouteFor(IdentifierFor(slice.ReadsFrom[0].Name)) + "/{id}" : null);
+
     // GH-6621: the words an event that records a failure is named with
     private static readonly string[] FailureWords = ["Failed", "Failure", "Rejected", "Refused", "Denied", "Declined", "Errored", "TimedOut"];
 
@@ -1482,9 +1495,7 @@ public static class SliceScaffolder
             // The slice's own route when one is declared -- on its trigger, or as its name, "GET /api/availability",
             // the name Wolverine gives the slice an endpoint derives (GH-6370) -- else the one a scaffolded stream
             // start's Location points at, /api/{read-model}/{id}, so a 201 can be followed straight to this GET
-            var route = !http ? null
-                : slice.TriggerOrigin?.HttpRoute is { Length: > 0 } declaredRoute ? declaredRoute
-                : RouteNamedBy(slice.Name) ?? RouteFor(IdentifierFor(reads[0].Name)) + "/{id}";
+            var route = !http ? null : QueryRouteFor(slice);
             var routeParameters = route is null
                 ? new List<string>()
                 : Regex.Matches(route, @"\{\*{0,2}([A-Za-z_]\w*)").Select(x => x.Groups[1].Value).ToList();
@@ -2151,6 +2162,15 @@ public static class SliceScaffolder
                 foreach (var read in slice.ReadsFrom) stubMember(carrier.Name, readIdentity(read), slice.ReadKeyFor(read) ?? read.Name + "Id");
             }
 
+            // GH-6672: an automation's stub command carries the key of each read its handler loads by it
+            if (splits && carrier is not null && _options.ResolveType(carrier) is null)
+            {
+                foreach (var read in slice.ReadsFrom.Where(x => ReadByTheCommand(slice, x)))
+                {
+                    stubMember(carrier.Name, readIdentity(read), slice.ReadKeyFor(read)!);
+                }
+            }
+
             // GH-6370: a stub command carries each tag its declared reads select by -- .Decides<T>().ByTag<TTag>(member)
             // -- as the member the declaration names, typed as the tag, so Load can return the query as declared
             if (slice.AggregateDeclaration == AggregateDeclaration.DeciderModel && slice.DeciderModel is not null &&
@@ -2304,6 +2324,21 @@ public static class SliceScaffolder
         // generator writes an evolver for
         private static bool isBoundaryAggregate(Type type)
             => type.IsDefined(typeof(JasperFx.Events.Aggregation.BoundaryAggregateAttribute), true);
+
+        /// <summary>
+        ///     GH-6672. Whether an automation that hands its decision to a command of its own reads <paramref name="read" />
+        ///     in the command's handler rather than the event's: a read keyed by a member of the command --
+        ///     <c>Reads&lt;SubmittedCartData, PublishCart&gt;(x =&gt; x.CartId)</c>, or a key declared by name alone, which
+        ///     names the slice's command (jasperfx#1427). Any other read -- unkeyed, the automation's todo list, or keyed by
+        ///     the event it reacts to -- belongs to the event's handler.
+        /// </summary>
+        internal static bool ReadByTheCommand(EventModelSliceDescriptor slice, TypeDescriptor read)
+        {
+            if (slice.CommandType is not { } command) return false;
+            if (slice.ReadKeys.FirstOrDefault(x => EventModelSliceDescriptor.SameType(x.ReadModel, read)) is not { } key) return false;
+
+            return key.Message is null || EventModelSliceDescriptor.SameType(key.Message, command);
+        }
 
         // GH-6370: does the message a handler receives carry the id [Entity] loads this read model by --
         // {ReadModel}Id, or a lone Id when nothing else the slice works against could own it?
@@ -2683,7 +2718,16 @@ public static class SliceScaffolder
                 // Wolverine refuses a handler whose message carries neither (InvalidEntityLoadUsageException) the moment
                 // it compiles it. An automation's todo list is a query over a read model rather than a load by id, so
                 // a read the trigger does not identify is not a parameter: the handler says how to read it instead
-                foreach (var read in slice.ReadsFrom.Where(_ => part != HandlerPart.DecidesCommand))
+                // GH-6672: an automation's two handlers share its reads. A read keyed by the command it issues --
+                // Reads<SubmittedCartData, PublishCart>(x => x.CartId) -- is the command's handler's, which needs it to
+                // decide; every other read, the automation's todo list among them, is the event's handler's
+                var reads = slice.ReadsFrom.Where(read => part switch
+                {
+                    HandlerPart.DecidesCommand => ReadByTheCommand(slice, read),
+                    HandlerPart.IssuesCommand => !ReadByTheCommand(slice, read),
+                    _ => true
+                });
+                foreach (var read in reads)
                 {
                     var name = file.Use(read);
 
