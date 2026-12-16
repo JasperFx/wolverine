@@ -330,22 +330,32 @@ public record SaRecordKeyedInventory(string Sku, int Delta);
 [WolverineIgnore]
 public static class SaProductHandler
 {
+    #region sample_stream_append_without_loading_marten
+
     // Records what the warehouse system reported. Nothing about the decision needs the Product's
     // current state, so it is never loaded: the event goes straight onto the Product's stream
     public static AppendEvents<SaProduct> Handle(SaRecordInventory command)
         => Storage.AppendEvents<SaProduct>(command.ProductId, new SaInventoryChanged(command.Delta));
 
+    #endregion
+
     public static AppendEvents<SaProduct> Handle(SaRestock command)
         => Storage.AppendEvents<SaProduct>(command.ProductId, new SaInventoryChanged(command.Delta), new SaRestocked());
 
+    #region sample_stream_append_beside_other_return_values
+
+    // An append and a cascaded message
     public static (AppendEvents<SaProduct>, SaInventoryNoticed) Handle(SaRecordAndNotify command)
         => (Storage.AppendEvents<SaProduct>(command.ProductId, new SaInventoryChanged(command.Delta)),
             new SaInventoryNoticed(command.ProductId));
 
+    // Two streams appended to, plus outgoing messages
     public static (AppendEvents<SaProduct>, AppendEvents<SaProduct>, OutgoingMessages) Handle(SaMoveStock command)
         => (Storage.AppendEvents<SaProduct>(command.From, new SaInventoryChanged(-command.Quantity)),
             Storage.AppendEvents<SaProduct>(command.To, new SaInventoryChanged(command.Quantity)),
             [new SaInventoryNoticed(command.From), new SaInventoryNoticed(command.To)]);
+
+    #endregion
 
     public static void Handle(SaInventoryNoticed message)
     {
@@ -355,6 +365,11 @@ public static class SaProductHandler
 [WolverineIgnore]
 public static class SaKeyedProductHandler
 {
+    #region sample_stream_append_without_loading_by_string_key
+
+    // A stream identified by a string key
     public static AppendEvents<SaKeyedProduct> Handle(SaRecordKeyedInventory command)
         => Storage.AppendEvents<SaKeyedProduct>(command.Sku, new SaInventoryChanged(command.Delta));
+
+    #endregion
 }

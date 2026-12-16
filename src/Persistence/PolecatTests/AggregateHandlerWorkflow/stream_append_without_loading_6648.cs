@@ -319,8 +319,13 @@ public record PcSaRecordKeyedInventory(string Sku, int Delta);
 [WolverineIgnore]
 public static class PcSaProductHandler
 {
+    #region sample_stream_append_without_loading_polecat
+
+    // No aggregate parameter: the PcSaProduct is never fetched from SQL Server
     public static AppendEvents<PcSaProduct> Handle(PcSaRecordInventory command)
         => Storage.AppendEvents<PcSaProduct>(command.ProductId, new PcSaInventoryChanged(command.Delta));
+
+    #endregion
 
     public static AppendEvents<PcSaProduct> Handle(PcSaRestock command)
         => Storage.AppendEvents<PcSaProduct>(command.ProductId, new PcSaInventoryChanged(command.Delta),

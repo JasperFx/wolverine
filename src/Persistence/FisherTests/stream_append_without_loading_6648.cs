@@ -333,8 +333,13 @@ public record FiSaRecordKeyedInventory(string Sku, int Delta);
 [WolverineIgnore]
 public static class FiSaProductHandler
 {
+    #region sample_stream_append_without_loading_fisher
+
+    // No aggregate parameter: the FiSaProduct is never fetched from the SQLite file
     public static AppendEvents<FiSaProduct> Handle(FiSaRecordInventory command)
         => Storage.AppendEvents<FiSaProduct>(command.ProductId, new FiSaInventoryChanged(command.Delta));
+
+    #endregion
 
     public static AppendEvents<FiSaProduct> Handle(FiSaRestock command)
         => Storage.AppendEvents<FiSaProduct>(command.ProductId, new FiSaInventoryChanged(command.Delta),

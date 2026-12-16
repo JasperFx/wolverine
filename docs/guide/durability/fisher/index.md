@@ -162,12 +162,32 @@ method on the aggregate type itself throws `Wolverine.Fisher.UnknownAggregateExc
 [What Happens When the Stream Is Missing](/guide/durability/marten/event-sourcing.html#what-happens-when-the-stream-is-missing)
 for the details and the ways to handle a missing stream yourself.
 
+### Appending Events Without Loading the Aggregate <Badge type="tip" text="7.2" />
+
 When a handler only records events and needs nothing from the aggregate to decide, it can skip the load entirely
-and return `Storage.AppendEvents<Order>(command.OrderId, new OrderShipped(...))`: an unversioned append to the
-aggregate's stream, in the session's tenant, that starts the stream if it does not exist yet. It makes **no
-optimistic concurrency check**, so keep `[WriteModel]` for decisions that need the aggregate's state or a version
-check. See
-[Appending to an Aggregate's Stream Without Loading It](/guide/handlers/side-effects#appending-to-an-aggregate-s-stream-without-loading-it) <Badge type="tip" text="7.2" />.
+and return the store-agnostic `Storage.AppendEvents<T>()` -- `Guid` or string stream identity:
+
+<!-- snippet: sample_stream_append_without_loading_fisher -->
+<a id='snippet-sample_stream_append_without_loading_fisher'></a>
+```cs
+// No aggregate parameter: the FiSaProduct is never fetched from the SQLite file
+public static AppendEvents<FiSaProduct> Handle(FiSaRecordInventory command)
+    => Storage.AppendEvents<FiSaProduct>(command.ProductId, new FiSaInventoryChanged(command.Delta));
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/FisherTests/stream_append_without_loading_6648.cs#L336-L342' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stream_append_without_loading_fisher' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+It is an unversioned append to the aggregate's stream, in the session's tenant (conjoined tenancy included), that
+starts the stream as `T`'s stream if it does not exist yet.
+
+::: warning
+`Storage.AppendEvents<T>()` makes **no optimistic concurrency check**. Keep `[WriteModel]` for decisions that need
+the aggregate's state or a version check. When no write model is necessary, Fisher's ordinary commit-time errors
+and Wolverine's normal error handling and retries are enough.
+:::
+
+See
+[Appending to an Aggregate's Stream Without Loading It](/guide/handlers/side-effects#appending-to-an-aggregate-s-stream-without-loading-it).
 
 ### Reading a DCB Model <Badge type="tip" text="7.2" />
 

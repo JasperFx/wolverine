@@ -333,16 +333,29 @@ by both stores -- no per-store attribute alias is required.
 ## Appending Events Without Loading the Aggregate <Badge type="tip" text="7.2" />
 
 A handler that only records events, and needs nothing from the aggregate to decide, can append to the aggregate's
-stream without loading it by returning the store-agnostic `Storage.AppendEvents<T>()`:
+stream without loading it by returning the store-agnostic `Storage.AppendEvents<T>()` -- `Guid` or string
+stream identity:
 
+<!-- snippet: sample_stream_append_without_loading_polecat -->
+<a id='snippet-sample_stream_append_without_loading_polecat'></a>
 ```cs
-public static AppendEvents<Product> Handle(InventoryReported command)
-    => Storage.AppendEvents<Product>(command.ProductId, new InventoryChanged(command.Delta));
+// No aggregate parameter: the PcSaProduct is never fetched from SQL Server
+public static AppendEvents<PcSaProduct> Handle(PcSaRecordInventory command)
+    => Storage.AppendEvents<PcSaProduct>(command.ProductId, new PcSaInventoryChanged(command.Delta));
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PolecatTests/AggregateHandlerWorkflow/stream_append_without_loading_6648.cs#L322-L328' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stream_append_without_loading_polecat' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
-It is a plain, unversioned append in the session's tenant that starts the stream if it does not exist yet, and it
-makes **no optimistic concurrency check** -- use `[WriteAggregate]` / `[WriteModel]` when the handler needs the
-aggregate's state or a version check. See
+It is a plain, unversioned append in the session's tenant (conjoined tenancy included) that starts the stream as
+`T`'s stream if it does not exist yet.
+
+::: warning
+`Storage.AppendEvents<T>()` makes **no optimistic concurrency check**. Use `[WriteAggregate]` / `[WriteModel]`
+when the handler needs the aggregate's state or a version check. When no write model is necessary, Polecat's
+ordinary commit-time errors and Wolverine's normal error handling and retries are enough.
+:::
+
+See
 [Appending to an Aggregate's Stream Without Loading It](/guide/handlers/side-effects#appending-to-an-aggregate-s-stream-without-loading-it).
 
 ## Forwarding Events

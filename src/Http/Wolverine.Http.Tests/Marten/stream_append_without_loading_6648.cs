@@ -107,8 +107,13 @@ public class HttpSaProduct
 [WolverineIgnore]
 public static class HttpSaRecordInventoryEndpoint
 {
+    #region sample_stream_append_without_loading_from_http
+
+    // The append is a side effect, not the response body
     [WolverinePost("/api/stream-append-6648/{productId}/inventory")]
     [EmptyResponse]
     public static AppendEvents<HttpSaProduct> Post(Guid productId, HttpSaRecordInventory command)
         => Storage.AppendEvents<HttpSaProduct>(productId, new HttpSaInventoryChanged(command.Delta));
+
+    #endregion
 }

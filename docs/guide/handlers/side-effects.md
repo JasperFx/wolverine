@@ -328,37 +328,74 @@ another system's report is the classic case. Taking a `[WriteModel] Product? pro
 Wolverine knows which stream to write to loads an aggregate the handler never reads. Name the aggregate
 type on the append instead:
 
+<!-- snippet: sample_stream_append_without_loading_marten -->
+<a id='snippet-sample_stream_append_without_loading_marten'></a>
 ```cs
-public static class RecordInventoryHandler
-{
-    // Records what the warehouse system reported. Nothing about the decision needs the Product's
-    // current state, so it is never loaded: the event goes straight onto the Product's stream
-    public static AppendEvents<Product> Handle(InventoryReported command)
-        => Storage.AppendEvents<Product>(command.ProductId, new InventoryChanged(command.Delta));
-}
+// Records what the warehouse system reported. Nothing about the decision needs the Product's
+// current state, so it is never loaded: the event goes straight onto the Product's stream
+public static AppendEvents<SaProduct> Handle(SaRecordInventory command)
+    => Storage.AppendEvents<SaProduct>(command.ProductId, new SaInventoryChanged(command.Delta));
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/stream_append_without_loading_6648.cs#L333-L340' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stream_append_without_loading_marten' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+That handler is character for character the same on Polecat and Fisher -- see
+[Marten](/guide/durability/marten/event-sourcing#appending-events-without-loading-the-aggregate),
+[Polecat](/guide/durability/polecat/event-sourcing#appending-events-without-loading-the-aggregate) and
+[Fisher](/guide/durability/fisher/#appending-events-without-loading-the-aggregate) for each store's own example.
+
+The API is two overloads on `Storage`, for `Guid` and string stream identities:
+
+```cs
+public static AppendEvents<T> AppendEvents<T>(Guid streamId, params object[] events) where T : class;
+public static AppendEvents<T> AppendEvents<T>(string streamKey, params object[] events) where T : class;
 ```
 
-`Storage.AppendEvents<T>(id, events...)` takes a `Guid` or a string stream key and returns an
-`AppendEvents<T>`. Like the untyped `AppendEvents`, it runs unchanged on Marten, Polecat, or Fisher, it
+<!-- snippet: sample_stream_append_without_loading_by_string_key -->
+<a id='snippet-sample_stream_append_without_loading_by_string_key'></a>
+```cs
+// A stream identified by a string key
+public static AppendEvents<SaKeyedProduct> Handle(SaRecordKeyedInventory command)
+    => Storage.AppendEvents<SaKeyedProduct>(command.Sku, new SaInventoryChanged(command.Delta));
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/stream_append_without_loading_6648.cs#L368-L374' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stream_append_without_loading_by_string_key' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`AppendEvents<T>` is an `AppendEvents` that knows its aggregate type (`AppendEvents.AggregateType`). Like the untyped `AppendEvents`, it runs unchanged on Marten, Polecat, or Fisher, it
 appends in the tenant of the session the message is handled in (conjoined tenancy included), and it
 composes with any other return value -- several appends, cascaded messages, `OutgoingMessages` -- in a
 tuple:
 
+<!-- snippet: sample_stream_append_beside_other_return_values -->
+<a id='snippet-sample_stream_append_beside_other_return_values'></a>
 ```cs
-public static (AppendEvents<Product>, AppendEvents<Product>, OutgoingMessages) Handle(MoveStock command)
-    => (Storage.AppendEvents<Product>(command.From, new InventoryChanged(-command.Quantity)),
-        Storage.AppendEvents<Product>(command.To, new InventoryChanged(command.Quantity)),
-        [new InventoryNoticed(command.From), new InventoryNoticed(command.To)]);
+// An append and a cascaded message
+public static (AppendEvents<SaProduct>, SaInventoryNoticed) Handle(SaRecordAndNotify command)
+    => (Storage.AppendEvents<SaProduct>(command.ProductId, new SaInventoryChanged(command.Delta)),
+        new SaInventoryNoticed(command.ProductId));
+
+// Two streams appended to, plus outgoing messages
+public static (AppendEvents<SaProduct>, AppendEvents<SaProduct>, OutgoingMessages) Handle(SaMoveStock command)
+    => (Storage.AppendEvents<SaProduct>(command.From, new SaInventoryChanged(-command.Quantity)),
+        Storage.AppendEvents<SaProduct>(command.To, new SaInventoryChanged(command.Quantity)),
+        [new SaInventoryNoticed(command.From), new SaInventoryNoticed(command.To)]);
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/stream_append_without_loading_6648.cs#L345-L358' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stream_append_beside_other_return_values' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 From an HTTP endpoint it is a side effect, not the response body:
 
+<!-- snippet: sample_stream_append_without_loading_from_http -->
+<a id='snippet-sample_stream_append_without_loading_from_http'></a>
 ```cs
-[WolverinePost("/api/products/{productId}/inventory")]
+// The append is a side effect, not the response body
+[WolverinePost("/api/stream-append-6648/{productId}/inventory")]
 [EmptyResponse]
-public static AppendEvents<Product> Post(Guid productId, ReportInventory command)
-    => Storage.AppendEvents<Product>(productId, new InventoryChanged(command.Delta));
+public static AppendEvents<HttpSaProduct> Post(Guid productId, HttpSaRecordInventory command)
+    => Storage.AppendEvents<HttpSaProduct>(productId, new HttpSaInventoryChanged(command.Delta));
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/Marten/stream_append_without_loading_6648.cs#L110-L118' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stream_append_without_loading_from_http' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 It is a plain, *unversioned* append: nothing is fetched first, and if the stream doesn't exist yet the
 append starts it. What the `T` adds over an untyped `Storage.AppendEvents(id, ...)` is twofold:

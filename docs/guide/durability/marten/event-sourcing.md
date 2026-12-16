@@ -764,14 +764,19 @@ decision with optimistic concurrency. A handler that only *records* events -- on
 report, say -- needs neither, and taking `[WriteAggregate] Product product` or `[WriteModel] Product? product`
 just to name the stream loads an aggregate nothing reads. Return `Storage.AppendEvents<T>()` instead:
 
+<!-- snippet: sample_stream_append_without_loading_marten -->
+<a id='snippet-sample_stream_append_without_loading_marten'></a>
 ```cs
-public static class RecordInventoryHandler
-{
-    // No aggregate parameter: Product is never fetched
-    public static AppendEvents<Product> Handle(InventoryReported command)
-        => Storage.AppendEvents<Product>(command.ProductId, new InventoryChanged(command.Delta));
-}
+// Records what the warehouse system reported. Nothing about the decision needs the Product's
+// current state, so it is never loaded: the event goes straight onto the Product's stream
+public static AppendEvents<SaProduct> Handle(SaRecordInventory command)
+    => Storage.AppendEvents<SaProduct>(command.ProductId, new SaInventoryChanged(command.Delta));
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/stream_append_without_loading_6648.cs#L333-L340' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stream_append_without_loading_marten' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`Storage.AppendEvents<T>(Guid streamId, params object[] events)` and
+`Storage.AppendEvents<T>(string streamKey, params object[] events)` return an `AppendEvents<T>`.
 
 The events go onto `Product`'s stream with that `Guid` (or string key) in the session's tenant, and a stream
 that doesn't exist yet is started as `Product`'s stream. It is store agnostic -- the same handler runs on Polecat
