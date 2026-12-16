@@ -20,8 +20,8 @@ namespace CoreTests.Acceptance.Scaffold6703;
 // handler, an endpoint or a projection is code behind a slice.
 public class event_model_scaffold_translation_listener_6703
 {
-    private const string ModelName = "Hotel6703";
-    private const string Translation = "ExtendBookingWindow";
+    internal const string ModelName = "Hotel6703";
+    internal const string Translation = "ExtendBookingWindow";
 
     private static void configure(WolverineOptions opts, bool listener, bool handler)
     {
@@ -45,7 +45,7 @@ public class event_model_scaffold_translation_listener_6703
                 .Against("BookingWindow").Emits("BookingWindowExtended"));
     }
 
-    private static async Task<EventModelDescriptor> modelOf(bool listener, bool handler)
+    internal static async Task<EventModelDescriptor> modelOf(bool listener, bool handler)
     {
         DynamicCodeBuilder.WithinCodegenCommand = true;
         try

@@ -1078,6 +1078,15 @@ The `status` is the board's vocabulary read off the model: `Done` when code is b
 `InProgress` when specifications alone are, `Planned` for a declaration alone, and `Blocked` when one of its examples is pending (an example no implementation can pass as written)
 or `Informational` when its examples only document.
 
+<Badge type="tip" text="7.2" /> "Code behind the slice" is the rule `wolverine scaffold` uses
+(see [Scaffolding Declared Slices](#scaffolding-declared-slices)): a message handler, an HTTP endpoint or
+gRPC service, or a registered projection. A listener that receives the slice's command
+(`ListenToKafkaTopic("...").ReceiveRawJson<T>()`, `DefaultIncomingMessage<T>()`) and the `.ExternalSystem("...")` it
+names give the slice its trigger and external system but do not make it `Done`: a declared translation whose listener
+is wired and whose handler is not written yet exports as `Planned` (or `InProgress` with specifications), and as `Done`
+once the handler exists. Tooling can ask the same question of a slice with `SliceScaffolder.IsImplemented(slice)`, the
+counterpart of `SliceScaffolder.IsDeclaredOnly(slice)` that the scaffold uses.
+
 | Element | Where it comes from |
 |---------|---------------------|
 | `commands[]` | the slice's command, with `aggregate`, `createsAggregate` when the slice starts the stream, and `apiEndpoint` (`POST /api/accounts/{accountId}/deposits`) from the HTTP route that triggers it |
@@ -1535,6 +1544,7 @@ receives the slice's command (`ListenToKafkaTopic("...").ReceiveRawJson<T>()`, `
 and give it its trigger and external system, but the slice stays declared-only until its handler exists. So a
 translation whose listener you wire before you write its handler is still scaffolded: its handler skeleton, its pending
 specification and, with `--pending-specs`, its [raw-JSON contract test](#a-raw-json-contract-test-per-translation).
+The [EM Spec export](#writing-the-model-as-em-spec-json) reads `Done` off the same rule.
 
 <!-- Jeremy to review -->
 | Flag | What it does |
