@@ -111,6 +111,11 @@ public sealed record ActOutcome(
 /// </remarks>
 public partial class WolverineScenario : CritterStackScenario
 {
+    // GH-6720: an awaitable step with no Event Model role of its own carries [EventModelRole(SliceRole.Document, ...)].
+    // A Document role reaches only the specification's resolved types (no slot on a slice, nothing on its body), and
+    // it is what makes BOBCAT043 report a forgotten await on Bobcat 1.5.0, which does not read [StepText] as a step
+    // yet (bobcat#973). The run-time rendering is [StepText]'s and is unchanged; a [Then] would record every call twice.
+
     // GH-4931: the message an act dispatches -- built from a partial object, so not always the object the
     // step was given -- which is how its own events are told from its cascades'
     private object? _dispatched;
@@ -611,6 +616,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// Whatever the act reaches -- an endpoint, a handler -- sends or schedules is what the act caused. To send a message
     /// as the act itself, use the overload that hands the act a bus.
     /// </remarks>
+    [EventModelRole(SliceRole.Document, nameof(description))]
     [StepText("{description}")]
     public Task WhenTracked(string description, Func<Task> act,
         Func<TrackedSessionConfiguration, TrackedSessionConfiguration>? configureTracking = null)
@@ -627,6 +633,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// <param name="description">How the step reads: <c>"the escalation is scheduled"</c>.</param>
     /// <param name="act">The act, given the bus to send through. The bus carries the act's correlation id.</param>
     /// <param name="configureTracking">Adjusts the tracked session.</param>
+    [EventModelRole(SliceRole.Document, nameof(description))]
     [StepText("{description}")]
     public Task WhenTracked(string description, Func<IMessageBus, Task> act,
         Func<TrackedSessionConfiguration, TrackedSessionConfiguration>? configureTracking = null)
@@ -1093,6 +1100,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// spreads its tenants across several. An act with no tenant on such a store is looked for in every database.
     /// </para>
     /// </remarks>
+    [EventModelRole(SliceRole.Document, nameof(events))]
     [StepText("{events} are eventually emitted")]
     public Task ThenEventuallyCaused(params object[] events)
         => verifyEventuallyCaused(flatten(events));
@@ -1101,6 +1109,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// GH-4939. The act eventually caused a <typeparamref name="T" />, whatever its values -- see
     /// <see cref="ThenEventuallyCaused(object[])" />.
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(T))]
     [StepText("{T} is eventually emitted")]
     public Task ThenEventuallyCaused<T>() => verifyEventuallyCaused([anyOf(typeof(T))]);
 

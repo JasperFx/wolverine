@@ -52,7 +52,7 @@ public class event_model_scaffold_dcb_and_automation_6370
         code.ShouldContain("""
                                public static EventTagQuery Load(RollRoom command)
                                {
-                                   return EventTagQuery.For(new RoomNumber(command.Number));
+                                   return EventTagQuery.For(new RoomNumber(command.Number)).AndEventsOfType<RoomRolled>();
                                }
                            """.ReplaceLineEndings("\n"));
         code.ShouldNotContain("TODO: the tags");
@@ -69,7 +69,8 @@ public class event_model_scaffold_dcb_and_automation_6370
             .Decides<WindowDecision>().ByTag<BookingWeek>()
             .Emits<WindowExtended>()));
 
-        handlerOf(result, "ExtendWindow").ShouldContain("return EventTagQuery.For(command.BookingWeek);");
+        // GH-6714: narrowed to the events the slice appends
+        handlerOf(result, "ExtendWindow").ShouldContain("return EventTagQuery.For(command.BookingWeek).AndEventsOfType<WindowExtended>();");
         result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.DcbWithoutTagMembers);
 
         ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
@@ -84,7 +85,7 @@ public class event_model_scaffold_dcb_and_automation_6370
 
         var code = handlerOf(result, "ReadyRoom");
         code.ShouldContain("public record ReadyRoom(RoomNumber RoomNumber);");
-        code.ShouldContain("return EventTagQuery.For(command.RoomNumber);");
+        code.ShouldContain("return EventTagQuery.For(command.RoomNumber).AndEventsOfType<RoomRolled>();");
 
         ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
     }
@@ -181,9 +182,30 @@ public class event_model_scaffold_dcb_and_automation_6370
     [Fact]
     public void a_decider_gets_Apply_methods_for_the_events_its_boundary_reads_as_well_as_the_ones_it_emits()
     {
-        var result = plan(rooms());
+        // GH-6714: what its boundary reads is what the slice's declarations show it reads -- here an example arranging
+        // RoomRolled -- not every event the model tags with the tag it reads by
+        var result = plan(declared(m =>
+        {
+            m.Command<RollRoom>().TriggeredBy(TriggerKind.MessageHandler)
+                .Decides<RollRoomDecision>().ByTag<RoomNumber>(nameof(RollRoom.Number))
+                .Emits<RoomRolled>().TaggedBy<RoomNumber>()
+                .LinksToSpecification("RollRoom/rolls a readied room", new SpecificationBody
+                {
+                    GivenEvents = [new GivenEventDescriptor("RoomReadied")],
+                    Outcomes = [SpecificationOutcomeDescriptor.EventEmitted(nameof(RoomRolled), new Dictionary<string, string>())]
+                });
 
-        // A decider the scaffold writes folds what its slice emits and what the tag it reads by covers
+            m.Command("ReadyRoom").TriggeredBy(TriggerKind.MessageHandler)
+                .Decides("ReadyRoomDecision").ByTag<RoomNumber>("RoomNumber")
+                .Emits("RoomReadied").TaggedBy<RoomNumber>()
+                .LinksToSpecification("ReadyRoom/readies a rolled room", new SpecificationBody
+                {
+                    GivenEvents = [new GivenEventDescriptor(nameof(RoomRolled))],
+                    Outcomes = [SpecificationOutcomeDescriptor.EventEmitted("RoomReadied", new Dictionary<string, string>())]
+                });
+        }));
+
+        // A decider the scaffold writes folds what its slice emits and what its examples arrange
         var decider = result.Files.Single(x => x.RelativePath == Path.Combine("Features", "ReadyRoomDecision.cs")).Code;
         decider.ShouldContain("public void Apply(RoomReadied e)");
         decider.ShouldContain("public void Apply(RoomRolled e)");
@@ -195,6 +217,22 @@ public class event_model_scaffold_dcb_and_automation_6370
         byHand.ShouldNotContain("Apply(RoomRolled e)");
 
         ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void a_decider_gets_no_Apply_methods_for_tagged_events_nothing_it_declares_reads()
+    {
+        // GH-6714: RoomRolled carries the room's tag, but nothing ReadyRoom declares says it reads it: the Load TODO names it
+        var result = plan(rooms());
+
+        var decider = result.Files.Single(x => x.RelativePath == Path.Combine("Features", "ReadyRoomDecision.cs")).Code;
+        decider.ShouldContain("public void Apply(RoomReadied e)");
+        decider.ShouldNotContain("Apply(RoomRolled e)");
+
+        var load = handlerOf(result, "ReadyRoom");
+        load.ShouldContain("return EventTagQuery.For(command.RoomNumber).AndEventsOfType<RoomReadied>();");
+        string.Join(" ", load.Split('\n').Where(x => x.TrimStart().StartsWith("//")).Select(x => x.Trim()[2..].Trim()))
+            .ShouldContain("Add any of these the decision also needs -- by RoomNumber: RoomRolled");
     }
 
     [Fact]
@@ -267,12 +305,14 @@ public class event_model_scaffold_dcb_and_automation_6370
                 .Decides<WindowDecision>().ByTag<BookingWeek>().Emits<WindowExtended>()),
             options => options.RegisteredTagTypes = [typeof(BookingWeek)]);
 
-        // WindowDecision is no [BoundaryAggregate], so only its own registration is left to say
+        // WindowDecision is no [BoundaryAggregate], so only marking it is left to say
         var register = result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags).Message;
         register.ShouldNotContain("RegisterTagType");
         register.ShouldNotContain("if you haven't already");
         register.ShouldContain("registers the tag type(s) the decision reads (BookingWeek) already");
-        register.ShouldContain("register WindowDecision as a live single-stream aggregation");
+        // GH-6714: and that is to be marked [BoundaryAggregate], never registered as a live aggregation
+        register.ShouldContain("WindowDecision is marked [BoundaryAggregate]");
+        register.ShouldNotContain("register WindowDecision as a live single-stream aggregation");
     }
 
     [Fact]

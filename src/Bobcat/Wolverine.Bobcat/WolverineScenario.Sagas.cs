@@ -21,6 +21,11 @@ namespace Wolverine.Bobcat;
 // in SPEC-REVIEW-5553.md).
 public partial class WolverineScenario
 {
+    // GH-6720: an awaitable step with no Event Model role of its own carries [EventModelRole(SliceRole.Document, ...)].
+    // A Document role reaches only the specification's resolved types (no slot on a slice, nothing on its body), and
+    // it is what makes BOBCAT043 report a forgotten await on Bobcat 1.5.0, which does not read [StepText] as a step
+    // yet (bobcat#973). The run-time rendering is [StepText]'s and is unchanged; a [Then] would record every call twice.
+
     private static readonly JsonSerializerOptions SagaJson = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -36,6 +41,7 @@ public partial class WolverineScenario
     /// Fisher), in the lightweight saga tables of a relational message store, or in memory. Any other saga storage is
     /// refused: arrange that saga with the messages that start it instead.
     /// </remarks>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("a {TSaga} saga with {saga}")]
     public async Task GivenSaga<TSaga>(object saga) where TSaga : Saga
     {
@@ -71,6 +77,7 @@ public partial class WolverineScenario
     /// only the members it names, or a whole object structurally. Reads "the Order saga #OrderId matches". Fails when
     /// there is no such saga, and hands the saga back.
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the {TSaga} saga {sagaId} matches")]
     public Task<TSaga> ThenSaga<TSaga>(object sagaId, object expected) where TSaga : Saga
         => thenSaga<TSaga>(sagaId, expected);
@@ -79,6 +86,7 @@ public partial class WolverineScenario
     /// GH-5556. The <typeparamref name="TSaga" /> saga with this identity exists, loaded through the persistence
     /// Wolverine uses for it. Reads "there is an Order saga #OrderId".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("there is a {TSaga} saga {sagaId}")]
     public Task<TSaga> ThenSaga<TSaga>(object sagaId) where TSaga : Saga => thenSaga<TSaga>(sagaId, null);
 
@@ -102,6 +110,7 @@ public partial class WolverineScenario
     /// GH-5556. No <typeparamref name="TSaga" /> saga with this identity exists: it was completed, or never started.
     /// Reads "there is no Order saga #OrderId".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("there is no {TSaga} saga {sagaId}")]
     public async Task ThenNoSaga<TSaga>(object sagaId) where TSaga : Saga
     {
@@ -127,6 +136,7 @@ public partial class WolverineScenario
     /// the saga's own persistence as <see cref="ThenSaga{TSaga}(object, object)" /> loads it. Reads
     /// "the Order saga #OrderId has status Compensated".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the {TSaga} saga {sagaId} has status {status}")]
     public Task ThenTheSagaStatusIs<TSaga>(object sagaId, SagaStatus status) where TSaga : CompensatingSaga
     {
@@ -146,6 +156,7 @@ public partial class WolverineScenario
     /// that entry, with the outcome <see cref="CompensationOutcome.Compensated" />. Reads
     /// "the Order saga #OrderId compensates ReserveInventory for OutOfStockException".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the {TSaga} saga {sagaId} compensates {TMessage} for {TException}")]
     public Task ThenTheSagaCompensated<TSaga, TMessage, TException>(object sagaId)
         where TSaga : CompensatingSaga where TException : Exception
@@ -158,6 +169,7 @@ public partial class WolverineScenario
     /// compensation log has that entry, with the outcome <see cref="CompensationOutcome.Failed" />. Reads
     /// "the Order saga #OrderId fails to compensate PaymentReceived for PaymentAmountMismatchException".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the {TSaga} saga {sagaId} fails to compensate {TMessage} for {TException}")]
     public Task ThenTheSagaFailedToCompensate<TSaga, TMessage, TException>(object sagaId)
         where TSaga : CompensatingSaga where TException : Exception

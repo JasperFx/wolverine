@@ -95,6 +95,20 @@ public class SagaDescriptor
     /// saga read before the host started.
     /// </summary>
     public ActorDescriptor? Actor { get; set; }
+
+    /// <summary>
+    /// GH-5669. The child saga types this saga starts with <c>StartChild&lt;TChild&gt;()</c> and hears back from: one
+    /// per <c>ChildSagaCompleted&lt;TChild&gt;</c> / <c>ChildSagaFailed&lt;TChild&gt;</c> pair it handles. Empty for a
+    /// saga that is not a parent.
+    /// </summary>
+    public List<TypeDescriptor> ChildSagaTypes { get; set; } = new();
+
+    /// <summary>
+    /// GH-5669. The parent saga types that start this saga as a child, and that it reports back to when it completes.
+    /// Empty for a saga that is not a child. Each instance's own parent and running children are in its state, under
+    /// <c>SagaLinks</c>.
+    /// </summary>
+    public List<TypeDescriptor> ParentSagaTypes { get; set; } = new();
 }
 
 /// <summary>GH-5665. What a saga's history is made of, as <see cref="SagaDescriptor.HistoryKind" /> reports it</summary>
