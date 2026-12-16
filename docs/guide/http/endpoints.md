@@ -166,6 +166,8 @@ that will be published through Wolverine's messaging (or a local queue depending
 How Wolverine handles those extra "return values" is the same [return value rules](/guide/handlers/return-values)
 from the messaging handlers.
 
+## Empty Responses
+
 In the case of wanting to leverage Wolverine "return value" actions but you want your endpoint to return an
 empty response body, you can use the `[Wolverine.Http.EmptyResponse]` attribute to tell Wolverine *not*
 to use any return values as a the endpoint response and to return an empty response with a `204` status
@@ -187,6 +189,76 @@ public static OrderShipped Ship(ShipOrder command, Order order)
 ```
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/Marten/Orders.cs#L125-L137' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_emptyresponse' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+### Inferred Empty Responses <Badge type="tip" text="7.2" />
+
+You only need `[EmptyResponse]` when the first return value is a type that *could* be a response body, like the
+`OrderShipped` event above. When the first (or only) return value is one of Wolverine's own non-body types,
+Wolverine already knows it is not the response, and the endpoint answers `204 No Content` with no body exactly as
+if it were marked `[EmptyResponse]`. Those types are:
+
+* `EventsToAppend`, and the `Events` collections from `Wolverine.Marten`, `Wolverine.Polecat` and `Wolverine.Fisher`
+* `OutgoingMessages`
+* Any `ISideEffect`, which includes every storage action (`IStorageAction<T>`, `Insert<T>`, `Store<T>`, `Update<T>`,
+  `Delete<T>`, `UnitOfWork<T>`), every `IMartenOp`, `IPolecatOp` and `IFisherOp` (`MartenOps.Store()`,
+  `MartenOps.StartStream()` and friends), and a collection of side effects such as `IEnumerable<IMartenOp>`
+* Anything else marked with Wolverine's `IWolverineReturnType`, like a scheduled or routed message
+  (`ISendMyself`)
+* `IEnumerable<object>` and `object[]` used as a collection of cascading messages, and an `IAsyncEnumerable<T>`
+  unless the endpoint is marked `[StreamResponse]`
+
+<!-- snippet: sample_inferred_empty_response -->
+<a id='snippet-sample_inferred_empty_response'></a>
+```cs
+public static class InferredEmptyResponseEndpoints
+{
+    // No [EmptyResponse] needed: EventsToAppend is never a response body, so this endpoint
+    // appends the events to the Order stream and answers 204 No Content
+    [WolverinePost("/empty-inferred/events-to-append")]
+    public static EventsToAppend MarkReady(MarkItemsReadyInferred command, [WriteAggregate] Order order)
+    {
+        var events = new EventsToAppend();
+        foreach (var name in command.ItemNames) events.Add(new ItemReady(name));
+
+        return events;
+    }
+
+    // Same for OutgoingMessages: the messages are cascaded, and the endpoint answers 204
+    [WolverinePost("/empty-inferred/outgoing")]
+    public static OutgoingMessages Send(SendInferredOutgoing command)
+    {
+        return [new HttpMessage1(command.Name)];
+    }
+
+    // ...and for any storage action or other side effect
+    [WolverinePost("/empty-inferred/storage-action")]
+    public static IStorageAction<InferredEmptyDoc> Insert(InsertInferredEmptyDoc command)
+    {
+        return Storage.Insert(new InferredEmptyDoc { Id = command.Id, Name = command.Name });
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/Marten/InferredEmptyResponseEndpoints.cs#L37-L65' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inferred_empty_response' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The generated OpenAPI document describes these endpoints with a `204` response and no content, the same as
+`[EmptyResponse]` does. `[EmptyResponse]` keeps working, so existing endpoints don't need to change, and it is still
+the way to say "no body" when the first return value is an event or a message of your own. An ordinary type in the
+first position is still the response body, and anything returned after it is still handled as a cascading message,
+event or side effect:
+
+```cs
+// OrderStatus is the 200 response body, and the events are appended to the Order stream
+[WolverinePost("/empty-inferred/body-first")]
+public static (OrderStatus, Events) MarkReadyWithBody(MarkItemsReadyWithBody command, [WriteAggregate] Order order)
+```
+
+::: info
+Wolverine.HTTP already declined to write these types out as a response body before 7.2. What 7.2 adds is the
+documented guarantee and the tests asserting both the `204` and the OpenAPI document. Before that the rule was
+undocumented, so `[EmptyResponse]` was commonly (and harmlessly) added to such endpoints as a precaution -- you can
+remove it.
+:::
 
 ## The HTTP QUERY Method <Badge type="tip" text="6.17" />
 

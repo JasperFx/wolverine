@@ -666,6 +666,19 @@ public static class EventModelRoles
             if (aggregateType != null) roles.AddWrite(aggregateType, decider.AlwaysEnforceConsistency);
         }
 
+        // GH-6648. Storage.AppendEvents<T>() names the aggregate whose stream it appends to, which is what a
+        // [WriteModel] T parameter told the model before -- without loading T. Read here with the signature, so
+        // AggregatesFor() sees it too. Credited as a write of T, but through AddStreamAppend rather than AddWrite:
+        // like the untyped side effect, it must not turn the chain's OTHER return values (a cascaded message beside
+        // the append) into emitted events.
+        foreach (var created in call.Creates)
+        {
+            if (aggregateOfTypedAppend(created.VariableType) is { } appendedTo)
+            {
+                roles.AddStreamAppend(appendedTo);
+            }
+        }
+
         foreach (var parameter in call.Method.GetParameters())
         {
             var parameterType = parameter.ParameterType;
@@ -956,6 +969,22 @@ public static class EventModelRoles
     private static bool isEventAppendingSideEffect(Type type)
         => type.CanBeCastTo<StartStream>() || type.CanBeCastTo<AppendEvents>();
 
+    /// <summary>
+    ///     The <c>T</c> of an <see cref="AppendEvents{T}" /> return value, else null. GH-6648.
+    /// </summary>
+    private static Type? aggregateOfTypedAppend(Type type)
+    {
+        for (var candidate = type; candidate != null && candidate != typeof(object); candidate = candidate.BaseType)
+        {
+            if (candidate.IsGenericType && candidate.GetGenericTypeDefinition() == typeof(AppendEvents<>))
+            {
+                return candidate.GetGenericArguments()[0];
+            }
+        }
+
+        return null;
+    }
+
     private static bool isUntypedEventCollection(Type type)
     {
         if (type == typeof(IAsyncEnumerable<object>)) return true;
@@ -1037,6 +1066,17 @@ public static class EventModelRoles
         {
             IsEventSourced = true;
             add(aggregateType, consistent ? AggregateKind.ConsistentAggregate : AggregateKind.WriteAggregate);
+        }
+
+        /// <summary>
+        ///     GH-6648. The chain appends to <paramref name="aggregateType" />'s stream through
+        ///     <see cref="AppendEvents{T}" />: a write of that aggregate, but one that leaves
+        ///     <see cref="IsEventSourced" /> alone, as the untyped side effect does.
+        /// </summary>
+        public void AddStreamAppend(Type aggregateType)
+        {
+            AppendsThroughSideEffect = true;
+            add(aggregateType, AggregateKind.WriteAggregate);
         }
 
         public void AddBoundary(Type modelType)

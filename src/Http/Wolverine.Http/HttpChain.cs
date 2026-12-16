@@ -36,31 +36,43 @@ namespace Wolverine.Http;
 
 public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICodeFile, IEndpointNameMetadata, IEndpointSummaryMetadata, IEndpointDescriptionMetadata, IDescribeMyself, IRoutedChain
 {
-    public static bool IsValidResponseType(Type type)
+    /// <summary>
+    ///     Can a value of this type be written out as an HTTP endpoint's response body? False for Wolverine's
+    ///     non-body return types (see <see cref="IsNonBodyReturnType" />): an endpoint whose first return value is
+    ///     one of them answers 204 No Content with no body, exactly as if it were marked
+    ///     <see cref="EmptyResponseAttribute" />.
+    /// </summary>
+    public static bool IsValidResponseType(Type type) => !IsNonBodyReturnType(type);
+
+    /// <summary>
+    ///     GH-6647. Wolverine's own return types that are never an HTTP response body, because the return value
+    ///     pipeline handles them as cascading messages, events to append or side effects:
+    ///     <list type="bullet">
+    ///         <item>
+    ///             anything marked <see cref="IWolverineReturnType" />: <see cref="Wolverine.Persistence.EventSourcing.EventsToAppend" />, the stores'
+    ///             <c>Events</c>, <see cref="OutgoingMessages" />, every <see cref="ISideEffect" /> (which covers every
+    ///             <c>IStorageAction&lt;T&gt;</c>, <c>UnitOfWork&lt;T&gt;</c> and <c>IMartenOp</c>/<c>IPolecatOp</c>/
+    ///             <c>IFisherOp</c>), <see cref="ISendMyself" /> and the rest
+    ///         </item>
+    ///         <item>a collection of side effects (GH-5684): <c>IEnumerable&lt;IMartenOp&gt;</c>, <c>List&lt;IPolecatOp&gt;</c>, ...</item>
+    ///         <item>an untyped collection of cascading messages: <c>IEnumerable&lt;object&gt;</c>, <c>object[]</c></item>
+    ///         <item>
+    ///             an <c>IAsyncEnumerable&lt;T&gt;</c>, which cascades messages unless the endpoint is marked
+    ///             <c>[StreamResponse]</c> (GH-6272)
+    ///         </item>
+    ///     </list>
+    ///     One marker interface rather than a list of types is deliberate: a new non-body return type only has to
+    ///     be an <see cref="IWolverineReturnType" /> (or an <see cref="ISideEffect" />) to be inferred as no body here
+    ///     too. <see cref="IResponseAware" /> types such as <c>UpdatedAggregate</c> are also
+    ///     <see cref="IWolverineReturnType" />s, but a later policy rewrites them into the response they stand for.
+    /// </summary>
+    internal static bool IsNonBodyReturnType(Type type)
     {
-        if (type == typeof(IEnumerable<object>) || type == typeof(object[]))
-        {
-            return false;
-        }
-
-        if (type.CanBeCastTo<IWolverineReturnType>())
-        {
-            return false;
-        }
-
-        // GH-5684. A collection of side effects (IEnumerable<IMartenOp>, List<IPolecatOp>, ...) is executed by its
-        // return action like a single side effect is, never written out as the response body
-        if (type.CanBeCastTo<IEnumerable<ISideEffect>>())
-        {
-            return false;
-        }
-
-        if (type.CanBeCastTo<IAsyncEnumerable<object>>())
-        {
-            return false;
-        }
-
-        return true;
+        return type == typeof(IEnumerable<object>)
+               || type == typeof(object[])
+               || type.CanBeCastTo<IWolverineReturnType>()
+               || type.CanBeCastTo<IEnumerable<ISideEffect>>()
+               || type.CanBeCastTo<IAsyncEnumerable<object>>();
     }
 
     public static readonly Variable[] HttpContextVariables =
