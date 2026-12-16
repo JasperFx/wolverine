@@ -52,8 +52,9 @@ public class send_cancelled_by_shutdown_is_not_a_failure_5286 : IAsyncDisposable
 
     private void theSendFailureShouldBeLoggedAtError()
     {
-        errors.ShouldContain(x => x.Message.StartsWith("Failure trying to send a message batch"));
-        errors.ShouldContain(x => x.Message.StartsWith("Failed to send outgoing envelopes batch"));
+        // GH-6681. Once per failed attempt
+        errors.Where(x => x.Message.StartsWith("Failed to send outgoing envelopes batch")).ShouldHaveSingleItem();
+        errors.ShouldNotContain(x => x.Message.StartsWith("Failure trying to send a message batch"));
     }
 
     [Fact]

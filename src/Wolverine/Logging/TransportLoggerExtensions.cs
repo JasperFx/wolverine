@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Wolverine.ErrorHandling;
 using Wolverine.Transports;
 
 namespace Wolverine.Logging;
@@ -16,6 +17,11 @@ public static class TransportLoggerExtensions
     public const int DiscardedExpiredEventId = 208;
     public const int DiscardedUnknownTransportEventId = 209;
     public const int ListeningStatusChangedEventId = 210;
+
+    /// <summary>
+    /// GH-6681. A sending failure rule took a failed send attempt and its continuation runs
+    /// </summary>
+    public const int SendingFailureRuleAppliedEventId = 211;
     private static readonly Action<ILogger, Uri, Exception?> _circuitBroken;
     private static readonly Action<ILogger, Uri, Exception?> _circuitResumed;
     private static readonly Action<ILogger, string, Guid, Exception?> _discardedExpired;
@@ -29,6 +35,7 @@ public static class TransportLoggerExtensions
     private static readonly Action<ILogger, int, Exception?> _recoveredOutgoing;
     private static readonly Action<ILogger, string, Guid, DateTimeOffset, Exception?> _scheduledJobsQueued;
     private static readonly Action<ILogger, Uri, Exception?> _incomingReceived;
+    private static readonly Action<ILogger, int, string, Guid, Uri, string, string, Exception?> _sendingFailureRuleApplied;
 
     static TransportLoggerExtensions()
     {
@@ -37,6 +44,10 @@ public static class TransportLoggerExtensions
 
         _outgoingBatchFailed = LoggerMessage.Define<Uri>(LogLevel.Error, OutgoingBatchFailedEventId,
             "Failed to send outgoing envelopes batch to {Destination}");
+
+        _sendingFailureRuleApplied = LoggerMessage.Define<int, string, Guid, Uri, string, string>(LogLevel.Information,
+            SendingFailureRuleAppliedEventId,
+            "Send attempt {SendAttempt} of {MessageType}#{EnvelopeId} to {Destination} failed. Sending failure rule on '{Exceptions}': {Action}");
 
         _incomingBatchReceived = LoggerMessage.Define<int, Uri>(LogLevel.Debug, IncomingBatchReceivedEventId,
             "Received {Count} message(s) from {ReplyUri}");
@@ -80,6 +91,17 @@ public static class TransportLoggerExtensions
     public static void OutgoingBatchFailed(this ILogger logger, OutgoingMessageBatch batch, Exception? ex = null)
     {
         _outgoingBatchFailed(logger, batch.Destination, ex);
+    }
+
+    /// <summary>
+    /// GH-6681. Logged once for each envelope a sending failure rule takes, as its continuation runs, with what
+    /// the rule does on this attempt (a custom action's description, "Retry inline", "Discard", ...)
+    /// </summary>
+    internal static void SendingFailureRuleApplied(this ILogger logger, Envelope envelope, Uri destination,
+        SendingFailureRuleMatch match)
+    {
+        _sendingFailureRuleApplied(logger, envelope.SendAttempts, envelope.GetMessageTypeName(), envelope.Id,
+            destination, match.Exceptions, match.Action, null);
     }
 
     public static void IncomingBatchReceived(this ILogger logger, Uri address, IReadOnlyList<Envelope> envelopes)

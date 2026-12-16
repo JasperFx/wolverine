@@ -64,6 +64,44 @@ using var host = await Host.CreateDefaultBuilder()
     }).StartAsync();
 ```
 
+## Checking the Rules with `describe` <Badge type="tip" text="7.2" />
+
+`dotnet run -- describe` has a "Sending Failure Rules" section after "Error Handling". It lists the global rules, then
+every sending endpoint that has its own rules from `ConfigureSending(...)`, as a tree: what the rule matches, then
+what it does on each send attempt. For an endpoint configured like this:
+
+```csharp
+opts.PublishMessage<SubmittedCartData>()
+    .ToKafkaTopic("published-carts")
+    .ConfigureSending(sending => sending.OnException<Exception>()
+        .RetryWithCooldown(100.Milliseconds(), 250.Milliseconds(), 500.Milliseconds())
+        .Then.CustomAction(async (_, lifecycle, _) =>
+        {
+            // Record the failed publication, then take the message out of the outbox
+            await lifecycle.CompleteAsync();
+        }, "Record the cart's failed publication"));
+```
+
+the section looks like this:
+
+```
+── Sending Failure Rules ──────────────────────────────────────────
+An endpoint's own rules (ConfigureSending()) are tried before the global sending failure rules.
+A failure that no rule matches is retried, and trips the circuit breaker as usual.
+
+Sending to kafka://topic/published-carts (published-carts)
+└── Exception is System.Exception
+    ├── Send attempt 1: Retry inline with a delay of 00:00:00.1000000
+    ├── Send attempt 2: Retry inline with a delay of 00:00:00.2500000
+    ├── Send attempt 3: Retry inline with a delay of 00:00:00.5000000
+    ├── Send attempt 4: Record the cart's failed publication
+    └── After that: Move to error queue
+```
+
+When global rules exist too, they are printed first, and each endpoint's title ends with "then the global sending
+failure rules". The description given to `CustomAction(...)` is what appears here, so give it one that says what
+happens.
+
 ## Available Actions
 
 Sending failure policies support the same actions as handler error handling:
@@ -137,6 +175,25 @@ using var host = await Host.CreateDefaultBuilder()
             }, "Notify on send failure");
     }).StartAsync();
 ```
+
+## Logging <Badge type="tip" text="7.2" />
+
+Each failed send attempt is logged once, at `Error`, with the exception: event id 201,
+`Failed to send outgoing envelopes batch to {Destination}`. Before 7.2 the sending agent also logged
+`Failure trying to send a message batch` with the same exception, so every attempt showed up twice.
+
+When a sending failure rule takes a failed attempt, Wolverine logs, at `Information` with event id 211
+(`TransportLoggerExtensions.SendingFailureRuleAppliedEventId`), which rule took it and what it does on that attempt, in
+the rule's own words:
+
+```
+info: Wolverine.Persistence.Durability.DurableSendingAgent[211]
+      Send attempt 4 of SubmittedCartData#0193f6a1-... to kafka://topic/published-carts failed. Sending failure rule on 'Exception is System.Exception': Record the cart's failed publication
+```
+
+That is one line per envelope each time a rule's continuation runs, so a retry logs `Retry inline ...` and a custom
+action logs the description you gave it. A failure that no rule matches logs only the `Error` line, then goes on to the
+usual retry and circuit breaker behavior.
 
 ## Send Attempts Tracking
 
