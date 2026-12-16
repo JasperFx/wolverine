@@ -1429,7 +1429,8 @@ public class CritterStackScenario
     {
         using var step = ScenarioRecorder.Step("Then",
             $"{describeTypes(expected.Select(PartialMatching.ExpectedType).ToArray())} {(expected.Length == 1 ? "is" : "are")} caused");
-        if (!actSucceeded() || !tagsCanBeJudged(expected)) return;
+        // wolverine#6709: what a refused act's handling caused -- an OnCommitFailed compensation's events -- is judged too
+        if (!actCompleted() || !tagsCanBeJudged(expected)) return;
 
         var run = ObjectSetVerification.Verify(LastAct.AllNewEvents.Select(x => x.Data).ToArray(), expected, "event",
             SetMode.Contains, tagsOf(LastAct.AllNewEvents));
@@ -1438,7 +1439,7 @@ public class CritterStackScenario
         fact(run.Succeeded, run.Succeeded
             ? ""
             : string.Join(Environment.NewLine, ObjectSetVerification.Problems(run, "event")) + storesSuffix() + crossTalkSuffix() +
-              causedHint());
+              causedHint() + refusalSuffix());
     }
 
     /// <summary>
@@ -2119,12 +2120,13 @@ public class CritterStackScenario
             return;
         }
 
-        if (!actSucceeded()) return;
+        // wolverine#6709: a refused act's messages are judged too
+        if (!actCompleted()) return;
 
         var sent = LastAct.MessagesSent.OfType<T>().Count();
         cell("sent", sent >= count, count == 1 ? "at least one" : $"at least {count}", sent);
         fact(sent >= count, $"Expected at least {count} message(s) of type {nameOf(typeof(T))} to be sent, but {sent} were." +
-                            (onlyScheduledGuard() is { } guard ? " " + guard : ""));
+                            (onlyScheduledGuard() is { } guard ? " " + guard : "") + refusalSuffix());
     }
 
     // ---- assert: read models -----------------------------------------------------------------
@@ -2505,6 +2507,44 @@ public class CritterStackScenario
             foreach (var store in storesToWaitOn())
                 await diagnosingTimeout(store, text,
                     () => EventStores.WaitForNonStaleProjectionsAsync(store, tenantId, ProjectionTimeout));
+        });
+    }
+
+    /// <summary>
+    /// wolverine#6710. Before a read act -- an HTTP GET, say -- wait for the async daemons the way the read-model steps do,
+    /// so a read of an <c>Async</c> view sees what the specification arranged rather than racing the daemon. Waits on
+    /// the stores <see cref="AfterAsyncDaemonsCatchUpAsync()" /> waits on, for the view's tenant when it has one, and
+    /// renders that step before the read. A store that configures no async projection is not waited on, and when no
+    /// store has one nothing is rendered at all.
+    /// </summary>
+    protected async Task asyncDaemonsCaughtUpBeforeAReadAsync()
+    {
+        IReadOnlyList<IEventStore> stores;
+        try
+        {
+            // bobcat#620: only a store that positively configures no async shard is skipped; one that cannot say is waited on
+            stores = storesToWaitOn().Where(store => EventStoreShards.TryNames(store) is not { Count: 0 }).ToList();
+        }
+        catch (Exception)
+        {
+            // No event store to read: an HTTP read of something else entirely has nothing to wait for
+            return;
+        }
+
+        if (stores.Count == 0) return;
+
+        var text = _tenant is null
+            ? "the async daemons have caught up"
+            : $"the async daemons have caught up for tenant \"{_tenant}\"";
+
+        await inStep(ScenarioRecorder.Step("Given", text), async () =>
+        {
+            foreach (var store in stores)
+            {
+                await diagnosingTimeout(store, text, () => _tenant is null
+                    ? EventStores.WaitForNonStaleProjectionsAsync(store, ProjectionTimeout)
+                    : EventStores.WaitForNonStaleProjectionsAsync(store, _tenant, ProjectionTimeout));
+            }
         });
     }
 
@@ -3024,6 +3064,31 @@ public class CritterStackScenario
 
         return true;
     }
+
+    /// <summary>
+    /// wolverine#6709. <see cref="actSucceeded" /> for a step about what the act's handling caused -- the messages it
+    /// sent, scheduled or handled, the events its cascades appended. A refusal is an answer, not a failure, and a
+    /// refused act may still have caused exactly what the step looks for: an HTTP endpoint's <c>OnCommitFailed</c>
+    /// answers 409 and sends the compensation. So only no act at all, or an act that failed, stops the step; the
+    /// refusal steps judge the refusal itself.
+    /// </summary>
+    protected bool actCompleted()
+    {
+        if (!_state.Acted)
+        {
+            return fail("Expected an act to judge, but no act has run. A step about what the act did needs a When first.");
+        }
+
+        if (LastAct.Error is { } error)
+        {
+            return fail($"The act failed: {describeActFailure(error)}");
+        }
+
+        return true;
+    }
+
+    /// <summary>wolverine#6709. The act's refusal as a sentence's tail, for a step judged in spite of it, or nothing.</summary>
+    protected string refusalSuffix() => LastAct.Refusal is { } r ? $" The act was refused: {r}." : "";
 
     /// <summary>What the act's failure or refusal was, as a sentence's tail, or nothing when it succeeded.</summary>
     protected string failureSuffix()

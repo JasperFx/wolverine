@@ -21,6 +21,10 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
     protected readonly DurabilitySettings _settings;
     private CircuitWatcher? _circuitWatcher;
     private int _failureCount;
+
+    // GH-6708. The timer of a pause a PauseSending rule started, so resuming early can stop it from resuming again
+    // later, in the middle of whatever happens next
+    private CancellationTokenSource? _pause;
     private DateTimeOffset _lastMessageSentAt = DateTimeOffset.UtcNow;
 
     private readonly IWolverineRuntime? _runtime;
@@ -57,6 +61,7 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
         // otherwise it keeps running against a disposed/unreachable destination indefinitely.
         _circuitWatcher?.SafeDispose();
         _circuitWatcher = null;
+        cancelPendingPause();
 
         await _sender.MaybeDisposeAsync().ConfigureAwait(false);
 
@@ -287,9 +292,18 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
 
         _logger.LogInformation("Pausing sending to {Destination} for {PauseTime}", Destination, pauseTime);
 
-        _ = Task.Delay(pauseTime, _settings.Cancellation).ContinueWith(async _ =>
+        // GH-6708. A pause of its own, so ResumeSendingAsync() can call it off. A later pause replaces an earlier one
+        var pause = CancellationTokenSource.CreateLinkedTokenSource(_settings.Cancellation);
+        var previous = Interlocked.Exchange(ref _pause, pause);
+        cancel(previous);
+
+        var token = pause.Token;
+        _ = Task.Delay(pauseTime, token).ContinueWith(async _ =>
         {
-            if (_settings.Cancellation.IsCancellationRequested) return;
+            if (token.IsCancellationRequested) return;
+
+            // This pause is over: nothing is left for ResumeSendingAsync() to call off
+            if (Interlocked.CompareExchange(ref _pause, null, pause) == pause) pause.Dispose();
 
             try
             {
@@ -304,6 +318,46 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
                 await startCircuitWatcherAsync();
             }
         }, TaskScheduler.Default);
+    }
+
+    /// <summary>
+    ///     GH-6708. Resume sending to this destination now, rather than when a <c>PauseSending</c> rule's pause runs out
+    ///     or the circuit watcher's next ping gets through: the pending pause is called off, the agent is unlatched,
+    ///     the circuit watcher is stopped, and what was held back for retry while the agent was latched is sent again.
+    ///     The agent is unlatched before anything is awaited, so a send made right after the call goes straight through
+    ///     even when the call is not awaited. Harmless on an agent that is neither latched nor paused. For a test that
+    ///     made a destination fail on purpose; in production the pause or the circuit watcher resumes the agent
+    /// </summary>
+    public async Task ResumeSendingAsync()
+    {
+        cancelPendingPause();
+        Unlatch();
+
+        await ((ISenderCircuit)this).ResumeAsync(_settings.Cancellation);
+    }
+
+    /// <summary>
+    ///     GH-6708. Whether this agent is latched, paused or still pinging its destination to resume: what
+    ///     <see cref="ResumeSendingAsync" /> undoes
+    /// </summary>
+    internal bool IsPausedOrLatched => Latched || _circuitWatcher != null || _pause is { IsCancellationRequested: false };
+
+    private void cancelPendingPause() => cancel(Interlocked.Exchange(ref _pause, null));
+
+    private static void cancel(CancellationTokenSource? pause)
+    {
+        if (pause == null) return;
+
+        try
+        {
+            pause.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already gone
+        }
+
+        pause.Dispose();
     }
 
     // GH-6528. Under the same lock as the failure path in MarkFailedAsync and the clean up in MarkSuccessAsync, so a
