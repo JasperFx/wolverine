@@ -161,7 +161,7 @@ internal sealed class HttpEventModelSource : IEventModelDefinitionSource
         var methods = chain.HttpMethods.OrderBy(x => x, StringComparer.Ordinal).ToArray();
         var verb = methods.FirstOrDefault() ?? "GET";
         var requestType = chain.RequestType is { } req && req != typeof(void) ? req : null;
-        var resourceType = chain.ResourceType is { } res && res != typeof(void) ? res : null;
+        var resourceType = chain.ResourceType is { } res && res != typeof(void) ? StreamedReadModelOf(res) : null;
 
         return new EventModelSliceSeed(
             (requestType == null ? null : EventModelRoles.DisplayNameFor(requestType)) ?? $"{verb} {route}",
@@ -181,6 +181,39 @@ internal sealed class HttpEventModelSource : IEventModelDefinitionSource
             IsQuery = methods.All(m => m is "GET" or "HEAD"),
             RequiredRoles = RequiredRolesOf(chain)
         };
+    }
+
+    private static readonly string[] _streamingResultNames =
+        ["StreamAggregate`1", "StreamOne`1", "StreamMany`1", "StreamPaged`1", "StreamPagedByCursor`1"];
+
+    private static readonly string[] _streamingResultNamespaces =
+        ["Marten.AspNetCore", "Polecat.AspNetCore", "Fisher.AspNetCore"];
+
+    /// <summary>
+    ///     GH-6671. The read model behind an endpoint's response. A store's streaming result --
+    ///     <c>StreamAggregate&lt;T&gt;</c>, <c>StreamOne&lt;T&gt;</c>, <c>StreamMany&lt;T&gt;</c>,
+    ///     <c>StreamPaged&lt;T&gt;</c> or <c>StreamPagedByCursor&lt;T&gt;</c> from Marten.AspNetCore, Polecat.AspNetCore
+    ///     or Fisher.AspNetCore -- writes T's JSON straight to the response, so the endpoint reads T, exactly as a
+    ///     <c>[ReadModel]</c> or <c>[Entity]</c> parameter of T does. Anything else is returned unchanged.
+    /// </summary>
+    /// <remarks>
+    ///     Matched by name and namespace, not by type: Wolverine.HTTP references none of the three stores'
+    ///     ASP.NET Core packages, the same reason <c>ConditionalRequestRules.AnswersConditionalRequestsItself</c>
+    ///     finds them by shape (GH-6581).
+    /// </remarks>
+    internal static Type StreamedReadModelOf(Type resourceType)
+    {
+        if (!resourceType.IsGenericType || resourceType.IsGenericTypeDefinition) return resourceType;
+
+        var definition = resourceType.GetGenericTypeDefinition();
+        if (!_streamingResultNames.Contains(definition.Name) ||
+            !_streamingResultNamespaces.Contains(definition.Namespace) ||
+            !typeof(Microsoft.AspNetCore.Http.IResult).IsAssignableFrom(resourceType))
+        {
+            return resourceType;
+        }
+
+        return resourceType.GetGenericArguments()[0];
     }
 
     /// <summary>
