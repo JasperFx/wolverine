@@ -174,12 +174,19 @@ public partial class WolverineScenario : CritterStackScenario
     /// Wolverine's persisted envelopes in every message store too (GH-6555). A message scheduled to a local queue is
     /// durable by default, so without this a timer one specification armed stays in the inbox and fires during a later
     /// specification, or a later run, whose act then waits on it. Node records are left alone: the host is running.
+    /// GH-6708: every sending agent to a stubbed endpoint that a simulated send failure latched or paused -- a
+    /// <c>PauseSending</c> sending failure rule's pause above all -- is resumed first, so a specification of a failure
+    /// cannot hold back what the next specification sends. What a destination was set to do
+    /// (<c>SimulateSendFailures</c>, <c>FailSendsTo</c>) is left alone: that is the specification's, or the host's, to restore.
     /// </summary>
     public override async Task ResetAsync(CancellationToken token = default)
     {
         await base.ResetAsync(token);
 
         if (Services.GetService<Wolverine.Runtime.IWolverineRuntime>() is not { } runtime) return;
+
+        await runtime.ResumeSendingAsync();
+
         foreach (var store in await runtime.Stores.FindAllAsync())
         {
             await store.Admin.ClearAllAsync();
@@ -1106,7 +1113,7 @@ public partial class WolverineScenario : CritterStackScenario
 
     private async Task judgeEventuallyCaused(string text, object[] expected)
     {
-        if (!actSucceeded()) return;
+        if (!actCompleted()) return;
 
         if (LastAct.CorrelationId is not { } correlationId)
         {
@@ -1503,7 +1510,7 @@ public partial class WolverineScenario : CritterStackScenario
     {
         using var step = ScenarioRecorder.Step("Then",
             destination is null ? $"{typeof(T).Name} is sent" : $"{typeof(T).Name} is sent to \"{destination}\"");
-        if (!actSucceeded()) return;
+        if (!actCompleted()) return;
 
         var sent = sentOf(typeof(T)).ToArray();
         var matching = sent.Where(x => destinationMatches(x, destination)).ToArray();
@@ -1525,7 +1532,7 @@ public partial class WolverineScenario : CritterStackScenario
     public void ThenMessageSentExternally<T>()
     {
         using var step = ScenarioRecorder.Step("Then", $"{typeof(T).Name} is sent to an external transport");
-        if (!actSucceeded()) return;
+        if (!actCompleted()) return;
 
         var external = sentOf(typeof(T)).Where(x => x.Destination?.Scheme is { } scheme && scheme != "local").ToArray();
         messageFact(external.Length > 0, $"Expected a {typeof(T).Name} to be sent to an external transport.");
@@ -1543,7 +1550,7 @@ public partial class WolverineScenario : CritterStackScenario
         var type = PartialMatching.ExpectedType(expected);
         var (described, inline) = describe([expected is IPartialObject ? expected : unwrap(expected)]);
         using var step = ScenarioRecorder.Step("Then", $"{(inline ? described : nameOf(type))} is sent");
-        if (!actSucceeded()) return;
+        if (!actCompleted()) return;
 
         judgeMessage(expected, sentOf(type).Select(x => x.Message!).ToArray(), "sent",
             scheduledOf(type).Any() ? " (one was SCHEDULED for later: use ThenMessageScheduled)" : "");
@@ -1583,7 +1590,7 @@ public partial class WolverineScenario : CritterStackScenario
     {
         using var step = ScenarioRecorder.Step("Then",
             delay is null ? $"{typeof(T).Name} is scheduled" : $"{typeof(T).Name} is scheduled for {delay}");
-        if (!actSucceeded()) return;
+        if (!actCompleted()) return;
 
         var scheduled = scheduledOf(typeof(T)).ToArray();
         Verdicts.Check("scheduled", scheduled.Length > 0 ? "yes" : "no", "yes");
@@ -1614,7 +1621,7 @@ public partial class WolverineScenario : CritterStackScenario
         var type = PartialMatching.ExpectedType(expected);
         var (described, inline) = describe([expected is IPartialObject ? expected : unwrap(expected)]);
         using var step = ScenarioRecorder.Step("Then", $"{(inline ? described : nameOf(type))} is scheduled");
-        if (!actSucceeded()) return;
+        if (!actCompleted()) return;
 
         judgeMessage(expected, scheduledOf(type).Select(x => x.Message!).ToArray(), "scheduled",
             sentOf(type).Any() ? " (one was SENT within the act: use ThenMessageSent)" : "");
@@ -1637,7 +1644,7 @@ public partial class WolverineScenario : CritterStackScenario
 
         var types = expected.Select(PartialMatching.ExpectedType).ToArray();
         using var step = ScenarioRecorder.Step("Then", $"{describeTypes(types)} {(expected.Length == 1 ? "is" : "are")} scheduled");
-        if (!actSucceeded()) return;
+        if (!actCompleted()) return;
 
         var actual = LastAct.Session is { } session ? scheduledIn(session).Select(x => x.Message!).ToArray() : [];
         var run = ObjectSetVerification.Verify(actual, expected, "message", SetMode.AnyOrder);
@@ -1892,8 +1899,9 @@ public partial class WolverineScenario : CritterStackScenario
     }
 
     // GH-5077: a message expectation that fails says what the act's messages did, and why when its own message never ran
+    // wolverine#6709: the message steps judge a refused act too, and a failure says it was refused
     private bool messageFact(bool condition, string because)
-        => condition || Verdicts.Fail(because + onlyScheduledSuffix() + " " + activitySummary(LastAct));
+        => condition || Verdicts.Fail(because + onlyScheduledSuffix() + refusalSuffix() + " " + activitySummary(LastAct));
 
     // GH-5077: an absence is no evidence when the act's own message was only scheduled -- no handler ran, so nothing it
     // would have done could have happened. Such a step fails instead of passing on nothing

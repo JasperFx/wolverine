@@ -180,26 +180,36 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// the status and the server's exception: no event or message step follows a read to judge it. Outside a Bobcat
     /// recording it throws <see cref="SpecificationFailedException" /> instead, once the act is captured.
     /// </para>
+    /// <para>
+    /// GH-6710. When the host runs async projections, the read first waits for the async daemons to catch up, as
+    /// <c>ThenReadModel</c> does, so a GET of an <c>Async</c> view sees what the specification arranged. The wait renders
+    /// as "the async daemons have caught up" before the read; with no async projection there is no wait and no such step.
+    /// </para>
     /// </remarks>
     [EventModelRole(SliceRole.ReadModel, nameof(T))]
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "GET")]
     [StepText("{T} is read from \"{route}\"")]
-    public Task<T?> WhenReading<T>(string route, params object[] routeValues)
-        => httpRoot.readAsync<T>(route, HttpRoutes.Fill(route, routeValues));
+    public async Task<T?> WhenReading<T>(string route, params object[] routeValues)
+    {
+        await asyncDaemonsCaughtUpBeforeAReadAsync();
+        return await httpRoot.readAsync<T>(route, HttpRoutes.Fill(route, routeValues));
+    }
 
     /// <summary>
     /// GET the endpoint whose ASP.NET Core route name is <paramref name="routeName" /> —
     /// <c>[WolverineGet("/api/appointments/{id}", RouteName = "GetAppointment")]</c> — its template filled with
     /// <paramref name="routeValues" /> in order, as for <see cref="WhenReading{T}" />. The generator resolves a constant
     /// route name to the endpoint's template, so the Query slice carries both the route and the route name.
+    /// GH-6710: waits for the async daemons first, as <see cref="WhenReading{T}" /> does.
     /// </summary>
     [EventModelRole(SliceRole.ReadModel, nameof(T))]
     [EventModelTrigger(ActTrigger.Http, RouteName = nameof(routeName), HttpMethod = "GET")]
     [StepText("{T} is read from route \"{routeName}\"")]
-    public Task<T?> WhenReadingRoute<T>(string routeName, params object[] routeValues)
+    public async Task<T?> WhenReadingRoute<T>(string routeName, params object[] routeValues)
     {
         var template = HttpRoutes.Named(Host, routeName, "GET");
-        return httpRoot.readAsync<T>(template, HttpRoutes.Fill(template, routeValues));
+        await asyncDaemonsCaughtUpBeforeAReadAsync();
+        return await httpRoot.readAsync<T>(template, HttpRoutes.Fill(template, routeValues));
     }
 
     private async Task<T?> readAsync<T>(string template, string url)

@@ -532,7 +532,10 @@ answered it, and a retry with the same key is refused as a duplicate.
 
 **The claim is compensated.** Everywhere else -- a Buffered or Inline endpoint, an HTTP endpoint with no
 transactional middleware, a `[Transactional]` handler on a plain relational message store -- the claim
-is written up front on its own connection, and Wolverine gives it back when the chain fails.
+is written up front on its own connection, and Wolverine gives it back when the chain fails. A cancelled
+execution counts as a failure here too: if the host shuts down, a handler times out, or a gRPC caller cancels
+the call while your handler is running, the claim is still given back. The release doesn't observe the
+execution's `CancellationToken`, so the cancellation that failed the work can't also cancel the release.
 
 HTTP endpoints have a second way to fail on that path, and it is not an exception: a FluentValidation
 400, a `ProblemDetails` returned from a `Validate` method, a 404 from `[WriteAggregate]` on a missing
@@ -551,7 +554,8 @@ the process dies in the middle of your handler, and that's the next section.
 On the compensating path, the claim is already committed before your handler starts, and the only thing that
 gives it back is the release Wolverine runs when the handler fails. If the node is killed outright in the
 middle of your handler -- a pod eviction, an out of memory kill, somebody pulling the plug -- that release
-never runs, and the claim is left sitting in the deduplication table.
+never runs, and the claim is left sitting in the deduplication table. A graceful shutdown is different: the
+cancelled handler fails, and the release runs as usual, so only a hard kill strands the claim.
 
 If you're using the durable inbox, Wolverine isn't going to lose that message, and another node will recover it
 from the inbox and run it again. That recovered copy is the *same* envelope, with the same `Envelope.Id`, as

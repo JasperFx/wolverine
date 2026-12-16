@@ -1713,10 +1713,16 @@ host.SimulateSendFailures(orders);
 // Or every send to it hangs until the sends are restored
 host.SimulateHungSends(orders);
 
-// Sends are accepted again, and hung sends finish as accepted
+// Sends are accepted again, and hung sends finish as accepted. Since 7.2, a sending agent the
+// failures latched or paused (a PauseSending rule) is resumed at once too
 host.RestoreSends(orders);
 host.RestoreAllSends();
+
+// 7.2: resume the paused agents now, without restoring the sends, and wait for them
+await host.ResumeSendingAsync(orders);
 ```
+
+See [a rule that pauses the sender, in a test](/guide/messaging/sending-error-handling#a-rule-that-pauses-the-sender-in-a-test).
 
 Here's the whole outbox recovery under `DurabilityMode.ServerlessWithOutbox` in one test: the inline send fails, the
 outbox row is kept, and a [durability pass](/guide/serverless#the-durability-pass) sends it once the broker is back:
