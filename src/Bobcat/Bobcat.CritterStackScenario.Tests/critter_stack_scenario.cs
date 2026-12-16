@@ -385,6 +385,30 @@ public abstract class critter_stack_scenario<THost>(THost store) where THost : S
     }
 
     [Fact]
+    public async Task the_single_read_model_and_document_steps_infer_their_type_from_a_partial_6673()
+    {
+        var scenario = newScenario();
+        var id = Guid.NewGuid();
+
+        var recording = await Recordings.RecordAsync(async () =>
+        {
+            await scenario.GivenEvents<Wallet>(id, new WalletOpened(id, "Ivy"));
+            await scenario.WhenActing("the wallet is credited", appending(id, new WalletCredited(id, 3)));
+
+            // No type argument: T is the specified type, as GivenReadModel(Specify<T>()) has inferred it since bobcat#619
+            Wallet wallet = await scenario.ThenSingleReadModel(Specifications.Specify<Wallet>().With(x => x.Owner, "Ivy"));
+            wallet.Balance.ShouldBe(3);
+
+            WalletSummary summary = await scenario.ThenSingleDocument(Specifications.Specify<WalletSummary>().With(x => x.Balance, 3m));
+            summary.Credits.ShouldBe(1);
+        });
+
+        recording.GatheredFailures().ShouldBeNull();
+        recording.Lines().ShouldContain(x => x.Contains("the Wallet matches"));
+        recording.Lines().ShouldContain(x => x.Contains("the WalletSummary matches"));
+    }
+
+    [Fact]
     public async Task an_act_that_appends_nothing_and_throws_nothing_is_a_clean_refusal()
     {
         var scenario = newScenario();

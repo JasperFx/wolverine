@@ -163,6 +163,11 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// it is describes a <b>Query</b> slice that reads <typeparamref name="T" />, with the template as its route. Streams
     /// the spec arranged with <c>GivenEvents</c> are setup and stamp nothing. Write the template as a constant, so the
     /// generator can read it.
+    /// <para>
+    /// GH-6673. A 5xx, or an exception the endpoint threw instead of answering, fails this act's own When step, naming
+    /// the status and the server's exception: no event or message step follows a read to judge it. Outside a Bobcat
+    /// recording it throws <see cref="SpecificationFailedException" /> instead, once the act is captured.
+    /// </para>
     /// </remarks>
     [EventModelRole(SliceRole.ReadModel, nameof(T))]
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "GET")]
@@ -186,7 +191,7 @@ public partial class WolverineHttpScenario : WolverineScenario
     private async Task<T?> readAsync<T>(string template, string url)
     {
         // The step reads as the template, which says which endpoint; the filled URL is in the HTTP exchange report
-        await sendAsync("GET", null, null, url, $"{typeof(T).Name} is read from \"{template}\"", null);
+        await sendAsync("GET", null, null, url, $"{typeof(T).Name} is read from \"{template}\"", null, read: true);
         return await readResponseAsync<T>();
     }
 
@@ -213,11 +218,14 @@ public partial class WolverineHttpScenario : WolverineScenario
             $"{{0}} {phrase} \"{url.Replace("{", "{{").Replace("}", "}}")}\"", configure);
     }
 
+    // read: GH-6673, a read act (WhenReading) that the server failed fails its own When step, since nothing after it
+    // judges the act the way the event and message steps do
     private async Task sendAsync(string verb, object? command, object? built, string route, string step,
-        Action<Scenario>? configure)
+        Action<Scenario>? configure, bool read = false)
     {
         LastResponse = null;
         string? responseBody = null;
+        string? readFailure = null;
 
         // GH-4931: the endpoint's own commits have no envelope; anything it cascades does
         NextActDispatchesNoMessage();
@@ -256,7 +264,17 @@ public partial class WolverineHttpScenario : WolverineScenario
 
         Func<ActOutcome, Task<ActOutcome>> complete = async outcome =>
         {
-            if (LastResponse is null) return outcome;
+            if (LastResponse is null)
+            {
+                // GH-6673: the endpoint's exception reached the in-memory server instead of becoming a 500
+                if (read && outcome.Error is { } thrown)
+                {
+                    readFailure = $"The read failed: {verb} {route} threw instead of answering — {serverFailure(thrown, null)}";
+                    if (Verdicts.Recording) Verdicts.Fail(readFailure);
+                }
+
+                return outcome;
+            }
 
             var status = LastResponse.Context.Response.StatusCode;
             responseBody = await LastResponse.ReadAsTextAsync();
@@ -270,15 +288,29 @@ public partial class WolverineHttpScenario : WolverineScenario
                     ActCorrelationId);
             }
 
-            return status switch
+            if (status is >= 200 and < 300) return outcome;
+            if (status is >= 400 and < 500) return outcome with { Refusal = $"{status}: {ReadableBody(responseBody)}" };
+
+            // A redirect or an informational status is neither an answer nor a server failure
+            if (status < 500)
             {
-                >= 200 and < 300 => outcome,
-                >= 400 and < 500 => outcome with { Refusal = $"{status}: {ReadableBody(responseBody)}" },
-                _ => outcome with
+                return outcome with
                 {
                     Error = outcome.Error ?? new SpecificationFailedException($"{verb} {route} answered {status}: {responseBody}")
-                }
-            };
+                };
+            }
+
+            // GH-6673: the server's exception, not the whole response body and the stack trace a development-mode body carries
+            var failure = $"{verb} {route} answered {status} — {serverFailure(outcome.Error, responseBody)}";
+
+            // GH-6673: a read's When step fails on it, rather than showing a ✓ beside a status of 500
+            if (read)
+            {
+                readFailure = $"The read failed: {failure}";
+                if (Verdicts.Recording) Verdicts.Fail(readFailure);
+            }
+
+            return outcome with { Error = outcome.Error ?? new SpecificationFailedException(failure) };
         };
 
         if (command is null) await ActAsync(step, dispatch, complete);
@@ -287,6 +319,10 @@ public partial class WolverineHttpScenario : WolverineScenario
         // GH-6655: which act was an HTTP call, so a refusal step after one whose endpoint threw before it answered
         // names the exception rather than saying no HTTP call was made
         _httpAct = LastAct;
+
+        // GH-6673: outside a recording there is no step to fail, so the read throws -- after the act is captured, so
+        // LastAct and the response still say what happened
+        if (readFailure is not null && !Verdicts.Recording) throw new SpecificationFailedException(readFailure);
     }
 
     private ActOutcome? _httpAct;
@@ -482,10 +518,12 @@ public partial class WolverineHttpScenario : WolverineScenario
     }
 
     // GH-6655: the endpoint's own exception when the tracked session captured it, else what the response body says
-    private string serverFailure()
-        => LastAct.Error is { } error and not SpecificationFailedException
+    private string serverFailure() => serverFailure(LastAct.Error, httpRoot._lastResponseBody);
+
+    private static string serverFailure(Exception? error, string? body)
+        => error is not null and not SpecificationFailedException
             ? $"the server failed: {ExceptionChain.Describe(error)}"
-            : ServerFailure(httpRoot._lastResponseBody);
+            : ServerFailure(body);
 
     /// <summary>
     /// GH-6655. A 5xx response body as a step's failure reads it: the server's exception and its inner exceptions, one

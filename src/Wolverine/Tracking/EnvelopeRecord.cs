@@ -16,6 +16,8 @@ public class EnvelopeRecord
         Exception = exception;
         MessageEventType = eventType;
         AttemptNumber = envelope?.Attempts ?? 0;
+        // GH-6673: read now, so only the records made after the handler stopped carry it
+        StoppedBecause = envelope?.StoppedBecause;
 
         WasScheduled = envelope?.IsScheduledForLater(DateTimeOffset.UtcNow) ?? false;
 
@@ -68,6 +70,12 @@ public class EnvelopeRecord
     public MessageEventType MessageEventType { get; private set; }
 
     public int AttemptNumber { get; }
+
+    /// <summary>
+    /// GH-6673. Why the envelope's handler stopped before it ran -- a required entity it loads was not found -- when it
+    /// had stopped by the time this record was made. A MessageSucceeded record that carries one was a stop, not a run
+    /// </summary>
+    internal string? StoppedBecause { get; }
 
     public bool IsComplete { get; internal set; }
     public string? ServiceName { get; set; }
