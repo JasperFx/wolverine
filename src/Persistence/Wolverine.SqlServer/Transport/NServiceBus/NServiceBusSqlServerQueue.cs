@@ -80,6 +80,13 @@ public class NServiceBusSqlServerQueue : Endpoint, IBrokerQueue
     internal bool ReceivesInTransaction => UseReceiveTransaction && Mode == EndpointMode.Inline;
 
     /// <summary>
+    ///     GH-6700. Only a receive transaction leaves the message to be received again: the row stays in the table,
+    ///     locked, until the handler is done, and a failure or a crash rolls it back. Without one the listener pops the
+    ///     row with an autocommitted delete, and a crash mid-handler loses the message.
+    /// </summary>
+    internal override bool RedeliversUnacknowledged => ReceivesInTransaction;
+
+    /// <summary>
     ///     How often to poll for new messages when the queue is idle. If null, falls back to
     ///     DurabilitySettings.ScheduledJobPollingTime (default 5s).
     /// </summary>
