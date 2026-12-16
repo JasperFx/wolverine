@@ -908,6 +908,32 @@ acknowledges after handling shows `acks after handling` on its line:
 `observed listener rabbitmq://queue/carts: Inline, no inbox, acks after handling, sequential`. `event-model` writes the observations and the inference on the model's `messages`
 array, and the Event Model canvas (event-model-vue 0.25) draws them as badges on each message card.
 
+A message the application only publishes is observed by its sending end alone <Badge type="tip" text="7.2" />. Which
+messages are observed: every message a handler here handles, every message a derived slice visibly publishes, every
+message a publishing rule names (`opts.PublishMessage<T>().To...()`, `opts.PublishMessage(typeof(T))`), and every message
+the declared Event Model names, with `model.Message<T>()` or as what a declared slice `Publishes<T>()`. So an integration
+contract routed like this, published from an `OutgoingMessages` and handled nowhere in the application, has its declared
+`AtLeastOnce` checked against the outbox:
+
+```cs
+opts.PublishMessage<RoomBookedV1>().ToKafkaTopic("room-booked").PublishRawJson().UseDurableOutbox();
+opts.MessagePartitioning.ByPropertyNamed(nameof(RoomBookedV1.BookingId));
+```
+
+```
+Messages (delivery and ordering: declared, then as built)
+  RoomBookedV1: AtLeastOnce, ordered by BookingId
+    inferred AtLeastOnce, ordered by BookingId
+    observed sender kafka://topic/room-booked: Durable, outbox, redelivers, ordered by BookingId
+```
+
+Before 7.2 it showed `nothing observed`. Keyed by a function instead, `ByMessage<RoomBookedV1>(x => x.BookingId.ToString())`,
+the sender reads `ordered by key`, since the member a function reads has no name, and a declared `OrderedBy(x => x.BookingId)`
+is not reported as a disagreement. A rule that names no type -- `PublishAllMessages()`, a namespace or an assembly --
+and a broker routing convention (`UseConventionalRouting()`) route the messages something else names, so a declared message
+they route is observed too. A declared message nothing routes and nothing handles still shows `nothing observed`. All of
+it works on a host that was never started.
+
 A message nobody declared is never a disagreement, but one case gets a question: a slice that appends events **and**
 publishes or sends a message with no declared delivery guarantee gets the standard `Question`, `Must CartPublished
 commit with the slice's events? Declare its delivery guarantee: ...`. If the events commit and the message is lost, or
@@ -1450,6 +1476,37 @@ model.Automation(nameof(ArchiveItem))
 This works when both handlers are methods of one class, too. Nothing is claimed when two automations hear `T`, or
 when `T`'s handler publishes the commands of several automations. A specification that acts by receiving `T` links
 to the automation, because no slice handles `T` as its command any more.
+
+The automation need not be named for its command <Badge type="tip" text="7.2" />. The command an automation issues is a
+join of its own, tried straight after the handler type and before the event it hears: the handler of `C` takes the
+automation's name, and then the automation claims the handler of each event it hears. That holds however the command
+decides -- against an aggregate with `Against<T>()`, through a DCB decider model with `Decides<T>().ByTag<TTag>(...)`, or by
+appending what it emits -- and for an automation that hears several events, which claims a handler of each:
+
+```cs
+// CheckedOutHandler.Handle(CheckedOut) issues SettleFolio; SettleFolioHandler.Handle(SettleFolio) decides
+model.Automation("FolioSettler")
+    .On<CheckedOut>()
+    .Command<SettleFolio>()
+    .Decides<SettlementDecision>().ByTag<BookingId>(nameof(SettleFolio.BookingId))
+    .Emits<FolioSettled>().TaggedBy<BookingId>();
+
+// AvailabilityMaintainerAutomationHandler handles both events; RollAvailabilityHandler decides
+model.Automation("AvailabilityMaintainer")
+    .On<BookingWindowExtended>()
+    .On<RoomAdded>()
+    .Command<RollAvailability>()
+    .Decides<RollAvailabilityDecision>().ByTag<RoomNumber>(nameof(RollAvailability.RoomNumber))
+    .Emits<AvailabilityRolled>().TaggedBy<RoomNumber>();
+```
+
+Before 7.2 the first of these gave the automation's name to `CheckedOutHandler`, left `SettleFolioHandler` as a stray
+`(no chapter)` slice named `SettleFolio`, and reported `SourceDisagreement: CommandType: ... claims CheckedOut; ... claims
+SettleFolio`. The second left both of its event handlers stray. Now each reads as the one slice the board declares, with
+the command's handler as its `handled by:` and the event handlers as its additional entry points, which is what
+`describe-event-model` shows straight after `scaffold` writes the two handlers. A command that two automations issue, or
+that a `Command<C>()` slice declared beside the automation handles, is left to the other joins: the scaffold writes its
+handler for that slice, not for the automation.
 
 A declared `Query<T>()` over HTTP also joins the GET at its route <Badge type="tip" text="7.2" />. `Query<CartItems>()` is
 named `GetCartItems`, and the endpoint `scaffold` writes for it is a GET at `/api/cart-items/{id}`, which Wolverine.HTTP
