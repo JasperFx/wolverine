@@ -1491,7 +1491,7 @@ report:
 
 ```csharp
 // TODO: inferred: decides against Appointment -- a guess on the model. Decide it, then delete .Inferred()
-throw new NotImplementedException("TODO: ConfirmAppointment -- return new AppointmentConfirmed(...); or null to record nothing");
+throw new NotImplementedException("TODO: ConfirmAppointment -- return new AppointmentConfirmed(...);");
 ```
 
 With `--json` each notice carries its `code` and `kind: Warning`. When the code already agrees with a guess, the message
