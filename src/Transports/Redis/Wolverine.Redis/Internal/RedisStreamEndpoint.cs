@@ -109,6 +109,10 @@ public class RedisStreamEndpoint : Endpoint<IRedisEnvelopeMapper, RedisEnvelopeM
     /// </summary>
     protected override bool supportsNativeAck => true;
 
+    // GH-6682 (jasperfx#1442): an unacknowledged entry stays pending, but comes back only when a consumer runs
+    // XAUTOCLAIM, which EnableAutoClaim() turns on
+    internal override bool RedeliversUnacknowledged => AutoClaimEnabled;
+
     /// <summary>
     /// Maximum number of messages to read in a single batch from Redis Stream (XREADGROUP / XAUTOCLAIM count).
     /// Defaults to 10, or to twice the number of concurrently-busy lanes when this endpoint is in

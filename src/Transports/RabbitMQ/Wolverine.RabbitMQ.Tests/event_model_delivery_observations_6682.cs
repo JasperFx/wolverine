@@ -63,8 +63,30 @@ public class event_model_delivery_observations_6682
     private static HotspotDescriptor[] disagreements(EventModelDescriptor model)
         => model.Hotspots.Where(x => x.MessageDisagreement == MessageDisagreement.Delivery).ToArray();
 
+    private static MessageEndpointObservation listener(EventModelDescriptor model)
+        => shipped(model).Observations.Single(x => x.Side == MessageEndpointSide.Listener);
+
     [Fact]
-    public async Task at_most_once_matches_an_inline_sender_and_listener()
+    public async Task at_most_once_matches_an_inline_sender_and_a_buffered_listener()
+    {
+        var model = await describe(opts =>
+            {
+                // A queue is one endpoint for both sides, so a sender and a listener in different modes use two
+                opts.PublishMessage<OrderShipped>().ToRabbitQueue("outgoing-shipments").SendInline();
+                opts.ListenToRabbitQueue("shipments").BufferedInMemory().DefaultIncomingMessage<OrderShipped>();
+            },
+            m => m.Message<OrderShipped>().Delivery(DeliveryGuarantee.AtMostOnce));
+
+        // A buffered listener acknowledges on receipt, so RabbitMQ never hands the message over again
+        listener(model).AcknowledgesAfterHandling.ShouldBeFalse();
+        shipped(model).InferredGuarantee.ShouldBe(DeliveryGuarantee.AtMostOnce);
+        model.Hotspots.Where(x => x.MessageDisagreement != null).ShouldBeEmpty();
+    }
+
+    // jasperfx#1442: an inline RabbitMQ listener acks only once the handler is done, and RabbitMQ requeues what a closed
+    // channel left unacknowledged, so the listener is at-least-once on its side without an inbox
+    [Fact]
+    public async Task an_inline_rabbit_listener_acknowledges_after_handling()
     {
         var model = await describe(opts =>
             {
@@ -75,11 +97,89 @@ public class event_model_delivery_observations_6682
 
         shipped(model).Describe().ShouldBe([
             "OrderShipped: AtMostOnce, sequential",
-            "inferred AtMostOnce, sequential",
+            // The mixed case names both ends: one can lose it, the other can hand it over twice
+            $"inferred FireAndForget, sequential (the sender on {Queue} is inline; the listener on {Queue} may handle it twice when the broker redelivers it)",
             $"observed sender {Queue}: Inline, no outbox, no redelivery",
-            $"observed listener {Queue}: Inline, no inbox, sequential"
+            $"observed listener {Queue}: Inline, no inbox, acks after handling, sequential"
         ]);
-        model.Hotspots.Where(x => x.MessageDisagreement != null).ShouldBeEmpty();
+
+        // An inline send can be lost and the broker can redeliver: the mixed case is FireAndForget, not AtMostOnce
+        disagreements(model).Single().Text.ShouldStartWith(
+            "Delivery of OrderShipped: declared AtMostOnce, but the configuration delivers FireAndForget");
+        ScaffoldDeliveryNotices.For(model).Select(x => x.Message).ShouldContain(
+            $"to deliver OrderShipped AtMostOnce, the listener on {Queue} acknowledges after handling on a broker that redelivers, so a crash hands OrderShipped over again: it needs .BufferedInMemory(), which acknowledges on receipt. The scaffold changes no configuration.");
+    }
+
+    [Fact]
+    public async Task a_native_ack_rabbit_listener_acknowledges_after_handling_and_its_guard_is_not_de_duplication()
+    {
+        var model = await describe(opts =>
+            {
+                opts.Services.AddSingleton<IMessageStore>(new DescribedMessageStore());
+                // A queue is one endpoint for both sides, so a sender and a listener in different modes use two
+                opts.PublishMessage<OrderShipped>().ToRabbitQueue("outgoing-shipments").UseDurableOutbox();
+                // A native-ack listener gets the in-memory idempotency guard by default; it keys on the envelope id
+                opts.ListenToRabbitQueue("shipments").ProcessInParallelWithNativeAcks().DefaultIncomingMessage<OrderShipped>();
+            },
+            m => m.Message<OrderShipped>().Delivery(DeliveryGuarantee.AtLeastOnce));
+
+        listener(model).AcknowledgesAfterHandling.ShouldBeTrue();
+        listener(model).Deduplicated.ShouldBeFalse();
+        shipped(model).InferredGuarantee.ShouldBe(DeliveryGuarantee.AtLeastOnce);
+        disagreements(model).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task at_least_once_matches_the_outbox_and_an_inline_rabbit_listener_without_an_inbox()
+    {
+        var model = await describe(opts =>
+            {
+                opts.Services.AddSingleton<IMessageStore>(new DescribedMessageStore());
+                // A queue is one endpoint for both sides, so a sender and a listener in different modes use two
+                opts.PublishMessage<OrderShipped>().ToRabbitQueue("outgoing-shipments").UseDurableOutbox();
+                opts.ListenToRabbitQueue("shipments").ProcessInline().DefaultIncomingMessage<OrderShipped>();
+            },
+            m => m.Message<OrderShipped>().Delivery(DeliveryGuarantee.AtLeastOnce));
+
+        shipped(model).InferredGuarantee.ShouldBe(DeliveryGuarantee.AtLeastOnce);
+        disagreements(model).ShouldBeEmpty();
+        ScaffoldDeliveryNotices.For(model).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task effectively_once_matches_an_acking_listener_under_require_deduplication_id()
+    {
+        var model = await describe(opts =>
+            {
+                opts.Services.AddSingleton<IMessageStore>(new DescribedMessageStore());
+                // A queue is one endpoint for both sides, so a sender and a listener in different modes use two
+                opts.PublishMessage<OrderShipped>().ToRabbitQueue("outgoing-shipments").UseDurableOutbox();
+                opts.ListenToRabbitQueue("shipments").ProcessInline().DefaultIncomingMessage<OrderShipped>();
+                opts.Policies.RequireDeduplicationId(chain => chain.MessageType == typeof(OrderShipped));
+            },
+            m => m.Message<OrderShipped>().Delivery(DeliveryGuarantee.EffectivelyOnce));
+
+        listener(model).Deduplicated.ShouldBeTrue();
+        shipped(model).InferredGuarantee.ShouldBe(DeliveryGuarantee.EffectivelyOnce);
+        disagreements(model).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task an_inline_sender_into_the_inbox_is_fire_and_forget()
+    {
+        var model = await describe(opts =>
+            {
+                opts.Services.AddSingleton<IMessageStore>(new DescribedMessageStore());
+                // A queue is one endpoint for both sides, so a sender and a listener in different modes use two
+                opts.PublishMessage<OrderShipped>().ToRabbitQueue("outgoing-shipments").SendInline();
+                opts.ListenToRabbitQueue("shipments").UseDurableInbox().DefaultIncomingMessage<OrderShipped>();
+            },
+            m => m.Message<OrderShipped>().Delivery(DeliveryGuarantee.AtMostOnce));
+
+        // The inline send can be lost and the inbox can hand it over twice: neither AtMostOnce nor AtLeastOnce
+        shipped(model).InferredGuarantee.ShouldBe(DeliveryGuarantee.FireAndForget);
+        disagreements(model).Single().Text.ShouldStartWith(
+            "Delivery of OrderShipped: declared AtMostOnce, but the configuration delivers FireAndForget");
     }
 
     [Fact]
@@ -113,7 +213,7 @@ public class event_model_delivery_observations_6682
 
         ScaffoldDeliveryNotices.For(model).Select(x => x.Message).ShouldBe([
             $"to deliver OrderShipped AtLeastOnce, the sender needs .UseDurableOutbox() on the subscriber rule that sends it to {Queue}, or opts.Policies.UseDurableOutboxOnAllSendingEndpoints(); the durable outbox is a choice to make with your team, not a default. The scaffold changes no configuration.",
-            $"to deliver OrderShipped AtLeastOnce, the listener needs .UseDurableInbox() on the listener {Queue}, or opts.Policies.UseDurableInboxOnAllListeners(); the durable inbox is a choice to make with your team, not a default. The scaffold changes no configuration."
+            $"to deliver OrderShipped AtLeastOnce, the listener needs .UseDurableInbox() on the listener {Queue}, or opts.Policies.UseDurableInboxOnAllListeners(); on a broker that redelivers what is not acknowledged, .ProcessInline() also keeps it, since it acknowledges only after handling. Either is a choice to make with your team, not a default. The scaffold changes no configuration."
         ]);
     }
 }

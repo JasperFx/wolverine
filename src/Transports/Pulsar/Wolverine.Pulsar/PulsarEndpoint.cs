@@ -274,6 +274,10 @@ public class PulsarEndpoint : Endpoint<IPulsarEnvelopeMapper, PulsarEnvelopeMapp
     /// </summary>
     protected override bool supportsNativeAck => true;
 
+    // GH-6682 (jasperfx#1442): a subscription redelivers what it has not acknowledged. Not a hot-tail Reader, which has
+    // no cursor, nor a non-persistent topic, which keeps nothing for a consumer that went away
+    internal override bool RedeliversUnacknowledged => !IsHotTail && IsPersistent;
+
     /// <summary>
     /// GH-4047. The two ways a Pulsar endpoint can be configured into a state where native acks cannot deliver the
     /// no-loss guarantee. Both are checked after Compile() rather than in the <see cref="Endpoint.Mode"/> setter,

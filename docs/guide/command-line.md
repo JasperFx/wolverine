@@ -773,7 +773,8 @@ confirm it`), and code that disagrees says to correct it.
 ### Delivery guarantees and ordering <Badge type="tip" text="7.2" />
 
 <!-- Jeremy to review -->
-A model can say how each message type must be delivered and in what order (JasperFx 3.29, jasperfx#1438). The
+A model can say how each message type must be delivered and in what order (JasperFx 3.29, jasperfx#1438; the
+semantics below are JasperFx 3.29.1's, jasperfx#1442). The
 declaration is per message type, at model level, so every slice that publishes or handles the type inherits it:
 
 ```csharp
@@ -802,7 +803,8 @@ and its listener.
 | The endpoint's mode: `Durable`, `BufferedInMemory`, `Inline` (`NativeAck` reads as `Inline`, since the broker holds the delivery) | `Durability`: `Durable`, `Buffered`, `Inline` |
 | A durable sender with a message store, so `UseDurableOutbox()`, `opts.Policies.UseDurableOutboxOnAllSendingEndpoints()` or `UseDurableLocalQueues()` with persistence configured | sender `UsesOutbox` |
 | A durable listener with a message store: `UseDurableInbox()`, `opts.Policies.UseDurableInboxOnAllListeners()`, `UseDurableLocalQueues()` | listener `UsesInbox` |
-| `[Deduplicated]` on the handler (logical de-duplication), or an in-memory idempotency guard on a non-durable listener | listener `Deduplicated` |
+| `ProcessInline()` or `ProcessInParallelWithNativeAcks()` on a broker that delivers again what isn't acknowledged, so the listener acknowledges only after the handler is done (see the table below). Never a local queue or TCP | listener `AcknowledgesAfterHandling` |
+| `[Deduplicated]` on the handler, or `opts.Policies.RequireDeduplicationId(...)` with a filter that matches its handler: logical de-duplication by a business id, and nothing else | listener `Deduplicated` |
 | A durable sender (the outbox sends again what was not acknowledged); an inline sender with a sending failure rule that retries | sender `Redelivers` |
 | A durable or native-ack listener, or an error policy that retries or requeues the message (`RetryTimes`, `RetryWithCooldown`, `ScheduleRetry`, `Requeue`, `MaximumAttempts` above 1), on the chain or globally | listener `Redelivers` |
 | `PartitionProcessingByGroupId(...)` on the listener, with a message partitioning rule that groups the message by a member (`ByPropertyNamed`, inferred grouping, `ByMessage<T>()` with an unnamed key, `ByTenantId()`) | listener `Ordering = OrderedBy`, `OrderingKey` |
@@ -810,36 +812,78 @@ and its listener.
 | Any other listener | listener `Ordering = Unordered` |
 | A Kafka topic, which keys each record by the envelope's group id, and a partitioned topology (`PublishToPartitionedLocalMessaging`, `GlobalPartitioned`) | sender `Ordering = OrderedBy` with the partitioning rule's member, else `Unordered` |
 
+Which broker listeners acknowledge after handling, in `ProcessInline()` or native-ack mode:
+
+| Transport | `AcknowledgesAfterHandling` |
+| --- | --- |
+| Kafka | yes: every `CommitOffsets(...)` mode commits only finished records, and the consumer group reads the rest again. Not a `TailFromLatest()` listener, nor one whose consumer options turn on Kafka's own auto-commit with automatic offset storage |
+| RabbitMQ | yes for a classic or quorum queue: Wolverine acks manually and RabbitMQ requeues what a closed channel left unacknowledged. Not a stream |
+| Azure Service Bus | yes: Wolverine receives in `PeekLock` mode, and a message whose lock runs out is delivered again |
+| Amazon SQS | yes: a message is deleted once it is handled, and reappears when its visibility timeout runs out |
+| NATS | yes with JetStream (explicit acks, redelivered after `AckWait`); no for core NATS |
+| Pulsar | yes on a persistent topic; no for `TailFromLatest()`, which reads through a `Reader` with no cursor |
+| GCP Pub/Sub | yes: a message comes back when its ack deadline passes |
+| Redis Streams | only with `EnableAutoClaim()`, since an unacknowledged entry comes back only through `XAUTOCLAIM` |
+| Local queues, TCP, MQTT, SignalR, database queues and every other endpoint | no |
+
+A buffered listener acknowledges on receipt, so it never acknowledges after handling, whatever the broker. Whether an
+endpoint retries in the process (`Redelivers`) is a separate fact: a retry inside the process does nothing for a message
+a crash takes with it.
+
 A durable endpoint in an application with no message persistence uses neither the outbox nor the inbox, and is reported
-that way. The durable inbox's own check of the message id is not reported as de-duplication: it catches the same
-delivery arriving again, not the same business message sent twice, so only `[Deduplicated]` takes a durable listener to
-`EffectivelyOnce`. An in-memory idempotency guard is reported as de-duplication, but only on a listener that isn't
-durable, which never delivers more than `AtMostOnce`. Sequential processing is per node: across a cluster, only a listener pinned to one node with
+that way. Only explicit de-duplication is reported as `Deduplicated`: `[Deduplicated]` on the handler, or
+`opts.Policies.RequireDeduplicationId(...)`. The durable inbox's own check of the message id and the
+[in-memory idempotency guard](/guide/messaging/listeners#in-memory-idempotency-guard) both key on the envelope id, so they
+catch the same delivery arriving again, not the same business message sent twice, and neither counts. There is no
+`[Idempotent]` marker either: an idempotent handler is what `AtLeastOnce` asks of you, and it never makes a route
+`EffectivelyOnce`. Sequential processing is per node: across a cluster, only a listener pinned to one node with
 `ListenWithStrictOrdering()` keeps one sequence.
 
-JasperFx infers the guarantee and ordering the application delivers as built from those observations. Durable outbox
-and durable inbox give `AtLeastOnce`, and de-duplication on top gives `EffectivelyOnce`; an inline sender that does not
-redeliver, with listeners that don't retry, gives `AtMostOnce`; a buffered end gives `FireAndForget`. When the ends
-disagree, the weakest link decides, and a note names it. A guarantee is a decision rather than a floor, so a stronger
-configuration still disagrees with a weaker declaration: a declared `AtMostOnce` on a durable endpoint may be handled
-twice. The one exception is `EffectivelyOnce`, which keeps a declared `AtLeastOnce`. A declaration the inference does not
+JasperFx infers the guarantee and ordering the application delivers as built from those observations, asking two
+questions of every end: can a crash lose the message here, and can this end deliver it twice? A durable sender with the
+outbox can't lose it, and neither can a durable listener with the inbox or a listener that acknowledges after handling;
+every one of them can hand it over twice. So:
+
+- the durable outbox, with the durable inbox or an acknowledging listener on the other end, gives `AtLeastOnce`, and
+  de-duplication on every listener on top gives `EffectivelyOnce`;
+- an inline sender that does not redeliver, with listeners that don't retry and that nothing redelivers to (a buffered
+  listener, which acknowledges on receipt, or an inline one with no broker behind it), gives `AtMostOnce`;
+- anything else gives `FireAndForget`, including the mixed case of an end that can lose the message on a route where
+  another can deliver it twice: the outbox into an inline listener that nothing redelivers to, or an inline sender into
+  the inbox or an acknowledging listener.
+
+When the ends disagree, a note names the ends that held the route down. A guarantee is a floor, the least the design
+needs, so a configuration that delivers more keeps it:
+
+| Declared | Kept by |
+| --- | --- |
+| `FireAndForget` | anything |
+| `AtMostOnce` | `AtMostOnce` only |
+| `AtLeastOnce` | `AtLeastOnce`, `EffectivelyOnce` |
+| `EffectivelyOnce` | `EffectivelyOnce` |
+
+The exception is `AtMostOnce`, a promise that the message is never handled twice: every stronger guarantee gets its
+strength by redelivering, so a declared `AtMostOnce` on a durable route, or behind an acknowledging listener, disagrees.
+A declared `FireAndForget` on a durable route is not a disagreement; `describe-event-model` still prints the inferred
+`AtLeastOnce` beside it, so the cost of the stronger route stays visible. A declaration the inference does not
 keep is a `SourceDisagreement` hotspot on the model, marked as a delivery or an ordering disagreement, and `describe-event-model`
 prints it with the model's other hotspots. A new **Messages** section then shows each message: its declaration, what
 the configuration delivers as built, and one line per observed endpoint. For a message declared `AtLeastOnce` on a
 buffered local queue:
 
 ```
-! SourceDisagreement: Delivery of CartPublished: declared AtLeastOnce, but the configuration delivers FireAndForget: observed sender local://shopping.cartpublished/: Buffered, no outbox; listener local://shopping.cartpublished/: Buffered, no inbox, unordered
+! SourceDisagreement: Delivery of CartPublished: declared AtLeastOnce, but the configuration delivers FireAndForget: the sender on local://shopping.cartpublished/ is buffered
 
 Messages (delivery and ordering: declared, then as built)
   CartPublished: AtLeastOnce
-    inferred FireAndForget, unordered
+    inferred FireAndForget, unordered (the sender on local://shopping.cartpublished/ is buffered)
     observed sender local://shopping.cartpublished/: Buffered, no outbox
     observed listener local://shopping.cartpublished/: Buffered, no inbox, unordered
 ```
 
-When only one end is weak, the hotspot names it instead of listing every endpoint: `the sender on
-rabbitmq://queue/carts is buffered`. `event-model` writes the observations and the inference on the model's `messages`
+The buffered sender can lose the message and send it again, so it is the end the note names. A listener that
+acknowledges after handling shows `acks after handling` on its line:
+`observed listener rabbitmq://queue/carts: Inline, no inbox, acks after handling, sequential`. `event-model` writes the observations and the inference on the model's `messages`
 array, and the Event Model canvas (event-model-vue 0.25) draws them as badges on each message card.
 
 A message nobody declared is never a disagreement, but one case gets a question: a slice that appends events **and**
@@ -1588,7 +1632,7 @@ the scaffold prints a `⚠ WARN` notice with the exact configuration line that w
 
 ```
 ⚠ WARN CartPublished: to deliver CartPublished AtLeastOnce, the sender needs .UseDurableOutbox() on the subscriber rule that sends it to rabbitmq://queue/carts, or opts.Policies.UseDurableOutboxOnAllSendingEndpoints(); the durable outbox is a choice to make with your team, not a default. The scaffold changes no configuration.
-⚠ WARN CartPublished: to deliver CartPublished AtLeastOnce, the listener needs .UseDurableInbox() on the listener rabbitmq://queue/carts, or opts.Policies.UseDurableInboxOnAllListeners(); the durable inbox is a choice to make with your team, not a default. The scaffold changes no configuration.
+⚠ WARN CartPublished: to deliver CartPublished AtLeastOnce, the listener needs .UseDurableInbox() on the listener rabbitmq://queue/carts, or opts.Policies.UseDurableInboxOnAllListeners(); on a broker that redelivers what is not acknowledged, .ProcessInline() also keeps it, since it acknowledges only after handling. Either is a choice to make with your team, not a default. The scaffold changes no configuration.
 ⚠ WARN CartPublished: to keep CartPublished sequential, the local queue local://shopping.cartpublished/ needs opts.LocalQueue("shopping.cartpublished").Sequential(). The scaffold changes no configuration.
 ```
 
@@ -1600,13 +1644,17 @@ in the JasperFx documentation). The lines it names:
 | Declared | Not met by | The line |
 | --- | --- | --- |
 | `AtLeastOnce`, `EffectivelyOnce` | a sender | `.UseDurableOutbox()` on the subscriber rule, or `opts.Policies.UseDurableOutboxOnAllSendingEndpoints()` |
-| `AtLeastOnce`, `EffectivelyOnce` | a listener | `.UseDurableInbox()` on the listener, or `opts.Policies.UseDurableInboxOnAllListeners()` |
+| `AtLeastOnce`, `EffectivelyOnce` | a buffered listener | `.UseDurableInbox()` on the listener, or `opts.Policies.UseDurableInboxOnAllListeners()`; on a broker that redelivers what isn't acknowledged, `.ProcessInline()` too |
+| `AtLeastOnce`, `EffectivelyOnce` | an inline listener nothing redelivers to | `.UseDurableInbox()` on the listener, or `opts.Policies.UseDurableInboxOnAllListeners()` |
 | `AtLeastOnce`, `EffectivelyOnce` | a local queue | `opts.LocalQueue("...").UseDurableInbox()`, or `opts.Policies.UseDurableLocalQueues()` |
 | `AtLeastOnce`, `EffectivelyOnce` | a durable endpoint with no message store | message persistence, such as `opts.PersistMessagesWithPostgresql(...)` |
-| `EffectivelyOnce` | a durable listener that does not de-duplicate | `[Deduplicated]` on the handler |
+| `EffectivelyOnce` | an at-least-once listener that does not de-duplicate | `[Deduplicated]` on the handler, or `opts.Policies.RequireDeduplicationId(...)` |
 | `AtMostOnce` | a sender | `.SendInline()` on the subscriber rule (a local queue never sends inline) |
-| `AtMostOnce` | a listener | `.ProcessInline()` or `.BufferedInMemory()`, and no error policy that retries or requeues the message |
-| `FireAndForget` | either end | `.BufferedInMemory()` |
+| `AtMostOnce` | a durable listener | `.BufferedInMemory()`, which acknowledges on receipt, or `.ProcessInline()` where nothing redelivers to it |
+| `AtMostOnce` | a listener that acknowledges after handling | `.BufferedInMemory()` |
+| `AtMostOnce` | a listener that retries | no error policy that retries or requeues the message |
+
+A declared `FireAndForget` never gets a notice: every configuration keeps it.
 | `Sequential()` | a listener | `.Sequential()` (and `.ListenerCount(1)`), `opts.LocalQueue("...").Sequential()` for a local queue |
 | `OrderedBy(key)` | a listener | `.PartitionProcessingByGroupId(PartitionSlots.Five)`, with `opts.MessagePartitioning.ByMessage<T>(x => x.Key.ToString())` |
 | `OrderedBy(key)` | a Kafka sender with no group id | `opts.MessagePartitioning.ByMessage<T>(x => x.Key.ToString())` |

@@ -68,7 +68,8 @@ public static class ScaffoldDeliveryNotices
 
     /// <summary>
     ///     What <paramref name="observation" /> needs to deliver <paramref name="guarantee" />: the end, the exact
-    ///     configuration line, and the endpoint it goes on. Null when there is nothing to configure.
+    ///     configuration line, and the endpoint it goes on. Null when there is nothing to configure, which is always the
+    ///     case for <see cref="DeliveryGuarantee.FireAndForget" />: a guarantee is a floor, and every end keeps it.
     /// </summary>
     public static string? DeliveryAdvice(string messageType, DeliveryGuarantee guarantee, MessageEndpointObservation observation)
     {
@@ -80,28 +81,39 @@ public static class ScaffoldDeliveryNotices
         {
             case DeliveryGuarantee.AtLeastOnce:
             case DeliveryGuarantee.EffectivelyOnce:
-                if (observation.Durability == EndpointDurability.Durable &&
-                    (sender ? !observation.UsesOutbox : !observation.UsesInbox))
-                {
-                    return $"{end} on {endpoint} is durable but the application has no message store for the {(sender ? "outbox" : "inbox")}: configure message persistence, such as opts.PersistMessagesWithPostgresql(...) or the store's IntegrateWithWolverine()";
-                }
+                // A durable sender with the outbox; a durable listener with the inbox, or an inline listener that
+                // acknowledges after handling on a broker that redelivers (MessageDeliveryDescriptor.Expectation)
+                var lossless = sender
+                    ? observation.Durability == EndpointDurability.Durable && observation.UsesOutbox
+                    : MessageDeliveryDescriptor.HoldsUntilHandled(observation);
 
-                if (observation.Durability != EndpointDurability.Durable)
+                if (!lossless)
                 {
+                    if (observation.Durability == EndpointDurability.Durable)
+                    {
+                        return $"{end} on {endpoint} is durable but the application has no message store for the {(sender ? "outbox" : "inbox")}: configure message persistence, such as opts.PersistMessagesWithPostgresql(...) or the store's IntegrateWithWolverine()";
+                    }
+
                     // A local queue is both ends, so the advice is the same from either
                     if (isLocal(endpoint))
                     {
                         return $"the local queue {endpoint} needs {localQueue(endpoint)}.UseDurableInbox(), or opts.Policies.UseDurableLocalQueues() for every local queue; a durable local queue is both the outbox and the inbox, a choice to make with your team";
                     }
 
-                    return sender
-                        ? $"the sender needs .UseDurableOutbox() on the subscriber rule that sends it to {endpoint}, or opts.Policies.UseDurableOutboxOnAllSendingEndpoints(); the durable outbox is a choice to make with your team, not a default"
-                        : $"the listener needs .UseDurableInbox() on the listener {endpoint}, or opts.Policies.UseDurableInboxOnAllListeners(); the durable inbox is a choice to make with your team, not a default";
+                    if (sender)
+                    {
+                        return $"the sender needs .UseDurableOutbox() on the subscriber rule that sends it to {endpoint}, or opts.Policies.UseDurableOutboxOnAllSendingEndpoints(); the durable outbox is a choice to make with your team, not a default";
+                    }
+
+                    // An inline listener that still loses it has no broker redelivering to it, so only the inbox helps
+                    return observation.Durability == EndpointDurability.Inline
+                        ? $"the listener needs .UseDurableInbox() on the listener {endpoint}, or opts.Policies.UseDurableInboxOnAllListeners(); nothing redelivers to it what it does not acknowledge. The durable inbox is a choice to make with your team, not a default"
+                        : $"the listener needs .UseDurableInbox() on the listener {endpoint}, or opts.Policies.UseDurableInboxOnAllListeners(); on a broker that redelivers what is not acknowledged, .ProcessInline() also keeps it, since it acknowledges only after handling. Either is a choice to make with your team, not a default";
                 }
 
                 if (guarantee == DeliveryGuarantee.EffectivelyOnce && !sender && !observation.Deduplicated)
                 {
-                    return $"the listener on {endpoint} needs de-duplication: [Deduplicated] on the handler of {messageType}, with the publisher setting each message's DeduplicationId (or opts.MessageDeduplication.ByMessage<{messageType}>(...))";
+                    return $"the listener on {endpoint} needs de-duplication: [Deduplicated] on the handler of {messageType}, or opts.Policies.RequireDeduplicationId(...) for the handlers it should cover, with the publisher setting each message's DeduplicationId (or opts.MessageDeduplication.ByMessage<{messageType}>(...)). An idempotent handler or the inbox's envelope-id check does not count";
                 }
 
                 return null;
@@ -123,20 +135,18 @@ public static class ScaffoldDeliveryNotices
                 {
                     return isLocal(endpoint)
                         ? $"the local queue {endpoint} needs {localQueue(endpoint)}.BufferedInMemory()"
-                        : $"the listener needs .ProcessInline() or .BufferedInMemory() on the listener {endpoint}";
+                        : $"the listener needs .BufferedInMemory() on the listener {endpoint}, which acknowledges on receipt, or .ProcessInline() where nothing redelivers to it";
+                }
+
+                // The broker delivers it again after a crash, so only acknowledging on receipt stops a second handling
+                if (MessageDeliveryDescriptor.HoldsUntilHandled(observation))
+                {
+                    return $"the listener on {endpoint} acknowledges after handling on a broker that redelivers, so a crash hands {messageType} over again: it needs .BufferedInMemory(), which acknowledges on receipt";
                 }
 
                 return $"the listener on {endpoint} needs no error policy that retries or requeues {messageType}: remove the RetryWithCooldown/RetryTimes/Requeue/ScheduleRetry rules that apply to its handler";
 
-            case DeliveryGuarantee.FireAndForget:
-                if (isLocal(endpoint))
-                {
-                    return $"the local queue {endpoint} needs {localQueue(endpoint)}.BufferedInMemory()";
-                }
-
-                return sender
-                    ? $"the sender needs .BufferedInMemory() on the subscriber rule that sends it to {endpoint}"
-                    : $"the listener needs .BufferedInMemory() on the listener {endpoint}";
+            // FireAndForget asks nothing of an end: every configuration keeps it (a guarantee is a floor)
         }
 
         return null;

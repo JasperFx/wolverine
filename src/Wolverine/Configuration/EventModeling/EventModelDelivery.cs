@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Wolverine.Attributes;
 using Wolverine.Configuration.Capabilities;
 using Wolverine.ErrorHandling;
+using Wolverine.Persistence;
 using Wolverine.Persistence.Durability;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Handlers;
@@ -27,9 +28,11 @@ namespace Wolverine.Configuration.EventModeling;
 ///     store), whether it sends a message again after a failure, and the order it keeps when it keys what it sends by
 ///     group id (a Kafka topic) or shards it over a partitioned topology.</para>
 ///     <para>A listener reports the endpoint's mode, whether it uses the durable inbox, whether it de-duplicates
-///     (<c>[Deduplicated]</c> on the handler, or an in-memory idempotency guard on the listener), whether the error
-///     policies retry or requeue, and the order it keeps: <c>Sequential()</c> (one listener, no parallelism), or
-///     partitioned processing by group id under the message partitioning rules.</para>
+///     (<c>[Deduplicated]</c> on the handler, or <c>opts.Policies.RequireDeduplicationId(...)</c>; never the inbox or
+///     an in-memory idempotency guard, which key on the envelope id), whether it acknowledges only after handling on a
+///     broker that redelivers what is not acknowledged (an inline or native-ack listener on such a broker; never a local
+///     queue), whether the error policies retry or requeue, and the order it keeps: <c>Sequential()</c> (one listener,
+///     no parallelism), or partitioned processing by group id under the message partitioning rules.</para>
 ///     <para>Only reads the configuration. On a host that was never started, the local queues are assigned and the
 ///     endpoints compiled as a start would, so endpoint policies such as <c>UseDurableLocalQueues()</c> count; no
 ///     listener, sending agent or broker connection is started.</para>
@@ -319,8 +322,15 @@ public static class EventModelDelivery
         return MessageEndpointObservation.Listener(DurabilityOf(endpoint.Mode), durable && hasStore,
             endpoint.Uri.ToString()) with
         {
-            Deduplicated = (chains.Count > 0 && chains.All(deduplicates)) ||
-                           (!durable && endpoint.InMemoryIdempotency != null),
+            // Only explicit de-duplication by a business id counts: [Deduplicated] on the handler, or
+            // opts.Policies.RequireDeduplicationId(...). The inbox and the in-memory idempotency guard key on the
+            // envelope id, so neither makes a route EffectivelyOnce (jasperfx#1442)
+            Deduplicated = chains.Count > 0 && chains.All(chain => deduplicates(chain, options)),
+            // An inline or native-ack listener acknowledges only once the handler is done, and a broker that redelivers
+            // what is not acknowledged still holds the message after a crash. Never a local queue or TCP: nothing
+            // stands behind them (jasperfx#1442)
+            AcknowledgesAfterHandling = (endpoint.Mode is EndpointMode.Inline or EndpointMode.NativeAck) &&
+                                        endpoint is not LocalQueue && endpoint.RedeliversUnacknowledged,
             // The inbox handles again what a crash interrupted, and the broker redelivers what a native-ack listener
             // did not settle; otherwise only an error policy that retries or requeues handles a message twice
             Redelivers = durable || endpoint.Mode == EndpointMode.NativeAck ||
@@ -331,11 +341,14 @@ public static class EventModelDelivery
         };
     }
 
-    // [Deduplicated] is applied to the chain as its code is generated, which an unstarted host has not done yet
-    private static bool deduplicates(HandlerChain chain)
-        => chain.Deduplication != null || chain.Handlers.Any(call =>
-            call.Method.IsDefined(typeof(DeduplicatedAttribute), true) ||
-            call.HandlerType.IsDefined(typeof(DeduplicatedAttribute), true));
+    // [Deduplicated] is applied to the chain as its code is generated, and opts.Policies.RequireDeduplicationId(...) when
+    // the handler policies run, neither of which an unstarted host has done yet
+    private static bool deduplicates(HandlerChain chain, WolverineOptions options)
+        => chain.Deduplication != null ||
+           chain.Handlers.Any(call =>
+               call.Method.IsDefined(typeof(DeduplicatedAttribute), true) ||
+               call.HandlerType.IsDefined(typeof(DeduplicatedAttribute), true)) ||
+           options.RegisteredPolicies.OfType<RequireDeduplicationIdPolicy>().Any(policy => policy.Matches(chain));
 
     private static (MessageOrdering Ordering, string? Key) orderingOf(Endpoint endpoint, Type messageType,
         MessagePartitioningRules partitioning)

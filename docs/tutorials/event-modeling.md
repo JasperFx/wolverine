@@ -281,7 +281,9 @@ model.Message<PriceChanged>().Delivery(DeliveryGuarantee.FireAndForget);
 ```
 
 A guarantee is a promise about failure, what happens to the message when a process crashes, a broker drops a
-connection or a handler throws, and each stronger one costs more. Declare the weakest one the design can live with:
+connection or a handler throws, and each stronger one costs more. Declare the weakest one the design can live with. A
+guarantee is a floor, the least the design needs, so a configuration that delivers more still keeps it, with one
+exception, `AtMostOnce`, below:
 
 - **`FireAndForget`**: the message may be lost on a crash or a broker failure, and is never retried. For telemetry,
   cache invalidation and notifications whose loss is harmless.
@@ -302,15 +304,29 @@ Each guarantee asks something of both ends of the trip. In Wolverine terms:
 
 | Guarantee | Sender | Listener | Also |
 | --- | --- | --- | --- |
-| `FireAndForget` | buffered (`BufferedInMemory()`, the default for most endpoints and local queues) | buffered | nothing survives a crash; fine for a price ticker |
-| `AtMostOnce` | inline (`SendInline()`), with no sending failure rule that retries | inline or buffered, with no error policy that retries or requeues | a message may be lost, never handled twice |
-| `AtLeastOnce` | the durable outbox (`UseDurableOutbox()`) with message persistence | the durable inbox (`UseDurableInbox()`) | a message may be handled twice, so write the handler to be idempotent |
-| `EffectivelyOnce` | the durable outbox | the durable inbox, and `[Deduplicated]` on the handler | at least once, with the second delivery recognised by a business id and skipped |
+| `FireAndForget` | anything | anything | every configuration keeps it; buffered endpoints (`BufferedInMemory()`, the default for most endpoints and local queues) are the cheapest, fine for a price ticker |
+| `AtMostOnce` | inline (`SendInline()`), with no sending failure rule that retries | buffered, which acknowledges on receipt, or inline where nothing redelivers to it; never the durable inbox, and not an inline or native-ack listener on a broker that redelivers | no error policy that retries or requeues; a message may be lost, never handled twice |
+| `AtLeastOnce` | the durable outbox (`UseDurableOutbox()`) with message persistence | the durable inbox (`UseDurableInbox()`), or `ProcessInline()` or native acks on a broker that redelivers what isn't acknowledged | a message may be handled twice, so write the handler to be idempotent |
+| `EffectivelyOnce` | the durable outbox | as for `AtLeastOnce`, and `[Deduplicated]` on the handler or `opts.Policies.RequireDeduplicationId(...)` | at least once, with the second delivery recognised by a business id and skipped |
 
-The de-duplication `EffectivelyOnce` asks for is [`[Deduplicated]`](/guide/durability/idempotency#logical-message-deduplication),
-keyed on something that identifies the business message. The durable inbox already discards a message id it has stored
-([Idempotent Message Delivery](/guide/durability/idempotency)), but that only catches the same delivery arriving again,
-not a producer that sends the same business message twice with two ids, so on its own it counts as `AtLeastOnce`.
+`AtMostOnce` is the exception to the floor rule. It promises that the message is never handled twice, and every stronger
+guarantee gets its strength by redelivering, so a declared `AtMostOnce` on a durable route disagrees. A declared
+`FireAndForget` on a durable route does not; `describe-event-model` still shows that the route delivers more.
+
+An inline or native-ack listener acknowledges a message only once the handler is done. On a broker that delivers again
+what isn't acknowledged (Kafka, RabbitMQ, Azure Service Bus, Amazon SQS, NATS JetStream, Pulsar, GCP Pub/Sub, and Redis
+Streams with auto-claim), a crash loses nothing, because the broker still has the message: on the listening side that
+is as good as the inbox, and needs no database. A local queue has no broker behind it, so only the inbox counts there.
+The sending side is unchanged: a message that must commit with the slice's events still needs the durable outbox.
+
+The de-duplication `EffectivelyOnce` asks for is explicit, keyed on something that identifies the business message:
+[`[Deduplicated]`](/guide/durability/idempotency#logical-message-deduplication) on the handler, or
+`opts.Policies.RequireDeduplicationId(...)` for every handler its filter matches. Nothing else counts. The durable inbox
+already discards a message id it has stored ([Idempotent Message Delivery](/guide/durability/idempotency)), and the
+[in-memory idempotency guard](/guide/messaging/listeners#in-memory-idempotency-guard) does the same in memory, but both
+only catch the same delivery arriving again, not a producer that sends the same business message twice with two ids.
+There is no `[Idempotent]` marker: an idempotent handler is what `AtLeastOnce` asks of you, and it never makes a route
+`EffectivelyOnce`.
 
 The durable outbox and inbox are a choice you make per endpoint, with your team, rather than something to turn on
 everywhere: they cost a database write per message, and a `FireAndForget` notification doesn't need them. For a local
@@ -322,8 +338,8 @@ For the orderings, `Sequential()` is `.Sequential()` on the listener with one li
 cluster), and `OrderedBy(key)` is [`PartitionProcessingByGroupId(...)`](/guide/messaging/partitioning#partitioned-processing-at-any-endpoint)
 on the listener with a message partitioning rule on the key, or a Kafka topic keyed by it.
 
-Wolverine reads what each endpoint really does and JasperFx works out what the application delivers as built, the
-weakest end deciding. A declaration the configuration does not meet is a hotspot, `describe-event-model` shows each
+Wolverine reads what each endpoint really does and JasperFx works out what the application delivers as built, by
+asking of each end whether a crash can lose the message there and whether it can deliver it twice. A declaration the configuration does not meet is a hotspot, `describe-event-model` shows each
 message's declaration beside what it gets, `scaffold` names the line that would close the gap, and a slice that appends
 events and publishes a message nobody declared gets a question about it. See
 [Delivery guarantees and ordering](/guide/command-line#delivery-guarantees-and-ordering) for the details.

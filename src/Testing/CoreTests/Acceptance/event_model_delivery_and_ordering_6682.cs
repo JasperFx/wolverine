@@ -106,6 +106,8 @@ public class event_model_delivery_and_ordering_6682
         listener.UsesInbox.ShouldBeFalse();
         listener.Deduplicated.ShouldBeFalse();
         listener.Redelivers.ShouldBe(false);
+        // A local queue has no broker behind it to redeliver what it does not acknowledge (jasperfx#1442)
+        listener.AcknowledgesAfterHandling.ShouldBeFalse();
         listener.Ordering.ShouldBe(MessageOrdering.Unordered);
         listener.Endpoint.ShouldBe(sender.Endpoint);
 
@@ -121,6 +123,7 @@ public class event_model_delivery_and_ordering_6682
         var cart = message<CartPublished>(model);
         cart.Observations.Single(x => x.Side == MessageEndpointSide.Sender).UsesOutbox.ShouldBeTrue();
         cart.Observations.Single(x => x.Side == MessageEndpointSide.Listener).UsesInbox.ShouldBeTrue();
+        cart.Observations.Single(x => x.Side == MessageEndpointSide.Listener).AcknowledgesAfterHandling.ShouldBeFalse();
         cart.InferredGuarantee.ShouldBe(DeliveryGuarantee.AtLeastOnce);
     }
 
@@ -146,6 +149,50 @@ public class event_model_delivery_and_ordering_6682
     }
 
     [Fact]
+    public async Task require_deduplication_id_counts_as_de_duplication()
+    {
+        var model = await describe(opts =>
+        {
+            durable(opts);
+            opts.Policies.RequireDeduplicationId(chain => chain.MessageType == typeof(CartPublished));
+        });
+
+        var cart = message<CartPublished>(model);
+        cart.Observations.Single(x => x.Side == MessageEndpointSide.Listener).Deduplicated.ShouldBeTrue();
+        cart.InferredGuarantee.ShouldBe(DeliveryGuarantee.EffectivelyOnce);
+    }
+
+    [Fact]
+    public async Task require_deduplication_id_covers_only_the_handlers_its_filter_matches()
+    {
+        var model = await describe(opts =>
+        {
+            durable(opts);
+            opts.Policies.RequireDeduplicationId(chain => chain.MessageType == typeof(ReceiptIssued));
+        });
+
+        message<CartPublished>(model).Observations.Single(x => x.Side == MessageEndpointSide.Listener)
+            .Deduplicated.ShouldBeFalse();
+        message<CartPublished>(model).InferredGuarantee.ShouldBe(DeliveryGuarantee.AtLeastOnce);
+    }
+
+    [Fact]
+    public async Task an_in_memory_idempotency_guard_is_not_de_duplication()
+    {
+        // The guard keys on the envelope id, as the inbox does, so it never makes a route EffectivelyOnce (jasperfx#1442)
+        var port = PortFinder.GetAvailablePort();
+        var model = await describe(opts =>
+        {
+            opts.PublishMessage<CartPublished>().ToPort(port);
+            opts.ListenAtPort(port).WithInMemoryIdempotency();
+        });
+
+        var listener = message<CartPublished>(model).Observations.Single(x => x.Side == MessageEndpointSide.Listener);
+        listener.Deduplicated.ShouldBeFalse();
+        listener.AcknowledgesAfterHandling.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task a_retry_policy_makes_the_listener_redeliver()
     {
         var model = await describe(opts => opts.Policies.OnException<Exception>().RetryTimes(3));
@@ -166,14 +213,37 @@ public class event_model_delivery_and_ordering_6682
         disagreements(model, MessageDisagreement.Delivery).ShouldBeEmpty();
     }
 
+    // A guarantee is a floor (jasperfx#1442): a configuration that delivers more keeps it, and describe-event-model
+    // still shows the stronger inferred value
     [Fact]
-    public async Task fire_and_forget_does_not_match_a_durable_local_queue()
+    public async Task fire_and_forget_is_kept_by_a_durable_local_queue()
     {
         var model = await describe(durable,
             m => m.Message<CartPublished>().Delivery(DeliveryGuarantee.FireAndForget));
 
+        var cart = message<CartPublished>(model);
+        cart.InferredGuarantee.ShouldBe(DeliveryGuarantee.AtLeastOnce);
+        cart.GuaranteeSource.ShouldBe(MessageFactSource.DeclaredAndInferred);
+        disagreements(model, MessageDisagreement.Delivery).ShouldBeEmpty();
+        ScaffoldDeliveryNotices.For(model).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task at_least_once_is_kept_by_an_effectively_once_configuration()
+    {
+        var model = await describe(durable, m => m.Message<ReceiptIssued>().Delivery(DeliveryGuarantee.AtLeastOnce));
+
+        message<ReceiptIssued>(model).InferredGuarantee.ShouldBe(DeliveryGuarantee.EffectivelyOnce);
+        disagreements(model, MessageDisagreement.Delivery).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task at_most_once_does_not_match_a_durable_local_queue()
+    {
+        var model = await describe(durable, m => m.Message<CartPublished>().Delivery(DeliveryGuarantee.AtMostOnce));
+
         disagreements(model, MessageDisagreement.Delivery).Single().Text
-            .ShouldStartWith("Delivery of CartPublished: declared FireAndForget, but the configuration delivers AtLeastOnce");
+            .ShouldStartWith("Delivery of CartPublished: declared AtMostOnce, but the configuration delivers AtLeastOnce");
     }
 
     [Fact]
@@ -193,9 +263,10 @@ public class event_model_delivery_and_ordering_6682
         var hotspot = disagreements(model, MessageDisagreement.Delivery).Single();
         hotspot.Origin.ShouldBe(HotspotOrigin.SourceDisagreement);
         hotspot.MessageType.ShouldBe("CartPublished");
-        // Both ends are as weak as each other, so the hotspot names every endpoint observed
+        // The buffered sender can lose the message and send it again, so it is the end that holds the route at
+        // FireAndForget; the buffered listener alone would have been AtMostOnce (jasperfx#1442)
         hotspot.Text.ShouldBe(
-            $"Delivery of CartPublished: declared AtLeastOnce, but the configuration delivers FireAndForget: observed sender {queue}: Buffered, no outbox; listener {queue}: Buffered, no inbox, unordered");
+            $"Delivery of CartPublished: declared AtLeastOnce, but the configuration delivers FireAndForget: the sender on {queue} is buffered");
     }
 
     [Fact]
@@ -425,13 +496,13 @@ public class event_model_delivery_and_ordering_6682
 
             {EventModelReport.MessagesHeading}
               CartPublished: AtLeastOnce
-                inferred FireAndForget, unordered
+                inferred FireAndForget, unordered (the sender on {queue} is buffered)
                 observed sender {queue}: Buffered, no outbox
                 observed listener {queue}: Buffered, no inbox, unordered
             """.ReplaceLineEndings("\n"));
 
         // The disagreement prints with the model's hotspots
-        text.ShouldContain($"! SourceDisagreement: Delivery of CartPublished: declared AtLeastOnce, but the configuration delivers FireAndForget: observed sender {queue}: Buffered, no outbox; listener {queue}: Buffered, no inbox, unordered");
+        text.ShouldContain($"! SourceDisagreement: Delivery of CartPublished: declared AtLeastOnce, but the configuration delivers FireAndForget: the sender on {queue} is buffered");
     }
 
     [Fact]
@@ -473,7 +544,7 @@ public class event_model_delivery_and_ordering_6682
 
         notices(model).ShouldBe([
             $"⚠ WARN CartPublished: to deliver CartPublished AtLeastOnce, the sender needs .UseDurableOutbox() on the subscriber rule that sends it to tcp://localhost:{port}/, or opts.Policies.UseDurableOutboxOnAllSendingEndpoints(); the durable outbox is a choice to make with your team, not a default. The scaffold changes no configuration.",
-            $"⚠ WARN CartPublished: to deliver CartPublished AtLeastOnce, the listener needs .UseDurableInbox() on the listener tcp://localhost:{port}/, or opts.Policies.UseDurableInboxOnAllListeners(); the durable inbox is a choice to make with your team, not a default. The scaffold changes no configuration."
+            $"⚠ WARN CartPublished: to deliver CartPublished AtLeastOnce, the listener needs .UseDurableInbox() on the listener tcp://localhost:{port}/, or opts.Policies.UseDurableInboxOnAllListeners(); on a broker that redelivers what is not acknowledged, .ProcessInline() also keeps it, since it acknowledges only after handling. Either is a choice to make with your team, not a default. The scaffold changes no configuration."
         ]);
     }
 
@@ -482,7 +553,21 @@ public class event_model_delivery_and_ordering_6682
     {
         var model = await describe(durable, m => m.Message<CartPublished>().Delivery(DeliveryGuarantee.EffectivelyOnce));
 
-        notices(model).Single().ShouldContain("needs de-duplication: [Deduplicated] on the handler of CartPublished");
+        notices(model).Single().ShouldContain(
+            "needs de-duplication: [Deduplicated] on the handler of CartPublished, or opts.Policies.RequireDeduplicationId(...)");
+    }
+
+    [Fact]
+    public async Task a_declared_fire_and_forget_gets_no_notice_whatever_the_configuration()
+    {
+        // FireAndForget asks nothing of an end, so the scaffold never advises BufferedInMemory() for it (jasperfx#1442)
+        var model = await describe(durable, m => m.Message<CartPublished>().Delivery(DeliveryGuarantee.FireAndForget));
+
+        ScaffoldDeliveryNotices.For(model).ShouldBeEmpty();
+        foreach (var observation in message<CartPublished>(model).Observations)
+        {
+            ScaffoldDeliveryNotices.DeliveryAdvice("CartPublished", DeliveryGuarantee.FireAndForget, observation).ShouldBeNull();
+        }
     }
 
     [Fact]
