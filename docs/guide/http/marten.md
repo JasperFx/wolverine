@@ -793,6 +793,36 @@ The types implement `IResult`, so Wolverine.Http dispatches them through its
 existing `ResultWriterPolicy` -- **no extra Wolverine-specific configuration is
 needed**. Just `using Marten.AspNetCore;` in your endpoint file and return one.
 
+### JSON casing for streamed store JSON
+
+`StreamOne<T>`, `StreamMany<T>`, `StreamAggregate<T>` and the paged streaming types write the store's stored JSON
+directly, using the store's serializer and its casing. By default Marten stores and writes PascalCase JSON
+(`{"Id": ..., "RoomNumber": 265}`), while responses Wolverine serializes itself -- a plain return value, a
+`ProblemDetails`, or an `[StreamResponse]` stream -- use the endpoint's System.Text.Json options, which are camelCase by
+default (`{"id": ..., "roomNumber": 265}`). A client calling both kinds of endpoint sees both casings.
+
+Choose one casing for both sides. To make the store write camelCase like Wolverine's default, configure Marten's JSON
+serializer:
+
+```csharp
+builder.Services.AddMarten(opts =>
+{
+    // ... other options
+}).UseSystemTextJsonForSerialization(casing: Casing.CamelCase);
+```
+
+Or keep the store's PascalCase and make Wolverine's HTTP responses PascalCase:
+
+```csharp
+builder.Services.ConfigureSystemTextJsonForWolverineOrMinimalApi(o =>
+{
+    o.SerializerOptions.PropertyNamingPolicy = null;
+});
+```
+
+The same applies to Polecat and Fisher; configure the casing on their store registration or on Wolverine's HTTP JSON
+options so both kinds of response match.
+
 ### When to use which
 
 | Type                   | Source                                           | Shape returned | 404? |
@@ -999,3 +1029,6 @@ Wolverine.HTTP needs nothing extra for any of them: they are `IResult` values th
   `StreamPagedByCursor<T>` also sends the next cursor in `x-next-cursor`. Since Polecat 6.2 and Fisher 2.1 every
   `StreamPaged<T>` and `StreamPagedByCursor<T>` describes its `200` as `PagedResult<T>` or `CursorPagedResult<T>`, so an
   OpenAPI client sees the page's shape.
+* **The streamed JSON uses the store's casing.** Like Marten's, Polecat's and Fisher's streaming results write the
+  store's stored JSON without Wolverine serializing it, so its casing can differ from responses Wolverine serializes.
+  See [JSON casing for streamed store JSON](#json-casing-for-streamed-store-json).

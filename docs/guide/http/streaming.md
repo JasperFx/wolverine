@@ -177,6 +177,22 @@ public static IAsyncEnumerable<string> StoreThenStream(string id, IDocumentSessi
   Server-Sent Events an event whose `data` is the item, as ASP.NET Core describes `TypedResults.ServerSentEvents()`.
   A 3.0 or 3.1 document, which has no way to say it, keeps `schema`.
 
+## JSON casing of streamed store JSON
+
+The event stores' streaming results -- `StreamOne<T>`, `StreamMany<T>`, `StreamAggregate<T>` and the paged types from
+`Marten.AspNetCore`, `Polecat.AspNetCore` and `Fisher.AspNetCore` (see [Marten streaming responses](/guide/http/marten#streaming-json-responses)
+and [Polecat and Fisher streaming responses](/guide/http/marten#polecat-and-fisher-streaming-responses)) -- write the
+store's stored JSON straight to the response, without going through Wolverine's serializer. The stores write PascalCase
+JSON by default (`{"Id": ..., "RoomNumber": 265}`), while responses Wolverine serializes itself -- a plain return value,
+a `ProblemDetails`, or an `[StreamResponse]` NDJSON or JSON array stream -- use the endpoint's JSON options, camelCase
+by default (`{"id": ..., "roomNumber": 265}`). A client calling both kinds of endpoint sees both casings.
+
+Choose one casing up front so the store and Wolverine's HTTP responses match: configure the store with
+`UseSystemTextJsonForSerialization(casing: Casing.CamelCase)` to write camelCase, or set
+`o.SerializerOptions.PropertyNamingPolicy = null` in `ConfigureSystemTextJsonForWolverineOrMinimalApi(...)` to make
+Wolverine's HTTP responses PascalCase. See [JSON casing for streamed store JSON](/guide/http/marten#json-casing-for-streamed-store-json)
+for examples.
+
 ## Framing a stream by hand with `Results.Stream()`
 
 Wolverine.HTTP endpoints can return ASP.NET Core's `IResult`, so the built-in `Results.Stream()` works for any streamed
