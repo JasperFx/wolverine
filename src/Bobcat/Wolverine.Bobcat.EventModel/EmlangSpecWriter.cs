@@ -1139,7 +1139,10 @@ public static class EmlangSpecWriter
 
             // An automation's example exercises the command, but what the slice does is take the trigger in and
             // issue the command: the act is the trigger, the command is what it caused (GH-6004)
-            if (slice?.Pattern is "Automation" or "Translation" && _command is not null && model.Act is MessageReceived
+            // GH-6672: except an example the command's own handler decides alone -- a refusal, or nothing recorded (the
+            // item already removed): the trigger's handler may never issue the command for it, so the command is the act
+            var decidedByTheCommand = model.Outcomes.Count > 0 && model.Outcomes.All(x => x is Refusal or NothingEmitted);
+            if (slice?.Pattern is "Automation" or "Translation" && _command is not null && model.Act is MessageReceived && !decidedByTheCommand
                 && slice.Trigger?.Label is { Length: > 0 } trigger && TypeName(trigger) != _command.TypeName && context.IsEvent(TypeName(trigger)))
             {
                 _trigger = new Ref(EmlangElementKind.Event, trigger, NoValues, NoRaw);
@@ -1444,7 +1447,21 @@ public static class EmlangSpecWriter
         /// <summary>A store step's receiver: the tenant's view when the example names a tenant, else the spec itself.</summary>
         private string store => _model.Tenant is { Length: > 0 } tenant ? $"ForTenant({quote(tenant)})." : "";
 
-        /// <returns>Whether any event was arranged.</returns>
+        /// <summary>GH-6672. The streams of the aggregates the test's slice decides against or starts, by type name.</summary>
+        private HashSet<string> ownStreams()
+        {
+            var own = new HashSet<string>(StringComparer.Ordinal);
+            if (_slice is null) return own;
+
+            foreach (var aggregate in _slice.Aggregates.Append(_slice.StartsStream ?? ""))
+            {
+                if (aggregate is { Length: > 0 }) own.Add(TypeName(aggregate));
+            }
+
+            return own;
+        }
+
+        /// <returns>Whether any event was arranged on the act's stream, or on a stream with no aggregate type.</returns>
         private bool given()
         {
             if (_model.Clock is { Length: > 0 } clock) clockIs(clock);
@@ -1467,11 +1484,35 @@ public static class EmlangSpecWriter
             // A skeleton's only locals are the stream keys minted just now: set apart from the steps, as an example's are
             if (_context.Skeleton && _lines.Count > 0 && _lines[^1].StartsWith("var ", StringComparison.Ordinal)) _lines.Add("");
 
-            for (var i = 0; i < groups.Count; i++)
+            // GH-6672: the stream the act runs against is the slice's own -- one it decides against or starts -- and it
+            // is arranged first, with GivenEvents. A stream of no aggregate the slice declares is one it only reads (the
+            // Product whose inventory an AddItem checks): GivenContext, which arranges it the same way but says so in
+            // the Event Model, and is never the act's. A slice that declares no aggregate keeps the first as the act's
+            var own = ownStreams();
+            bool isContext(string? stream) => stream is not null && own.Count > 0 && !own.Contains(stream);
+
+            var acting = groups.FindIndex(x => !isContext(x.Stream));
+            if (acting > 0)
             {
-                var (stream, key, events) = groups[i];
-                if (i == 0) _actKey = key;
+                var first = groups[acting];
+                groups.RemoveAt(acting);
+                groups.Insert(0, first);
+            }
+
+            var actStreamArranged = false;
+            foreach (var (stream, key, events) in groups)
+            {
                 if (stream is not null) _streamKeys.TryAdd(stream, key);
+
+                if (isContext(stream))
+                {
+                    call($"await {store}GivenContext<{stream}>({key}, ", events, ");");
+                    continue;
+                }
+
+                var first = !actStreamArranged;
+                if (first) _actKey = key;
+                actStreamArranged = true;
 
                 // No declared aggregate: a stream with no aggregate type (bobcat#439)
                 if (stream is null)
@@ -1480,8 +1521,7 @@ public static class EmlangSpecWriter
                     continue;
                 }
 
-                var verb = i == 0 ? "GivenEvents" : "GivenEventsOn";
-                call($"await {store}{verb}<{stream}>({key}, ", events, ");");
+                call($"await {store}{(first ? "GivenEvents" : "GivenEventsOn")}<{stream}>({key}, ", events, ");");
             }
 
             // Stored directly: GivenReadModel bypasses the projection, as the model does
@@ -1491,7 +1531,8 @@ public static class EmlangSpecWriter
                 emit($"await {store}GivenReadModel<{typeName}>(", documentPartial(typeName, view), ");");
             }
 
-            if (groups.Count == 0 && _command is not null && _trigger is null)
+            // GH-6672: a stream the act only reads leaves the act's own stream unarranged, as if nothing were
+            if (!actStreamArranged && _command is not null && _trigger is null)
             {
                 // The act runs against a stream that starts empty: name it, from the first event expected
                 var expected = _emitted.FirstOrDefault(x => streamName(x) is not null);
@@ -1515,7 +1556,7 @@ public static class EmlangSpecWriter
             }
 
             if (_lines.Count > 0 && _lines[^1].Length > 0) _lines.Add("");
-            return groups.Count > 0;
+            return actStreamArranged;
         }
 
         /// <summary>The clock the example runs under: frozen at the instant or the date the source wrote, when it is one.</summary>
@@ -2241,6 +2282,10 @@ public static class EmlangSpecWriter
                 if (stream is not null && member == stream + "Id") return id.Variable;
                 fallback ??= member.EndsWith("Id", StringComparison.Ordinal) ? id.Variable : null;
             }
+
+            // GH-6672: an event that leaves its stream's identity out is on the stream the example names elsewhere --
+            // ItemAdded(ItemId: "I1") after CartCreated(CartId: "C1") is the cart's -- never on one keyed by its other id
+            if (stream is not null && _streams.TryGetValue(stream, out var named)) return named;
 
             return fallback;
         }
