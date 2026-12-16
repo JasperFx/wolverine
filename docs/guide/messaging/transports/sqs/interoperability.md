@@ -24,12 +24,46 @@ using var host = await Host.CreateDefaultBuilder()
             // Specify the single message type for this queue
             typeof(Message1),
 
-            // Optionally customize System.Text.Json configuration
-            o => { o.PropertyNamingPolicy = JsonNamingPolicy.CamelCase; });
+            // Optionally customize System.Text.Json configuration. Without it, the JSON is read with
+            // Wolverine's configured serializer (camelCase or PascalCase both bind). With it, this starts
+            // from Wolverine's default System.Text.Json settings
+            o => { o.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower; });
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/AWS/Wolverine.AmazonSqs.Tests/Samples/Bootstrapping.cs#L331-L345' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_receive_raw_json_in_sqs' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/AWS/Wolverine.AmazonSqs.Tests/Samples/Bootstrapping.cs#L331-L347' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_receive_raw_json_in_sqs' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+### How the JSON is read <Badge type="warning" text="7.2" />
+
+`ReceiveRawJsonMessage()` reads the body the way Kafka's and NATS's `ReceiveRawJson()` and every
+`DefaultIncomingMessage<T>()` listener on RabbitMQ, Azure Service Bus, Google Pub/Sub, MQTT, Pulsar and Redis do: with
+the endpoint's serializer, which is the application's configured serializer unless you give the listener its own.
+With Wolverine's default System.Text.Json settings, property names are matched case-insensitively, so
+`{ "orderId": ... }` and `{ "OrderId": ... }` both bind. Anything you configure with
+`opts.UseSystemTextJsonForSerialization(...)`, such as a naming policy or converters, applies to the raw JSON too.
+
+To read one queue with its own settings, either customize a copy of Wolverine's default System.Text.Json settings:
+
+```csharp
+opts.ListenToSqsQueue("incoming").ReceiveRawJsonMessage(typeof(Message1),
+    o => o.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower);
+```
+
+or pass the exact `JsonSerializerOptions` to use:
+
+```csharp
+opts.ListenToSqsQueue("incoming").ReceiveRawJsonMessage(typeof(Message1),
+    new JsonSerializerOptions(JsonSerializerDefaults.Web));
+```
+
+Either way the options become that endpoint's serializer, as with Kafka's `ReceiveRawJson(type, options)`.
+
+::: warning Behaviour change in 7.2
+Before 7.2, `ReceiveRawJsonMessage()` read with `new JsonSerializerOptions()`: case-sensitive and PascalCase. camelCase
+JSON from a producer that is not Wolverine bound nothing, and every property kept its default value without an error.
+It now reads case-insensitively, and the `configure` callback starts from Wolverine's default settings instead of
+`new JsonSerializerOptions()`. To keep the old strict reads, pass `new JsonSerializerOptions()` explicitly.
+:::
 
 Likewise, to send raw JSON to external systems, you have this option:
 
@@ -49,14 +83,18 @@ using var host = await Host.CreateDefaultBuilder()
             o => { o.PropertyNamingPolicy = JsonNamingPolicy.CamelCase; });
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/AWS/Wolverine.AmazonSqs.Tests/Samples/Bootstrapping.cs#L385-L399' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_publish_raw_json_in_sqs' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/AWS/Wolverine.AmazonSqs.Tests/Samples/Bootstrapping.cs#L387-L401' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_publish_raw_json_in_sqs' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+`SendRawJsonMessage()` writes with `new JsonSerializerOptions()` (PascalCase) unless you configure it, and that wire
+format is unchanged in 7.2. When the same application also listens to that queue without `ReceiveRawJsonMessage()`, its
+mapper reads the queue too, and from 7.2 that read matches property names case-insensitively.
 
 ### Testing the contract <Badge type="tip" text="7.2" />
 
 The payload a system that is not Wolverine sends is a contract. `ReadRawMessageAsync()` reads a sample payload exactly as
-this endpoint's listener would: through its own envelope mapper (`ReceiveRawJsonMessage()`'s, which deserializes with the `JsonSerializerOptions` it was given: case-sensitive and PascalCase unless you configure them) and the serializer the handler pipeline
-picks. It needs no running broker, so the test host can stub its transports:
+this endpoint's listener would: through its own envelope mapper (`ReceiveRawJsonMessage()`'s) and the serializer the handler pipeline
+picks, which is the endpoint's serializer described [above](#how-the-json-is-read). It needs no running broker, so the test host can stub its transports:
 
 ```csharp
 var listener = host.GetRuntime().Endpoints.EndpointFor(new Uri("sqs://incoming"))!;
@@ -105,7 +143,7 @@ public class CustomSqsMapper : ISqsEnvelopeMapper
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/AWS/Wolverine.AmazonSqs.Tests/Samples/Bootstrapping.cs#L460-L491' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_custom_sqs_mapper' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/AWS/Wolverine.AmazonSqs.Tests/Samples/Bootstrapping.cs#L462-L493' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_custom_sqs_mapper' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 And apply this to any or all of your SQS endpoints with the configuration fluent interface as shown in this sample:
@@ -123,7 +161,7 @@ using var host = await Host.CreateDefaultBuilder()
             .ConfigureSenders(s => s.InteropWith(new CustomSqsMapper()));
     }).StartAsync(cancellationToken: TestContext.Current.CancellationToken);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/AWS/Wolverine.AmazonSqs.Tests/Samples/Bootstrapping.cs#L407-L418' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_apply_custom_sqs_mapping' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/AWS/Wolverine.AmazonSqs.Tests/Samples/Bootstrapping.cs#L409-L420' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_apply_custom_sqs_mapping' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Receive messages from Amazon SNS
@@ -144,7 +182,7 @@ using var host = await Host.CreateDefaultBuilder()
             .ReceiveSnsTopicMessage();
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/AWS/Wolverine.AmazonSqs.Tests/Samples/Bootstrapping.cs#L351-L362' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_receive_sns_topic_metadata_in_sqs' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/AWS/Wolverine.AmazonSqs.Tests/Samples/Bootstrapping.cs#L353-L364' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_receive_sns_topic_metadata_in_sqs' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 It's possible for the original message that was sent to SNS to be in a different format. 
@@ -165,7 +203,7 @@ using var host = await Host.CreateDefaultBuilder()
                 new RawJsonSqsEnvelopeMapper(typeof(Message1), new JsonSerializerOptions()));
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/AWS/Wolverine.AmazonSqs.Tests/Samples/Bootstrapping.cs#L367-L380' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_receive_sns_topic_metadata_with_custom_mapper_in_sqs' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/AWS/Wolverine.AmazonSqs.Tests/Samples/Bootstrapping.cs#L369-L382' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_receive_sns_topic_metadata_with_custom_mapper_in_sqs' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Interoperability with NServiceBus and MassTransit

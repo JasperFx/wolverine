@@ -85,7 +85,9 @@ public class
     /// <returns></returns>
     public AmazonSqsSubscriberConfiguration SendRawJsonMessage(Type? defaultMessageType = null, Action<JsonSerializerOptions>? configure = null)
     {
-        var options = new JsonSerializerOptions();
+        // The JSON written is unchanged (PascalCase unless configured). GH-6693: the same mapper reads the queue when
+        // this application also listens to it, and a case-sensitive read bound nothing from a camelCase body
+        var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
         configure?.Invoke(options);
         add(e => e.Mapper = new RawJsonSqsEnvelopeMapper(defaultMessageType ?? typeof(object), options));
 
