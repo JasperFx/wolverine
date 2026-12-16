@@ -15,6 +15,13 @@ public interface IEventForwarding
     /// </summary>
     /// <typeparam name="T"></typeparam>
     EventForwardingTransform<T> SubscribeToEvent<T>() where T : notnull;
+
+    /// <summary>
+    /// Whether this integration forwards the events it appends to Wolverine handlers after commit -- its
+    /// <c>UseFastEventForwarding</c> switch. <c>wolverine scaffold</c> reads it to warn that an automation reacting to an
+    /// event the application appends would never run. False unless the integration says otherwise.
+    /// </summary>
+    bool ForwardsEventsOnCommit => false;
 }
 
 /// <summary>

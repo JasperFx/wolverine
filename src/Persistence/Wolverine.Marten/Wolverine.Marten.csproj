@@ -4,9 +4,6 @@
         <PackageId>WolverineFx.Marten</PackageId>
         <GenerateAssemblyProductAttribute>false</GenerateAssemblyProductAttribute>
         <GenerateAssemblyCopyrightAttribute>false</GenerateAssemblyCopyrightAttribute>
-        <GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
-        <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
-        <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
         <!--
           AOT-compatible (#2746). All ~142 IL warnings resolved via
           namespace-scoped UnconditionalSuppressMessage in GlobalSuppressions.cs

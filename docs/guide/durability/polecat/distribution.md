@@ -22,9 +22,20 @@ opts.Services.AddPolecat(m =>
     });
 ```
 
-::: tip
+::: warning
 This option replaces the Polecat `AddAsyncDaemon(HotCold)` option and should not be used in combination
 with Polecat's own load distribution.
+
+Combining the two would leave competing coordinators running against the same daemon, so Wolverine **throws at
+startup** rather than let the projections silently stall. From 7.2 that includes any other projection coordinator
+registered over Wolverine's ([GH-6605](https://github.com/JasperFx/wolverine/issues/6605)). The same check covers
+Fisher.
+:::
+
+::: tip
+In a test host, use `services.RunWolverineInSoloMode()` instead of a store-side solo daemon. Wolverine's managed
+distribution runs every projection on the one node in Solo mode and the host starts faster. Bobcat's `ResetAsync()`
+pauses Wolverine's coordinator around each reset and resumes it afterwards.
 :::
 
 With this option, Wolverine is going to ensure that every single known asynchronous event projection and every event

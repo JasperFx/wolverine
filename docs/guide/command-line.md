@@ -541,7 +541,9 @@ To read the model rather than export it, `describe-event-model` (GH-4917) <Badge
 slice's trigger, command, aggregate (and whether it came from a `ForAggregate` default, `NoAggregate()` or a DCB
 decider), the events it emits, what it publishes, reads and produces, the code behind it, its specifications and
 its hotspots, with a summary per chapter. In a terminal it is a tree; redirected, it is plain text to paste into
-an issue or a pull request.
+an issue or a pull request, and standard output carries the report alone: the host's console logging, and
+anything else written while the host is built, goes to standard error <Badge type="tip" text="7.2" />. A read the model
+keys (`.Reads<Inventories, AddItem>(x => x.ProductId)`) says which member picks the record: `reads: Inventories by ProductId`.
 
 ```bash
 dotnet run -- describe-event-model
@@ -1113,6 +1115,11 @@ component with the same output CritterWatch shows for the same host.
 See [Descriptors & the Wire](https://shared-libs.jasperfx.net/event-modeling/descriptors) in the JasperFx
 documentation for that wire contract.
 
+From 7.2 the listeners and senders the built-in broker routing conventions create (`UseConventionalRouting()` on
+RabbitMQ, Azure Service Bus, SQS and GCP Pub/Sub) are found on that unstarted host too, without connecting to the
+broker, and a listener named with `ListenWithStrictOrdering(name)` or its siblings carries its name. A custom
+`IMessageRoutingConvention` is only discovered once the host starts.
+
 What is deliberately *not* visible here: imperative `session.Events.Append(...)` inside a handler body. That is
 invisible at runtime, so only declarative returns are reported; CritterWatch's source generator covers the
 imperative case.
@@ -1350,7 +1357,10 @@ opts.PublishMessage<IssueStripeRefund>()
 the endpoint's `EndpointDescriptor.ExternalSystem` in the capabilities snapshot, and the Event Model attaches a
 **Stripe** external-system element -- inbound -- to the slice the listener triggers (a handler stuck to that
 listener, or the handler of its `DefaultIncomingMessage<T>()`), which makes that slice a `Translation` slice
-triggered `External`; a named listener bound to no slice still renders as a trigger-only boundary. On the outbound
+triggered `External`; a named listener bound to no slice still renders as a trigger-only boundary.
+From 7.2 a listener a broker's `UseConventionalRouting()` created for a message (RabbitMQ, Azure Service Bus, SQS, GCP
+Pub/Sub) binds to that message's slice the same way: it is the slice's inbound edge, and with
+`.ExternalSystem("...")` set through the convention's `ConfigureListeners(...)` it makes the slice a `Translation`. On the outbound
 side, every slice whose published messages or emitted events the named endpoint subscribes to gets the system on
 its far end (a pure relay becomes a `Translation` slice; a command slice that also notifies Stripe stays a command
 slice).
@@ -1408,7 +1418,7 @@ Wolverine's store-agnostic style, so the same code runs on the in-memory prototy
 | `Query<T>()` triggered by `TriggerKind.Http` | a `[WolverineGet]` endpoint returning `T`, in a class named for what it reads (`CartItemsEndpoint`, GH-6621), returning it as one expression. `T` is read with `[ReadModel]` (`FetchLatest`, whatever its lifecycle) for an aggregate or a view the model projects from one stream <Badge type="tip" text="7.2" />, or `[Entity]` for a multi-stream view or any other document, at the slice's route (and route name) or `/api/{t}/{id}`. A slice named for its route, `Query<T>("GET /api/availability")`, gets that route <Badge type="tip" text="7.0" />, and when nothing in the route identifies `T` the endpoint takes no `[Entity]` but a TODO to query it, with a `read-without-identity` notice <!-- Jeremy to review --> |
 | `Query<T>()` triggered by `TriggerKind.MessageHandler` or gRPC | a query handler returning `T`, for the declared query message or a stub that carries the id |
 | `.Against<T>()` | a non-nullable `[WriteModel] T` parameter. Stream starts are never inferred: when no slice of the model declares `.StartsStream<T>()`, a `stream-start-undeclared` warning comes first in the report, naming the slice that most likely starts the stream, the one emitting `T`'s creation event (`CartCreated`) <Badge type="tip" text="7.2" />. Never on an automation's event that carries no id for the stream (`[Identity]`, `{T}Id` or `Id`): Wolverine would refuse the handler when it compiles it, so the handler gets a TODO to issue a command that carries the id instead, with a `trigger-without-stream-id` warning <Badge type="tip" text="7.2" /> |
-| `.StartsStream<T>()` | a `StartStream` return built with `Storage.StartStream<T>(...)` |
+| `.StartsStream<T>()` | a `StartStream` return built with `Storage.StartStream<T>(...)`, under the id the command carries by the rule the aggregate handler workflow reads a stream id with (`[Identity]`, `{T}Id`, `Id`): `AddItem(Guid CartId, ...)` starts the cart its caller named <Badge type="tip" text="7.2" />. A Guid-keyed stream whose command carries no id gets one minted in the handler, a sequential `Guid.CreateVersion7()` |
 | `model.ForAggregate<T>()` default | the same as `.Against<T>()` on every command that declares no aggregate of its own |
 | `.NoAggregate()` | a `StartStream` return built with `Storage.StartStream(id, ...)`, a stream with no aggregate type, and no warning |
 | `.DeciderModel<T>()` | a `[DcbModel] T?` parameter fetched by a `Load` method returning an `EventTagQuery` over the command's strong-typed id members (a TODO when it has none), `T` getting `Apply` methods for what the slice emits, and a notice with the `opts.Events.RegisterTagType<TTag>()` lines to add. The parameter is nullable, because Wolverine passes null until an event matches the query; run against a host, the notice leaves out the tag types its event store registers already, and otherwise says to register them if you haven't already <Badge type="tip" text="7.0" /> <!-- Jeremy to review --> |
@@ -1422,7 +1432,16 @@ Wolverine's store-agnostic style, so the same code runs on the in-memory prototy
 | any other role declared **by name** | a `public record` stub to give fields |
 | `--strong-typed-ids`, or `model.Aggregate<T>().IdentifiedBy<TId>()` | a `public readonly record struct TId(Guid Value) : IParsable<TId>` with a `System.Text.Json` converter that writes the bare Guid, threaded through the aggregate's `Id`, its commands, stream starts and queries; a declared identity wins over the flag, an aggregate class that already exists keeps its own `Id` (with a notice), and a `string` identity, a stream keyed by a string, is a key the command carries. With neither a declared identity nor an aggregate class with an `Id`, an event store configured with `StreamIdentity.AsString` keys the stream by a string too, ahead of the flag (with a `store-keys-streams-by-string` notice when the flag is on) <Badge type="tip" text="7.2" />. A stream start reads the key from the member the aggregate handler workflow reads a stream id from at runtime: `[Identity]`, then `{Aggregate}Id`, then `Id`, each only when its type is the stream id's, then the one member of the stream's strong-typed id, found by its type even before the aggregate class is written. A command with none of them gets a TODO and a `missing-stream-id-member` warning |
 | a command or event declared **by name** | a command stub carries the stream it identifies as `Id`, or `{Aggregate}Id` each when it identifies several; an event carries ids only in a multi-stream or DCB slice |
-| `.Refuses("Course is full")` <Badge type="tip" text="7.0" /> | one guard per reason in the handler skeleton, the message in place: in an HTTP endpoint's `Validate`, `if (courseIsFull) return new ProblemDetails { Detail = "Course is full", Status = 400 };`; in a message handler's `Handle`, `if (courseIsFull) throw new InvalidOperationException("Course is full");`. Each `courseIsFull` is a local set to `false` with a TODO, because the rule is the one thing the model cannot say |
+| `.Refuses("Course is full")` <Badge type="tip" text="7.0" /> | one guard per reason in the handler skeleton, the message in place: in an HTTP endpoint's `Validate`, `if (courseIsFull) return new ProblemDetails { Detail = "Course is full", Status = 400 };`; in a message handler's `Handle`, `if (courseIsFull) throw new InvalidOperationException("Course is full");`. Each `courseIsFull` is a local set to `false` with a TODO, because the rule is the one thing the model cannot say The endpoint's `Validate` takes the command, the aggregate and every document the endpoint loads with `[Entity]`, by the same type and name with no attribute, so a guard can see what the body sees (`Validate(AddItem command, Cart cart, Inventories? inventories)`) <Badge type="tip" text="7.2" /> |
+
+An automation that reacts to an event the application appends itself (one another slice of the model `.Emits<T>()`)
+runs only when the event store forwards appended events to Wolverine handlers: `m.UseFastEventForwarding = true` inside
+`IntegrateWithWolverine(...)`, or a subscription (`PublishEventsToWolverine(...)`). When the host's event store integration
+does not forward, the report says so with one `forward-trigger-event` EDIT notice naming each such event, the slice that
+appends it and the automation that reacts to it <Badge type="tip" text="7.2" />. The automation's pending specification
+acts with the event itself and passes either way; a specification that acts on the slice appending the event (posting
+the command, or publishing the external message) is the one that proves the wiring. An event the automation consumes from
+an external system, `.On<T>().External("...")`, arrives on a listener and needs no forwarding.
 
 Every placeholder throws `NotImplementedException` -- handler and endpoint bodies, and `Apply` and `Create` methods
 too <Badge type="tip" text="7.2" /> -- with the shape to write in its message
@@ -1510,7 +1529,8 @@ each set only when nothing else sets it, so a `Directory.Build.props` wins. The 
 solution (`dotnet sln add` for an `.sln`; an `.slnx` is edited in place, beside the application's project) rather than
 saying how. When the application listens to or publishes on a broker, `TestSupport.cs` still stubs it out with
 `DisableAllExternalWolverineTransports()`, with a comment above the call saying when to remove it, and the report says
-so too.
+so too. When no broker is in use yet but the Event Model declares external systems (`.ExternalSystem("Inventory system", ...)`,
+whose listener a translation's notice asks you to wire after the scaffold), the comment names those systems instead.
 
 For a command slice declared `.Command<ConfirmAppointment>().Against<Appointment>().Emits<AppointmentConfirmed>()`
 with two `Refuses(...)` reasons, that is three specifications:
@@ -1623,7 +1643,7 @@ dotnet run -- write-specs board.json --json             # the run as JSON, every
 | `--specs-out <dir>` | Where the specification files go; a sibling of `--out` named for the spec namespace by default |
 | `--specs-namespace <ns>` | The specifications' root namespace, which should be the spec project's name; `{namespace}.Specs` by default |
 | `--app-project <csproj>` | The application's `.csproj`, which the spec project references; the one `.csproj` in `--out` by default |
-| `--store marten\|polecat\|fisher` | The application's event store, which decides how the generated test host runs its async daemon |
+| `--store marten\|polecat\|fisher\|wolverine` | The application's event store, which decides how the generated test host runs its async daemon. `wolverine` <Badge type="tip" text="7.2" /> is for an application whose projections Wolverine runs (`UseWolverineManagedEventSubscriptionDistribution = true`): the test host then calls `RunWolverineInSoloMode()` and registers no store-side daemon, which Wolverine would refuse at start |
 | `--wolverine-version <v>`, `--bobcat-version <v>` | The package versions for a spec project this writes; the ones this package was built with by default |
 | `--single-definition` | The stubs carry one `EventModelDefinition` for the whole model rather than one per chapter |
 | `--strong-typed-ids` | The stubs give each aggregate a strong-typed identifier, so the specifications use those types |

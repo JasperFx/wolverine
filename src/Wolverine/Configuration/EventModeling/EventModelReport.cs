@@ -246,7 +246,12 @@ public static class EventModelReport
         if (slice.RejectionReasons.Count > 0) facts.Add($"refuses: {string.Join("; ", slice.RejectionReasons.Select(x => $"\"{x}\""))}");
 
         if (slice.PublishedMessages.Count > 0) facts.Add($"publishes: {names(slice.PublishedMessages)}");
-        if (slice.ReadsFrom.Count > 0) facts.Add($"reads: {names(slice.ReadsFrom)}");
+        // The key a read is loaded by, when the model declares one (JasperFx 3.27, Reads<Inventories, AddItem>(x => x.ProductId)):
+        // "reads: Inventories by ProductId" (the Wolverine 7.2 release rehearsal, F13)
+        if (slice.ReadsFrom.Count > 0)
+        {
+            facts.Add($"reads: {string.Join(", ", slice.ReadsFrom.Select(x => slice.ReadKeyFor(x) is { Length: > 0 } key ? $"{x.Name} by {key}" : x.Name))}");
+        }
         if (slice.ReadModelTypes.Count > 0) facts.Add($"produces: {names(slice.ReadModelTypes)}");
         foreach (var external in slice.ExternalSystems) facts.Add($"external: {external.Name} ({external.Direction})");
 

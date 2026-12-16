@@ -67,7 +67,7 @@ public class scaffolded_endpoint_shapes : IAsyncLifetime
         typeof(OpenScaffoldLedgerEndpoint), typeof(NoteScaffoldLedgerEndpoint), typeof(NoteScaffoldBothEndpoint),
         typeof(GetScaffoldLedgerEndpoint), typeof(GetScaffoldLedgerCardEndpoint),
         typeof(OpenScaffoldTicketEndpoint), typeof(CloseScaffoldTicketEndpoint), typeof(GetScaffoldTicketEndpoint),
-        typeof(CloseScaffoldTicketByAggregateEndpoint)
+        typeof(CloseScaffoldTicketByAggregateEndpoint), typeof(SpendScaffoldLedgerEndpoint)
     ];
 
     [Fact]
@@ -269,6 +269,43 @@ public class scaffolded_endpoint_shapes : IAsyncLifetime
         (await eventsOn(id.Value)).Last().ShouldBeOfType<ScaffoldTicketClosed>();
     }
 
+    // 7.2 rehearsal, F10: the scaffold gives Validate every document the endpoint loads with [Entity], by the same type and
+    // name with no attribute, and Wolverine passes it the value Post's [Entity] loaded -- here a keyed, nullable read
+    [Fact]
+    public async Task validate_decides_on_the_document_the_endpoint_loads_by_the_models_read_key()
+    {
+        var ledger = await open();
+        var budget = Guid.CreateVersion7();
+        await using (var session = theHost.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            session.Store(new ScaffoldBudget { Id = budget, Remaining = 100m });
+            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await theHost.Scenario(x =>
+        {
+            x.Post.Json(new SpendScaffoldLedger(ledger, budget, 40m)).ToUrl("/api/scaffold-shapes/spend-scaffold-ledger");
+            x.StatusCodeShouldBe(204);
+        });
+
+        var over = await theHost.Scenario(x =>
+        {
+            x.Post.Json(new SpendScaffoldLedger(ledger, budget, 500m)).ToUrl("/api/scaffold-shapes/spend-scaffold-ledger");
+            x.StatusCodeShouldBe(400);
+        });
+        (await over.ReadAsJsonAsync<ProblemDetails>())!.Detail.ShouldBe("The budget does not cover it");
+
+        // A budget nobody stored is a null for the guard (the read is nullable, so not a 404)
+        var missing = await theHost.Scenario(x =>
+        {
+            x.Post.Json(new SpendScaffoldLedger(ledger, Guid.CreateVersion7(), 1m)).ToUrl("/api/scaffold-shapes/spend-scaffold-ledger");
+            x.StatusCodeShouldBe(400);
+        });
+        (await missing.ReadAsJsonAsync<ProblemDetails>())!.Detail.ShouldBe("The budget does not cover it");
+
+        (await eventsOn(ledger)).Select(x => x.GetType()).ShouldBe([typeof(ScaffoldLedgerOpened), typeof(ScaffoldLedgerNoted)]);
+    }
+
     private async Task<Guid> open()
     {
         var result = await theHost.Scenario(x =>
@@ -302,6 +339,13 @@ public class scaffolded_endpoint_shapes : IAsyncLifetime
 public record OpenScaffoldLedger(string Name);
 public record NoteScaffoldLedger(Guid Id, string Note);
 public record NoteScaffoldBoth(Guid ScaffoldLedgerId, Guid ScaffoldJournalId, string Note);
+public record SpendScaffoldLedger(Guid Id, Guid BudgetId, decimal Amount);
+
+public class ScaffoldBudget
+{
+    public Guid Id { get; set; }
+    public decimal Remaining { get; set; }
+}
 
 public record ScaffoldLedgerOpened(string Name);
 public record ScaffoldLedgerNoted(string Note);
@@ -350,6 +394,27 @@ public static class NoteScaffoldLedgerEndpoint
     [EmptyResponse]
     public static ScaffoldLedgerNoted? Post(NoteScaffoldLedger command, [WriteModel] ScaffoldLedger scaffoldLedger)
         => new(command.Note);
+}
+
+// 7.2 rehearsal, F10: a refusal deciding on a document the endpoint loads by the model's read key
+// (.Reads<ScaffoldBudget, SpendScaffoldLedger>(x => x.BudgetId)): Validate takes it, with no attribute, beside the aggregate
+[WolverineIgnore]
+public static class SpendScaffoldLedgerEndpoint
+{
+    public static ProblemDetails Validate(SpendScaffoldLedger command, ScaffoldLedger scaffoldLedger, ScaffoldBudget? scaffoldBudget)
+    {
+        var theBudgetDoesNotCoverIt = scaffoldBudget is null || scaffoldBudget.Remaining < command.Amount;
+        if (theBudgetDoesNotCoverIt) return new ProblemDetails { Detail = "The budget does not cover it", Status = 400 };
+        return WolverineContinue.NoProblems;
+    }
+
+    [WolverinePost("/api/scaffold-shapes/spend-scaffold-ledger")]
+    [EmptyResponse]
+    public static ScaffoldLedgerNoted? Post(
+        SpendScaffoldLedger command,
+        [WriteModel] ScaffoldLedger scaffoldLedger,
+        [Entity(nameof(SpendScaffoldLedger.BudgetId))] ScaffoldBudget? scaffoldBudget)
+        => new($"spent {command.Amount}");
 }
 
 // A command deciding against two streams: one IEventStream<T> each (GH-4895)
