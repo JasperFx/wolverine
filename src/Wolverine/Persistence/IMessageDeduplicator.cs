@@ -138,7 +138,10 @@ internal class MessageDeduplicator : IMessageDeduplicator
     {
         try
         {
-            await storeFor(ancillaryStoreMarker).ReleaseAsync(deduplicationId, cancellation).ConfigureAwait(false);
+            // Not the execution's token: when its cancellation is what failed the execution, the claim must still be
+            // given back, or the id stays claimed until it expires
+            await storeFor(ancillaryStoreMarker).ReleaseAsync(deduplicationId, CancellationToken.None)
+                .ConfigureAwait(false);
         }
         catch (Exception e)
         {
