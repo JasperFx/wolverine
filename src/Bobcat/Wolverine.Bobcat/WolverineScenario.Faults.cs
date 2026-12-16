@@ -16,6 +16,11 @@ namespace Wolverine.Bobcat;
 // compensated -- go through internal test hooks in Wolverine.
 public partial class WolverineScenario
 {
+    // GH-6720: an awaitable step with no Event Model role of its own carries [EventModelRole(SliceRole.Document, ...)].
+    // A Document role reaches only the specification's resolved types (no slot on a slice, nothing on its body), and
+    // it is what makes BOBCAT043 report a forgotten await on Bobcat 1.5.0, which does not read [StepText] as a step
+    // yet (bobcat#973). The run-time rendering is [StepText]'s and is unchanged; a [Then] would record every call twice.
+
     private readonly Dictionary<string, IHost> _otherServices = new(StringComparer.OrdinalIgnoreCase);
     private bool _deadLettersFailTheAct = true;
 
@@ -100,6 +105,7 @@ public partial class WolverineScenario
     /// <c>compensation-saga-missing</c>). The tag is read back from that service's dead-letter storage, where it is a
     /// column of its own.
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(T))]
     [StepText("{T} is dead-lettered by {by}, tagged \"{tagged}\"")]
     public Task ThenDeadLettered<T>(string? by, string tagged)
     {
@@ -354,6 +360,7 @@ public partial class WolverineScenario
     /// is released and recovered, as it is for a node that went away. The new act: it waits until every fault the crash
     /// left behind has been handled. Reads "inventory restarts and recovers its outbox".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(service))]
     [StepText("{service} restarts and recovers its outbox")]
     public Task WhenTheServiceRestarts(string service)
     {
@@ -473,6 +480,7 @@ public partial class WolverineScenario
     /// durable outbox of the service named <paramref name="by" />: written, not sent yet. Reads
     /// "a Fault&lt;ReserveInventory&gt; to orders waits in inventory's outbox".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(T))]
     [StepText("a {T} to {to} waits in {by}'s outbox")]
     public Task ThenWaitingInTheOutbox<T>(string by, string to)
     {
@@ -497,6 +505,7 @@ public partial class WolverineScenario
     /// <paramref name="by" />, once what it was sending has been sent. Reads
     /// "no Fault&lt;ReserveInventory&gt; waits in inventory's outbox".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(T))]
     [StepText("no {T} waits in {by}'s outbox")]
     public Task ThenNothingWaitingInTheOutbox<T>(string by)
     {
@@ -517,6 +526,7 @@ public partial class WolverineScenario
     /// GH-5554. The <typeparamref name="T" /> is still in the durable inbox of the service named <paramref name="by" />,
     /// neither handled nor dead-lettered, so it will be tried again. Reads "ReserveInventory is still in inventory's inbox".
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(T))]
     [StepText("{T} is still in {by}'s inbox")]
     public Task ThenStillInTheInbox<T>(string by)
     {

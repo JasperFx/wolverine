@@ -38,6 +38,11 @@ namespace Bobcat.CritterStack;
 /// </remarks>
 public class CritterStackScenario
 {
+    // GH-6720: an awaitable step with no Event Model role of its own carries [EventModelRole(SliceRole.Document, ...)].
+    // A Document role reaches only the specification's resolved types (no slot on a slice, nothing on its body), and
+    // it is what makes BOBCAT043 report a forgotten await on Bobcat 1.5.0, which does not read [StepText] as a step
+    // yet (bobcat#973). The run-time rendering is [StepText]'s and is unchanged; a [Then] would record every call twice.
+
     /// <summary>
     /// How a refusal's reason is compared with the text the act raised. One place, so the case rule is a
     /// one-line change (bobcat#471 left exact-vs-ignore-case open).
@@ -1096,11 +1101,13 @@ public class CritterStackScenario
         => thenEventsOn(typeof(T), key, afterVersion, flatten(events));
 
     /// <summary>The <typeparamref name="T" /> stream with this identity gained nothing past <paramref name="afterVersion" />.</summary>
+    [EventModelRole(SliceRole.Document, nameof(T))]
     [StepText("no events are emitted on the {T} stream {id} after version {afterVersion}")]
     public Task ThenNoEventsOn<T>(Guid id, long afterVersion) where T : class
         => thenEventsOn(typeof(T), id, afterVersion, []);
 
     /// <inheritdoc cref="ThenNoEventsOn{T}(Guid, long)" />
+    [EventModelRole(SliceRole.Document, nameof(T))]
     [StepText("no events are emitted on the {T} stream {key} after version {afterVersion}")]
     public Task ThenNoEventsOn<T>(string key, long afterVersion) where T : class
         => thenEventsOn(typeof(T), key, afterVersion, []);
@@ -2273,6 +2280,7 @@ public class CritterStackScenario
     /// No read model with this identity exists once the projections have caught up — a view the
     /// events did not create, or one they deleted.
     /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(T))]
     [StepText("there is no {T} {id}")]
     public async Task ThenNoReadModel<T>(object id) where T : class
     {
@@ -2498,6 +2506,7 @@ public class CritterStackScenario
     }
 
     /// <summary><see cref="AfterAsyncDaemonsCatchUpAsync()" /> for one tenant's database, on every store or the view's.</summary>
+    [EventModelRole(SliceRole.Document, nameof(tenantId))]
     [StepText("the async daemons have caught up for tenant \"{tenantId}\"", Keyword = "Given")]
     public async Task AfterAsyncDaemonsCatchUpAsync(string tenantId)
     {
@@ -2578,6 +2587,7 @@ public class CritterStackScenario
     }
 
     /// <summary>There is no <typeparamref name="T" /> at all once the projections have caught up.</summary>
+    [EventModelRole(SliceRole.Document, nameof(T))]
     [StepText("there is no {T}")]
     public async Task ThenNoReadModel<T>() where T : class
     {

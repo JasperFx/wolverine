@@ -7,6 +7,11 @@ namespace Wolverine.Bobcat;
 // the spec base class.
 public abstract partial class WolverineSpec
 {
+    // GH-6720: an awaitable step with no Event Model role of its own carries [EventModelRole(SliceRole.Document, ...)].
+    // A Document role reaches only the specification's resolved types (no slot on a slice, nothing on its body), and
+    // it is what makes BOBCAT043 report a forgotten await on Bobcat 1.5.0, which does not read [StepText] as a step
+    // yet (bobcat#973). The run-time rendering is [StepText]'s and is unchanged; a [Then] would record every call twice.
+
     // ---- several services -------------------------------------------------------------------------
 
     /// <inheritdoc cref="WolverineScenario.AlsoTrack" />
@@ -26,6 +31,7 @@ public abstract partial class WolverineSpec
     public void ThenDeadLettered<T>(string? by = null) => Scenario.ThenDeadLettered<T>(by);
 
     /// <inheritdoc cref="WolverineScenario.ThenDeadLettered{T}(string?, string)" />
+    [EventModelRole(SliceRole.Document, nameof(T))]
     [StepText("{T} is dead-lettered by {by}, tagged \"{tagged}\"")]
     public Task ThenDeadLettered<T>(string? by, string tagged) => Scenario.ThenDeadLettered<T>(by, tagged);
 
@@ -57,19 +63,23 @@ public abstract partial class WolverineSpec
         => Scenario.ThenTheSagaHandled<TSaga, TMessage>(sagaId);
 
     /// <inheritdoc cref="WolverineScenario.GivenSaga{TSaga}(object)" />
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("a {TSaga} saga with {saga}")]
     public Task GivenSaga<TSaga>(object saga) where TSaga : Saga => Scenario.GivenSaga<TSaga>(saga);
 
     /// <inheritdoc cref="WolverineScenario.ThenSaga{TSaga}(object, object)" />
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the {TSaga} saga {sagaId} matches")]
     public Task<TSaga> ThenSaga<TSaga>(object sagaId, object expected) where TSaga : Saga
         => Scenario.ThenSaga<TSaga>(sagaId, expected);
 
     /// <inheritdoc cref="WolverineScenario.ThenSaga{TSaga}(object)" />
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("there is a {TSaga} saga {sagaId}")]
     public Task<TSaga> ThenSaga<TSaga>(object sagaId) where TSaga : Saga => Scenario.ThenSaga<TSaga>(sagaId);
 
     /// <inheritdoc cref="WolverineScenario.ThenNoSaga{TSaga}(object)" />
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("there is no {TSaga} saga {sagaId}")]
     public Task ThenNoSaga<TSaga>(object sagaId) where TSaga : Saga => Scenario.ThenNoSaga<TSaga>(sagaId);
 
@@ -81,6 +91,7 @@ public abstract partial class WolverineSpec
         => Scenario.GivenTheServiceCrashesAfterItsNextDeadLetter(service);
 
     /// <inheritdoc cref="WolverineScenario.WhenTheServiceRestarts" />
+    [EventModelRole(SliceRole.Document, nameof(service))]
     [StepText("{service} restarts and recovers its outbox")]
     public Task WhenTheServiceRestarts(string service) => Scenario.WhenTheServiceRestarts(service);
 
@@ -101,29 +112,35 @@ public abstract partial class WolverineSpec
     // ---- the inbox and outbox, and compensation ----------------------------------------------------------------
 
     /// <inheritdoc cref="WolverineScenario.ThenWaitingInTheOutbox{T}" />
+    [EventModelRole(SliceRole.Document, nameof(T))]
     [StepText("a {T} to {to} waits in {by}'s outbox")]
     public Task ThenWaitingInTheOutbox<T>(string by, string to) => Scenario.ThenWaitingInTheOutbox<T>(by, to);
 
     /// <inheritdoc cref="WolverineScenario.ThenNothingWaitingInTheOutbox{T}" />
+    [EventModelRole(SliceRole.Document, nameof(T))]
     [StepText("no {T} waits in {by}'s outbox")]
     public Task ThenNothingWaitingInTheOutbox<T>(string by) => Scenario.ThenNothingWaitingInTheOutbox<T>(by);
 
     /// <inheritdoc cref="WolverineScenario.ThenStillInTheInbox{T}" />
+    [EventModelRole(SliceRole.Document, nameof(T))]
     [StepText("{T} is still in {by}'s inbox")]
     public Task ThenStillInTheInbox<T>(string by) => Scenario.ThenStillInTheInbox<T>(by);
 
     /// <inheritdoc cref="WolverineScenario.ThenTheSagaStatusIs{TSaga}" />
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the {TSaga} saga {sagaId} has status {status}")]
     public Task ThenTheSagaStatusIs<TSaga>(object sagaId, SagaStatus status) where TSaga : CompensatingSaga
         => Scenario.ThenTheSagaStatusIs<TSaga>(sagaId, status);
 
     /// <inheritdoc cref="WolverineScenario.ThenTheSagaCompensated{TSaga, TMessage, TException}" />
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the {TSaga} saga {sagaId} compensates {TMessage} for {TException}")]
     public Task ThenTheSagaCompensated<TSaga, TMessage, TException>(object sagaId)
         where TSaga : CompensatingSaga where TException : Exception
         => Scenario.ThenTheSagaCompensated<TSaga, TMessage, TException>(sagaId);
 
     /// <inheritdoc cref="WolverineScenario.ThenTheSagaFailedToCompensate{TSaga, TMessage, TException}" />
+    [EventModelRole(SliceRole.Document, nameof(TSaga))]
     [StepText("the {TSaga} saga {sagaId} fails to compensate {TMessage} for {TException}")]
     public Task ThenTheSagaFailedToCompensate<TSaga, TMessage, TException>(object sagaId)
         where TSaga : CompensatingSaga where TException : Exception
