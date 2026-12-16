@@ -1718,6 +1718,15 @@ A slice whose act is an HTTP request or a query gets a feature class over `Wolve
 A kind the writer has no form for is reported in the run's output, never guessed. The optional rule name a dcb.events
 or ESDM example carries is read but not yet written (JasperFx/bobcat#575).
 
+A chapter may share its name with one of its types, the chapter `Cart` beside the aggregate `Cart`
+<Badge type="tip" text="7.2" />. Its specifications go in `MyApp.Specs.Cart` and its stubs in `MyApp.Cart`, where a
+bare `Cart` would mean the namespace and not compile (CS0118). So, as [`scaffold`](#scaffolding-declared-slices)
+does, `write-specs` writes that type `global::`-qualified wherever a bare name would bind to the namespace: in every
+specification (`GivenEvents<global::MyApp.Cart.Cart>(...)`) and in another chapter's stubs and definition
+(`.Against<global::MyApp.Cart.Cart>()` in `MyApp.Checkout`). Inside `MyApp.Cart` itself a bare `Cart` is the type, so
+that chapter's own stubs and definition are unchanged, as is everything written for a board where no chapter collides.
+Statements a re-run merges into a definition that already exists are written by Bobcat and are not qualified.
+
 ### Guesses the compiled model still marks <Badge type="tip" text="7.0" />
 
 `write-specs` reads the board, but it runs inside the application, so it also reads the `EventModelDefinition`s the

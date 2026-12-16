@@ -413,6 +413,16 @@ public static class EmlangSpecWriter
             files.Add(new GeneratedFile(path, writeSpecFile(ModelLayout.NamespaceFor(root, chapter), body, skeletons is not null)));
         }
 
+        // GH-6669: a board chapter named after one of its types -- the chapter Cart beside the aggregate Cart -- puts the
+        // specifications in {SpecsRoot}.Cart and the stubs in {Root}.Cart, where a bare Cart is the namespace (CS0118), so
+        // such a type is written global::-qualified. scaffold --pending-specs qualifies its skeletons itself (GH-6666)
+        if (skeletons is null)
+        {
+            var shadowed = ShadowedTypeNames.For(CSharpModelWriter.Layout(model, ns, additions), ns,
+                identities.Declarations.Select(x => x.Name), files);
+            files = files.Select(x => x with { Content = shadowed.Qualify(x.Content) }).ToList();
+        }
+
         return new GeneratedSpecs(files, features, specs, additions, context.Report);
     }
 
