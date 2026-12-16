@@ -8,6 +8,9 @@ There's a handful of predictable rules about metadata for Wolverine endpoints:
 * `application/json` is assumed for any request body type or any response body type
 * `text/plain` is the content type for any endpoint that returns a string as the response body
 * `200` is assumed for an endpoint with a response body, and `204` for an endpoint without one
+* An endpoint whose first return value is `EventsToAppend`, a store's `Events`, `OutgoingMessages`, an `ISideEffect` or a
+  storage action has no response body, so it is described with a `204` and no content, the same as `[EmptyResponse]`.
+  See [inferred empty responses](/guide/http/endpoints#inferred-empty-responses). <Badge type="tip" text="7.2" />
 * `404` is also part of the metadata for an endpoint that returns a JSON response body
 
 That aside, there's plenty of ways to modify the OpenAPI metadata for Wolverine endpoints for whatever you need. First off,
