@@ -237,6 +237,45 @@ public static class EmlangSpecWriter
         IReadOnlyList<string> ExternalTransports,
         IReadOnlyList<string> ExternalSystems);
 
+    /// <summary>
+    /// GH-6684. The external systems as a sentence names them: <c>the inventory system</c>, <c>the inventory and pricing
+    /// systems</c>, <c>the inventory, pricing, and order systems</c>. A trailing "system" in a name is folded into the
+    /// plural, and a plain capitalised word before it (Inventory) is lower-cased; an acronym or a name of several words
+    /// (ERP, Order Management) keeps its case, and a name with no "system" (Kitchen) is kept as it is.
+    /// </summary>
+    internal static string ExternalSystemsPhrase(IReadOnlyList<string> systems)
+    {
+        var names = systems.Select(systemName).Where(x => x.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        return names.Count switch
+        {
+            0 => "the external systems",
+            1 => $"the {names[0]} system",
+            _ => $"the {OxfordList(names)} systems"
+        };
+    }
+
+    /// <summary>GH-6684. <c>A</c>, <c>A and B</c>, <c>A, B, and C</c>.</summary>
+    internal static string OxfordList(IReadOnlyList<string> items) => items.Count switch
+    {
+        0 => "",
+        1 => items[0],
+        2 => $"{items[0]} and {items[1]}",
+        _ => string.Join(", ", items.Take(items.Count - 1)) + ", and " + items[^1]
+    };
+
+    private static string systemName(string name)
+    {
+        var trimmed = name.Trim();
+        const string suffix = " system";
+        if (!trimmed.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) return trimmed;
+
+        trimmed = trimmed[..^suffix.Length].TrimEnd();
+
+        // Inventory -> inventory; ERP, Order Management and iPhone stay as written
+        var plainWord = trimmed.Length > 0 && !trimmed.Contains(' ') && char.IsUpper(trimmed[0]) && trimmed.Skip(1).All(char.IsLower);
+        return plainWord ? char.ToLowerInvariant(trimmed[0]) + trimmed[1..] : trimmed;
+    }
+
     /// <summary>The command a generated file says it came from.</summary>
     private static string toolOf(Skeletons? skeletons) => skeletons is null ? "`write-specs`" : "`scaffold --pending-specs`";
 
@@ -697,14 +736,15 @@ public static class EmlangSpecWriter
         // GH-6621 (GH-6610): the host talks to a broker, which the line below stubs out -- say so, and when to stop
         if (skeletons?.ExternalTransports is { Count: > 0 } transports)
         {
-            writer.WriteLine($"        // The application listens to or publishes on {string.Join(" and ", transports)}; this stubs them out, so the");
+            writer.WriteLine($"        // The application listens to or publishes on {OxfordList(transports)}; this stubs them out, so the");
             writer.WriteLine("        // specifications need no broker. Remove it to run them against a real one, and track what goes");
             writer.WriteLine("        // out to it with IncludeExternalTransports()");
         }
         else if (skeletons?.ExternalSystems is { Count: > 0 } systems)
         {
             // F11: no listener or publishing rule yet, but the model says the application talks to systems outside it
-            writer.WriteLine($"        // The application talks to {string.Join(" and ", systems)} through a transport; this stubs every");
+            // GH-6684: "the inventory, pricing, and order systems", not "Inventory system and Pricing system and ..."
+            writer.WriteLine($"        // The application talks to {ExternalSystemsPhrase(systems)} through a transport; this stubs every");
             writer.WriteLine("        // external transport out, so the specifications need no broker. Remove it to run them against a");
             writer.WriteLine("        // real one, and track what goes out to it with IncludeExternalTransports()");
         }

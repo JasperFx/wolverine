@@ -89,8 +89,12 @@ public class event_model_scaffold_automation_command_6602
         var trigger = code[..code.IndexOf("public static class ArchiveItemHandler", StringComparison.Ordinal)];
         var command = code[code.IndexOf("public static class ArchiveItemHandler", StringComparison.Ordinal)..];
 
-        trigger.ShouldNotContain("throw new InvalidOperationException(\"Item is already archived\")");
-        command.ShouldContain("if (itemIsAlreadyArchived) throw new InvalidOperationException(\"Item is already archived\");");
+        trigger.ShouldNotContain("Item is already archived");
+
+        // GH-6684: only the automation issues ArchiveItem, so a guard that holds records nothing rather than throwing
+        command.ShouldContain("public static ItemArchived? Handle(ArchiveItem command, [WriteModel] Cart cart)");
+        command.ShouldContain("if (itemIsAlreadyArchived) return null;");
+        command.ShouldNotContain("InvalidOperationException");
     }
 
     [Fact]

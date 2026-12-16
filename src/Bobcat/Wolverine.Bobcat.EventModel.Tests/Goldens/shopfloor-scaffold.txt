@@ -289,6 +289,22 @@ public class dispatch_box_specs(AppFixture app) : ShopFloorSpec(app)
         ThenCaused<DispatchFailed>();
         ThenMessageSent<DispatchBox>();
     }
+
+    [BobcatSpec(Pending = true)]
+    public async Task the_box_has_been_dispatched_already()
+    {
+        // Only an automation issues DispatchBox, so "The box has been dispatched already" records nothing rather than refusing
+        // TODO: the events that make this refusal true
+
+        var theBox = Guid.CreateVersion7();
+
+        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+
+        await WhenReceived(Specify<DispatchBox>());
+
+        ThenTheActSucceeded();
+        ThenNoEvents();
+    }
 }
 
 // ===== ShopFloor.Specs/GlobalUsings.cs =====
@@ -430,6 +446,22 @@ public class swap_retired_meal_specs(AppFixture app) : ShopFloorSpec(app)
 
         ThenCaused<MealSwapped>();
         ThenMessageSent<SwapMeal>();
+    }
+
+    [BobcatSpec(Pending = true)]
+    public async Task the_box_has_been_sealed()
+    {
+        // Only an automation issues SwapMeal, so "The box has been sealed" records nothing rather than refusing
+        // TODO: the events that make this refusal true
+
+        var theBox = Guid.CreateVersion7();
+
+        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+
+        await WhenReceived(Specify<SwapMeal>());
+
+        ThenTheActSucceeded();
+        ThenNoEvents();
     }
 }
 
@@ -724,6 +756,11 @@ public static class DispatchBoxHandler
 {
     public static (EventsToAppend, OutgoingMessages) Handle(DispatchBox command, [WriteModel] Box box)
     {
+        // Only an automation issues DispatchBox: when a guard holds, record nothing rather than throw, so a
+        // race between the automation's to-do list and this command does not end in the error queue
+        var theBoxHasBeenDispatchedAlready = false;   // TODO: when is "The box has been dispatched already" true?
+        if (theBoxHasBeenDispatchedAlready) return ([], []);
+
         throw new NotImplementedException(
             "TODO: Dispatch Box -- var events = new EventsToAppend(); events += new BoxDispatched(...); return " +
             "(events, new OutgoingMessages { new BoxShipped(...) }); DispatchFailed instead when it fails");
@@ -751,8 +788,6 @@ namespace ShopFloor.Recipes;
 public class Recipe
 {
     public Guid Id { get; set; }
-
-    public void Apply(StockCounted e) => throw new NotImplementedException("TODO: Recipe.Apply(StockCounted)");
 }
 
 // ===== ShopFloor/Recipes/RecipeEvents.cs =====
@@ -854,9 +889,15 @@ public record MealSwapped(Guid BoxId, Guid RetiredRecipeId);
 
 public static class SwapMealHandler
 {
-    public static MealSwapped Handle(SwapMeal command, [WriteModel] Box box)
+    public static MealSwapped? Handle(SwapMeal command, [WriteModel] Box box)
     {
-        throw new NotImplementedException("TODO: Swap Retired Meal -- return new MealSwapped(...);");
+        // Only an automation issues SwapMeal: when a guard holds, record nothing rather than throw, so a
+        // race between the automation's to-do list and this command does not end in the error queue
+        var theBoxHasBeenSealed = false;   // TODO: when is "The box has been sealed" true?
+        if (theBoxHasBeenSealed) return null;
+
+        throw new NotImplementedException(
+            "TODO: Swap Retired Meal -- return new MealSwapped(...); or null to record nothing");
     }
 }
 
@@ -884,6 +925,7 @@ public static class RecipeRetiredHandler
 }
 
 // ===== notices =====
+WROTE Dispatch/DispatchBox.cs -- Dispatch Box: 1 guard(s) written for the declared refusals "The box has been dispatched already" -- each records nothing when it holds, rather than throwing: only an automation issues DispatchBox, so a refusal is a race with its to-do list, not an error to dead-letter; the rule behind each is a TODO.
 WROTE Dispatch/DispatchBox.cs -- Dispatch Box: DispatchBoxHandler appended to the file that declares DispatchBox.
 WROTE Dispatch/BoxSealedHandler.cs -- Dispatch Box: scaffolded. BoxSealedHandler reacts to BoxSealed by issuing DispatchBox, and DispatchBoxHandler decides.
 WROTE Boxes/BoxContentsEndpoint.cs -- GET /api/boxes/{boxId}: scaffolded.
@@ -896,21 +938,23 @@ WROTE Boxes/RelabelBox.cs -- RelabelBox: RelabelBoxEndpoint appended to the file
 WROTE Boxes/SealBox.cs -- SealBox: 1 guard(s) written for the declared refusals "The box is empty" -- each refuses with its message in place, yielded by Validate, which Wolverine.HTTP answers with a 400 ProblemDetails; the rule behind each is a TODO.
 WROTE Boxes/SealBox.cs -- SealBox: SealBoxEndpoint appended to the file that declares SealBox.
 ⚠ WARN Swaps/SwapRetiredMeal.cs -- Swap Retired Meal: nothing the handler receives identifies the BoxesWithRecipes it reads, so [Entity] could not load it and it is not a parameter (Wolverine would refuse the handler with InvalidEntityLoadUsageException). An automation's todo list is a query over the read model: the handler says where to query it.
+WROTE Swaps/SwapMeal.cs -- Swap Retired Meal: 1 guard(s) written for the declared refusals "The box has been sealed" -- each records nothing when it holds, rather than throwing: only an automation issues SwapMeal, so a refusal is a race with its to-do list, not an error to dead-letter; the rule behind each is a TODO.
 WROTE Swaps/SwapMeal.cs -- Swap Retired Meal: SwapMealHandler appended to the file that declares SwapMeal.
 WROTE Swaps/SwapRetiredMeal.cs -- Swap Retired Meal: scaffolded. RecipeRetiredHandler reacts to RecipeRetired by issuing SwapMeal, and SwapMealHandler decides.
 WROTE Boxes/UnpackMeal.cs -- UnpackMeal: UnpackMealEndpoint appended to the file that declares UnpackMeal.
 WROTE Boxes/Box.cs -- ShopFloor.Boxes.Box (aggregate): added public void Apply(BoxOpened e); public void Apply(BoxDispatched _); public void Apply(DispatchFailed e); public void Apply(MealPacked e); public void Apply(BoxRelabelled e); public void Apply(LabelPrinted e); public void Apply(BoxSealed _); public void Apply(MealSwapped e); public void Apply(MealUnpacked e) to the existing aggregate.
 WROTE Boxes/BoxContents.cs -- ShopFloor.Boxes.BoxContents (view): added public void Apply(BoxOpened e); public void Apply(MealPacked e); public void Apply(MealUnpacked e); public void Apply(MealSwapped e) to the existing view.
-EDIT Boxes/BoxContents.cs -- BoxContents (view): register the view as a live aggregation (as the model declares): opts.Projections.LiveStreamAggregation<BoxContents>(). Until a projection of it is registered, the model sees no code behind its slice.
+EDIT Boxes/BoxContents.cs -- BoxContents (view): register the view as a live aggregation (it is read only through GET /api/boxes/{boxId}, whose StreamAggregate<BoxContents> fetches the stream's latest state itself, so it needs no snapshot): opts.Projections.LiveStreamAggregation<BoxContents>(). Until a projection of it is registered, the model sees no code behind its slice.
 WROTE Swaps/BoxesWithRecipes.cs -- ShopFloor.Swaps.BoxesWithRecipes (view): added public void Apply(MealPacked e); public void Apply(MealUnpacked e) to the existing view.
 EDIT Swaps/BoxesWithRecipes.cs -- BoxesWithRecipes (view): register the view with the event store as an Inline single-stream projection (the automation 'Swap Retired Meal' reads it, so it must be current in the transaction that appends the events): opts.Projections.Snapshot<BoxesWithRecipes>(SnapshotLifecycle.Inline). Until a projection of it is registered, the model sees no code behind its slice.
-WROTE Recipes/Recipe.cs -- ShopFloor.Recipes.Recipe (aggregate): added public void Apply(StockCounted e) to the existing aggregate.
+EXISTS Recipes/Recipe.cs -- ShopFloor.Recipes.Recipe (aggregate): no slice decides against the Recipe stream -- each appends StockCounted without loading it -- so Recipe only names the stream and was given no Apply methods. Add state and Apply methods when a slice decides against it.
 WROTE Recipes/RecipeStock.cs -- ShopFloor.Recipes.RecipeStock (view): added public void Apply(StockCounted e) to the existing view.
 EDIT Recipes/RecipeStock.cs -- RecipeStock (view): register the view with the event store as an Async single-stream projection (as the model declares): opts.Projections.Snapshot<RecipeStock>(SnapshotLifecycle.Async). Until a projection of it is registered, the model sees no code behind its slice.
 WROTE ../ShopFloor.Specs/Boxes/BoxContents.cs -- BoxContents: pending specification 'BoxContents/box contents' for the declared slice.
 WROTE ../ShopFloor.Specs/Swaps/BoxesWithRecipes.cs -- BoxesWithRecipes: pending specification 'BoxesWithRecipes/boxes with recipes' for the declared slice.
 WROTE ../ShopFloor.Specs/Dispatch/DispatchBox.cs -- Dispatch Box: pending specification 'Dispatch Box/dispatch box' for the declared slice.
 WROTE ../ShopFloor.Specs/Dispatch/DispatchBox.cs -- Dispatch Box: pending specification 'Dispatch Box/dispatch failed' for the declared slice.
+WROTE ../ShopFloor.Specs/Dispatch/DispatchBox.cs -- Dispatch Box: pending specification 'Dispatch Box/the box has been dispatched already' for the declared refusal "The box has been dispatched already", which records nothing: only an automation issues the command.
 WROTE ../ShopFloor.Specs/Boxes/GETApiBoxesBoxId.cs -- GET /api/boxes/{boxId}: pending specification 'GET /api/boxes/{boxId}/get api boxes box id' for the declared slice.
 WROTE ../ShopFloor.Specs/Boxes/OpenBox.cs -- OpenBox: pending specification 'OpenBox/open box' for the declared slice.
 WROTE ../ShopFloor.Specs/Boxes/PackMeal.cs -- PackMeal: pending specification 'PackMeal/pack meal' for the declared slice.
@@ -924,6 +968,7 @@ WROTE ../ShopFloor.Specs/Boxes/SealBox.cs -- SealBox: pending specification 'Sea
 WROTE ../ShopFloor.Specs/Boxes/SealBox.cs -- SealBox: pending specification 'SealBox/the box is empty' for the declared refusal "The box is empty".
 WROTE ../ShopFloor.Specs/Boxes/SealBoxValidationTests.cs -- SealBox: pending unit test(s) of SealBoxEndpoint.Validate, one per declared refusal ("The box is empty"), each skipped until its arrangement and rule are written.
 WROTE ../ShopFloor.Specs/Swaps/SwapRetiredMeal.cs -- Swap Retired Meal: pending specification 'Swap Retired Meal/swap retired meal' for the declared slice.
+WROTE ../ShopFloor.Specs/Swaps/SwapRetiredMeal.cs -- Swap Retired Meal: pending specification 'Swap Retired Meal/the box has been sealed' for the declared refusal "The box has been sealed", which records nothing: only an automation issues the command.
 WROTE ../ShopFloor.Specs/Boxes/UnpackMeal.cs -- UnpackMeal: pending specification 'UnpackMeal/unpack meal' for the declared slice.
 WROTE ../ShopFloor.Specs/Boxes/UnpackMeal.cs -- UnpackMeal: pending specification 'UnpackMeal/a meal the box does not hold changes nothing' for the model's example in which the command records nothing.
 WROTE ../ShopFloor.Specs/GlobalUsings.cs -- spec project: the spec project's global usings.
