@@ -182,20 +182,33 @@ public class AppFixture : IAsyncLifetime
     public IAlbaHost Host { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
-        => Host = await AlbaHost.For<Program>(x => x.ConfigureServices(services =>
+    {
+        try
         {
-            services.DisableAllExternalWolverineTransports();
-            services.RunWolverineInSoloMode();
+            Host = await AlbaHost.For<Program>(x => x.ConfigureServices(services =>
+            {
+                services.DisableAllExternalWolverineTransports();
+                services.RunWolverineInSoloMode();
 
-            // Marten's async daemon, in solo mode so projections run in this process
-            services.MartenDaemonModeIsSolo();
+                // Marten's async daemon, in solo mode so projections run in this process
+                services.MartenDaemonModeIsSolo();
 
-            // Under xUnit v3 the test project is the entry assembly, which Wolverine would otherwise
-            // adopt as the application assembly, and then find no handlers or endpoints in
-            services.ConfigureWolverine(opts => opts.ApplicationAssembly = typeof(Program).Assembly);
-        }));
+                // Under xUnit v3 the test project is the entry assembly, which Wolverine would otherwise
+                // adopt as the application assembly, and then find no handlers or endpoints in
+                services.ConfigureWolverine(opts => opts.ApplicationAssembly = typeof(Program).Assembly);
+            }));
+        }
+        catch (Exception e)
+        {
+            throw new InvalidOperationException($"The application did not start: {e.GetBaseException().Message}", e);
+        }
+    }
 
-    public async ValueTask DisposeAsync() => await Host.DisposeAsync();
+    // Null when the host never started: InitializeAsync says why
+    public async ValueTask DisposeAsync()
+    {
+        if (Host is not null) await Host.DisposeAsync();
+    }
 }
 
 /// <summary>
