@@ -8,7 +8,7 @@ namespace Wolverine;
 /// <summary>
 ///     Base class for implementing handlers for a stateful saga
 /// </summary>
-public abstract class Saga
+public abstract partial class Saga
 {
     private bool _isCompleted;
 
