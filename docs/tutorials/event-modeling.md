@@ -268,6 +268,42 @@ A board that states its rules gets them written by the import, and a Bobcat spec
 attribute, from Bobcat 1.2.3. [`describe-event-model`](#checking-the-model-against-the-code) lists each rule with the
 specifications under it either way, and the Event Model canvas draws them as Example Mapping's cards.
 
+### Delivery Guarantees and Ordering <Badge type="tip" text="7.2" />
+
+<!-- Jeremy to review -->
+A message that leaves a slice, published to another service or sent to a local queue, can be lost, delivered twice or
+handled out of order, depending on how the endpoints it crosses are configured. The model can say which of those
+your design can live with, per message type:
+
+```csharp
+model.Message<CartPublished>().Delivery(DeliveryGuarantee.AtLeastOnce).OrderedBy(x => x.CartId);
+model.Message<PriceChanged>().Delivery(DeliveryGuarantee.FireAndForget);
+```
+
+Each guarantee asks something of both ends of the trip. In Wolverine terms:
+
+| Guarantee | Sender | Listener | Also |
+| --- | --- | --- | --- |
+| `FireAndForget` | buffered (`BufferedInMemory()`, the default for most endpoints and local queues) | buffered | nothing survives a crash; fine for a price ticker |
+| `AtMostOnce` | inline (`SendInline()`), with no sending failure rule that retries | inline or buffered, with no error policy that retries or requeues | a message may be lost, never handled twice |
+| `AtLeastOnce` | the durable outbox (`UseDurableOutbox()`) with message persistence | the durable inbox (`UseDurableInbox()`) | a message may be handled twice, so write the handler to be idempotent |
+| `EffectivelyOnce` | the durable outbox | the durable inbox, and `[Deduplicated]` on the handler | at least once, with the second delivery recognised and skipped |
+
+The durable outbox and inbox are a choice you make per endpoint, with your team, rather than something to turn on
+everywhere: they cost a database write per message, and a `FireAndForget` notification doesn't need them. For a local
+queue the two are the same switch, `opts.LocalQueue("...").UseDurableInbox()`, or `opts.Policies.UseDurableLocalQueues()`
+for every local queue.
+
+The orderings are `Unordered` (the default), `Sequential()`, one message at a time (`.Sequential()` on the listener,
+one listener), and `OrderedBy(key)`, in order per key (`PartitionProcessingByGroupId(...)` on the listener with a
+message partitioning rule on the key, or a Kafka topic keyed by it).
+
+Wolverine reads what each endpoint really does and JasperFx works out what the application delivers as built, the
+weakest end deciding. A declaration the configuration does not meet is a hotspot, `describe-event-model` shows each
+message's declaration beside what it gets, `scaffold` names the line that would close the gap, and a slice that appends
+events and publishes a message nobody declared gets a question about it. See
+[Delivery guarantees and ordering](/guide/command-line#delivery-guarantees-and-ordering) for the details.
+
 ### Registering the Model
 
 Here's the nice part. You don't have to register anything. Wolverine finds every `EventModelDefinition` in your

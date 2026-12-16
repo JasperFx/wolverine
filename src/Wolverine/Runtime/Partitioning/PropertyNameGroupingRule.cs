@@ -9,7 +9,7 @@ namespace Wolverine.Runtime.Partitioning;
 /// on the message type. Useful when you cannot add a marker interface to your message contracts
 /// (e.g. auto-generated from .proto files) but still want partitioned sequential processing.
 /// </summary>
-internal class PropertyNameGroupingRule : IGroupingRule
+internal class PropertyNameGroupingRule : IGroupingRule, IDescribesGrouping
 {
     private readonly string[] _propertyNames;
     private ImHashMap<Type, IGrouper?> _groupers = ImHashMap<Type, IGrouper?>.Empty;
@@ -17,6 +17,15 @@ internal class PropertyNameGroupingRule : IGroupingRule
     public PropertyNameGroupingRule(string[] propertyNames)
     {
         _propertyNames = propertyNames;
+    }
+
+    // GH-6682: the first of the names the message type has, as TryBuildGrouper picks it
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Property-name grouping is opt-in; consumers preserve the target property via DAM or trim descriptor. See AOT guide.")]
+    public bool TryDescribeGrouping(Type messageType, out string? member)
+    {
+        member = _propertyNames.FirstOrDefault(name => messageType.GetProperty(name) != null);
+        return member != null;
     }
 
     public bool TryFindIdentity(Envelope envelope, out string groupId)

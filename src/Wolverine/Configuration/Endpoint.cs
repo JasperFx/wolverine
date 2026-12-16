@@ -448,6 +448,13 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
     internal virtual bool IsSingleNodeListener => ListenerScope != ListenerScope.CompetingConsumers;
 
     /// <summary>
+    ///     GH-6682. Whether this endpoint keys what it sends by the envelope's group id, so messages with the same group id
+    ///     keep their order on the way through it (a Kafka topic's record key). The Event Model reports the order such a
+    ///     sender keeps from the application's message partitioning rules.
+    /// </summary>
+    internal virtual bool KeysSendsByGroupId => false;
+
+    /// <summary>
     /// Is OpenTelemetry enabled for this endpoint?
     /// </summary>
     public bool TelemetryEnabled { get; set; } = true;

@@ -43,7 +43,7 @@ public enum ScaffoldNoticeKind
 ///     GH-4928. The stable codes on <see cref="ScaffoldNotice.Code" />, as <c>wolverine scaffold --json</c> writes them.
 ///     Codes are only ever added, never renamed.
 /// </summary>
-public static class ScaffoldNoticeCodes
+public static partial class ScaffoldNoticeCodes
 {
     /// <summary>A file was written.</summary>
     public const string FileWritten = "file-written";

@@ -31,6 +31,9 @@ public static class EventModelReport
     private const string NoDomain = "(no domain)";
     private const string NoChapter = "(no chapter)";
 
+    /// <summary>GH-6682. The heading of the report's section on each message's delivery guarantee and ordering.</summary>
+    internal const string MessagesHeading = "Messages (delivery and ordering: declared, then as built)";
+
     /// <summary>
     ///     GH-6488. What the report says above its summary when the caller read no specification assembly, as
     ///     <c>describe-event-model</c> without <c>--specs</c>. A slice can still carry the specifications its
@@ -93,6 +96,16 @@ public static class EventModelReport
             writer.WriteLine($"! {hotspot.Origin}: {hotspot.Text}");
         }
 
+        // GH-6682 (jasperfx#1438): each message's declared delivery, what the configuration delivers as built, and the
+        // endpoints observed. A disagreement between the two is on the model's hotspots above
+        var messages = EventModelDelivery.Describe(model).ToList();
+        if (messages.Count > 0)
+        {
+            writer.WriteLine();
+            writer.WriteLine(MessagesHeading);
+            foreach (var line in messages) writer.WriteLine($"  {line}");
+        }
+
         writer.WriteLine();
         if (!specificationAssembliesRead)
         {
@@ -138,6 +151,18 @@ public static class EventModelReport
         foreach (var hotspot in model.Hotspots)
         {
             tree.AddNode($"[yellow]⚠ {Markup.Escape(hotspot.Origin.ToString())}: {Markup.Escape(hotspot.Text)}[/]");
+        }
+
+        // GH-6682: each message's delivery, declared and as built
+        if (model.Messages is { Count: > 0 } declared)
+        {
+            var messagesNode = tree.AddNode($"[bold]{MessagesHeading}[/]");
+            foreach (var message in declared.OrderBy(x => x.MessageType.Name, StringComparer.Ordinal))
+            {
+                var lines = message.Describe();
+                var node = messagesNode.AddNode(Markup.Escape(lines[0]));
+                foreach (var line in lines.Skip(1)) node.AddNode(Markup.Escape(line));
+            }
         }
 
         console.Write(tree);
