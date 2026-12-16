@@ -96,9 +96,14 @@ public static class SpecMerge
         if (tree is null) return ImportMerge.Result.Unchanged(unparseable(path, error));
 
         var root = tree.GetCompilationUnitRoot();
-        var have = root.Usings.Where(x => x.GlobalKeyword.Span.Length > 0).Select(x => x.Name?.ToString()).ToHashSet(StringComparer.Ordinal);
+
+        // GH-6685: a using static is its own directive, never the same as a namespace's of the same name
+        static string? directive(UsingDirectiveSyntax x)
+            => x.Name?.ToString() is { } name ? x.StaticKeyword.Span.Length > 0 ? "static " + name : name : null;
+
+        var have = root.Usings.Where(x => x.GlobalKeyword.Span.Length > 0).Select(directive).ToHashSet(StringComparer.Ordinal);
         var fresh = CSharpSyntaxTree.ParseText(generated, parse).GetCompilationUnitRoot();
-        var missing = fresh.Usings.Select(x => x.Name?.ToString()).OfType<string>().Where(x => !have.Contains(x)).ToList();
+        var missing = fresh.Usings.Select(directive).OfType<string>().Where(x => !have.Contains(x)).ToList();
         if (missing.Count == 0) return ImportMerge.Result.Unchanged();
 
         var newline = newlineOf(existing);
@@ -109,6 +114,66 @@ public static class SpecMerge
         return new ImportMerge.Result(content, missing, missing.Select(x => callout(ImportCalloutCodes.MergedUsing, path,
             $"Added global using {x} to {Path.GetFileName(path)}: the stubs now declare types there.")).ToList());
     }
+
+    /// <summary>
+    /// GH-6685. The members each class in <paramref name="generated"/> has that the class of the same name in
+    /// <paramref name="existing"/> lacks, by name, added at the end of that class: how the Given vocabulary and the
+    /// raw-JSON contract tests are extended on a re-run. Nothing already there is touched, whatever its body says, and a
+    /// class <paramref name="existing"/> does not have is reported rather than added.
+    /// </summary>
+    public static ImportMerge.Result MergeMembers(string existing, string generated, string path)
+    {
+        var tree = TryParse(existing, out var error);
+        if (tree is null) return ImportMerge.Result.Unchanged(unparseable(path, error));
+
+        var root = tree.GetCompilationUnitRoot();
+        var fresh = CSharpSyntaxTree.ParseText(generated, parse).GetCompilationUnitRoot();
+        var text = existing;
+        var newline = newlineOf(text);
+        var edits = new List<(int, string)>();
+        var added = new List<string>();
+        var callouts = new List<ImportCallout>();
+
+        foreach (var type in fresh.DescendantNodes().OfType<ClassDeclarationSyntax>())
+        {
+            var name = type.Identifier.ValueText;
+            var targets = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Where(x => x.Identifier.ValueText == name).ToList();
+            if (targets.Count != 1 || targets[0].OpenBraceToken.IsMissing)
+            {
+                callouts.Add(noInsertionPoint(path, $"{Path.GetFileName(path)} has {(targets.Count == 0 ? "no" : targets.Count.ToString())} class named {name}, so nothing was added to it."));
+                continue;
+            }
+
+            var target = targets[0];
+            var have = target.Members.Select(memberName).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            var missing = type.Members.Where(x => memberName(x) is { } member && !have.Contains(member)).ToList();
+            if (missing.Count == 0) continue;
+
+            var block = string.Join("\n\n", missing.Select(x => Reindent(x.ToFullString(), "")));
+            if (target.Members.Count > 0)
+            {
+                var indent = IndentOf(text, target.Members[0].SpanStart);
+                edits.Add(insertion(text, target.Members.Last().FullSpan.End, Reindent(block, indent), newline, blankBefore: true));
+            }
+            else
+            {
+                var indent = IndentOf(text, target.SpanStart) + "    ";
+                edits.Add(insertion(text, target.OpenBraceToken.FullSpan.End, Reindent(block, indent), newline, blankBefore: false));
+            }
+
+            foreach (var member in missing) added.Add($"{name}.{memberName(member)}");
+        }
+
+        return new ImportMerge.Result(edits.Count == 0 ? null : apply(text, edits), added, callouts);
+    }
+
+    private static string? memberName(MemberDeclarationSyntax member) => member switch
+    {
+        MethodDeclarationSyntax x => x.Identifier.ValueText,
+        PropertyDeclarationSyntax x => x.Identifier.ValueText,
+        FieldDeclarationSyntax x => x.Declaration.Variables.FirstOrDefault()?.Identifier.ValueText,
+        _ => null
+    };
 
     // ---------------------------------------------------------------- syntax helpers, as ImportMerge has them
 

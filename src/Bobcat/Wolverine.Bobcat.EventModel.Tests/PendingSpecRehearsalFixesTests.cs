@@ -68,7 +68,7 @@ public class PendingSpecRehearsalFixesTests : IDisposable
                 .Against<StockedProduct>().Emits<StockCounted>();
         }), output)), "StockReport.cs");
 
-        code.ShouldContain("Specify<StockedProductOpened>()");
+        code.ShouldContain("Opened(theStockedProduct)");
     }
 
     // ---------------------------------------------------------------- F11

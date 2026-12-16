@@ -210,10 +210,7 @@ public class ScenarioModelSpecTests
 
         code.ShouldContain("// Tenant \"acme\": every store step is the tenant's; the act is sent the way the application takes a tenant");
         unindented(code).ShouldContain(unindented("""
-            await ForTenant("acme").GivenEvents<Invoice>(theInvoice, Specify<InvoiceIssued>()
-                .With(x => x.InvoiceId, theInvoice)
-                .With(x => x.Amount, 10)
-                .Tagged(theInvoice));
+            await ForTenant("acme").GivenEvents<Invoice>(theInvoice, Issued(theInvoice).With(x => x.Amount, 10).Tagged(theInvoice));
             """));
         code.ShouldContain("ThenEvents(Specify<InvoiceIssued>().With(x => x.InvoiceId, theInvoice).Tagged(theInvoice));");
     }

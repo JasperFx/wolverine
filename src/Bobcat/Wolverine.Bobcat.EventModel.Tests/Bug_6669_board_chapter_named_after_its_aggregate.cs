@@ -114,12 +114,12 @@ public sealed class Bug_6669_board_chapter_named_after_its_aggregate : IDisposab
         open.ShouldContain("[BobcatSlice(SliceType = typeof(OpenCart))]");
         open.ShouldContain("await WhenReceived(Specify<OpenCart>());");
 
-        file("Cart/AddItem.cs").ShouldContain("await GivenEvents<global::CritterCrush.Cart.Cart>(theCart, Specify<CartOpened>());");
+        file("Cart/AddItem.cs").ShouldContain("await GivenEvents<global::CritterCrush.Cart.Cart>(theCart, Opened());");
 
         // Another chapter's specification: CritterCrush.Specs.Cart is a namespace beside CritterCrush.Specs.Checkout
         var checkOut = file("Checkout/CheckOut.cs");
         checkOut.ShouldContain("namespace CritterCrush.Specs.Checkout;");
-        checkOut.ShouldContain("await GivenEvents<global::CritterCrush.Cart.Cart>(theCart, Specify<CartOpened>());");
+        checkOut.ShouldContain("await GivenEvents<global::CritterCrush.Cart.Cart>(theCart, Opened());");
 
         // A using is never qualified
         file(EmlangSpecWriter.GlobalUsingsFile).ShouldContain("global using CritterCrush.Cart;");

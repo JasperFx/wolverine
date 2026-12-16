@@ -82,7 +82,7 @@ public class DeclaredIdentityTests
             """));
 
         code.ShouldContain("var theCart = Guid.CreateVersion7();");
-        code.ShouldContain("await GivenEvents<Cart>(theCart, Specify<CartCleared>().With(x => x.AggregateId, theCart));");
+        code.ShouldContain("await GivenEvents<Cart>(theCart, Cleared(theCart));");
     }
 
     [Fact]
@@ -112,7 +112,7 @@ public class DeclaredIdentityTests
             """));
 
         code.ShouldContain("var theOrder = Guid.CreateVersion7();");
-        code.ShouldContain("await GivenEvents<Order>(theOrder, Specify<OrderPlaced>().With(x => x.OrderId, theOrder));");
+        code.ShouldContain("await GivenEvents<Order>(theOrder, Placed(theOrder));");
         code.ShouldContain("await WhenReceived(Specify<PlaceOrder>().With(x => x.Id, theOrder));");
         code.ShouldNotContain("GivenEvents<Admin>");
         code.ShouldNotContain("TODO: the model names no");
