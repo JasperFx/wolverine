@@ -338,6 +338,10 @@ Event-sourced saga storage implements `ISagaHistoryDiagnostics`, reached as
 * `ReadSagaAtAsync(sagaTypeName, id, version)` and `ReadSagaAtAsync(sagaTypeName, id, timestamp)` return the saga as it
   was at that point, using the store's own time travel.
 
+The `id` may be the saga's own id type, or its text: a Guid-keyed saga is read by `"3f2c…"` as well as by the `Guid`, and a
+saga keyed by a strong-typed id over a `Guid` by the id, the `Guid` it wraps, or that `Guid`'s text. The same goes for
+`ReadSagaAsync` and `CompleteSagaAsync` on `ISagaStoreDiagnostics`.
+
 CritterWatch uses these for the saga timeline and the "state at step N" view. A saga kept as a document can record a
 message history that is read the same way, without the time travel; see
 [recording a saga's message history](/guide/durability/sagas#recording-a-saga-s-message-history).

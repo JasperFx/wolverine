@@ -20,7 +20,8 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaHistoryDi
     public async Task<SagaHistoryPage> ReadSagaHistoryAsync(string sagaTypeName, object identity,
         SagaHistoryPageRequest page, CancellationToken ct)
     {
-        var sagaType = eventSourcedSagaType(sagaTypeName);
+        var (sagaType, idType) = eventSourcedSaga(sagaTypeName);
+        identity = coerceIdentity(identity, idType) ?? identity;
         var pageNumber = Math.Max(1, page.Page);
         var pageSize = Math.Clamp(page.PageSize, 1, SagaHistoryPageRequest.MaxPageSize);
 
@@ -41,7 +42,8 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaHistoryDi
     public async Task<SagaInstanceState?> ReadSagaAtAsync(string sagaTypeName, object identity, long version,
         CancellationToken ct)
     {
-        var sagaType = eventSourcedSagaType(sagaTypeName);
+        var (sagaType, idType) = eventSourcedSaga(sagaTypeName);
+        identity = coerceIdentity(identity, idType) ?? identity;
         var saga = await aggregateAsync(sagaType, identity, version, null, ct).ConfigureAwait(false);
         return saga == null ? null : buildInstance(sagaType, identity, saga);
     }
@@ -49,12 +51,15 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaHistoryDi
     public async Task<SagaInstanceState?> ReadSagaAtAsync(string sagaTypeName, object identity, DateTimeOffset timestamp,
         CancellationToken ct)
     {
-        var sagaType = eventSourcedSagaType(sagaTypeName);
+        var (sagaType, idType) = eventSourcedSaga(sagaTypeName);
+        identity = coerceIdentity(identity, idType) ?? identity;
         var saga = await aggregateAsync(sagaType, identity, 0, timestamp, ct).ConfigureAwait(false);
         return saga == null ? null : buildInstance(sagaType, identity, saga);
     }
 
-    private Type eventSourcedSagaType(string sagaTypeName)
+    // GH-6701: the identity arrives boxed, and often as text (CritterWatch sends it so). It is coerced to the saga's id
+    // type before the stream is read, or a Guid-keyed stream is read through the string overload and the store refuses it
+    private (Type SagaType, Type IdType) eventSourcedSaga(string sagaTypeName)
     {
         if (!sagaIndex().TryGetValue(sagaTypeName, out var entry))
         {
@@ -67,7 +72,7 @@ internal sealed partial class DocumentStoreSagaStoreDiagnostics : ISagaHistoryDi
                 $"{entry.SagaType.FullNameInCode()} is kept as a document, so {_storeName} keeps no history of it. Only event-sourced sagas have one.");
         }
 
-        return entry.SagaType;
+        return entry;
     }
 
     [UnconditionalSuppressMessage("AOT", "IL3050",
