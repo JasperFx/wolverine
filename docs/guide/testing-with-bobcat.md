@@ -107,7 +107,8 @@ works; Alba is only there because the sample also drives HTTP endpoints. A `Crit
 ::: tip Resetting between specifications
 Mint new ids in every specification and most suites never need a reset between tests. When one does, call
 `ResetAsync()` on the spec (it clears every event store and forgets the last act; on a `WolverineSpec` it also clears
-Wolverine's persisted envelopes, so a message one specification scheduled cannot fire in a later one), or
+Wolverine's persisted envelopes, so a message one specification scheduled cannot fire in a later one, and resumes every
+sending agent a simulated send failure paused, see [Send attempts and the outbox](#send-attempts-and-the-outbox)), or
 `host.ResetEventStoresAsync()` from your own fixture. Both pause the async daemons while the stores are emptied and resume them afterwards, so a
 host running async projections needs no store-specific reset. A broker is a different matter: see
 [Cold hosts and brokers](#cold-hosts-and-brokers).
@@ -186,12 +187,39 @@ captured on `LastAct`, so a refusal can be asserted afterwards.
 | `WhenPut` / `WhenPatched` / `WhenDeleted` (and `…ToRoute`) | the same three forms for PUT, PATCH and DELETE. A DELETE sends the command as its JSON body |
 | `WhenPostedTo(route, params routeValues)` / `WhenPutTo` / `WhenPatchedTo` / `WhenDeletedAt` | an HTTP write with **no body**, for an endpoint that takes everything from its route: `WhenPostedTo("/api/proposals/{id}/accept", id)`. The template's values come after it, in order |
 | `WhenPostedTo(route, configure, params routeValues)` (and the same for the other three) | the same, with an Alba `Action<Scenario>` applying headers or authentication on top: `WhenDeletedAt("/api/appointments/{id}", x => x.WithRequestHeader("x-tenant", "red"), id)` |
-| `WhenReading<T>(route, params routeValues)` / `WhenReadingRoute<T>(routeName, …)` | GET a route template, its values after it in order, and hand back the 2xx body as a `T`, or null for a 4xx. A 5xx fails the read's own When step (see [What a failure names](#what-a-failure-names)). A spec whose last act is a read describes a **Query** slice |
+| `WhenReading<T>(route, params routeValues)` / `WhenReadingRoute<T>(routeName, …)` | GET a route template, its values after it in order, and hand back the 2xx body as a `T`, or null for a 4xx. A 5xx fails the read's own When step (see [What a failure names](#what-a-failure-names)). When the host runs async projections, the read first waits for the async daemons to catch up (7.2, [below](#reading-an-async-view)). A spec whose last act is a read describes a **Query** slice |
 
 `configureTracking` adjusts the `TrackedSessionConfiguration` for one act. Over HTTP, any 2xx is success, a 4xx is a
 *refusal* (an answer, captured for `ThenRefusedWith` and `ThenResponseIs`) and a 5xx is the act failing. The
 `Action<Scenario>` overloads apply Alba overrides (headers, authentication) on top. Every HTTP act's request and
 response land in the *HTTP exchanges* report a failing spec writes out.
+
+### Reading an async view <Badge type="tip" text="7.2" /> {#reading-an-async-view}
+
+`WhenReading` and `WhenReadingRoute` wait for the async daemons before they send the GET, the same wait
+[`ThenReadModel`](#assert-aggregates-documents-and-read-models) makes before it loads. A GET of a view kept `Async`
+(the scaffold's advice for a view only a screen reads) therefore sees the events the specification arranged, rather
+than racing the daemon and reading an empty list:
+
+```csharp
+[Fact]
+public async Task the_room_list_shows_every_room()
+{
+    await GivenEvents<RoomInventory>(room, new RoomAdded(room, "101"));
+
+    // Waits for the RoomInventory projection's daemon, then reads
+    var rooms = await WhenReading<RoomInventory[]>("/api/rooms");
+
+    rooms.ShouldNotBeNull().ShouldHaveSingleItem();
+}
+```
+
+The wait renders as its own line, `Given the async daemons have caught up`, before the read. It covers the stores
+[`AfterAsyncDaemonsCatchUpAsync()`](#assert-aggregates-documents-and-read-models) covers, for the tenant on a
+[tenant view](#one-tenant-of-a-multi-tenanted-store), and times out the same way, with a
+`ProjectionCatchUpTimeoutException` naming the projections that were behind. A host whose stores configure no async
+projection does not wait and shows no such line. Before 7.2 the read did not wait, so a specification had to call
+`await AfterAsyncDaemonsCatchUpAsync();` before each read of an async view. That call still works and is now redundant.
 
 A body-less act's step reads as the route template, which says which endpoint; the filled URL is in the HTTP
 exchanges report. Write the template as a constant, so the generator can read it: the act reaches the Event Model as
@@ -490,6 +518,34 @@ topic that a broker routes (RabbitMQ, Azure Service Bus, SNS and the like) waits
 that broker, so declare an outbound-only one with `.ExternalSystem(...)`. In Wolverine 7.1 and earlier the act waited
 out its `Timeout` on such a send. See [messages sent outside the tracked applications](/guide/testing#messages-sent-outside-the-tracked-applications).
 
+**A refused act's messages are judged too** (7.2). An HTTP act that answered with a 4xx was refused, but it may still
+have sent exactly what a message step looks for: an endpoint's
+[`OnCommitFailed`](/guide/http/exception-handling#oncommitfailed) method answers 409 and sends the compensation. So the
+message steps (`ThenMessageSent`, `ThenMessageSentLocally`, `ThenMessageSentExternally`, `ThenMessagesSent`,
+`ThenMessageScheduled`, `ThenMessagesScheduled`, `ThenHandled`) and the steps about what the act's cascades appended
+(`ThenCaused`, `ThenEventuallyCaused`) judge the act's tracked session whether or not it was refused, and a failure adds
+`The act was refused: 409: …` so the refusal is not lost. Only an act that *failed* (it threw, or answered a 5xx) stops
+them, with `The act failed: …`. The steps about the act's own work (`ThenEvents`, `ThenEmitted`, the read model steps)
+still fail with `The act was refused: …`, and the [refusal steps](#assert-refusals) are unchanged:
+
+```csharp
+[Fact]
+public async Task a_lost_race_for_the_room_voids_the_card_hold()
+{
+    await GivenEvents<RoomHold>(hold, new RoomHeld(hold, "Ann"));
+
+    // The endpoint's OnCommitFailed answers 409 and sends VoidCardHold
+    await WhenPosted(new HoldRoom(hold, "Bea"));
+
+    await ThenRefusedWithProblem(Specify<ProblemDetails>().With(x => x.Status, 409));
+    ThenMessageSent(new VoidCardHold(hold, "Bea"));
+    ThenHandled<VoidCardHold>();
+}
+```
+
+Before 7.2 every message step after a refusal failed with `The act was refused: …`, and only `ThenHandled` could see
+the compensation.
+
 **`ThenHandled` is judged whether or not the act failed**, since an act's failure may be exactly the story. When it
 fails, it says what happened to the message instead: it ran and every attempt failed, each attempt's exception named
 (and whether it was moved to the error queue); it was only scheduled, with the hint to add
@@ -660,6 +716,49 @@ Expected sending to kafka://topic/published-carts to be attempted 3 times, but i
 ```
 
 The *Send attempts* report lists every attempt the step saw, to every destination, with its outcome and exception.
+
+**A rule that pauses the sender** (7.2). A sending failure rule ending in
+[`PauseSending(...)`](/guide/messaging/sending-error-handling#pausing-the-sender), or enough failures to trip the
+endpoint's circuit breaker, stops the endpoint's sending agent, and in production it stays stopped for the pause. In a
+suite, that would hold back every later specification's sends to the destination, which then fail with
+`Expected a RoomPublished to be sent, but none was`. So the agent is resumed at once:
+
+- `Host.RestoreSends(uri)` (and `RestoreAllSends()`) makes the stub accept again **and** resumes the agent to that
+  destination, calling off the rest of the pause. Call it where the specification ends, as before.
+- `ResetAsync()` between specifications resumes every agent to a stubbed endpoint that a simulated failure latched or
+  paused, even when a specification forgot `RestoreSends`. It leaves what each destination does alone: a destination
+  still set to fail fails again.
+- `await Host.ResumeSendingAsync(uri?)` resumes the agents without restoring the sends, and waits until what they held
+  back for retry is handed back to them.
+
+```csharp
+public class publishing_rooms_when_the_broker_is_down(AppFixture app) : WolverineSpec(app.Host), IAsyncLifetime
+{
+    private static readonly Uri Rooms = new("kafka://topic/rooms");
+
+    public async ValueTask InitializeAsync() => await ResetAsync();
+
+    public ValueTask DisposeAsync()
+    {
+        // Accepts again, and resumes the agent the rule's PauseSending(30.Seconds()) paused
+        Host.RestoreSends(Rooms);
+        return ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task the_rule_retries_once_and_pauses_the_topic()
+    {
+        Host.SimulateSendFailures(Rooms);
+
+        await WhenReceived(new PublishRoom(Guid.NewGuid()));
+
+        await ThenSendAttempts(Rooms, 2);
+    }
+}
+```
+
+Before 7.2 nothing public resumed the agent: it stayed paused for the rule's whole pause, and the only way out was
+casting it to `SendingAgent` and calling `MarkSuccessAsync()`.
 
 `ThenOutboxIsEmpty` and `ThenNoOutgoingEnvelopesFor` read the outbox of every message store the application has (the
 main store, ancillary stores, tenant databases) through the store's admin API, so they work with any durable store.
@@ -922,7 +1021,7 @@ All of them are on the scenario and on its `*Spec`. A `WolverineScenario` and a 
 `storeName` naming the default store of an application with several event stores (steps go to the store that owns
 their types, and `In<TStore>()` / `In("name")` address one explicitly, see [Several event stores](#several-event-stores)),
 and `ResetAsync()` clears every store and forgets the last act (a `WolverineScenario`'s clears Wolverine's persisted
-envelopes too).
+envelopes too, and resumes every sending agent to a stubbed endpoint that a simulated send failure paused).
 
 ## Reviewing specifications without running them <Badge type="tip" text="7.2" /> {#reviewing-without-running}
 

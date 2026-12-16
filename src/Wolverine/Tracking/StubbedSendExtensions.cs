@@ -1,4 +1,6 @@
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Wolverine.Runtime;
 using Wolverine.Transports.Sending;
 
 namespace Wolverine.Tracking;
@@ -132,21 +134,79 @@ public static class StubbedSendExtensions
 
     /// <summary>
     ///     Sends to the stubbed endpoint <paramref name="destination" /> are accepted again, and any send hung by
-    ///     <see cref="SimulateHungSends" /> finishes as accepted
+    ///     <see cref="SimulateHungSends" /> finishes as accepted. GH-6708: the sending agent to
+    ///     <paramref name="destination" /> is resumed too, when the simulated failures latched it (the circuit breaker)
+    ///     or paused it (a <c>PauseSending</c> sending failure rule), so the next send goes out at once rather than
+    ///     after the pause. What the agent held back for retry is sent again in the background;
+    ///     <see cref="ResumeSendingAsync(IHost, Uri?)" /> waits for that
     /// </summary>
     public static IHost RestoreSends(this IHost host, Uri destination)
     {
-        stubbedSendsOf(host).Restore(destination);
+        var runtime = host.GetRuntime();
+        stubbedSendsOf(runtime).Restore(destination);
+        resumeInBackground(runtime, destination);
         return host;
     }
 
     /// <summary>
-    ///     Sends to every stubbed endpoint are accepted again
+    ///     Sends to every stubbed endpoint are accepted again. GH-6708: every sending agent to a stubbed endpoint that the
+    ///     simulated failures latched or paused is resumed too, as <see cref="RestoreSends" /> does for one
     /// </summary>
     public static IHost RestoreAllSends(this IHost host)
     {
-        stubbedSendsOf(host).RestoreAll();
+        var runtime = host.GetRuntime();
+        stubbedSendsOf(runtime).RestoreAll();
+        resumeInBackground(runtime, null);
         return host;
+    }
+
+    /// <summary>
+    ///     GH-6708. Resume, now, every sending agent to a stubbed endpoint (only the one to <paramref name="destination" />
+    ///     when it is given) that a simulated send failure latched, through the endpoint's circuit breaker, or paused,
+    ///     through a <c>PauseSending</c> sending failure rule. Completes once each agent is unlatched and what it held
+    ///     back for retry is handed back to it to send. Unlike <see cref="RestoreSends" />, the sends themselves are left
+    ///     as they are: a destination still set to fail fails again. Does nothing on a host whose external transports
+    ///     are not stubbed, since no simulated failure can have paused anything there
+    /// </summary>
+    public static Task ResumeSendingAsync(this IHost host, Uri? destination = null)
+        => host.GetRuntime().ResumeSendingAsync(destination);
+
+    /// <summary>
+    ///     GH-6708. <see cref="ResumeSendingAsync(IHost, Uri?)" />, for code that has the runtime rather than the host
+    /// </summary>
+    public static async Task ResumeSendingAsync(this IWolverineRuntime runtime, Uri? destination = null)
+    {
+        foreach (var agent in pausedStubbedAgents(runtime, destination))
+        {
+            await agent.ResumeSendingAsync();
+        }
+    }
+
+    // Every agent to a stubbed endpoint sends through a NullSender, which only a simulated failure can make fail, so a
+    // latched or paused one was latched or paused by a simulated failure
+    private static IReadOnlyList<SendingAgent> pausedStubbedAgents(IWolverineRuntime runtime, Uri? destination)
+    {
+        if (!runtime.Options.ExternalTransportsAreStubbed) return [];
+
+        return runtime.Endpoints.ActiveSendingAgents()
+            .OfType<SendingAgent>()
+            .Where(x => NullSender.SendsNowhere(x) && x.IsPausedOrLatched)
+            .Where(x => destination == null || SameDestination(x.Destination, destination))
+            .ToList();
+    }
+
+    private static void resumeInBackground(IWolverineRuntime runtime, Uri? destination)
+    {
+        foreach (var agent in pausedStubbedAgents(runtime, destination))
+        {
+            // Unlatched before the first await inside, so the very next send is not held back
+            var resuming = agent.ResumeSendingAsync();
+            if (resuming.IsCompleted) continue;
+
+            _ = resuming.ContinueWith(
+                t => runtime.Logger.LogError(t.Exception, "Error trying to resume sending to {Destination}", agent.Destination),
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+        }
     }
 
     /// <summary>
@@ -174,9 +234,11 @@ public static class StubbedSendExtensions
         => string.Equals(recorded.ToString().TrimEnd('/'), destination.ToString().TrimEnd('/'),
             StringComparison.OrdinalIgnoreCase);
 
-    private static StubbedSends stubbedSendsOf(IHost host)
+    private static StubbedSends stubbedSendsOf(IHost host) => stubbedSendsOf(host.GetRuntime());
+
+    private static StubbedSends stubbedSendsOf(IWolverineRuntime runtime)
     {
-        var options = host.GetRuntime().Options;
+        var options = runtime.Options;
         if (!options.ExternalTransportsAreStubbed)
         {
             throw new InvalidOperationException(

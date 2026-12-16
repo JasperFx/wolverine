@@ -261,6 +261,35 @@ Both steps wait for the retries, which outlive the act. Remove the `ConfigureSen
 those steps: the sending agent keeps retrying, so the attempts don't stop at 4 and the envelope stays in the outbox.
 Without Bobcat, read `host.SendAttempts(destination)` and `runtime.Storage.Admin.AllOutgoingAsync()` yourself.
 
+### A rule that pauses the sender, in a test <Badge type="tip" text="7.2" /> {#a-rule-that-pauses-the-sender-in-a-test}
+
+A rule that ends in [`PauseSending(...)`](#pausing-the-sender), or enough simulated failures to trip the endpoint's
+circuit breaker, stops the sending agent to that destination, just as a real outage would. In a test suite that would
+hold back every later test's sends to the destination for the rest of the pause, so restoring the sends resumes the
+agent too:
+
+| Call | What it does |
+|---|---|
+| `host.RestoreSends(destination)` | the stub accepts sends to `destination` again, a hung send finishes as accepted, and the sending agent to it is resumed at once if the simulated failures latched or paused it: the rest of the pause is called off, the agent is unlatched, and what it held back for retry is sent again in the background |
+| `host.RestoreAllSends()` | the same for every stubbed endpoint |
+| `await host.ResumeSendingAsync(destination?)` | resumes the agent to `destination` (every stubbed agent when none is given) that a simulated failure latched or paused, and waits until what it held back is handed back to it. Leaves what the destination does alone, so one still set to fail fails again. Also on `IWolverineRuntime`. Does nothing on a host whose transports are not stubbed |
+| `await agent.ResumeSendingAsync()` | on a `SendingAgent` itself, for any destination: resume now rather than when the pause runs out |
+
+```csharp
+host.SimulateSendFailures(OrderSystem);
+await host.MessageBus().PublishAsync(new CartPublished(cartId));
+
+// ... the rule retries, then pauses sending to the order system for 30 seconds ...
+
+// Accepting again, and sending again at once rather than in 30 seconds
+host.RestoreSends(OrderSystem);
+```
+
+A Bobcat specification's `ResetAsync()` resumes every agent a simulated failure paused as well, so a specification that
+forgets `RestoreSends` can't hold back the next one's sends. Before 7.2 nothing public resumed the agent: it stayed
+paused for the rule's whole pause, and the only way out was casting it to `SendingAgent` and calling
+`MarkSuccessAsync()`.
+
 ## How It Works
 
 Sending failure policies are evaluated *before* the existing circuit breaker logic in the sending agent. The evaluation flow is:
