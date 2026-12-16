@@ -787,7 +787,8 @@ confirm it`), and code that disagrees says to correct it.
 
 <!-- Jeremy to review -->
 A model can say how each message type must be delivered and in what order (JasperFx 3.29, jasperfx#1438; the
-semantics below are JasperFx 3.29.1's, jasperfx#1442). The
+semantics below are JasperFx 3.29.1's, jasperfx#1442, with 3.29.2 reading a buffered listener that acknowledges after
+handling, jasperfx#1446). The
 declaration is per message type, at model level, so every slice that publishes or handles the type inherits it:
 
 ```csharp
@@ -847,9 +848,7 @@ message is handled, so a crash leaves the unfinished records with the consumer g
 | Wolverine's own database queues (PostgreSQL, SQL Server, MySQL, Oracle, SQLite) | no: they are durable, where the pop moves the message into the inbox in the same transaction, or buffered, never inline | no |
 | Local queues, TCP, MQTT, SignalR and every other endpoint | no | no |
 
-JasperFx 3.29.1 reads `AcknowledgesAfterHandling` only on an inline listener, so until Wolverine moves to a JasperFx that
-honours it on a buffered one too (3.29.2), a buffered Kafka listener reports the flag but still infers as a lossy
-listener. Whether an endpoint retries in the process (`Redelivers`) is a separate fact: a retry inside the process does
+Whether an endpoint retries in the process (`Redelivers`) is a separate fact: a retry inside the process does
 nothing for a message a crash takes with it.
 
 A durable endpoint in an application with no message persistence uses neither the outbox nor the inbox, and is reported
