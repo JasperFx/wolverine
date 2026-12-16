@@ -240,11 +240,14 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable
 
         envelope.SendAttempts++;
 
-        var continuation = _sendingFailurePolicies.DetermineAction(exception, envelope);
+        var continuation = _sendingFailurePolicies.DetermineAction(exception, envelope, out var match);
         if (continuation == null)
         {
             return false;
         }
+
+        // GH-6681. Say which rule took the failure and what it does
+        _logger.SendingFailureRuleApplied(envelope, Destination, match!);
 
         try
         {
