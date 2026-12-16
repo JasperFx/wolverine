@@ -40,7 +40,7 @@ public partial class HttpChain : IMayBeReadOnlyChain
 
         var middlewareReturns = Middleware.Concat(Postprocessors).OfType<MethodCall>()
             .SelectMany(x => x.Creates);
-        return middlewareReturns.Any(x => isCascadeOrSideEffect(x.VariableType));
+        return middlewareReturns.Any(x => IsNonBodyReturnType(x.VariableType));
     }
 
     bool IMayBeReadOnlyChain.IsReadOnly(IServiceContainer container) => IsSideEffectFreeRead();
@@ -58,14 +58,5 @@ public partial class HttpChain : IMayBeReadOnlyChain
     private static bool usesMessageBus(Type type)
     {
         return type == typeof(IMessageBus) || type == typeof(IMessageContext) || type == typeof(MessageContext);
-    }
-
-    private static bool isCascadeOrSideEffect(Type type)
-    {
-        return type.CanBeCastTo<IWolverineReturnType>()
-               || type.CanBeCastTo<IEnumerable<ISideEffect>>()
-               || type == typeof(IEnumerable<object>)
-               || type == typeof(object[])
-               || type.CanBeCastTo<IAsyncEnumerable<object>>();
     }
 }
