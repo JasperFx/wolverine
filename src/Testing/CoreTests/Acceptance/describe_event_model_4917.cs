@@ -81,10 +81,10 @@ public class describe_event_model_4917
     // in the information completeness check (jasperfx#1299), which JasperFx computes on the model rather than keeps on
     // the slice, and a pattern violation, which --hotspots-only used to drop although the report showed it.
     private const string ViewFieldFromNowhere =
-        "IncompleteInformation: CartItems.TotalPrice comes from none of the events the view consumes (ItemAdded). Map it with Field(\"TotalPrice\").From<…>(…), or consume the event that carries it";
+        "IncompleteInformation: CartItems.TotalPrice comes from none of the events the view consumes (ItemAdded). Map it with Field(\"TotalPrice\").From<…>(…), name the events that build it up with Field(\"TotalPrice\").AccumulatedFrom<…>(), or consume the event that carries it";
 
     private const string EventFieldFromNowhere =
-        "IncompleteInformation: ItemAdded.Price comes from none of the slice's sources (AddItem). Map it with Field(\"Price\").From<…>(…), mark it [Generated], or add it to the command";
+        "IncompleteInformation: ItemAdded.Price comes from none of the slice's sources (AddItem). Map it with Field(\"Price\").From<…>(…), name what it is worked out from with Field(\"Price\").AccumulatedFrom<…>(), mark it [Generated], or add it to the command";
 
     private static EventModelDescriptor cart(Action<EventModelBuilder> declare)
     {

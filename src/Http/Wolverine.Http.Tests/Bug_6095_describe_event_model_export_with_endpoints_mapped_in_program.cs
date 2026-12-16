@@ -73,7 +73,38 @@ public class Bug_6095_describe_event_model_export_with_endpoints_mapped_in_progr
     public void an_export_on_standard_output_is_read_off_the_command_line(string commandLine, bool expected)
     {
         string[] args = ["App.dll", .. commandLine.Split(' ', StringSplitOptions.RemoveEmptyEntries)];
-        StandardOutputExport.IsRequestedBy(args).ShouldBe(expected);
+        StandardOutputExport.IsRequestedBy(args, outputRedirected: false).ShouldBe(expected);
+    }
+
+    // The Wolverine 7.2 release rehearsal (F13): the plain-text report is what describe-event-model writes when standard
+    // output is redirected (`describe-event-model > model.txt`), and it is as much a document for the file as an export
+    [Theory]
+    [InlineData("describe-event-model", true)]
+    [InlineData("describe-event-model --hotspots-only", true)]
+    [InlineData("describe-event-model --chapter Roster", true)]
+    [InlineData("describe-event-model --out model.txt", false)]
+    [InlineData("describe-event-model --mermaid --out model.mmd", false)]
+    [InlineData("describe-event-model --mermaid", true)]
+    [InlineData("scaffold", false)]
+    [InlineData("event-model --json model.json", false)]
+    public void a_redirected_report_is_a_document_on_standard_output_too(string commandLine, bool expected)
+    {
+        string[] args = ["App.dll", .. commandLine.Split(' ', StringSplitOptions.RemoveEmptyEntries)];
+        StandardOutputExport.IsRequestedBy(args, outputRedirected: true).ShouldBe(expected);
+    }
+
+    [Fact]
+    public async Task a_redirected_report_carries_the_report_alone()
+    {
+        // The command decides by the process's own standard output, which a test cannot redirect after the fact
+        Assert.SkipUnless(Console.IsOutputRedirected, "standard output is not redirected in this test run");
+
+        var (succeeded, output, error) = await runProgramAsync(["App.dll", "describe-event-model"], new DescribeEventModelInput());
+
+        succeeded.ShouldBeTrue(error);
+        output.ShouldContain("Gh6095RenameThing");
+        output.ShouldNotContain("info:");
+        error.ShouldContain("Found 1 Wolverine HTTP endpoints");
     }
 
     /// <summary>

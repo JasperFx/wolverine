@@ -6,6 +6,7 @@ using IntegrationTests;
 using JasperFx.Events;
 using JasperFx.Resources;
 using Marten;
+using Marten.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
@@ -67,7 +68,7 @@ public class scaffolded_endpoint_shapes : IAsyncLifetime
         typeof(OpenScaffoldLedgerEndpoint), typeof(NoteScaffoldLedgerEndpoint), typeof(NoteScaffoldBothEndpoint),
         typeof(GetScaffoldLedgerEndpoint), typeof(GetScaffoldLedgerCardEndpoint),
         typeof(OpenScaffoldTicketEndpoint), typeof(CloseScaffoldTicketEndpoint), typeof(GetScaffoldTicketEndpoint),
-        typeof(CloseScaffoldTicketByAggregateEndpoint)
+        typeof(CloseScaffoldTicketByAggregateEndpoint), typeof(SpendScaffoldLedgerEndpoint)
     ];
 
     [Fact]
@@ -97,11 +98,13 @@ public class scaffolded_endpoint_shapes : IAsyncLifetime
             x.StatusCodeShouldBe(204);
         });
 
-        await theHost.Scenario(x =>
+        // GH-6649: Validate yields the refusal, which Wolverine.HTTP answers with a 400 ProblemDetails carrying it in "errors"
+        var refused = await theHost.Scenario(x =>
         {
             x.Post.Json(new NoteScaffoldLedger(ledger, "")).ToUrl("/api/scaffold-shapes/note-scaffold-ledger");
             x.StatusCodeShouldBe(400);
         });
+        errorsOf(await refused.ReadAsTextAsync()).ShouldBe(["A note needs some text"]);
 
         (await eventsOn(ledger)).Select(x => x.GetType()).ShouldBe([typeof(ScaffoldLedgerOpened), typeof(ScaffoldLedgerNoted)]);
     }
@@ -269,6 +272,60 @@ public class scaffolded_endpoint_shapes : IAsyncLifetime
         (await eventsOn(id.Value)).Last().ShouldBeOfType<ScaffoldTicketClosed>();
     }
 
+    // 7.2 rehearsal, F10: the scaffold gives Validate every document the endpoint loads with [Entity], by the same type and
+    // name with no attribute, and Wolverine passes it the value Post's [Entity] loaded -- here a keyed, nullable read
+    [Fact]
+    public async Task validate_decides_on_the_document_the_endpoint_loads_by_the_models_read_key()
+    {
+        var ledger = await open();
+        var budget = Guid.CreateVersion7();
+        await using (var session = theHost.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            session.Store(new ScaffoldBudget { Id = budget, Remaining = 100m });
+            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await theHost.Scenario(x =>
+        {
+            x.Post.Json(new SpendScaffoldLedger(ledger, budget, 40m)).ToUrl("/api/scaffold-shapes/spend-scaffold-ledger");
+            x.StatusCodeShouldBe(204);
+        });
+
+        var over = await theHost.Scenario(x =>
+        {
+            x.Post.Json(new SpendScaffoldLedger(ledger, budget, 500m)).ToUrl("/api/scaffold-shapes/spend-scaffold-ledger");
+            x.StatusCodeShouldBe(400);
+        });
+        errorsOf(await over.ReadAsTextAsync()).ShouldBe(["The budget does not cover it"]);
+
+        // A budget nobody stored is a null for the guard (the read is nullable, so not a 404)
+        var missing = await theHost.Scenario(x =>
+        {
+            x.Post.Json(new SpendScaffoldLedger(ledger, Guid.CreateVersion7(), 1m)).ToUrl("/api/scaffold-shapes/spend-scaffold-ledger");
+            x.StatusCodeShouldBe(400);
+        });
+        errorsOf(await missing.ReadAsTextAsync()).ShouldBe(["The budget does not cover it"]);
+
+        (await eventsOn(ledger)).Select(x => x.GetType()).ShouldBe([typeof(ScaffoldLedgerOpened), typeof(ScaffoldLedgerNoted)]);
+    }
+
+    // GH-6649: the messages an IEnumerable<string> Validate yields, as the 400 ProblemDetails carries them
+    private static string[] errorsOf(string body)
+        => JsonDocument.Parse(body).RootElement.GetProperty("errors").EnumerateArray().Select(x => x.GetString()!).ToArray();
+
+    [Fact]
+    public async Task a_streamed_query_is_described_as_the_aggregate_and_a_404()
+    {
+        // GH-6649: StreamAggregate<T> -- what OpenAPI reads is a 200 with the aggregate's schema, and the 404
+        var endpoint = theHost.Services.GetServices<Microsoft.AspNetCore.Routing.EndpointDataSource>().SelectMany(x => x.Endpoints)
+            .OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>()
+            .Single(x => x.RoutePattern.RawText == "/api/scaffold-ledger/{id}");
+        var produces = endpoint.Metadata.OfType<Microsoft.AspNetCore.Http.Metadata.IProducesResponseTypeMetadata>().ToArray();
+
+        produces.ShouldContain(x => x.StatusCode == 200 && x.Type == typeof(ScaffoldLedger) && x.ContentTypes.Contains("application/json"));
+        produces.ShouldContain(x => x.StatusCode == 404);
+    }
+
     private async Task<Guid> open()
     {
         var result = await theHost.Scenario(x =>
@@ -302,6 +359,13 @@ public class scaffolded_endpoint_shapes : IAsyncLifetime
 public record OpenScaffoldLedger(string Name);
 public record NoteScaffoldLedger(Guid Id, string Note);
 public record NoteScaffoldBoth(Guid ScaffoldLedgerId, Guid ScaffoldJournalId, string Note);
+public record SpendScaffoldLedger(Guid Id, Guid BudgetId, decimal Amount);
+
+public class ScaffoldBudget
+{
+    public Guid Id { get; set; }
+    public decimal Remaining { get; set; }
+}
 
 public record ScaffoldLedgerOpened(string Name);
 public record ScaffoldLedgerNoted(string Note);
@@ -341,15 +405,38 @@ public static class OpenScaffoldLedgerEndpoint
 [WolverineIgnore]
 public static class NoteScaffoldLedgerEndpoint
 {
-    public static ProblemDetails Validate(NoteScaffoldLedger command, ScaffoldLedger scaffoldLedger)
-        => string.IsNullOrEmpty(command.Note)
-            ? new ProblemDetails { Detail = "A note needs some text", Status = 400 }
-            : WolverineContinue.NoProblems;
+    // GH-6649: a yield return per declared refusal
+    public static IEnumerable<string> Validate(NoteScaffoldLedger command, ScaffoldLedger scaffoldLedger)
+    {
+        var theNoteIsEmpty = string.IsNullOrEmpty(command.Note);
+        if (theNoteIsEmpty) yield return "A note needs some text";
+    }
 
+    // GH-6649: recorded whenever the command is accepted, so not nullable
     [WolverinePost("/api/scaffold-shapes/note-scaffold-ledger")]
     [EmptyResponse]
-    public static ScaffoldLedgerNoted? Post(NoteScaffoldLedger command, [WriteModel] ScaffoldLedger scaffoldLedger)
+    public static ScaffoldLedgerNoted Post(NoteScaffoldLedger command, [WriteModel] ScaffoldLedger scaffoldLedger)
         => new(command.Note);
+}
+
+// 7.2 rehearsal, F10: a refusal deciding on a document the endpoint loads by the model's read key
+// (.Reads<ScaffoldBudget, SpendScaffoldLedger>(x => x.BudgetId)): Validate takes it, with no attribute, beside the aggregate
+[WolverineIgnore]
+public static class SpendScaffoldLedgerEndpoint
+{
+    public static IEnumerable<string> Validate(SpendScaffoldLedger command, ScaffoldLedger scaffoldLedger, ScaffoldBudget? scaffoldBudget)
+    {
+        var theBudgetDoesNotCoverIt = scaffoldBudget is null || scaffoldBudget.Remaining < command.Amount;
+        if (theBudgetDoesNotCoverIt) yield return "The budget does not cover it";
+    }
+
+    [WolverinePost("/api/scaffold-shapes/spend-scaffold-ledger")]
+    [EmptyResponse]
+    public static ScaffoldLedgerNoted Post(
+        SpendScaffoldLedger command,
+        [WriteModel] ScaffoldLedger scaffoldLedger,
+        [Entity(nameof(SpendScaffoldLedger.BudgetId))] ScaffoldBudget? scaffoldBudget)
+        => new($"spent {command.Amount}");
 }
 
 // A command deciding against two streams: one IEventStream<T> each (GH-4895)
@@ -370,16 +457,13 @@ public static class NoteScaffoldBothEndpoint
     }
 }
 
-// GH-4975: a Query over HTTP -- a GET reading an aggregate by its events ([ReadModel], no lock), at the route a
-// scaffolded stream start's Location points at
+// GH-4975: a Query over HTTP -- a GET reading an aggregate by its events, at the route a scaffolded stream start's Location
+// points at. GH-6649: on Marten, Polecat or Fisher it streams the aggregate with the store's StreamAggregate<T>
 [WolverineIgnore]
 public static class GetScaffoldLedgerEndpoint
 {
     [WolverineGet("/api/scaffold-ledger/{id}")]
-    public static ScaffoldLedger Get([ReadModel] ScaffoldLedger scaffoldLedger)
-    {
-        return scaffoldLedger;
-    }
+    public static StreamAggregate<ScaffoldLedger> Get(Guid id, IDocumentSession session) => new(session, id);
 }
 
 public class ScaffoldLedgerCard
@@ -474,7 +558,7 @@ public static class CloseScaffoldTicketEndpoint
 
     [WolverinePost("/api/scaffold-shapes/close-scaffold-ticket")]
     [EmptyResponse]
-    public static ScaffoldTicketClosed? Post(CloseScaffoldTicket command, [WriteModel] ScaffoldTicket scaffoldTicket)
+    public static ScaffoldTicketClosed Post(CloseScaffoldTicket command, [WriteModel] ScaffoldTicket scaffoldTicket)
         => new(command.Id);
 }
 

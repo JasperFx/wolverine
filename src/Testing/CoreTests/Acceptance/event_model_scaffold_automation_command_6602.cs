@@ -73,7 +73,7 @@ public class event_model_scaffold_automation_command_6602
         var code = fileOf(plan(declared(archiveItem)), "ArchiveItem");
 
         code.ShouldContain("public static class ArchiveItemHandler");
-        code.ShouldContain("public static ItemArchived? Handle(ArchiveItem command, [WriteModel] Cart cart)");
+        code.ShouldContain("public static ItemArchived Handle(ArchiveItem command, [WriteModel] Cart cart)");
 
         // Two handler classes, one Handle each
         code.Split("public static class ").Length.ShouldBe(3);
@@ -89,8 +89,12 @@ public class event_model_scaffold_automation_command_6602
         var trigger = code[..code.IndexOf("public static class ArchiveItemHandler", StringComparison.Ordinal)];
         var command = code[code.IndexOf("public static class ArchiveItemHandler", StringComparison.Ordinal)..];
 
-        trigger.ShouldNotContain("throw new InvalidOperationException(\"Item is already archived\")");
-        command.ShouldContain("if (itemIsAlreadyArchived) throw new InvalidOperationException(\"Item is already archived\");");
+        trigger.ShouldNotContain("Item is already archived");
+
+        // GH-6684: only the automation issues ArchiveItem, so a guard that holds records nothing rather than throwing
+        command.ShouldContain("public static ItemArchived? Handle(ArchiveItem command, [WriteModel] Cart cart)");
+        command.ShouldContain("if (itemIsAlreadyArchived) return null;");
+        command.ShouldNotContain("InvalidOperationException");
     }
 
     [Fact]
@@ -109,7 +113,7 @@ public class event_model_scaffold_automation_command_6602
         var appended = result.Files.Single(x => x.AppendClass is not null);
         appended.RelativePath.ShouldBe("Features/Carts/ArchiveItem.cs");
         appended.AppendClass.ShouldBe("ArchiveItemHandler");
-        appended.Code.ShouldContain("public static ItemArchived? Handle(ArchiveItem command, [WriteModel] Cart cart)");
+        appended.Code.ShouldContain("public static ItemArchived Handle(ArchiveItem command, [WriteModel] Cart cart)");
 
         // GH-6611: beside the command, the slice's own name being the command's file
         var trigger = result.Files.Single(x => x.RelativePath == Path.Combine("Features", "Carts", "PriceChangedHandler.cs")).Code;
@@ -133,7 +137,7 @@ public class event_model_scaffold_automation_command_6602
 
         // One handler for the command in the whole plan: the command slice's
         result.Files.Count(x => x.Code.Contains("Handle(ArchiveItem command")).ShouldBe(1);
-        fileOf(result, "ArchiveItem").ShouldContain("public static ItemArchived? Handle(ArchiveItem command, [WriteModel] Cart cart)");
+        fileOf(result, "ArchiveItem").ShouldContain("public static ItemArchived Handle(ArchiveItem command, [WriteModel] Cart cart)");
     }
 
     [Fact]
@@ -149,7 +153,7 @@ public class event_model_scaffold_automation_command_6602
         code.ShouldContain("public record ProductRepriced;");
         code.ShouldContain("public static class ProductRepricedHandler");
         code.ShouldContain("public static IEnumerable<ArchiveCartLineRequest> Handle(ProductRepriced productRepriced)");
-        code.ShouldContain("public static CartLineArchived? Handle(ArchiveCartLineRequest command, [WriteModel] Cart cart)");
+        code.ShouldContain("public static CartLineArchived Handle(ArchiveCartLineRequest command, [WriteModel] Cart cart)");
 
         ScaffoldCompilation.Errors(result.Files.Where(x => x.InsertInto is null && x.AppendClass is null)).ShouldBeEmpty();
     }
@@ -210,7 +214,34 @@ public class event_model_scaffold_automation_command_6602
         var code = fileOf(plan(declared(m => m.Automation("ArchiveOnCartPriceChange").On<CartPriceChanged>()
             .Against<Cart>().Emits<ItemArchived>())), "ArchiveOnCartPriceChange");
 
-        code.ShouldContain("public static ItemArchived? Handle(CartPriceChanged cartPriceChanged, [WriteModel] Cart cart)");
+        code.ShouldContain("public static ItemArchived Handle(CartPriceChanged cartPriceChanged, [WriteModel] Cart cart)");
+    }
+
+    [Fact]
+    public void an_automation_whose_event_identifies_the_one_aggregate_issues_one_nullable_command()
+    {
+        // GH-6649: CartPriceChanged carries the cart's id and the automation reads no to-do list, so there is at most one
+        // ArchiveItem to issue -- ArchiveItem?, not a fan-out -- and the handler is still named for the event (GH-6602)
+        var result = plan(declared(m => m.Automation("ArchiveRepricedItem").On<CartPriceChanged>().Command<ArchiveItem>()
+            .Against<Cart>().Emits<ItemArchived>()));
+
+        var code = fileOf(result, "ArchiveRepricedItem");
+        code.ShouldContain("public static class CartPriceChangedHandler");
+        code.ShouldContain("public static ArchiveItem? Handle(CartPriceChanged cartPriceChanged)");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("TODO: ArchiveRepricedItem -- return new ArchiveItem(...); or null to issue nothing");
+        code.ShouldNotContain("IEnumerable<ArchiveItem>");
+
+        ScaffoldCompilation.Errors(result.Files.Where(x => x.InsertInto is null && x.AppendClass is null)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void an_automation_reading_a_to_do_list_fans_out_even_when_its_event_identifies_an_aggregate()
+    {
+        // GH-6649: a read with no key is a to-do list to query, so the automation still issues one command per item
+        var code = fileOf(plan(declared(m => m.Automation("ArchiveRepricedItem").On<CartPriceChanged>().Reads<CartsWithProducts>()
+            .Command<ArchiveItem>().Against<Cart>().Emits<ItemArchived>())), "ArchiveRepricedItem");
+
+        code.ShouldContain("public static IEnumerable<ArchiveItem> Handle(CartPriceChanged cartPriceChanged");
     }
 }
 

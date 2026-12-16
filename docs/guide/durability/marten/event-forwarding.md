@@ -69,6 +69,13 @@ builder.Services.AddMarten(opts =>
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/CQRSWithMarten/Program.cs#L61-L90' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_opting_into_wolverine_event_publishing' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+::: tip Appended events with no handler log at Debug <Badge type="tip" text="7.2" />
+Every appended event is forwarded, but most events have no handler or subscription, because only projections read them.
+An event that Wolverine has no route for is logged at `Debug`, as `No routes can be determined for event ItemAdded#<event id>`,
+naming the event type rather than the store's `Event<T>` wrapper. Before 7.2 this was an `Information` entry for every
+such event, naming ``Event`1``. Any other message published with no route still logs at `Information`.
+:::
+
 This does need to be paired with a little bit of Wolverine configuration to add
 subscriptions to event types like so:
 
@@ -209,6 +216,12 @@ services.AddMarten(connectionString).IntegrateWithWolverine(x => ForwardSecondEv
 Each store's own `IEventForwarding` and `EventForwardingTransform<T>` (in `Wolverine.Marten`, `Wolverine.Polecat` and
 `Wolverine.Fisher`) are `[Obsolete]` in 7.0 and will be removed in 8.0. Until then, those namespaces still carry the
 old names, so refer to the core interface through a `using` alias as above.
+
+From 7.2, the core interface also has `bool ForwardsEventsOnCommit`, a default member that answers `false`. Marten,
+Polecat and Fisher answer it with their `UseFastEventForwarding` setting. `wolverine scaffold` reads it, without
+starting the host, to warn with a `forward-trigger-event` notice when a declared automation reacts to an event the
+application appends that is never forwarded to Wolverine handlers (see [scaffold](/guide/command-line)). A custom
+`IEventForwarding` implementation that forwards appended events on commit should override it to return `true`.
 :::
 
 ## Overriding Side-Effect Message Metadata <Badge type="tip" text="5.x" />

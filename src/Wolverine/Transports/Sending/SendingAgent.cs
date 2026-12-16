@@ -134,8 +134,8 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
             return Task.CompletedTask;
         }
 
-        _logger.LogError(exception,
-            "Failure trying to send a message batch to {Destination}", outgoing.Destination);
+        // GH-6681. One line per failed attempt. This also logged "Failure trying to send a message batch" at
+        // Error with the same exception, so every attempt showed up twice
         _logger.OutgoingBatchFailed(outgoing, exception);
         return markFailedAsync(outgoing, exception);
     }
@@ -474,9 +474,12 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
         {
             envelope.SendAttempts++;
 
-            var continuation = _sendingFailurePolicies.DetermineAction(exception, envelope);
+            var continuation = _sendingFailurePolicies.DetermineAction(exception, envelope, out var match);
             if (continuation != null)
             {
+                // GH-6681. Say which rule took the failure and what it does
+                _logger.SendingFailureRuleApplied(envelope, batch.Destination, match!);
+
                 try
                 {
                     var outbox = resolveOutbox();

@@ -209,7 +209,7 @@ public abstract class Endpoint<TMapper, TConcreteMapper> : Endpoint
 /// <summary>
 ///     Configuration for a single message listener within a Wolverine application
 /// </summary>
-public abstract class Endpoint : ICircuitParameters, IDescribesProperties
+public abstract partial class Endpoint : ICircuitParameters, IDescribesProperties
 {
     internal readonly List<IDelayedEndpointConfiguration> DelayedConfiguration = new();
 
@@ -446,6 +446,13 @@ public abstract class Endpoint : ICircuitParameters, IDescribesProperties
     /// can never disagree and strand messages in between.
     /// </summary>
     internal virtual bool IsSingleNodeListener => ListenerScope != ListenerScope.CompetingConsumers;
+
+    /// <summary>
+    ///     GH-6682. Whether this endpoint keys what it sends by the envelope's group id, so messages with the same group id
+    ///     keep their order on the way through it (a Kafka topic's record key). The Event Model reports the order such a
+    ///     sender keeps from the application's message partitioning rules.
+    /// </summary>
+    internal virtual bool KeysSendsByGroupId => false;
 
     /// <summary>
     /// Is OpenTelemetry enabled for this endpoint?

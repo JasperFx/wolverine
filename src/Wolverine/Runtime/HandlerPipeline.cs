@@ -346,11 +346,22 @@ public class HandlerPipeline : IHandlerPipeline
     // envelope root and yields an all-default message. Mirrors DeadLetterEnvelope.TryReadData.
     private IMessageSerializer serializerFor(Envelope envelope)
     {
+        // _endpoint is set on per-listener pipelines and is the most reliable
+        // source; fall back to the persisted Destination for the global pipeline.
+        return envelope.ContentType.IsNotEmpty()
+            ? SerializerFor(_endpoint ?? endpointFor(envelope.Destination), _runtime.Options, envelope)
+            : _runtime.Options.DetermineSerializer(envelope);
+    }
+
+    /// <summary>
+    /// The serializer an envelope with no <see cref="Envelope.Serializer" /> is read with: the one its endpoint has for
+    /// its content type, else the application's. GH-6688: <see cref="Endpoint.ReadRawMessageAsync(byte[], IReadOnlyDictionary{string, string?}?)" />
+    /// reads a raw payload by the same rule, so a contract test cannot drift from the pipeline
+    /// </summary>
+    internal static IMessageSerializer SerializerFor(Endpoint? endpoint, WolverineOptions options, Envelope envelope)
+    {
         if (envelope.ContentType.IsNotEmpty())
         {
-            // _endpoint is set on per-listener pipelines and is the most reliable
-            // source; fall back to the persisted Destination for the global pipeline.
-            var endpoint = _endpoint ?? endpointFor(envelope.Destination);
             var serializer = endpoint?.TryFindSerializer(envelope.ContentType);
             if (serializer != null)
             {
@@ -358,7 +369,7 @@ public class HandlerPipeline : IHandlerPipeline
             }
         }
 
-        return _runtime.Options.DetermineSerializer(envelope);
+        return options.DetermineSerializer(envelope);
     }
 
     private Endpoint? endpointFor(Uri? destination)

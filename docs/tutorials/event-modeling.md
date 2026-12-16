@@ -176,6 +176,9 @@ For command slices, the model needs to say *where* the decision is made, because
 * `Against<T>()` says the slice decides against an existing aggregate's stream, which is going to turn into a
   `[WriteModel]` parameter in a Wolverine handler
 * `StartsStream<T>()` says the slice starts a brand new stream, which is going to turn into a `StartStream` return value
+* `StartsOrAppendsTo<T>()` (JasperFx 3.28, Wolverine 7.2) says the slice starts the stream when it does not exist yet
+  and appends to it when it does, like a cart that begins with its first item. It turns into a nullable
+  `[WriteModel] T?` parameter, and the creation events are appended only when there is no stream yet
 * `NoAggregate()` says the slice deliberately decides against nothing
 * `ForAggregate<T>()` on the builder sets a default aggregate for every *command* slice in that definition that
   doesn't use any of the above
@@ -264,6 +267,66 @@ later.
 A board that states its rules gets them written by the import, and a Bobcat specification claims a rule from its
 attribute, from Bobcat 1.2.3. [`describe-event-model`](#checking-the-model-against-the-code) lists each rule with the
 specifications under it either way, and the Event Model canvas draws them as Example Mapping's cards.
+
+### Delivery Guarantees and Ordering <Badge type="tip" text="7.2" />
+
+<!-- Jeremy to review -->
+A message that leaves a slice, published to another service or sent to a local queue, can be lost, delivered twice or
+handled out of order, depending on how the endpoints it crosses are configured. The model can say which of those
+your design can live with, per message type:
+
+```csharp
+model.Message<CartPublished>().Delivery(DeliveryGuarantee.AtLeastOnce).OrderedBy(x => x.CartId);
+model.Message<PriceChanged>().Delivery(DeliveryGuarantee.FireAndForget);
+```
+
+A guarantee is a promise about failure, what happens to the message when a process crashes, a broker drops a
+connection or a handler throws, and each stronger one costs more. Declare the weakest one the design can live with:
+
+- **`FireAndForget`**: the message may be lost on a crash or a broker failure, and is never retried. For telemetry,
+  cache invalidation and notifications whose loss is harmless.
+- **`AtMostOnce`**: never handled twice, but it may be lost: no redelivery, no retries. For a side effect that must not
+  repeat, where a duplicate is worse than a miss, such as charging a card through a payment API that isn't idempotent.
+- **`AtLeastOnce`**: never lost once the transaction that sends it commits, but it may be handled more than once, after
+  a crash or by a retry. The handler must be idempotent.
+- **`EffectivelyOnce`**: `AtLeastOnce` plus explicit de-duplication, so a duplicate has no effect. This is **not**
+  exactly-once delivery: the message can still arrive twice, and the second copy is recognised and skipped.
+
+The orderings are `Unordered` (the default: in parallel), `Sequential()` (one at a time, at the cost of all
+parallelism: a slow or failing message holds up every message behind it) and `OrderedBy(key)` (in order per key, in
+parallel across keys, usually what a design means by "in order"). The JasperFx documentation explains each value, when
+to choose it and how the model compares it with the code in
+[Delivery and Ordering of Messages](https://shared-libs.jasperfx.net/event-modeling/declaring.html#delivery-and-ordering-of-messages).
+
+Each guarantee asks something of both ends of the trip. In Wolverine terms:
+
+| Guarantee | Sender | Listener | Also |
+| --- | --- | --- | --- |
+| `FireAndForget` | buffered (`BufferedInMemory()`, the default for most endpoints and local queues) | buffered | nothing survives a crash; fine for a price ticker |
+| `AtMostOnce` | inline (`SendInline()`), with no sending failure rule that retries | inline or buffered, with no error policy that retries or requeues | a message may be lost, never handled twice |
+| `AtLeastOnce` | the durable outbox (`UseDurableOutbox()`) with message persistence | the durable inbox (`UseDurableInbox()`) | a message may be handled twice, so write the handler to be idempotent |
+| `EffectivelyOnce` | the durable outbox | the durable inbox, and `[Deduplicated]` on the handler | at least once, with the second delivery recognised by a business id and skipped |
+
+The de-duplication `EffectivelyOnce` asks for is [`[Deduplicated]`](/guide/durability/idempotency#logical-message-deduplication),
+keyed on something that identifies the business message. The durable inbox already discards a message id it has stored
+([Idempotent Message Delivery](/guide/durability/idempotency)), but that only catches the same delivery arriving again,
+not a producer that sends the same business message twice with two ids, so on its own it counts as `AtLeastOnce`.
+
+The durable outbox and inbox are a choice you make per endpoint, with your team, rather than something to turn on
+everywhere: they cost a database write per message, and a `FireAndForget` notification doesn't need them. For a local
+queue the two are the same switch, `opts.LocalQueue("...").UseDurableInbox()`, or `opts.Policies.UseDurableLocalQueues()`
+for every local queue.
+
+For the orderings, `Sequential()` is `.Sequential()` on the listener with one listener
+([`ListenWithStrictOrdering()`](/guide/messaging/listeners#strictly-ordered-listeners) to keep one sequence across a
+cluster), and `OrderedBy(key)` is [`PartitionProcessingByGroupId(...)`](/guide/messaging/partitioning#partitioned-processing-at-any-endpoint)
+on the listener with a message partitioning rule on the key, or a Kafka topic keyed by it.
+
+Wolverine reads what each endpoint really does and JasperFx works out what the application delivers as built, the
+weakest end deciding. A declaration the configuration does not meet is a hotspot, `describe-event-model` shows each
+message's declaration beside what it gets, `scaffold` names the line that would close the gap, and a slice that appends
+events and publishes a message nobody declared gets a question about it. See
+[Delivery guarantees and ordering](/guide/command-line#delivery-guarantees-and-ordering) for the details.
 
 ### Registering the Model
 
@@ -673,13 +736,16 @@ public static class ConfirmAppointmentEndpoint
 {
     [WolverinePost("/api/confirm-appointment")]
     [EmptyResponse]
-    public static AppointmentConfirmed? Post(ConfirmAppointment command, [WriteModel] Appointment appointment)
+    public static AppointmentConfirmed Post(ConfirmAppointment command, [WriteModel] Appointment appointment)
     {
-        throw new NotImplementedException(
-            "TODO: ConfirmAppointment -- return new AppointmentConfirmed(...); or null to record nothing");
+        throw new NotImplementedException("TODO: ConfirmAppointment -- return new AppointmentConfirmed(...);");
     }
 }
 ```
+
+The one event is returned non-nullable because the command records it whenever it's accepted <Badge type="tip" text="7.2" />.
+It's `AppointmentConfirmed?`, null to record nothing, only when the model has an example of the command recording nothing
+(a specification body with a `NothingEmitted()` outcome).
 
 A few things to note about what the scaffold does:
 
@@ -688,7 +754,29 @@ A few things to note about what the scaffold does:
 * Every placeholder throws `NotImplementedException` with the shape to write in its message, `Apply` methods included,
   so a slice nobody has filled in yet never stops the rest of the application from compiling, and a specification over
   it fails loudly
-* A `Validate` method is written only when the slice declares a refusal with `Refuses("...")`, one guard per reason
+* A `Validate` method is written only when the slice declares a refusal with `Refuses("...")`. It is
+  `public static IEnumerable<string> Validate(...)` with one guarded `yield return "<reason>";` per reason, which
+  Wolverine.HTTP answers with a 400 `ProblemDetails` carrying the messages in its `errors`. Because it's a pure function,
+  `--pending-specs` also writes a pending unit test per reason that calls it directly <Badge type="tip" text="7.2" />.
+  A message handler refuses by throwing instead
+* Several events are an `EventsToAppend`, built one event a line, `events += new ItemAdded(...);`, and an `Apply` whose
+  event carries nothing but its stream's id names the parameter `_` <Badge type="tip" text="7.2" />
+* A GET of an aggregate or a view projected from one stream streams it straight from the store with Marten's, Polecat's or
+  Fisher's `StreamAggregate<T>` (a 200 with the view's JSON, or a 404), instead of loading it with `[ReadModel]` and
+  serializing it again <Badge type="tip" text="7.2" />
+* An automation whose event identifies the one aggregate its command decides against issues `TCommand?`; one that fans
+  out over a to-do list issues `IEnumerable<TCommand>` <Badge type="tip" text="7.2" />
+* `[EmptyResponse]` is written only where the endpoint's first return would otherwise be the response body, as with
+  `ConfirmAppointment`'s one event above. An endpoint returning `EventsToAppend`, `OutgoingMessages` or another side
+  effect first answers 204 without it <Badge type="tip" text="7.2" />
+* A translation records what the other system reports, as reported, so it doesn't load the aggregate: it returns
+  `Storage.AppendEvents<Product>(command.ProductId, new InventoryChanged(...))`, which appends without loading anything
+  and starts the stream when it's missing. There is no optimistic concurrency check; the generated comment says to take
+  `[WriteModel]` or `[WriteAggregate]` instead if the decision needs one <Badge type="tip" text="7.2" />
+* The aggregates and views the scaffold declares itself are mutable classes with `void Apply` methods by default.
+  `--documents immutable` (or `[assembly: ScaffoldDocuments(ScaffoldDocuments.Immutable)]`) writes records instead, built
+  by a static `Create` and folded by `Apply` methods that return a copy with a `with` expression: more allocations, but no
+  state is ever changed in place <Badge type="tip" text="7.2" />
 * An existing aggregate or view gets the `Apply` methods it's missing added to the end of its class
 * Stream starts are never inferred: when no slice declares `.StartsStream<Appointment>()`, the report opens with a
   `stream-start-undeclared` warning naming the slice that most likely starts the stream
@@ -731,7 +819,12 @@ dotnet run -- scaffold --pending-specs
 It writes one pending WolverineFx.Bobcat specification for every declared-only slice and one more for every declared
 refusal, into the same spec project `write-specs` uses, and the spec project itself when there isn't one yet. Every
 one is `[BobcatSpec(Pending = true)]`: it compiles and it's reported as skipped instead of red, because a declaration
-has no values to give the steps. Fill in the values, make it a `[Fact]`, and it counts. It needs the
+has no values to give the steps. A specification arranged from one of the model's examples
+(`LinksToSpecification(identity, body)`) carries that example's values <Badge type="tip" text="7.2" />. Fill in what's
+missing, make it a `[Fact]`, and it counts. A refusal's specification ends
+`ThenRefusedWith("<reason>")`, which finds the reason among the `errors` an endpoint's `Validate` yields. For each such
+endpoint there's also `{Slice}ValidationTests.cs`, plain xUnit tests of `Validate`, one per reason, skipped until you
+arrange what makes the refusal true <Badge type="tip" text="7.2" />. It needs the
 `WolverineFx.Bobcat.EventModel` package in the application, and a slice that already has a specification gets nothing.
 See [Pending specifications for declared slices](/guide/command-line#pending-specifications-for-declared-slices) for
 what each kind of slice gets.

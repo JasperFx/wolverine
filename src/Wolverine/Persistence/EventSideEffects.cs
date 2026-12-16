@@ -142,6 +142,16 @@ public class AppendEvents : ISideEffectAware, ICarriesEvents
     /// </summary>
     public long? ExpectedVersion { get; init; }
 
+    /// <summary>
+    ///     The aggregate type the target stream belongs to, when the append was built for one through
+    ///     <see cref="Storage.AppendEvents{T}(Guid,object[])" />. Null for an untyped append. GH-6648.
+    /// </summary>
+    /// <remarks>
+    ///     Stamped onto the store's stream action exactly as each store's own <c>FetchForWriting</c> stamps it,
+    ///     so a stream this append <em>starts</em> is recorded as that aggregate's stream.
+    /// </remarks>
+    public Type? AggregateType { get; private protected init; }
+
     // Named Execute rather than Apply because Wolverine's ISideEffect convention only looks for
     // Execute/ExecuteAsync -- see SideEffectPolicy.findMethod. The IEventOperations parameter is resolved
     // like any other, through the variable source each store registers.
@@ -154,28 +164,76 @@ public class AppendEvents : ISideEffectAware, ICarriesEvents
             return;
         }
 
+        StreamAction action;
         if (StreamId.HasValue)
         {
-            if (ExpectedVersion.HasValue)
-            {
-                operations.Append(StreamId.Value, ExpectedVersion.Value, Events.ToArray());
-            }
-            else
-            {
-                operations.Append(StreamId.Value, Events);
-            }
+            action = ExpectedVersion.HasValue
+                ? operations.Append(StreamId.Value, ExpectedVersion.Value, Events.ToArray())
+                : operations.Append(StreamId.Value, Events);
         }
         else
         {
-            if (ExpectedVersion.HasValue)
-            {
-                operations.Append(StreamKey!, ExpectedVersion.Value, Events);
-            }
-            else
-            {
-                operations.Append(StreamKey!, Events);
-            }
+            action = ExpectedVersion.HasValue
+                ? operations.Append(StreamKey!, ExpectedVersion.Value, Events)
+                : operations.Append(StreamKey!, Events);
         }
+
+        // GH-6648. What Marten's and Polecat's FetchForWriting do to the action they append through, so a stream
+        // started by this append records its aggregate type the same way one started through the workflow would.
+        if (AggregateType != null)
+        {
+            action.AggregateType = AggregateType;
+        }
+    }
+}
+
+/// <summary>
+///     Append events to the stream of a <typeparamref name="T" /> aggregate <em>without loading the aggregate</em>,
+///     as a store agnostic Wolverine <see cref="ISideEffect" />. Build one with
+///     <see cref="Storage.AppendEvents{T}(Guid,object[])" /> or <see cref="Storage.AppendEvents{T}(string,object[])" />.
+///     GH-6648.
+/// </summary>
+/// <remarks>
+///     <para>
+///         This is a plain, unversioned append: the events go onto the stream with that identity in the session's
+///         tenant, and the stream is started if it does not exist yet. Nothing is fetched first, so it is the
+///         cheap way to record events a handler already knows are true &mdash; a translation of another system's
+///         report, say &mdash; when the decision needs nothing from the aggregate.
+///     </para>
+///     <para>
+///         <b>A missing stream is started on every store.</b> On Marten, Polecat and Fisher the first append for a
+///         new identity starts the stream with <typeparamref name="T" /> as its aggregate type, the same stream type
+///         <c>StartStream&lt;T&gt;()</c> records. That includes Marten under
+///         <c>UseMandatoryStreamTypeDeclaration = true</c> from Marten 10.3.1 (marten#6325): the append declares its
+///         aggregate type, so the mandatory guard lets it start the stream. An untyped <see cref="AppendEvents" />
+///         declares none and is still refused there. Polecat and Fisher have no mandatory option. GH-6668.
+///     </para>
+///     <para>
+///         <b>There is no optimistic concurrency check.</b> No expected version is asserted, so this append does not
+///         fail because someone else appended to the stream after the handler started. If the handler needs the
+///         aggregate's state to decide, or needs the stream not to have moved on, use the aggregate handler
+///         workflow instead: <c>[WriteAggregate]</c> / <c>[WriteModel]</c> (or <c>FetchForWriting</c> by hand),
+///         optionally with <c>AlwaysEnforceConsistency</c>. When no write model is necessary, the store's ordinary
+///         commit-time errors and Wolverine's normal error handling and retry policies are enough.
+///     </para>
+///     <para>
+///         The <typeparamref name="T" /> is what this adds over an untyped <see cref="AppendEvents" />: the
+///         stream's aggregate type is recorded on a stream this append starts, and Wolverine's derived Event Model
+///         knows the handler writes to <typeparamref name="T" />'s stream, as it would for a
+///         <c>[WriteModel] T</c> parameter.
+///     </para>
+/// </remarks>
+/// <typeparam name="T">The aggregate type whose stream the events are appended to</typeparam>
+public class AppendEvents<T> : AppendEvents where T : class
+{
+    internal AppendEvents(Guid streamId, object[] events) : base(streamId, events)
+    {
+        AggregateType = typeof(T);
+    }
+
+    internal AppendEvents(string streamKey, object[] events) : base(streamKey, events)
+    {
+        AggregateType = typeof(T);
     }
 }
 

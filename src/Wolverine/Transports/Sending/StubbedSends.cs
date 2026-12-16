@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using ImTools;
 using Wolverine.Tracking;
 
@@ -9,8 +10,18 @@ namespace Wolverine.Transports.Sending;
 /// </summary>
 internal class StubbedSends
 {
+    /// <summary>
+    ///     GH-6688. How many send attempts are kept. A long-lived test host sends a lot; the oldest attempts are dropped
+    ///     first, and a specification only ever reads the ones its own act made
+    /// </summary>
+    internal const int MaximumRecordedAttempts = 10_000;
+
     private readonly object _lock = new();
     private ImHashMap<Uri, Behavior> _behaviors = ImHashMap<Uri, Behavior>.Empty;
+
+    // GH-6688. Every send to a stubbed endpoint, in the order they were attempted
+    private readonly ConcurrentQueue<StubbedSendAttempt> _attempts = new();
+    private long _sequence;
 
     public void Fail(Uri destination, Exception? exception)
     {
@@ -42,11 +53,59 @@ internal class StubbedSends
 
     /// <summary>
     ///     Completes as the send to <paramref name="destination" /> should: at once, by throwing, or once the sends are
-    ///     restored
+    ///     restored. GH-6688: every call is recorded as a <see cref="StubbedSendAttempt" />
     /// </summary>
-    public ValueTask SendAsync(Uri destination)
+    public ValueTask SendAsync(Uri destination, Envelope? envelope = null)
     {
-        return _behaviors.TryFind(destination, out var behavior) ? behavior.SendAsync() : ValueTask.CompletedTask;
+        if (!_behaviors.TryFind(destination, out var behavior))
+        {
+            record(destination, envelope, StubbedSendOutcome.Accepted, null);
+            return ValueTask.CompletedTask;
+        }
+
+        switch (behavior)
+        {
+            case Failing failing:
+                record(destination, envelope, StubbedSendOutcome.Failed, failing.Exception);
+                break;
+            case Hanging:
+                record(destination, envelope, StubbedSendOutcome.Hung, null);
+                break;
+        }
+
+        return behavior.SendAsync();
+    }
+
+    /// <summary>
+    ///     GH-6688. The sequence number of the latest attempt, or 0 before the first. An attempt made later has a higher one
+    /// </summary>
+    public long LastSequence => Interlocked.Read(ref _sequence);
+
+    /// <summary>
+    ///     GH-6688. The attempts still kept, oldest first
+    /// </summary>
+    public IReadOnlyList<StubbedSendAttempt> Attempts()
+    {
+        return _attempts.ToArray().OrderBy(x => x.Sequence).ToList();
+    }
+
+    /// <summary>
+    ///     GH-6688. Forget every attempt made so far
+    /// </summary>
+    public void ClearAttempts()
+    {
+        _attempts.Clear();
+    }
+
+    private void record(Uri destination, Envelope? envelope, StubbedSendOutcome outcome, Exception? exception)
+    {
+        var sequence = Interlocked.Increment(ref _sequence);
+        _attempts.Enqueue(new StubbedSendAttempt(sequence, destination, envelope?.Id ?? Guid.Empty,
+            envelope?.MessageType, envelope?.Message?.GetType(), DateTimeOffset.UtcNow, outcome, exception));
+
+        while (_attempts.Count > MaximumRecordedAttempts && _attempts.TryDequeue(out _))
+        {
+        }
     }
 
     private void set(Uri destination, Behavior behavior)
@@ -69,16 +128,16 @@ internal class StubbedSends
 
     private class Failing : Behavior
     {
-        private readonly Exception _exception;
-
         public Failing(Exception exception)
         {
-            _exception = exception;
+            Exception = exception;
         }
+
+        public Exception Exception { get; }
 
         public override ValueTask SendAsync()
         {
-            return ValueTask.FromException(_exception);
+            return ValueTask.FromException(Exception);
         }
     }
 

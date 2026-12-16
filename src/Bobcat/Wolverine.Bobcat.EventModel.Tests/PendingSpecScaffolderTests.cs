@@ -101,7 +101,7 @@ public class PendingSpecScaffolderTests : IDisposable
                 {
                     var theAppointment = Guid.CreateVersion7();
 
-                    await GivenEvents<Appointment>(theAppointment, Specify<AppointmentBooked>());
+                    await GivenEvents<Appointment>(theAppointment, Booked());
 
                     await WhenReceived(Specify<ConfirmAppointment>());
 
@@ -115,7 +115,7 @@ public class PendingSpecScaffolderTests : IDisposable
 
                     var theAppointment = Guid.CreateVersion7();
 
-                    await GivenEvents<Appointment>(theAppointment, Specify<AppointmentBooked>());
+                    await GivenEvents<Appointment>(theAppointment, Booked());
 
                     await WhenReceived(Specify<ConfirmAppointment>());
 
@@ -130,7 +130,7 @@ public class PendingSpecScaffolderTests : IDisposable
 
                     var theAppointment = Guid.CreateVersion7();
 
-                    await GivenEvents<Appointment>(theAppointment, Specify<AppointmentBooked>());
+                    await GivenEvents<Appointment>(theAppointment, Booked());
 
                     await WhenReceived(Specify<ConfirmAppointment>());
 
@@ -219,8 +219,10 @@ public class PendingSpecScaffolderTests : IDisposable
 
         code.ShouldContain("public class cancel_appointment_specs(AppFixture app) : ClinicHttpSpec(app)");
         code.ShouldContain("await WhenPosted(Specify<CancelAppointment>(), \"/api/cancel-appointment\");");
-        code.ShouldContain("await ThenRefusedWithProblem(Specify<ProblemDetails>().With(x => x.Detail, \"Too late to cancel\"));");
-        result.Files.Single(x => x.Path == EmlangSpecWriter.GlobalUsingsFile).Content.ShouldContain("global using Microsoft.AspNetCore.Mvc;");
+        // GH-6649: the endpoint's Validate yields the reason, which the 400 ProblemDetails carries in "errors"; ThenRefusedWith
+        // finds it there (or in a detail), and binds the reason to the model's refusal
+        code.ShouldContain("ThenRefusedWith(\"Too late to cancel\");");
+        code.ShouldNotContain("ThenRefusedWithProblem");
     }
 
     [Fact]
@@ -270,8 +272,8 @@ public class PendingSpecScaffolderTests : IDisposable
                     var theAppointment = Guid.CreateVersion7();
 
                     await GivenEvents<Appointment>(theAppointment,
-                        Specify<AppointmentBooked>(),
-                        Specify<AppointmentConfirmed>());
+                        Booked(),
+                        Confirmed());
 
                     await ThenSingleReadModel<AppointmentCalendar>();
             """.ReplaceLineEndings("\n"));
@@ -317,7 +319,7 @@ public class PendingSpecScaffolderTests : IDisposable
         }), "GetAppointment");
 
         code.ShouldContain("// TODO: what the response holds");
-        code.ShouldContain("await GivenEvents<Appointment>(theAppointment, Specify<AppointmentBooked>());");
+        code.ShouldContain("await GivenEvents<Appointment>(theAppointment, Booked());");
         code.ShouldContain("var response = await WhenReading<Appointment>(\"/api/appointment/{id}\", theAppointment);");
     }
 
@@ -389,7 +391,7 @@ public class PendingSpecScaffolderTests : IDisposable
                 {
                     var thePractitioner = "practitioner-1";
 
-                    await GivenEvents<Practitioner>(thePractitioner, Specify<PractitionerRegistered>());
+                    await GivenEvents<Practitioner>(thePractitioner, Registered());
 
                     await WhenReceived(Specify<SuspendPractitioner>());
 
@@ -415,7 +417,7 @@ public class PendingSpecScaffolderTests : IDisposable
 
         code.ShouldNotContain("Guid.CreateVersion7()");
         code.ShouldContain("var theRoom = \"room-1\";");
-        code.ShouldContain("await GivenEvents<Room>(theRoom, Specify<RoomOpened>());");
+        code.ShouldContain("await GivenEvents<Room>(theRoom, Opened());");
     }
 
     [Fact]
@@ -475,7 +477,7 @@ public class PendingSpecScaffolderTests : IDisposable
 
         code.ShouldNotContain("Guid.CreateVersion7()");
         code.ShouldContain("var theLocker = \"locker-1\";");
-        code.ShouldContain("await GivenEvents<Locker>(theLocker, Specify<LockerRented>());");
+        code.ShouldContain("await GivenEvents<Locker>(theLocker, Rented());");
     }
 
     [Fact]
@@ -639,6 +641,7 @@ public class PendingSpecScaffolderTests : IDisposable
     [
         "Scheduling/BookAppointment.cs",
         "Scheduling/ConfirmAppointment.cs",
+        "Givens/AppointmentEvents.cs",
         "GlobalUsings.cs",
         "TestSupport.cs",
         "Clinic.Specs.csproj",
@@ -743,8 +746,12 @@ public class PendingSpecScaffolderTests : IDisposable
         grown.Files.Select(x => (x.RelativePath, x.Mode)).ShouldBe(
         [
             ("../Clinic.Specs/Rescheduling/Reschedule.cs", null),
+            // GH-6685: the Appointment's Given class gains the new slice's event, and keeps the factories it had
+            ("../Clinic.Specs/Givens/AppointmentEvents.cs", "merge"),
             ("../Clinic.Specs/GlobalUsings.cs", "merge"),
         ]);
+        File.ReadAllText(Path.Combine(specs, "Givens", "AppointmentEvents.cs")).ShouldContain("public static Specified<AppointmentRescheduled> Rescheduled()");
+        File.ReadAllText(Path.Combine(specs, "Givens", "AppointmentEvents.cs")).ShouldContain("public static Specified<AppointmentBooked> Booked()");
         File.ReadAllText(Path.Combine(specs, "GlobalUsings.cs")).ShouldContain("global using Clinic.Rescheduling;");
         File.ReadAllText(Path.Combine(specs, "TestSupport.cs")).ShouldEndWith("// mine\n");
         File.ReadAllText(confirm).ShouldBe(edited);

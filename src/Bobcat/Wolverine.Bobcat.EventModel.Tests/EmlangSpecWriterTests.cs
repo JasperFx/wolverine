@@ -93,7 +93,7 @@ public class EmlangSpecWriterTests
 
         // `Order / Order started` is a swimlane, not a declared stream (bobcat#439); the Order
         // aggregate is inferred from what the events are about (bobcat#444)
-        code.ShouldContain("await GivenEvents<Order>(theOrder, Specify<OrderStarted>().With(x => x.OrderId, theOrder));");
+        code.ShouldContain("await GivenEvents<Order>(theOrder, Started(theOrder));");
     }
 
     [Fact]
@@ -479,7 +479,8 @@ public class EmlangSpecWriterTests
         // GH-6004: the example exercises the command, but the slice's act is the trigger coming in; the command is what
         // it issued, and the events are appended by the cascade the trigger caused
         code.ShouldContain("await WhenReceived(Specify<PaymentConfirmed>());");
-        code.ShouldContain("ThenMessageSent(Specify<SendReceipt>().With(x => x.OrderId, theOrder));");
+        // GH-6669: the chapter "Send receipt" is the namespace Kitchen.Specs.SendReceipt, so the command is named through global::
+        code.ShouldContain("ThenMessageSent(Specify<global::Kitchen.SendReceipt.SendReceipt>().With(x => x.OrderId, theOrder));");
         code.ShouldContain("ThenCaused(Specify<ReceiptSent>());");
         code.ShouldNotContain("ThenEvents(");
     }
@@ -582,7 +583,8 @@ public class EmlangSpecWriterTests
         usings.ShouldContain("global using Wolverine.Bobcat.Http;");
         usings.ShouldContain("global using Bobcat.Xunit;");
         usings.ShouldNotContain("System.Collections.Generic");
-        specs.Files.Count.ShouldBe(4);
+        // GH-6685: and the Given vocabulary of the stream the specifications arrange
+        specs.Files.Count.ShouldBe(5);
     }
 
     [Fact]

@@ -64,6 +64,44 @@ using var host = await Host.CreateDefaultBuilder()
     }).StartAsync();
 ```
 
+## Checking the Rules with `describe` <Badge type="tip" text="7.2" />
+
+`dotnet run -- describe` has a "Sending Failure Rules" section after "Error Handling". It lists the global rules, then
+every sending endpoint that has its own rules from `ConfigureSending(...)`, as a tree: what the rule matches, then
+what it does on each send attempt. For an endpoint configured like this:
+
+```csharp
+opts.PublishMessage<SubmittedCartData>()
+    .ToKafkaTopic("published-carts")
+    .ConfigureSending(sending => sending.OnException<Exception>()
+        .RetryWithCooldown(100.Milliseconds(), 250.Milliseconds(), 500.Milliseconds())
+        .Then.CustomAction(async (_, lifecycle, _) =>
+        {
+            // Record the failed publication, then take the message out of the outbox
+            await lifecycle.CompleteAsync();
+        }, "Record the cart's failed publication"));
+```
+
+the section looks like this:
+
+```
+── Sending Failure Rules ──────────────────────────────────────────
+An endpoint's own rules (ConfigureSending()) are tried before the global sending failure rules.
+A failure that no rule matches is retried, and trips the circuit breaker as usual.
+
+Sending to kafka://topic/published-carts (published-carts)
+└── Exception is System.Exception
+    ├── Send attempt 1: Retry inline with a delay of 00:00:00.1000000
+    ├── Send attempt 2: Retry inline with a delay of 00:00:00.2500000
+    ├── Send attempt 3: Retry inline with a delay of 00:00:00.5000000
+    ├── Send attempt 4: Record the cart's failed publication
+    └── After that: Move to error queue
+```
+
+When global rules exist too, they are printed first, and each endpoint's title ends with "then the global sending
+failure rules". The description given to `CustomAction(...)` is what appears here, so give it one that says what
+happens.
+
 ## Available Actions
 
 Sending failure policies support the same actions as handler error handling:
@@ -138,9 +176,90 @@ using var host = await Host.CreateDefaultBuilder()
     }).StartAsync();
 ```
 
+## Logging <Badge type="tip" text="7.2" />
+
+Each failed send attempt is logged once, at `Error`, with the exception: event id 201,
+`Failed to send outgoing envelopes batch to {Destination}`. Before 7.2 the sending agent also logged
+`Failure trying to send a message batch` with the same exception, so every attempt showed up twice.
+
+When a sending failure rule takes a failed attempt, Wolverine logs, at `Information` with event id 211
+(`TransportLoggerExtensions.SendingFailureRuleAppliedEventId`), which rule took it and what it does on that attempt, in
+the rule's own words:
+
+```
+info: Wolverine.Persistence.Durability.DurableSendingAgent[211]
+      Send attempt 4 of SubmittedCartData#0193f6a1-... to kafka://topic/published-carts failed. Sending failure rule on 'Exception is System.Exception': Record the cart's failed publication
+```
+
+That is one line per envelope each time a rule's continuation runs, so a retry logs `Retry inline ...` and a custom
+action logs the description you gave it. A failure that no rule matches logs only the `Error` line, then goes on to the
+usual retry and circuit breaker behavior.
+
 ## Send Attempts Tracking
 
 Wolverine tracks sending attempts separately from handler processing attempts through the `Envelope.SendAttempts` property. This counter is incremented each time a sending failure policy is evaluated, and is used internally by the failure rule infrastructure to determine which action slot to execute (e.g., retry twice, then move to error queue on the third failure).
+
+## Proving a Rule in a Specification <Badge type="tip" text="7.2" />
+
+A sending failure rule runs only when a broker refuses a send, which is hard to arrange against a real broker. In a test
+host whose external transports are stubbed (`opts.StubAllExternalTransports()` or
+`services.DisableAllExternalWolverineTransports()`), [make the sends to the endpoint fail](/guide/testing#making-stubbed-sends-fail)
+and the endpoint's own sending agent runs the rule exactly as it would in production. Each attempt is
+[recorded](/guide/testing#counting-send-attempts), so the specification can count the retries and read the outbox
+instead of timing the cooldowns or querying the outbox table by hand.
+
+Take an endpoint that sends through the durable outbox, a choice this application made for that endpoint, retries
+three times and then records the failure:
+
+```csharp
+opts.PublishMessage<CartPublished>()
+    .ToKafkaTopic("published-carts")
+    .UseDurableOutbox()
+    .ConfigureSending(sending => sending.OnException<Exception>()
+        .RetryWithCooldown(100.Milliseconds(), 250.Milliseconds(), 500.Milliseconds())
+        .Then.CustomAction(async (_, lifecycle, _) =>
+        {
+            if (lifecycle.Envelope?.Message is CartPublished cart)
+            {
+                await lifecycle.PublishAsync(new RecordPublicationFailure(cart.CartId));
+            }
+
+            // Out of the outbox: nothing retries it from here
+            await lifecycle.CompleteAsync();
+        }, "Record the cart's failed publication"));
+```
+
+A [Bobcat specification](/guide/testing-with-bobcat#delivery) proves the whole path with
+`ThenSendAttempts` and `ThenNoOutgoingEnvelopesFor`:
+
+```csharp
+private static readonly Uri OrderSystem = new("kafka://topic/published-carts");
+
+[Fact]
+public async Task a_cart_the_order_system_never_receives_has_its_publication_failed()
+{
+    Host.SimulateSendFailures(OrderSystem);
+    try
+    {
+        await WhenReceived(new PublishCart(cartId));
+
+        // The first send and the rule's three retries
+        await ThenSendAttempts(OrderSystem, 4);
+
+        // The rule's custom action took the envelope out of the outbox
+        await ThenNoOutgoingEnvelopesFor(OrderSystem);
+        await ThenOutboxIsEmpty();
+    }
+    finally
+    {
+        Host.RestoreSends(OrderSystem);
+    }
+}
+```
+
+Both steps wait for the retries, which outlive the act. Remove the `ConfigureSending(...)` and the spec fails on exactly
+those steps: the sending agent keeps retrying, so the attempts don't stop at 4 and the envelope stays in the outbox.
+Without Bobcat, read `host.SendAttempts(destination)` and `runtime.Storage.Admin.AllOutgoingAsync()` yourself.
 
 ## How It Works
 

@@ -307,6 +307,38 @@ public abstract class AzureServiceBusEndpoint : Endpoint<IAzureServiceBusEnvelop
         return new AzureServiceBusEnvelopeMapper(this, runtime);
     }
 
+    /// <summary>
+    /// GH-6688. A raw message is read through this endpoint's envelope mapper (<c>DefaultIncomingMessage&lt;T&gt;()</c>,
+    /// an interop mapper or a custom one), as its listener reads one
+    /// </summary>
+    public override bool SupportsRawMessageReading => true;
+
+    /// <summary>
+    /// GH-6688. The envelope this endpoint's listener builds for a message with this body and these application
+    /// properties. A <c>content-type</c> header is the message's <c>ContentType</c> too
+    /// </summary>
+    protected internal override Envelope mapRawMessage(IWolverineRuntime runtime, byte[] payload,
+        IReadOnlyDictionary<string, string?> headers)
+    {
+        var properties = new Dictionary<string, object>();
+        foreach (var pair in headers)
+        {
+            if (pair.Value != null) properties[pair.Key] = pair.Value;
+        }
+
+        headers.TryGetValue(EnvelopeConstants.ContentTypeKey, out var contentType);
+
+        var message = ServiceBusModelFactory.ServiceBusReceivedMessage(
+            body: new BinaryData(payload),
+            contentType: contentType,
+            properties: properties,
+            enqueuedTime: DateTimeOffset.UtcNow);
+
+        var envelope = new Envelope();
+        BuildMapper(runtime).MapIncomingToEnvelope(envelope, message);
+        return envelope;
+    }
+
     public override string ToString()
     {
         return $"{GetType().Name}: {Uri}";

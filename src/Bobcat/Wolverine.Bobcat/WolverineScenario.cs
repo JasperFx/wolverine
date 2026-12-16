@@ -281,6 +281,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// store integrated with Wolverine (<c>IntegrateWithWolverine()</c>), which registers the hook.
     /// </remarks>
     [EventModelRole(SliceRole.ArrangedEvent, nameof(concurrently))]
+    [StepText("while the act runs, a concurrent writer appends {concurrently}", Keyword = "Given")]
     public void WhileActing(params object[] concurrently)
     {
         var events = flatten(concurrently);
@@ -302,6 +303,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// OrderFulfillment #OrderFulfillmentId".
     /// </summary>
     [EventModelRole(SliceRole.ArrangedEvent, nameof(concurrently))]
+    [StepText("while the act runs, a concurrent writer appends {concurrently} to {TAggregate} {id}", Keyword = "Given")]
     public void WhileActingOn<TAggregate>(object id, params object[] concurrently) where TAggregate : class
     {
         var events = flatten(concurrently);
@@ -321,6 +323,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// GH-4940. The act's own message failed at least once and an error policy retried it until it succeeded -- what
     /// a retry policy on <c>DcbConcurrencyException</c> does after <see cref="WhileActing" /> lands inside the boundary.
     /// </summary>
+    [StepText("the act is retried and succeeds")]
     public void ThenRetried()
     {
         using var step = ScenarioRecorder.Step("Then", "the act is retried and succeeds");
@@ -358,6 +361,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// after the act to run it. Until then a step about what the handler did fails rather than passing on nothing.
     /// </remarks>
     [EventModelRole(SliceRole.Command, nameof(message))]
+    [StepText("{message} is received")]
     public Task WhenReceived(object message,
         Func<TrackedSessionConfiguration, TrackedSessionConfiguration>? configureTracking = null,
         DeliveryOptions? options = null)
@@ -376,6 +380,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// <remarks>GH-5077. A delayed message is only scheduled, as for <see cref="WhenReceived" />.</remarks>
     [EventModelRole(SliceRole.Command, nameof(message))]
     [EventModelAct(ActKind.MessagePublished)]
+    [StepText("{message} is published")]
     public Task WhenPublished(object message,
         Func<TrackedSessionConfiguration, TrackedSessionConfiguration>? configureTracking = null,
         DeliveryOptions? options = null)
@@ -410,6 +415,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// <param name="timeout">How long the replay waits for everything it caused to settle. <see cref="Timeout" /> by default.</param>
     /// <param name="playInline">Run a message for a local queue inline: only inline retries, no dead-lettering or compensation.</param>
     [EventModelAct(ActKind.ScheduledMessagesExecute)]
+    [StepText("the scheduled messages are executed")]
     public Task WhenScheduledMessagesAreExecuted(TimeSpan? timeout = null, bool playInline = false)
         => root.playScheduledAsync(timeout ?? Timeout, playInline);
 
@@ -475,6 +481,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// <param name="playInline">Run a message for a local queue inline: only inline retries, no dead-lettering or compensation.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="duration" /> is negative: time only passes forward.</exception>
     [EventModelAct(ActKind.TimeAdvances, From = nameof(duration))]
+    [StepText("{duration} passes")]
     public Task WhenTimePasses(TimeSpan duration, TimeSpan? timeout = null, bool playInline = false)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(duration, TimeSpan.Zero);
@@ -543,6 +550,7 @@ public partial class WolverineScenario : CritterStackScenario
     // An arranged message is run evidence, never the act: the Document role puts its type in the specification's resolved
     // types only -- no canvas element -- and, unlike a Command role or a trigger, does not make this call the slice's act
     [EventModelRole(SliceRole.Document, nameof(message))]
+    [StepText("{message} has already been received")]
     public Task GivenReceived(object message,
         Func<TrackedSessionConfiguration, TrackedSessionConfiguration>? configureTracking = null,
         DeliveryOptions? options = null)
@@ -569,7 +577,7 @@ public partial class WolverineScenario : CritterStackScenario
             if (session.AllExceptions().FirstOrDefault() is { } error)
             {
                 throw new SpecCriticalException(
-                    $"'{text}': handling it failed, so it arranged nothing: {error.GetType().Name}: {error.Message}", error);
+                    $"'{text}': handling it failed, so it arranged nothing: {ExceptionChain.Describe(error)}", error);
             }
 
             var own = messageInside(built);
@@ -596,6 +604,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// Whatever the act reaches -- an endpoint, a handler -- sends or schedules is what the act caused. To send a message
     /// as the act itself, use the overload that hands the act a bus.
     /// </remarks>
+    [StepText("{description}")]
     public Task WhenTracked(string description, Func<Task> act,
         Func<TrackedSessionConfiguration, TrackedSessionConfiguration>? configureTracking = null)
         => root.ActAsync(description,
@@ -611,6 +620,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// <param name="description">How the step reads: <c>"the escalation is scheduled"</c>.</param>
     /// <param name="act">The act, given the bus to send through. The bus carries the act's correlation id.</param>
     /// <param name="configureTracking">Adjusts the tracked session.</param>
+    [StepText("{description}")]
     public Task WhenTracked(string description, Func<IMessageBus, Task> act,
         Func<TrackedSessionConfiguration, TrackedSessionConfiguration>? configureTracking = null)
     {
@@ -818,6 +828,8 @@ public partial class WolverineScenario : CritterStackScenario
         // GH-4931: claimed before the act, so a step that throws before dispatching leaves nothing behind
         var dispatched = _dispatched;
         _dispatched = null;
+        // GH-6656: kept past a dispatch that throws before the session tracks it, for actFailureHint
+        _actMessageType = dispatched is null || ReferenceEquals(dispatched, NoMessage) ? null : messageInside(dispatched).GetType();
         var actMessages = _actMessages;
         _actMessages = null;
 
@@ -825,6 +837,9 @@ public partial class WolverineScenario : CritterStackScenario
         // boundary can be found in the store by it. A configureTracking that names its own still wins.
         var correlationId = Guid.NewGuid().ToString();
         ActCorrelationId = correlationId;
+
+        // GH-6688: the act's send attempts to stubbed endpoints are the ones after this
+        markSendAttempts();
 
         var tracking = trackActivity().WithCorrelationId(correlationId);
 
@@ -1071,6 +1086,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// spreads its tenants across several. An act with no tenant on such a store is looked for in every database.
     /// </para>
     /// </remarks>
+    [StepText("{events} are eventually emitted")]
     public Task ThenEventuallyCaused(params object[] events)
         => verifyEventuallyCaused(flatten(events));
 
@@ -1078,6 +1094,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// GH-4939. The act eventually caused a <typeparamref name="T" />, whatever its values -- see
     /// <see cref="ThenEventuallyCaused(object[])" />.
     /// </summary>
+    [StepText("{T} is eventually emitted")]
     public Task ThenEventuallyCaused<T>() => verifyEventuallyCaused([anyOf(typeof(T))]);
 
     private async Task verifyEventuallyCaused(object[] expected)
@@ -1294,6 +1311,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// loaded several boundaries names the one it means with <see cref="ThenTheConsistencyBoundaryIs{TModel}" />.
     /// </remarks>
     [EventModelOutcome(OutcomeKind.BoundaryExpectation, nameof(expected))]
+    [StepText("the consistency boundary is {expected}")]
     public void ThenTheConsistencyBoundaryIs(EventTagQuery expected)
         => verifyBoundary(null, expected);
 
@@ -1304,6 +1322,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// </summary>
     [EventModelRole(SliceRole.Aggregate, nameof(TModel))]
     [EventModelOutcome(OutcomeKind.BoundaryExpectation, nameof(expected))]
+    [StepText("the {TModel} consistency boundary is {expected}")]
     public void ThenTheConsistencyBoundaryIs<TModel>(EventTagQuery expected)
         => verifyBoundary(typeof(TModel), expected);
 
@@ -1318,6 +1337,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// <c>Specify&lt;SeatReserved&gt;().Tagged(theScreeningId)</c>. Only its type and tags count.
     /// </param>
     [EventModelOutcome(OutcomeKind.WouldConflict, nameof(@event))]
+    [StepText("a concurrent {event} would conflict")]
     public void ThenAConcurrentEventWouldConflict(object @event)
         => verifyConcurrent(PartialMatching.ExpectedType(@event), tagsOf(@event), true);
 
@@ -1326,6 +1346,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// the act fail with a concurrency conflict. See <see cref="ThenAConcurrentEventWouldConflict(object)" />.
     /// </summary>
     [EventModelOutcome(OutcomeKind.WouldConflict, nameof(TEvent))]
+    [StepText("a concurrent {TEvent} tagged {tags} would conflict")]
     public void ThenAConcurrentEventWouldConflict<TEvent>(params object[] tags)
         => verifyConcurrent(typeof(TEvent), tags, true);
 
@@ -1335,6 +1356,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// loaded. The other half of <see cref="ThenAConcurrentEventWouldConflict(object)" />, decided the same way.
     /// </summary>
     [EventModelOutcome(OutcomeKind.WouldNotConflict, nameof(@event))]
+    [StepText("a concurrent {event} would not conflict")]
     public void ThenAConcurrentEventWouldNotConflict(object @event)
         => verifyConcurrent(PartialMatching.ExpectedType(@event), tagsOf(@event), false);
 
@@ -1369,6 +1391,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// conflict with the act. See <see cref="ThenAConcurrentEventWouldNotConflict(object)" />.
     /// </summary>
     [EventModelOutcome(OutcomeKind.WouldNotConflict, nameof(TEvent))]
+    [StepText("a concurrent {TEvent} tagged {tags} would not conflict")]
     public void ThenAConcurrentEventWouldNotConflict<TEvent>(params object[] tags)
         => verifyConcurrent(typeof(TEvent), tags, false);
 
@@ -1475,6 +1498,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// <c>"local://"</c>). A message scheduled for later is not sent: see <see cref="ThenMessageScheduled{T}" />.
     /// </summary>
     [EventModelRole(SliceRole.Message, nameof(T))]
+    [StepText("{T} is sent")]
     public void ThenMessageSent<T>(string? destination = null)
     {
         using var step = ScenarioRecorder.Step("Then",
@@ -1486,16 +1510,18 @@ public partial class WolverineScenario : CritterStackScenario
 
         Verdicts.Check("sent", matching.Length > 0 ? "yes" : "no", "yes");
         messageFact(matching.Length > 0, sent.Length == 0
-            ? $"Expected a {typeof(T).Name} to be sent, but none was{(scheduledOf(typeof(T)).Any() ? " (one was SCHEDULED for later: use ThenMessageScheduled)" : "")}."
+            ? $"Expected a {typeof(T).Name} to be sent, but none was{(scheduledOf(typeof(T)).Any() ? " (one was SCHEDULED for later: use ThenMessageScheduled)" : "")}.{unforwardedSuffix()}"
             : $"Expected a {typeof(T).Name} to be sent to {destination}, but it went to {string.Join(", ", sent.Select(x => x.Destination?.ToString() ?? "(no destination)"))}.");
     }
 
     /// <summary>The act sent a <typeparamref name="T" /> to a local queue in this application.</summary>
     [EventModelRole(SliceRole.Message, nameof(T))]
+    [StepText("{T} is sent to \"local://\"")]
     public void ThenMessageSentLocally<T>() => ThenMessageSent<T>("local://");
 
     /// <summary>The act sent a <typeparamref name="T" /> to an external transport — anything but a local queue.</summary>
     [EventModelRole(SliceRole.Message, nameof(T))]
+    [StepText("{T} is sent to an external transport")]
     public void ThenMessageSentExternally<T>()
     {
         using var step = ScenarioRecorder.Step("Then", $"{typeof(T).Name} is sent to an external transport");
@@ -1510,6 +1536,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// <see cref="Expect.Value{T}" /> with members to ignore, or a partial object judged on only the members it names.
     /// </summary>
     [EventModelRole(SliceRole.Message, nameof(expected))]
+    [StepText("{expected} is sent")]
     public void ThenMessageSent(object expected)
     {
         // GH-5556: the expected values on the step's own line when they fit, as ThenMessageScheduled has them
@@ -1523,6 +1550,7 @@ public partial class WolverineScenario : CritterStackScenario
     }
 
     /// <summary>The act sent no <typeparamref name="T" /> anywhere.</summary>
+    [StepText("no {T} is sent")]
     public void ThenNoMessageSent<T>()
     {
         using var step = ScenarioRecorder.Step("Then", $"no {typeof(T).Name} is sent");
@@ -1550,6 +1578,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// </summary>
     [EventModelRole(SliceRole.Message, nameof(T))]
     [EventModelOutcome(OutcomeKind.MessageScheduled)]
+    [StepText("{T} is scheduled")]
     public void ThenMessageScheduled<T>(TimeSpan? delay = null)
     {
         using var step = ScenarioRecorder.Step("Then",
@@ -1579,6 +1608,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// </summary>
     [EventModelRole(SliceRole.Message, nameof(expected))]
     [EventModelOutcome(OutcomeKind.MessageScheduled)]
+    [StepText("{expected} is scheduled")]
     public void ThenMessageScheduled(object expected)
     {
         var type = PartialMatching.ExpectedType(expected);
@@ -1598,6 +1628,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// </summary>
     [EventModelRole(SliceRole.Message, nameof(messages))]
     [EventModelOutcome(OutcomeKind.MessageScheduled)]
+    [StepText("{messages} are scheduled")]
     public void ThenMessagesScheduled(params object[] messages)
     {
         var expected = flatten(messages).Select(x => x is Type type ? anyOf(type) : x).ToArray();
@@ -1620,6 +1651,7 @@ public partial class WolverineScenario : CritterStackScenario
     /// like any other, so this step fails on it plainly; for any other type it fails with the GH-5077 guard, since an act
     /// whose own message never ran could not have scheduled anything.
     /// </summary>
+    [StepText("no {T} is scheduled")]
     public void ThenNoMessageScheduled<T>()
     {
         using var step = ScenarioRecorder.Step("Then", $"no {typeof(T).Name} is scheduled");
@@ -1653,9 +1685,11 @@ public partial class WolverineScenario : CritterStackScenario
     /// and lists every other exception the act's tracked session captured. A message only scheduled was not handled;
     /// <see cref="WhenScheduledMessagesAreExecuted" /> runs it.
     /// </remarks>
+    [StepText("{T} is handled")]
     public void ThenHandled<T>() => ThenHandled(typeof(T));
 
     /// <summary>GH-5076. A message of <paramref name="messageType" /> was handled successfully while the act ran. See <see cref="ThenHandled{T}" />.</summary>
+    [StepText("{messageType} is handled")]
     public void ThenHandled(Type messageType)
     {
         ArgumentNullException.ThrowIfNull(messageType);
@@ -1683,9 +1717,11 @@ public partial class WolverineScenario : CritterStackScenario
     /// GH-5076. No <typeparamref name="T" /> was handled while the act ran: no execution of it even started, so a
     /// failed attempt still counts as handled — its handler ran. See <see cref="ThenHandled{T}" />.
     /// </summary>
+    [StepText("no {T} is handled")]
     public void ThenNotHandled<T>() => ThenNotHandled(typeof(T));
 
     /// <summary>GH-5076. No message of <paramref name="messageType" /> was handled while the act ran. See <see cref="ThenNotHandled{T}" />.</summary>
+    [StepText("no {messageType} is handled")]
     public void ThenNotHandled(Type messageType)
     {
         ArgumentNullException.ThrowIfNull(messageType);
@@ -1771,7 +1807,7 @@ public partial class WolverineScenario : CritterStackScenario
            ?? (IReadOnlyList<EnvelopeRecord>)Array.Empty<EnvelopeRecord>();
 
     private static string describeFailures(IEnumerable<EnvelopeRecord> failures)
-        => string.Join("; ", failures.Select(x => $"attempt {x.AttemptNumber} threw {x.Exception!.GetType().Name}: {x.Exception.Message}"));
+        => string.Join("; ", failures.Select(x => $"attempt {x.AttemptNumber} threw {ExceptionChain.Describe(x.Exception!)}"));
 
     // Every exception the act's tracked session captured that is not this message type's own
     private string otherExceptions(Type messageType)
@@ -1788,7 +1824,7 @@ public partial class WolverineScenario : CritterStackScenario
             .Select(e =>
             {
                 var owner = records.FirstOrDefault(x => ReferenceEquals(x.Exception, e))?.Message;
-                return $"{(owner is null ? "" : nameOf(owner.GetType()) + " threw ")}{e.GetType().Name}: {e.Message}";
+                return $"{(owner is null ? "" : nameOf(owner.GetType()) + " threw ")}{ExceptionChain.Describe(e)}";
             }));
     }
 
@@ -1834,7 +1870,7 @@ public partial class WolverineScenario : CritterStackScenario
         var type = PartialMatching.ExpectedType(expected);
         if (candidates.Length == 0)
         {
-            messageFact(false, $"Expected a {nameOf(type)} to be {verb}, but none was{elsewhere}.");
+            messageFact(false, $"Expected a {nameOf(type)} to be {verb}, but none was{elsewhere}.{(verb == "sent" ? unforwardedSuffix() : "")}");
             return;
         }
 

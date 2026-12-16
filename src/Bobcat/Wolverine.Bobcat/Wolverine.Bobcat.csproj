@@ -12,17 +12,19 @@
         <NoWarn>$(NoWarn);CS0419</NoWarn>
         <!-- Test-time library: exempt from the AOT compliance the shipping runtime packages carry -->
         <IsAotCompatible>false</IsAotCompatible>
+        <WarningsAsErrors>$(WarningsAsErrors);BOBCAT047</WarningsAsErrors>
         <GenerateAssemblyProductAttribute>false</GenerateAssemblyProductAttribute>
         <GenerateAssemblyCopyrightAttribute>false</GenerateAssemblyCopyrightAttribute>
-        <GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
-        <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
-        <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
     </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="..\..\Wolverine\Wolverine.csproj" />
     </ItemGroup>
     <ItemGroup>
         <PackageReference Include="Bobcat" />
+        <!-- Bobcat 1.5.0 (bobcat#967): the generator checks each [StepText] template where the vocabulary declares it.
+             BOBCAT047, a placeholder naming no parameter, would leave "{name}" in every reviewed spec. Build-time
+             only: PrivateAssets keeps it out of the package's dependencies. -->
+        <PackageReference Include="Bobcat.Generators" PrivateAssets="all" />
     </ItemGroup>
     <ItemGroup>
         <InternalsVisibleTo Include="Wolverine.Bobcat.Tests" />

@@ -64,6 +64,7 @@ public static class ShopFloorApp
         ["ShopFloor/ShopFloorHost.cs"] = """
             using Wolverine;
             using Wolverine.Configuration;
+            using Wolverine.ErrorHandling;
             using Wolverine.Transports.Tcp;
 
             namespace ShopFloor;
@@ -71,6 +72,7 @@ public static class ShopFloorApp
             public static class ShopFloorHost
             {
                 public const int KitchenPort = 5996;
+                public const int CourierPort = 5997;
 
                 public static void Configure(WolverineOptions opts)
                 {
@@ -80,6 +82,11 @@ public static class ShopFloorApp
                     ((ListenerConfiguration)opts.ListenAtPort(KitchenPort))
                         .DefaultIncomingMessage<ShopFloor.Recipes.RecipeStockReported>()
                         .ExternalSystem("Kitchen");
+
+                    // GH-6685: the courier is told of each box shipped; a failed send is retried twice, then given up
+                    opts.PublishMessage<ShopFloor.Dispatch.BoxShipped>().ToPort(CourierPort).Named("courier")
+                        .ConfigureSending(sending => sending.OnException<Exception>()
+                            .RetryWithCooldown(TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(250)));
                 }
             }
             """,
@@ -116,6 +123,16 @@ public static class ShopFloorApp
             namespace ShopFloor.Boxes;
 
             public record SealBox(Guid BoxId);
+            """,
+
+        ["ShopFloor/Boxes/RelabelBox.cs"] = """
+            namespace ShopFloor.Boxes;
+
+            public record RelabelBox(Guid BoxId, string Label);
+
+            public record BoxRelabelled(Guid BoxId, string Label);
+
+            public record LabelPrinted(Guid BoxId, string Label);
             """,
 
         ["ShopFloor/Boxes/BoxEvents.cs"] = """
@@ -222,7 +239,9 @@ public static class ShopFloorApp
     /// <summary>
     /// ShopFloor's Event Model: HTTP commands with refusals (one with an example), a slice that starts the box stream, a
     /// translation from the kitchen's system, an event-triggered automation that fans out reading an inline view, one
-    /// issuing a command with a success and a failure event, live, async and inline views, a keyed read and a GET query.
+    /// issuing a command with a success and a failure event, live, async and inline views, a keyed read, a GET query, and a
+    /// command whose example records nothing (GH-6649). GH-6684: the automation's command refuses by recording nothing, the
+    /// kitchen's translation leaves Recipe naming its stream only, and the view read only through the GET is advised live.
     /// </summary>
     public static EventModelDescriptor Model()
     {
@@ -247,14 +266,27 @@ public static class ShopFloorApp
                 Outcomes = [SpecificationOutcomeDescriptor.Refusal("The box already holds four meals")]
             });
 
+        // GH-6649: the model's example of unpacking a meal the box does not hold records nothing, so the endpoint's one event
+        // is conditional: MealUnpacked?
         m.Slice("UnpackMeal").InChapter("Boxes").TriggeredBy(TriggerKind.Http)
-            .Command("UnpackMeal").Against("Box").Emits("MealUnpacked");
+            .Command("UnpackMeal").Against("Box").Emits("MealUnpacked")
+            .LinksToSpecification("UnpackMeal/a meal the box does not hold changes nothing", new SpecificationBody
+            {
+                GivenEvents = [new GivenEventDescriptor("BoxOpened")],
+                Outcomes = [SpecificationOutcomeDescriptor.NothingEmitted()]
+            });
+
+        // GH-6649 (GH-6647): two events, so an EventsToAppend first, which Wolverine.HTTP answers 204 without [EmptyResponse]
+        m.Slice("RelabelBox").InChapter("Boxes").TriggeredBy(TriggerKind.Http)
+            .Command("RelabelBox").Against("Box").Emits("BoxRelabelled").Emits("LabelPrinted");
 
         m.Slice("SealBox").InChapter("Boxes").TriggeredBy(TriggerKind.Http)
             .Command("SealBox").Against("Box").Emits("BoxSealed")
             .Refuses("The box is empty");
 
-        m.View("BoxContents").InChapter("Boxes").From("BoxOpened").From("MealPacked").From("MealUnpacked").From("MealSwapped").Live();
+        // GH-6684: no lifecycle declared, and read only through the GET below, which streams it with StreamAggregate<T>: the
+        // scaffold advises a live aggregation, as a snapshot buys that endpoint nothing
+        m.View("BoxContents").InChapter("Boxes").From("BoxOpened").From("MealPacked").From("MealUnpacked").From("MealSwapped");
 
         m.Query("GET /api/boxes/{boxId}").InChapter("Boxes").TriggeredBy(TriggerKind.Http).Reads("BoxContents");
 
@@ -269,12 +301,16 @@ public static class ShopFloorApp
         // ---- Swaps: a retired recipe is swapped out of every box holding it, found through an inline view
         m.View("BoxesWithRecipes").InChapter("Swaps").From("MealPacked").From("MealUnpacked");
 
+        // GH-6684: only the automation issues SwapMeal, so its refusal records nothing rather than throwing
         m.Automation("Swap Retired Meal").InChapter("Swaps").On("RecipeRetired").Reads("BoxesWithRecipes")
-            .Command("SwapMeal").Against("Box").Emits("MealSwapped");
+            .Command("SwapMeal").Against("Box").Emits("MealSwapped")
+            .Refuses("The box has been sealed");
 
         // ---- Dispatch: a sealed box is dispatched, or the dispatch fails, and the courier is told
         m.Automation("Dispatch Box").InChapter("Dispatch").On("BoxSealed")
-            .Command("DispatchBox").Against("Box").Emits("BoxDispatched").Emits("DispatchFailed").Publishes("BoxShipped");
+            .Command("DispatchBox").Against("Box").Emits("BoxDispatched").Emits("DispatchFailed").Publishes("BoxShipped")
+            // GH-6684: and records nothing -- an empty EventsToAppend and OutgoingMessages -- when it refuses
+            .Refuses("The box has been dispatched already");
 
         return m.Build(Name).WithProvenance(EventModelProvenance.Declared);
     }

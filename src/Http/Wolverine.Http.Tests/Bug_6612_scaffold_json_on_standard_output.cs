@@ -101,7 +101,7 @@ public class Bug_6612_scaffold_json_on_standard_output
     public void a_json_document_on_standard_output_is_read_off_the_command_line(string commandLine, bool expected)
     {
         string[] args = ["App.dll", .. commandLine.Split(' ', StringSplitOptions.RemoveEmptyEntries)];
-        StandardOutputExport.IsRequestedBy(args).ShouldBe(expected);
+        StandardOutputExport.IsRequestedBy(args, outputRedirected: false).ShouldBe(expected);
     }
 
     private static string scratch() => Path.Combine(Path.GetTempPath(), "wolverine-scaffold-6612", Guid.NewGuid().ToString("N"));

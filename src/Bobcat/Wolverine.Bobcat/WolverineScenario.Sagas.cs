@@ -36,6 +36,7 @@ public partial class WolverineScenario
     /// Fisher), in the lightweight saga tables of a relational message store, or in memory. Any other saga storage is
     /// refused: arrange that saga with the messages that start it instead.
     /// </remarks>
+    [StepText("a {TSaga} saga with {saga}")]
     public async Task GivenSaga<TSaga>(object saga) where TSaga : Saga
     {
         var label = $"{nameOf(typeof(TSaga))} saga";
@@ -70,6 +71,7 @@ public partial class WolverineScenario
     /// only the members it names, or a whole object structurally. Reads "the Order saga #OrderId matches". Fails when
     /// there is no such saga, and hands the saga back.
     /// </summary>
+    [StepText("the {TSaga} saga {sagaId} matches")]
     public Task<TSaga> ThenSaga<TSaga>(object sagaId, object expected) where TSaga : Saga
         => thenSaga<TSaga>(sagaId, expected);
 
@@ -77,6 +79,7 @@ public partial class WolverineScenario
     /// GH-5556. The <typeparamref name="TSaga" /> saga with this identity exists, loaded through the persistence
     /// Wolverine uses for it. Reads "there is an Order saga #OrderId".
     /// </summary>
+    [StepText("there is a {TSaga} saga {sagaId}")]
     public Task<TSaga> ThenSaga<TSaga>(object sagaId) where TSaga : Saga => thenSaga<TSaga>(sagaId, null);
 
     private Task<TSaga> thenSaga<TSaga>(object sagaId, object? expected) where TSaga : Saga
@@ -99,6 +102,7 @@ public partial class WolverineScenario
     /// GH-5556. No <typeparamref name="TSaga" /> saga with this identity exists: it was completed, or never started.
     /// Reads "there is no Order saga #OrderId".
     /// </summary>
+    [StepText("there is no {TSaga} saga {sagaId}")]
     public async Task ThenNoSaga<TSaga>(object sagaId) where TSaga : Saga
     {
         var text = $"there is no {nameOf(typeof(TSaga))} saga {ScenarioValues.Format(sagaId)}";
@@ -123,6 +127,7 @@ public partial class WolverineScenario
     /// the saga's own persistence as <see cref="ThenSaga{TSaga}(object, object)" /> loads it. Reads
     /// "the Order saga #OrderId has status Compensated".
     /// </summary>
+    [StepText("the {TSaga} saga {sagaId} has status {status}")]
     public Task ThenTheSagaStatusIs<TSaga>(object sagaId, SagaStatus status) where TSaga : CompensatingSaga
     {
         var text = $"the {nameOf(typeof(TSaga))} saga {ScenarioValues.Format(sagaId)} has status {status}";
@@ -141,6 +146,7 @@ public partial class WolverineScenario
     /// that entry, with the outcome <see cref="CompensationOutcome.Compensated" />. Reads
     /// "the Order saga #OrderId compensates ReserveInventory for OutOfStockException".
     /// </summary>
+    [StepText("the {TSaga} saga {sagaId} compensates {TMessage} for {TException}")]
     public Task ThenTheSagaCompensated<TSaga, TMessage, TException>(object sagaId)
         where TSaga : CompensatingSaga where TException : Exception
         => thenCompensation<TSaga, TMessage, TException>(sagaId, CompensationOutcome.Compensated,
@@ -152,6 +158,7 @@ public partial class WolverineScenario
     /// compensation log has that entry, with the outcome <see cref="CompensationOutcome.Failed" />. Reads
     /// "the Order saga #OrderId fails to compensate PaymentReceived for PaymentAmountMismatchException".
     /// </summary>
+    [StepText("the {TSaga} saga {sagaId} fails to compensate {TMessage} for {TException}")]
     public Task ThenTheSagaFailedToCompensate<TSaga, TMessage, TException>(object sagaId)
         where TSaga : CompensatingSaga where TException : Exception
         => thenCompensation<TSaga, TMessage, TException>(sagaId, CompensationOutcome.Failed,

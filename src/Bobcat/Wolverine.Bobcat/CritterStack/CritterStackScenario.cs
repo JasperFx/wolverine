@@ -219,6 +219,17 @@ public class CritterStackScenario
     protected virtual string? actTimeoutHint(TimeoutException timeout) => null;
 
     /// <summary>
+    /// GH-6656. A sentence on what a failed act's <paramref name="error" /> most likely means for the specification,
+    /// appended to every "The act failed" a step reports, or null for none. WolverineFx.Bobcat's scenario names the
+    /// Wolverine.HTTP endpoint a received command belongs to.
+    /// </summary>
+    protected virtual string? actFailureHint(Exception error) => null;
+
+    // GH-6652: the inner-exception chain, then GH-6656's hint
+    private string describeActFailure(Exception error)
+        => ExceptionChain.Describe(error) + (actFailureHint(error) is { Length: > 0 } hint ? Environment.NewLine + hint : "");
+
+    /// <summary>
     /// The application's event store — the default one, when it has several (the constructor's <c>storeName</c>,
     /// else the one main store among them, see <see cref="CritterStackHostExtensions.MainEventStores" />), or the
     /// one a view from <see cref="In{TStore}" /> / <see cref="In(string)" /> is pinned to. Throws, saying so, when
@@ -468,18 +479,21 @@ public class CritterStackScenario
     /// </summary>
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TAggregate} {id} has already recorded {events}")]
     public Task GivenEvents<TAggregate>(object id, params object[] events) where TAggregate : class
         => GivenEvents(typeof(TAggregate), id, events);
 
     /// <summary>The stream the scenario acts against already holds exactly these events.</summary>
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TAggregate} {id} has already recorded {events}")]
     public Task GivenEvents<TAggregate>(Guid id, params object[] events) where TAggregate : class
         => GivenEvents(typeof(TAggregate), id, events);
 
     /// <inheritdoc cref="GivenEvents{TAggregate}(Guid, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TAggregate} \"{key}\" has already recorded {events}")]
     public Task GivenEvents<TAggregate>(string key, params object[] events) where TAggregate : class
         => GivenEvents(typeof(TAggregate), key, events);
 
@@ -489,16 +503,19 @@ public class CritterStackScenario
     /// model that names none (GH-4892). Starts the stream when it does not exist, appends when it does.
     /// </summary>
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("stream {id} has already recorded {events}")]
     public Task GivenEvents(Guid id, params object[] events) => GivenEvents((Type?)null, id, events);
 
     /// <inheritdoc cref="GivenEvents(Guid, object[])" />
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("stream \"{key}\" has already recorded {events}")]
     public Task GivenEvents(string key, params object[] events) => GivenEvents((Type?)null, key, events);
 
     /// <inheritdoc cref="GivenEvents{TAggregate}(Guid, object[])" />
     /// <remarks>A null <paramref name="aggregate" /> arranges a stream with no aggregate type (GH-4892).</remarks>
     [EventModelRole(SliceRole.Aggregate, nameof(aggregate))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{aggregate} {id} has already recorded {events}")]
     public Task GivenEvents(Type? aggregate, object id, params object[] events)
         => arrange(aggregate, id, events, isContext: false);
 
@@ -536,16 +553,18 @@ public class CritterStackScenario
     /// <remarks>
     /// The arranged events are arranged events as for <see cref="GivenEvents{TAggregate}(Guid, object[])" />:
     /// nothing on a Command slice, consumed on a View one. A context stream never replaces the stream the scenario
-    /// is about (the one <see cref="ThenSingleReadModel{T}" /> reads) once a <c>GivenEvents</c> has named one.
+    /// is about (the one <see cref="ThenSingleReadModel{T}(object?)" /> reads) once a <c>GivenEvents</c> has named one.
     /// </remarks>
     [EventModelRole(SliceRole.Context, nameof(TContext))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TContext} {id} has already recorded {events}")]
     public Task GivenContext<TContext>(Guid id, params object[] events) where TContext : class
         => GivenContext(typeof(TContext), id, events);
 
     /// <inheritdoc cref="GivenContext{TContext}(Guid, object[])" />
     [EventModelRole(SliceRole.Context, nameof(TContext))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TContext} \"{key}\" has already recorded {events}")]
     public Task GivenContext<TContext>(string key, params object[] events) where TContext : class
         => GivenContext(typeof(TContext), key, events);
 
@@ -555,12 +574,14 @@ public class CritterStackScenario
     /// </summary>
     [EventModelRole(SliceRole.Context, nameof(TContext))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TContext} {id} has already recorded {events}")]
     public Task GivenContext<TContext>(object id, params object[] events) where TContext : class
         => GivenContext(typeof(TContext), id, events);
 
     /// <inheritdoc cref="GivenContext{TContext}(Guid, object[])" />
     [EventModelRole(SliceRole.Context, nameof(context))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{context} {id} has already recorded {events}")]
     public Task GivenContext(Type context, object id, params object[] events)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -572,14 +593,17 @@ public class CritterStackScenario
     /// specification, and names the stream the act's events are read from.
     /// </summary>
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
+    [StepText("{TAggregate} {id} has no events yet")]
     public Task GivenNoEventsFor<TAggregate>(Guid id) where TAggregate : class => GivenEvents(typeof(TAggregate), id);
 
     /// <inheritdoc cref="GivenNoEventsFor{TAggregate}(Guid)" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
+    [StepText("{TAggregate} {id} has no events yet")]
     public Task GivenNoEventsFor<TAggregate>(object id) where TAggregate : class => GivenEvents(typeof(TAggregate), id);
 
     /// <inheritdoc cref="GivenNoEventsFor{TAggregate}(Guid)" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
+    [StepText("{TAggregate} \"{key}\" has no events yet")]
     public Task GivenNoEventsFor<TAggregate>(string key) where TAggregate : class => GivenEvents(typeof(TAggregate), key);
 
     /// <summary>
@@ -588,24 +612,28 @@ public class CritterStackScenario
     /// </summary>
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TAggregate} {id} has already recorded {events}")]
     public Task GivenEventsOn<TAggregate>(object id, params object[] events) where TAggregate : class
         => GivenEventsOn(typeof(TAggregate), id, events);
 
     /// <inheritdoc cref="GivenEventsOn{TAggregate}(object, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TAggregate} {id} has already recorded {events}")]
     public Task GivenEventsOn<TAggregate>(Guid id, params object[] events) where TAggregate : class
         => GivenEventsOn(typeof(TAggregate), id, events);
 
     /// <inheritdoc cref="GivenEventsOn{TAggregate}(object, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TAggregate} \"{key}\" has already recorded {events}")]
     public Task GivenEventsOn<TAggregate>(string key, params object[] events) where TAggregate : class
         => GivenEventsOn(typeof(TAggregate), key, events);
 
     /// <inheritdoc cref="GivenEventsOn{TAggregate}(object, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(aggregate))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{aggregate} {id} has already recorded {events}")]
     public async Task GivenEventsOn(Type aggregate, object id, params object[] events)
     {
         events = flatten(events);
@@ -630,6 +658,7 @@ public class CritterStackScenario
     /// document, so <c>GivenReadModel(new Flight { … })</c> needs no type argument (bobcat#619).
     /// </summary>
     [EventModelRole(SliceRole.ArrangedReadModel, nameof(T))]
+    [StepText("there is a {T} with {document}")]
     public Task GivenReadModel<T>(T document) where T : class => GivenReadModel<T>((object)document);
 
     /// <summary>
@@ -638,6 +667,7 @@ public class CritterStackScenario
     /// <typeparamref name="T" /> inferred as the specified type rather than as <see cref="Specified{T}" />.
     /// </summary>
     [EventModelRole(SliceRole.ArrangedReadModel, nameof(T))]
+    [StepText("there is a {T} with {document}")]
     public Task GivenReadModel<T>(Specified<T> document) where T : class => GivenReadModel<T>((object)document);
 
     /// <summary>
@@ -655,6 +685,7 @@ public class CritterStackScenario
     /// </para>
     /// </remarks>
     [EventModelRole(SliceRole.ArrangedReadModel, nameof(T))]
+    [StepText("there is a {T} with {document}")]
     public async Task GivenReadModel<T>(object document) where T : class
     {
         // bobcat#682: "there is a TodoList with Title: ..." -- not "the TodoList read model is TodoList(...)", which
@@ -794,6 +825,7 @@ public class CritterStackScenario
     /// <param name="description">How the step reads: <c>"the nightly sweep runs"</c>.</param>
     /// <param name="act">The act, given the scope's services.</param>
     [EventModelAct]
+    [StepText("{description}")]
     public async Task WhenActing(string description, Func<IServiceProvider, Task> act)
     {
         ArgumentNullException.ThrowIfNull(act);
@@ -1052,20 +1084,24 @@ public class CritterStackScenario
     /// </remarks>
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted on the {T} stream {id} after version {afterVersion}")]
     public Task ThenEventsOn<T>(Guid id, long afterVersion, params object[] events) where T : class
         => thenEventsOn(typeof(T), id, afterVersion, flatten(events));
 
     /// <inheritdoc cref="ThenEventsOn{T}(Guid, long, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted on the {T} stream {key} after version {afterVersion}")]
     public Task ThenEventsOn<T>(string key, long afterVersion, params object[] events) where T : class
         => thenEventsOn(typeof(T), key, afterVersion, flatten(events));
 
     /// <summary>The <typeparamref name="T" /> stream with this identity gained nothing past <paramref name="afterVersion" />.</summary>
+    [StepText("no events are emitted on the {T} stream {id} after version {afterVersion}")]
     public Task ThenNoEventsOn<T>(Guid id, long afterVersion) where T : class
         => thenEventsOn(typeof(T), id, afterVersion, []);
 
     /// <inheritdoc cref="ThenNoEventsOn{T}(Guid, long)" />
+    [StepText("no events are emitted on the {T} stream {key} after version {afterVersion}")]
     public Task ThenNoEventsOn<T>(string key, long afterVersion) where T : class
         => thenEventsOn(typeof(T), key, afterVersion, []);
 
@@ -1090,6 +1126,7 @@ public class CritterStackScenario
     [EventModelAct]
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("the {T} stream {id} is acted on")]
     public Task WhenActingOn<T>(Guid id, Func<IServiceProvider, Task> act, params object[] events) where T : class
         => actingOn(typeof(T), id, null, act, flatten(events));
 
@@ -1097,6 +1134,7 @@ public class CritterStackScenario
     [EventModelAct]
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("the {T} stream {key} is acted on")]
     public Task WhenActingOn<T>(string key, Func<IServiceProvider, Task> act, params object[] events) where T : class
         => actingOn(typeof(T), key, null, act, flatten(events));
 
@@ -1105,6 +1143,7 @@ public class CritterStackScenario
     [EventModelAct]
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{description}")]
     public Task WhenActingOn<T>(Guid id, string description, Func<IServiceProvider, Task> act, params object[] events)
         where T : class
         => actingOn(typeof(T), id, description, act, flatten(events));
@@ -1113,6 +1152,7 @@ public class CritterStackScenario
     [EventModelAct]
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{description}")]
     public Task WhenActingOn<T>(string key, string description, Func<IServiceProvider, Task> act, params object[] events)
         where T : class
         => actingOn(typeof(T), key, description, act, flatten(events));
@@ -1156,7 +1196,7 @@ public class CritterStackScenario
         if (LastAct.Error is { } error)
         {
             fail($"Expected {(expected.Length == 0 ? "no events" : describeTypes(expected.Select(PartialMatching.ExpectedType).ToArray()))} on {where}, "
-                 + $"but the act failed: {error.GetType().Name}: {error.Message}");
+                 + $"but the act failed: {ExceptionChain.Describe(error)}");
             return;
         }
 
@@ -1296,6 +1336,7 @@ public class CritterStackScenario
 
     /// <summary>The act appended exactly these event types, in this order.</summary>
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted")]
     public void ThenEvents(params Type[] events)
     {
         using var step = ScenarioRecorder.Step("Then", $"{names(events)} {(events.Length == 1 ? "is" : "are")} emitted");
@@ -1308,7 +1349,7 @@ public class CritterStackScenario
         }
 
         fact(actual.SequenceEqual(events),
-            $"Expected {describeTypes(events)} but the act appended {describeTypes(actual)}{storesSuffix()}{crossTalkSuffix()}");
+            $"Expected {describeTypes(events)} but the act appended {describeTypes(actual)}{storesSuffix()}{crossTalkSuffix()}{emittedHint()}");
     }
 
     /// <summary>
@@ -1322,6 +1363,7 @@ public class CritterStackScenario
     /// Prefer a deterministic clock to <c>Ignoring(...)</c> for a timestamp.
     /// </remarks>
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted")]
     public void ThenEvents(params object[] events)
         => verifyEvents(flatten(events), SetMode.Ordered, "{0} {1} emitted");
 
@@ -1330,11 +1372,13 @@ public class CritterStackScenario
     /// or partial objects, as for <see cref="ThenEvents(object[])" />.
     /// </summary>
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted in any order")]
     public void ThenEventsInAnyOrder(params object[] events)
         => verifyEvents(flatten(events), SetMode.AnyOrder, "{0} {1} emitted in any order");
 
     /// <summary>The act appended exactly these event types, in any order.</summary>
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted in any order")]
     public void ThenEventsInAnyOrder(params Type[] events)
         => verifyEvents(events.Select(anyOf).ToArray(), SetMode.AnyOrder, "{0} {1} emitted in any order");
 
@@ -1343,20 +1387,24 @@ public class CritterStackScenario
     /// or partial objects. Nothing else is judged, or shown.
     /// </summary>
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted")]
     public void ThenEmitted(params object[] events)
         => verifyEvents(flatten(events), SetMode.Contains, "{0} {1} emitted");
 
     /// <summary>The act appended a <typeparamref name="T" />, whatever its values, among whatever else it appended.</summary>
     [EventModelRole(SliceRole.Event, nameof(T))]
+    [StepText("{T} is emitted")]
     public void ThenEmitted<T>() => verifyEvents([anyOf(typeof(T))], SetMode.Contains, "{0} {1} emitted");
 
     /// <summary>The act appended no <typeparamref name="T" /> at all.</summary>
+    [StepText("{T} is not emitted")]
     public void ThenNotEmitted<T>() => verifyAbsent([typeof(T)]);
 
     /// <summary>
     /// The act appended nothing matching any of these — a partial object forbids only the events that
     /// agree on the members it names, and a whole object only an equal one.
     /// </summary>
+    [StepText("{events} are not emitted")]
     public void ThenNotEmitted(params object[] events) => verifyAbsent(flatten(events));
 
     /// <summary>
@@ -1370,9 +1418,11 @@ public class CritterStackScenario
     /// <remarks>
     /// Stamps no Event Model role: a cascaded event usually belongs to another slice, the one whose handler appended it.
     /// </remarks>
+    [StepText("{events} are caused")]
     public void ThenCaused(params object[] events) => verifyCaused(flatten(events));
 
     /// <summary>bobcat#683. The act or its cascades appended a <typeparamref name="T" />, whatever its values — see <see cref="ThenCaused(object[])" />.</summary>
+    [StepText("{T} is caused")]
     public void ThenCaused<T>() => verifyCaused([anyOf(typeof(T))]);
 
     private void verifyCaused(object[] expected)
@@ -1385,8 +1435,26 @@ public class CritterStackScenario
             SetMode.Contains, tagsOf(LastAct.AllNewEvents));
         if (recording) run.Report();
 
-        fact(run.Succeeded, string.Join(Environment.NewLine, ObjectSetVerification.Problems(run, "event")) + storesSuffix() + crossTalkSuffix());
+        fact(run.Succeeded, run.Succeeded
+            ? ""
+            : string.Join(Environment.NewLine, ObjectSetVerification.Problems(run, "event")) + storesSuffix() + crossTalkSuffix() +
+              causedHint());
     }
+
+    /// <summary>
+    /// GH-6654. Why an event <see cref="ThenCaused(object[])" /> expected may never have been appended, as a sentence
+    /// to append to its failure, or nothing. A store-only act has no cascade to explain; WolverineFx.Bobcat's scenario
+    /// names an event the act appended that a Wolverine handler waits for but no message ever carried — the automation's
+    /// trigger was never forwarded to Wolverine.
+    /// </summary>
+    protected virtual string causedHint() => "";
+
+    /// <summary>
+    /// GH-6673. Why an event the act itself was expected to append may never have been appended, as lines to append to
+    /// a failing <c>ThenEvents</c>, or nothing. WolverineFx.Bobcat's scenario names a handler that stopped before it ran
+    /// because a required entity it loads was not found, which Wolverine counts a success.
+    /// </summary>
+    protected virtual string emittedHint() => "";
 
     private void verifyEvents(object[] expected, SetMode mode, string format)
     {
@@ -1399,7 +1467,10 @@ public class CritterStackScenario
             tagsOf(LastAct.NewEvents));
         if (recording) run.Report();
 
-        fact(run.Succeeded, string.Join(Environment.NewLine, ObjectSetVerification.Problems(run, "event")) + storesSuffix() + crossTalkSuffix());
+        fact(run.Succeeded, run.Succeeded
+            ? ""
+            : string.Join(Environment.NewLine, ObjectSetVerification.Problems(run, "event")) + storesSuffix() + crossTalkSuffix() +
+              emittedHint());
     }
 
     private void verifyAbsent(object[] forbidden)
@@ -1422,28 +1493,34 @@ public class CritterStackScenario
     /// </summary>
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted on the {TAggregate} stream {id}")]
     public void ThenEventsOn<TAggregate>(object id, params object[] events) where TAggregate : class
         => verifyEventsOn(typeof(TAggregate), id, flatten(events));
 
     /// <inheritdoc cref="ThenNoEventsOn{TAggregate}(Guid)" />
+    [StepText("no events are emitted on the {TAggregate} stream {id}")]
     public void ThenNoEventsOn<TAggregate>(object id) where TAggregate : class => verifyEventsOn(typeof(TAggregate), id, []);
 
     /// <inheritdoc cref="ThenEventsOn{TAggregate}(object, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted on the {TAggregate} stream {id}")]
     public void ThenEventsOn<TAggregate>(Guid id, params object[] events) where TAggregate : class
         => verifyEventsOn(typeof(TAggregate), id, flatten(events));
 
     /// <inheritdoc cref="ThenEventsOn{TAggregate}(object, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted on the {TAggregate} stream {key}")]
     public void ThenEventsOn<TAggregate>(string key, params object[] events) where TAggregate : class
         => verifyEventsOn(typeof(TAggregate), key, flatten(events));
 
     /// <summary>GH-4920. The act appended nothing to <typeparamref name="TAggregate" />'s stream with this identity.</summary>
+    [StepText("no events are emitted on the {TAggregate} stream {id}")]
     public void ThenNoEventsOn<TAggregate>(Guid id) where TAggregate : class => verifyEventsOn(typeof(TAggregate), id, []);
 
     /// <inheritdoc cref="ThenNoEventsOn{TAggregate}(Guid)" />
+    [StepText("no events are emitted on the {TAggregate} stream {key}")]
     public void ThenNoEventsOn<TAggregate>(string key) where TAggregate : class => verifyEventsOn(typeof(TAggregate), key, []);
 
     private void verifyEventsOn(Type aggregate, object id, object[] expected)
@@ -1502,6 +1579,7 @@ public class CritterStackScenario
     /// added counts, its cascades' included.
     /// </summary>
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted on {query}")]
     public void ThenEventsOn(EventTagQuery query, params object[] events)
     {
         var expected = flatten(events);
@@ -1524,6 +1602,7 @@ public class CritterStackScenario
     }
 
     /// <summary>wolverine#4865. The act appended nothing that <paramref name="query" /> selects.</summary>
+    [StepText("no events are emitted on {query}")]
     public void ThenNoEventsOn(EventTagQuery query) => ThenEventsOn(query);
 
     // Whether a tag query selects an event: one of its conditions names a tag the event carries, and
@@ -1543,6 +1622,7 @@ public class CritterStackScenario
 
     /// <summary>The act appended nothing — the refusal half of a guard.</summary>
     [EventModelOutcome(OutcomeKind.NothingEmitted)]
+    [StepText("no events are emitted")]
     public void ThenNoEvents()
     {
         using var step = ScenarioRecorder.Step("Then", "no events are emitted");
@@ -1567,6 +1647,7 @@ public class CritterStackScenario
     /// act's own handler. For a store-only act the two lists are the same.
     /// </summary>
     [EventModelOutcome(OutcomeKind.NothingEmitted)]
+    [StepText("nothing is caused")]
     public void ThenNothingCaused()
     {
         using var step = ScenarioRecorder.Step("Then", "nothing is caused");
@@ -1607,20 +1688,24 @@ public class CritterStackScenario
     /// second stream — and <c>ThenEvents</c> cannot say where its events went.
     /// </summary>
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
+    [StepText("a {TAggregate} stream is started with id \"{id}\"")]
     public Task ThenStreamIsStarted<TAggregate>(object id) where TAggregate : class => ThenStreamIsStarted(typeof(TAggregate), id);
 
     /// <inheritdoc cref="ThenStreamIsStarted{TAggregate}(object)" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
+    [StepText("a {TAggregate} stream is started with id \"{id}\"")]
     public Task ThenStreamIsStarted<TAggregate>(Guid id) where TAggregate : class
         => ThenStreamIsStarted(typeof(TAggregate), id);
 
     /// <inheritdoc cref="ThenStreamIsStarted{TAggregate}(object)" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
+    [StepText("a {TAggregate} stream is started with id \"{key}\"")]
     public Task ThenStreamIsStarted<TAggregate>(string key) where TAggregate : class
         => ThenStreamIsStarted(typeof(TAggregate), key);
 
     /// <inheritdoc cref="ThenStreamIsStarted{TAggregate}(object)" />
     [EventModelRole(SliceRole.Aggregate, nameof(aggregate))]
+    [StepText("a {aggregate} stream is started with id \"{id}\"")]
     public async Task ThenStreamIsStarted(Type aggregate, object id)
     {
         await inStep(ScenarioRecorder.Step("Then", $"{articled(nameOf(aggregate))} stream is started with id \"{id}\""), async () =>
@@ -1641,6 +1726,7 @@ public class CritterStackScenario
     /// </summary>
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("a {TAggregate} stream is started and {events} are emitted on it")]
     public Task ThenStreamIsStartedWithEvents<TAggregate>(params object[] events) where TAggregate : class
         => streamIsStartedWithEvents(typeof(TAggregate), flatten(events));
 
@@ -1768,6 +1854,7 @@ public class CritterStackScenario
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="reason" /> is empty or whitespace, which every refusal contains.</exception>
     [EventModelOutcome(OutcomeKind.Refusal, nameof(reason))]
+    [StepText("refused with \"{reason}\"")]
     public void ThenRefusedWith(string reason) => assertRefusal($"refused with \"{reason}\"", reason);
 
     /// <summary>
@@ -1780,6 +1867,7 @@ public class CritterStackScenario
     /// threw, so it holds for both and asks nothing of how the refusal is built.
     /// </remarks>
     [EventModelOutcome(OutcomeKind.Refusal, nameof(reason), Mentioning = nameof(mentioning))]
+    [StepText("refused with \"{reason}\", naming {mentioning}")]
     public void ThenRefusedWith(string reason, params object[] mentioning)
     {
         requireReason(reason);
@@ -1821,6 +1909,7 @@ public class CritterStackScenario
     /// members a spec is about, as in <c>Specify&lt;EmailAlreadyInUse&gt;().With(x =&gt; x.Email, …)</c>.
     /// </summary>
     [EventModelOutcome(OutcomeKind.Refusal)]
+    [StepText("refused with {TException}")]
     public TException? ThenRefusedWith<TException>(object? expected = null) where TException : Exception
     {
         if (expected is not null and not IPartialObject)
@@ -1855,16 +1944,16 @@ public class CritterStackScenario
         if (thrown is null)
         {
             fact(false,
-                $"Expected a {typeof(TException).Name}, but the act threw {error.GetType().Name}: {error.Message}" +
+                $"Expected a {typeof(TException).Name}, but the act threw {ExceptionChain.Describe(error)}" +
                 (handled is null ? "" : handledNoteOf(handled)));
             return null;
         }
 
         if (partial is not null)
         {
+            // GH-6687: the summary names every member that disagreed, with its values, not only the first failed cell
             var run = PropertyCells.Verify(thrown, partial);
-            if (!run.Succeeded && !recording)
-                throw failureOf($"{typeof(TException).Name} did not match: {string.Join(", ", PropertyCells.Disagreeing(run))}");
+            if (!run.Succeeded) fail(DidNotMatch(typeof(TException).Name, run));
         }
 
         return thrown;
@@ -1892,6 +1981,7 @@ public class CritterStackScenario
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="reason" /> is empty or whitespace, which every refusal contains.</exception>
     [EventModelOutcome(OutcomeKind.ValidationRefusal, nameof(reason))]
+    [StepText("validation fails with \"{reason}\"")]
     public void ThenValidationFails(string reason) => assertRefusal($"validation fails with \"{reason}\"", reason);
 
     /// <summary>
@@ -1904,6 +1994,7 @@ public class CritterStackScenario
     /// would assert on nothing. A throwing refusal is <see cref="ThenValidationFails" /> or
     /// <see cref="ThenRefusedWith(string)" />.
     /// </remarks>
+    [StepText("the command is refused")]
     public void ThenCommandRefused()
     {
         using var step = ScenarioRecorder.Step("Then", "the command is refused");
@@ -1918,7 +2009,7 @@ public class CritterStackScenario
 
         if (LastAct.Error is { } error)
         {
-            fail($"Expected the command to be cleanly refused, but it threw: {error.Message}. " +
+            fail($"Expected the command to be cleanly refused, but it threw: {ExceptionChain.Describe(error)}. " +
                  "A throwing refusal is what ThenValidationFails or ThenRefusedWith describes.");
             return;
         }
@@ -1936,6 +2027,7 @@ public class CritterStackScenario
     /// <c>ThenNotEmitted</c>) already fails on a failed act, but one with no event step at all says nothing about
     /// whether the act worked unless it says so.
     /// </summary>
+    [StepText("the act succeeds")]
     public void ThenTheActSucceeded()
     {
         using var step = ScenarioRecorder.Step("Then", "the act succeeds");
@@ -2015,6 +2107,7 @@ public class CritterStackScenario
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="count" /> is less than 1, which any act satisfies.</exception>
     [EventModelRole(SliceRole.Message, nameof(T))]
+    [StepText("{T} is sent")]
     public void ThenMessagesSent<T>(int count = 1)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
@@ -2043,14 +2136,17 @@ public class CritterStackScenario
     /// is <see cref="ThenDocument{T}(object)" />. Throws when there is no such stream.
     /// </summary>
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
+    [StepText("there is a {T} {id}")]
     public Task<T> ThenAggregate<T>(Guid id) where T : class => thenAggregate<T>(id, null);
 
     /// <inheritdoc cref="ThenAggregate{T}(Guid)" />
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
+    [StepText("there is a {T} {id}")]
     public Task<T> ThenAggregate<T>(object id) where T : class => thenAggregate<T>(id, null);
 
     /// <inheritdoc cref="ThenAggregate{T}(Guid)" />
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
+    [StepText("there is a {T} {key}")]
     public Task<T> ThenAggregate<T>(string key) where T : class => thenAggregate<T>(key, null);
 
     /// <summary>
@@ -2059,14 +2155,17 @@ public class CritterStackScenario
     /// assertions on its members), or a whole object or <see cref="Expect.Value{T}" /> structurally.
     /// </summary>
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
+    [StepText("the {T} {id} matches")]
     public Task<T> ThenAggregate<T>(Guid id, object expected) where T : class => thenAggregate<T>(id, expected);
 
     /// <inheritdoc cref="ThenAggregate{T}(Guid, object)" />
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
+    [StepText("the {T} {id} matches")]
     public Task<T> ThenAggregate<T>(object id, object expected) where T : class => thenAggregate<T>(id, expected);
 
     /// <inheritdoc cref="ThenAggregate{T}(Guid, object)" />
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
+    [StepText("the {T} {key} matches")]
     public Task<T> ThenAggregate<T>(string key, object expected) where T : class => thenAggregate<T>(key, expected);
 
     private Task<T> thenAggregate<T>(object id, object? expected) where T : class
@@ -2106,10 +2205,12 @@ public class CritterStackScenario
     /// <see cref="ThenReadModel{T}(object)" />.
     /// </summary>
     [EventModelRole(SliceRole.Document, nameof(T))]
+    [StepText("there is a {T} {id}")]
     public Task<T> ThenDocument<T>(object id) where T : class => ThenReadModel<T>(id);
 
     /// <summary>GH-4921. The document, as <see cref="ThenDocument{T}(object)" />, judged against <paramref name="expected" />.</summary>
     [EventModelRole(SliceRole.Document, nameof(T))]
+    [StepText("the {T} {id} matches")]
     public Task<T> ThenDocument<T>(object id, object expected) where T : class => ThenReadModel<T>(id, expected);
 
     /// <summary>
@@ -2120,6 +2221,7 @@ public class CritterStackScenario
     /// <see cref="ThenAggregate{T}(Guid)" /> (GH-4921).
     /// </summary>
     [EventModelRole(SliceRole.ReadModel, nameof(T))]
+    [StepText("there is a {T} {id}")]
     public Task<T> ThenReadModel<T>(object id) where T : class => thenReadModel<T>(id, null);
 
     /// <summary>
@@ -2128,6 +2230,7 @@ public class CritterStackScenario
     /// names, or a whole object or <see cref="Expect.Value{T}" /> structurally. Hands the document back.
     /// </summary>
     [EventModelRole(SliceRole.ReadModel, nameof(T))]
+    [StepText("the {T} {id} matches")]
     public Task<T> ThenReadModel<T>(object id, object expected) where T : class => thenReadModel<T>(id, expected);
 
     private async Task<T> thenReadModel<T>(object id, object? expected) where T : class
@@ -2137,9 +2240,9 @@ public class CritterStackScenario
         // The step opens before the load, so a missing document fails a rendered step
         return await inStep(ScenarioRecorder.Step("Then", asTenant(expected is null ? existsText<T>(id) : matchesText<T>(id))), async () =>
         {
-            var document = await EventStoreAuthoring.LoadDocumentAsync<T>(await storeForAsync(existsText<T>(id), typeof(T)), id, _tenant)
-                           ?? throw failureOf(
-                               $"No {nameOf(typeof(T))} document with id {id}. The projections caught up, so either nothing routed to this id or its identity rule differs.");
+            var store = await storeForAsync(existsText<T>(id), typeof(T));
+            var document = await EventStoreAuthoring.LoadDocumentAsync<T>(store, id, _tenant);
+            if (document is null) throw failureOf(await noDocumentMessageAsync(store, typeof(T), id));
             recordTouched(typeof(T));
             if (expected is not null) judge(document, expected);
             return document;
@@ -2147,9 +2250,28 @@ public class CritterStackScenario
     }
 
     /// <summary>
+    /// GH-6653. Why there is no <paramref name="type" /> document with this id. A view no registered projection builds
+    /// is never written at all, which is a registration to make, not a routing or identity rule to look into.
+    /// </summary>
+    private static async Task<string> noDocumentMessageAsync(IEventStore store, Type type, object id)
+    {
+        var noun = nameOf(type);
+        if (await EventStores.IsProjectedAsync(store, type) == false)
+        {
+            return $"No {noun} document with id {id}: no projection registered with the store builds {articleFor(type)} {noun}, " +
+                   $"so nothing could have written one. Register it, e.g. opts.Projections.Snapshot<{noun}>(SnapshotLifecycle.Inline) " +
+                   $"for a view of one stream, or opts.Projections.Add<{noun}Projection>(ProjectionLifecycle.Inline) for a projection class. " +
+                   $"(If {noun} is a plain document the act stores itself, the act stored none with this id.)";
+        }
+
+        return $"No {noun} document with id {id}. The projections caught up, so either nothing routed to this id or its identity rule differs.";
+    }
+
+    /// <summary>
     /// No read model with this identity exists once the projections have caught up — a view the
     /// events did not create, or one they deleted.
     /// </summary>
+    [StepText("there is no {T} {id}")]
     public async Task ThenNoReadModel<T>(object id) where T : class
     {
         await projectionsCaughtUpBefore(typeof(T), id);
@@ -2171,11 +2293,12 @@ public class CritterStackScenario
     /// <remarks>
     /// Only for a single-stream projection, registered or self-aggregating: a multi-stream projection has no
     /// one stream to be fetched by, so it is refused (wolverine#4865). For a document stored any other way,
-    /// <see cref="ThenSingleDocument{T}" />. With no stream at all — the act started none and the givens arranged
+    /// <see cref="ThenSingleDocument{T}(object?)" />. With no stream at all — the act started none and the givens arranged
     /// none, as in a document app — it is the one <typeparamref name="T" /> in the store (bobcat#616), as
-    /// <see cref="ThenSingleDocument{T}" /> reads it.
+    /// <see cref="ThenSingleDocument{T}(object?)" /> reads it.
     /// </remarks>
     [EventModelRole(SliceRole.ReadModel, nameof(T))]
+    [StepText("there is a {T} for the scenario's stream")]
     public async Task<T> ThenSingleReadModel<T>(object? expected = null) where T : class
     {
         // A multi-stream projection is the wrong step whether or not there is a stream, so this comes before
@@ -2203,6 +2326,15 @@ public class CritterStackScenario
         });
     }
 
+    /// <summary>
+    /// <see cref="ThenSingleReadModel{T}(object?)" /> judged against a partial object, with <typeparamref name="T" />
+    /// inferred as the specified type: <c>ThenSingleReadModel(Specify&lt;CartItems&gt;().With(x =&gt; x.Count, 2))</c>
+    /// needs no type argument (GH-6673), as for <see cref="GivenReadModel{T}(Specified{T})" />.
+    /// </summary>
+    [EventModelRole(SliceRole.ReadModel, nameof(T))]
+    [StepText("the {T} matches")]
+    public Task<T> ThenSingleReadModel<T>(Specified<T> expected) where T : class => ThenSingleReadModel<T>((object)expected);
+
     private static string singleText<T>() => $"there is a {nameOf(typeof(T))} for the scenario's stream";
 
     /// <summary>
@@ -2218,6 +2350,7 @@ public class CritterStackScenario
     /// it works on every store.
     /// </remarks>
     [EventModelRole(SliceRole.Document, nameof(T))]
+    [StepText("there is a {T} for the scenario's stream")]
     public async Task<T> ThenSingleDocument<T>(object? expected = null) where T : class
     {
         if (scenarioStreamOrNull() is null) return await theOnly<T>(expected);
@@ -2236,6 +2369,14 @@ public class CritterStackScenario
             return document;
         });
     }
+
+    /// <summary>
+    /// <see cref="ThenSingleDocument{T}(object?)" /> judged against a partial object, with <typeparamref name="T" />
+    /// inferred as the specified type: <c>ThenSingleDocument(Specify&lt;Order&gt;().With(x =&gt; x.Total, 10m))</c> (GH-6673).
+    /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(T))]
+    [StepText("the {T} matches")]
+    public Task<T> ThenSingleDocument<T>(Specified<T> expected) where T : class => ThenSingleDocument<T>((object)expected);
 
     private async Task<T?> theLatest<T>(object stream) where T : class
     {
@@ -2288,7 +2429,7 @@ public class CritterStackScenario
     /// bobcat#683. Every <typeparamref name="T" /> document in the store — for the tenant, on a tenant view — once the
     /// async daemons that build it have caught up. A query, not a step: it records nothing and judges nothing. For the
     /// documents an act created under ids the system chose, when there may be more than one; with exactly one,
-    /// <see cref="ThenSingleDocument{T}" /> says so as a step. Queried through <c>JasperFx.Events.Documents</c>, so it
+    /// <see cref="ThenSingleDocument{T}(object?)" /> says so as a step. Queried through <c>JasperFx.Events.Documents</c>, so it
     /// works on every store.
     /// </summary>
     public async Task<IReadOnlyList<T>> TheDocuments<T>() where T : class
@@ -2303,10 +2444,11 @@ public class CritterStackScenario
     /// bobcat#683. The <typeparamref name="T" /> documents in the store are exactly these, in any order, once the async
     /// daemons have caught up — whole objects, <see cref="Expect.Value{T}" />s or partial objects, judged as a set: one
     /// row per document, MISSING and EXTRA named. No expectations at all means there are none. Every
-    /// <typeparamref name="T" /> in the store counts, as for <see cref="ThenSingleDocument{T}" /> without a stream, so on a
+    /// <typeparamref name="T" /> in the store counts, as for <see cref="ThenSingleDocument{T}(object?)" /> without a stream, so on a
     /// store other tests share, give the documents a value only this specification uses and name it in a partial.
     /// </summary>
     [EventModelRole(SliceRole.Document, nameof(T))]
+    [StepText("the {T} documents are {expected}")]
     public async Task<IReadOnlyList<T>> ThenDocuments<T>(params object[] expected) where T : class
     {
         await projectionsCaughtUpBefore(typeof(T), null);
@@ -2335,6 +2477,7 @@ public class CritterStackScenario
     /// specification never involves, such as an embedded CritterWatch console's, cannot hold it up. With no default
     /// store, on every store.
     /// </summary>
+    [StepText("the async daemons have caught up", Keyword = "Given")]
     public async Task AfterAsyncDaemonsCatchUpAsync()
     {
         // bobcat#536: a tenant view waits on its tenant's database
@@ -2353,6 +2496,7 @@ public class CritterStackScenario
     }
 
     /// <summary><see cref="AfterAsyncDaemonsCatchUpAsync()" /> for one tenant's database, on every store or the view's.</summary>
+    [StepText("the async daemons have caught up for tenant \"{tenantId}\"", Keyword = "Given")]
     public async Task AfterAsyncDaemonsCatchUpAsync(string tenantId)
     {
         var text = $"the async daemons have caught up for tenant \"{tenantId}\"";
@@ -2394,6 +2538,7 @@ public class CritterStackScenario
     }
 
     /// <summary>There is no <typeparamref name="T" /> at all once the projections have caught up.</summary>
+    [StepText("there is no {T}")]
     public async Task ThenNoReadModel<T>() where T : class
     {
         await projectionsCaughtUpBefore(typeof(T), null);
@@ -2430,6 +2575,7 @@ public class CritterStackScenario
     /// on, up to <see cref="ProjectionTimeout" />.
     /// </summary>
     [EventModelRole(SliceRole.ReadModel, nameof(readModel))]
+    [StepText("the {readModel} read model has caught up")]
     public Task ThenProjectionsAreCaughtUp(Type readModel)
     {
         var text = catchUpText(readModel);
@@ -2513,6 +2659,7 @@ public class CritterStackScenario
     /// one, judged as <see cref="ThenMatches" /> judges.
     /// </summary>
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
+    [StepText("the {T} over {query} matches")]
     public async Task ThenDcbModel<T>(EventTagQuery query, object expected) where T : class
     {
         var text = $"the {nameOf(typeof(T))} over {EventStores.Describe(query)} matches";
@@ -2531,20 +2678,19 @@ public class CritterStackScenario
     /// </summary>
     /// <param name="subject">What is being verified.</param>
     /// <param name="expected">One header row naming the properties, one row of expected values: <c>"| Name | Address.City |\n| Ann | Austin |"</c>.</param>
+    [StepText("{subject} has", Keyword = "Then")]
     public void Verify(object subject, StepTable expected)
     {
         using var step = ScenarioRecorder.Step("Then", $"the {nameOf(subject.GetType())} has");
         var run = PropertyCells.Verify(subject, expected);
-        if (!run.Succeeded && !recording)
-        {
-            throw failureOf($"{nameOf(subject.GetType())} did not match: {string.Join(", ", PropertyCells.Disagreeing(run))}");
-        }
+        if (!run.Succeeded) fail(DidNotMatch(nameOf(subject.GetType()), run));
     }
 
     /// <summary>
     /// <paramref name="subject" /> is structurally equal to <paramref name="expected" /> — or to an
     /// <see cref="Expect.Value{T}" /> with members to ignore. The same rules as <see cref="ThenEvents(object[])" />.
     /// </summary>
+    [StepText("{subject} matches {expected}")]
     public void ThenMatches(object? subject, object expected)
         => matches(null, subject, expected);
 
@@ -2585,20 +2731,22 @@ public class CritterStackScenario
         {
             if (subject is null)
             {
-                fail($"Expected a {nameOf(partial.Type)} but there was nothing to verify");
+                // GH-6673: a read that failed or was refused hands back null, and that is why there is nothing here
+                fail($"Expected a {nameOf(partial.Type)} but there was nothing to verify{failureSuffix()}");
                 return;
             }
 
+            // GH-6687: recorded or not, the step's summary names every member that disagreed, with its values. A recorded
+            // step without a failure of its own is summarised by its first failed cell alone (ThenMatches, ThenAggregate,
+            // ThenReadModel, ThenSingleReadModel, ThenSingleDocument and the saga steps all judge here)
             var run = PropertyCells.Verify(subject, partial);
-            if (!run.Succeeded && !recording)
-            {
-                throw failureOf($"{nameOf(partial.Type)} did not match: {string.Join(", ", PropertyCells.Disagreeing(run))}");
-            }
+            if (!run.Succeeded) fail(DidNotMatch(nameOf(partial.Type), run));
 
             return;
         }
 
-        compareSequence(expectedNoun(expected), subject is null ? Array.Empty<object>() : new[] { subject }, new[] { expected });
+        compareSequence(expectedNoun(expected), subject is null ? Array.Empty<object>() : new[] { subject }, new[] { expected },
+            subject is null ? failureSuffix() : "");
     }
 
     // GH-6597: how an expectation's type reads in a cell or a problem. A collection expectation (Expect.InAnyOrder(…),
@@ -2616,6 +2764,7 @@ public class CritterStackScenario
     public TimeProvider Clock => BobcatClock.Current;
 
     /// <summary>Freeze the clock at midnight UTC on <paramref name="date" />.</summary>
+    [StepText("the date is {date}")]
     public void GivenTheDateIs(DateOnly date)
     {
         using var step = ScenarioRecorder.Step("Given", $"the date is {date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}");
@@ -2623,6 +2772,7 @@ public class CritterStackScenario
     }
 
     /// <summary>Freeze the clock at <paramref name="now" />.</summary>
+    [StepText("the current time is {now}")]
     public void GivenTheTimeIs(DateTimeOffset now)
     {
         using var step = ScenarioRecorder.Step("Given", $"the current time is {formatInstant(now)}");
@@ -2632,6 +2782,7 @@ public class CritterStackScenario
     /// <summary>Move the clock forward by <paramref name="duration" />.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="duration" /> is negative: the clock only advances.</exception>
     [EventModelAct(ActKind.TimeAdvances, From = nameof(duration))]
+    [StepText("the clock advances by {duration}")]
     public void WhenTheClockAdvancesBy(TimeSpan duration)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(duration, TimeSpan.Zero);
@@ -2642,6 +2793,7 @@ public class CritterStackScenario
     /// <summary><paramref name="duration" /> passes: the clock moves forward by it.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="duration" /> is negative: time only passes forward.</exception>
     [EventModelAct(ActKind.TimeAdvances, From = nameof(duration))]
+    [StepText("{duration} passes")]
     public void WhenTimePasses(TimeSpan duration)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(duration, TimeSpan.Zero);
@@ -2650,6 +2802,7 @@ public class CritterStackScenario
     }
 
     /// <summary>Move the clock to <paramref name="instant" />.</summary>
+    [StepText("the clock advances to {instant}")]
     public void WhenTheClockAdvancesTo(DateTimeOffset instant)
     {
         using var step = ScenarioRecorder.Step("When", $"the clock advances to {formatInstant(instant)}");
@@ -2754,7 +2907,7 @@ public class CritterStackScenario
             .Select(x => new ValueDifference(x.Path, x.Expected, x.Actual, x.Note))
             .ToList()));
 
-    private void compareSequence(string noun, IReadOnlyList<object> actual, IReadOnlyList<object> expected)
+    private void compareSequence(string noun, IReadOnlyList<object> actual, IReadOnlyList<object> expected, string suffix = "")
     {
         var problems = new List<string>();
 
@@ -2794,7 +2947,24 @@ public class CritterStackScenario
             if (!row(leaves, i)) problems.Add($"[{i}] {expectedName}: {describeLeaves(leaves)}");
         }
 
-        fact(problems.Count == 0, string.Join(Environment.NewLine, problems));
+        fact(problems.Count == 0, string.Join(Environment.NewLine, problems) + suffix);
+    }
+
+    /// <summary>
+    /// GH-6687. "<paramref name="subject" /> did not match: " and every member of <paramref name="run" /> that disagreed,
+    /// each with what was expected and what was there, capped at <see cref="ValueDifferences.Shown" /> with "…and N more".
+    /// </summary>
+    /// <remarks>
+    /// The step's one-line summary is this message. Without it, a gathered table's summary is only its first failed cell,
+    /// so a second wrong member was visible only in the grid and read, on the first pass, as if it had held.
+    /// </remarks>
+    internal static string DidNotMatch(string subject, TableRun run)
+    {
+        var wrong = run.Cells.Where(x => x.Status is not (ResultStatus.ok or ResultStatus.success)).ToList();
+        var shown = wrong.Take(ValueDifferences.Shown).Select(x => $"{x.Name}: {x.DisplayText}");
+        var more = wrong.Count > ValueDifferences.Shown ? $"; …and {wrong.Count - ValueDifferences.Shown} more" : "";
+
+        return $"{subject} did not match: {string.Join("; ", shown)}{more}";
     }
 
     /// <summary>An expected value's value; anything else as it is.</summary>
@@ -2844,7 +3014,7 @@ public class CritterStackScenario
 
         if (LastAct.Error is { } error)
         {
-            return fail($"The act failed: {error.GetType().Name}: {error.Message}");
+            return fail($"The act failed: {describeActFailure(error)}");
         }
 
         if (LastAct.Refusal is { } refusal)
@@ -2857,7 +3027,7 @@ public class CritterStackScenario
 
     /// <summary>What the act's failure or refusal was, as a sentence's tail, or nothing when it succeeded.</summary>
     protected string failureSuffix()
-        => LastAct.Error is { } e ? $". The act failed: {e.GetType().Name}: {e.Message}"
+        => LastAct.Error is { } e ? $". The act failed: {describeActFailure(e)}"
             : LastAct.Refusal is { } r ? $". The act was refused: {r}" : "";
 
     private static string names(IReadOnlyList<object> values) => describeTypes(values.Select(PartialMatching.ExpectedType).ToArray());

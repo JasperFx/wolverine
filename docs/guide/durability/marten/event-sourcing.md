@@ -757,6 +757,47 @@ public static class RaiseIfValidatedHandler
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/aggregate_handler_workflow.cs#L448-L463' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_passing_aggregate_into_validate_method' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+## Appending Events Without Loading the Aggregate <Badge type="tip" text="7.2" />
+
+The aggregate handler workflow exists to *decide* against the aggregate's current state and to protect that
+decision with optimistic concurrency. A handler that only *records* events -- one translating another system's
+report, say -- needs neither, and taking `[WriteAggregate] Product product` or `[WriteModel] Product? product`
+just to name the stream loads an aggregate nothing reads. Return `Storage.AppendEvents<T>()` instead:
+
+<!-- snippet: sample_stream_append_without_loading_marten -->
+<a id='snippet-sample_stream_append_without_loading_marten'></a>
+```cs
+// Records what the warehouse system reported. Nothing about the decision needs the Product's
+// current state, so it is never loaded: the event goes straight onto the Product's stream
+public static AppendEvents<SaProduct> Handle(SaRecordInventory command)
+    => Storage.AppendEvents<SaProduct>(command.ProductId, new SaInventoryChanged(command.Delta));
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/stream_append_without_loading_6648.cs#L333-L340' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stream_append_without_loading_marten' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`Storage.AppendEvents<T>(Guid streamId, params object[] events)` and
+`Storage.AppendEvents<T>(string streamKey, params object[] events)` return an `AppendEvents<T>`.
+
+The events go onto `Product`'s stream with that `Guid` (or string key) in the session's tenant, and a stream
+that doesn't exist yet is started as `Product`'s stream. It is store agnostic -- the same handler runs on Polecat
+and Fisher -- and composes with cascaded messages and other side effects in a tuple. See
+[Appending to an Aggregate's Stream Without Loading It](/guide/handlers/side-effects#appending-to-an-aggregate-s-stream-without-loading-it).
+
+That includes `opts.Events.UseMandatoryStreamTypeDeclaration = true`, **from Marten 10.3.1** (Wolverine 7.2 pins it):
+the append declares `Product` as its aggregate type, so Marten's mandatory stream type guard lets it start a missing
+stream, in Rich and Quick append modes alike, and `mt_streams.type` records the same value `StartStream<Product>()`
+would. Marten 10.3.0 and earlier threw `NonExistentStreamException` on the first message for a new id. An untyped
+`Storage.AppendEvents(id, ...)` declares no aggregate type, so under that setting Marten still refuses it when it
+would start a stream (`MandatoryStreamTypeAppendException`, a `NonExistentStreamException`).
+
+::: warning
+`Storage.AppendEvents<T>()` makes **no optimistic concurrency check**. When the handler needs the aggregate's
+state, or needs to know the stream has not moved on since it was read, use `[WriteAggregate]` / `[WriteModel]`
+(or `FetchForWriting`) as described on this page, optionally with `AlwaysEnforceConsistency`. If no write model is
+necessary, concurrent appends are rarely worth worrying about, and Marten's ordinary commit-time errors plus
+Wolverine's normal error handling and retries are enough.
+:::
+
 ## Archiving Streams
 
 To mark a Marten event stream as archived from a Wolverine aggregate handler, just append the special Marten [Archived](https://martendb.io/events/archiving.html#archived-event)

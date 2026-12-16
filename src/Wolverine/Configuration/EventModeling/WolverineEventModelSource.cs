@@ -69,8 +69,14 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
         var domains = await EventModelSliceDomains.DeclaredAssignmentsAsync(services, token).ConfigureAwait(false);
 
         // GH-6005: the store's tag registry, and reflection where the runtime can do it
-        return Describe(options, services.GetService<IGrpcEndpointManifest>(), domains, EventModelDerivation.For(services));
+        var model = Describe(options, services.GetService<IGrpcEndpointManifest>(), domains, EventModelDerivation.For(services));
+
+        // GH-6682: what each endpoint a handled or published message crosses does to deliver it
+        return EventModelDelivery.ObserveFrom(services, model, handledMessageTypes(options));
     }
+
+    private static IEnumerable<Type> handledMessageTypes(WolverineOptions options)
+        => DescribedChains(options).Select(x => x.MessageType).Distinct();
 
     /// <summary>
     ///     GH-6630. <c>describe-event-model</c>, <c>write-specs</c> and <c>scaffold</c> build the host and never start it,
@@ -98,7 +104,12 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
     ///     Describe every message handler chain on the runtime's handler graph as an Event Model slice.
     /// </summary>
     public static EventModelDescriptor Describe(IWolverineRuntime runtime, IGrpcEndpointManifest? grpc = null)
-        => Describe(runtime.Options, grpc);
+    {
+        // GH-6682: with the runtime in hand, what each endpoint a message crosses does to deliver it
+        var model = Describe(runtime.Options, grpc);
+        return EventModelDelivery.Observe(model, runtime,
+            EventModelDelivery.MessageTypesOf(model, handledMessageTypes(runtime.Options)));
+    }
 
     /// <summary>
     ///     Describe every message handler chain on the runtime's handler graph as an Event Model slice.

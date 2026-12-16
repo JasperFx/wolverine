@@ -111,6 +111,10 @@ public static class WolverineEventModelExport
             models = models.Select(x => EventModelProjections.WithRegisteredProjections(x, registered)).ToList();
         }
 
+        // GH-6682: a slice that appends events and publishes a message nobody gave a delivery guarantee asks whether the
+        // message must commit with the events. After the merge, because the declaration may come from any source
+        models = models.Select(EventModelDelivery.WithUndeclaredDeliveryQuestions).ToList();
+
         return set with { Models = models };
     }
 

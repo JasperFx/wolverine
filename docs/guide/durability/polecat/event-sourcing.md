@@ -330,6 +330,35 @@ member with the shared `JasperFx.IdentityAttribute` (i.e. `using JasperFx;`) and
 by both stores -- no per-store attribute alias is required.
 :::
 
+## Appending Events Without Loading the Aggregate <Badge type="tip" text="7.2" />
+
+A handler that only records events, and needs nothing from the aggregate to decide, can append to the aggregate's
+stream without loading it by returning the store-agnostic `Storage.AppendEvents<T>()` -- `Guid` or string
+stream identity:
+
+<!-- snippet: sample_stream_append_without_loading_polecat -->
+<a id='snippet-sample_stream_append_without_loading_polecat'></a>
+```cs
+// No aggregate parameter: the PcSaProduct is never fetched from SQL Server
+public static AppendEvents<PcSaProduct> Handle(PcSaRecordInventory command)
+    => Storage.AppendEvents<PcSaProduct>(command.ProductId, new PcSaInventoryChanged(command.Delta));
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PolecatTests/AggregateHandlerWorkflow/stream_append_without_loading_6648.cs#L322-L328' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stream_append_without_loading_polecat' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+It is a plain, unversioned append in the session's tenant (conjoined tenancy included) that starts the stream as
+`T`'s stream if it does not exist yet. Polecat has no mandatory stream type option, so that holds on its default
+settings; Marten gives the same guarantee, including under `UseMandatoryStreamTypeDeclaration` from Marten 10.3.1.
+
+::: warning
+`Storage.AppendEvents<T>()` makes **no optimistic concurrency check**. Use `[WriteAggregate]` / `[WriteModel]`
+when the handler needs the aggregate's state or a version check. When no write model is necessary, Polecat's
+ordinary commit-time errors and Wolverine's normal error handling and retries are enough.
+:::
+
+See
+[Appending to an Aggregate's Stream Without Loading It](/guide/handlers/side-effects#appending-to-an-aggregate-s-stream-without-loading-it).
+
 ## Forwarding Events
 
 See [Event Forwarding](./event-forwarding) for more information.

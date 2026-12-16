@@ -1,5 +1,6 @@
 using Alba;
 using Bobcat;
+using Bobcat.CritterStack;
 using Bobcat.Engine;
 using Bobcat.Runtime;
 using Microsoft.AspNetCore.Mvc;
@@ -76,12 +77,14 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// </remarks>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http)]
+    [StepText("{command} is posted")]
     public Task WhenPosted(object command, Action<Scenario>? configure = null)
         => commandAsync("POST", command, null, null, configure);
 
     /// <summary>POST <paramref name="command" /> to <paramref name="route" />.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route))]
+    [StepText("{command} is posted to \"{route}\"")]
     public Task WhenPosted(object command, string route, Action<Scenario>? configure = null)
         => commandAsync("POST", command, route, null, configure);
 
@@ -92,42 +95,49 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// </summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, RouteName = nameof(routeName), HttpMethod = "POST")]
+    [StepText("{command} is posted to route \"{routeName}\"")]
     public Task WhenPostedToRoute(object command, string routeName, Action<Scenario>? configure = null)
         => commandAsync("POST", command, null, routeName, configure);
 
     /// <summary>PUT <paramref name="command" /> to the Wolverine.HTTP endpoint that accepts its type on PUT.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, HttpMethod = "PUT")]
+    [StepText("{command} is put")]
     public Task WhenPut(object command, Action<Scenario>? configure = null)
         => commandAsync("PUT", command, null, null, configure);
 
     /// <summary>PUT <paramref name="command" /> to <paramref name="route" />.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "PUT")]
+    [StepText("{command} is put to \"{route}\"")]
     public Task WhenPut(object command, string route, Action<Scenario>? configure = null)
         => commandAsync("PUT", command, route, null, configure);
 
     /// <summary>PUT <paramref name="command" /> to the endpoint named <paramref name="routeName" />, as for <see cref="WhenPostedToRoute" />.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, RouteName = nameof(routeName), HttpMethod = "PUT")]
+    [StepText("{command} is put to route \"{routeName}\"")]
     public Task WhenPutToRoute(object command, string routeName, Action<Scenario>? configure = null)
         => commandAsync("PUT", command, null, routeName, configure);
 
     /// <summary>PATCH <paramref name="command" /> to the Wolverine.HTTP endpoint that accepts its type on PATCH.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, HttpMethod = "PATCH")]
+    [StepText("{command} is patched")]
     public Task WhenPatched(object command, Action<Scenario>? configure = null)
         => commandAsync("PATCH", command, null, null, configure);
 
     /// <summary>PATCH <paramref name="command" /> to <paramref name="route" />.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "PATCH")]
+    [StepText("{command} is patched to \"{route}\"")]
     public Task WhenPatched(object command, string route, Action<Scenario>? configure = null)
         => commandAsync("PATCH", command, route, null, configure);
 
     /// <summary>PATCH <paramref name="command" /> to the endpoint named <paramref name="routeName" />, as for <see cref="WhenPostedToRoute" />.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, RouteName = nameof(routeName), HttpMethod = "PATCH")]
+    [StepText("{command} is patched to route \"{routeName}\"")]
     public Task WhenPatchedToRoute(object command, string routeName, Action<Scenario>? configure = null)
         => commandAsync("PATCH", command, null, routeName, configure);
 
@@ -137,18 +147,21 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// </summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, HttpMethod = "DELETE")]
+    [StepText("{command} is sent as a DELETE")]
     public Task WhenDeleted(object command, Action<Scenario>? configure = null)
         => commandAsync("DELETE", command, null, null, configure);
 
     /// <summary>Send <paramref name="command" /> as the JSON body of a DELETE to <paramref name="route" />.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "DELETE")]
+    [StepText("{command} is sent as a DELETE to \"{route}\"")]
     public Task WhenDeleted(object command, string route, Action<Scenario>? configure = null)
         => commandAsync("DELETE", command, route, null, configure);
 
     /// <summary>DELETE to the endpoint named <paramref name="routeName" /> with <paramref name="command" /> as the body, as for <see cref="WhenPostedToRoute" />.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, RouteName = nameof(routeName), HttpMethod = "DELETE")]
+    [StepText("{command} is sent as a DELETE to route \"{routeName}\"")]
     public Task WhenDeletedToRoute(object command, string routeName, Action<Scenario>? configure = null)
         => commandAsync("DELETE", command, null, routeName, configure);
 
@@ -162,9 +175,15 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// it is describes a <b>Query</b> slice that reads <typeparamref name="T" />, with the template as its route. Streams
     /// the spec arranged with <c>GivenEvents</c> are setup and stamp nothing. Write the template as a constant, so the
     /// generator can read it.
+    /// <para>
+    /// GH-6673. A 5xx, or an exception the endpoint threw instead of answering, fails this act's own When step, naming
+    /// the status and the server's exception: no event or message step follows a read to judge it. Outside a Bobcat
+    /// recording it throws <see cref="SpecificationFailedException" /> instead, once the act is captured.
+    /// </para>
     /// </remarks>
     [EventModelRole(SliceRole.ReadModel, nameof(T))]
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "GET")]
+    [StepText("{T} is read from \"{route}\"")]
     public Task<T?> WhenReading<T>(string route, params object[] routeValues)
         => httpRoot.readAsync<T>(route, HttpRoutes.Fill(route, routeValues));
 
@@ -176,6 +195,7 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// </summary>
     [EventModelRole(SliceRole.ReadModel, nameof(T))]
     [EventModelTrigger(ActTrigger.Http, RouteName = nameof(routeName), HttpMethod = "GET")]
+    [StepText("{T} is read from route \"{routeName}\"")]
     public Task<T?> WhenReadingRoute<T>(string routeName, params object[] routeValues)
     {
         var template = HttpRoutes.Named(Host, routeName, "GET");
@@ -185,7 +205,7 @@ public partial class WolverineHttpScenario : WolverineScenario
     private async Task<T?> readAsync<T>(string template, string url)
     {
         // The step reads as the template, which says which endpoint; the filled URL is in the HTTP exchange report
-        await sendAsync("GET", null, null, url, $"{typeof(T).Name} is read from \"{template}\"", null);
+        await sendAsync("GET", null, null, url, $"{typeof(T).Name} is read from \"{template}\"", null, read: true);
         return await readResponseAsync<T>();
     }
 
@@ -212,11 +232,14 @@ public partial class WolverineHttpScenario : WolverineScenario
             $"{{0}} {phrase} \"{url.Replace("{", "{{").Replace("}", "}}")}\"", configure);
     }
 
+    // read: GH-6673, a read act (WhenReading) that the server failed fails its own When step, since nothing after it
+    // judges the act the way the event and message steps do
     private async Task sendAsync(string verb, object? command, object? built, string route, string step,
-        Action<Scenario>? configure)
+        Action<Scenario>? configure, bool read = false)
     {
         LastResponse = null;
         string? responseBody = null;
+        string? readFailure = null;
 
         // GH-4931: the endpoint's own commits have no envelope; anything it cascades does
         NextActDispatchesNoMessage();
@@ -255,7 +278,17 @@ public partial class WolverineHttpScenario : WolverineScenario
 
         Func<ActOutcome, Task<ActOutcome>> complete = async outcome =>
         {
-            if (LastResponse is null) return outcome;
+            if (LastResponse is null)
+            {
+                // GH-6673: the endpoint's exception reached the in-memory server instead of becoming a 500
+                if (read && outcome.Error is { } thrown)
+                {
+                    readFailure = $"The read failed: {verb} {route} threw instead of answering — {serverFailure(thrown, null)}";
+                    if (Verdicts.Recording) Verdicts.Fail(readFailure);
+                }
+
+                return outcome;
+            }
 
             var status = LastResponse.Context.Response.StatusCode;
             responseBody = await LastResponse.ReadAsTextAsync();
@@ -269,19 +302,70 @@ public partial class WolverineHttpScenario : WolverineScenario
                     ActCorrelationId);
             }
 
-            return status switch
+            if (status is >= 200 and < 300) return outcome;
+            if (status is >= 400 and < 500) return outcome with { Refusal = $"{status}: {ReadableBody(responseBody)}" };
+
+            // A redirect or an informational status is neither an answer nor a server failure
+            if (status < 500)
             {
-                >= 200 and < 300 => outcome,
-                >= 400 and < 500 => outcome with { Refusal = $"{status}: {responseBody}" },
-                _ => outcome with
+                return outcome with
                 {
                     Error = outcome.Error ?? new SpecificationFailedException($"{verb} {route} answered {status}: {responseBody}")
-                }
-            };
+                };
+            }
+
+            // GH-6673: the server's exception, not the whole response body and the stack trace a development-mode body carries
+            var failure = $"{verb} {route} answered {status} — {serverFailure(outcome.Error, responseBody)}";
+
+            // GH-6673: a read's When step fails on it, rather than showing a ✓ beside a status of 500
+            if (read)
+            {
+                readFailure = $"The read failed: {failure}";
+                if (Verdicts.Recording) Verdicts.Fail(readFailure);
+            }
+
+            return outcome with { Error = outcome.Error ?? new SpecificationFailedException(failure) };
         };
 
         if (command is null) await ActAsync(step, dispatch, complete);
         else await ActAsync(step, command, dispatch, complete);
+
+        // GH-6655: which act was an HTTP call, so a refusal step after one whose endpoint threw before it answered
+        // names the exception rather than saying no HTTP call was made
+        _httpAct = LastAct;
+
+        // GH-6673: outside a recording there is no step to fail, so the read throws -- after the act is captured, so
+        // LastAct and the response still say what happened
+        if (readFailure is not null && !Verdicts.Recording) throw new SpecificationFailedException(readFailure);
+    }
+
+    private ActOutcome? _httpAct;
+
+    // GH-6655: the last act was an HTTP call that failed without an answer to read -- the endpoint's exception reached
+    // the test's in-memory server rather than becoming a 500
+    private bool httpActThrew => LastResponse is null && LastAct.Error is not null && ReferenceEquals(httpRoot._httpAct, LastAct);
+
+    /// <summary>
+    /// GH-6649. A refusal's body as a person reads it: JSON written again without escaping the characters
+    /// System.Text.Json escapes by default, so a reason such as <c>The cart can't hold more</c> in a ProblemDetails'
+    /// <c>detail</c> or <c>errors</c> reads as written and <c>ThenRefusedWith</c> finds it. Anything that is not JSON
+    /// is left as it is.
+    /// </summary>
+    internal static string ReadableBody(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return body ?? "";
+
+        try
+        {
+            return System.Text.Json.Nodes.JsonNode.Parse(body)?.ToJsonString(new System.Text.Json.JsonSerializerOptions
+            {
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            }) ?? body;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return body;
+        }
     }
 
     /// <summary>
@@ -290,6 +374,7 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// </summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http)]
+    [StepText("{command} is posted")]
     public async Task<TResponse?> WhenPosted<TResponse>(object command, Action<Scenario>? configure = null)
     {
         await WhenPosted(command, configure);
@@ -299,6 +384,7 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// <summary>POST <paramref name="command" /> to <paramref name="route" /> and hand back the 2xx response body.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route))]
+    [StepText("{command} is posted to \"{route}\"")]
     public async Task<TResponse?> WhenPosted<TResponse>(object command, string route, Action<Scenario>? configure = null)
     {
         await WhenPosted(command, route, configure);
@@ -337,6 +423,7 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// <c>Type</c> and <c>Instance</c>: whichever the partial names.
     /// </remarks>
     [EventModelOutcome(OutcomeKind.ProblemDetailsRefusal)]
+    [StepText("refused with ProblemDetails")]
     public async Task<ProblemDetails?> ThenRefusedWithProblem(object? expected = null)
     {
         if (expected is not null and not IPartialObject)
@@ -349,6 +436,12 @@ public partial class WolverineHttpScenario : WolverineScenario
             ? "refused with ProblemDetails"
             : $"refused with {PartialObjects.Describe(partial)}");
 
+        if (httpActThrew)
+        {
+            Verdicts.Fail($"Expected the endpoint to refuse with a 4xx ProblemDetails, but it threw instead of answering — {serverFailure()}");
+            return null;
+        }
+
         if (LastResponse is null)
         {
             Verdicts.Fail("No HTTP response was captured: the last act was not an HTTP call. A bus-dispatched command refuses by throwing; use ThenRefusedWith<TException>.");
@@ -356,8 +449,18 @@ public partial class WolverineHttpScenario : WolverineScenario
         }
 
         var status = LastResponse.Context.Response.StatusCode;
+
+        // GH-6655: a server failure is not a disagreement about the status -- a failed status cell would hide the step's
+        // message, and with it the exception, behind "expected '4xx' actual '500'"
+        if (status >= 500)
+        {
+            Verdicts.Value("status", status);
+            Verdicts.Fail($"Expected the endpoint to refuse with a 4xx ProblemDetails, but it answered {status} — {serverFailure()}");
+            return null;
+        }
+
         Verdicts.Check("status", status is >= 400 and < 500 ? "4xx" : status.ToString(), "4xx");
-        if (status is < 400 or >= 500)
+        if (status < 400)
         {
             Verdicts.Fact(false, $"Expected the endpoint to refuse with a 4xx ProblemDetails, but it answered {status}: {httpRoot._lastResponseBody}");
             return null;
@@ -382,16 +485,16 @@ public partial class WolverineHttpScenario : WolverineScenario
 
         if (partial is not null)
         {
+            // GH-6687: the summary names every member that disagreed, with its values, not only the first failed cell
             var run = PropertyCells.Verify(problem, partial);
-            if (!run.Succeeded && !Verdicts.Recording)
-                throw new SpecificationFailedException(
-                    $"ProblemDetails did not match: {string.Join(", ", PropertyCells.Disagreeing(run))}");
+            if (!run.Succeeded) Verdicts.Fail(DidNotMatch("ProblemDetails", run));
         }
 
         return problem;
     }
 
     /// <summary>The last HTTP act answered <paramref name="status" />.</summary>
+    [StepText("the response is {status}")]
     public void ThenResponseIs(int status) => checkStatus($"the response is {status}", status);
 
     /// <summary>
@@ -399,11 +502,18 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// <c>[Document]</c>, <c>[Entity]</c> or <c>[ReadAggregate]</c>.
     /// </summary>
     [EventModelOutcome(OutcomeKind.NotFoundRefusal)]
+    [StepText("nothing is found (404)")]
     public void ThenNotFound() => checkStatus("nothing is found (404)", 404);
 
     private void checkStatus(string stepText, int status)
     {
         using var step = ScenarioRecorder.Step("Then", stepText);
+
+        if (httpActThrew)
+        {
+            Verdicts.Fail($"Expected status {status}, but the endpoint threw instead of answering — {serverFailure()}");
+            return;
+        }
 
         if (LastResponse is null)
         {
@@ -412,7 +522,69 @@ public partial class WolverineHttpScenario : WolverineScenario
         }
 
         var actual = LastResponse.Context.Response.StatusCode;
+
+        // GH-6655: an unexpected server failure names the exception on the step, as the refusal steps do
+        if (actual >= 500 && actual != status)
+        {
+            Verdicts.Value("status", actual);
+            Verdicts.Fail($"Expected status {status} but the response was {actual} — {serverFailure()}");
+            return;
+        }
+
         Verdicts.Check("status", actual, status);
         Verdicts.Fact(actual == status, $"Expected status {status} but the response was {actual}");
     }
+
+    // GH-6655: the endpoint's own exception when the tracked session captured it, else what the response body says
+    private string serverFailure() => serverFailure(LastAct.Error, httpRoot._lastResponseBody);
+
+    private static string serverFailure(Exception? error, string? body)
+        => error is not null and not SpecificationFailedException
+            ? $"the server failed: {ExceptionChain.Describe(error)}"
+            : ServerFailure(body);
+
+    /// <summary>
+    /// GH-6655. A 5xx response body as a step's failure reads it: the server's exception and its inner exceptions, one
+    /// line each, without the stack trace a development-mode body carries — "the server failed:
+    /// System.NotImplementedException: TODO: AddItem". A ProblemDetails body is read for its title and detail.
+    /// </summary>
+    internal static string ServerFailure(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return "the server failed, with an empty response body.";
+
+        try
+        {
+            if (body.TrimStart().StartsWith('{'))
+            {
+                var problem = System.Text.Json.JsonSerializer.Deserialize<ProblemDetails>(body,
+                    new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+                var said = string.Join(": ", new[] { problem?.Title, problem?.Detail }.Where(x => !string.IsNullOrWhiteSpace(x)));
+                if (said.Length > 0) return $"the server failed: {said}";
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // not a ProblemDetails; read it as text
+        }
+
+        var lines = body.Split('\n')
+            .Select(x => x.TrimEnd('\r'))
+            .Where(x => x.Trim().Length > 0)
+            // Up to the first stack frame
+            .TakeWhile(x => !x.TrimStart().StartsWith("at ", StringComparison.Ordinal))
+            .ToList();
+
+        // The inner exceptions .NET nests after the first frame, each on a " ---> " line of its own
+        var inner = body.Split('\n')
+            .Select(x => x.TrimEnd('\r'))
+            .Where(x => x.TrimStart().StartsWith("--->", StringComparison.Ordinal))
+            .Where(x => !lines.Contains(x));
+
+        var text = string.Join(Environment.NewLine, lines.Concat(inner));
+        if (text.Length > MaxServerFailure) text = text[..MaxServerFailure] + "…";
+        return $"the server failed: {text}";
+    }
+
+    // The exception's first lines, not a page of them; the whole body is in the HTTP exchanges report
+    private const int MaxServerFailure = 1000;
 }

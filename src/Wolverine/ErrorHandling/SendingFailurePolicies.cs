@@ -29,6 +29,16 @@ public class SendingFailurePolicies : IWithFailurePolicies, IOptionsValueAsStrin
     /// </summary>
     public IContinuation? DetermineAction(Exception exception, Envelope envelope)
     {
+        return DetermineAction(exception, envelope, out _);
+    }
+
+    /// <summary>
+    /// GH-6681. <see cref="DetermineAction(System.Exception,Wolverine.Envelope)"/>, and also what the matching rule
+    /// does on this send attempt, in the rule's own words, such as a custom action's description. The sending
+    /// agents log it when the continuation runs
+    /// </summary>
+    internal IContinuation? DetermineAction(Exception exception, Envelope envelope, out SendingFailureRuleMatch? match)
+    {
         // FailureRule.TryCreateContinuation uses Attempts for slot matching.
         // For sending failures, we use SendAttempts instead.
         var savedAttempts = envelope.Attempts;
@@ -38,12 +48,14 @@ public class SendingFailurePolicies : IWithFailurePolicies, IOptionsValueAsStrin
         {
             foreach (var rule in Failures)
             {
-                if (rule.TryCreateContinuation(exception, envelope, out var continuation))
+                if (rule.TryCreateContinuation(exception, envelope, out var continuation, out var action))
                 {
+                    match = new SendingFailureRuleMatch(rule.Match.Description, action);
                     return continuation;
                 }
             }
 
+            match = null;
             return null;
         }
         finally
@@ -77,3 +89,10 @@ public class SendingFailurePolicies : IWithFailurePolicies, IOptionsValueAsStrin
 
     internal bool HasAnyRules => Failures.Any();
 }
+
+/// <summary>
+/// GH-6681. Which sending failure rule took a failed send, and what it does on that attempt
+/// </summary>
+/// <param name="Exceptions">The rule's exception match, such as "All exceptions"</param>
+/// <param name="Action">What the rule does on this send attempt, such as a custom action's description</param>
+internal record SendingFailureRuleMatch(string Exceptions, string Action);

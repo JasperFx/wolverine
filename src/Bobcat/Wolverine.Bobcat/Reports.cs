@@ -32,11 +32,14 @@ public sealed class MessageActivityReport : TableReport
 {
     public override string Title => "Message activity";
 
-    // GH-5077: a record of a message scheduled for later says so, whichever event a transport recorded it as
+    // GH-5077: a record of a message scheduled for later says so, whichever event a transport recorded it as.
+    // GH-6673: so does the success of a handler that stopped before it ran, on a required entity it did not find
     private static string eventOf(EnvelopeRecord record)
         => record.WasScheduled && record.MessageEventType != MessageEventType.Scheduled
             ? $"{record.MessageEventType} (scheduled)"
-            : record.MessageEventType.ToString();
+            : record is { MessageEventType: MessageEventType.MessageSucceeded, StoppedBecause: { } reason }
+                ? $"{record.MessageEventType}, but the handler stopped: {reason}"
+                : record.MessageEventType.ToString();
 
     /// <summary>Add every record of <paramref name="session" />.</summary>
     public void Add(ITrackedSession session) => Add(session, Array.Empty<object>());

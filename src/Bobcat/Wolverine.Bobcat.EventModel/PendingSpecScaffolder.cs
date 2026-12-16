@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
 using Bobcat.EventModel;
 using Bobcat.EventModel.Emlang;
@@ -14,7 +15,32 @@ namespace Wolverine.Bobcat.EventModel;
 /// <param name="Identity">The specification's <c>{Feature}/{Scenario}</c> identity, as a run reports it and a model links it.</param>
 /// <param name="Method">The specification method's name.</param>
 /// <param name="Refusal">The declared refusal the specification is for; null for the slice's success specification.</param>
-public sealed record PendingSpec(string Slice, string Identity, string Method, string? Refusal);
+public sealed record PendingSpec(string Slice, string Identity, string Method, string? Refusal)
+{
+    /// <summary>GH-6672: the specification is for one of the model's examples in which the command records nothing.</summary>
+    public bool RecordsNothing { get; init; }
+
+    /// <summary>
+    /// GH-6685: the specification makes every send to this endpoint fail, so its sending failure rules
+    /// (<see cref="SendingFailureRules"/>) decide what happens; null for any other specification.
+    /// </summary>
+    public string? SendsFailTo { get; init; }
+
+    /// <summary>GH-6685: the sending failure rules of <see cref="SendsFailTo"/>, one line each.</summary>
+    public IReadOnlyList<string> SendingFailureRules { get; init; } = [];
+}
+
+/// <summary>GH-6685. One pending raw-JSON contract test planned for a translation whose listener reads raw JSON.</summary>
+/// <param name="Slice">The translation.</param>
+/// <param name="Method">The test method's name.</param>
+/// <param name="Listener">The listener's address.</param>
+/// <param name="Message">The type the listener reads the JSON as.</param>
+/// <param name="Unvalued">The members the model's examples give no value, which the sample leaves a TODO.</param>
+public sealed record ContractTest(string Slice, string Method, string Listener, string Message, IReadOnlyList<string> Unvalued)
+{
+    /// <summary>Whether the test reads the sample as the listener would (<c>ReadRawMessageAsync&lt;T&gt;()</c>), which its transport supports.</summary>
+    public bool ReadsAsTheListener { get; init; }
+}
 
 /// <summary>What <see cref="PendingSpecScaffolder.Plan"/> decided, before anything touches the disk (GH-6009).</summary>
 /// <param name="SpecsDirectory">The spec project's directory, as a full path.</param>
@@ -30,7 +56,14 @@ public sealed record PendingSpecPlan(
     string SpecsNamespace,
     IReadOnlyList<GeneratedFile> Files,
     IReadOnlyList<(PendingSpec Spec, string File)> Specs,
-    IReadOnlyList<ScaffoldNotice> Skipped);
+    IReadOnlyList<ScaffoldNotice> Skipped)
+{
+    /// <summary>GH-6666: what qualifies a type name a namespace would shadow, for the validation tests written beside the files.</summary>
+    internal ShadowedTypeNames? Shadowed { get; init; }
+
+    /// <summary>GH-6685: the raw-JSON contract tests in <see cref="ContractsFile"/>, one per translation whose listener reads raw JSON.</summary>
+    public IReadOnlyList<ContractTest> Contracts { get; init; } = [];
+}
 
 /// <summary>
 /// GH-6009: <c>wolverine scaffold --pending-specs</c>. Writes one pending WolverineFx.Bobcat specification per
@@ -93,7 +126,7 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
         // The specification files first: a file in the way is reported and left, like every scaffolded file
         var written = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var file in plan.Files.Skip(2))
+        foreach (var file in plan.Files.Skip(2).Where(x => !IsMergedFile(x.Path)))
         {
             var path = full(file.Path);
             if (File.Exists(path))
@@ -115,10 +148,93 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             foreach (var (spec, _) in plan.Specs.Where(x => x.File == file.Path))
             {
                 notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Wrote, spec.Slice,
-                    spec.Refusal is null
-                        ? $"pending specification '{spec.Identity}' for the declared slice."
-                        : $"pending specification '{spec.Identity}' for the declared refusal \"{spec.Refusal}\".",
+                    spec.SendsFailTo is { } destination
+                        ? $"pending specification '{spec.Identity}': every send to {destination} fails (SimulateSendFailures in InitializeAsync, RestoreSends in DisposeAsync), " +
+                          $"so its sending failure rules decide what happens -- {string.Join(" ", spec.SendingFailureRules.Select(x => x.TrimEnd('.') + "."))} " +
+                          "Assert what they cause; ThenSendAttempts and ThenNoOutgoingEnvelopesFor check the sends and the outbox, " +
+                          "and the durable outbox stays the application's choice."
+                    : spec.Refusal is not null && spec.RecordsNothing
+                        ? $"pending specification '{spec.Identity}' for the declared refusal \"{spec.Refusal}\", which records nothing: only an automation issues the command."
+                    : spec.Refusal is not null ? $"pending specification '{spec.Identity}' for the declared refusal \"{spec.Refusal}\"."
+                    : spec.RecordsNothing ? $"pending specification '{spec.Identity}' for the model's example in which the command records nothing."
+                    : $"pending specification '{spec.Identity}' for the declared slice.",
                     relative(path)) { Code = ScaffoldNoticeCodes.PendingSpec });
+            }
+
+            // GH-6649: beside the specifications of an endpoint whose Validate the scaffold wrote, a pending unit test per
+            // refusal that calls that pure function directly
+            foreach (var slice in plan.Specs.Where(x => x.File == file.Path && x.Spec.SendsFailTo is null).Select(x => x.Spec.Slice).Distinct(StringComparer.Ordinal))
+            {
+                if (request.Plan.Validations.FirstOrDefault(x => x.Slice == slice) is not { } validation) continue;
+
+                var testsFile = file.Path[..^".cs".Length] + "ValidationTests.cs";
+                var testsPath = full(testsFile);
+                if (File.Exists(testsPath))
+                {
+                    notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Exists, slice,
+                            "the validation tests file already exists and was left exactly as it is.", relative(testsPath))
+                        { Code = ScaffoldNoticeCodes.FileExists });
+                    continue;
+                }
+
+                var globalUsings = plan.Files.Single(x => x.Path == EmlangSpecWriter.GlobalUsingsFile).Content;
+                var tests = ValidationTests(validation, namespaceOf(file.Content) ?? plan.SpecsNamespace, globalUsings);
+                if (plan.Shadowed is { } shadowed) tests = shadowed.Qualify(tests);
+                write(testsPath, tests);
+                files.Add(new ScaffoldFile(relative(testsPath), tests));
+                notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Wrote, slice,
+                        $"pending unit test(s) of {validation.ClassName}.Validate, one per declared refusal " +
+                        $"({string.Join(", ", validation.Refusals.Select(x => $"\"{x}\""))}), each skipped until its arrangement and rule are written.",
+                        relative(testsPath))
+                    { Code = ScaffoldNoticeCodes.PendingSpec });
+            }
+        }
+
+        // GH-6685: the raw-JSON contract tests and the Given vocabulary are written once, then gain what they lack
+        foreach (var file in plan.Files.Where(x => IsMergedFile(x.Path)))
+        {
+            var givens = file.Path.StartsWith(GivenVocabulary.Folder + "/", StringComparison.Ordinal);
+            if (givens && written.Count == 0) continue;
+
+            var path = full(file.Path);
+            IReadOnlyList<string>? added = null;
+            if (!File.Exists(path))
+            {
+                write(path, file.Content);
+                files.Add(new ScaffoldFile(relative(path), file.Content));
+                if (givens)
+                {
+                    notices.Add(projectFile($"the shared Given vocabulary of the {Path.GetFileNameWithoutExtension(file.Path)[..^"Events".Length]} stream, " +
+                                            "brought into every specification with global using static. Extend it or rename its factories: the next run arranges with them.",
+                        relative(path)));
+                }
+            }
+            else if (SpecMerge.MergeMembers(File.ReadAllText(path), file.Content, path) is { Content: { } merged } result)
+            {
+                write(path, merged);
+                files.Add(new ScaffoldFile(relative(path), merged) { Mode = "merge" });
+                added = result.Added;
+                if (givens) notices.Add(projectFile($"added {string.Join(", ", added)}, which the new specifications arrange with.", relative(path)));
+            }
+            else
+            {
+                continue;
+            }
+
+            if (givens) continue;
+
+            foreach (var contract in plan.Contracts.Where(x => added is null || added.Any(a => a.EndsWith("." + x.Method, StringComparison.Ordinal))))
+            {
+                notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Wrote, contract.Slice,
+                        $"pending raw-JSON contract test {contract.Method}: {contract.Listener} reads each message as {contract.Message} " +
+                        (contract.ReadsAsTheListener
+                            ? "(ReceiveRawJson<T>()), so the test reads a literal sample as the listener would, with ReadRawMessageAsync<T>(). "
+                            : "(ReceiveRawJson<T>()), so the test reads a literal sample with the endpoint's serializer: its transport cannot read a raw payload as its listener would yet. ") +
+                        (contract.Unvalued.Count == 0
+                            ? "The sample is the model's example: check it is what the other system sends, then remove Skip."
+                            : $"The model's examples give no value for {string.Join(", ", contract.Unvalued)}: write what the other system sends, then remove Skip."),
+                        relative(path))
+                    { Code = ScaffoldNoticeCodes.PendingSpec });
             }
         }
 
@@ -183,10 +299,14 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
         }
 
         // GH-6621 (GH-6610): the test host stubs out the application's brokers, and TestSupport.cs says when to stop
-        if (request.ExternalTransports.Count > 0 && files.Any(x => x.RelativePath.EndsWith(EmlangSpecWriter.TestSupportFile, StringComparison.Ordinal)))
+        var externalSystems = ExternalSystemsOf(request.Model);
+        var talksTo = request.ExternalTransports.Count > 0
+            ? $"listens to or publishes on {EmlangSpecWriter.OxfordList(request.ExternalTransports)}"
+            : externalSystems.Count > 0 ? $"talks to {EmlangSpecWriter.ExternalSystemsPhrase(externalSystems)} through a transport" : null;
+        if (talksTo is not null && files.Any(x => x.RelativePath.EndsWith(EmlangSpecWriter.TestSupportFile, StringComparison.Ordinal)))
         {
             notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Edit, "spec project",
-                    $"the application listens to or publishes on {string.Join(" and ", request.ExternalTransports)}, which the test host stubs out with " +
+                    $"the application {talksTo}, which the test host stubs out with " +
                     "DisableAllExternalWolverineTransports() so the specifications need no broker. Remove that line in TestSupport.cs to run them " +
                     "against a real broker, and track the messages that go out to it with IncludeExternalTransports().",
                     relative(supportPath))
@@ -203,6 +323,74 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
         return new PendingSpecResult(files, notices);
     }
+
+    /// <summary>
+    /// GH-6649. The pending unit tests of one endpoint's <c>Validate</c>: plain xUnit, one skipped test per declared refusal,
+    /// each building the arguments with Bobcat's <c>Specify&lt;T&gt;().Build()</c> and asserting that the refusal's message
+    /// is among what <c>Validate</c> yields. The arrangement that makes the refusal true is the TODO.
+    /// </summary>
+    internal static string ValidationTests(ScaffoldValidation validation, string @namespace, string globalUsings)
+    {
+        var lines = new List<string>();
+        var usings = validation.Namespaces
+            .Where(x => x != @namespace && !globalUsings.Contains($"global using {x};", StringComparison.Ordinal))
+            .ToList();
+        foreach (var ns in usings) lines.Add($"using {ns};");
+        if (usings.Count > 0) lines.Add("");
+
+        lines.Add($"namespace {@namespace};");
+        lines.Add("");
+        lines.Add($"public class {EmlangSpecWriter.MethodName(validation.Slice)}_validation_tests");
+        lines.Add("{");
+
+        var types = validation.Parameters.Select(x => x.Type.TrimEnd('?')).ToList();
+        var arguments = string.Join(", ", validation.Parameters.Select(x => x.Name));
+        // GH-6666: a type the scaffold wrote global::-qualified is described by its own name
+        var names = types.Select(x => x.StartsWith("global::", StringComparison.Ordinal) ? x["global::".Length..].Split('.')[^1] : x).ToList();
+        var described = names.Count switch
+        {
+            1 => names[0],
+            _ => string.Join(", ", names.Take(names.Count - 1)) + " and " + names[^1]
+        };
+
+        var methods = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < validation.Refusals.Count; i++)
+        {
+            var reason = validation.Refusals[i];
+            var method = EmlangSpecWriter.MethodName(reason);
+            for (var n = 2; !methods.Add(method); n++) method = EmlangSpecWriter.MethodName($"{reason} {n}");
+
+            if (i > 0) lines.Add("");
+            lines.Add($"    [Fact(Skip = \"Pending: arrange what makes the refusal true, write its rule in {validation.ClassName}.Validate, then remove Skip\")]");
+            lines.Add($"    public void {method}()");
+            lines.Add("    {");
+            lines.Add($"        // TODO: the {described} that make {quote(reason)} true");
+            for (var p = 0; p < validation.Parameters.Count; p++)
+            {
+                lines.Add($"        var {validation.Parameters[p].Name} = Specifications.Specify<{types[p]}>().Build();");
+            }
+
+            lines.Add("");
+            lines.Add($"        Assert.Contains({quote(reason)}, {validation.ClassName}.Validate({arguments}));");
+            lines.Add("    }");
+        }
+
+        lines.Add("}");
+        return string.Join("\n", lines) + "\n";
+    }
+
+    private static string quote(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+
+    /// <summary>GH-6685. The file the raw-JSON contract tests are written to, under the spec project.</summary>
+    public const string ContractsFile = "Contracts/RawJsonContracts.cs";
+
+    /// <summary>GH-6685. A file written once and extended on a re-run: a Given vocabulary class, or the raw-JSON contract tests.</summary>
+    internal static bool IsMergedFile(string path)
+        => path == ContractsFile || path.StartsWith(GivenVocabulary.Folder + "/", StringComparison.Ordinal);
+
+    // The namespace a generated specification file declares
+    private static string? namespaceOf(string content)
+        => Regex.Match(content, @"^namespace\s+([\w.]+)\s*;", RegexOptions.Multiline) is { Success: true } match ? match.Groups[1].Value : null;
 
     private static ScaffoldNotice projectFile(string message, string path)
         => new(ScaffoldNoticeKind.Wrote, "spec project", message, path) { Code = ScaffoldNoticeCodes.SpecProjectFile };
@@ -229,7 +417,7 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
         var model = new ImportedEventModel { Schema = 1, Model = request.Model.Name, Namespace = request.RootNamespace };
         var scenarios = new Dictionary<CuratedSlice, IReadOnlyList<ScenarioModel>>(ReferenceEqualityComparer.Instance);
-        var planned = new List<(CuratedSlice Slice, List<PendingSpec> Specs)>();
+        var planned = new List<(CuratedSlice Slice, List<PendingSpec> Specs, EventModelSliceDescriptor Declared)>();
         var notices = new List<ScaffoldNotice>();
 
         foreach (var slice in request.Model.Slices.Where(SliceScaffolder.IsDeclaredOnly).OrderBy(x => x.Name, StringComparer.Ordinal))
@@ -252,7 +440,7 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                 continue;
             }
 
-            var lowered = Lower(request.Model, slice, request.WolverineHttp);
+            var lowered = Lower(request.Model, slice, request.WolverineHttp, request.ResolveType);
 
             // GH-6047 (jasperfx#1308): a specification arranged from a guessed hint says so where it is written. The
             // scaffold's own report carries the notice for the slice; this is the same guess in the file
@@ -283,28 +471,164 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             scenarios[lowered.Slice] = lowered.Scenarios;
             planned.Add((lowered.Slice, lowered.Scenarios
                 .Select(x => new PendingSpec(slice.Name, SpecificationIdentity.Of(slice.Name, EmlangSpecWriter.ScenarioTitle(x.Name)),
-                    EmlangSpecWriter.MethodName(x.Name), x.Refuses ? ((Refusal)x.Outcomes.First(o => o is Refusal)).Reason : null))
-                .ToList()));
+                    EmlangSpecWriter.MethodName(x.Name),
+                    x.Refuses ? ((Refusal)x.Outcomes.First(o => o is Refusal)).Reason : lowered.RefusalsRecordingNothing.GetValueOrDefault(x.Name))
+                {
+                    RecordsNothing = x.Name != slice.Name && x.Outcomes.Count > 0 && x.Outcomes.All(o => o is NothingEmitted)
+                })
+                .ToList(), slice));
         }
 
         if (planned.Count == 0) return new PendingSpecPlan(specsDirectory, specsNamespace, [], [], notices);
 
+        var stringKeyed = StringKeyedStreams(request.Model, request.ResolveType, request.StreamIdentity);
+
+        // GH-6685: one class of Given factories per aggregate, read first from the spec project's Givens folder, so a
+        // factory the developer renamed or extended is the one the new specifications call
+        var givens = GivenVocabulary.Read(specsDirectory, TypesOf(request.Model).Select(x => x.Name).Concat(known.PlannedNames));
+        var streamEvents = StreamEventsOf(request.Model, known);
+
+        // GH-6685: a slice publishing to an endpoint with sending failure rules gets a pending specification of what they do
+        var deliveries = new Dictionary<string, IReadOnlyList<EmlangSpecWriter.DeliveryFailure>>(StringComparer.Ordinal);
+        foreach (var (curatedSlice, _, declared) in planned)
+        {
+            if (index.FilesWithFeature(EmlangSpecWriter.DeliveryFailureFeature(declared.Name)) is { Count: > 0 }) continue;
+            if (DeliveryFailuresOf(request, declared) is { Count: > 0 } failures) deliveries[curatedSlice.Name] = failures;
+        }
+
         var generated = EmlangSpecWriter.WriteSkeletons(model, scenarios, known.Namespaces, request.RootNamespace, specsNamespace, request.Store,
             new EmlangSpecWriter.SkeletonOptions
             {
-                StringKeyedStreams = StringKeyedStreams(request.Model, request.ResolveType, request.StreamIdentity),
+                StringKeyedStreams = stringKeyed,
                 SingleStreamViews = SingleStreamViews(request.Model),
-                ExternalTransports = request.ExternalTransports
+                ExternalTransports = request.ExternalTransports,
+                ExternalSystems = ExternalSystemsOf(request.Model),
+                GivenIdentity = (@event, aggregate) => GivenIdentityOf(request.Model, request.ResolveType, stringKeyed, @event, aggregate),
+                StreamEvents = streamEvents,
+                DeliveryFailures = deliveries,
+                Givens = givens
             });
 
-        // GlobalUsings.cs, TestSupport.cs, then one file per slice with scenarios, in the model's order
+        // GH-6666: a chapter named after a type the specifications name -- InChapter("Cart") beside the aggregate Cart --
+        // makes that name the chapter's namespace, so the type is written global::-qualified wherever it would be shadowed
+        var shadowed = known.Shadowing(request.Model, request.RootNamespace, specsNamespace, generated.Files);
+        var files = generated.Files.Select(x => x with { Content = shadowed.Qualify(x.Content) }).ToList();
+
+        // GlobalUsings.cs, TestSupport.cs, then one file per slice with scenarios, in the model's order, then each delivery
+        // failure specification's file in the same order, then the Given vocabulary
         var specs = new List<(PendingSpec, string)>();
         for (var i = 0; i < planned.Count; i++)
         {
-            foreach (var spec in planned[i].Specs) specs.Add((spec, generated.Files[i + 2].Path));
+            foreach (var spec in planned[i].Specs) specs.Add((spec, files[i + 2].Path));
         }
 
-        return new PendingSpecPlan(specsDirectory, specsNamespace, generated.Files, specs, notices);
+        var next = planned.Count + 2;
+        foreach (var (curatedSlice, _, declared) in planned)
+        {
+            var failures = deliveries.GetValueOrDefault(curatedSlice.Name) ?? [];
+            for (var i = 0; i < failures.Count; i++)
+            {
+                var feature = EmlangSpecWriter.DeliveryFailureFeature(declared.Name, i);
+                var scenario = EmlangSpecWriter.DeliveryFailureScenario(failures[i]);
+                specs.Add((new PendingSpec(declared.Name, SpecificationIdentity.Of(feature, EmlangSpecWriter.ScenarioTitle(scenario)),
+                    EmlangSpecWriter.MethodName(scenario), null)
+                {
+                    SendsFailTo = failures[i].Destination, SendingFailureRules = failures[i].Rules
+                }, files[next++].Path));
+            }
+        }
+
+        // GH-6685: a raw-JSON contract test per translation whose listener reads raw JSON, in one file
+        var contracts = RawJsonContractWriter.Plan(request, planned.Select(x => x.Declared).ToList(), specsNamespace);
+        if (contracts.File is { } contractsFile)
+        {
+            // The message is the translation's own, whose namespace its specification already brought into the global usings
+            files.Add(contractsFile with { Content = shadowed.Qualify(contractsFile.Content) });
+        }
+
+        return new PendingSpecPlan(specsDirectory, specsNamespace, files, specs, notices) { Shadowed = shadowed, Contracts = contracts.Tests };
+    }
+
+    /// <summary>
+    /// GH-6685. Every event the model stores on each aggregate's stream, in the model's order, where the specifications
+    /// may name both: what each aggregate's Given class has a factory for.
+    /// </summary>
+    private static IReadOnlyList<(string Aggregate, string Event)> StreamEventsOf(EventModelDescriptor model, KnownTypes known)
+    {
+        var pairs = new List<(string, string)>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var @event in model.Slices.SelectMany(x => x.EmittedEvents.Concat(x.ConsumedEvents)))
+        {
+            if (!seen.Add(@event.Name) || !known.Has(@event)) continue;
+            if (streamOf(model, @event) is not { } stream || !known.Has(stream)) continue;
+
+            known.Use(@event);
+            pairs.Add((stream.Name, @event.Name));
+        }
+
+        return pairs;
+    }
+
+    /// <summary>
+    /// GH-6685. The member of an event that holds an aggregate's stream id, as the application's type declares it:
+    /// <c>{Aggregate}Id</c>, else <c>Id</c>, of the type the stream is keyed by. Null when the type is not the application's
+    /// yet, or names none.
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Design-time scaffold: the application's own types, read to write code against them.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Design-time scaffold: the application's own types, read to write code against them.")]
+    internal static (string Member, string Type)? GivenIdentityOf(EventModelDescriptor model, Func<TypeDescriptor, Type?> resolveType,
+        IReadOnlyCollection<string> stringKeyed, string @event, string aggregate)
+    {
+        if (TypesOf(model).FirstOrDefault(x => x.Name == @event) is not { } descriptor || resolveType(descriptor) is not { } type) return null;
+
+        var key = stringKeyed.Contains(aggregate) ? typeof(string) : typeof(Guid);
+        foreach (var name in new[] { aggregate + "Id", "Id" })
+        {
+            var memberType = type.GetProperty(name)?.PropertyType ?? type.GetField(name)?.FieldType;
+            if (memberType is null) continue;
+
+            return (Nullable.GetUnderlyingType(memberType) ?? memberType) == key ? (name, key == typeof(string) ? "string" : "Guid") : null;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// GH-6685. What the sending failure rules of the endpoints a slice publishes to do, one delivery failure specification
+    /// per endpoint, each naming the messages the slice publishes there.
+    /// </summary>
+    internal static IReadOnlyList<EmlangSpecWriter.DeliveryFailure> DeliveryFailuresOf(PendingSpecRequest request, EventModelSliceDescriptor slice)
+    {
+        var failures = new List<EmlangSpecWriter.DeliveryFailure>();
+        foreach (var destination in request.SendingFailureRoutes
+                     .Where(route => slice.PublishedMessages.Any(m => SameMessage(m, route.MessageType, request.ResolveType)))
+                     .GroupBy(x => x.Destination))
+        {
+            var messages = slice.PublishedMessages.Where(m => destination.Any(r => SameMessage(m, r.MessageType, request.ResolveType)))
+                .Select(x => x.Name).Distinct(StringComparer.Ordinal).ToList();
+            var route = destination.First();
+            failures.Add(new EmlangSpecWriter.DeliveryFailure(messages, destination.Key.ToString(), FieldFor(route.EndpointName, request.Model),
+                route.Rules)
+            {
+                SendAttempts = route.SendAttempts,
+                MessageStore = request.Store is not null
+            });
+        }
+
+        return failures;
+    }
+
+    /// <summary>Whether a model's message is the type a route or a listener names by its full name.</summary>
+    internal static bool SameMessage(TypeDescriptor message, string fullName, Func<TypeDescriptor, Type?> resolveType)
+        => resolveType(message)?.FullName == fullName || message.FullName == fullName
+           || message.Name == fullName.Split('.', '+').Last();
+
+    // The field holding the endpoint's address: its name in Pascal case, unless a type has that name
+    private static string FieldFor(string endpointName, EventModelDescriptor model)
+    {
+        var name = SliceScaffolder.IdentifierFor(endpointName);
+        if (name.Length == 0 || !char.IsLetter(name[0])) return "Destination";
+        return TypesOf(model).Any(x => x.Name == name) ? name + "Endpoint" : name;
     }
 
     /// <summary>
@@ -329,6 +653,14 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
     }
 
     /// <summary>
+    /// The external systems the Event Model declares on any slice, inbound or outbound, by name in the model's order
+    /// (7.2 rehearsal, F11).
+    /// </summary>
+    internal static IReadOnlyList<string> ExternalSystemsOf(EventModelDescriptor model)
+        => model.Slices.SelectMany(x => x.ExternalSystems).Select(x => x.Name)
+            .Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.Ordinal).ToList();
+
+    /// <summary>
     /// GH-6621 (GH-6610): the views, by name, a View slice of the model projects from one stream -- declared
     /// <c>AsSingleStream()</c>, or not declared at all, the scaffold's own default -- so a skeleton reads each with
     /// <c>ThenSingleReadModel&lt;T&gt;()</c>, whatever its lifecycle.
@@ -341,13 +673,26 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             .ToHashSet(StringComparer.Ordinal);
 
     /// <summary>One slice as the writer reads it, the scenarios it gets, and every type they name.</summary>
-    internal sealed record Lowered(CuratedSlice Slice, IReadOnlyList<ScenarioModel> Scenarios, IReadOnlyList<TypeDescriptor> Types, string? Reason = null);
+    internal sealed record Lowered(CuratedSlice Slice, IReadOnlyList<ScenarioModel> Scenarios, IReadOnlyList<TypeDescriptor> Types, string? Reason = null)
+    {
+        /// <summary>
+        /// GH-6684: the scenarios, by name, for a declared refusal of a command only an automation issues, which records
+        /// nothing rather than refusing, and the refusal each is for.
+        /// </summary>
+        public IReadOnlyDictionary<string, string> RefusalsRecordingNothing { get; init; } = new Dictionary<string, string>();
+    }
 
     /// <summary>
-    /// A declared slice as scenarios: one success scenario named for the slice, and for a command one refusal scenario
-    /// per declared reason, named for the reason. No scenarios, and why, for a slice with nothing to state.
+    /// A declared slice as scenarios: one success scenario named for the slice, and for a command -- or the command an
+    /// automation issues (GH-6672) -- one refusal scenario per declared reason, named for the reason, and one per model
+    /// example that records nothing, named for the example. No scenarios, and why, for a slice with nothing to state.
     /// </summary>
-    internal static Lowered Lower(EventModelDescriptor model, EventModelSliceDescriptor slice, bool wolverineHttp)
+    /// <param name="resolveType">
+    /// GH-6672: the application's type behind a descriptor, so the values the model's examples give reach the
+    /// specifications, each only where that type has the member and the value reads as the member's type.
+    /// </param>
+    internal static Lowered Lower(EventModelDescriptor model, EventModelSliceDescriptor slice, bool wolverineHttp,
+        Func<TypeDescriptor, Type?>? resolveType = null)
     {
         // The scaffold's own reading of a slice that declares no pattern
         var pattern = slice.Pattern ?? (slice.ConsumedEvents.Count > 0 ? SlicePattern.Automation
@@ -379,10 +724,124 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             return type.Name;
         }
 
+        // GH-6684: the scenarios, by name, of a declared refusal that records nothing, and the refusal each is for
+        var noOpRefusals = new Dictionary<string, string>(StringComparer.Ordinal);
+
         Lowered nothing(string reason) => new(curated, [], [], reason);
-        Lowered some(params ScenarioModel[] scenarios) => new(curated, scenarios, types);
+        Lowered some(params ScenarioModel[] scenarios) => new(curated, scenarios, types) { RefusalsRecordingNothing = noOpRefusals };
 
         ScenarioModel scenario(string name) => new(name) { Slice = slice.Name, Chapter = slice.Chapter, Pattern = curated.Pattern, Status = ScenarioStatus.Pending };
+
+        // GH-6672: the model's examples on the slice -- LinksToSpecification(identity, body) -- and the values they give
+        var examples = slice.Specifications.Where(x => x.Body is not null).ToList();
+
+        IReadOnlyDictionary<string, string> valuesOf(TypeDescriptor type, IReadOnlyDictionary<string, string>? values)
+            => ExampleValues(curated, type, values, resolveType);
+
+        // The act as the example states it: the same act, carrying the example's values for the message
+        ScenarioAct actBy(ScenarioAct act, SpecificationBody? body, TypeDescriptor message)
+        {
+            if (body?.Act is not { } stated || !string.Equals(stated.Subject, message.Name, StringComparison.Ordinal)) return act;
+
+            var values = valuesOf(message, stated.Values);
+            if (values.Count == 0) return act;
+
+            return act switch
+            {
+                HttpRequest http => http with { Values = values },
+                MessageReceived received => received with { Values = values },
+                MessagePublished published => published with { Values = values },
+                _ => act
+            };
+        }
+
+        // The example of a declared refusal: the first whose outcome is that refusal
+        SpecificationBody? refusing(string reason)
+            => examples.Select(x => x.Body!).FirstOrDefault(x => x.Outcomes.Any(o => o.Kind == SpecificationOutcomeKind.Refusal &&
+                                                                                   string.Equals(o.Reason, reason, StringComparison.Ordinal)));
+
+        // The examples in which the act succeeds and records nothing ("an item already removed is not archived")
+        IEnumerable<SpecificationDescriptor> recordingNothing()
+            => examples.Where(x => x.Body!.Outcomes.Count > 0 && x.Body.Outcomes.All(o => o.Kind == SpecificationOutcomeKind.NothingEmitted));
+
+        // The examples in which the act records events and is refused nothing
+        IEnumerable<SpecificationBody> succeeding()
+            => examples.Select(x => x.Body!).Where(x => x.Outcomes.Any(o => o.Kind == SpecificationOutcomeKind.EventEmitted) &&
+                                                         x.Outcomes.All(o => o.Kind is SpecificationOutcomeKind.EventEmitted or SpecificationOutcomeKind.MessageCaused));
+
+        // What the example arranges, with its values; null when it names an event the model does not know
+        IReadOnlyList<GivenEvent>? givenBy(SpecificationBody body) => exampleGiven(model, body, named, valuesOf);
+
+        // The outcome's values, from the example's event of the same type
+        EventEmitted valued(EventEmitted outcome, TypeDescriptor type, SpecificationBody? body)
+            => body?.Outcomes.FirstOrDefault(o => o.Kind == SpecificationOutcomeKind.EventEmitted && o.Subject == type.Name) is { } stated &&
+               valuesOf(type, stated.Values) is { Count: > 0 } values
+                ? outcome with { Values = values }
+                : outcome;
+
+        // F5: for a slice declared StartsOrAppendsTo<T>(), the specification onto a stream that exists: arranged with the
+        // slice's own events, and expecting the ones that do not create the stream (CartCreated is appended only once)
+        // GH-6672: arranged from the model's example of it, with its values, when there is one
+        ScenarioModel? appendingTo(IReadOnlyList<TypeDescriptor> emitted, ScenarioAct act, string? note,
+            (SpecificationBody Body, IReadOnlyList<GivenEvent> Given)? example = null)
+        {
+            if (!slice.StartsOrAppends || slice.StartsStream is not { } stream || emitted.Count == 0) return null;
+
+            var appended = emitted.Where(x => !SliceScaffolder.IsCreationEvent(x.Name, stream.Name)).ToList();
+            var streamName = named(stream);
+            return scenario($"{SliceScaffolder.IdentifierFor(slice.Name)} to an existing {stream.Name}") with
+            {
+                GivenEvents = example?.Given ?? emitted.Select(x => new GivenEvent(named(x), None) { Stream = streamName }).ToList(),
+                Act = act,
+                Outcomes = (appended.Count > 0 ? appended : emitted)
+                    .Select(x => valued(new EventEmitted(named(x), None), x, example?.Body)).ToList(),
+                Note = example is null ? join(note, $"TODO: the events the {stream.Name} stream already has; this specification appends to it") : note,
+            };
+        }
+
+        // GH-6672: what the command's own handler decides -- each declared refusal, and each example in which it records
+        // nothing -- for a command slice, and for the command an automation issues. Each is arranged from the model's
+        // example of it, with the example's values, and acts on the command itself
+        IEnumerable<ScenarioModel> refusalsAndNothing(TypeDescriptor command, ScenarioAct act, IReadOnlyList<GivenEvent> given,
+            string? note, Func<string, string> unique)
+        {
+            // GH-6684: the command only an automation issues records nothing when a guard holds, as scaffold writes its
+            // handler, so its refusal's specification expects no events rather than a refusal
+            var recordsNothing = SliceScaffolder.RefusalRecordsNothing(model, slice);
+
+            foreach (var reason in slice.RejectionReasons.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.Ordinal))
+            {
+                var body = refusing(reason);
+                var example = body is null ? null : givenBy(body);
+                var name = unique(reason);
+                if (recordsNothing) noOpRefusals[name] = reason;
+
+                var why = recordsNothing
+                    ? $"Only an automation issues {command.Name}, so \"{reason}\" records nothing rather than refusing"
+                    : null;
+                var stated = example is null ? join(note, "TODO: the events that make this refusal true") : note;
+                yield return scenario(name) with
+                {
+                    GivenEvents = example ?? given,
+                    Act = actBy(act, body, command),
+                    Outcomes = recordsNothing ? [new NothingEmitted()] : [new Refusal(reason, RefusalKind.Refused, [])],
+                    Note = why is null ? stated : stated is null ? why : join(why, stated),
+                };
+            }
+
+            foreach (var nothingRecorded in recordingNothing())
+            {
+                var body = nothingRecorded.Body!;
+                var example = givenBy(body);
+                yield return scenario(unique(ScenarioOf(nothingRecorded))) with
+                {
+                    GivenEvents = example ?? given,
+                    Act = actBy(act, body, command),
+                    Outcomes = [new NothingEmitted()],
+                    Note = example is null ? join(note, "TODO: the events that make the command record nothing") : note,
+                };
+            }
+        }
 
         switch (pattern)
         {
@@ -416,14 +875,37 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                 var successes = slice.EmittedEvents.Where(x => !failures.Contains(x)).ToList();
                 if (successes.Count == 0) (successes, failures) = (failures, []);
 
+                // GH-6672: the success specifications are arranged from the model's examples of a success, with their
+                // values. A slice that starts its stream or appends to it has two: the example that arranges nothing on
+                // its stream starts it, and the one that does appends to it
+                var examplesOfSuccess = succeeding().Select(x => (Body: x, Given: givenBy(x))).Where(x => x.Given is not null)
+                    .Select(x => (x.Body, Given: x.Given!)).ToList();
+                (SpecificationBody Body, IReadOnlyList<GivenEvent> Given)? starting = null, appending = null;
+                if (slice.StartsOrAppends && slice.StartsStream is { } ownStream)
+                {
+                    bool onOwnStream((SpecificationBody Body, IReadOnlyList<GivenEvent> Given) x) => x.Given.Any(g => g.Stream == ownStream.Name);
+                    if (examplesOfSuccess.FirstOrDefault(x => !onOwnStream(x)) is { Body: not null } first) starting = first;
+                    if (examplesOfSuccess.FirstOrDefault(onOwnStream) is { Body: not null } existing) appending = existing;
+                }
+                else if (examplesOfSuccess.Count > 0)
+                {
+                    starting = examplesOfSuccess[0];
+                }
+
                 var outcomes = new List<ScenarioOutcome>();
-                outcomes.AddRange(successes.Select(emittedOutcome));
+                outcomes.AddRange(successes.Select(x => valued(emittedOutcome(x), x, starting?.Body)));
                 outcomes.AddRange(slice.PublishedMessages.Select(x => new MessageCaused(named(x), None, Scheduled: false)));
                 if (outcomes.Count == 0) outcomes.Add(new NothingEmitted());
 
                 foreach (var aggregate in against.Concat(slice.StartsStream is { } started && against.Count == 0 ? [started] : [])) named(aggregate);
 
-                var all = new List<ScenarioModel> { scenario(slice.Name) with { GivenEvents = given, Act = act, Outcomes = outcomes, Note = note } };
+                var all = new List<ScenarioModel>
+                {
+                    scenario(slice.Name) with
+                    {
+                        GivenEvents = starting?.Given ?? given, Act = actBy(act, starting?.Body, command), Outcomes = outcomes, Note = note
+                    }
+                };
 
                 var methods = new HashSet<string>(StringComparer.Ordinal) { EmlangSpecWriter.MethodName(slice.Name) };
                 string unique(string name)
@@ -444,19 +926,17 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                     });
                 }
 
-                // One per declared refusal, named for its reason; a name two reasons share is numbered. GH-6621: arranged
-                // from the model's example of that refusal when it has one, else a TODO for the events that make it true
-                foreach (var reason in slice.RejectionReasons.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.Ordinal))
+                // 7.2 rehearsal, F5 (jasperfx#1430): a slice that starts its stream or appends to it is specified both ways.
+                // The specification above starts the stream; this one acts on a stream that exists already
+                if (appendingTo(successes, actBy(act, appending?.Body, command), note, appending) is { } onto)
                 {
-                    var example = exampleGivenFor(model, slice, reason, named);
-                    all.Add(scenario(unique(reason)) with
-                    {
-                        GivenEvents = example ?? given,
-                        Act = act,
-                        Outcomes = [new Refusal(reason, RefusalKind.Refused, [])],
-                        Note = example is null ? join(note, "TODO: the events that make this refusal true") : note,
-                    });
+                    all.Add(onto with { Name = unique(onto.Name) });
                 }
+
+                // One per declared refusal, named for its reason; a name two reasons share is numbered. GH-6621: arranged
+                // from the model's example of that refusal when it has one, else a TODO for the events that make it true.
+                // GH-6672: and one per example that records nothing, named for the example
+                all.AddRange(refusalsAndNothing(command, act, given, note, unique));
 
                 return some(all.ToArray());
             }
@@ -470,22 +950,37 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                     return nothing("the Translation slice declares no message it takes in, so there is no act to specify.");
                 }
 
-                var against = slice.AggregateTypes.ToList();
+                // 7.2 rehearsal, F12: as for a command, the stream the translation starts is not one to arrange. Counting it
+                // arranged the events of another slice that starts the same stream -- the inventory report's specification
+                // was given the pricing report's PriceChanged -- for a slice whose handler starts the stream itself
+                var against = slice.AggregateTypes
+                    .Where(x => slice.StartsStream is null || !EventModelSliceDescriptor.SameType(x, slice.StartsStream))
+                    .ToList();
                 var (given, note) = givenFor(model, slice, against, named);
-                foreach (var aggregate in against) named(aggregate);
+
+                // GH-6649 (GH-6648): a translation the scaffold writes to append with Storage.AppendEvents<T> loads nothing,
+                // and the append starts the stream when it is missing, so a stream nothing starts is no TODO to arrange
+                if (SliceScaffolder.AppendsWithoutLoading(slice) && given.Count == 0) note = null;
+                foreach (var aggregate in against.Concat(slice.StartsStream is { } started && against.Count == 0 ? [started] : [])) named(aggregate);
 
                 var outcomes = new List<ScenarioOutcome>();
-                outcomes.AddRange(slice.EmittedEvents.Select(x => new EventEmitted(named(x), None) { Stream = slice.StartsStream?.Name }));
+                outcomes.AddRange(slice.EmittedEvents.Select(x => new EventEmitted(named(x), None) { Stream = against.Count == 0 ? slice.StartsStream?.Name : null }));
                 outcomes.AddRange(slice.PublishedMessages.Select(x => new MessageCaused(named(x), None, Scheduled: false)));
                 if (outcomes.Count == 0) outcomes.Add(new NothingEmitted());
 
-                return some(scenario(slice.Name) with
+                var published = new MessagePublished(named(message), None);
+                var translated = scenario(slice.Name) with
                 {
                     GivenEvents = given,
-                    Act = new MessagePublished(named(message), None),
+                    Act = published,
                     Outcomes = outcomes,
                     Note = note,
-                });
+                };
+
+                // F5: the first report about a product starts its stream, a later one appends to it
+                return appendingTo(slice.EmittedEvents, published, note) is { } appending
+                    ? some(translated, appending)
+                    : some(translated);
             }
 
             case SlicePattern.Automation:
@@ -528,6 +1023,25 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                         Outcomes = [new EventEmitted(named(failure), None)],
                         Note = join(alsoReacts, $"TODO: what makes {issued.Name} record {failure.Name} rather than succeed"),
                     }));
+
+                    // GH-6672: what the command's own handler decides -- each declared refusal, and each example in which
+                    // it records nothing -- is specified on the command, as a command slice's would be: the trigger's
+                    // handler may never issue the command for such a case, so its cascade says nothing about it
+                    var methods = new HashSet<string>(automations.Select(x => EmlangSpecWriter.MethodName(x.Name)), StringComparer.Ordinal);
+                    string unique(string name)
+                    {
+                        var candidate = name;
+                        for (var i = 2; !methods.Add(EmlangSpecWriter.MethodName(candidate)); i++) candidate = $"{name} {i}";
+                        return candidate;
+                    }
+
+                    var against = slice.AggregateTypes
+                        .Where(x => slice.StartsStream is null || !EventModelSliceDescriptor.SameType(x, slice.StartsStream))
+                        .ToList();
+                    var (given, note) = curated.Dcb ? ([], null) : givenFor(model, slice, against, named);
+                    foreach (var aggregate in against) named(aggregate);
+
+                    automations.AddRange(refusalsAndNothing(issued, new MessageReceived(named(issued), None), given, note, unique));
 
                     return some(automations.ToArray());
                 }
@@ -580,10 +1094,7 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                 {
                     // The route scaffold gives the GET: the slice's own (on its trigger, or as its name, GH-6370),
                     // else /api/{read-model}/{id}
-                    var route = slice.TriggerOrigin?.HttpRoute is { Length: > 0 } declared
-                        ? declared
-                        : SliceScaffolder.RouteNamedBy(slice.Name)
-                          ?? SliceScaffolder.RouteFor(SliceScaffolder.IdentifierFor(read.Name)) + "/{id}";
+                    var route = SliceScaffolder.QueryRouteFor(slice)!;
 
                     return some(scenario(slice.Name) with
                     {
@@ -619,6 +1130,14 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
     private static string? join(string? first, string second) => first is null ? second : first + "\n" + second;
 
+    /// <summary>Every type the model names, on any slice or as an aggregate.</summary>
+    internal static IEnumerable<TypeDescriptor> TypesOf(EventModelDescriptor model)
+        => model.Aggregates.Select(x => x.Type).Concat(model.Slices.SelectMany(slice =>
+                new[] { slice.CommandType, slice.StartsStream, slice.DeciderModel }.OfType<TypeDescriptor>()
+                    .Concat(slice.AggregateTypes).Concat(slice.ReadModelTypes).Concat(slice.EmittedEvents)
+                    .Concat(slice.PublishedMessages).Concat(slice.ConsumedEvents).Concat(slice.ReadsFrom)))
+            .DistinctBy(x => x.Name);
+
     /// <summary>GH-6621. Whether an event records that the slice failed -- <c>CartPublicationFailed</c> -- rather than succeeded.</summary>
     internal static bool IsFailureEvent(string name) => SliceScaffolder.IsFailureEvent(name);
 
@@ -634,18 +1153,13 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             .ToList();
 
     /// <summary>
-    /// GH-6621. The givens of the model's example of <paramref name="reason"/>: a specification body on the slice that
-    /// refuses with it. Null when the model has none, or one that names an event the model does not know.
+    /// GH-6621. The givens of one of the model's examples on a slice (a specification body), each on the stream the model
+    /// stores it on. GH-6672: with the values the example gives, where <paramref name="values"/> keeps them. Empty for an
+    /// example that arranges nothing; null for one that names an event the model does not know.
     /// </summary>
-    private static IReadOnlyList<GivenEvent>? exampleGivenFor(EventModelDescriptor model, EventModelSliceDescriptor slice, string reason,
-        Func<TypeDescriptor, string> named)
+    private static IReadOnlyList<GivenEvent>? exampleGiven(EventModelDescriptor model, SpecificationBody example,
+        Func<TypeDescriptor, string> named, Func<TypeDescriptor, IReadOnlyDictionary<string, string>?, IReadOnlyDictionary<string, string>> values)
     {
-        var example = slice.Specifications
-            .Select(x => x.Body)
-            .FirstOrDefault(x => x is not null && x.Outcomes.Any(o => o.Kind == SpecificationOutcomeKind.Refusal &&
-                                                                       string.Equals(o.Reason, reason, StringComparison.Ordinal)));
-        if (example is null || example.GivenEvents.Count == 0) return null;
-
         var events = model.Slices.SelectMany(x => x.EmittedEvents.Concat(x.ConsumedEvents)).ToList();
         var given = new List<GivenEvent>();
         foreach (var arranged in example.GivenEvents)
@@ -655,10 +1169,80 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             var stream = arranged.Stream is { Length: > 0 } declared
                 ? model.Slices.SelectMany(x => x.AggregateTypes.Concat(x.StartsStream is { } s ? [s] : [])).FirstOrDefault(x => x.Name == declared)
                 : streamOf(model, type);
-            given.Add(new GivenEvent(named(type), None) { Stream = stream is null ? null : named(stream) });
+            given.Add(new GivenEvent(named(type), values(type, arranged.Values)) { Stream = stream is null ? null : named(stream) });
         }
 
         return given;
+    }
+
+    /// <summary>GH-6672. The scenario an example's <c>{Feature}/{Scenario}</c> identity names.</summary>
+    internal static string ScenarioOf(SpecificationDescriptor example)
+        => example.Scenario is { Length: > 0 } scenario ? scenario
+            : example.Identity.IndexOf('/') is var slash and >= 0 ? example.Identity[(slash + 1)..] : example.Identity;
+
+    /// <summary>
+    /// GH-6672. The values a model example gives <paramref name="type"/> that a specification can state: each member the
+    /// application's type has, of a type the writer renders, whose value reads as that type. Each is recorded on
+    /// <paramref name="curated"/> as the member's field, so the writer types it as the application declares it. None for a
+    /// type the application does not have yet: what the scaffold is about to write is not read for its members.
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Design-time scaffold: the application's own types, read to write code against them.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Design-time scaffold: the application's own types, read to write code against them.")]
+    internal static IReadOnlyDictionary<string, string> ExampleValues(CuratedSlice curated, TypeDescriptor type,
+        IReadOnlyDictionary<string, string>? values, Func<TypeDescriptor, Type?>? resolveType)
+    {
+        if (values is null || values.Count == 0 || resolveType?.Invoke(type) is not { } clr) return None;
+
+        var kept = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (field, value) in values)
+        {
+            var member = CSharpModelWriter.Identifiers.Sanitize(EmlangImport.PascalName(field));
+            var memberType = clr.GetProperty(member)?.PropertyType ?? clr.GetField(member)?.FieldType;
+            if (memberType is null || sketchOf(memberType) is not { } sketch || !reads(sketch, value)) continue;
+
+            if (!curated.Elements.TryGetValue(type.Name, out var element)) curated.Elements[type.Name] = element = new CuratedElement();
+            element.Fields[member] = sketch;
+            kept[field] = value;
+        }
+
+        return kept;
+    }
+
+    // The member types the writer renders a value of, by the name its field sketches use
+    private static string? sketchOf(Type type)
+    {
+        var underlying = Nullable.GetUnderlyingType(type) ?? type;
+        return underlying == typeof(Guid) ? "Guid"
+            : underlying == typeof(string) ? "string"
+            : underlying == typeof(int) ? "int"
+            : underlying == typeof(long) ? "long"
+            : underlying == typeof(bool) ? "bool"
+            : underlying == typeof(decimal) ? "decimal"
+            : underlying == typeof(double) ? "double"
+            : underlying == typeof(DateTimeOffset) ? "DateTimeOffset"
+            : underlying == typeof(DateOnly) ? "DateOnly"
+            : underlying == typeof(TimeSpan) ? "TimeSpan"
+            : null;
+    }
+
+    // Whether the text is a value of the type: a Guid member takes any text, which names an identity the spec mints
+    private static bool reads(string sketch, string value)
+    {
+        var text = value.Trim();
+        var invariant = System.Globalization.CultureInfo.InvariantCulture;
+        return sketch switch
+        {
+            "Guid" or "string" => true,
+            "int" => int.TryParse(text, System.Globalization.NumberStyles.Integer, invariant, out _),
+            "long" => long.TryParse(text, System.Globalization.NumberStyles.Integer, invariant, out _),
+            "bool" => bool.TryParse(text, out _),
+            "decimal" => decimal.TryParse(text, System.Globalization.NumberStyles.Number, invariant, out _),
+            "double" => double.TryParse(text, System.Globalization.NumberStyles.Float, invariant, out _),
+            "DateTimeOffset" => DateTimeOffset.TryParse(text, invariant, System.Globalization.DateTimeStyles.None, out _),
+            "DateOnly" => DateOnly.TryParse(text, invariant, out _),
+            "TimeSpan" => TimeSpan.TryParse(text, invariant, out _),
+            _ => false
+        };
     }
 
     private static bool emits(EventModelSliceDescriptor slice, TypeDescriptor @event)
@@ -730,6 +1314,9 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
         private readonly Dictionary<string, string?> _planned = new(StringComparer.Ordinal);
         private readonly SortedSet<string> _namespaces = new(StringComparer.Ordinal);
 
+        // GH-6666: every namespace the scaffold's own files are in
+        private readonly HashSet<string> _plannedNamespaces = new(StringComparer.Ordinal);
+
         public KnownTypes(PendingSpecRequest request)
         {
             _resolve = request.ResolveType;
@@ -740,12 +1327,53 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                 var ns = file.InsertInto is not null ? null
                     : FileNamespace.Match(file.Code) is { Success: true } declared ? declared.Groups[1].Value
                     : file.Namespace;
+                if (ns is { Length: > 0 }) _plannedNamespaces.Add(ns);
 
                 foreach (Match type in Declaration.Matches(file.Code)) _planned.TryAdd(type.Groups[1].Value, ns);
             }
         }
 
+        /// <summary>
+        /// GH-6666. The type names the specifications may write, each with the namespace it is declared in, and every
+        /// namespace the spec project compiles against as far as the scaffold knows: the application's -- its root, its
+        /// chapters', its types' -- and the spec project's own.
+        /// </summary>
+        public ShadowedTypeNames Shadowing(EventModelDescriptor model, string rootNamespace, string specsNamespace, IReadOnlyList<GeneratedFile> specs)
+        {
+            var types = new Dictionary<string, string>(StringComparer.Ordinal);
+            var namespaces = new List<string> { rootNamespace, specsNamespace };
+            namespaces.AddRange(_plannedNamespaces);
+
+            foreach (var type in TypesOf(model))
+            {
+                if (_resolve(type) is not { IsNested: false, IsGenericType: false } real) continue;
+
+                types.TryAdd(real.Name, real.Namespace ?? "");
+                if (real.Namespace is { Length: > 0 } ns) namespaces.Add(ns);
+            }
+
+            foreach (var (name, ns) in _planned)
+            {
+                if (ns is not null) types.TryAdd(name, ns);
+            }
+
+            // The spec project's own: the fixture and base classes of TestSupport.cs, and every chapter's namespace
+            foreach (var file in specs)
+            {
+                if (FileNamespace.Match(file.Content) is not { Success: true } declared) continue;
+
+                var ns = declared.Groups[1].Value;
+                namespaces.Add(ns);
+                foreach (Match type in Declaration.Matches(file.Content)) types.TryAdd(type.Groups[1].Value, ns);
+            }
+
+            return new ShadowedTypeNames(types, namespaces);
+        }
+
         public IReadOnlyList<string> Namespaces => _namespaces.ToList();
+
+        /// <summary>GH-6685: every type a file the scaffold planned declares.</summary>
+        public IEnumerable<string> PlannedNames => _planned.Keys;
 
         // The writer names a type by its sanitized name, so one that would not survive that cannot be named
         public bool Has(TypeDescriptor type)

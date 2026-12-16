@@ -49,6 +49,16 @@ public class FailureRule : IEnumerable<FailureSlot>
 
     public bool TryCreateContinuation(Exception ex, Envelope env, out IContinuation continuation)
     {
+        return TryCreateContinuation(ex, env, out continuation, out _);
+    }
+
+    /// <summary>
+    /// GH-6681. The public TryCreateContinuation(),
+    /// and also the description of what the continuation does for this attempt (the slot's description, such as a
+    /// custom action's description), so a caller can log which rule ran
+    /// </summary>
+    internal bool TryCreateContinuation(Exception ex, Envelope env, out IContinuation continuation, out string description)
+    {
         if (Match.Matches(ex))
         {
             if (env.Attempts == 0)
@@ -61,12 +71,14 @@ public class FailureRule : IEnumerable<FailureSlot>
             if (slot?.Build(ex, env) is { } fromSlot)
             {
                 continuation = fromSlot;
+                description = slot.Describe();
                 return true;
             }
 
             if (_infiniteSlot?.Build(ex, env) is { } fromInfiniteSource)
             {
                 continuation = fromInfiniteSource;
+                description = _infiniteSlot.Describe();
                 return true;
             }
 
@@ -78,15 +90,18 @@ public class FailureRule : IEnumerable<FailureSlot>
             if (slot != null || InfiniteSource != null)
             {
                 continuation = NullContinuation.Instance;
+                description = string.Empty;
                 return false;
             }
 
             // No slot for this attempt and no infinite source: this rule's attempts are exhausted.
             continuation = new MoveToErrorQueue(ex);
+            description = "Move to error queue";
             return true;
         }
 
         continuation = NullContinuation.Instance;
+        description = string.Empty;
         return false;
     }
 

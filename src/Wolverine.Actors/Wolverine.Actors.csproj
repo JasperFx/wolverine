@@ -4,9 +4,6 @@
         <PackageId>WolverineFx.Actors</PackageId>
         <GenerateAssemblyProductAttribute>false</GenerateAssemblyProductAttribute>
         <GenerateAssemblyCopyrightAttribute>false</GenerateAssemblyCopyrightAttribute>
-        <GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
-        <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
-        <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
         <!--
           The actor runtime moved out of core WolverineFx so that the actor test suite (CIActors) only runs when
           core or this package changes. Core keeps the store-facing contracts (IActorStore, the reminder records,

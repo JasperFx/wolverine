@@ -61,12 +61,13 @@ public class ScenarioModelSpecTests
     }
 
     [Fact]
-    public void a_refusal_under_an_http_act_is_a_problem_details_answer()
+    public void a_refusal_under_an_http_act_is_judged_on_the_answers_text()
     {
         var specs = orders();
 
-        specs.AllCode().ShouldContain("await ThenRefusedWithProblem(Specify<ProblemDetails>().With(x => x.Detail, \"An order needs at least one line\"));");
-        specs.Files.Single(x => x.Path == EmlangSpecWriter.GlobalUsingsFile).Content.ShouldContain("global using Microsoft.AspNetCore.Mvc;");
+        // GH-6649: the reason may be the ProblemDetails' detail or one of its errors, so the spec reads the text
+        specs.AllCode().ShouldContain("ThenRefusedWith(\"An order needs at least one line\");");
+        specs.AllCode().ShouldNotContain("ThenRefusedWithProblem");
     }
 
     [Fact]
@@ -209,10 +210,7 @@ public class ScenarioModelSpecTests
 
         code.ShouldContain("// Tenant \"acme\": every store step is the tenant's; the act is sent the way the application takes a tenant");
         unindented(code).ShouldContain(unindented("""
-            await ForTenant("acme").GivenEvents<Invoice>(theInvoice, Specify<InvoiceIssued>()
-                .With(x => x.InvoiceId, theInvoice)
-                .With(x => x.Amount, 10)
-                .Tagged(theInvoice));
+            await ForTenant("acme").GivenEvents<Invoice>(theInvoice, Issued(theInvoice).With(x => x.Amount, 10).Tagged(theInvoice));
             """));
         code.ShouldContain("ThenEvents(Specify<InvoiceIssued>().With(x => x.InvoiceId, theInvoice).Tagged(theInvoice));");
     }
@@ -299,8 +297,8 @@ public class ScenarioModelSpecTests
             { RouteValues = values(("invoice id", "inv-1")) };
         refusal(RefusalKind.NotFound, http).ShouldContain("ThenNotFound();");
 
-        // A refusal naming values holds the same way for an endpoint, through its ProblemDetails; one naming none is the
-        // ProblemDetails answer itself
+        // A refusal naming values holds the same way for an endpoint, through its ProblemDetails; one the source says is a
+        // ProblemDetails answer and names none is that answer's detail. GH-6649: a plain refusal is judged on the text
         refusal(RefusalKind.ProblemDetails, http).ShouldContain("ThenRefusedWith(\"Amount must be positive\", theInvoice);");
         refusal(RefusalKind.Refused, http).ShouldContain("ThenRefusedWith(\"Amount must be positive\", theInvoice);");
 
@@ -310,7 +308,15 @@ public class ScenarioModelSpecTests
             Act = http,
             Outcomes = [new Refusal("Amount must be positive", RefusalKind.Refused, [])],
         }).AllCode();
-        unnamed.ShouldContain("await ThenRefusedWithProblem(Specify<ProblemDetails>().With(x => x.Detail, \"Amount must be positive\"));");
+        unnamed.ShouldContain("ThenRefusedWith(\"Amount must be positive\");");
+
+        var problem = billing(new ScenarioModel("Refused")
+        {
+            GivenEvents = [AnIssuedInvoice],
+            Act = http,
+            Outcomes = [new Refusal("Amount must be positive", RefusalKind.ProblemDetails, [])],
+        }).AllCode();
+        problem.ShouldContain("await ThenRefusedWithProblem(Specify<ProblemDetails>().With(x => x.Detail, \"Amount must be positive\"));");
     }
 
     [Fact]

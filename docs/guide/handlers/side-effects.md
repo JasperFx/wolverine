@@ -321,6 +321,111 @@ public static (AppendEvents, InvoiceApprovalNoticed) Handle(ApproveInvoiceAndNot
         new InvoiceApprovalNoticed(command.Id));
 ```
 
+### Appending to an Aggregate's Stream Without Loading It <Badge type="tip" text="7.2" />
+
+Plenty of handlers record events whose truth doesn't depend on the aggregate at all -- a translation of
+another system's report is the classic case. Taking a `[WriteModel] Product? product` parameter just so
+Wolverine knows which stream to write to loads an aggregate the handler never reads. Name the aggregate
+type on the append instead:
+
+<!-- snippet: sample_stream_append_without_loading_marten -->
+<a id='snippet-sample_stream_append_without_loading_marten'></a>
+```cs
+// Records what the warehouse system reported. Nothing about the decision needs the Product's
+// current state, so it is never loaded: the event goes straight onto the Product's stream
+public static AppendEvents<SaProduct> Handle(SaRecordInventory command)
+    => Storage.AppendEvents<SaProduct>(command.ProductId, new SaInventoryChanged(command.Delta));
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/stream_append_without_loading_6648.cs#L333-L340' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stream_append_without_loading_marten' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+That handler is character for character the same on Polecat and Fisher -- see
+[Marten](/guide/durability/marten/event-sourcing#appending-events-without-loading-the-aggregate),
+[Polecat](/guide/durability/polecat/event-sourcing#appending-events-without-loading-the-aggregate) and
+[Fisher](/guide/durability/fisher/#appending-events-without-loading-the-aggregate) for each store's own example.
+
+The API is two overloads on `Storage`, for `Guid` and string stream identities:
+
+```cs
+public static AppendEvents<T> AppendEvents<T>(Guid streamId, params object[] events) where T : class;
+public static AppendEvents<T> AppendEvents<T>(string streamKey, params object[] events) where T : class;
+```
+
+<!-- snippet: sample_stream_append_without_loading_by_string_key -->
+<a id='snippet-sample_stream_append_without_loading_by_string_key'></a>
+```cs
+// A stream identified by a string key
+public static AppendEvents<SaKeyedProduct> Handle(SaRecordKeyedInventory command)
+    => Storage.AppendEvents<SaKeyedProduct>(command.Sku, new SaInventoryChanged(command.Delta));
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/stream_append_without_loading_6648.cs#L368-L374' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stream_append_without_loading_by_string_key' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`AppendEvents<T>` is an `AppendEvents` that knows its aggregate type (`AppendEvents.AggregateType`). Like the untyped `AppendEvents`, it runs unchanged on Marten, Polecat, or Fisher, it
+appends in the tenant of the session the message is handled in (conjoined tenancy included), and it
+composes with any other return value -- several appends, cascaded messages, `OutgoingMessages` -- in a
+tuple:
+
+<!-- snippet: sample_stream_append_beside_other_return_values -->
+<a id='snippet-sample_stream_append_beside_other_return_values'></a>
+```cs
+// An append and a cascaded message
+public static (AppendEvents<SaProduct>, SaInventoryNoticed) Handle(SaRecordAndNotify command)
+    => (Storage.AppendEvents<SaProduct>(command.ProductId, new SaInventoryChanged(command.Delta)),
+        new SaInventoryNoticed(command.ProductId));
+
+// Two streams appended to, plus outgoing messages
+public static (AppendEvents<SaProduct>, AppendEvents<SaProduct>, OutgoingMessages) Handle(SaMoveStock command)
+    => (Storage.AppendEvents<SaProduct>(command.From, new SaInventoryChanged(-command.Quantity)),
+        Storage.AppendEvents<SaProduct>(command.To, new SaInventoryChanged(command.Quantity)),
+        [new SaInventoryNoticed(command.From), new SaInventoryNoticed(command.To)]);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/AggregateHandlerWorkflow/stream_append_without_loading_6648.cs#L345-L358' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stream_append_beside_other_return_values' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+From an HTTP endpoint it is a side effect, not the response body:
+
+<!-- snippet: sample_stream_append_without_loading_from_http -->
+<a id='snippet-sample_stream_append_without_loading_from_http'></a>
+```cs
+// The append is a side effect, not the response body
+[WolverinePost("/api/stream-append-6648/{productId}/inventory")]
+[EmptyResponse]
+public static AppendEvents<HttpSaProduct> Post(Guid productId, HttpSaRecordInventory command)
+    => Storage.AppendEvents<HttpSaProduct>(productId, new HttpSaInventoryChanged(command.Delta));
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/Marten/stream_append_without_loading_6648.cs#L110-L118' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_stream_append_without_loading_from_http' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+It is a plain, *unversioned* append: nothing is fetched first, and if the stream doesn't exist yet the
+append starts it. What the `T` adds over an untyped `Storage.AppendEvents(id, ...)` is twofold:
+
+* A stream the append starts is recorded as `T`'s stream, the same way the aggregate handler workflow
+  records it.
+* Wolverine's [derived Event Model](/tutorials/event-modeling) knows the handler writes to `T`, exactly as it
+  did when the handler took a `[WriteModel] T` parameter.
+
+::: tip A missing stream is started on every store
+The first `AppendEvents<T>` for a new identity starts the stream with `T` as its aggregate type -- the same
+stream type `StartStream<T>()` records -- on Marten, Polecat and Fisher. That holds under Marten's
+`opts.Events.UseMandatoryStreamTypeDeclaration = true` too, **from Marten 10.3.1**: the append declares its
+aggregate type, so the mandatory guard lets it start the stream (Marten 10.3.0 and earlier threw
+`NonExistentStreamException` on the first message for a new id). An untyped `Storage.AppendEvents(id, ...)`
+declares no aggregate type, so Marten still refuses it under that setting when it would start a stream. Polecat
+and Fisher have no mandatory stream type option, and their plain append starts a missing stream either way.
+:::
+
+::: warning No optimistic concurrency check
+`AppendEvents<T>` asserts no expected version, so it does not fail because something else appended to the
+stream after the handler started. If the handler needs the aggregate's current state to decide what
+happens, or needs the stream not to have moved on, use the
+[aggregate handler workflow](/guide/durability/marten/event-sourcing) instead: a `[WriteModel]` /
+`[WriteAggregate]` parameter (or `FetchForWriting` by hand), with `AlwaysEnforceConsistency` when even a
+no-op decision must be checked. When no write model is necessary, you don't care that much about
+concurrent appends: the store's ordinary commit-time errors and Wolverine's normal
+[error handling and retries](/guide/handlers/error-handling) are good enough.
+:::
+
 ### Deleting Documents and Retiring Streams <Badge type="tip" text="7.0" />
 
 The same mechanism covers the document and stream operations that used to need `MartenOps`,

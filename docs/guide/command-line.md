@@ -202,6 +202,9 @@ the "Wolverine" section of the report describes:
 * "Listeners" - a tabular list of all the configured listening endpoints, including local queues, within the system and
   information about how they are configured
 * "Error Handling" - a preview of the active message failure policies active within the system
+* "Sending Failure Rules" <Badge type="tip" text="7.2" /> - the global [sending failure rules](/guide/messaging/sending-error-handling)
+  from `opts.SendingFailure`, then each sending endpoint's own rules from `ConfigureSending(...)`, with what each rule
+  does on every send attempt. When there are none, a line says so
 * "Saga Flows" <Badge type="tip" text="7.0" /> - each saga's flow, actors included, as a Mermaid diagram, the same
   Markdown [`saga-flow`](#drawing-saga-flows) writes. Only when the application has sagas
 * "Stored Messages With Unknown Message Types" <Badge type="tip" text="7.0" /> - stored messages whose type no handler
@@ -541,7 +544,9 @@ To read the model rather than export it, `describe-event-model` (GH-4917) <Badge
 slice's trigger, command, aggregate (and whether it came from a `ForAggregate` default, `NoAggregate()` or a DCB
 decider), the events it emits, what it publishes, reads and produces, the code behind it, its specifications and
 its hotspots, with a summary per chapter. In a terminal it is a tree; redirected, it is plain text to paste into
-an issue or a pull request.
+an issue or a pull request, and standard output carries the report alone: the host's console logging, and
+anything else written while the host is built, goes to standard error <Badge type="tip" text="7.2" />. A read the model
+keys (`.Reads<Inventories, AddItem>(x => x.ProductId)`) says which member picks the record: `reads: Inventories by ProductId`.
 
 ```bash
 dotnet run -- describe-event-model
@@ -599,6 +604,7 @@ comes from a registration, an attribute, a signature, a return type or an XML do
 | The tag catalogue (`Tags`) | the event store's registered tag types -- `opts.Events.RegisterTagType<CourseId>()` -- named `courseId` for `CourseId`, with the primitive inside each |
 | The tags an event carries (`EventTags`) | the registered tag types the event has exactly one public property of, which is the rule the store applies when it writes the event |
 | What a command reads (`Reads`) and the boundary query | for a handler with a `Load()` / `Before()` method returning an `EventTagQuery`: the `[DcbModel]` model (`T` for a `[DcbModel] IEventBoundary<T>` parameter, else the aggregate a `[DeciderFunction]` folds), read by every tag the command carries as a member, plus every registry tag bound to the model with `ForAggregate<T>()`. The query is computed from the reads and the event tags; the body of `Load()` is never read. A host described without its store reads by the command's strong-typed identifiers instead |
+| What a query reads (`ReadsFrom`) | for an HTTP `GET`, the response type, the same as a `[ReadModel]` or `[Entity]` parameter of it. A collection of `T` reads `T`, and so does a store's streaming result: `StreamAggregate<T>`, `StreamOne<T>`, `StreamMany<T>`, `StreamPaged<T>` or `StreamPagedByCursor<T>` from Marten.AspNetCore, Polecat.AspNetCore or Fisher.AspNetCore <Badge type="tip" text="7.2" />. Before 7.2 a `StreamAggregate<T>` endpoint, which `wolverine scaffold` writes for a query, read ``StreamAggregate`1`` and disagreed with the model |
 | Rejection reasons | **never derived.** Which guard refuses with what message is in the method body; the Specified rung (Bobcat) and the declaration fill it |
 | `Schedule` | `opts.Schedules.ScheduleRecurring<T>(cron)` makes `T`'s slice a cron schedule; a slice whose command another slice returns as a `ScheduledMessage<T>` or a `TimeoutMessage` is `scheduled by` that producer |
 | `Actor` | the roles an HTTP endpoint requires through `[Authorize(Roles = "...")]`, on the method or its class; an `[AllowAnonymous]` endpoint requires none. The derived actor is named by its roles, and takes the name a declaration gave the same slice before the two merge, so agreeing roles raise no finding and differing roles do |
@@ -763,6 +769,88 @@ confirm it`), and code that disagrees says to correct it.
 
 `event-model` needs nothing new: the JSON it writes carries the slice's `rules`, `exampleMap`, `ruleHotspots`,
 `inferredHints` and `inferredHintHotspots`, and a question's `isQuestion`, as JasperFx serializes them.
+
+### Delivery guarantees and ordering <Badge type="tip" text="7.2" />
+
+<!-- Jeremy to review -->
+A model can say how each message type must be delivered and in what order (JasperFx 3.29, jasperfx#1438). The
+declaration is per message type, at model level, so every slice that publishes or handles the type inherits it:
+
+```csharp
+model.Message<CartPublished>().Delivery(DeliveryGuarantee.AtLeastOnce).OrderedBy(x => x.CartId);
+model.Message<PriceChanged>().Delivery(DeliveryGuarantee.FireAndForget);
+model.Message("ExternalInventoryChanged").Delivery(DeliveryGuarantee.EffectivelyOnce).Sequential();
+```
+
+The guarantees are `FireAndForget` (may be lost, never retried), `AtMostOnce` (never handled twice, may be lost),
+`AtLeastOnce` (never lost once the sending transaction commits, may be handled twice, so the handler must be
+idempotent) and `EffectivelyOnce` (at least once, plus explicit de-duplication, so a duplicate has no effect; not
+exactly-once delivery). The orderings are `Unordered` (the default, in parallel), `Sequential()` (one at a time) and
+`OrderedBy(key)` (in order per key, in parallel across keys). What each one means and when to choose it is in the
+JasperFx documentation, [Delivery and Ordering of Messages](https://shared-libs.jasperfx.net/event-modeling/declaring.html#delivery-and-ordering-of-messages),
+and what each one asks of Wolverine's configuration is in
+[Delivery Guarantees and Ordering](/tutorials/event-modeling#delivery-guarantees-and-ordering) in the Event Modeling
+tutorial.
+
+Wolverine reports what the configuration actually does, as an observation for every endpoint a message crosses: the
+endpoints it is routed to, and the endpoints its handler listens on. It reads the configuration only, and does so on a
+host that was never started too. Local queues count: the queue a handled message is routed to is both its sender
+and its listener.
+
+| What Wolverine reads | Observation |
+| --- | --- |
+| The endpoint's mode: `Durable`, `BufferedInMemory`, `Inline` (`NativeAck` reads as `Inline`, since the broker holds the delivery) | `Durability`: `Durable`, `Buffered`, `Inline` |
+| A durable sender with a message store, so `UseDurableOutbox()`, `opts.Policies.UseDurableOutboxOnAllSendingEndpoints()` or `UseDurableLocalQueues()` with persistence configured | sender `UsesOutbox` |
+| A durable listener with a message store: `UseDurableInbox()`, `opts.Policies.UseDurableInboxOnAllListeners()`, `UseDurableLocalQueues()` | listener `UsesInbox` |
+| `[Deduplicated]` on the handler (logical de-duplication), or an in-memory idempotency guard on a non-durable listener | listener `Deduplicated` |
+| A durable sender (the outbox sends again what was not acknowledged); an inline sender with a sending failure rule that retries | sender `Redelivers` |
+| A durable or native-ack listener, or an error policy that retries or requeues the message (`RetryTimes`, `RetryWithCooldown`, `ScheduleRetry`, `Requeue`, `MaximumAttempts` above 1), on the chain or globally | listener `Redelivers` |
+| `PartitionProcessingByGroupId(...)` on the listener, with a message partitioning rule that groups the message by a member (`ByPropertyNamed`, inferred grouping, `ByMessage<T>()` with an unnamed key, `ByTenantId()`) | listener `Ordering = OrderedBy`, `OrderingKey` |
+| `Sequential()` or `ListenWithStrictOrdering()`: one listener (`ListenerCount(1)`) and no parallelism; an inline listener with one listener | listener `Ordering = Sequential` |
+| Any other listener | listener `Ordering = Unordered` |
+| A Kafka topic, which keys each record by the envelope's group id, and a partitioned topology (`PublishToPartitionedLocalMessaging`, `GlobalPartitioned`) | sender `Ordering = OrderedBy` with the partitioning rule's member, else `Unordered` |
+
+A durable endpoint in an application with no message persistence uses neither the outbox nor the inbox, and is reported
+that way. The durable inbox's own check of the message id is not reported as de-duplication: it catches the same
+delivery arriving again, not the same business message sent twice, so only `[Deduplicated]` takes a durable listener to
+`EffectivelyOnce`. An in-memory idempotency guard is reported as de-duplication, but only on a listener that isn't
+durable, which never delivers more than `AtMostOnce`. Sequential processing is per node: across a cluster, only a listener pinned to one node with
+`ListenWithStrictOrdering()` keeps one sequence.
+
+JasperFx infers the guarantee and ordering the application delivers as built from those observations. Durable outbox
+and durable inbox give `AtLeastOnce`, and de-duplication on top gives `EffectivelyOnce`; an inline sender that does not
+redeliver, with listeners that don't retry, gives `AtMostOnce`; a buffered end gives `FireAndForget`. When the ends
+disagree, the weakest link decides, and a note names it. A guarantee is a decision rather than a floor, so a stronger
+configuration still disagrees with a weaker declaration: a declared `AtMostOnce` on a durable endpoint may be handled
+twice. The one exception is `EffectivelyOnce`, which keeps a declared `AtLeastOnce`. A declaration the inference does not
+keep is a `SourceDisagreement` hotspot on the model, marked as a delivery or an ordering disagreement, and `describe-event-model`
+prints it with the model's other hotspots. A new **Messages** section then shows each message: its declaration, what
+the configuration delivers as built, and one line per observed endpoint. For a message declared `AtLeastOnce` on a
+buffered local queue:
+
+```
+! SourceDisagreement: Delivery of CartPublished: declared AtLeastOnce, but the configuration delivers FireAndForget: observed sender local://shopping.cartpublished/: Buffered, no outbox; listener local://shopping.cartpublished/: Buffered, no inbox, unordered
+
+Messages (delivery and ordering: declared, then as built)
+  CartPublished: AtLeastOnce
+    inferred FireAndForget, unordered
+    observed sender local://shopping.cartpublished/: Buffered, no outbox
+    observed listener local://shopping.cartpublished/: Buffered, no inbox, unordered
+```
+
+When only one end is weak, the hotspot names it instead of listing every endpoint: `the sender on
+rabbitmq://queue/carts is buffered`. `event-model` writes the observations and the inference on the model's `messages`
+array, and the Event Model canvas (event-model-vue 0.25) draws them as badges on each message card.
+
+A message nobody declared is never a disagreement, but one case gets a question: a slice that appends events **and**
+publishes or sends a message with no declared delivery guarantee gets the standard `Question`, `Must CartPublished
+commit with the slice's events? Declare its delivery guarantee: ...`. If the events commit and the message is lost, or
+the message goes out and the events roll back, the rest of the system sees something that didn't happen, so the answer
+is `AtLeastOnce` or `EffectivelyOnce` when the message must commit with the events, and `FireAndForget` or `AtMostOnce`
+when it doesn't have to. Declaring an ordering alone does not answer it. Nothing else asks.
+
+`scaffold` turns every unmet declaration into a [notice](#delivery-and-ordering-notices) with the configuration line
+that would meet it.
 
 ### Drawing the model as a Mermaid diagram <Badge type="tip" text="7.0" />
 
@@ -1113,6 +1201,11 @@ component with the same output CritterWatch shows for the same host.
 See [Descriptors & the Wire](https://shared-libs.jasperfx.net/event-modeling/descriptors) in the JasperFx
 documentation for that wire contract.
 
+From 7.2 the listeners and senders the built-in broker routing conventions create (`UseConventionalRouting()` on
+RabbitMQ, Azure Service Bus, SQS and GCP Pub/Sub) are found on that unstarted host too, without connecting to the
+broker, and a listener named with `ListenWithStrictOrdering(name)` or its siblings carries its name. A custom
+`IMessageRoutingConvention` is only discovered once the host starts.
+
 What is deliberately *not* visible here: imperative `session.Events.Append(...)` inside a handler body. That is
 invisible at runtime, so only declarative returns are reported; CritterWatch's source generator covers the
 imperative case.
@@ -1283,6 +1376,18 @@ This works when both handlers are methods of one class, too. Nothing is claimed 
 when `T`'s handler publishes the commands of several automations. A specification that acts by receiving `T` links
 to the automation, because no slice handles `T` as its command any more.
 
+A declared `Query<T>()` over HTTP also joins the GET at its route <Badge type="tip" text="7.2" />. `Query<CartItems>()` is
+named `GetCartItems`, and the endpoint `scaffold` writes for it is a GET at `/api/cart-items/{id}`, which Wolverine.HTTP
+derives as the slice `GET /api/cart-items/{id}`. What that GET returns may be a wrapper, `StreamAggregate<CartItems>`, so
+the join on what a Query reads cannot see it. The export now also compares routes. A Query's route is the one it
+declares, on its trigger or as its name (`Query<T>("GET /api/cart-items/{id}")`). When it declares none and is
+triggered by `TriggerKind.Http` or `TriggerKind.Human`, its route is the one `scaffold` gives the endpoint,
+`/api/{read-model}/{id}`. A derived GET at that route is the Query's own slice and takes the declared name. Case, a
+trailing slash and the names and constraints of route parameters do not matter (`{id}` matches `{cartId:guid}`). So
+`describe-event-model` shows one `GetCartItems` slice for the declaration and its endpoint, and a second `scaffold`
+plans nothing for it, where it used to plan a second GET on the same route. The same guards apply: a route two
+Queries share identifies neither.
+
 ### One message, several modules
 
 In a modular monolith, every module's handler of the same message is
@@ -1350,7 +1455,10 @@ opts.PublishMessage<IssueStripeRefund>()
 the endpoint's `EndpointDescriptor.ExternalSystem` in the capabilities snapshot, and the Event Model attaches a
 **Stripe** external-system element -- inbound -- to the slice the listener triggers (a handler stuck to that
 listener, or the handler of its `DefaultIncomingMessage<T>()`), which makes that slice a `Translation` slice
-triggered `External`; a named listener bound to no slice still renders as a trigger-only boundary. On the outbound
+triggered `External`; a named listener bound to no slice still renders as a trigger-only boundary.
+From 7.2 a listener a broker's `UseConventionalRouting()` created for a message (RabbitMQ, Azure Service Bus, SQS, GCP
+Pub/Sub) binds to that message's slice the same way: it is the slice's inbound edge, and with
+`.ExternalSystem("...")` set through the convention's `ConfigureListeners(...)` it makes the slice a `Translation`. On the outbound
 side, every slice whose published messages or emitted events the named endpoint subscribes to gets the system on
 its far end (a pure relay becomes a `Translation` slice; a command slice that also notifies Stripe stays a command
 slice).
@@ -1367,6 +1475,7 @@ dotnet run -- scaffold --output ./src/MyApp    # somewhere else
 dotnet run -- scaffold --dry-run               # report only
 dotnet run -- scaffold --json                  # the plan as JSON, every notice with a stable code
 dotnet run -- scaffold --strong-typed-ids      # a strong-typed id for every aggregate
+dotnet run -- scaffold --documents immutable   # the aggregates and views it declares are records
 ```
 
 See [Declaring the Model in Code](https://shared-libs.jasperfx.net/event-modeling/declaring) in the JasperFx
@@ -1384,6 +1493,7 @@ documentation for how to write the stub model this command needs.
 | `--pending-specs` | Also write a pending specification per declared-only slice and per declared refusal. See [Pending specifications for declared slices](#pending-specifications-for-declared-slices) |
 | `--specs-out <dir>` | With `--pending-specs`, where the specification files go |
 | `--specs-namespace <ns>` | With `--pending-specs`, the specifications' root namespace |
+| `--documents mutable\|immutable` | The shape of the aggregates and views the scaffold declares itself: `mutable` (the default), a class with settable properties and `void Apply(E e)` methods that change it; or `immutable`, a record built by a static `Create(E e)` from the event that starts its stream and folded by `Apply(E e)` methods that return a copy with a `with` expression -- more allocations, and no state ever changed in place. An application that always wants one says so once, `[assembly: ScaffoldDocuments(ScaffoldDocuments.Immutable)]` (in `Wolverine.Configuration.EventModeling.Scaffolding`); the flag wins over it. An aggregate or view that already exists keeps its own shape, a record its `with` copies and a class its `void Apply`, with a `document-keeps-its-shape` warning when the flag or the attribute asks for the other <Badge type="tip" text="7.2" /> |
 
 Like `event-model`, `scaffold` builds the host without starting it.
 
@@ -1395,38 +1505,54 @@ a source file yet does it fall back to a folder and namespace per chapter, `Feat
 in `MyApp.Scheduling` (or `Features/` and the root namespace for a slice with no chapter), the layout
 `critterstack import-event-model` writes. Events and messages never decide where a file goes, nor do the views a
 slice reads: they may be another chapter's or module's. An automation whose own name is the file of the command
-it issues gets a file named for its event's handler instead (`PriceChangedHandler.cs`). Skeletons are always in
-Wolverine's store-agnostic style, so the same code runs on the in-memory prototyping store, Marten, Polecat or Fisher:
+it issues gets a file named for its event's handler instead (`PriceChangedHandler.cs`). A chapter may share its name
+with a type the code names, the chapter `Cart` beside the aggregate `Cart` <Badge type="tip" text="7.2" />. Inside
+`MyApp.Cart`, or in any chapter beside it, a bare `Cart` would mean the namespace and not compile (CS0118), so the
+scaffold writes that type `global::`-qualified there (`global::MyApp.Carts.Cart`). It qualifies only names that
+collide; everything else is written as before. Skeletons are always in Wolverine's store-agnostic style, so the same
+code runs on the in-memory prototyping store, Marten, Polecat or Fisher:
 
 | Declared slice | Skeleton |
 | --- | --- |
-| `Command` triggered by `TriggerKind.Http` | a Wolverine.HTTP endpoint with a `[WolverinePost]` method, and a `Validate` only when the slice declares a refusal <Badge type="tip" text="7.2" /> |
+| `Command` triggered by `TriggerKind.Http` | a Wolverine.HTTP endpoint with a `[WolverinePost]` method, and a `Validate` only when the slice declares a refusal <Badge type="tip" text="7.2" />. `[EmptyResponse]` only where the first return would otherwise be the response body, a single event: an `EventsToAppend`, `OutgoingMessages`, `StartStream` or other side effect first answers 204 by itself (GH-6647), so it gets no attribute <Badge type="tip" text="7.2" /> |
 | `Command` triggered by `TriggerKind.MessageHandler` | a message handler |
 | `Automation` with `On<T>()` | a message handler for `T`, returning the command it issues as `OutgoingMessages`, in the automation's own file in its chapter, `Features/{Chapter}/{Automation}.cs` <Badge type="tip" text="7.0" /> <!-- Jeremy to review --> |
-| `Automation` with `On<T>()` and `Command<TCommand>()` that decides: `.Against<A>()`, `.StartsStream<A>()`, `.DeciderModel<D>()` or `.Emits<E>()` <Badge type="tip" text="7.2" /> | two handlers in the automation's file. `{T}Handler`, named for the event, whose `Handle(T)` returns `IEnumerable<TCommand>`: one command per item on the automation's to-do list, each cascaded, because an event fans out (a price change touches every cart holding the product). It takes no `[WriteModel]`, since the event need not identify the stream, and what it `Reads<V>()` is a TODO. And `{TCommand}Handler`, whose `Handle(TCommand, [WriteModel] A)` decides exactly as a command slice's handler would, with a guard per declared refusal. The event's handler is named for the automation instead, `{Automation}AutomationHandler`, when it reacts to several events, and with a `trigger-handler-named-for-automation` notice when the application already has a type named `{T}Handler` or another such automation reacts to the same event. The command's handler goes into the file that declares `TCommand` when there is one, and is not written at all when another slice handles `TCommand` |
-| `Translation` with `.Command<T>()` <Badge type="tip" text="7.2" /> | a message handler of the external message `T`, deciding against what the slice declares, exactly as a command slice's handler would. The listener that brings `T` in from the external system is the application's wiring, so it is a `translation-listener` notice with the shape (`opts.ListenToKafkaTopic("...").ExternalSystem("...")`, or `ListenTo...` for your transport), never generated. The notice suggests no interop mapper: the system may be another Wolverine service sending Wolverine envelopes. When it is not, choose how its messages are read (`ReceiveRawJson<T>()`, CloudEvents, NServiceBus or MassTransit interop) before wiring the listener |
-| `Query<T>()` triggered by `TriggerKind.Http` | a `[WolverineGet]` endpoint returning `T`, in a class named for what it reads (`CartItemsEndpoint`, GH-6621), returning it as one expression. `T` is read with `[ReadModel]` (`FetchLatest`, whatever its lifecycle) for an aggregate or a view the model projects from one stream <Badge type="tip" text="7.2" />, or `[Entity]` for a multi-stream view or any other document, at the slice's route (and route name) or `/api/{t}/{id}`. A slice named for its route, `Query<T>("GET /api/availability")`, gets that route <Badge type="tip" text="7.0" />, and when nothing in the route identifies `T` the endpoint takes no `[Entity]` but a TODO to query it, with a `read-without-identity` notice <!-- Jeremy to review --> |
+| `Automation` with `On<T>()` and `Command<TCommand>()` that decides: `.Against<A>()`, `.StartsStream<A>()`, `.DeciderModel<D>()` or `.Emits<E>()` <Badge type="tip" text="7.2" /> | two handlers in the automation's file. `{T}Handler`, named for the event, whose `Handle(T)` returns `IEnumerable<TCommand>`: one command per item on the automation's to-do list, each cascaded, because an event fans out (a price change touches every cart holding the product). It takes no `[WriteModel]`, since the event need not identify the stream, and what it `Reads<V>()` is a TODO. When `T` carries the id of the one `A` the command decides against and the automation reads nothing but documents keyed by a member of `T` (`Reads<V, T>(x => x.CartId)`), there is at most one command to issue, so `Handle(T)` returns `TCommand?` instead, null for none. <Badge type="tip" text="7.2" /> And `{TCommand}Handler`, whose `Handle(TCommand, [WriteModel] A)` decides exactly as a command slice's handler would, with a guard per declared refusal. The event's handler is named for the automation instead, `{Automation}AutomationHandler`, when it reacts to several events, and with a `trigger-handler-named-for-automation` notice when the application already has a type named `{T}Handler` or another such automation reacts to the same event. The command's handler goes into the file that declares `TCommand` when there is one, and is not written at all when another slice handles `TCommand` |
+| `Translation` with `.Command<T>()` <Badge type="tip" text="7.2" /> | a message handler of the external message `T`. A translation records what the other system reports, as reported, so one that appends to a single aggregate's stream and declares no refusal never reads the aggregate: it takes no `[WriteModel]` and returns `Storage.AppendEvents<T>(id, ...)`, an `AppendEvents<T>` that appends without loading anything and starts the stream when it is missing, with the stream id the message carries: `public static AppendEvents<Product> Handle(ExternalInventoryChanged command)`, then `return Storage.AppendEvents<Product>(command.ProductId, new InventoryChanged(...));`. A comment says there is no optimistic concurrency check, and to take `[WriteModel] T` or `[WriteAggregate]` instead if the decision needs one. Its pending specification arranges no stream nothing starts, and an aggregate only such translations write to gets no `stream-start-undeclared` warning <Badge type="tip" text="7.2" />. A translation that declares a refusal, appends a `StartsOrAppendsTo<T>()` stream's creation event, or whose message carries no stream id decides against what the slice declares, exactly as a command slice's handler would. The listener that brings `T` in from the external system is the application's wiring, so it is a `translation-listener` notice with the shape (`opts.ListenToKafkaTopic("...").ExternalSystem("...")`, or `ListenTo...` for your transport), never generated. The notice suggests no interop mapper: the system may be another Wolverine service sending Wolverine envelopes. When it is not, choose how its messages are read (`ReceiveRawJson<T>()`, CloudEvents, NServiceBus or MassTransit interop) before wiring the listener |
+| `Query<T>()` triggered by `TriggerKind.Http` | a `[WolverineGet]` endpoint returning `T`, in a class named for what it reads (`CartItemsEndpoint`, GH-6621), returning it as one expression. An aggregate or a view the model projects from one stream, keyed by a Guid or a string, is streamed straight from the event store's JSON by the store's `StreamAggregate<T>` when the host's store is Marten, Polecat or Fisher: `public static StreamAggregate<CartItems> Get(Guid id, IDocumentSession session) => new(session, id);` (`IQuerySession` on Polecat and Fisher; Marten.AspNetCore's `StreamAggregate<T>` takes only an `IDocumentSession`, because it streams through `IEventStoreOperations`, which a query session does not have), which OpenAPI describes as a 200 with `T`'s schema and a 404, and which answers 404 for a stream that does not exist. It lives in the store's ASP.NET Core package: WolverineFx.Http.Marten brings Marten.AspNetCore, and an application on Polecat or Fisher that does not reference Polecat.AspNetCore or Fisher.AspNetCore gets a `reference-store-aspnetcore` notice <Badge type="tip" text="7.2" />. With no store known, or a strong-typed or numeric key, `T` is read with `[ReadModel]` (`FetchLatest`, whatever its lifecycle) <Badge type="tip" text="7.2" />; a multi-stream view or any other document is read with `[Entity]`, at the slice's route (and route name) or `/api/{t}/{id}`. A slice named for its route, `Query<T>("GET /api/availability")`, gets that route <Badge type="tip" text="7.0" />, and when nothing in the route identifies `T` the endpoint takes no `[Entity]` but a TODO to query it, with a `read-without-identity` notice <!-- Jeremy to review --> |
 | `Query<T>()` triggered by `TriggerKind.MessageHandler` or gRPC | a query handler returning `T`, for the declared query message or a stub that carries the id |
 | `.Against<T>()` | a non-nullable `[WriteModel] T` parameter. Stream starts are never inferred: when no slice of the model declares `.StartsStream<T>()`, a `stream-start-undeclared` warning comes first in the report, naming the slice that most likely starts the stream, the one emitting `T`'s creation event (`CartCreated`) <Badge type="tip" text="7.2" />. Never on an automation's event that carries no id for the stream (`[Identity]`, `{T}Id` or `Id`): Wolverine would refuse the handler when it compiles it, so the handler gets a TODO to issue a command that carries the id instead, with a `trigger-without-stream-id` warning <Badge type="tip" text="7.2" /> |
-| `.StartsStream<T>()` | a `StartStream` return built with `Storage.StartStream<T>(...)` |
+| `.StartsStream<T>()` | a `StartStream` return built with `Storage.StartStream<T>(...)`, under the id the command carries by the rule the aggregate handler workflow reads a stream id with (`[Identity]`, `{T}Id`, `Id`): `AddItem(Guid CartId, ...)` starts the cart its caller named <Badge type="tip" text="7.2" />. A Guid-keyed stream whose command carries no id gets one minted in the handler, a sequential `Guid.CreateVersion7()` |
+| `.StartsOrAppendsTo<T>()` (JasperFx 3.28) <Badge type="tip" text="7.2" /> | a slice that starts its stream when it is missing and appends to it when it exists, a cart that begins with its first item: a nullable `[WriteModel] T?` (an endpoint's `Validate` gets it nullable too) that starts the stream on the first append, with the creation events (`CartCreated`) first, and only when it is null: `if (cart is null) events += new CartCreated(...);` then `events += new ItemAdded(...);`. No `CreationResponse`, since the stream may exist. A translation that appends no creation event reads nothing of the aggregate, so it appends with `Storage.AppendEvents<T>` instead (see `Translation`) <Badge type="tip" text="7.2" />. `--pending-specs` writes two specifications, one starting the stream and one onto a stream that exists, and `describe-event-model` says `starts or appends to: the Cart stream` |
 | `model.ForAggregate<T>()` default | the same as `.Against<T>()` on every command that declares no aggregate of its own |
 | `.NoAggregate()` | a `StartStream` return built with `Storage.StartStream(id, ...)`, a stream with no aggregate type, and no warning |
 | `.DeciderModel<T>()` | a `[DcbModel] T?` parameter fetched by a `Load` method returning an `EventTagQuery` over the command's strong-typed id members (a TODO when it has none), `T` getting `Apply` methods for what the slice emits, and a notice with the `opts.Events.RegisterTagType<TTag>()` lines to add. The parameter is nullable, because Wolverine passes null until an event matches the query; run against a host, the notice leaves out the tag types its event store registers already, and otherwise says to register them if you haven't already <Badge type="tip" text="7.0" /> <!-- Jeremy to review --> |
 | `.Decides<T>().ByTag<TTag>(nameof(Command.Member))` <Badge type="tip" text="7.0" /> | the same, with `Load` written from the declared reads: `EventTagQuery.For(command.Member)` when the member is the tag, or `EventTagQuery.For(new TTag(command.Member))` when it is the plain value the tag wraps; `ByTag<TTag>()` with no member reads the member named like the tag. Over HTTP, `Load` comes first, `Validate` takes the model as `T?`, and the route attributes sit on `Post`. A `T` marked `[BoundaryAggregate]` is not advised to be registered as a live aggregation. `T` also gets `Apply` methods for the events its boundary reads: every event the model tags with a tag `T` is read by, whichever slice appends it <!-- Jeremy to review --> |
-| `.Emits<T>()` | a `T?` return when it is the slice's only event, else an `EventsToAppend` return; no `[Emits]`, because the source generator reads the events from the body |
-| `.Reads<T, TMessage>(x => x.Key)` or `.Reads<T>("Key")` <Badge type="tip" text="7.2" /> | an `[Entity(nameof(TMessage.Key))] T?` parameter, loaded by the member the model keys the read with (JasperFx 3.27). Nullable, so a key that finds nothing passes a null rather than stopping the handler or answering 404: `[Entity]` reads `Required` off the parameter's nullability |
+| `.Emits<T>()` | a `T` return when it is the slice's only event, since the command records it whenever it is accepted; `T?`, null to record nothing, only when the model has an example of the command recording nothing, a specification body with a `NothingEmitted()` outcome <Badge type="tip" text="7.2" />. Several events are an `EventsToAppend` return, built one event a line: `var events = new EventsToAppend(); events += new ItemAdded(...); return events;` <Badge type="tip" text="7.2" />. No `[Emits]`, because the source generator reads the events from the body |
+| `.Reads<T, TMessage>(x => x.Key)` or `.Reads<T>("Key")` <Badge type="tip" text="7.2" /> | an `[Entity(nameof(TMessage.Key))] T?` parameter, loaded by the member the model keys the read with (JasperFx 3.27). Nullable, so a key that finds nothing passes a null rather than stopping the handler or answering 404: `[Entity]` reads `Required` off the parameter's nullability. On an automation that issues a command of its own, a read keyed by that command, `Reads<SubmittedCartData, PublishCart>(x => x.CartId)` (or keyed by name alone, which names the command), goes on the command's handler, which needs it to decide: `PublishCartHandler.Handle(PublishCart command, [WriteModel] Cart cart, [Entity(nameof(PublishCart.CartId))] SubmittedCartData? submittedCartData)`. A stub command gets the key as a member. Every other read, keyed by the event or not keyed at all (the automation's to-do list), stays on the event's handler <Badge type="tip" text="7.2" /> |
 | `.Reads<T>()` / `.Produces<T>()` | an `[Entity] T` parameter / an `IStorageAction<T>` return. `[Entity]` is written only when the message carries a `{T}Id` (or a lone `Id`) to load it by, and a command declared by name is given one; an automation whose event identifies nothing gets a TODO to query its todo list instead, with a `read-without-identity` notice <Badge type="tip" text="7.0" /> <!-- Jeremy to review --> |
-| an aggregate or view declared **by name** | a class with an `Apply` method per event it folds, each throwing `NotImplementedException` until it is filled in <Badge type="tip" text="7.2" /> |
+| an aggregate or view declared **by name** | a class with an `Apply` method per event it folds, each throwing `NotImplementedException` until it is filled in <Badge type="tip" text="7.2" />; with `--documents immutable`, a `public record T(Guid Id)` with a static `Create` for the event that starts its stream and an `Apply` returning `T` for every other event <Badge type="tip" text="7.2" /> |
 | an aggregate or view that **already exists** | the `Apply` (or, for a record, `Create`) methods it is missing, added to the end of its class, each throwing with the shape to write in its message: `return this with { ... };` for a record's `Apply` |
-| a single-stream `View` <Badge type="tip" text="7.0" /> | an `EDIT` notice (`register-view-projection`) to register the view with the event store with the lifecycle the model declares, `View<T>().Inline()`, `.Async()` or `.Live()` (JasperFx 3.27): `opts.Projections.Snapshot<T>(SnapshotLifecycle.Inline)` or `(SnapshotLifecycle.Async)`, and for a live view `opts.Projections.LiveStreamAggregation<T>()` and nothing more. With nothing declared, Inline when an automation of the model `Reads<T>()` the view, since it must be current in the transaction that appends the events, else Async <Badge type="tip" text="7.2" />; the slice stays declared-only until a projection of the view is registered, so the notice comes back on every run until then. A `View` that declares neither and folds only events DCB slices append is a multi-stream view instead, with an `IdentityFromTag<TTag>()` hint <!-- Jeremy to review --> |
+| an aggregate no slice decides against <Badge type="tip" text="7.2" /> | when every slice on its stream is a translation that declares no refusal, recording what another system reports with `Storage.AppendEvents<T>` or `.StartsOrAppendsTo<T>()`, nothing ever reads its state, so it only names the stream: `public class Product { public Guid Id { get; set; } }` (`public record Product(Guid Id);` with `--documents immutable`) under a comment saying so, with no `Apply` methods that would copy what the views folding the same events (`Inventories`) hold already. One that already exists gets none added either. Either way an `aggregate-names-stream-only` notice says why. A command, automation or DCB decider on the stream, or a slice that starts it, keeps the `Apply` methods |
+| an event that carries nothing to fold <Badge type="tip" text="7.2" /> | `Apply(CartCleared _)`: an event with no members, or only the id of its stream, which the store keys the aggregate or single-stream view by already, is a discard in every `Apply` written for it. A multi-stream view keeps `e`, since it may group by any id an event carries, and so does an event declared by name, which has no members yet |
+| a single-stream `View` <Badge type="tip" text="7.0" /> | an `EDIT` notice (`register-view-projection`) to register the view with the event store with the lifecycle the model declares, `View<T>().Inline()`, `.Async()` or `.Live()` (JasperFx 3.27): `opts.Projections.Snapshot<T>(SnapshotLifecycle.Inline)` or `(SnapshotLifecycle.Async)`, and for a live view `opts.Projections.LiveStreamAggregation<T>()` and nothing more. With nothing declared, Inline when an automation of the model `Reads<T>()` the view, since it must be current in the transaction that appends the events, else Async <Badge type="tip" text="7.2" />; and a live aggregation, `opts.Projections.LiveStreamAggregation<T>()`, when nothing reads the view but `GET` endpoints the scaffold writes with `StreamAggregate<T>`. That endpoint fetches the stream's latest state itself (Marten and Polecat read a stored Inline snapshot through `FetchLatest` when there is one, Fisher aggregates live), so a view read only through it needs no snapshot, and the notice says so <Badge type="tip" text="7.2" />; the slice stays declared-only until a projection of the view is registered, so the notice comes back on every run until then. A `View` that declares neither and folds only events DCB slices append is a multi-stream view instead, with an `IdentityFromTag<TTag>()` hint <!-- Jeremy to review --> |
 | any other role declared **by name** | a `public record` stub to give fields |
 | `--strong-typed-ids`, or `model.Aggregate<T>().IdentifiedBy<TId>()` | a `public readonly record struct TId(Guid Value) : IParsable<TId>` with a `System.Text.Json` converter that writes the bare Guid, threaded through the aggregate's `Id`, its commands, stream starts and queries; a declared identity wins over the flag, an aggregate class that already exists keeps its own `Id` (with a notice), and a `string` identity, a stream keyed by a string, is a key the command carries. With neither a declared identity nor an aggregate class with an `Id`, an event store configured with `StreamIdentity.AsString` keys the stream by a string too, ahead of the flag (with a `store-keys-streams-by-string` notice when the flag is on) <Badge type="tip" text="7.2" />. A stream start reads the key from the member the aggregate handler workflow reads a stream id from at runtime: `[Identity]`, then `{Aggregate}Id`, then `Id`, each only when its type is the stream id's, then the one member of the stream's strong-typed id, found by its type even before the aggregate class is written. A command with none of them gets a TODO and a `missing-stream-id-member` warning |
 | a command or event declared **by name** | a command stub carries the stream it identifies as `Id`, or `{Aggregate}Id` each when it identifies several; an event carries ids only in a multi-stream or DCB slice |
-| `.Refuses("Course is full")` <Badge type="tip" text="7.0" /> | one guard per reason in the handler skeleton, the message in place: in an HTTP endpoint's `Validate`, `if (courseIsFull) return new ProblemDetails { Detail = "Course is full", Status = 400 };`; in a message handler's `Handle`, `if (courseIsFull) throw new InvalidOperationException("Course is full");`. Each `courseIsFull` is a local set to `false` with a TODO, because the rule is the one thing the model cannot say |
+| `.Refuses("Course is full")` <Badge type="tip" text="7.0" /> | one guard per reason in the handler skeleton, the message in place: in an HTTP endpoint's `public static IEnumerable<string> Validate(...)`, `if (courseIsFull) yield return "Course is full";`, which Wolverine.HTTP answers with a 400 `ProblemDetails` carrying the messages in its `errors` <Badge type="tip" text="7.2" />; in a message handler's `Handle`, `if (courseIsFull) throw new InvalidOperationException("Course is full");`. A command only an automation issues -- `Automation(...).Command<T>()`, which no endpoint, person, external system or command slice issues too -- records nothing instead of throwing: the automation read its to-do list before the command ran, so a guard that holds is a race with whatever changed since (the cart was submitted in between), and a throw would only put the message in the error queue. Its guard returns nothing to append, `if (theCartHasAlreadyBeenSubmitted) return null;` (the single event return becomes `T?`), `return [];` for an `EventsToAppend`, `return ([], []);` with `OutgoingMessages`, under a comment saying why, and the refusal's pending specification expects no events <Badge type="tip" text="7.2" />. Each `courseIsFull` is a local set to `false` with a TODO, because the rule is the one thing the model cannot say The endpoint's `Validate` takes the command, the aggregate and every document the endpoint loads with `[Entity]`, by the same type and name with no attribute, so a guard can see what the body sees (`Validate(AddItem command, Cart cart, Inventories? inventories)`) <Badge type="tip" text="7.2" />, except a document the slice also publishes (`.Publishes<SubmittedCartData>()`): the endpoint only passes it on, no guard decides on it, and its `[Entity]` on the endpoint answers 404 already when it is required and missing, so `RetryCartPublicationEndpoint.Validate(RetryCartPublication command, Cart cart)` takes the command and the aggregate alone <Badge type="tip" text="7.2" /> |
+
+An automation that reacts to an event the application appends itself (one another slice of the model `.Emits<T>()`)
+runs only when the event store forwards appended events to Wolverine handlers: `m.UseFastEventForwarding = true` inside
+`IntegrateWithWolverine(...)`, or a subscription (`PublishEventsToWolverine(...)`). When the host's event store integration
+does not forward, the report says so with one `forward-trigger-event` EDIT notice naming each such event, the slice that
+appends it and the automation that reacts to it <Badge type="tip" text="7.2" />. The automation's pending specification
+acts with the event itself and passes either way; a specification that acts on the slice appending the event (posting
+the command, or publishing the external message) is the one that proves the wiring. An event the automation consumes from
+an external system, `.On<T>().External("...")`, arrives on a listener and needs no forwarding.
 
 Every placeholder throws `NotImplementedException` -- handler and endpoint bodies, and `Apply` and `Create` methods
 too <Badge type="tip" text="7.2" /> -- with the shape to write in its message
-(`TODO: AddItem -- return new EventsToAppend { new ItemAdded(...) };`), so a slice nobody has filled in yet never stops
+(`TODO: AddItem -- var events = new EventsToAppend(); events += new ItemAdded(...); return events;`), so a slice nobody has filled in yet never stops
 the rest of the application compiling, and a specification over it fails loudly instead of reading back defaults. An
 event that records a failure (`CartPublicationFailed`) is named in the message as the alternative to the success,
 never appended beside it. Each decision the model leaves open is one short TODO comment: a guard, a read nothing
@@ -1434,7 +1560,7 @@ identifies, a member a stream needs. Nothing else is commented, and no file carr
 usings the application's `ImplicitUsings` brings in already, and names `Wolverine` only when it uses
 `OutgoingMessages`. A guard is written only for a refusal the slice declares with
 `Refuses("...")` (GH-6006): the generated specification's `ThenRefusedWith("Course is full")` then binds to the
-`ProblemDetails` detail or the exception message on day one, and you replace the `false` with the rule. Guards go only
+message `Validate` yields (one of the 400 `ProblemDetails`' `errors`) or the exception message on day one, and you replace the `false` with the rule. Guards go only
 into a skeleton the command writes; an existing handler is never touched, and the `refusal-guards` notice says how
 many were written and for which reasons.
 
@@ -1444,7 +1570,7 @@ by a person or an agent:
 
 ```
 WROTE Features/Scheduling/ConfirmAppointment.cs -- ConfirmAppointment: scaffolded.
-WROTE Features/Scheduling/ConfirmAppointment.cs -- ConfirmAppointment: 1 guard(s) written for the declared refusals "Appointment is already confirmed" -- each refuses with its message in place as a ProblemDetails; the rule behind each is a TODO.
+WROTE Features/Scheduling/ConfirmAppointment.cs -- ConfirmAppointment: 1 guard(s) written for the declared refusals "Appointment is already confirmed" -- each refuses with its message in place, yielded by Validate, which Wolverine.HTTP answers with a 400 ProblemDetails; the rule behind each is a TODO.
 EDIT src/Domain/Appointment.cs -- MyApp.Appointment (aggregate): the aggregate already exists, so it was not rewritten. Add these methods to it by hand: public void Apply(AppointmentConfirmed e).
 UNKNOWN BookAppointment: trigger Unknown -- no HTTP endpoint, message handler or gRPC service handles BookAppointmentRequest yet, and the declaration does not say which it will be. Declare .TriggeredBy(TriggerKind.Http) or .TriggeredBy(TriggerKind.MessageHandler) and run the scaffold again.
 ```
@@ -1452,6 +1578,38 @@ UNKNOWN BookAppointment: trigger Unknown -- no HTTP endpoint, message handler or
 A stub type that already exists -- an aggregate or a view -- is never rewritten: `EDIT` names the file it is declared in
 and the exact `Apply` methods it is missing. And a command slice whose trigger neither the declaration nor the code
 reveals is reported as `UNKNOWN` rather than guessed.
+
+### Delivery and ordering notices <Badge type="tip" text="7.2" />
+
+<!-- Jeremy to review -->
+For every [declared delivery guarantee or ordering](#delivery-guarantees-and-ordering) an observed endpoint does not meet,
+the scaffold prints a `⚠ WARN` notice with the exact configuration line that would meet it and the endpoint it goes on,
+`delivery-not-met` or `ordering-not-met` in `--json`:
+
+```
+⚠ WARN CartPublished: to deliver CartPublished AtLeastOnce, the sender needs .UseDurableOutbox() on the subscriber rule that sends it to rabbitmq://queue/carts, or opts.Policies.UseDurableOutboxOnAllSendingEndpoints(); the durable outbox is a choice to make with your team, not a default. The scaffold changes no configuration.
+⚠ WARN CartPublished: to deliver CartPublished AtLeastOnce, the listener needs .UseDurableInbox() on the listener rabbitmq://queue/carts, or opts.Policies.UseDurableInboxOnAllListeners(); the durable inbox is a choice to make with your team, not a default. The scaffold changes no configuration.
+⚠ WARN CartPublished: to keep CartPublished sequential, the local queue local://shopping.cartpublished/ needs opts.LocalQueue("shopping.cartpublished").Sequential(). The scaffold changes no configuration.
+```
+
+The notices only advise. The scaffold never changes configuration, and the durable outbox and inbox in particular are
+per-route choices to discuss with the team, never defaults
+([What it means for Wolverine](https://shared-libs.jasperfx.net/event-modeling/declaring.html#what-it-means-for-wolverine)
+in the JasperFx documentation). The lines it names:
+
+| Declared | Not met by | The line |
+| --- | --- | --- |
+| `AtLeastOnce`, `EffectivelyOnce` | a sender | `.UseDurableOutbox()` on the subscriber rule, or `opts.Policies.UseDurableOutboxOnAllSendingEndpoints()` |
+| `AtLeastOnce`, `EffectivelyOnce` | a listener | `.UseDurableInbox()` on the listener, or `opts.Policies.UseDurableInboxOnAllListeners()` |
+| `AtLeastOnce`, `EffectivelyOnce` | a local queue | `opts.LocalQueue("...").UseDurableInbox()`, or `opts.Policies.UseDurableLocalQueues()` |
+| `AtLeastOnce`, `EffectivelyOnce` | a durable endpoint with no message store | message persistence, such as `opts.PersistMessagesWithPostgresql(...)` |
+| `EffectivelyOnce` | a durable listener that does not de-duplicate | `[Deduplicated]` on the handler |
+| `AtMostOnce` | a sender | `.SendInline()` on the subscriber rule (a local queue never sends inline) |
+| `AtMostOnce` | a listener | `.ProcessInline()` or `.BufferedInMemory()`, and no error policy that retries or requeues the message |
+| `FireAndForget` | either end | `.BufferedInMemory()` |
+| `Sequential()` | a listener | `.Sequential()` (and `.ListenerCount(1)`), `opts.LocalQueue("...").Sequential()` for a local queue |
+| `OrderedBy(key)` | a listener | `.PartitionProcessingByGroupId(PartitionSlots.Five)`, with `opts.MessagePartitioning.ByMessage<T>(x => x.Key.ToString())` |
+| `OrderedBy(key)` | a Kafka sender with no group id | `opts.MessagePartitioning.ByMessage<T>(x => x.Key.ToString())` |
 
 ### Inferred hints <Badge type="tip" text="7.0" />
 
@@ -1477,7 +1635,7 @@ report:
 
 ```csharp
 // TODO: inferred: decides against Appointment -- a guess on the model. Decide it, then delete .Inferred()
-throw new NotImplementedException("TODO: ConfirmAppointment -- return new AppointmentConfirmed(...); or null to record nothing");
+throw new NotImplementedException("TODO: ConfirmAppointment -- return new AppointmentConfirmed(...);");
 ```
 
 With `--json` each notice carries its `code` and `kind: Warning`. When the code already agrees with a guess, the message
@@ -1510,7 +1668,10 @@ each set only when nothing else sets it, so a `Directory.Build.props` wins. The 
 solution (`dotnet sln add` for an `.sln`; an `.slnx` is edited in place, beside the application's project) rather than
 saying how. When the application listens to or publishes on a broker, `TestSupport.cs` still stubs it out with
 `DisableAllExternalWolverineTransports()`, with a comment above the call saying when to remove it, and the report says
-so too.
+so too. When no broker is in use yet but the Event Model declares external systems (`.ExternalSystem("Inventory system", ...)`,
+whose listener a translation's notice asks you to wire after the scaffold), the comment names those systems instead, as a
+sentence would: "talks to the inventory system", "the inventory and pricing systems", "the inventory, pricing, and order
+systems" <Badge type="tip" text="7.2" />.
 
 For a command slice declared `.Command<ConfirmAppointment>().Against<Appointment>().Emits<AppointmentConfirmed>()`
 with two `Refuses(...)` reasons, that is three specifications:
@@ -1525,7 +1686,7 @@ public class confirm_appointment_specs(AppFixture app) : ClinicSpec(app)
     {
         var theAppointment = Guid.CreateVersion7();
 
-        await GivenEvents<Appointment>(theAppointment, Specify<AppointmentBooked>());
+        await GivenEvents<Appointment>(theAppointment, Booked(theAppointment));
 
         await WhenReceived(Specify<ConfirmAppointment>());
 
@@ -1539,7 +1700,7 @@ public class confirm_appointment_specs(AppFixture app) : ClinicSpec(app)
 
         var theAppointment = Guid.CreateVersion7();
 
-        await GivenEvents<Appointment>(theAppointment, Specify<AppointmentBooked>());
+        await GivenEvents<Appointment>(theAppointment, Booked(theAppointment));
 
         await WhenReceived(Specify<ConfirmAppointment>());
 
@@ -1558,11 +1719,14 @@ each pattern gets the shape that command gives it:
 | --- | --- |
 | A command | The act the skeleton takes: `WhenPosted(Specify<T>(), "/api/...")` at the endpoint's route when the slice is `TriggeredBy(TriggerKind.Http)` and the application maps Wolverine.HTTP endpoints, otherwise `WhenReceived(Specify<T>())`. Then `ThenEvents(typeof(E), ...)` for the events it declares, `ThenMessageSent<M>()` for what it publishes, and `ThenTheActSucceeded()` with `ThenNoEvents()` when it declares neither |
 | `.StartsStream<T>()` | Nothing is given; the events are expected with `ThenStreamIsStartedWithEvents<T>(...)` |
+| `.StartsOrAppendsTo<T>()` <Badge type="tip" text="7.2" /> | Two specifications. The first gives nothing and expects every declared event with `ThenStreamIsStartedWithEvents<T>(...)`. The second, named `... to an existing T`, gives the stream's creation events with `GivenEvents<T>(id, ...)` and expects only the events that are not creation events with `ThenEvents(...)` |
 | `.Against<T>()` | `GivenEvents<T>(id, ...)` with the events of the slices that declare `.StartsStream<T>()`, because the stream has to exist. When the model declares no slice that starts it, the specification arranges nothing and its TODO says to arrange the stream's events or declare the start; on the slice that most likely starts it, the one emitting the creation event, the TODO says to declare `.StartsStream<T>()` there <Badge type="tip" text="7.2" /> |
 | An event that records a failure (`...Failed`, `...Rejected`, ...) <Badge type="tip" text="7.2" /> | One specification per outcome: the success expects the other events, and the failure event gets a specification of its own, named for it, with a TODO for what makes the slice fail |
-| `.Refuses("...")` | One specification per reason, named for the reason: the same act, then `ThenRefusedWith("...")`, or `ThenRefusedWithProblem(...)` on the reason as the `ProblemDetails` detail for an HTTP endpoint. These are the reasons the handler skeleton's guards refuse with. The given is the model's example of that refusal, a specification body on the slice that refuses with the reason (`LinksToSpecification(identity, body)`), when it has one; otherwise the same given as the success and a `// TODO: the events that make this refusal true` <Badge type="tip" text="7.2" /> |
+| `.Refuses("...")` | One specification per reason, named for the reason: the same act, then `ThenRefusedWith("...")` -- or, for a command only an automation issues, whose guard records nothing rather than throwing, `ThenTheActSucceeded()` and `ThenNoEvents()` with a comment naming the refusal <Badge type="tip" text="7.2" /> -- which an HTTP endpoint satisfies with the reason anywhere in its 4xx `ProblemDetails` -- one of the `errors` an `IEnumerable<string>` `Validate` yields, or the detail -- and binds the reason to the model's refusal <Badge type="tip" text="7.2" />. These are the reasons the handler skeleton's guards refuse with. For an HTTP endpoint's `Validate`, a pending unit test per reason too, in `{Slice}ValidationTests.cs` beside the slice's specifications: plain xUnit, `{slice}_validation_tests`, each test skipped until its arrangement is written, building `Validate`'s arguments with `Specifications.Specify<T>().Build()` and asserting `Assert.Contains("...", Endpoint.Validate(...))` <Badge type="tip" text="7.2" />. The given is the model's example of that refusal, a specification body on the slice that refuses with the reason (`LinksToSpecification(identity, body)`), when it has one; otherwise the same given as the success and a `// TODO: the events that make this refusal true` <Badge type="tip" text="7.2" />. An example that arranges nothing arranges nothing, with no TODO <Badge type="tip" text="7.2" /> |
+| An example that records nothing, a body whose only outcome is `NothingEmitted()` <Badge type="tip" text="7.2" /> | One specification per example, named for the example's scenario (`ArchiveItem/an item already removed is not archived` is `an_item_already_removed_is_not_archived`): the example's given, the same act, then `ThenTheActSucceeded()` and `ThenNoEvents()` |
+| A stream the slice only reads <Badge type="tip" text="7.2" /> | An example that arranges events on a stream of no aggregate the slice declares (`Against<T>()`, `StartsStream<T>()`, `StartsOrAppendsTo<T>()`), the `Product` whose inventory an `AddItem` checks, arranges it with `GivenContext<Product>(id, ...)`, which the Event Model reads as a stream the slice looks up rather than one it decides against. The slice's own stream is arranged first, with `GivenEvents<Cart>(id, ...)`, and is the act's |
 | A view | `GivenEvents` with the events it folds, each on the stream the model stores it on, then `ThenSingleReadModel<T>()` -- `FetchLatest` on the scenario's stream, whatever the view's lifecycle, a live aggregation included -- for a view projected from one stream <Badge type="tip" text="7.2" />, else `ThenReadModel<T>(id)` |
-| An automation | `WhenReceived` of the event it reacts to, then what it emits and publishes. One that issues a command of its own, which decides (scaffolded as two handlers), expects the events from the act's cascade and the command it caused: `ThenCaused<E>()`, then `ThenMessageSent<TCommand>()` <Badge type="tip" text="7.2" /> |
+| An automation | `WhenReceived` of the event it reacts to, then what it emits and publishes. One that issues a command of its own, which decides (scaffolded as two handlers), expects the events from the act's cascade and the command it caused: `ThenCaused<E>()`, then `ThenMessageSent<TCommand>()` <Badge type="tip" text="7.2" />. What the command's own handler decides is specified on the command, as for a command slice: one specification per declared refusal and one per example that records nothing, each acting with `WhenReceived(Specify<TCommand>())` on the stream its example arranges. The event's handler may never issue the command in such a case, so its cascade could not show it <Badge type="tip" text="7.2" /> |
 | A translation <Badge type="tip" text="7.2" /> | `WhenPublished` of the external message, as the external system sends it, then the events the handler records |
 | A query | `WhenReading<T>` at the route the `[WolverineGet]` skeleton gets, addressed to the stream the specification arranges with the view's events (never `default`), and nothing asserted about events, since a read appends none; or `WhenReceived` of the query message |
 
@@ -1572,10 +1736,25 @@ such as `var theCustomer = "customer-1";` when the application keys the stream b
 the aggregate's class, with a strong-typed id over a string counting as a string, else the event store's own
 `StreamIdentity`, so a store configured with `StreamIdentity.AsString` arranges a string.
 
-No step names a value or a member, because a declaration has none to give, and that is why every one is written
-`[BobcatSpec(Pending = true)]`: it compiles, it is reported skipped as pending rather than failing, and Bobcat's
-generator records each as a `PendingSpecification` hotspot on its slice. Fill in the values, make it a `[Fact]`, and
-the hotspot goes away.
+A declaration has no values to give, so a specification of a slice with no examples names no value and no member.
+The model's examples do have values, and a specification arranged from an example carries them
+<Badge type="tip" text="7.2" />: the given events', the act's and the expected events'. An identity the example names
+becomes one local, so every event and the act agree on it, `var theCart = Guid.CreateVersion7(); // "C1" in the model`.
+Other values are written as the application's type declares the member, after the stream's
+[Given factory](#one-given-vocabulary-per-aggregate) when the event is a given,
+`ChangedInventory(theProduct).With(x => x.Inventory, 5)`, and as a partial object otherwise,
+`Specify<InventoryChanged>().With(x => x.ProductId, theProduct).With(x => x.Inventory, 5)`. An event that leaves its
+stream's identity out (`ItemAdded(ItemId: "I2")` after `CartCreated(CartId: "C1")`) goes on the stream the example names
+elsewhere, never on a stream keyed by its other id. A value is kept only where the application's type has the member,
+of a type the writer can state (a `Guid`, `string`, number, `bool`, `DateTimeOffset`, `DateOnly` or `TimeSpan`), and the
+value reads as that type. Any other value is left out, as are the values of a type the scaffold is only now writing.
+Besides the refusals and the examples that record nothing, the success specification takes the model's first example of
+a success. For a `StartsOrAppendsTo<T>()` slice, the first such example that arranges nothing on `T`'s stream starts it,
+and the first that arranges `T`'s stream is the `... to an existing T` one.
+
+Every specification is written `[BobcatSpec(Pending = true)]`: it compiles, it is reported skipped as pending rather
+than failing, and Bobcat's generator records each as a `PendingSpecification` hotspot on its slice. Fill in what is
+missing, make it a `[Fact]`, and the hotspot goes away.
 
 A specification's identity is `{Feature}/{Scenario}` as everywhere else: the feature is the slice, and the scenario
 is the slice's name for the success specification (`ConfirmAppointment/confirm appointment`) and the reason for a
@@ -1587,7 +1766,10 @@ no body (an example the model carries as a body is what a refusal's given is arr
 class bound to `[BobcatFeature("...")]` for the slice anywhere in the spec project. Like everything else `scaffold`
 writes, no file is ever overwritten, and `GlobalUsings.cs` only gains the namespaces it lacks. A specification names
 only types that exist or that this run scaffolds, so the spec project compiles; a slice declared by name with no
-trigger gets no skeleton and so no specification, and the report says which types were missing. Each skeleton is a
+trigger gets no skeleton and so no specification, and the report says which types were missing. A type whose name is
+also a chapter's namespace, the aggregate `Cart` in the chapter `Cart` (`MyApp.Specs.Cart`), is written
+`global::`-qualified wherever a bare name would bind to that namespace (`GivenEvents<global::MyApp.Carts.Cart>(...)`).
+The validation tests written beside the specifications are qualified the same way <Badge type="tip" text="7.2" />. Each skeleton is a
 line in the report and a notice in `--json` (`pending-spec`), with `pending-spec-skipped` for a slice that got none and
 `spec-project-file` for the project's own files, all with paths relative to `--output`:
 
@@ -1596,6 +1778,152 @@ WROTE ../MyApp.Specs/Scheduling/ConfirmAppointment.cs -- ConfirmAppointment: pen
 WROTE ../MyApp.Specs/Scheduling/ConfirmAppointment.cs -- ConfirmAppointment: pending specification 'ConfirmAppointment/appointment is already confirmed' for the declared refusal "Appointment is already confirmed".
 SKIPPED CancelAppointment: the model already binds 1 specification(s) to the slice ('CancelAppointment/cancels a booked appointment'), so no pending specification was written.
 ```
+
+#### One Given vocabulary per aggregate <Badge type="tip" text="7.2" />
+
+A suite of pending specifications arranges the same streams over and over, so the givens come from one static class
+per aggregate rather than a `Specify<...>()` chain repeated in every class. `--pending-specs` writes
+`Givens/{Aggregate}Events.cs` in the spec project, with one factory per event the model stores on the aggregate's
+stream, keyed by the stream's id, and brings each class into every specification with `global using static` in
+`GlobalUsings.cs`:
+
+```csharp
+namespace ShopFloor.Specs.Givens;
+
+public static class BoxEvents
+{
+    public static Specified<BoxOpened> Opened(Guid box) => Specifications.Specify<BoxOpened>().With(x => x.BoxId, box);
+
+    public static Specified<MealPacked> PackedMeal(Guid box)
+        => Specifications.Specify<MealPacked>().With(x => x.BoxId, box);
+}
+```
+
+```csharp
+// in GlobalUsings.cs
+global using static ShopFloor.Specs.Givens.BoxEvents;
+
+// in a specification
+await GivenEvents<Box>(theBox, Opened(theBox), PackedMeal(theBox));
+```
+
+The `GivenEvents` call stays in the specification, so the Event Model still reads what it arranges. A factory sets the
+member that holds the stream's id, `{Aggregate}Id` or else `Id` when the application's event has one of the stream's
+key type, and a specification adds anything else with `.With(...)`, `Opened(theBox).With(x => x.SubscriberId, theSubscriber)`.
+An event with no such member gets a factory that takes nothing, `Opened()`.
+
+A factory is a simple name beside the application's types, so it can't be the event's own name. The aggregate's name
+comes off the front of the event's (`BoxOpened` is `Opened`), and an event that doesn't start with it puts its
+participle first (`MealPacked` is `PackedMeal`, `ItemPutInBasket` is `PutItemInBasket`), or gets `Event` after it when it
+has none. A name that's still taken gets the aggregate's name after it (`CreatedProduct`), or before it when it would
+still read as a step, then a number. A name is taken by a type, by a member of the specification base class or anything
+that reads like one of its steps (starting `Given`, `When`, `Then`, `The`, `While` or `After`), or by another
+aggregate's factory, which would make the call ambiguous.
+
+The classes are written once and extended on later runs. Before it writes anything, the scaffold reads the `Givens`
+folder: a specification arranges an event through the factory the folder already has for it (any static method
+returning `Specified<TEvent>`), under whatever name you gave it, and passes the stream's id when the factory takes a
+parameter. Only an event with no factory gets a new one, appended to its class. Rename `PackedMeal` to `Packed`, give
+it more parameters with defaults, or move a class elsewhere in the folder, and the next run calls it as it is.
+[`write-specs`](#writing-specifications-from-a-board) arranges through the same vocabulary.
+
+#### A specification of a sending failure rule <Badge type="tip" text="7.2" />
+
+When a slice publishes a message to an external endpoint that has sending failure rules, the endpoint's own
+`ConfigureSending(...)` or the global [`SendingFailure`](/guide/messaging/sending-error-handling) rules, the scaffold
+writes one more pending specification for the slice, in `{Slice}DeliveryFailure.cs`, bound to the slice as
+`{Slice} delivery failure`. Its class makes every send to that endpoint fail for each of its specifications, with the
+stubbed transport's `SimulateSendFailures` in `InitializeAsync` and `RestoreSends` in `DisposeAsync`, then arranges and
+acts as the slice's success specification does:
+
+```csharp
+// Every send to tcp://localhost:5997/ fails in these specifications (SimulateSendFailures), so the endpoint's
+// sending failure rules decide what becomes of BoxShipped:
+//   Exception is System.Exception:
+//     send attempt 1: Retry inline with a delay of 00:00:00.1000000
+//     send attempt 2: Retry inline with a delay of 00:00:00.2500000
+//     after that: move to error queue
+[BobcatFeature("Dispatch Box delivery failure")]
+[BobcatSlice(SliceType = typeof(DispatchBox))]
+public class dispatch_box_delivery_failure_specs(AppFixture app) : ShopFloorSpec(app), IAsyncLifetime
+{
+    private static readonly Uri Courier = new("tcp://localhost:5997/");
+
+    async ValueTask IAsyncLifetime.InitializeAsync()
+    {
+        await ResetAsync();
+        Host.SimulateSendFailures(Courier);
+    }
+
+    ValueTask IAsyncDisposable.DisposeAsync()
+    {
+        Host.RestoreSends(Courier);
+        return ValueTask.CompletedTask;
+    }
+
+    [BobcatSpec(Pending = true)]
+    public async Task box_shipped_cannot_be_delivered()
+    {
+        // TODO: assert what the rules cause once delivery fails -- the events or messages they record, or nothing at all
+
+        await WhenReceived(Specify<BoxSealed>());
+
+        ThenCaused<BoxDispatched>();
+        ThenMessageSent<DispatchBox>();
+
+        await ThenSendAttempts(Courier, 3);
+        await ThenNoOutgoingEnvelopesFor(Courier);
+    }
+}
+```
+
+It keeps the success's outcomes, except the messages that can't be delivered, and leaves what the rules cause, such as
+the event a `CustomAction` records, as the TODO. Then it checks the delivery itself with WolverineFx.Bobcat's
+[delivery steps](/guide/testing-with-bobcat): `ThenSendAttempts(uri, n)`, where `n` is the send attempt on which the
+rules stop retrying (discard, move to the error queue, run a custom action), and `ThenNoOutgoingEnvelopesFor(uri)`, so
+nothing is left in the outbox for that endpoint. When the rules never stop retrying, or match none of the failures a
+stubbed send raises, the endpoint's circuit breaker decides, so the count is a TODO instead; and an application with no
+message store has no outbox to check, which a comment says. The report names each rule and the API. The scaffold reads the rules
+the way `describe` lists them, from the host it builds and never starts, for every endpoint a message the model
+publishes is explicitly routed to (`PublishMessage<T>().To...()`). Nothing it writes turns on the durable outbox: the
+rules run in whatever sending agent the endpoint has, and whether it's durable is still your choice.
+
+#### A raw-JSON contract test per translation <Badge type="tip" text="7.2" />
+
+A translation's message comes from a system that isn't a Wolverine application, and when its listener reads every
+message as one type (`ReceiveRawJson<T>()` on Kafka or NATS, `DefaultIncomingMessage<T>()` on any transport), the wire
+format is a contract nothing in the Event Model states. The scaffold writes a pending contract test for each such
+translation, in `Contracts/RawJsonContracts.cs`: plain xUnit, skipped until you've checked the sample, with the
+sample JSON a literal in the test so the test documents the contract too:
+
+```csharp
+[Fact(Skip = "Pending: check the sample is what the Kitchen sends, then remove Skip")]
+public async Task the_kitchen_sends_recipe_stock_reported()
+{
+    const string sent = """
+        {
+          "recipeId": "0b8d2f3e-6a51-4c8e-9a47-1f2d3c4b5a69",
+          "portions": 5
+        }
+        """;
+
+    var received = await Listener("kafka://topic/recipe-stock").ReadRawMessageAsync<RecipeStockReported>(sent);
+
+    Assert.Equal(Guid.Parse("0b8d2f3e-6a51-4c8e-9a47-1f2d3c4b5a69"), received.RecipeId);
+    Assert.Equal(5, received.Portions);
+}
+```
+
+The sample is built from the model's example values for the message, in camel case as Wolverine's default
+System.Text.Json serializer reads them. A member the examples give no value gets its type's default and a
+`// TODO: what the Kitchen sends for ...` line, and with no values at all the assertions are a TODO. The test reads the
+sample from the running test host with the listener endpoint's `ReadRawMessageAsync<T>()`, through the endpoint's own
+envelope mapper, exactly as the listener would (see [reading a raw message as the listener would](/guide/messaging/transports/kafka#reading-a-raw-message-as-the-listener-would)).
+Kafka, RabbitMQ, Azure Service Bus, Amazon SQS and NATS endpoints read raw payloads that way. A listener on any other
+transport keeps its contract test, which then reads the sample with the endpoint's message type and serializer, with a
+TODO saying raw reading isn't supported there yet. To take a sample on through the handler as well, act with
+`WhenReceivedRaw(uri, json)` in a specification. The file is written once, and a later run adds the tests of new
+translations to it.
 
 ## Writing Specifications from a Board <Badge type="tip" text="7.0" />
 
@@ -1623,7 +1951,7 @@ dotnet run -- write-specs board.json --json             # the run as JSON, every
 | `--specs-out <dir>` | Where the specification files go; a sibling of `--out` named for the spec namespace by default |
 | `--specs-namespace <ns>` | The specifications' root namespace, which should be the spec project's name; `{namespace}.Specs` by default |
 | `--app-project <csproj>` | The application's `.csproj`, which the spec project references; the one `.csproj` in `--out` by default |
-| `--store marten\|polecat\|fisher` | The application's event store, which decides how the generated test host runs its async daemon |
+| `--store marten\|polecat\|fisher\|wolverine` | The application's event store, which decides how the generated test host runs its async daemon. `wolverine` <Badge type="tip" text="7.2" /> is for an application whose projections Wolverine runs (`UseWolverineManagedEventSubscriptionDistribution = true`): the test host then calls `RunWolverineInSoloMode()` and registers no store-side daemon, which Wolverine would refuse at start |
 | `--wolverine-version <v>`, `--bobcat-version <v>` | The package versions for a spec project this writes; the ones this package was built with by default |
 | `--single-definition` | The stubs carry one `EventModelDefinition` for the whole model rather than one per chapter |
 | `--strong-typed-ids` | The stubs give each aggregate a strong-typed identifier, so the specifications use those types |
@@ -1658,7 +1986,7 @@ A slice whose act is an HTTP request or a query gets a feature class over `Wolve
 
 | On the board | In the specification |
 | --- | --- |
-| A given event | `GivenEvents<Aggregate>(id, ...)` on the stream the model declares or the import inferred, `GivenEventsOn` for a second stream, and `.Tagged(...)` for the tag values a DCB event carries |
+| A given event | `GivenEvents<Aggregate>(id, ...)` on the stream the model declares or the import inferred, `GivenEventsOn` for a second stream, and `.Tagged(...)` for the tag values a DCB event carries. When the slice names its aggregates, its own stream is arranged first and is the act's, and a stream of any other aggregate is one it only reads: `GivenContext<Aggregate>(id, ...)` <Badge type="tip" text="7.2" />. Each event on an aggregate's stream comes from the aggregate's [Given vocabulary](#one-given-vocabulary-per-aggregate), `Created(theCart).With(x => x.Name, "Groceries")`, which `write-specs` writes in `Givens/` as `scaffold --pending-specs` does, keyed by the identity the model marks, and extends on a re-run <Badge type="tip" text="7.2" /> |
 | A `context` read model (the state the command decides against) | `GivenReadModel<T>(...)`, one per document or row |
 | A clock the source states | `GivenTheTimeIs(...)` or `GivenTheDateIs(...)` |
 | A tenant the source states | Every store step runs through `ForTenant("...")` |
@@ -1669,12 +1997,12 @@ A slice whose act is an HTTP request or a query gets a feature class over `Wolve
 | An inline `QUERY` of a read model | `WhenReading<T>` at the route `scaffold` writes for the query, one route value per parameter |
 | Time advancing | `WhenTimePasses(TimeSpan...)` for a duration; a named timer fires as `WhenScheduledMessagesAreExecuted()` |
 | A foreign event entering a translation slice | `WhenPublished(...)` |
-| An automation slice's example | The trigger event is received, `ThenMessageSent(command)` checks the command it issued, and the events are checked with `ThenCaused(...)` since the cascade appended them |
+| An automation slice's example | The trigger event is received, `ThenMessageSent(command)` checks the command it issued, and the events are checked with `ThenCaused(...)` since the cascade appended them. An example whose only outcomes are a refusal or nothing recorded is the command's own decision, so the command is the act, `WhenReceived(...)` <Badge type="tip" text="7.2" /> |
 | An emitted event | `ThenEvents(...)`, `ThenEventsOn<Aggregate>` per stream when the command decides against several, `ThenStreamIsStartedWithEvents` when the act starts the stream; `.Tagged(...)` for its tags; a `generated` field is left out of the partial and the comment says so |
 | A read model as one document | `ThenReadModel<T>(id, ...)` on the identity the example names, else on the key of the stream the test arranged or started (the one a single-stream view is keyed by, strong-typed or not); `ThenSingleReadModel<T>` only when the test has neither |
 | A list read model's `examples` rows | `ThenDocuments<T>(Expect.InAnyOrder(...))`: the rows are the whole answer, in any order; a source that marks them as a subset gets `Expect.Containing` |
 | `expectEmptyList` | `ThenNoReadModel<T>()` |
-| A refusal | `ThenRefusedWith(reason, ...)` naming the values the reason mentions; a validation refusal is `ThenValidationFails`; under an HTTP act a refusal naming nothing is `ThenRefusedWithProblem(...)` and a not-found is `ThenNotFound()` |
+| A refusal | `ThenRefusedWith(reason, ...)` naming the values the reason mentions; a validation refusal is `ThenValidationFails`; under an HTTP act a refusal naming nothing is `ThenRefusedWith(reason)` too, found in the 4xx `ProblemDetails`' detail or `errors`, unless the source says it is a `ProblemDetails` answer, which is `ThenRefusedWithProblem(...)` on its detail <Badge type="tip" text="7.2" />; a not-found is `ThenNotFound()` |
 | A caused message | `ThenMessageSent(...)` or `ThenMessageScheduled(...)` |
 | An accepted command that appends nothing | `ThenTheActSucceeded()` and `ThenNoEvents()` |
 | A consistency boundary the source states | `ThenTheConsistencyBoundaryIs(EventTagQuery.For(...))`, with `ThenAConcurrentEventWouldConflict` and `ThenAConcurrentEventWouldNotConflict` for the events it names |
@@ -1684,6 +2012,15 @@ A slice whose act is an HTTP request or a query gets a feature class over `Wolve
 
 A kind the writer has no form for is reported in the run's output, never guessed. The optional rule name a dcb.events
 or ESDM example carries is read but not yet written (JasperFx/bobcat#575).
+
+A chapter may share its name with one of its types, the chapter `Cart` beside the aggregate `Cart`
+<Badge type="tip" text="7.2" />. Its specifications go in `MyApp.Specs.Cart` and its stubs in `MyApp.Cart`, where a
+bare `Cart` would mean the namespace and not compile (CS0118). So, as [`scaffold`](#scaffolding-declared-slices)
+does, `write-specs` writes that type `global::`-qualified wherever a bare name would bind to the namespace: in every
+specification (`GivenEvents<global::MyApp.Cart.Cart>(...)`) and in another chapter's stubs and definition
+(`.Against<global::MyApp.Cart.Cart>()` in `MyApp.Checkout`). Inside `MyApp.Cart` itself a bare `Cart` is the type, so
+that chapter's own stubs and definition are unchanged, as is everything written for a board where no chapter collides.
+Statements a re-run merges into a definition that already exists are written by Bobcat and are not qualified.
 
 ### Guesses the compiled model still marks <Badge type="tip" text="7.0" />
 

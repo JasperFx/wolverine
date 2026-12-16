@@ -5,9 +5,6 @@
         <PackageId>WolverineFx.Postgresql</PackageId>
         <GenerateAssemblyProductAttribute>false</GenerateAssemblyProductAttribute>
         <GenerateAssemblyCopyrightAttribute>false</GenerateAssemblyCopyrightAttribute>
-        <GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
-        <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
-        <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
         <!--
           AOT-compatible (#2746). Two reflective sites suppressed:
           - PostgresqlMessageStore ctor: typeof(DatabaseSagaSchema<,>)

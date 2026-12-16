@@ -87,6 +87,7 @@ public partial class WolverineScenario
     /// <paramref name="by" />, a service's <c>ServiceName</c>, when given. Judged whether or not the act failed: the
     /// failure is the story.
     /// </summary>
+    [StepText("{T} is dead-lettered")]
     public void ThenDeadLettered<T>(string? by = null)
     {
         using var step = ScenarioRecorder.Step("Then", deadLetteredText<T>(by, null));
@@ -99,6 +100,7 @@ public partial class WolverineScenario
     /// <c>compensation-saga-missing</c>). The tag is read back from that service's dead-letter storage, where it is a
     /// column of its own.
     /// </summary>
+    [StepText("{T} is dead-lettered by {by}, tagged \"{tagged}\"")]
     public Task ThenDeadLettered<T>(string? by, string tagged)
     {
         ArgumentNullException.ThrowIfNull(tagged);
@@ -129,6 +131,7 @@ public partial class WolverineScenario
     /// because of a <typeparamref name="TException" /> or a subclass. Reads
     /// "PaymentReceived is dead-lettered by fulfillment for UnknownSagaException".
     /// </summary>
+    [StepText("{T} is dead-lettered for {TException}")]
     public void ThenDeadLettered<T, TException>(string? by = null) where TException : Exception
     {
         using var step = ScenarioRecorder.Step("Then", deadLetteredText<T>(by, null) + $" for {nameOf(typeof(TException))}");
@@ -141,7 +144,7 @@ public partial class WolverineScenario
             nameOf(typeof(TException)));
         messageFact(match is not null,
             $"Expected the dead-lettered {nameOf(typeof(T))} to have failed with {nameOf(typeof(TException))}, but it failed with " +
-            $"{string.Join(", ", exceptions.Select(x => x is null ? "nothing recorded" : $"{x.GetType().Name}: {x.Message}"))}.");
+            $"{string.Join(", ", exceptions.Select(x => x is null ? "nothing recorded" : ExceptionChain.Describe(x)))}.");
     }
 
     private static string deadLetteredText<T>(string? by, string? tagged)
@@ -177,6 +180,7 @@ public partial class WolverineScenario
     }
 
     /// <summary>GH-5553. No <typeparamref name="T" /> was dead-lettered while the act ran, by <paramref name="by" /> when given.</summary>
+    [StepText("no {T} is dead-lettered")]
     public void ThenNotDeadLettered<T>(string? by = null)
     {
         using var step = ScenarioRecorder.Step("Then", $"no {nameOf(typeof(T))} is dead-lettered{(by is null ? "" : $" by {by}")}");
@@ -196,6 +200,7 @@ public partial class WolverineScenario
     /// GH-5553. A <typeparamref name="T" /> was handled successfully by <paramref name="by" />, a service's
     /// <c>ServiceName</c>: "Fault&lt;CheckStock&gt; is handled by orders". Judged whether or not the act failed.
     /// </summary>
+    [StepText("{T} is handled by {by}")]
     public void ThenHandled<T>(string by)
     {
         var service = by;
@@ -219,6 +224,7 @@ public partial class WolverineScenario
     }
 
     /// <summary>GH-5553. No <typeparamref name="T" /> was handled by <paramref name="by" />, a service's <c>ServiceName</c>: no execution of it even started there.</summary>
+    [StepText("no {T} is handled by {by}")]
     public void ThenNotHandled<T>(string by)
     {
         var service = by;
@@ -234,6 +240,7 @@ public partial class WolverineScenario
     /// GH-5556. A <typeparamref name="T" /> was attempted exactly <paramref name="count" /> times -- by
     /// <paramref name="by" /> when given -- counting the first attempt and every retry. Judged whether or not the act failed.
     /// </summary>
+    [StepText("{T} is attempted {count} times")]
     public void ThenAttempted<T>(int count, string? by = null)
     {
         using var step = ScenarioRecorder.Step("Then", $"{nameOf(typeof(T))} is attempted {times(count)}{(by is null ? "" : $" by {by}")}");
@@ -265,6 +272,7 @@ public partial class WolverineScenario
     /// successfully: an execution of it completed for an envelope carrying that saga id. Judged whether or not the act
     /// failed.
     /// </summary>
+    [StepText("the {TSaga} saga {sagaId} handles {TMessage}")]
     public void ThenTheSagaHandled<TSaga, TMessage>(object sagaId) where TSaga : Saga
     {
         using var step = ScenarioRecorder.Step("Then",
@@ -295,6 +303,7 @@ public partial class WolverineScenario
     /// GH-4484, folded into GH-5553. Every <typeparamref name="T" /> sent while the act ran carried the group id
     /// <paramref name="groupId" />: what partitioned messaging, or <c>UseInferredMessageGrouping()</c>, assigned it.
     /// </summary>
+    [StepText("{T} is grouped by {groupId}")]
     public void ThenGroupedBy<T>(object groupId)
     {
         using var step = ScenarioRecorder.Step("Then", $"{nameOf(typeof(T))} is grouped by {ScenarioValues.Format(groupId)}");
@@ -329,6 +338,7 @@ public partial class WolverineScenario
     /// before it sends anything else: the faults written with the dead letter stay in its outbox. Reads
     /// "inventory crashes right after its next dead-letter move commits".
     /// </summary>
+    [StepText("{service} crashes right after its next dead-letter move commits")]
     public void GivenTheServiceCrashesAfterItsNextDeadLetter(string service)
     {
         var text = $"{service} crashes right after its next dead-letter move commits";
@@ -344,6 +354,7 @@ public partial class WolverineScenario
     /// is released and recovered, as it is for a node that went away. The new act: it waits until every fault the crash
     /// left behind has been handled. Reads "inventory restarts and recovers its outbox".
     /// </summary>
+    [StepText("{service} restarts and recovers its outbox")]
     public Task WhenTheServiceRestarts(string service)
     {
         var text = $"{service} restarts and recovers its outbox";
@@ -364,6 +375,7 @@ public partial class WolverineScenario
     /// ran, so its transaction rolls back with everything written in it. The act then waits until that service has
     /// handed the message back to its inbox. Reads "the next dead-letter move in inventory fails and rolls back".
     /// </summary>
+    [StepText("the next dead-letter move in {service} fails and rolls back")]
     public void GivenTheNextDeadLetterMoveFails(string service)
     {
         var text = $"the next dead-letter move in {service} fails and rolls back";
@@ -381,6 +393,7 @@ public partial class WolverineScenario
     /// first -- once, or on every attempt -- so saving the compensated saga meets a concurrency conflict. Reads
     /// "another message saves the Order saga #OrderId while it is being compensated, once".
     /// </summary>
+    [StepText("another message saves the {TSaga} saga {sagaId} while it is being compensated, once", Keyword = "Given")]
     public void WhileCompensatingTheSagaIsChanged<TSaga>(object sagaId, bool onEveryAttempt = false) where TSaga : Saga
     {
         var text = $"another message saves the {nameOf(typeof(TSaga))} saga {ScenarioValues.Format(sagaId)} while it is being compensated" +
@@ -408,6 +421,7 @@ public partial class WolverineScenario
     /// "another message appends ItemsReserved to the OrderFulfillment saga #OrderFulfillmentId's stream while it is being
     /// compensated, once".
     /// </summary>
+    [StepText("another message appends {event} to the {TSaga} saga {sagaId}'s stream while it is being compensated, once", Keyword = "Given")]
     public void WhileCompensatingAnotherMessageAppends<TSaga>(object sagaId, object @event, bool onEveryAttempt = false)
         where TSaga : EventSourcedSaga
     {
@@ -434,6 +448,7 @@ public partial class WolverineScenario
     /// message completes it, so compensation finds no saga. Reads
     /// "while the Order saga #OrderId is about to be compensated, another message completes it".
     /// </summary>
+    [StepText("while the {TSaga} saga {sagaId} is about to be compensated, another message completes it", Keyword = "Given")]
     public void WhileCompensatingTheSagaIsCompleted<TSaga>(object sagaId) where TSaga : Saga
     {
         var text = $"while the {nameOf(typeof(TSaga))} saga {ScenarioValues.Format(sagaId)} is about to be compensated, another message completes it";
@@ -458,6 +473,7 @@ public partial class WolverineScenario
     /// durable outbox of the service named <paramref name="by" />: written, not sent yet. Reads
     /// "a Fault&lt;ReserveInventory&gt; to orders waits in inventory's outbox".
     /// </summary>
+    [StepText("a {T} to {to} waits in {by}'s outbox")]
     public Task ThenWaitingInTheOutbox<T>(string by, string to)
     {
         var text = $"{withArticle(nameOf(typeof(T)))} to {to} waits in {by}'s outbox";
@@ -481,6 +497,7 @@ public partial class WolverineScenario
     /// <paramref name="by" />, once what it was sending has been sent. Reads
     /// "no Fault&lt;ReserveInventory&gt; waits in inventory's outbox".
     /// </summary>
+    [StepText("no {T} waits in {by}'s outbox")]
     public Task ThenNothingWaitingInTheOutbox<T>(string by)
     {
         var text = $"no {nameOf(typeof(T))} waits in {by}'s outbox";
@@ -500,6 +517,7 @@ public partial class WolverineScenario
     /// GH-5554. The <typeparamref name="T" /> is still in the durable inbox of the service named <paramref name="by" />,
     /// neither handled nor dead-lettered, so it will be tried again. Reads "ReserveInventory is still in inventory's inbox".
     /// </summary>
+    [StepText("{T} is still in {by}'s inbox")]
     public Task ThenStillInTheInbox<T>(string by)
     {
         var text = $"{nameOf(typeof(T))} is still in {by}'s inbox";

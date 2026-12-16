@@ -11,13 +11,18 @@ using JasperFx.Resources;
 using JasperFx.RuntimeCompiler;
 using Marten;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Shouldly;
 using Wolverine.Configuration.EventModeling.Scaffolding;
 using Wolverine.Http;
 using Wolverine.Marten;
+using Wolverine.Tracking;
 
 namespace Wolverine.Bobcat.EventModel.Tests.GoldenScaffold;
 
@@ -110,7 +115,10 @@ public class ScaffoldedShopFloor : IAsyncLifetime
             WolverineHttp = true,
             ImplicitUsings = true,
             MultiStreamProjectionBase = "Marten.Events.Projections.MultiStreamProjection",
-            StreamIdentity = StreamIdentity.AsGuid
+            StreamIdentity = StreamIdentity.AsGuid,
+            // What ScaffoldCommand reads off the host: Marten, with Marten.AspNetCore through WolverineFx.Http.Marten
+            EventStore = "marten",
+            StoreAspNetCoreReferenced = true
         });
 
         // As ScaffoldCommand writes the plan: new files, Apply methods inserted, handlers appended
@@ -132,6 +140,13 @@ public class ScaffoldedShopFloor : IAsyncLifetime
             }
         }
 
+        // GH-6685: the application's host as ScaffoldCommand has it, built from the pristine ShopFloorHost and never started
+        using var unstarted = Host.CreateDefaultBuilder().UseWolverine(opts =>
+        {
+            pristine.GetType("ShopFloor.ShopFloorHost", true)!.GetMethod("Configure")!.Invoke(null, [opts]);
+            opts.Discovery.DisableConventionalDiscovery();
+        }).Build();
+
         var specs = new PendingSpecScaffolder().Scaffold(new PendingSpecRequest
         {
             Model = model,
@@ -143,7 +158,12 @@ public class ScaffoldedShopFloor : IAsyncLifetime
             Store = "marten",
             StreamIdentity = StreamIdentity.AsGuid,
             // What ScaffoldCommand reads off the host: the kitchen's listener
-            ExternalTransports = ["TCP Sockets"]
+            ExternalTransports = ["TCP Sockets"],
+            // GH-6685: and, as ScaffoldCommand reads them off the host built but never started, the courier's sending
+            // failure rule and the kitchen's raw-JSON listener
+            SendingFailureRoutes = ScaffoldCommand.SendingFailureRoutesOf(unstarted.GetRuntime(),
+                model.Slices.SelectMany(x => x.PublishedMessages).Select(resolve).OfType<Type>()),
+            RawJsonListeners = ScaffoldCommand.RawJsonListenersOf(unstarted.GetRuntime().Options)
         });
 
         Notices = plan.Notices.Concat(specs.Notices).ToList();
@@ -355,11 +375,11 @@ public class GoldenScaffoldHostTests : IClassFixture<ScaffoldedShopFloor>, IAsyn
             compiled.AddRange(assembly.GeneratedTypes.Select(x => x.TypeName));
         });
 
-        // The five endpoints and the five message handlers the scaffold wrote, each compiled
+        // The six endpoints and the five message handlers the scaffold wrote, each compiled
         var names = string.Join(", ", compiled);
         foreach (var expected in new[]
                  {
-                     "open_box", "pack_meal", "unpack_meal", "seal_box", "boxes_boxId", "RecipeStockReported", "BoxSealed", "DispatchBox",
+                     "open_box", "pack_meal", "unpack_meal", "seal_box", "relabel_box", "boxes_boxId", "RecipeStockReported", "BoxSealed", "DispatchBox",
                      "RecipeRetired", "SwapMeal"
                  })
         {
@@ -394,6 +414,61 @@ public class GoldenScaffoldHostTests : IClassFixture<ScaffoldedShopFloor>, IAsyn
         source.ShouldNotBeNull();
         source.ShouldContain("recipeStock", Case.Sensitive, source);
         source.ShouldNotMatch(@"recipeStock\s*(==|is)\s*null", source);
+    }
+
+    [Fact]
+    public async Task the_streamed_view_query_is_a_404_for_a_box_that_does_not_exist()
+    {
+        // GH-6649: StreamAggregate<BoxContents> streams the view straight from Marten, and answers 404 for an unknown stream
+        _shop.Snapshot.ShouldContain("public static StreamAggregate<BoxContents> Get(Guid boxId, IDocumentSession session) => new(session, boxId);");
+
+        await _host.Scenario(x =>
+        {
+            x.Get.Url($"/api/boxes/{Guid.NewGuid()}");
+            x.StatusCodeShouldBe(404);
+        });
+    }
+
+    [Fact]
+    public void an_endpoint_returning_events_to_append_first_is_a_204_without_empty_response()
+    {
+        // GH-6649 (GH-6647): the scaffold writes no [EmptyResponse] where Wolverine.HTTP infers no body by itself
+        var relabel = _shop.Files.Single(x => x.Path == "ShopFloor/Boxes/RelabelBox.cs").Content;
+        relabel.ShouldContain("public static EventsToAppend Post(RelabelBox command, [WriteModel] Box box)");
+        relabel.ShouldNotContain("[EmptyResponse]");
+
+        var endpoint = _host.Services.GetServices<EndpointDataSource>().SelectMany(x => x.Endpoints).OfType<RouteEndpoint>()
+            .Single(x => x.RoutePattern.RawText == "/api/relabel-box");
+        var produces = endpoint.Metadata.OfType<IProducesResponseTypeMetadata>().ToArray();
+        produces.ShouldContain(x => x.StatusCode == 204);
+        produces.ShouldNotContain(x => x.StatusCode == 200);
+    }
+
+    [Fact]
+    public void the_streamed_view_query_is_described_as_the_view_and_a_404()
+    {
+        // GH-6649: what OpenAPI reads -- a 200 with BoxContents' schema as JSON, and the 404
+        var endpoint = _host.Services.GetServices<EndpointDataSource>().SelectMany(x => x.Endpoints).OfType<RouteEndpoint>()
+            .Single(x => x.RoutePattern.RawText == "/api/boxes/{boxId}");
+        var produces = endpoint.Metadata.OfType<IProducesResponseTypeMetadata>().ToArray();
+
+        produces.ShouldContain(x => x.StatusCode == 200 && x.Type == _shop.App.GetType("ShopFloor.Boxes.BoxContents", true) &&
+                                    x.ContentTypes.Contains("application/json"));
+        produces.ShouldContain(x => x.StatusCode == 404);
+    }
+
+    [Fact]
+    public void a_scaffolded_validate_is_a_pure_function_yielding_nothing_until_its_rules_are_written()
+    {
+        // GH-6649: IEnumerable<string>, one yield per declared refusal behind a guard that is false until the rule is written,
+        // so the pending unit tests can call it directly
+        var endpoint = _shop.App.GetType("ShopFloor.Boxes.SealBoxEndpoint", true)!;
+        var validate = endpoint.GetMethod("Validate")!;
+        validate.ReturnType.ShouldBe(typeof(IEnumerable<string>));
+
+        var command = Activator.CreateInstance(_shop.App.GetType("ShopFloor.Boxes.SealBox", true)!, Guid.NewGuid())!;
+        var box = Activator.CreateInstance(_shop.App.GetType("ShopFloor.Boxes.Box", true)!)!;
+        ((IEnumerable<string>)validate.Invoke(null, [command, box])!).ShouldBeEmpty();
     }
 
     [Fact]

@@ -8,6 +8,9 @@ using JasperFx.Descriptors;
 using JasperFx.Events.EventModeling;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Wolverine.ErrorHandling;
+using Wolverine.Runtime;
+using Wolverine.Tracking;
 
 namespace Wolverine.Configuration.EventModeling.Scaffolding;
 
@@ -49,6 +52,10 @@ public class ScaffoldInput : NetCoreInput
     [Description("With --pending-specs: root namespace of the specifications, which should be the spec project's name; defaults to '<namespace>.Specs'. Each chapter folder adds a segment")]
     [FlagAlias("specs-namespace", true)]
     public string? SpecsNamespaceFlag { get; set; }
+
+    [Description("The shape of the aggregates and views the scaffold declares itself: 'mutable' (the default) for classes with void Apply methods, or 'immutable' for records built by a static Create and folded by Apply methods that return a new instance with a with expression. Overrides [assembly: ScaffoldDocuments(...)]")]
+    [FlagAlias("documents", true)]
+    public string? DocumentsFlag { get; set; }
 }
 
 /// <summary>
@@ -149,7 +156,27 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
             }
 
             var options = host.Services.GetRequiredService<WolverineOptions>();
-            var output = (input.OutputFlag.IsNotEmpty() ? input.OutputFlag! : Directory.GetCurrentDirectory()).ToFullPath();
+
+            // GH-6649: --documents, else the application's [assembly: ScaffoldDocuments(...)], else mutable
+            ScaffoldDocuments? documents = null;
+            if (input.DocumentsFlag.IsNotEmpty())
+            {
+                if (!Enum.TryParse<ScaffoldDocuments>(input.DocumentsFlag, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+                {
+                    Console.WriteLine($"--documents takes 'mutable' or 'immutable', not '{input.DocumentsFlag}'. Nothing was written.");
+                    return false;
+                }
+
+                documents = parsed;
+            }
+            else
+            {
+                documents = options.ApplicationAssembly?.GetCustomAttribute<ScaffoldDocumentsAttribute>()?.Documents;
+            }
+
+            var eventStore = EventStoreOf(host.Services);
+
+            var output =(input.OutputFlag.IsNotEmpty() ? input.OutputFlag! : Directory.GetCurrentDirectory()).ToFullPath();
             var rootNamespace = input.NamespaceFlag.IsNotEmpty()
                 ? input.NamespaceFlag!
                 : options.ApplicationAssembly?.GetName().Name ?? "App";
@@ -173,7 +200,11 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                 WolverineHttp = wolverineHttp,
                 StrongTypedIds = input.StrongTypedIdsFlag,
                 RegisteredTagTypes = RegisteredTagTypesOf(host.Services),
-                StreamIdentity = streamIdentity
+                StreamIdentity = streamIdentity,
+                ForwardsEventsOnCommit = ForwardsEventsOnCommitOf(host.Services),
+                Documents = documents,
+                EventStore = eventStore,
+                StoreAspNetCoreReferenced = eventStore is null ? null : StoreAspNetCoreReferenced(eventStore)
             });
 
             // What only writing the files finds out, reported like any other notice
@@ -230,7 +261,11 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                 }
             }
 
-            var report = plan with { Notices = plan.Notices.Concat(found).ToList() };
+            // GH-6682: advice for each declared delivery guarantee or ordering the configuration does not meet
+            var report = plan with
+            {
+                Notices = plan.Notices.Concat(found).Concat(ScaffoldDeliveryNotices.For(model)).ToList()
+            };
 
             if (pendingSpecs is not null)
             {
@@ -247,6 +282,10 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                     WolverineHttp = wolverineHttp,
                     Store = StoreOf(host.Services),
                     ExternalTransports = ExternalTransportsOf(options),
+                    // GH-6685: what the delivery failure specifications and the raw-JSON contract tests are written for
+                    SendingFailureRoutes = SendingFailureRoutesOf(host.Services.GetRequiredService<IWolverineRuntime>(),
+                        model.Slices.SelectMany(x => x.PublishedMessages).Select(resolveType).OfType<Type>()),
+                    RawJsonListeners = RawJsonListenersOf(options),
                     StreamIdentity = streamIdentity,
                     DryRun = input.DryRunFlag
                 });
@@ -495,6 +534,110 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
         return names;
     }
 
+    /// <summary>
+    ///     GH-6685. Every external endpoint one of <paramref name="messageTypes" /> is explicitly published to
+    ///     (<c>PublishMessage&lt;T&gt;().To...()</c>) that has sending failure rules: its own from <c>ConfigureSending(...)</c>,
+    ///     or the global <see cref="WolverineOptions.SendingFailure" />. The host is never started: each such endpoint is
+    ///     compiled, which applies its delayed configuration -- <c>ConfigureSending(...)</c> is one -- without building a
+    ///     sender or connecting to anything.
+    /// </summary>
+    internal static IReadOnlyList<SendingFailureRoute> SendingFailureRoutesOf(IWolverineRuntime runtime, IEnumerable<Type> messageTypes)
+    {
+        var types = messageTypes.Distinct().ToList();
+        var routes = new List<SendingFailureRoute>();
+        if (types.Count == 0) return routes;
+
+        var options = runtime.Options;
+        foreach (var transport in options.Transports)
+        {
+            if (transport.Protocol is "local" or "stub") continue;
+
+            foreach (var endpoint in transport.Endpoints().Where(x => x.Role == EndpointRole.Application).ToArray())
+            {
+                var published = types.Where(endpoint.ShouldSendMessage).ToList();
+                if (published.Count == 0) continue;
+
+                try
+                {
+                    endpoint.Compile(runtime);
+                }
+                catch (Exception)
+                {
+                    // What the endpoint declared before it compiles is all there is to read
+                }
+
+                var own = endpoint.SendingFailure is { HasAnyRules: true } policies ? policies : null;
+                var global = options.SendingFailure.HasAnyRules ? options.SendingFailure : null;
+                if (own is null && global is null) continue;
+
+                var rules = new List<string>();
+                if (own is not null) rules.AddRange(WolverineSystemPart.SendingFailureLines(own));
+                if (global is not null) rules.AddRange(WolverineSystemPart.SendingFailureLines(global).Select(x => "Globally, " + x));
+
+                var combined = own is null ? global! : global is null ? own : own.CombineWith(global);
+                var attempts = SendAttemptsWhenEverySendFails(combined, endpoint.Uri);
+
+                routes.AddRange(published.Select(type =>
+                    new SendingFailureRoute(type.FullName ?? type.Name, endpoint.Uri, endpoint.EndpointName, own is not null, rules)
+                    {
+                        SendAttempts = attempts
+                    }));
+            }
+        }
+
+        return routes;
+    }
+
+    /// <summary>
+    ///     GH-6685. How many sends of one message the rules make when every send fails, as a stubbed endpoint's
+    ///     <c>SimulateSendFailures</c> makes them: the attempt whose continuation is anything but another try. Null when a
+    ///     failure matches no rule, or the rules keep retrying.
+    /// </summary>
+    internal static int? SendAttemptsWhenEverySendFails(SendingFailurePolicies policies, Uri destination)
+    {
+        var exception = new SimulatedSendFailureException(destination);
+        for (var attempt = 1; attempt <= 25; attempt++)
+        {
+            var envelope = new Envelope { Destination = destination, SendAttempts = attempt };
+            switch (policies.DetermineAction(exception, envelope))
+            {
+                case null:
+                    return null;
+                case RetryInlineContinuation or ScheduledRetryContinuation or RequeueContinuation:
+                    continue;
+                default:
+                    return attempt;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    ///     GH-6685. Every listener that reads each message it receives as one type, whatever envelope it lacks:
+    ///     <c>ReceiveRawJson&lt;T&gt;()</c> on Kafka and NATS, or <c>DefaultIncomingMessage&lt;T&gt;()</c> on any transport,
+    ///     with the external system it is declared to receive from.
+    /// </summary>
+    internal static IReadOnlyList<RawJsonListener> RawJsonListenersOf(WolverineOptions options)
+    {
+        var listeners = new List<RawJsonListener>();
+        foreach (var transport in options.Transports)
+        {
+            if (transport.Protocol is "local" or "stub") continue;
+
+            foreach (var endpoint in transport.Endpoints())
+            {
+                if (!endpoint.IsListener || endpoint.MessageType is not { } type) continue;
+                listeners.Add(new RawJsonListener(type.FullName ?? type.Name, endpoint.Uri, endpoint.ExternalSystemName)
+                {
+                    SupportsRawMessageReading = endpoint.SupportsRawMessageReading
+                });
+            }
+        }
+
+        return listeners;
+    }
+
     // GH-4975: Wolverine.Http registers its Event Model source in AddWolverineHttp(), and the source only
     // describes anything once MapWolverineEndpoints() has built the endpoint graph -- which a host built for
     // a command has done, because Program.cs maps its endpoints before it hands over to the command line
@@ -515,12 +658,36 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
         }
     }
 
+    /// <summary>
+    ///     Whether the application's event store integrations forward appended events to Wolverine handlers after
+    ///     commit: true when any of them does, false when there are some and none does, null when the host registers
+    ///     none (no event store integration, so nothing to say).
+    /// </summary>
+    internal static bool? ForwardsEventsOnCommitOf(IServiceProvider services)
+    {
+        var integrations = services.GetServices<IWolverineExtension>()
+            .OfType<Wolverine.Persistence.EventSourcing.Forwarding.IEventForwarding>()
+            .ToList();
+
+        return integrations.Count == 0 ? null : integrations.Any(x => x.ForwardsEventsOnCommit);
+    }
+
     // GH-6009: the store decides how the spec project's test host runs the async daemon, as write-specs --store does.
     // GH-6605: "wolverine" when Wolverine runs the store's projections as agents, so the fixture names no store-side
     // daemon (MartenDaemonModeIsSolo() would shadow Wolverine's coordinator, and the host is refused at start)
     internal static string? StoreOf(IServiceProvider services)
     {
-        var store = services.GetServices<JasperFx.Events.IEventStore>().FirstOrDefault()?.GetType().Assembly.GetName().Name switch
+        var store = EventStoreOf(services);
+
+        // Registered only under UseWolverineManagedEventSubscriptionDistribution, and asked without building anything
+        return store is not null && services.GetService<IServiceProviderIsService>()?.IsService(typeof(Wolverine.Runtime.Agents.IEventSubscriptionAgentFamily)) == true
+            ? "wolverine"
+            : store;
+    }
+
+    /// <summary>GH-6649. The host's event store -- <c>marten</c>, <c>polecat</c> or <c>fisher</c> -- or null when it has none of them.</summary>
+    internal static string? EventStoreOf(IServiceProvider services)
+        => services.GetServices<JasperFx.Events.IEventStore>().FirstOrDefault()?.GetType().Assembly.GetName().Name switch
         {
             "Marten" => "marten",
             "Polecat" => "polecat",
@@ -528,10 +695,31 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
             _ => null
         };
 
-        // Registered only under UseWolverineManagedEventSubscriptionDistribution, and asked without building anything
-        return store is not null && services.GetService<IServiceProviderIsService>()?.IsService(typeof(Wolverine.Runtime.Agents.IEventSubscriptionAgentFamily)) == true
-            ? "wolverine"
-            : store;
+    /// <summary>
+    ///     GH-6649. Does the application reference the store's ASP.NET Core package, which holds the
+    ///     <c>StreamAggregate&lt;T&gt;</c> a scaffolded query streams its view with? WolverineFx.Http.Marten brings
+    ///     Marten.AspNetCore; Polecat.AspNetCore and Fisher.AspNetCore are referenced by the application itself.
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2057", Justification = "CLI scaffold path; never dispatch.")]
+    internal static bool StoreAspNetCoreReferenced(string store)
+    {
+        var package = store switch
+        {
+            "marten" => "Marten.AspNetCore",
+            "polecat" => "Polecat.AspNetCore",
+            "fisher" => "Fisher.AspNetCore",
+            _ => null
+        };
+        if (package is null) return false;
+
+        try
+        {
+            return Type.GetType($"{package}.StreamAggregate`1, {package}", false) is not null;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     // GH-6531: how the host's event store keys its streams, so a stream nothing else names an identity for is keyed the

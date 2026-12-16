@@ -56,9 +56,12 @@ public class DeclaredIdentityTests
         var code = generate(EventModelersJsonReader.Read(ValuelessConfig));
 
         code.ShouldContain("var theAuthorityLimit = Guid.CreateVersion7();");
-        code.ShouldContain("Specify<LimitRequested>().With(x => x.AuthorityLimitId, theAuthorityLimit)");
+        // GH-6685: the given sets the identity through its Given factory
+        code.ShouldContain("RequestedLimit(theAuthorityLimit)");
+        code.ShouldContain("Specifications.Specify<LimitRequested>().With(x => x.AuthorityLimitId, authorityLimit)");
+        // GH-6669: the export's chapter GrantLimit is the namespace Limits.Specs.GrantLimit, so the command is named through global::
         EmlangSpecWriterTests.unindented(code).ShouldContain(EmlangSpecWriterTests.unindented("""
-            Specify<GrantLimit>()
+            Specify<global::Limits.GrantLimit.GrantLimit>()
                 .With(x => x.Amount, 500m)
                 .With(x => x.AuthorityLimitId, theAuthorityLimit)
             """));
@@ -81,7 +84,7 @@ public class DeclaredIdentityTests
             """));
 
         code.ShouldContain("var theCart = Guid.CreateVersion7();");
-        code.ShouldContain("await GivenEvents<Cart>(theCart, Specify<CartCleared>().With(x => x.AggregateId, theCart));");
+        code.ShouldContain("await GivenEvents<Cart>(theCart, Cleared(theCart));");
     }
 
     [Fact]
@@ -111,7 +114,7 @@ public class DeclaredIdentityTests
             """));
 
         code.ShouldContain("var theOrder = Guid.CreateVersion7();");
-        code.ShouldContain("await GivenEvents<Order>(theOrder, Specify<OrderPlaced>().With(x => x.OrderId, theOrder));");
+        code.ShouldContain("await GivenEvents<Order>(theOrder, Placed(theOrder));");
         code.ShouldContain("await WhenReceived(Specify<PlaceOrder>().With(x => x.Id, theOrder));");
         code.ShouldNotContain("GivenEvents<Admin>");
         code.ShouldNotContain("TODO: the model names no");

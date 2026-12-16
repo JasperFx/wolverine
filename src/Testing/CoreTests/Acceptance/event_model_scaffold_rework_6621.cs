@@ -44,7 +44,8 @@ public class event_model_scaffold_rework_6621
         var code = codeOf(plan(declared(m => m.Command<Checkout6621>().TriggeredBy(TriggerKind.MessageHandler)
             .Against("Pantry6621").Emits<CheckedOut6621>())), "Features", "Pantry6621.cs");
 
-        code.ShouldContain("public void Apply(CheckedOut6621 e) => throw new NotImplementedException(\"TODO: Pantry6621.Apply(CheckedOut6621)\");");
+        // GH-6649: CheckedOut6621 carries nothing but the stream's id, so the parameter is a discard
+        code.ShouldContain("public void Apply(CheckedOut6621 _) => throw new NotImplementedException(\"TODO: Pantry6621.Apply(CheckedOut6621)\");");
         code.ShouldNotContain("// TODO: fold");
     }
 
@@ -62,7 +63,7 @@ public class event_model_scaffold_rework_6621
 
         // The guard, and the body's shape in its exception
         code.ShouldContain("var theBasketIsEmpty = false;   // TODO: when is \"The basket is empty\" true?");
-        ScaffoldCompilation.Unwrapped(code).ShouldContain("TODO: Checkout6621 -- return new CheckedOut6621(...); or null to record nothing");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("TODO: Checkout6621 -- return new CheckedOut6621(...);\")");
     }
 
     [Fact]
@@ -89,12 +90,13 @@ public class event_model_scaffold_rework_6621
         var failing = plan(declared(m => m.Command<Checkout6621>().TriggeredBy(TriggerKind.MessageHandler)
             .Against<Basket6621>().Emits<CheckedOut6621>().Emits<CheckoutFailed6621>()));
         ScaffoldCompilation.Unwrapped(failing.Files.Single().Code)
-            .ShouldContain("TODO: Checkout6621 -- return new EventsToAppend { new CheckedOut6621(...) }; CheckoutFailed6621 instead when it fails");
+            .ShouldContain("TODO: Checkout6621 -- var events = new EventsToAppend(); events += new CheckedOut6621(...); return events; CheckoutFailed6621 instead when it fails");
 
         var succeeding = plan(declared(m => m.Command<AddToBasket6621>().TriggeredBy(TriggerKind.MessageHandler)
             .Against<Basket6621>().Emits<Basket6621Created>().Emits<AddedToBasket6621>()));
         var code = ScaffoldCompilation.Unwrapped(succeeding.Files.Single().Code);
-        code.ShouldContain("return new EventsToAppend { new Basket6621Created(...), new AddedToBasket6621(...) };\");");
+        // GH-6649: events += new X(...), one line per event, rather than nested constructor calls in an initializer
+        code.ShouldContain("var events = new EventsToAppend(); events += new Basket6621Created(...); events += new AddedToBasket6621(...); return events;\");");
         code.ShouldNotContain("when it fails");
     }
 
@@ -105,7 +107,8 @@ public class event_model_scaffold_rework_6621
             .Against<Basket6621>().Emits<CheckedOut6621>().Emits<AddedToBasket6621>().Publishes<RestockShelf6621>())).Files.Single().Code);
 
         code.ShouldContain(
-            "return (new EventsToAppend { new CheckedOut6621(...), new AddedToBasket6621(...) }, new OutgoingMessages { new RestockShelf6621(...) });");
+            "var events = new EventsToAppend(); events += new CheckedOut6621(...); events += new AddedToBasket6621(...); " +
+            "return (events, new OutgoingMessages { new RestockShelf6621(...) });");
     }
 
     // ------------------------------------------------------------------ stream starts
@@ -239,7 +242,18 @@ public class event_model_scaffold_rework_6621
 
         var code = codeOf(result, "Features", "StockReported6621.cs");
         code.ShouldContain("public static class StockReported6621Handler");
-        code.ShouldContain("public static StockAdjusted6621? Handle(StockReported6621 command, [WriteModel] Stock6621 stock6621)");
+        // GH-6649 (GH-6648): it records the report as reported, so it appends without loading the Stock6621
+        code.ShouldContain("public static AppendEvents<Stock6621> Handle(StockReported6621 command)");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain(
+            "return Storage.AppendEvents<Stock6621>(command.Stock6621Id, new StockAdjusted6621(...));");
+        code.ShouldNotContain("[WriteModel] Stock6621 stock6621");
+        ScaffoldCompilation.Errors(result.Files.Where(x => x.InsertInto is null)).ShouldBeEmpty();
+
+        // A refusal is a decision on the aggregate's state, so a translation that declares one keeps its [WriteModel]
+        var refusing = codeOf(plan(declared(m => m.Translation("Stock Reported 6621").Command<StockReported6621>()
+            .TriggeredBy("The warehouse reports", TriggerKind.External)
+            .Against<Stock6621>().Emits<StockAdjusted6621>().Refuses("The stock is closed"))), "Features", "StockReported6621.cs");
+        refusing.ShouldContain("public static StockAdjusted6621 Handle(StockReported6621 command, [WriteModel] Stock6621 stock6621)");
 
         var listener = result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.TranslationListener);
         // GH-6636: a plain listener naming the system, no interop mapper by default; the mappers are a choice to make

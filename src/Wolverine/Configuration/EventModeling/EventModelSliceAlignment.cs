@@ -57,6 +57,16 @@ namespace Wolverine.Configuration.EventModeling;
 ///         an earlier key is never joined again on a later one.
 ///     </para>
 ///     <para>
+///         <b>A Query joins the GET at its route</b> (GH-6670). A declared <c>Query&lt;CartItems&gt;()</c> is named
+///         <c>GetCartItems</c>; the endpoint <c>wolverine scaffold</c> writes for it is a GET at
+///         <c>/api/cart-items/{id}</c>, which Wolverine.HTTP derives as the slice <c>GET /api/cart-items/{id}</c>, and
+///         what that GET reads may be wrapped (<c>StreamAggregate&lt;CartItems&gt;</c>) so the read-model join misses
+///         it. So a Query over HTTP also joins on its GET route: the one it declares, on its trigger or as its name,
+///         else the one the scaffold gives it (<see cref="Scaffolding.SliceScaffolder.QueryRouteFor" />), against the
+///         route of a derived GET. Route parameters are compared by position, not by name. Tried before the join on
+///         what the Query reads, since a route is the more specific of the two.
+///     </para>
+///     <para>
 ///         <b>An automation claims its trigger handler</b> (GH-6608). An automation that hears its event through
 ///         a handler of its own (<c>PriceChangedHandler</c> issuing <c>ArchiveItem</c>) has two handlers, and the
 ///         trigger join above cannot rename the first once the second has made a slice of the automation's name.
@@ -256,6 +266,8 @@ public static class EventModelSliceAlignment
         slice => slice.Pattern == SlicePattern.View && slice.ReadModelTypes.Count == 1
             ? new JoinKey(slice.ReadModelTypes[0], "view", null)
             : null,
+        // GH-6670. A Query over HTTP and the GET at its route
+        slice => GetRouteOf(slice) is { } route ? new JoinKey(null, "GET " + route, null) : null,
         // GH-4975. A Query reads its read model rather than producing it, so it joins on what it reads --
         // apart from the View producing the same type ("query" vs "view"): a view and the query reading it
         // are two slices, and joining them would fold one into the other.
@@ -272,6 +284,40 @@ public static class EventModelSliceAlignment
     {
         if (slice.Pattern == SlicePattern.View) return null;
         return slice.ConsumedEvents.Count == 1 ? slice.ConsumedEvents[0] : slice.CommandType;
+    }
+
+    /// <summary>
+    ///     GH-6670. The GET route a slice answers at, normalized for comparison, or null when it is no GET: the route a
+    ///     slice derived from an HTTP GET was derived from, else for a Query slice the one it declares or, declared over
+    ///     HTTP (<see cref="TriggerKind.Http" /> or <see cref="TriggerKind.Human" />) with none, the one
+    ///     <c>wolverine scaffold</c> gives its endpoint (<see cref="Scaffolding.SliceScaffolder.QueryRouteFor" />).
+    /// </summary>
+    public static string? GetRouteOf(EventModelSliceDescriptor slice)
+    {
+        if (slice.TriggerOrigin is { HttpRoute: { Length: > 0 } route } origin)
+        {
+            var isGet = origin.HttpMethod is { Length: > 0 } method
+                ? method.Equals("GET", StringComparison.OrdinalIgnoreCase)
+                : slice.Pattern == SlicePattern.Query;
+            return isGet ? normalizeRoute(route) : null;
+        }
+
+        if (slice.Pattern != SlicePattern.Query) return null;
+        if (Scaffolding.SliceScaffolder.RouteNamedBy(slice.Name) is { } named) return normalizeRoute(named);
+
+        // Only a declaration lacks the route: a derived GET always knows its own
+        if ((slice.Provenance ?? EventModelProvenance.Declared) != EventModelProvenance.Declared) return null;
+        if (slice.TriggerKind is not (TriggerKind.Http or TriggerKind.Human)) return null;
+
+        return Scaffolding.SliceScaffolder.QueryRouteFor(slice) is { } scaffolded ? normalizeRoute(scaffolded) : null;
+    }
+
+    // Case and a trailing slash aside, and each route parameter as a hole whatever it is named or constrained by
+    private static string normalizeRoute(string route)
+    {
+        var trimmed = route.Trim().TrimEnd('/');
+        if (!trimmed.StartsWith('/')) trimmed = "/" + trimmed;
+        return System.Text.RegularExpressions.Regex.Replace(trimmed, @"\{[^}]*\}", "{}").ToLowerInvariant();
     }
 
     private sealed record JoinKey(TypeDescriptor? Type, string? Text, string? Domain)

@@ -35,6 +35,7 @@ public partial class WolverineScenario
     /// through <see cref="ISagaHistoryDiagnostics.ReadSagaHistoryAsync" />, as CritterWatch reads it. Reads
     /// "page 1 of the OrderFulfillment saga #OrderFulfillment's history is read, 2 events to a page".
     /// </summary>
+    [StepText("page {page} of the {TSaga} saga {sagaId}'s history is read, {pageSize} events to a page")]
     public Task WhenTheSagaHistoryIsRead<TSaga>(object sagaId, int page = 1, int pageSize = 50) where TSaga : Saga
     {
         var text = $"page {page} of the {nameOf(typeof(TSaga))} saga {ScenarioValues.Format(sagaId)}'s history is read, " +
@@ -53,6 +54,7 @@ public partial class WolverineScenario
     /// <paramref name="version" /> of its stream (<see cref="ISagaHistoryDiagnostics.ReadSagaAtAsync(string, object, long, CancellationToken)" />).
     /// Reads "the OrderFulfillment saga #OrderFulfillment is read as it was at version 2".
     /// </summary>
+    [StepText("the {TSaga} saga {sagaId} is read as it was at version {version}")]
     public Task WhenTheSagaIsReadAtVersion<TSaga>(object sagaId, long version) where TSaga : Saga
     {
         var text = $"the {nameOf(typeof(TSaga))} saga {ScenarioValues.Format(sagaId)} is read as it was at version {version}";
@@ -68,6 +70,7 @@ public partial class WolverineScenario
     /// <paramref name="described" /> says what the moment was, since a timestamp reads badly: "when it was paid".
     /// Reads "the OrderFulfillment saga #OrderFulfillment is read as it was when it was paid".
     /// </summary>
+    [StepText("the {TSaga} saga {sagaId} is read as it was {described}")]
     public Task WhenTheSagaIsReadAsOf<TSaga>(object sagaId, DateTimeOffset timestamp, string described) where TSaga : Saga
     {
         var text = $"the {nameOf(typeof(TSaga))} saga {ScenarioValues.Format(sagaId)} is read as it was {described}";
@@ -81,6 +84,7 @@ public partial class WolverineScenario
     /// GH-5415. The page the last <see cref="WhenTheSagaHistoryIsRead{TSaga}" /> read holds events of exactly these
     /// types, in this order, at consecutive versions. Reads "the history page holds OrderFulfillmentStarted, PaymentConfirmed".
     /// </summary>
+    [StepText("the history page holds {eventTypes}")]
     public void ThenTheSagaHistoryIs(params Type[] eventTypes)
     {
         using var step = ScenarioRecorder.Step("Then", $"the history page holds {string.Join(", ", eventTypes.Select(nameOf))}");
@@ -106,6 +110,7 @@ public partial class WolverineScenario
     /// GH-5415. The saga's whole history, every page together, has <paramref name="count" /> events, and whether there
     /// is a page after the one read follows from it. Reads "the whole history has 5 events, so there are more pages".
     /// </summary>
+    [StepText("the whole history has {count} events")]
     public void ThenTheSagaHistoryHasInAll(long count)
     {
         var request = root._historyRequest;
@@ -123,6 +128,7 @@ public partial class WolverineScenario
     /// outcomes, in this order. Only a document saga's message history (<see cref="RecordSagaHistoryAttribute" />)
     /// records an outcome per entry. Reads "the history page's outcomes are Started, Compensated".
     /// </summary>
+    [StepText("the history page's outcomes are {outcomes}")]
     public void ThenTheSagaHistoryOutcomesAre(params SagaHistoryOutcome[] outcomes)
     {
         using var step = ScenarioRecorder.Step("Then",
@@ -144,6 +150,7 @@ public partial class WolverineScenario
     /// read matches <paramref name="expected" />, a partial object on only the members it names. Reads
     /// "the OrderFulfillment saga was then IsPaid: true, AreItemsReserved: false".
     /// </summary>
+    [StepText("the saga was then {expected}")]
     public void ThenTheSagaWas(object expected)
     {
         var values = expected is IPartialObject partial ? PartialObjects.DescribeValues(partial) : ScenarioValues.Describe(expected);
@@ -158,7 +165,7 @@ public partial class WolverineScenario
 
         if (LastAct.Error is { } failure)
         {
-            Verdicts.Fail($"The read failed: {failure.GetType().Name}: {failure.Message}");
+            Verdicts.Fail($"The read failed: {ExceptionChain.Describe(failure)}");
             return;
         }
 
@@ -177,6 +184,7 @@ public partial class WolverineScenario
     /// GH-5415. Wolverine's description of the <typeparamref name="TSaga" /> saga (<c>SagaDescriptor.SupportsHistory</c>)
     /// says its history can be read. Reads "the OrderFulfillment saga's history can be read".
     /// </summary>
+    [StepText("the {TSaga} saga's history can be read")]
     public Task ThenTheSagaSupportsHistory<TSaga>() where TSaga : Saga
         => inStep(ScenarioRecorder.Step("Then", $"the {nameOf(typeof(TSaga))} saga's history can be read"), async () =>
         {
@@ -211,7 +219,7 @@ public partial class WolverineScenario
 
         if (LastAct.Error is { } failure)
         {
-            Verdicts.Fail($"The history read failed: {failure.GetType().Name}: {failure.Message}");
+            Verdicts.Fail($"The history read failed: {ExceptionChain.Describe(failure)}");
             return null;
         }
 
@@ -232,6 +240,7 @@ public partial class WolverineScenario
     /// (<see cref="Saga.CompletedAt" />), and it is still there. For an event-sourced saga the completion time is the
     /// timestamp of the last event of its stream, the terminal event. Reads "the OrderFulfillment saga #OrderFulfillment is completed".
     /// </summary>
+    [StepText("the {TSaga} saga {sagaId} is completed")]
     public Task ThenTheSagaIsCompleted<TSaga>(object sagaId) where TSaga : Saga
     {
         var text = $"the {nameOf(typeof(TSaga))} saga {ScenarioValues.Format(sagaId)} is completed";
@@ -264,6 +273,7 @@ public partial class WolverineScenario
     /// GH-5415. The <typeparamref name="TSaga" /> saga with this identity exists and has not completed. Reads
     /// "the OrderFulfillment saga #OrderFulfillment is still open".
     /// </summary>
+    [StepText("the {TSaga} saga {sagaId} is still open")]
     public Task ThenTheSagaIsStillOpen<TSaga>(object sagaId) where TSaga : Saga
     {
         var text = $"the {nameOf(typeof(TSaga))} saga {ScenarioValues.Format(sagaId)} is still open";
@@ -281,6 +291,7 @@ public partial class WolverineScenario
     /// wrote, not a live aggregation of its stream -- matches <paramref name="expected" />. Reads
     /// "the OrderFulfillment saga #OrderFulfillment's snapshot matches TotalAmount: 100".
     /// </summary>
+    [StepText("the {TSaga} saga {sagaId}'s snapshot matches {expected}")]
     public Task ThenTheSagaSnapshot<TSaga>(object sagaId, object expected) where TSaga : Saga
     {
         var values = expected is IPartialObject partial ? PartialObjects.DescribeValues(partial) : ScenarioValues.Describe(expected);
@@ -311,6 +322,7 @@ public partial class WolverineScenario
     /// Wolverine registers), or a <see cref="ProjectionLifecycle.Live" /> aggregation with no snapshot. Read off the
     /// store's own description of its projections. Reads "the OrderFulfillment saga is kept as an Inline snapshot".
     /// </summary>
+    [StepText("the {TSaga} saga is kept as an {lifecycle} snapshot")]
     public Task ThenTheSagaIsKeptAs<TSaga>(ProjectionLifecycle lifecycle) where TSaga : Saga
     {
         var text = lifecycle == ProjectionLifecycle.Live
@@ -333,6 +345,7 @@ public partial class WolverineScenario
     /// Explorer calls -- opens the <typeparamref name="TSaga" /> saga with this identity, and it matches
     /// <paramref name="expected" />. Reads "the saga explorer shows the OrderFulfillment saga #OrderFulfillment with TotalAmount: 100".
     /// </summary>
+    [StepText("the saga explorer shows the {TSaga} saga {sagaId} with {expected}")]
     public Task ThenTheSagaExplorerShows<TSaga>(object sagaId, object expected) where TSaga : Saga
     {
         var values = expected is IPartialObject partial ? PartialObjects.DescribeValues(partial) : ScenarioValues.Describe(expected);
@@ -356,6 +369,7 @@ public partial class WolverineScenario
     /// (<see cref="ISagaStoreDiagnostics.GetQueryCapabilities" />), or with <paramref name="can" /> false, it can open
     /// one at a time but cannot search them. Reads "the saga explorer can search the OrderFulfillment sagas".
     /// </summary>
+    [StepText("the saga explorer can search the {TSaga} sagas")]
     public void ThenTheSagaExplorerCanSearch<TSaga>(bool can = true) where TSaga : Saga
     {
         using var step = ScenarioRecorder.Step("Then",
@@ -372,6 +386,7 @@ public partial class WolverineScenario
     /// removed (an event-sourced saga's stream archived, its snapshot deleted). Reads
     /// "the completed OrderFulfillment sagas are swept 31 days later", or "... swept now".
     /// </summary>
+    [StepText("the completed {TSaga} sagas are swept {later} later")]
     public Task WhenCompletedSagasAreSwept<TSaga>(TimeSpan later) where TSaga : Saga
     {
         var when = later <= TimeSpan.Zero ? "now" : $"{describe(later)} later";
@@ -407,12 +422,14 @@ public partial class WolverineScenario
     /// GH-5415. The stream of the event-sourced <typeparamref name="TSaga" /> saga with this identity is archived: its
     /// events are kept, out of the way. Reads "the OrderFulfillment saga #OrderFulfillment's stream is archived".
     /// </summary>
+    [StepText("the {TSaga} saga {sagaId}'s stream is archived")]
     public Task ThenTheSagaStreamIsArchived<TSaga>(object sagaId) where TSaga : Saga => thenArchived<TSaga>(sagaId, true);
 
     /// <summary>
     /// GH-5415. The stream of the event-sourced <typeparamref name="TSaga" /> saga with this identity is not archived.
     /// Reads "the OrderFulfillment saga #OrderFulfillment's stream is not archived".
     /// </summary>
+    [StepText("the {TSaga} saga {sagaId}'s stream is not archived")]
     public Task ThenTheSagaStreamIsNotArchived<TSaga>(object sagaId) where TSaga : Saga => thenArchived<TSaga>(sagaId, false);
 
     private Task thenArchived<TSaga>(object sagaId, bool archived) where TSaga : Saga
@@ -428,7 +445,7 @@ public partial class WolverineScenario
 
             if (LastAct.Error is { } failure)
             {
-                Verdicts.Fail($"The act failed: {failure.GetType().Name}: {failure.Message}");
+                Verdicts.Fail($"The act failed: {ExceptionChain.Describe(failure)}");
                 return;
             }
 
@@ -455,6 +472,7 @@ public partial class WolverineScenario
     /// <see cref="ThenTheServiceRefusedToStart" /> judge; the spec's own host is not involved. Reads
     /// "a service starts with an OrderFulfillment saga keyed by an int".
     /// </summary>
+    [StepText("a service starts {description}")]
     public async Task WhenAServiceStarts(string description, Action<WolverineOptions> configure)
     {
         await inStep(ScenarioRecorder.Step("When", $"a service starts {description}"), async () =>
@@ -483,6 +501,7 @@ public partial class WolverineScenario
     }
 
     /// <summary>GH-5415. The service <see cref="WhenAServiceStarts" /> started started. Reads "the service starts".</summary>
+    [StepText("the service starts")]
     public void ThenTheServiceStarted()
     {
         using var step = ScenarioRecorder.Step("Then", "the service starts");
@@ -497,6 +516,7 @@ public partial class WolverineScenario
     /// and naming each of <paramref name="mentioning" /> (a type is named by its name). Searched through the
     /// exception's inner exceptions. Reads "the service refuses to start: event-sourced sagas need a Guid or string id".
     /// </summary>
+    [StepText("the service refuses to start: {reason}")]
     public void ThenTheServiceRefusedToStart(string reason, params object[] mentioning)
     {
         using var step = ScenarioRecorder.Step("Then", $"the service refuses to start: {reason}" +

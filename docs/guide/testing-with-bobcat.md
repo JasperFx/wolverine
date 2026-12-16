@@ -175,6 +175,7 @@ captured on `LastAct`, so a refusal can be asserted afterwards.
 | `WhenPublished(message, configureTracking?, options?)` | published to every subscriber, and the scenario waits for what it caused |
 | `WhenScheduledMessagesAreExecuted(timeout?)` | the messages the last act scheduled for later are executed now, and this is the new act. See [Scheduled messages](#scheduled-messages) |
 | `WhenTimePasses(duration, timeout?)` | `duration` passes on the spec's clock, and the scheduled messages that come due within it are executed in due order, as the new act. See [Letting time pass](#letting-time-pass) |
+| `WhenReceivedRaw(listener, payload, headers?, configureTracking?)` <Badge type="tip" text="7.2" /> | a raw payload, such as JSON from a system that is not Wolverine, is received at the listening endpoint `listener` and goes through the endpoint's own envelope mapper and serializer to its handler. See [Raw messages](#raw-messages) |
 | `WhenTracked(description, act, configureTracking?)` | any act that reaches the application from outside (an HTTP call, a client SDK, a hosted service poke) run inside the tracked session. What the act reaches sends or schedules is what the act caused. It cannot tell the act's events from its cascades' and never records a refusal: see [HTTP without WolverineFx.Bobcat.Http](#http-without-wolverinefx-bobcat-http) |
 | `WhenTracked(description, bus => …, configureTracking?)` | an act of your own, handed the tracked session's `IMessageBus`. What it sends, publishes or schedules through `bus` is the act's **own** message, exactly as `WhenReceived`'s message is: never counted as sent, and when only scheduled, caught by the [only-scheduled guard](#the-only-scheduled-guard) |
 | `WhenActing(description, services => …)` | any act at all, handed a fresh service scope. In a `WolverineScenario` it runs inside the tracked session too, so it waits for what it caused and carries the messages it sent. A message its own code sends through an `IMessageBus` or `IMessageContext` it resolves from `services` is its own message, as for the `bus` overload above |
@@ -185,7 +186,7 @@ captured on `LastAct`, so a refusal can be asserted afterwards.
 | `WhenPut` / `WhenPatched` / `WhenDeleted` (and `…ToRoute`) | the same three forms for PUT, PATCH and DELETE. A DELETE sends the command as its JSON body |
 | `WhenPostedTo(route, params routeValues)` / `WhenPutTo` / `WhenPatchedTo` / `WhenDeletedAt` | an HTTP write with **no body**, for an endpoint that takes everything from its route: `WhenPostedTo("/api/proposals/{id}/accept", id)`. The template's values come after it, in order |
 | `WhenPostedTo(route, configure, params routeValues)` (and the same for the other three) | the same, with an Alba `Action<Scenario>` applying headers or authentication on top: `WhenDeletedAt("/api/appointments/{id}", x => x.WithRequestHeader("x-tenant", "red"), id)` |
-| `WhenReading<T>(route, params routeValues)` / `WhenReadingRoute<T>(routeName, …)` | GET a route template, its values after it in order, and hand back the 2xx body as a `T`, or null for a 4xx. A spec whose last act is a read describes a **Query** slice |
+| `WhenReading<T>(route, params routeValues)` / `WhenReadingRoute<T>(routeName, …)` | GET a route template, its values after it in order, and hand back the 2xx body as a `T`, or null for a 4xx. A 5xx fails the read's own When step (see [What a failure names](#what-a-failure-names)). A spec whose last act is a read describes a **Query** slice |
 
 `configureTracking` adjusts the `TrackedSessionConfiguration` for one act. Over HTTP, any 2xx is success, a 4xx is a
 *refusal* (an answer, captured for `ThenRefusedWith` and `ThenResponseIs`) and a 5xx is the act failing. The
@@ -405,8 +406,8 @@ diagnosis from `EventStores.DiagnoseCatchUpTimeoutAsync` ([below the vocabulary]
 | `ThenReadModel<T>(id, expected?)` | the read model with this identity, loaded with `LoadAsync` once projections have caught up. Throws when there is none |
 | `ThenDocument<T>(id, expected?)` | the same load, for a plain document or a projection stored as one |
 | `ThenNoReadModel<T>(id)` / `ThenNoReadModel<T>()` | no such read model: with that id, or at all |
-| `ThenSingleReadModel<T>(expected?)` | the `T` of the stream this scenario is about: the one the act started, else the one the givens arranged. Single-stream projections only. With no stream, the one `T` in the store, as below |
-| `ThenSingleDocument<T>(expected?)` | the `T` document stored under that stream's id. With no stream (a document app, where the act's document gets its id from the endpoint or a cascaded handler), **the one `T` in the store**: none or several is a failure naming the count |
+| `ThenSingleReadModel<T>(expected?)` | the `T` of the stream this scenario is about: the one the act started, else the one the givens arranged. Single-stream projections only. With no stream, the one `T` in the store, as below. `T` is inferred from a `Specify<T>()`: `ThenSingleReadModel(Specify<CartItems>().With(x => x.Count, 2))` (7.2) |
+| `ThenSingleDocument<T>(expected?)` | the `T` document stored under that stream's id. With no stream (a document app, where the act's document gets its id from the endpoint or a cascaded handler), **the one `T` in the store**: none or several is a failure naming the count. `T` is inferred from a `Specify<T>()`, as for `ThenSingleReadModel` |
 | `ThenDocuments<T>(params expected)` | **every** `T` document in the store is exactly these, in any order, judged as a set (MISSING and EXTRA rows named); none given means there are none. For several documents under ids the act chose. On a shared store, give them a value only this spec uses |
 | `TheDocuments<T>()` | every `T` document in the store, once projections have caught up. A query, not a step |
 | `ThenProjectionsAreCaughtUp(Type readModel)` | the projections that build it have caught up |
@@ -428,7 +429,7 @@ for further checks.
 | `ThenRefusedWith<TException>(expected?)` | the act threw a `TException`, matching a partial object when one is given. Hands it back |
 | `ThenTheActSucceeded()` | the act ran, threw nothing and was not refused. Write it when no other Then step would notice a failed act: a spec whose only claims are about what is *absent* |
 | `ThenCommandRefused()` | a *clean* refusal: the act ran, nothing threw, and it appended nothing. A handler that stops without throwing, or an HTTP 4xx |
-| `ThenRefusedWithProblem(expected?)` (`WolverineHttpSpec`) | the last HTTP act answered with a ProblemDetails body matching `Specify<ProblemDetails>()…` |
+| `ThenRefusedWithProblem(expected?)` (`WolverineHttpSpec`) | the last HTTP act answered with a ProblemDetails body matching `Specify<ProblemDetails>()…`. On a 5xx it fails naming the server's exception ([details](#what-a-failure-names)) |
 | `ThenResponseIs(status)` (`WolverineHttpSpec`) | the last HTTP act answered `status` |
 | `ThenNotFound()` (`WolverineHttpSpec`) | the last HTTP act answered 404: a read of something that does not exist |
 
@@ -508,7 +509,9 @@ Activity: 2 sent, 1 scheduled, 1 executed, 0 failed — see the Message activity
 `failed` counts failed attempts. The **Message activity** report it points to is every envelope record of the act's
 tracked session, in order, with the session's clock in ms, the event, the message type (the act's own messages
 marked `(the act's own)`), destination, attempt and service. A failed execution or a dead-lettered envelope is a red
-row carrying the exception's type and message. Every row also carries the envelope's message id, correlation id,
+row carrying the exception's type and message. A handler that stopped before it ran, because a required entity it loads
+was not found, shows `MessageSucceeded, but the handler stopped: the required SubmittedCartData ('submittedCartData') was
+not found` rather than a bare `MessageSucceeded` (7.2). Every row also carries the envelope's message id, correlation id,
 causation id (the id of the message that caused it), saga id, and the OpenTelemetry trace and activity ids, which
 are the keys for finding the same message in your traces and logs. An *Events appended* report sits beside it, and
 an HTTP specification's *HTTP exchanges* report carries the correlation id the request sent.
@@ -517,6 +520,70 @@ Like every Bobcat scenario report, these are written out **only when the scenari
 so a green suite pays nothing for them, and each is capped at 200 rows with "…and N more" rather than a silent cut.
 `bobcat run --verbose` (or `BOBCAT_VERBOSE_REPORTS=1`) writes them for passing specifications too. See
 [Custom Telemetry on Failure](https://bobcat.jasperfx.net/failure-telemetry).
+
+### What a failure names <Badge type="tip" text="7.2" /> {#what-a-failure-names}
+
+Some failures have a likely cause in how the application is wired rather than in its logic, and the step says so:
+
+- **The inner exceptions of a failed act.** `The act failed: …` (and `but the act threw …`, `handling it failed, so it
+  arranged nothing: …`) lists the exception, then one ` ---> Type: message` line per inner exception, every inner
+  exception of an `AggregateException` included, so a wrapper's `InvalidOperationException: Could not post the order`
+  is followed by the ` ---> NotImplementedException: TODO: …` inside it. An inner message the outer one already quotes is
+  shown once: since JasperFx 3.28 an `ApplyEventException` names the event, the projected type and its inner exception
+  itself (`Failure to apply event #1 Id(…) (CartCreated) to Cart: NotImplementedException: TODO: Cart.Apply(CartCreated)`),
+  so no line repeats it. A step that *throws* such an exception itself (a live aggregation in `ThenAggregate`, say)
+  gets the same chain from the Bobcat release after 1.4.0 on.
+- **A view nothing builds.** `ThenReadModel<T>` / `ThenDocument<T>` with no document says `no projection registered with
+  the store builds a T, so nothing could have written one`, with the registration to add
+  (`opts.Projections.Snapshot<T>(SnapshotLifecycle.Inline)`, or `opts.Projections.Add<TProjection>(…)`). It does this
+  when the store's description of its projections lists none that aggregates `T` or declares it as a document it
+  writes. When one does, the step still says `either nothing routed to this id or its identity rule differs`.
+- **An automation whose trigger was never forwarded.** When `ThenCaused`, `ThenMessageSent<T>` or
+  `ThenMessageSent(expected)` finds nothing, and the act (or a cascade) appended an event that a Wolverine handler
+  takes but that no message in the tracked session carried, the failure names that event and its handler: `PriceChanged
+  was appended and Wolverine handles it (ArchiveOnPriceChangeHandler), but no message carried it: the event was never
+  forwarded to Wolverine, so that handler never ran. Is event forwarding on (UseFastEventForwarding, or a subscription
+  such as PublishEventsToWolverine)?`
+- **A received command that only an endpoint accepts.** `WhenReceived` on a command that no message handler takes but
+  a Wolverine.HTTP endpoint does fails with `IndeterminateRoutesException`, followed by `SubmitCart is accepted by POST
+  /api/submit-cart, not by a message handler: act with WhenPosted on a WolverineHttpSpec.`
+- **A server failure on a refusal or status step.** `ThenRefusedWithProblem`, `ThenResponseIs` and `ThenNotFound` after a
+  5xx show the status as an unjudged value and fail with the server's exception: `Expected the endpoint to refuse with
+  a 4xx ProblemDetails, but it answered 500 — the server failed: NotImplementedException: TODO: AddItem`. That is the
+  exception the tracked session captured, or else the response body's message lines without the stack trace, or a
+  ProblemDetails body's title and detail. A failed status cell would hide that message behind `expected '4xx' actual
+  '500'`, so the cell is not judged here. When the endpoint's exception reached the test's in-memory server instead of
+  becoming a response, the step says `it threw instead of answering — the server failed: …`. Before, it said no HTTP
+  call had been made.
+- **A read the server failed.** A `WhenReading` or `WhenReadingRoute` answered with a 5xx fails its own When step,
+  naming the request, the status and the server's exception: `The read failed: GET /api/carts/… answered 500 — the
+  server failed: NotImplementedException: TODO: CartItems.Apply(CartCreated)`. When the endpoint's exception reached the
+  test's in-memory server instead, it says `threw instead of answering — the server failed: …`. Before, the step showed
+  a ✓ beside `status: 500` and the cause was only in the HTTP exchanges report. A read's When step is the only place
+  that can say so, because no event or message step follows a read to judge it. Outside a Bobcat recording (a plain
+  test), the read throws `SpecificationFailedException` with that message, after the act is captured, so `LastAct`
+  and `LastResponse` still describe it. A 4xx is still a refusal, not a failure: `ThenNotFound()` after a read of
+  something missing passes as before.
+- **Nothing to verify, and why.** `ThenMatches(response, Specify<T>()…)` on the null a failed or refused read hands back
+  adds the act's failure or refusal to `Expected a CartItems but there was nothing to verify`: `. The act failed: …` or
+  `. The act was refused: 404: …`. An HTTP act's server failure reads as the exception's message lines, not the whole
+  response body: `POST /api/add-item answered 500 — the server failed: …`, without the stack trace or the headers a
+  development-mode body carries.
+- **Every member that differs** <Badge type="tip" text="7.2" />. A partial object that does not match, in `ThenMatches`,
+  `ThenAggregate`, `ThenReadModel`, `ThenDocument`, `ThenSingleReadModel`, `ThenSingleDocument`, a saga step,
+  `Verify`, `ThenRefusedWith<TException>` or `ThenRefusedWithProblem`, fails with one line naming every member that
+  differs and its values: `Delivery did not match: RetriedThreeTimes: expected 'True', got 'False'; OutboxRowsLeft:
+  expected '0', got '1'`. After ten members the line ends `…and N more`; the step's table still shows every cell.
+  Before, a recorded step's summary named only its first failed cell, so a second wrong member was visible only in the
+  table.
+- **A handler that stopped on a missing entity.** A message handler whose required `[Entity]`, `[ReadModel]` or
+  `[WriteModel]` is not found logs that and stops, and Wolverine counts the execution a success, so whatever it would
+  have appended or sent is simply missing. When `ThenEvents`, `ThenEmitted`, `ThenCaused` or `ThenMessageSent` then
+  finds nothing, the failure names the handler that stopped and why: `PublishCart was handled, but its handler stopped
+  before it ran: the required SubmittedCartData ('submittedCartData') was not found. A message handler logs a missing
+  required entity and stops: arrange it in the Givens, or make a miss fail the handler with OnMissing =
+  OnMissing.ThrowException.` The Message activity report marks the same row (see
+  [When a message step fails](#when-a-message-step-fails)).
 
 ## Faults, dead letters and sagas across services <Badge type="tip" text="7.0" /> {#faults-dead-letters-and-sagas}
 
@@ -547,6 +614,101 @@ Some failures can only be arranged from inside Wolverine, so these steps go thro
 | `GivenTheNextDeadLetterMoveFails(service)` | the next dead-letter move fails before it commits and rolls back. The act waits until the message is handed back to the inbox |
 | `WhileCompensatingTheSagaIsChanged<TSaga>(id, onEveryAttempt)` | another message saves the saga while it is being compensated, once or on every attempt |
 | `WhileCompensatingTheSagaIsCompleted<TSaga>(id)` | another message completes the saga just before it is compensated |
+
+## Delivery: send attempts, the outbox and raw messages <Badge type="tip" text="7.2" /> {#delivery}
+
+These steps are about what happens to a message on its way out of the application, and on its way in from a system
+that is not Wolverine. They expect the specification host to stub its brokers (`opts.StubAllExternalTransports()` or
+`services.DisableAllExternalWolverineTransports()`), as a scaffolded TestSupport does.
+
+| Step | |
+|---|---|
+| `ThenSendAttempts(destination, count)` | since the act began, sending to the stubbed endpoint `destination` was attempted exactly `count` times, the first send and every retry. Reads "sending to kafka://topic/published-carts is attempted 4 times" |
+| `ThenOutboxIsEmpty(by?)` | nothing waits in the durable outbox, in any message store of the application (or of the service named `by`). Reads "the outbox is empty" |
+| `ThenNoOutgoingEnvelopesFor(destination, by?)` | nothing waits in the durable outbox to be sent to `destination`. Reads "nothing waits in the outbox for kafka://topic/published-carts" |
+| `WhenReceivedRaw(listener, payload, headers?)` | the act: a raw payload received at a listening endpoint. See [Raw messages](#raw-messages) |
+
+### Send attempts and the outbox {#send-attempts-and-the-outbox}
+
+Make the sends to an endpoint fail with `Host.SimulateSendFailures(uri)` (or `x.FailSendsTo(uri)` in
+`StubAllExternalTransports(x => ...)`), and the endpoint's own sending agent runs its
+[sending failure rules](/guide/messaging/sending-error-handling#proving-a-rule-in-a-specification), with their real
+cooldowns, exactly as in production. Every attempt to a stubbed endpoint is recorded, so:
+
+```csharp
+Host.SimulateSendFailures(OrderSystem);
+
+await WhenReceived(new PublishCart(cartId));
+
+ThenEvents(new CartPublished(cartId));
+
+// The first send and the rule's three retries
+await ThenSendAttempts(OrderSystem, 4);
+
+// The rule's last action completed the envelope, so it left the outbox
+await ThenNoOutgoingEnvelopesFor(OrderSystem);
+```
+
+Retries outlive the act: the act's tracked session ends once the message is sent, while a sending failure rule retries
+after its cooldowns. So `ThenSendAttempts` waits up to `EventuallyTimeout` for the attempts to reach `count`, then,
+when the last attempt failed, for half a second without another one, so a retry too many is counted too. Only the
+attempts made since the last act began count. A wrong count fails naming every attempt, timed from the first:
+
+```
+Expected sending to kafka://topic/published-carts to be attempted 3 times, but it was attempted 4 times:
++0 ms failed (SimulatedSendFailureException), +52 ms failed (SimulatedSendFailureException), ... See the Send attempts report.
+```
+
+The *Send attempts* report lists every attempt the step saw, to every destination, with its outcome and exception.
+
+`ThenOutboxIsEmpty` and `ThenNoOutgoingEnvelopesFor` read the outbox of every message store the application has (the
+main store, ancillary stores, tenant databases) through the store's admin API, so they work with any durable store.
+They look again until the outbox is empty or `EventuallyTimeout` passes, because an envelope leaves the outbox only once
+it is sent or a rule gives up on it. The outbox holds the envelopes of an endpoint the application made durable with
+`UseDurableOutbox()`, which is a choice the application makes, never a default. An application with no message store
+fails both steps, saying it has no outbox. A failure names what still waits:
+
+```
+Expected nothing in the outbox for kafka://topic/published-carts, but 1 envelope (cart-published 08df... to
+kafka://topic/published-carts) still waits there.
+```
+
+`ThenSendAttempts` fails on a host that sends to real brokers: only a stubbed endpoint records its attempts.
+
+### Raw messages {#raw-messages}
+
+A system that is not Wolverine sends plain JSON, received with `ReceiveRawJson<T>()` (Kafka, NATS),
+`ReceiveRawJsonMessage(...)` (Amazon SQS) or `DefaultIncomingMessage<T>()` (RabbitMQ, Azure Service Bus). Its payload is
+a contract, and `WhenReceivedRaw` tests it end to end: the payload goes through the listening endpoint's own envelope
+mapper and the serializer the handler pipeline would pick, then through the endpoint's handler pipeline to the handler.
+
+```csharp
+[Fact]
+public async Task the_inventory_system_reports_a_products_inventory()
+{
+    // What the inventory system puts on the wire
+    await WhenReceivedRaw("kafka://topic/inventories", """
+        {
+          "productId": "0b8d2f3e-6a51-4c8e-9a47-1f2d3c4b5a69",
+          "inventory": 5
+        }
+        """);
+
+    ThenEvents(new InventoryChanged(Guid.Parse("0b8d2f3e-6a51-4c8e-9a47-1f2d3c4b5a69"), 5));
+}
+```
+
+The listener need not run: in a host with stubbed transports its endpoint is still configured, and that is what the act
+uses. It does not go through the durable inbox. The message read from the payload is the act's own message, as
+`WhenReceived`'s is. Pass `headers` for a payload that arrives with broker headers or attributes.
+
+A payload the listener cannot read, such as JSON that is not valid or a payload with no message type to read it as, is
+the act failing, as a handler throwing is: `ThenRefusedWith<JsonException>()` judges it, and every other step fails
+saying so. An endpoint that does not exist, does not listen, or whose transport cannot read a raw payload this way fails
+the specification at the act. The transports that can are Kafka, RabbitMQ, Azure Service Bus, Amazon SQS and NATS.
+
+To check only the contract, without a handler, read the payload with the endpoint's
+[raw message reader](/guide/messaging/transports/kafka#reading-a-raw-message-as-the-listener-would) in an ordinary test.
 
 ## Dynamic Consistency Boundaries {#dynamic-consistency-boundaries}
 
@@ -761,6 +923,67 @@ All of them are on the scenario and on its `*Spec`. A `WolverineScenario` and a 
 their types, and `In<TStore>()` / `In("name")` address one explicitly, see [Several event stores](#several-event-stores)),
 and `ResetAsync()` clears every store and forgets the last act (a `WolverineScenario`'s clears Wolverine's persisted
 envelopes too).
+
+## Reviewing specifications without running them <Badge type="tip" text="7.2" /> {#reviewing-without-running}
+
+A reviewer can read a suite written in this vocabulary without a database, a broker or a host. Bobcat 1.5's generator
+reads every specification's steps from source when the spec project builds, and writes them into the built assembly.
+`bobcat preview` and the Specifications tab of `bobcat ui` read them back from there, so nothing runs: no module
+initializer, no fixture, no Postgres.
+
+```bash
+bobcat preview                                            # the spec project found from the current directory
+bobcat preview src/ShoppingCart.Specs --html specs.html   # also as one self-contained page, to attach to a pull request
+bobcat ui --specs src/ShoppingCart.Specs                  # the Specifications tab, grouped by chapter, slice and rule
+```
+
+Every Given, When and Then on `WolverineSpec`, `WolverineHttpSpec`, `CritterStackSpec` and their scenarios declares
+how a call to it reads with Bobcat's `[StepText]`, in the words the step records when it runs. A spec reviews as it
+will read in the run's results:
+
+```
+Given Cart #theCart has already recorded CartCreated(CartId: #theCart)
+When  AddItem(CartId: #theCart, ItemId: #second, Price: 10) is posted to "/api/add-item"
+Then  ItemAdded(CartId: #theCart, ItemId: #second, Price: 10) are emitted
+And   no InventoryRequested is sent
+```
+
+Values read the way the run shows them: `#theCart` for a local or field holding an id, `Type(Member: value)` for an
+object, and a grid under the step once a list grows past the inline limit. A value the act computes, or anything else
+the generator cannot follow, is shown as its source expression and counted on the summary line.
+
+A template is fixed text around its arguments, so a few steps review a little differently from how they run:
+
+- **Grammar.** A template cannot agree with its argument: one event reads "ItemAdded are emitted", and
+  `ThenAggregate<Order>` reads "there is a Order". The run says "is" and "an".
+- **Types or values.** `ThenEvents(new ItemAdded(…))` names the event's values in review; the run names its type and
+  puts the values in cells.
+- **What only the run knows.** An HTTP act with no route (`WhenPosted(command)`) or with a route name
+  (`WhenPostedToRoute`) reviews without the URL the run resolves from the host's endpoints.
+  `WhenScheduledMessagesAreExecuted` cannot name the messages the earlier act scheduled, nor `ThenTheSagaWas` the saga
+  type the earlier read named.
+- **Optional clauses.** A clause the run leaves out for a null argument is left out of the template: the `by` service
+  of the fault, dead-letter and outbox steps, `ThenMessageSent<T>`'s destination, `ThenMessageScheduled<T>`'s delay,
+  and the "for tenant" suffix of a step taken through `ForTenant(…)`.
+- **More than one sentence.** `WhenActingOn` (the version, the act and its outcome), `ThenStreamIsStartedWithEvents`
+  and `ThenDcbModel` record two or three steps when they run and review as one.
+
+A vocabulary of your own declares its text the same way. A placeholder names a parameter or a type parameter, and one
+that names neither is BOBCAT047 where the method is declared:
+
+```cs
+// On your spec base class: the step records "the Order #order is archived" when it runs
+[StepText("the {TAggregate} {id} is archived")]
+public async Task ThenArchived<TAggregate>(Guid id) where TAggregate : class
+{
+    using var step = ScenarioRecorder.Step("Then", $"the {typeof(TAggregate).Name} {ScenarioValues.Format(id)} is archived");
+    // ...check it
+}
+```
+
+Bobcat's [Reviewing Specifications Without Running Them](https://bobcat.jasperfx.net/reviewing-specifications) covers
+what is read from source, the last run's snapshots that fill in a step it cannot read, `--docs` and `--json`, and
+[the Specifications tab](https://bobcat.jasperfx.net/bobcat-ui#the-specifications-tab).
 
 ## The Event Model, from the vocabulary {#the-event-model-from-the-vocabulary}
 

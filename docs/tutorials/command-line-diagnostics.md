@@ -59,6 +59,8 @@ dotnet run -- describe
 - **Senders** -- configured endpoints that send messages externally
 - **Listeners** -- every configured listening endpoint and local queue, with how each is configured
 - **Error Handling** -- a preview of the active message-failure policies
+- **Sending Failure Rules** <Badge type="tip" text="7.2" /> -- the global and per-endpoint
+  [sending failure rules](/guide/messaging/sending-error-handling), with what each does on every send attempt
 - **Saga Flows** <Badge type="tip" text="7.0" /> -- each saga's flow as a Mermaid diagram <!-- Jeremy to review -->
   (only when the application has sagas), and **Stored Messages With Unknown Message Types**
   <Badge type="tip" text="7.0" /> -- stored messages that no handler or alias recognizes

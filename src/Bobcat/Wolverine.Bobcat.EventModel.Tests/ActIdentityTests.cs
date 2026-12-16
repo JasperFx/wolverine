@@ -22,7 +22,7 @@ public class ActIdentityTests
     {
         var code = generate();
 
-        code.ShouldContain("await GivenEvents<FosterApplication>(theFosterApplication, Specify<FosterCaregiverApproved>());");
+        code.ShouldContain("await GivenEvents<FosterApplication>(theFosterApplication, ApprovedFosterCaregiver());");
         code.ShouldContain(
             "await WhenPosted(Specify<PlaceDogInFoster>().With(x => x.FosterApplicationId, theFosterApplication), \"/api/place-dog-in-foster\");");
     }

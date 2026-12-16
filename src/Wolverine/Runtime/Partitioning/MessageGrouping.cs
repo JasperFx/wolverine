@@ -2,7 +2,7 @@ using JasperFx.Core;
 
 namespace Wolverine.Runtime.Partitioning;
 
-internal class MessageGrouping<T> : IGroupingRule
+internal class MessageGrouping<T> : IGroupingRule, IDescribesGrouping
 {
     private readonly Func<T, string> _strategy;
 
@@ -21,5 +21,12 @@ internal class MessageGrouping<T> : IGroupingRule
 
         groupId = null!;
         return false;
+    }
+
+    // GH-6682: the strategy is a function, so the member it reads cannot be named
+    public bool TryDescribeGrouping(Type messageType, out string? member)
+    {
+        member = null;
+        return typeof(T).IsAssignableFrom(messageType);
     }
 }

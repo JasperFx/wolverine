@@ -28,8 +28,8 @@ public class SpecsBesideTheImportTests
         var all = code(specs);
 
         written.ShouldContain("public record AcceptHomeCheckAssignment(Guid HomeCheckId, Guid VolunteerApplicationId);");
-        all.ShouldContain("await GivenEvents<HomeCheck>(theHomeCheck, Specify<HomeCheckRequested>());");
-        all.ShouldContain("await GivenEventsOn<VolunteerApplication>(theVolunteerApplication, Specify<VolunteerApproved>());");
+        all.ShouldContain("await GivenEvents<HomeCheck>(theHomeCheck, Requested());");
+        all.ShouldContain("await GivenEventsOn<VolunteerApplication>(theVolunteerApplication, ApprovedVolunteer());");
         EmlangSpecWriterTests.unindented(all).ShouldContain(EmlangSpecWriterTests.unindented("""
             await WhenReceived(Specify<AcceptHomeCheckAssignment>()
                 .With(x => x.HomeCheckId, theHomeCheck)
@@ -67,7 +67,7 @@ public class SpecsBesideTheImportTests
         var board = EmlangReader.Read(Boards.Shelter);
         var all = code(EmlangSpecWriter.Write(board, EmlangImport.ToCurated(board, "Shelter", "Shelter").Model, "Shelter"));
 
-        all.ShouldContain("await GivenEvents<Appointment>(theAppointment, Specify<HomeCheckAppointmentProposed>());");
+        all.ShouldContain("await GivenEvents<Appointment>(theAppointment, ProposedHomeCheckAppointment());");
         all.ShouldContain("await WhenReceived(Specify<ConfirmAppointment>().With(x => x.Id, theAppointment));");
         all.ShouldNotContain("await GivenEvents(the");
     }
@@ -97,14 +97,15 @@ public class SpecsBesideTheImportTests
 
         specs.Specs.ShouldBe(2);
         code(specs).ShouldContain("public class add_item(AppFixture app) : ShopHttpSpec(app)");
-        code(specs).ShouldContain("await WhenPosted(Specify<AddItem>().With(x => x.CartId, theCart).With(x => x.Quantity, 2), \"/api/add-item\");");
-        code(specs).ShouldContain("await ThenRefusedWithProblem(Specify<ProblemDetails>().With(x => x.Detail, \"Quantity over limit\"));");
+        // GH-6669: the export's chapter AddItem is the namespace Shop.Specs.AddItem, so the command is named through global::
+        code(specs).ShouldContain("await WhenPosted(Specify<global::Shop.AddItem.AddItem>().With(x => x.CartId, theCart).With(x => x.Quantity, 2), \"/api/add-item\");");
+        code(specs).ShouldContain("ThenRefusedWith(\"Quantity over limit\");");
 
         // --acts message: what the writer always wrote
         var messages = EmlangSpecWriter.Write(board, model, "Shop", null, null, null, ActStyle.Message);
         code(messages).ShouldContain("public class add_item(AppFixture app) : ShopSpec(app)");
         code(messages).ShouldContain("ThenRefusedWith(\"Quantity over limit\");");
-        code(messages).ShouldContain("await WhenReceived(Specify<AddItem>().With(x => x.CartId, theCart).With(x => x.Quantity, 2));");
+        code(messages).ShouldContain("await WhenReceived(Specify<global::Shop.AddItem.AddItem>().With(x => x.CartId, theCart).With(x => x.Quantity, 2));");
     }
 
     // ---------------------------------------------------------------- StreamStartIdentityTests
