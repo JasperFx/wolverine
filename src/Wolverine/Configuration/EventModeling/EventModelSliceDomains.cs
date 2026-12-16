@@ -36,20 +36,35 @@ public static class EventModelSliceDomains
     /// </remarks>
     public static async Task<IReadOnlyList<DomainAssignmentDescriptor>> DeclaredAssignmentsAsync(
         IServiceProvider services, CancellationToken token = default)
+        => AssignmentsOf(await DeclaredModelsAsync(services, token).ConfigureAwait(false));
+
+    /// <summary>
+    ///     The application's <em>declared</em> Event Models, one per source on the <see cref="EventModelProvenance.Declared" />
+    ///     rung, read straight off the sources as <see cref="DeclaredAssignmentsAsync" /> reads them.
+    /// </summary>
+    public static async Task<IReadOnlyList<EventModelDescriptor>> DeclaredModelsAsync(IServiceProvider services,
+        CancellationToken token = default)
     {
-        var assignments = new List<DomainAssignmentDescriptor>();
+        var models = new List<EventModelDescriptor>();
 
         foreach (var source in services.GetServices<IEventModelDefinitionSource>())
         {
             if (source.Provenance != EventModelProvenance.Declared) continue;
 
             var descriptor = await source.TryCreateAsync(services, token).ConfigureAwait(false);
-            if (descriptor is null) continue;
+            if (descriptor is not null) models.Add(descriptor);
+        }
 
-            foreach (var assignment in descriptor.DomainAssignments)
-            {
-                if (!assignments.Contains(assignment)) assignments.Add(assignment);
-            }
+        return models;
+    }
+
+    /// <summary>Every domain policy <paramref name="declared" /> carries, each once.</summary>
+    public static IReadOnlyList<DomainAssignmentDescriptor> AssignmentsOf(IEnumerable<EventModelDescriptor> declared)
+    {
+        var assignments = new List<DomainAssignmentDescriptor>();
+        foreach (var assignment in declared.SelectMany(x => x.DomainAssignments))
+        {
+            if (!assignments.Contains(assignment)) assignments.Add(assignment);
         }
 
         return assignments;

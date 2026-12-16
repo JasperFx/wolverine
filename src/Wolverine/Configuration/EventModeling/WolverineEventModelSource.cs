@@ -66,13 +66,17 @@ public sealed class WolverineEventModelSource : IEventModelDefinitionSource
         DiscoverConventionalEndpointsOnUnstartedHost(services);
 
         // GH-4829: the domain policies the declared models carry decide each slice's Domain
-        var domains = await EventModelSliceDomains.DeclaredAssignmentsAsync(services, token).ConfigureAwait(false);
+        var declared = await EventModelSliceDomains.DeclaredModelsAsync(services, token).ConfigureAwait(false);
+        var domains = EventModelSliceDomains.AssignmentsOf(declared);
 
         // GH-6005: the store's tag registry, and reflection where the runtime can do it
         var model = Describe(options, services.GetService<IGrpcEndpointManifest>(), domains, EventModelDerivation.For(services));
 
-        // GH-6682: what each endpoint a handled or published message crosses does to deliver it
-        return EventModelDelivery.ObserveFrom(services, model, handledMessageTypes(options));
+        // GH-6682: what each endpoint a handled or published message crosses does to deliver it. GH-6712: and a message
+        // the application only publishes -- routed explicitly, or one the declared models name -- with no handler here
+        return EventModelDelivery.ObserveFrom(services, model, handledMessageTypes(options)
+            .Concat(EventModelDelivery.ExplicitlyRoutedMessageTypes(options))
+            .Concat(EventModelDelivery.DeclaredMessageTypes(declared)));
     }
 
     private static IEnumerable<Type> handledMessageTypes(WolverineOptions options)
