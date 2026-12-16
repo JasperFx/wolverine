@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Wolverine;
 using Wolverine.Attributes;
+using Wolverine.Configuration.Capabilities;
 using Wolverine.ErrorHandling;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Persistence.Sagas.Children;
@@ -59,6 +60,25 @@ public class child_sagas_5669 : IAsyncLifetime
         registry.ChildTypes.ShouldBe([typeof(DeviceProvisioning), typeof(Leg), typeof(Checkpoint)], ignoreOrder: true);
         registry.ChildTypesOf(typeof(Leg)).ShouldBe([typeof(Checkpoint)]);
         registry.ParentTypesOf(typeof(Leg)).ShouldBe([typeof(Expedition)]);
+    }
+
+    [Fact]
+    public void the_saga_description_names_its_parent_and_child_saga_types()
+    {
+        var graph = _host.GetRuntime().Handlers;
+        var leg = SagaDescriptorBuilder.Build(graph, typeof(Leg), null);
+
+        leg.ParentSagaTypes.Select(x => x.FullName).ShouldBe([typeof(Expedition).FullName]);
+        leg.ChildSagaTypes.Select(x => x.FullName).ShouldBe([typeof(Checkpoint).FullName]);
+
+        // The parent's cancellation and the children's reports are among the leg's messages
+        leg.Messages.Select(x => x.MessageType.FullName).ShouldContain(typeof(CancelChildSaga<Leg>).FullName);
+        leg.Messages.Select(x => x.MessageType.FullName).ShouldContain(typeof(ChildSagaCompleted<Checkpoint>).FullName);
+
+        var checkpoint = SagaDescriptorBuilder.Build(graph, typeof(Checkpoint), null);
+        checkpoint.ChildSagaTypes.ShouldBeEmpty();
+        checkpoint.Messages.Single(x => x.MessageType.FullName == typeof(CancelChildSaga<Checkpoint>).FullName)
+            .Role.ShouldBe(SagaRole.Orchestrate);
     }
 
     [Fact]
