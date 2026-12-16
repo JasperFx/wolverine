@@ -61,10 +61,13 @@ internal sealed class ChildSagaRegistry
     /// chain for its parent's cancellation: its own <c>Handle(CancelChildSaga&lt;TChild&gt;)</c> if it declares one, or
     /// one that simply completes it
     /// </summary>
+    // Runs at bootstrap from handler discovery, in a native image too (the Static attach path still discovers handlers).
+    // Both closures are over child saga types, which are reference types, so NativeAOT serves them from the shared
+    // canonical code: the same shape as Fault<T> in SagaCompensations.FindCalls
     [UnconditionalSuppressMessage("AOT", "IL3050",
-        Justification = "CancelChildSaga<T> closed over the application's own child saga types at bootstrap; AOT apps pre-generate handlers.")]
+        Justification = "CancelChildSaga<T> and cancellationOf<T>() closed over reference-type saga types rooted by handler discovery: shared canonical code in a native image, as Fault<T> in SagaCompensations.FindCalls.")]
     [UnconditionalSuppressMessage("Trimming", "IL2060",
-        Justification = "The generic method is closed over child saga types rooted by handler discovery.")]
+        Justification = "cancellationOf<T>() is found by nameof and closed over saga types rooted by handler discovery.")]
     public static ChildSagaRegistry Build(IReadOnlyList<HandlerCall> discovered, out IReadOnlyList<HandlerCall> added)
     {
         var reports = discovered
