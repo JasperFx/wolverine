@@ -86,6 +86,85 @@ public class rehearsal_http_failure_diagnostics(AppHost app) : WolverineHttpSpec
     }
 
     [Fact]
+    public async Task a_read_the_server_failed_fails_its_own_when_step_6673()
+    {
+        var id = Guid.NewGuid();
+        var recording = await Recordings.RecordAsync(async () =>
+        {
+            var appointment = await WhenReading<Appointment>("/api/unreadable-appointments/{id}", id);
+            ThenMatches(appointment, Specify<Appointment>().With(x => x.Patient, "Ann"));
+        });
+
+        // The When step fails, naming the status and the server's exception, where it showed a ✓ beside "status: 500"
+        var when = recording.Step("Appointment is read from \"/api/unreadable-appointments/{id}\"");
+        when.Status.ShouldBe(ResultStatus.failed);
+        when.Cells.Single(x => x.Name == "status").DisplayText.ShouldBe("500");
+        StepRender.FromRecordedStep(when).ErrorMessage.ShouldNotBeNull().ShouldBe(
+            $"The read failed: GET /api/unreadable-appointments/{id} answered 500 — the server failed: Server failure: TODO: Appointment.Apply(AppointmentScheduled)");
+
+        // and the Then step after it says why there was nothing to verify, rather than only that
+        var then = recording.Step("the Appointment matches");
+        then.Status.ShouldBe(ResultStatus.failed);
+        StepRender.FromRecordedStep(then).ErrorMessage.ShouldNotBeNull()
+            .ShouldStartWith("Expected a Appointment but there was nothing to verify. The act failed: ");
+        StepRender.FromRecordedStep(then).ErrorMessage!
+            .ShouldContain("answered 500 — the server failed: Server failure: TODO: Appointment.Apply(AppointmentScheduled)");
+    }
+
+    [Fact]
+    public async Task outside_a_recording_a_failed_read_throws_once_the_act_is_captured_6673()
+    {
+        var id = Guid.NewGuid();
+
+        var message = (await Should.ThrowAsync<SpecificationFailedException>(() =>
+            WhenReading<Appointment>("/api/unreadable-appointments/{id}", id))).Message;
+
+        message.ShouldBe(
+            $"The read failed: GET /api/unreadable-appointments/{id} answered 500 — the server failed: Server failure: TODO: Appointment.Apply(AppointmentScheduled)");
+
+        // The act was still captured, so the steps after it judge it
+        LastAct.Error.ShouldNotBeNull();
+        LastResponse.ShouldNotBeNull().Context.Response.StatusCode.ShouldBe(500);
+        Should.Throw<SpecificationFailedException>(() => ThenResponseIs(200)).Message.ShouldContain("the server failed: Server failure");
+    }
+
+    [Fact]
+    public async Task a_read_whose_endpoint_threw_fails_its_when_step_with_the_exception_6673()
+    {
+        var recording = await Recordings.RecordAsync(async () =>
+        {
+            await WhenReading<Appointment>("/api/exploding-appointments/{id}", Guid.NewGuid());
+        });
+
+        var when = recording.Steps.Single();
+        when.Status.ShouldBe(ResultStatus.failed);
+        StepRender.FromRecordedStep(when).ErrorMessage.ShouldNotBeNull()
+            .ShouldContain("threw instead of answering — the server failed: NotImplementedException: TODO: read the appointment");
+    }
+
+    [Fact]
+    public async Task a_read_answered_with_a_404_is_not_a_failed_when_step_6673()
+    {
+        var recording = await Recordings.RecordAsync(async () =>
+        {
+            var appointment = await WhenReading<Appointment>("/api/appointments/{id}", Guid.NewGuid());
+            appointment.ShouldBeNull();
+            ThenNotFound();
+        });
+
+        recording.GatheredFailures().ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task a_command_act_the_server_failed_names_the_exception_not_the_whole_body_6673()
+    {
+        await WhenPosted(new FailingRequest("x"));
+
+        LastAct.Error.ShouldNotBeNull().Message
+            .ShouldBe("POST /api/fail-with-problem answered 500 — the server failed: Server failure: TODO: AddItem");
+    }
+
+    [Fact]
     public void a_development_exception_body_is_read_down_to_its_messages_6655()
     {
         var body = string.Join("\n",
@@ -123,6 +202,21 @@ public static class FailingEndpoint
     [WolverinePost("/api/fail-with-problem")]
     public static IResult Post(FailingRequest request)
         => Results.Problem(title: "Server failure", detail: "TODO: AddItem", statusCode: 500);
+}
+
+// GH-6673: a read the server fails, as a scaffolded projection's TODO Apply makes a GET endpoint answer 500
+public static class UnreadableAppointmentEndpoint
+{
+    [WolverineGet("/api/unreadable-appointments/{id}")]
+    public static IResult Get(Guid id)
+        => Results.Problem(title: "Server failure", detail: "TODO: Appointment.Apply(AppointmentScheduled)", statusCode: 500);
+}
+
+// GH-6673: a read whose exception reaches the in-memory server rather than becoming a 500
+public static class ExplodingAppointmentEndpoint
+{
+    [WolverineGet("/api/exploding-appointments/{id}")]
+    public static Appointment Get(Guid id) => throw new NotImplementedException("TODO: read the appointment");
 }
 
 // GH-6656: a command only an HTTP endpoint accepts, acted on with WhenReceived from a message spec

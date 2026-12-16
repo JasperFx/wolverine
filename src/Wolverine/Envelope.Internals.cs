@@ -510,6 +510,14 @@ public partial class Envelope
     /// </summary>
     internal DeadLetterFaults? DeadLetterFaults { get; set; }
 
+    /// <summary>
+    /// GH-6673. Why the handler executing this envelope stopped before it ran, when a required entity it loads was not
+    /// found and the chain logged and stopped rather than threw: "the required SubmittedCartData ('submittedCartData')
+    /// was not found". Wolverine counts that execution a success, so a tracked session's records would otherwise say
+    /// only MessageSucceeded. Set on a miss only, never serialized
+    /// </summary>
+    internal string? StoppedBecause { get; set; }
+
     internal ValueTask StoreAndForwardAsync()
     {
         if (_enqueued)
@@ -813,6 +821,7 @@ public partial class Envelope
         CompensatingException = null;
         HandlerFailureLogLevel = null;
         DeadLetterFaults = null;
+        StoppedBecause = null;
         LeftInInboxForRecovery = false;
         PersistedBeforeCompletion = false;
         WasTrackedAsReceived = false;

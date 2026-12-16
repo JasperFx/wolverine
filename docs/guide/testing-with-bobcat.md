@@ -185,7 +185,7 @@ captured on `LastAct`, so a refusal can be asserted afterwards.
 | `WhenPut` / `WhenPatched` / `WhenDeleted` (and `…ToRoute`) | the same three forms for PUT, PATCH and DELETE. A DELETE sends the command as its JSON body |
 | `WhenPostedTo(route, params routeValues)` / `WhenPutTo` / `WhenPatchedTo` / `WhenDeletedAt` | an HTTP write with **no body**, for an endpoint that takes everything from its route: `WhenPostedTo("/api/proposals/{id}/accept", id)`. The template's values come after it, in order |
 | `WhenPostedTo(route, configure, params routeValues)` (and the same for the other three) | the same, with an Alba `Action<Scenario>` applying headers or authentication on top: `WhenDeletedAt("/api/appointments/{id}", x => x.WithRequestHeader("x-tenant", "red"), id)` |
-| `WhenReading<T>(route, params routeValues)` / `WhenReadingRoute<T>(routeName, …)` | GET a route template, its values after it in order, and hand back the 2xx body as a `T`, or null for a 4xx. A spec whose last act is a read describes a **Query** slice |
+| `WhenReading<T>(route, params routeValues)` / `WhenReadingRoute<T>(routeName, …)` | GET a route template, its values after it in order, and hand back the 2xx body as a `T`, or null for a 4xx. A 5xx fails the read's own When step (see [What a failure names](#what-a-failure-names)). A spec whose last act is a read describes a **Query** slice |
 
 `configureTracking` adjusts the `TrackedSessionConfiguration` for one act. Over HTTP, any 2xx is success, a 4xx is a
 *refusal* (an answer, captured for `ThenRefusedWith` and `ThenResponseIs`) and a 5xx is the act failing. The
@@ -405,8 +405,8 @@ diagnosis from `EventStores.DiagnoseCatchUpTimeoutAsync` ([below the vocabulary]
 | `ThenReadModel<T>(id, expected?)` | the read model with this identity, loaded with `LoadAsync` once projections have caught up. Throws when there is none |
 | `ThenDocument<T>(id, expected?)` | the same load, for a plain document or a projection stored as one |
 | `ThenNoReadModel<T>(id)` / `ThenNoReadModel<T>()` | no such read model: with that id, or at all |
-| `ThenSingleReadModel<T>(expected?)` | the `T` of the stream this scenario is about: the one the act started, else the one the givens arranged. Single-stream projections only. With no stream, the one `T` in the store, as below |
-| `ThenSingleDocument<T>(expected?)` | the `T` document stored under that stream's id. With no stream (a document app, where the act's document gets its id from the endpoint or a cascaded handler), **the one `T` in the store**: none or several is a failure naming the count |
+| `ThenSingleReadModel<T>(expected?)` | the `T` of the stream this scenario is about: the one the act started, else the one the givens arranged. Single-stream projections only. With no stream, the one `T` in the store, as below. `T` is inferred from a `Specify<T>()`: `ThenSingleReadModel(Specify<CartItems>().With(x => x.Count, 2))` (7.2) |
+| `ThenSingleDocument<T>(expected?)` | the `T` document stored under that stream's id. With no stream (a document app, where the act's document gets its id from the endpoint or a cascaded handler), **the one `T` in the store**: none or several is a failure naming the count. `T` is inferred from a `Specify<T>()`, as for `ThenSingleReadModel` |
 | `ThenDocuments<T>(params expected)` | **every** `T` document in the store is exactly these, in any order, judged as a set (MISSING and EXTRA rows named); none given means there are none. For several documents under ids the act chose. On a shared store, give them a value only this spec uses |
 | `TheDocuments<T>()` | every `T` document in the store, once projections have caught up. A query, not a step |
 | `ThenProjectionsAreCaughtUp(Type readModel)` | the projections that build it have caught up |
@@ -508,7 +508,9 @@ Activity: 2 sent, 1 scheduled, 1 executed, 0 failed — see the Message activity
 `failed` counts failed attempts. The **Message activity** report it points to is every envelope record of the act's
 tracked session, in order, with the session's clock in ms, the event, the message type (the act's own messages
 marked `(the act's own)`), destination, attempt and service. A failed execution or a dead-lettered envelope is a red
-row carrying the exception's type and message. Every row also carries the envelope's message id, correlation id,
+row carrying the exception's type and message. A handler that stopped before it ran, because a required entity it loads
+was not found, shows `MessageSucceeded, but the handler stopped: the required SubmittedCartData ('submittedCartData') was
+not found` rather than a bare `MessageSucceeded` (7.2). Every row also carries the envelope's message id, correlation id,
 causation id (the id of the message that caused it), saga id, and the OpenTelemetry trace and activity ids, which
 are the keys for finding the same message in your traces and logs. An *Events appended* report sits beside it, and
 an HTTP specification's *HTTP exchanges* report carries the correlation id the request sent.
@@ -552,6 +554,28 @@ Some failures have a likely cause in how the application is wired rather than in
   '500'`, so the cell is not judged here. When the endpoint's exception reached the test's in-memory server instead of
   becoming a response, the step says `it threw instead of answering — the server failed: …`. Before, it said no HTTP
   call had been made.
+- **A read the server failed.** A `WhenReading` or `WhenReadingRoute` answered with a 5xx fails its own When step,
+  naming the request, the status and the server's exception: `The read failed: GET /api/carts/… answered 500 — the
+  server failed: NotImplementedException: TODO: CartItems.Apply(CartCreated)`. When the endpoint's exception reached the
+  test's in-memory server instead, it says `threw instead of answering — the server failed: …`. Before, the step showed
+  a ✓ beside `status: 500` and the cause was only in the HTTP exchanges report. A read's When step is the only place
+  that can say so, because no event or message step follows a read to judge it. Outside a Bobcat recording (a plain
+  test), the read throws `SpecificationFailedException` with that message, after the act is captured, so `LastAct`
+  and `LastResponse` still describe it. A 4xx is still a refusal, not a failure: `ThenNotFound()` after a read of
+  something missing passes as before.
+- **Nothing to verify, and why.** `ThenMatches(response, Specify<T>()…)` on the null a failed or refused read hands back
+  adds the act's failure or refusal to `Expected a CartItems but there was nothing to verify`: `. The act failed: …` or
+  `. The act was refused: 404: …`. An HTTP act's server failure reads as the exception's message lines, not the whole
+  response body: `POST /api/add-item answered 500 — the server failed: …`, without the stack trace or the headers a
+  development-mode body carries.
+- **A handler that stopped on a missing entity.** A message handler whose required `[Entity]`, `[ReadModel]` or
+  `[WriteModel]` is not found logs that and stops, and Wolverine counts the execution a success, so whatever it would
+  have appended or sent is simply missing. When `ThenEvents`, `ThenEmitted`, `ThenCaused` or `ThenMessageSent` then
+  finds nothing, the failure names the handler that stopped and why: `PublishCart was handled, but its handler stopped
+  before it ran: the required SubmittedCartData ('submittedCartData') was not found. A message handler logs a missing
+  required entity and stops: arrange it in the Givens, or make a miss fail the handler with OnMissing =
+  OnMissing.ThrowException.` The Message activity report marks the same row (see
+  [When a message step fails](#when-a-message-step-fails)).
 
 ## Faults, dead letters and sagas across services <Badge type="tip" text="7.0" /> {#faults-dead-letters-and-sagas}
 

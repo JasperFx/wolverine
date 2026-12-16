@@ -547,7 +547,7 @@ public class CritterStackScenario
     /// <remarks>
     /// The arranged events are arranged events as for <see cref="GivenEvents{TAggregate}(Guid, object[])" />:
     /// nothing on a Command slice, consumed on a View one. A context stream never replaces the stream the scenario
-    /// is about (the one <see cref="ThenSingleReadModel{T}" /> reads) once a <c>GivenEvents</c> has named one.
+    /// is about (the one <see cref="ThenSingleReadModel{T}(object?)" /> reads) once a <c>GivenEvents</c> has named one.
     /// </remarks>
     [EventModelRole(SliceRole.Context, nameof(TContext))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
@@ -1319,7 +1319,7 @@ public class CritterStackScenario
         }
 
         fact(actual.SequenceEqual(events),
-            $"Expected {describeTypes(events)} but the act appended {describeTypes(actual)}{storesSuffix()}{crossTalkSuffix()}");
+            $"Expected {describeTypes(events)} but the act appended {describeTypes(actual)}{storesSuffix()}{crossTalkSuffix()}{emittedHint()}");
     }
 
     /// <summary>
@@ -1410,6 +1410,13 @@ public class CritterStackScenario
     /// </summary>
     protected virtual string causedHint() => "";
 
+    /// <summary>
+    /// GH-6673. Why an event the act itself was expected to append may never have been appended, as lines to append to
+    /// a failing <c>ThenEvents</c>, or nothing. WolverineFx.Bobcat's scenario names a handler that stopped before it ran
+    /// because a required entity it loads was not found, which Wolverine counts a success.
+    /// </summary>
+    protected virtual string emittedHint() => "";
+
     private void verifyEvents(object[] expected, SetMode mode, string format)
     {
         var text = string.Format(CultureInfo.InvariantCulture, format,
@@ -1421,7 +1428,10 @@ public class CritterStackScenario
             tagsOf(LastAct.NewEvents));
         if (recording) run.Report();
 
-        fact(run.Succeeded, string.Join(Environment.NewLine, ObjectSetVerification.Problems(run, "event")) + storesSuffix() + crossTalkSuffix());
+        fact(run.Succeeded, run.Succeeded
+            ? ""
+            : string.Join(Environment.NewLine, ObjectSetVerification.Problems(run, "event")) + storesSuffix() + crossTalkSuffix() +
+              emittedHint());
     }
 
     private void verifyAbsent(object[] forbidden)
@@ -2211,9 +2221,9 @@ public class CritterStackScenario
     /// <remarks>
     /// Only for a single-stream projection, registered or self-aggregating: a multi-stream projection has no
     /// one stream to be fetched by, so it is refused (wolverine#4865). For a document stored any other way,
-    /// <see cref="ThenSingleDocument{T}" />. With no stream at all — the act started none and the givens arranged
+    /// <see cref="ThenSingleDocument{T}(object?)" />. With no stream at all — the act started none and the givens arranged
     /// none, as in a document app — it is the one <typeparamref name="T" /> in the store (bobcat#616), as
-    /// <see cref="ThenSingleDocument{T}" /> reads it.
+    /// <see cref="ThenSingleDocument{T}(object?)" /> reads it.
     /// </remarks>
     [EventModelRole(SliceRole.ReadModel, nameof(T))]
     public async Task<T> ThenSingleReadModel<T>(object? expected = null) where T : class
@@ -2242,6 +2252,14 @@ public class CritterStackScenario
             return model;
         });
     }
+
+    /// <summary>
+    /// <see cref="ThenSingleReadModel{T}(object?)" /> judged against a partial object, with <typeparamref name="T" />
+    /// inferred as the specified type: <c>ThenSingleReadModel(Specify&lt;CartItems&gt;().With(x =&gt; x.Count, 2))</c>
+    /// needs no type argument (GH-6673), as for <see cref="GivenReadModel{T}(Specified{T})" />.
+    /// </summary>
+    [EventModelRole(SliceRole.ReadModel, nameof(T))]
+    public Task<T> ThenSingleReadModel<T>(Specified<T> expected) where T : class => ThenSingleReadModel<T>((object)expected);
 
     private static string singleText<T>() => $"there is a {nameOf(typeof(T))} for the scenario's stream";
 
@@ -2276,6 +2294,13 @@ public class CritterStackScenario
             return document;
         });
     }
+
+    /// <summary>
+    /// <see cref="ThenSingleDocument{T}(object?)" /> judged against a partial object, with <typeparamref name="T" />
+    /// inferred as the specified type: <c>ThenSingleDocument(Specify&lt;Order&gt;().With(x =&gt; x.Total, 10m))</c> (GH-6673).
+    /// </summary>
+    [EventModelRole(SliceRole.Document, nameof(T))]
+    public Task<T> ThenSingleDocument<T>(Specified<T> expected) where T : class => ThenSingleDocument<T>((object)expected);
 
     private async Task<T?> theLatest<T>(object stream) where T : class
     {
@@ -2328,7 +2353,7 @@ public class CritterStackScenario
     /// bobcat#683. Every <typeparamref name="T" /> document in the store — for the tenant, on a tenant view — once the
     /// async daemons that build it have caught up. A query, not a step: it records nothing and judges nothing. For the
     /// documents an act created under ids the system chose, when there may be more than one; with exactly one,
-    /// <see cref="ThenSingleDocument{T}" /> says so as a step. Queried through <c>JasperFx.Events.Documents</c>, so it
+    /// <see cref="ThenSingleDocument{T}(object?)" /> says so as a step. Queried through <c>JasperFx.Events.Documents</c>, so it
     /// works on every store.
     /// </summary>
     public async Task<IReadOnlyList<T>> TheDocuments<T>() where T : class
@@ -2343,7 +2368,7 @@ public class CritterStackScenario
     /// bobcat#683. The <typeparamref name="T" /> documents in the store are exactly these, in any order, once the async
     /// daemons have caught up — whole objects, <see cref="Expect.Value{T}" />s or partial objects, judged as a set: one
     /// row per document, MISSING and EXTRA named. No expectations at all means there are none. Every
-    /// <typeparamref name="T" /> in the store counts, as for <see cref="ThenSingleDocument{T}" /> without a stream, so on a
+    /// <typeparamref name="T" /> in the store counts, as for <see cref="ThenSingleDocument{T}(object?)" /> without a stream, so on a
     /// store other tests share, give the documents a value only this specification uses and name it in a partial.
     /// </summary>
     [EventModelRole(SliceRole.Document, nameof(T))]
@@ -2625,7 +2650,8 @@ public class CritterStackScenario
         {
             if (subject is null)
             {
-                fail($"Expected a {nameOf(partial.Type)} but there was nothing to verify");
+                // GH-6673: a read that failed or was refused hands back null, and that is why there is nothing here
+                fail($"Expected a {nameOf(partial.Type)} but there was nothing to verify{failureSuffix()}");
                 return;
             }
 
@@ -2638,7 +2664,8 @@ public class CritterStackScenario
             return;
         }
 
-        compareSequence(expectedNoun(expected), subject is null ? Array.Empty<object>() : new[] { subject }, new[] { expected });
+        compareSequence(expectedNoun(expected), subject is null ? Array.Empty<object>() : new[] { subject }, new[] { expected },
+            subject is null ? failureSuffix() : "");
     }
 
     // GH-6597: how an expectation's type reads in a cell or a problem. A collection expectation (Expect.InAnyOrder(…),
@@ -2794,7 +2821,7 @@ public class CritterStackScenario
             .Select(x => new ValueDifference(x.Path, x.Expected, x.Actual, x.Note))
             .ToList()));
 
-    private void compareSequence(string noun, IReadOnlyList<object> actual, IReadOnlyList<object> expected)
+    private void compareSequence(string noun, IReadOnlyList<object> actual, IReadOnlyList<object> expected, string suffix = "")
     {
         var problems = new List<string>();
 
@@ -2834,7 +2861,7 @@ public class CritterStackScenario
             if (!row(leaves, i)) problems.Add($"[{i}] {expectedName}: {describeLeaves(leaves)}");
         }
 
-        fact(problems.Count == 0, string.Join(Environment.NewLine, problems));
+        fact(problems.Count == 0, string.Join(Environment.NewLine, problems) + suffix);
     }
 
     /// <summary>An expected value's value; anything else as it is.</summary>

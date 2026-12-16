@@ -505,9 +505,17 @@ public abstract class CritterStackSpec
     [EventModelRole(SliceRole.ReadModel, nameof(T))]
     public Task<T> ThenSingleReadModel<T>(object? expected = null) where T : class => Scenario.ThenSingleReadModel<T>(expected);
 
+    /// <inheritdoc cref="CritterStackScenario.ThenSingleReadModel{T}(Specified{T})" />
+    [EventModelRole(SliceRole.ReadModel, nameof(T))]
+    public Task<T> ThenSingleReadModel<T>(Specified<T> expected) where T : class => Scenario.ThenSingleReadModel<T>(expected);
+
     /// <inheritdoc cref="CritterStackScenario.ThenSingleDocument{T}(object?)" />
     [EventModelRole(SliceRole.Document, nameof(T))]
     public Task<T> ThenSingleDocument<T>(object? expected = null) where T : class => Scenario.ThenSingleDocument<T>(expected);
+
+    /// <inheritdoc cref="CritterStackScenario.ThenSingleDocument{T}(Specified{T})" />
+    [EventModelRole(SliceRole.Document, nameof(T))]
+    public Task<T> ThenSingleDocument<T>(Specified<T> expected) where T : class => Scenario.ThenSingleDocument<T>(expected);
 
     /// <inheritdoc cref="CritterStackScenario.TheDocuments{T}" />
     public Task<IReadOnlyList<T>> TheDocuments<T>() where T : class => Scenario.TheDocuments<T>();
