@@ -109,6 +109,44 @@ public class event_model_scaffold_http_4832
         compile(plan).ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("EventsToAppend", typeof(Wolverine.Persistence.EventSourcing.EventsToAppend))]
+    [InlineData("OutgoingMessages", typeof(OutgoingMessages))]
+    [InlineData("StartStream", typeof(Wolverine.Persistence.StartStream))]
+    [InlineData("AppendEvents<Appointment>", typeof(Wolverine.Persistence.AppendEvents<Appointment>))]
+    [InlineData("IStorageAction<AppointmentCard>", typeof(Wolverine.Persistence.IStorageAction<AppointmentCard>))]
+    [InlineData("Events", typeof(Wolverine.Marten.Events))]
+    [InlineData("AppointmentConfirmed", typeof(AppointmentConfirmed))]
+    [InlineData("AppointmentConfirmed?", typeof(AppointmentConfirmed))]
+    public void the_scaffolds_rule_for_a_body_less_return_agrees_with_wolverine_http(string written, Type type)
+    {
+        // GH-6649 (GH-6647): the scaffold writes [EmptyResponse] only where Wolverine.HTTP would otherwise write a body. It
+        // writes text, not types, so its rule mirrors HttpChain.IsNonBodyReturnType by name
+        SliceScaffolder.IsNonBodyReturn(written).ShouldBe(HttpChain.IsNonBodyReturnType(type));
+    }
+
+    [Fact]
+    public void an_endpoint_returning_events_to_append_first_gets_no_empty_response_but_one_returning_an_event_does()
+    {
+        var builder = new EventModelBuilder();
+        builder.Slice("ConfirmAppointment").TriggeredBy(TriggerKind.Http).Command<ConfirmAppointmentRequest>().Against<Appointment>()
+            .Emits<AppointmentConfirmed>().Publishes<AppointmentReminderScheduled>();
+        builder.Slice("BookAppointment").TriggeredBy(TriggerKind.Http).Command("BookAppointmentRequest").Against<Appointment>()
+            .Emits<AppointmentConfirmed>();
+
+        var plan = planFor(builder, strongTypedIds: false);
+
+        var confirm = plan.Files.Single(x => x.Code.Contains("class ConfirmAppointmentEndpoint")).Code;
+        confirm.ShouldContain("public static (EventsToAppend, OutgoingMessages) Post(");
+        confirm.ShouldNotContain("[EmptyResponse]");
+
+        var book = plan.Files.Single(x => x.Code.Contains("class BookAppointmentEndpoint")).Code;
+        book.ShouldContain("public static AppointmentConfirmed Post(");
+        book.ShouldContain("[EmptyResponse]");
+
+        compile(plan).ShouldBeEmpty();
+    }
+
     [Fact]
     public void a_streamed_get_and_a_validate_yielding_its_refusals_compile()
     {

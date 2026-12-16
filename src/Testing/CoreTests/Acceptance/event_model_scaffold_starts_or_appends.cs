@@ -61,6 +61,22 @@ public class event_model_scaffold_starts_or_appends
         code.ShouldContain("[WriteModel] Cart? cart");
         code.ShouldNotContain("CreationResponse");
         code.ShouldNotContain("StartStream");
+
+        // GH-6649 (GH-6647): EventsToAppend first is no body, which Wolverine.HTTP answers 204 by itself
+        code.ShouldNotContain("[EmptyResponse]");
+    }
+
+    [Fact]
+    public void a_translation_that_appends_the_streams_creation_event_keeps_the_nullable_write_model()
+    {
+        // GH-6649: only the null check reads the Product, and that is what tells a new stream from an existing one
+        var code = codeOf(plan(declared(m => m.Translation("InventoryReport").Command<ExternalInventoryChanged>()
+            .TriggeredBy("The inventory system reports", TriggerKind.External)
+            .StartsOrAppendsTo<Product>().Emits<ProductCreated>().Emits<InventoryChanged>())), "InventoryReport.cs");
+
+        code.ShouldContain("[WriteModel] Product? product");
+        code.ShouldContain("if (product is null) events += new ProductCreated(...);");
+        code.ShouldNotContain("AppendEvents<");
     }
 
     [Fact]
@@ -71,9 +87,14 @@ public class event_model_scaffold_starts_or_appends
             .ExternalSystem("Inventory system", ExternalSystemDirection.Inbound)
             .StartsOrAppendsTo<Product>().Emits<InventoryChanged>()));
 
+        // GH-6649 (GH-6648): it appends no creation event, so nothing in it reads the Product: it appends with
+        // Storage.AppendEvents<Product>, which starts the stream with the first report, rather than loading a [WriteModel]
+        // Product? it never uses
         var code = codeOf(result, "InventoryReport.cs");
-        code.ShouldContain("Handle(ExternalInventoryChanged command, [WriteModel] Product? product)");
-        code.ShouldContain("return new InventoryChanged(...);");
+        code.ShouldContain("public static AppendEvents<Product> Handle(ExternalInventoryChanged command)");
+        code.ShouldContain("return Storage.AppendEvents<Product>(command.ProductId, new InventoryChanged(...));");
+        code.ShouldContain("// No optimistic concurrency check: use [WriteModel] Product or [WriteAggregate] if the decision needs one");
+        code.ShouldNotContain("[WriteModel] Product?");
         code.ShouldNotContain("StartStream");
     }
 
@@ -112,6 +133,7 @@ public class Cart
 
 public record ExternalInventoryChanged(Guid ProductId, int Inventory);
 public record InventoryChanged(Guid ProductId, int Inventory);
+public record ProductCreated(Guid ProductId);
 
 public class Product
 {

@@ -711,8 +711,9 @@ public static class SliceScaffolder
     public static IReadOnlyList<ScaffoldNotice> StreamStartNotices(EventModelDescriptor model)
     {
         var notices = new List<ScaffoldNotice>();
+        // GH-6649: a translation appending with Storage.AppendEvents<T> starts the stream itself when it is missing
         var aggregates = model.Slices.Where(IsDeclaredOnly)
-            .Where(x => x.AggregateDeclaration != AggregateDeclaration.DeciderModel)
+            .Where(x => x.AggregateDeclaration != AggregateDeclaration.DeciderModel && !AppendsWithoutLoading(x))
             .SelectMany(x => x.AggregateTypes)
             .DistinctBy(x => x.Name)
             .ToList();
@@ -960,6 +961,64 @@ public static class SliceScaffolder
 
         return slice.AggregateTypes.Count > 0 || slice.StartsStream is not null || slice.DeciderModel is not null ||
                slice.AggregateDeclaration == AggregateDeclaration.DeciderModel || slice.EmittedEvents.Count > 0;
+    }
+
+    /// <summary>
+    ///     GH-6649 (GH-6647). Is a return type the scaffold writes, by its name in the code, one Wolverine.HTTP never
+    ///     writes as a response body, so an endpoint returning it first answers 204 without <c>[EmptyResponse]</c>? The
+    ///     scaffold writes text, not types, so this mirrors Wolverine.HTTP's <c>HttpChain.IsNonBodyReturnType</c> for
+    ///     the types it writes: <c>EventsToAppend</c>, a store's <c>Events</c>, <c>OutgoingMessages</c> and the side
+    ///     effects (<c>StartStream</c>, <c>AppendEvents</c>, <c>AppendEvents&lt;T&gt;</c>, <c>IStorageAction&lt;T&gt;</c>,
+    ///     <c>UnitOfWork&lt;T&gt;</c>), all <c>IWolverineReturnType</c>s, and an untyped collection of cascading messages.
+    /// </summary>
+    public static bool IsNonBodyReturn(string returnType)
+    {
+        var type = returnType.TrimEnd('?');
+        var name = type.Split('<')[0];
+        return name is "EventsToAppend" or "Events" or "OutgoingMessages" or "StartStream" or "AppendEvents" or "IStorageAction"
+                   or "UnitOfWork" or "object[]"
+               || type == "IEnumerable<object>";
+    }
+
+    /// <summary>
+    ///     GH-6649 (GH-6648). Does the slice's handler append its events without loading the aggregate? A Translation records
+    ///     what another system reports, as reported: it decides nothing against the aggregate's state, so a <c>[WriteModel] T</c>
+    ///     it never reads is only a load (and, for the first report, a missing stream). Such a handler returns
+    ///     <c>Storage.AppendEvents&lt;T&gt;(id, ...)</c> instead, which starts the stream when it is missing. Only for a
+    ///     translation that appends to one aggregate's stream and declares no refusal (a refusal is a decision on state). A
+    ///     translation declared <c>StartsOrAppendsTo&lt;T&gt;()</c> (F5) keeps F5's shape when it emits the stream's creation
+    ///     event, which it appends only when the loaded stream is null; one that emits none never reads the aggregate either.
+    ///     <c>scaffold --pending-specs</c> asks the same, so such a translation's specification arranges no stream. An
+    ///     automation keeps its <c>[WriteModel]</c>: nothing in the model says it does not decide on the aggregate.
+    /// </summary>
+    public static bool AppendsWithoutLoading(EventModelSliceDescriptor slice) => AppendedStreamOf(slice) is not null;
+
+    /// <summary>GH-6649. The aggregate whose stream a translation appends to without loading it; null when it loads it.</summary>
+    public static TypeDescriptor? AppendedStreamOf(EventModelSliceDescriptor slice)
+    {
+        var pattern = slice.Pattern ?? (slice.ConsumedEvents.Count > 0 ? SlicePattern.Automation
+            : slice.CommandType is not null ? SlicePattern.Command : (SlicePattern?)null);
+        if (pattern != SlicePattern.Translation) return null;
+        if (slice.RejectionReasons.Count > 0 || slice.EmittedEvents.Count == 0) return null;
+        if (slice.DeciderModel is not null || slice.AggregateDeclaration == AggregateDeclaration.DeciderModel) return null;
+
+        TypeDescriptor? stream;
+        if (slice.StartsOrAppends && slice.StartsStream is { } started)
+        {
+            stream = started;
+            if (slice.EmittedEvents.Any(x => IsCreationEvent(x.Name, started.Name))) return null;
+        }
+        else if (slice.StartsStream is null && slice.AggregateTypes.Count == 1)
+        {
+            stream = slice.AggregateTypes[0];
+        }
+        else
+        {
+            return null;
+        }
+
+        // Nothing else to decide against
+        return slice.AggregateTypes.All(x => EventModelSliceDescriptor.SameType(x, stream)) ? stream : null;
     }
 
     /// <summary>
@@ -2427,8 +2486,16 @@ public static class SliceScaffolder
             // a nullable write model, which starts it on the first append, rather than a StartStream that collides
             var startsOrAppends = !issuesCommand && slice.StartsOrAppends && slice.StartsStream is not null;
 
+            // GH-6649 (GH-6648): a translation records what another system reports and never reads the aggregate, so it
+            // appends with Storage.AppendEvents<T>(id, ...) -- which starts the stream when it is missing -- rather than
+            // taking a [WriteModel] it does not use. Only when the message carries the stream's id
+            var appendedStream = part == HandlerPart.Whole && triggers.Count == 1 ? AppendedStreamOf(slice) : null;
+            var appendedId = appendedStream is null ? null : appendedStreamIdOf(slice, appendedStream, triggers[0], file);
+            var appendOnly = appendedId is not null;
+            if (appendOnly) startsOrAppends = false;
+
             // A stream the slice only starts has no aggregate to load yet, so it is never a [WriteModel]
-            var aggregates = issuesCommand
+            var aggregates = issuesCommand || appendOnly
                 ? new List<TypeDescriptor>()
                 : slice.AggregateTypes
                     .Where(x => slice.StartsStream is null || startsOrAppends || !EventModelSliceDescriptor.SameType(x, slice.StartsStream))
@@ -2562,7 +2629,7 @@ public static class SliceScaffolder
 
                 // GH-6621: said after the shape, when the slice emits a failure event as the alternative to its success
                 string? failureNote = null;
-                var startsStream = issuesCommand || startsOrAppends ? null : slice.StartsStream;
+                var startsStream = issuesCommand || startsOrAppends || appendOnly ? null : slice.StartsStream;
 
                 // GH-6602: the half that issues the command issues nothing else; what the slice publishes, its command's
                 // handler does
@@ -2589,7 +2656,20 @@ public static class SliceScaffolder
                 string? deciderParameter = null;
                 var isDecider = !issuesCommand && slice.AggregateDeclaration == AggregateDeclaration.DeciderModel && slice.DeciderModel is not null;
 
-                if (startsStream is { } stream)
+                if (appendOnly)
+                {
+                    // GH-6649 (GH-6648): no load, no version check -- the events go onto the stream as reported
+                    file.Namespaces.Add("Wolverine.Persistence");
+                    var name = file.Use(appendedStream!);
+                    returns.Add($"AppendEvents<{name}>");
+
+                    var failures = emitted.Where(IsFailureEvent).ToList();
+                    var successes = failures.Count == emitted.Count ? emitted : emitted.Except(failures).ToList();
+                    shape.Add($"// No optimistic concurrency check: use [WriteModel] {name} or [WriteAggregate] if the decision needs one");
+                    shape.Add($"return Storage.AppendEvents<{name}>({appendedId}, {string.Join(", ", successes.Select(x => $"new {x}(...)"))});");
+                    if (failures.Count > 0 && failures.Count < emitted.Count) failureNote = $"{string.Join(" or ", failures)} instead when it fails";
+                }
+                else if (startsStream is { } stream)
                 {
                     file.Namespaces.Add("Wolverine.Persistence");
                     returns.Add("StartStream");
@@ -2954,9 +3034,14 @@ public static class SliceScaffolder
                 if (http)
                 {
                     writer.WriteLine($"[WolverinePost(\"{RouteFor(identifier)}\")]");
-                    // A CreationResponse is the response; anything else returned is a side effect
-                    if (returns.Count > 0 && !returns[0].StartsWith("CreationResponse", StringComparison.Ordinal))
+                    // A CreationResponse is the response; anything else returned is a side effect. GH-6649 (GH-6647):
+                    // Wolverine.HTTP already answers 204 when the first return is one of its own non-body types, so the
+                    // attribute is written only where the first return would otherwise be the body -- an event
+                    if (returns.Count > 0 && !returns[0].StartsWith("CreationResponse", StringComparison.Ordinal) &&
+                        !IsNonBodyReturn(returns[0]))
+                    {
                         writer.WriteLine("[EmptyResponse]");
+                    }
                 }
 
                 writer.Write(signature($"public static {returnType} {(http ? "Post" : "Handle")}", parameters));
@@ -3026,6 +3111,30 @@ public static class SliceScaffolder
             => _options.ResolveType(message) is { } type
                 ? streamIdMemberOf(aggregate, type) is not null
                 : stubHasMember(message.Name, "Id") || stubHasMember(message.Name, aggregate.Name + "Id");
+
+        /// <summary>
+        ///     GH-6649. The stream id a translation appends to without loading the aggregate, as the expression the handler
+        ///     passes to <c>Storage.AppendEvents&lt;T&gt;</c>: the member of the message the aggregate handler workflow would
+        ///     read the stream id from (the scaffold's own member on a stub), unwrapped from a strong-typed id. Null when the
+        ///     message carries none, or the stream is keyed by something <c>AppendEvents</c> does not take, and the handler
+        ///     keeps its <c>[WriteModel]</c>.
+        /// </summary>
+        private string? appendedStreamIdOf(EventModelSliceDescriptor slice, TypeDescriptor stream, TypeDescriptor trigger, SliceFile file)
+        {
+            var identity = identityOf(stream);
+            // A Guid, a string, or a strong-typed id wrapping a Guid; anything else keeps the [WriteModel]
+            if (identity.Strong ? !identity.Minted : identity.TypeName is not ("Guid" or "string")) return null;
+
+            var member = _options.ResolveType(trigger) is { } type
+                ? streamIdMemberOf(stream, type)
+                : new[] { "Id", stream.Name + "Id" }.FirstOrDefault(x => stubHasMember(trigger.Name, x));
+            if (member is null) return null;
+
+            var argument = slice.CommandType is { } command && EventModelSliceDescriptor.SameType(command, trigger)
+                ? "command"
+                : argumentFor(file.Use(trigger));
+            return identity.Raw($"{argument}.{member}");
+        }
 
         /// <summary>
         ///     GH-6649. The shape of an <c>EventsToAppend</c> return: built with <c>events += new X(...)</c>, one line per event,

@@ -157,6 +157,26 @@ public class pack_meal_validation_tests
     }
 }
 
+// ===== ShopFloor.Specs/Boxes/RelabelBox.cs =====
+namespace ShopFloor.Specs.Boxes;
+
+[BobcatFeature("RelabelBox")]
+[BobcatSlice(SliceType = typeof(RelabelBox))]
+public class relabel_box_specs(AppFixture app) : ShopFloorHttpSpec(app)
+{
+    [BobcatSpec(Pending = true)]
+    public async Task relabel_box()
+    {
+        var theBox = Guid.CreateVersion7();
+
+        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+
+        await WhenPosted(Specify<RelabelBox>(), "/api/relabel-box");
+
+        ThenEvents(typeof(BoxRelabelled), typeof(LabelPrinted));
+    }
+}
+
 // ===== ShopFloor.Specs/Boxes/SealBox.cs =====
 namespace ShopFloor.Specs.Boxes;
 
@@ -299,8 +319,6 @@ public class recipe_stock_reported_specs(AppFixture app) : ShopFloorSpec(app)
     [BobcatSpec(Pending = true)]
     public async Task recipe_stock_reported()
     {
-        // TODO: arrange the events the Recipe stream already has; no slice declares .StartsStream<Recipe>()
-
         await WhenPublished(Specify<RecipeStockReported>());
 
         ThenEvents(typeof(StockCounted));
@@ -496,6 +514,8 @@ public class Box
     public void Apply(BoxDispatched _) => throw new NotImplementedException("TODO: Box.Apply(BoxDispatched)");
     public void Apply(DispatchFailed e) => throw new NotImplementedException("TODO: Box.Apply(DispatchFailed)");
     public void Apply(MealPacked e) => throw new NotImplementedException("TODO: Box.Apply(MealPacked)");
+    public void Apply(BoxRelabelled e) => throw new NotImplementedException("TODO: Box.Apply(BoxRelabelled)");
+    public void Apply(LabelPrinted e) => throw new NotImplementedException("TODO: Box.Apply(LabelPrinted)");
     public void Apply(BoxSealed _) => throw new NotImplementedException("TODO: Box.Apply(BoxSealed)");
     public void Apply(MealSwapped e) => throw new NotImplementedException("TODO: Box.Apply(MealSwapped)");
     public void Apply(MealUnpacked e) => throw new NotImplementedException("TODO: Box.Apply(MealUnpacked)");
@@ -588,6 +608,29 @@ public static class PackMealEndpoint
         [Entity(nameof(PackMeal.RecipeId))] RecipeStock? recipeStock)
     {
         throw new NotImplementedException("TODO: PackMeal -- return new MealPacked(...);");
+    }
+}
+
+// ===== ShopFloor/Boxes/RelabelBox.cs =====
+using Wolverine.Http;
+using Wolverine.Persistence.EventSourcing;
+
+namespace ShopFloor.Boxes;
+
+public record RelabelBox(Guid BoxId, string Label);
+
+public record BoxRelabelled(Guid BoxId, string Label);
+
+public record LabelPrinted(Guid BoxId, string Label);
+
+public static class RelabelBoxEndpoint
+{
+    [WolverinePost("/api/relabel-box")]
+    public static EventsToAppend Post(RelabelBox command, [WriteModel] Box box)
+    {
+        throw new NotImplementedException(
+            "TODO: RelabelBox -- var events = new EventsToAppend(); events += new BoxRelabelled(...); events += new " +
+            "LabelPrinted(...); return events;");
     }
 }
 
@@ -718,7 +761,7 @@ public class RecipeStock
 }
 
 // ===== ShopFloor/Recipes/RecipeStockReported.cs =====
-using Wolverine.Persistence.EventSourcing;
+using Wolverine.Persistence;
 
 namespace ShopFloor.Recipes;
 
@@ -727,9 +770,12 @@ public record RecipeStockReported(Guid RecipeId, int Portions);
 
 public static class RecipeStockReportedHandler
 {
-    public static StockCounted Handle(RecipeStockReported command, [WriteModel] Recipe recipe)
+    public static AppendEvents<Recipe> Handle(RecipeStockReported command)
     {
-        throw new NotImplementedException("TODO: Recipe Stock Reported -- return new StockCounted(...);");
+        // No optimistic concurrency check: use [WriteModel] Recipe or [WriteAggregate] if the decision needs one
+        throw new NotImplementedException(
+            "TODO: Recipe Stock Reported -- return Storage.AppendEvents<Recipe>(command.RecipeId, new " +
+            "StockCounted(...));");
     }
 }
 
@@ -825,7 +871,6 @@ public static class RecipeRetiredHandler
 }
 
 // ===== notices =====
-⚠ WARN Recipe (aggregate): no slice declares .StartsStream<Recipe>(), so every slice against Recipe was scaffolded to append to a stream that must exist already. Stream starts are never inferred: declare .StartsStream<Recipe>() on the slice that starts it and scaffold again.
 WROTE Dispatch/DispatchBox.cs -- Dispatch Box: DispatchBoxHandler appended to the file that declares DispatchBox.
 WROTE Dispatch/BoxSealedHandler.cs -- Dispatch Box: scaffolded. BoxSealedHandler reacts to BoxSealed by issuing DispatchBox, and DispatchBoxHandler decides.
 WROTE Boxes/BoxContentsEndpoint.cs -- GET /api/boxes/{boxId}: scaffolded.
@@ -834,13 +879,14 @@ WROTE Boxes/PackMeal.cs -- PackMeal: 2 guard(s) written for the declared refusal
 WROTE Boxes/PackMeal.cs -- PackMeal: PackMealEndpoint appended to the file that declares PackMeal. Triggered by a person (TriggerKind.Human), so it is scaffolded as the HTTP endpoint a screen posts to, at the route write-specs --acts board posts to; declare .TriggeredBy(TriggerKind.MessageHandler) instead for a message handler the UI sends.
 WROTE Recipes/RecipeStockReported.cs -- Recipe Stock Reported: RecipeStockReportedHandler appended to the file that declares RecipeStockReported.
 EDIT Recipe Stock Reported: the handler takes RecipeStockReported in, but the listener that receives it from Kitchen is not generated. Listen where it arrives and name the system, e.g. opts.ListenToKafkaTopic("...").ExternalSystem("Kitchen"). If Kitchen is not a Wolverine application, choose how its messages are read (ReceiveRawJson<RecipeStockReported>(), CloudEvents, NServiceBus or MassTransit interop) before wiring it.
+WROTE Boxes/RelabelBox.cs -- RelabelBox: RelabelBoxEndpoint appended to the file that declares RelabelBox.
 WROTE Boxes/SealBox.cs -- SealBox: 1 guard(s) written for the declared refusals "The box is empty" -- each refuses with its message in place, yielded by Validate, which Wolverine.HTTP answers with a 400 ProblemDetails; the rule behind each is a TODO.
 WROTE Boxes/SealBox.cs -- SealBox: SealBoxEndpoint appended to the file that declares SealBox.
 ⚠ WARN Swaps/SwapRetiredMeal.cs -- Swap Retired Meal: nothing the handler receives identifies the BoxesWithRecipes it reads, so [Entity] could not load it and it is not a parameter (Wolverine would refuse the handler with InvalidEntityLoadUsageException). An automation's todo list is a query over the read model: the handler says where to query it.
 WROTE Swaps/SwapMeal.cs -- Swap Retired Meal: SwapMealHandler appended to the file that declares SwapMeal.
 WROTE Swaps/SwapRetiredMeal.cs -- Swap Retired Meal: scaffolded. RecipeRetiredHandler reacts to RecipeRetired by issuing SwapMeal, and SwapMealHandler decides.
 WROTE Boxes/UnpackMeal.cs -- UnpackMeal: UnpackMealEndpoint appended to the file that declares UnpackMeal.
-WROTE Boxes/Box.cs -- ShopFloor.Boxes.Box (aggregate): added public void Apply(BoxOpened e); public void Apply(BoxDispatched _); public void Apply(DispatchFailed e); public void Apply(MealPacked e); public void Apply(BoxSealed _); public void Apply(MealSwapped e); public void Apply(MealUnpacked e) to the existing aggregate.
+WROTE Boxes/Box.cs -- ShopFloor.Boxes.Box (aggregate): added public void Apply(BoxOpened e); public void Apply(BoxDispatched _); public void Apply(DispatchFailed e); public void Apply(MealPacked e); public void Apply(BoxRelabelled e); public void Apply(LabelPrinted e); public void Apply(BoxSealed _); public void Apply(MealSwapped e); public void Apply(MealUnpacked e) to the existing aggregate.
 WROTE Boxes/BoxContents.cs -- ShopFloor.Boxes.BoxContents (view): added public void Apply(BoxOpened e); public void Apply(MealPacked e); public void Apply(MealUnpacked e); public void Apply(MealSwapped e) to the existing view.
 EDIT Boxes/BoxContents.cs -- BoxContents (view): register the view as a live aggregation (as the model declares): opts.Projections.LiveStreamAggregation<BoxContents>(). Until a projection of it is registered, the model sees no code behind its slice.
 WROTE Swaps/BoxesWithRecipes.cs -- ShopFloor.Swaps.BoxesWithRecipes (view): added public void Apply(MealPacked e); public void Apply(MealUnpacked e) to the existing view.
@@ -860,6 +906,7 @@ WROTE ../ShopFloor.Specs/Boxes/PackMeal.cs -- PackMeal: pending specification 'P
 WROTE ../ShopFloor.Specs/Boxes/PackMealValidationTests.cs -- PackMeal: pending unit test(s) of PackMealEndpoint.Validate, one per declared refusal ("The box already holds four meals", "The recipe is sold out"), each skipped until its arrangement and rule are written.
 WROTE ../ShopFloor.Specs/Recipes/RecipeStockReported.cs -- Recipe Stock Reported: pending specification 'Recipe Stock Reported/recipe stock reported' for the declared slice.
 WROTE ../ShopFloor.Specs/Recipes/RecipeStock.cs -- RecipeStock: pending specification 'RecipeStock/recipe stock' for the declared slice.
+WROTE ../ShopFloor.Specs/Boxes/RelabelBox.cs -- RelabelBox: pending specification 'RelabelBox/relabel box' for the declared slice.
 WROTE ../ShopFloor.Specs/Boxes/SealBox.cs -- SealBox: pending specification 'SealBox/seal box' for the declared slice.
 WROTE ../ShopFloor.Specs/Boxes/SealBox.cs -- SealBox: pending specification 'SealBox/the box is empty' for the declared refusal "The box is empty".
 WROTE ../ShopFloor.Specs/Boxes/SealBoxValidationTests.cs -- SealBox: pending unit test(s) of SealBoxEndpoint.Validate, one per declared refusal ("The box is empty"), each skipped until its arrangement and rule are written.
