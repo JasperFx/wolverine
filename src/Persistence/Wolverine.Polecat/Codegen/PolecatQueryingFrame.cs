@@ -27,16 +27,37 @@ internal class PolecatBatchingPolicy : IMethodPreCompilationPolicy
 {
     public void Apply(IGeneratedMethod method)
     {
-        var (i, frames) = SortThroughFrames(method);
+        var (_, candidates) = SortThroughFrames(method);
+        if (candidates.Count <= 1) return;
+
+        // GH-6729: a read keyed by what another read in the batch returns stays out of it, standalone after the batch
+        var frames = BatchedReadDependencies.WithoutDependentReads(method, candidates);
         if (frames.Count <= 1) return;
 
         var batchFrame = new PolecatBatchFrame();
-        method.Frames.Insert(i, batchFrame);
+        method.Frames.Insert(indexOfFirst(method, frames), batchFrame);
 
         foreach (var frame in frames)
         {
             batchFrame.Enlist(frame);
         }
+    }
+
+    // GH-6729: a document load joins a batch only when Polecat's batched Load<T> takes its id
+    private static bool isBatchable(IBatchableFrame frame)
+        => frame is not Wolverine.Polecat.Persistence.Sagas.LoadDocumentFrame load || load.CanBatch;
+
+    // The batch goes where the first read it enlists was
+    private static int indexOfFirst(IGeneratedMethod method, IReadOnlyList<IBatchableFrame> frames)
+    {
+        for (var i = 0; i < method.Frames.Count; i++)
+        {
+            var frame = method.Frames[i];
+            if (frame is LoadEntityFrameBlock block && block.Creator is IBatchableFrame b && frames.Contains(b)) return i;
+            if (frame is IBatchableFrame batchable && frames.Contains(batchable)) return i;
+        }
+
+        return 0;
     }
 
     internal static (int, IReadOnlyList<IBatchableFrame> frames) SortThroughFrames(IGeneratedMethod method)
@@ -49,7 +70,7 @@ internal class PolecatBatchingPolicy : IMethodPreCompilationPolicy
             var frame = method.Frames[i];
             // GH-6399: an aggregate load is both a LoadEntityFrameBlock's creator and a frame of its own, so count it
             // once, or a lone aggregate load would make a batch of one
-            if (frame is LoadEntityFrameBlock block && block.Creator is IBatchableFrame b)
+            if (frame is LoadEntityFrameBlock block && block.Creator is IBatchableFrame b && isBatchable(b))
             {
                 if (list.Contains(b)) continue;
                 list.Add(b);
@@ -58,7 +79,7 @@ internal class PolecatBatchingPolicy : IMethodPreCompilationPolicy
                     index = i;
                 }
             }
-            else if (frame is IBatchableFrame batchable)
+            else if (frame is IBatchableFrame batchable && isBatchable(batchable))
             {
                 if (list.Contains(batchable)) continue;
                 list.Add(batchable);

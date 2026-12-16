@@ -19,8 +19,12 @@ namespace Wolverine.Persistence.EventSourcing.Codegen;
 ///     Loads the event stream for the aggregate handler workflow with
 ///     <c>session.Events.FetchForWriting</c> / <c>FetchForExclusiveWriting</c>.
 /// </summary>
-internal class LoadAggregateFrame : AsyncFrame
+internal class LoadAggregateFrame : AsyncFrame, IBatchedReadInputs
 {
+    // GH-6729: what a batching policy checks before it enlists this load beside the handler's other reads
+    IEnumerable<Variable> IBatchedReadInputs.KeyedBy => _version == null ? [_identity] : [_identity, _version];
+    IEnumerable<Type> IBatchedReadInputs.FindsByType => [];
+
     protected readonly AggregateLoadRequest _att;
     protected readonly Type _sessionType;
     protected readonly string _storeName;
@@ -221,8 +225,12 @@ internal class LoadAggregateFrame : AsyncFrame
 /// <summary>
 ///     The <c>[ReadModel]</c> / <c>[ReadAggregate]</c> read: <c>session.Events.FetchLatest&lt;T&gt;(id)</c>.
 /// </summary>
-internal class FetchLatestAggregateFrame : AsyncFrame
+internal class FetchLatestAggregateFrame : AsyncFrame, IBatchedReadInputs
 {
+    // GH-6729
+    IEnumerable<Variable> IBatchedReadInputs.KeyedBy => [_identity];
+    IEnumerable<Type> IBatchedReadInputs.FindsByType => [];
+
     protected readonly Type _sessionType;
     protected readonly Variable _identity;
     protected readonly NaturalKeyArgument? _naturalKey;
@@ -324,8 +332,12 @@ internal class FetchLatestAggregateFrame : AsyncFrame
 ///     <see cref="IEventSourcingFrameProvider" /> so core never writes
 ///     <c>session.Events.FetchStreamStateAsync(...)</c> into a chain without the store's say-so.
 /// </summary>
-internal abstract class FetchStreamFrameBase : AsyncFrame
+internal abstract class FetchStreamFrameBase : AsyncFrame, IBatchedReadInputs
 {
+    // GH-6729
+    IEnumerable<Variable> IBatchedReadInputs.KeyedBy => [_identity];
+    IEnumerable<Type> IBatchedReadInputs.FindsByType => [];
+
     protected readonly Type _sessionType;
     protected readonly Variable _identity;
     protected Variable _session = null!;

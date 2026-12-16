@@ -27,16 +27,33 @@ internal class MartenBatchingPolicy : IMethodPreCompilationPolicy
 {
     public void Apply(IGeneratedMethod method)
     {
-        var (i, frames) = sortThroughFrames(method);
+        var (_, candidates) = sortThroughFrames(method);
+        if (candidates.Count <= 1) return;
+
+        // GH-6729: a read keyed by what another read in the batch returns stays out of it, standalone after the batch
+        var frames = BatchedReadDependencies.WithoutDependentReads(method, candidates);
         if (frames.Count <= 1) return;
-        
+
         var batchFrame = new MartenBatchFrame();
-        method.Frames.Insert(i, batchFrame);
+        method.Frames.Insert(indexOfFirst(method, frames), batchFrame);
 
         foreach (var frame in frames)
         {
             batchFrame.Enlist(frame);
         }
+    }
+
+    // The batch goes where the first read it enlists was
+    private static int indexOfFirst(IGeneratedMethod method, IReadOnlyList<IBatchableFrame> frames)
+    {
+        for (var i = 0; i < method.Frames.Count; i++)
+        {
+            var frame = method.Frames[i];
+            if (frame is LoadEntityFrameBlock block && block.Creator is IBatchableFrame b && frames.Contains(b)) return i;
+            if (frame is IBatchableFrame batchable && frames.Contains(batchable)) return i;
+        }
+
+        return 0;
     }
 
     private static bool IsBatchable(IBatchableFrame frame)
