@@ -1115,6 +1115,11 @@ component with the same output CritterWatch shows for the same host.
 See [Descriptors & the Wire](https://shared-libs.jasperfx.net/event-modeling/descriptors) in the JasperFx
 documentation for that wire contract.
 
+From 7.2 the listeners and senders the built-in broker routing conventions create (`UseConventionalRouting()` on
+RabbitMQ, Azure Service Bus, SQS and GCP Pub/Sub) are found on that unstarted host too, without connecting to the
+broker, and a listener named with `ListenWithStrictOrdering(name)` or its siblings carries its name. A custom
+`IMessageRoutingConvention` is only discovered once the host starts.
+
 What is deliberately *not* visible here: imperative `session.Events.Append(...)` inside a handler body. That is
 invisible at runtime, so only declarative returns are reported; CritterWatch's source generator covers the
 imperative case.
@@ -1352,7 +1357,10 @@ opts.PublishMessage<IssueStripeRefund>()
 the endpoint's `EndpointDescriptor.ExternalSystem` in the capabilities snapshot, and the Event Model attaches a
 **Stripe** external-system element -- inbound -- to the slice the listener triggers (a handler stuck to that
 listener, or the handler of its `DefaultIncomingMessage<T>()`), which makes that slice a `Translation` slice
-triggered `External`; a named listener bound to no slice still renders as a trigger-only boundary. On the outbound
+triggered `External`; a named listener bound to no slice still renders as a trigger-only boundary.
+From 7.2 a listener a broker's `UseConventionalRouting()` created for a message (RabbitMQ, Azure Service Bus, SQS, GCP
+Pub/Sub) binds to that message's slice the same way: it is the slice's inbound edge, and with
+`.ExternalSystem("...")` set through the convention's `ConfigureListeners(...)` it makes the slice a `Translation`. On the outbound
 side, every slice whose published messages or emitted events the named endpoint subscribes to gets the system on
 its far end (a pure relay becomes a `Translation` slice; a command slice that also notifies Stripe stays a command
 slice).
@@ -1635,7 +1643,7 @@ dotnet run -- write-specs board.json --json             # the run as JSON, every
 | `--specs-out <dir>` | Where the specification files go; a sibling of `--out` named for the spec namespace by default |
 | `--specs-namespace <ns>` | The specifications' root namespace, which should be the spec project's name; `{namespace}.Specs` by default |
 | `--app-project <csproj>` | The application's `.csproj`, which the spec project references; the one `.csproj` in `--out` by default |
-| `--store marten\|polecat\|fisher` | The application's event store, which decides how the generated test host runs its async daemon |
+| `--store marten\|polecat\|fisher\|wolverine` | The application's event store, which decides how the generated test host runs its async daemon. `wolverine` <Badge type="tip" text="7.2" /> is for an application whose projections Wolverine runs (`UseWolverineManagedEventSubscriptionDistribution = true`): the test host then calls `RunWolverineInSoloMode()` and registers no store-side daemon, which Wolverine would refuse at start |
 | `--wolverine-version <v>`, `--bobcat-version <v>` | The package versions for a spec project this writes; the ones this package was built with by default |
 | `--single-definition` | The stubs carry one `EventModelDefinition` for the whole model rather than one per chapter |
 | `--strong-typed-ids` | The stubs give each aggregate a strong-typed identifier, so the specifications use those types |

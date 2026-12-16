@@ -92,6 +92,11 @@ transport wins:
 | Any `Unhealthy`, or a transport check throws | `Unhealthy` (uses the registered failure status) |
 | The Wolverine runtime hasn't started yet | `Unhealthy` (uses the registered failure status) |
 
+The Amazon SQS check <Badge type="tip" text="7.2" /> calls `sqs:GetQueueAttributes` on one of the transport's own queues,
+preferring a queue the application listens to, so an IAM role scoped to the application's queues is enough. It falls
+back to the account-wide `sqs:ListQueues` only when the transport knows no queues. Before 7.2 it always called
+`ListQueues`, so a role without that permission reported a working transport as `Unhealthy`.
+
 Each transport's status is in `HealthCheckResult.Data`, keyed by `{protocol}:{transport name}`. Since it fails
 before startup, put it on a readiness probe, not a liveness probe:
 

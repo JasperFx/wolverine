@@ -1,5 +1,23 @@
 # Migration Guide
 
+## Key Changes in 7.2
+
+7.2 is a minor release and needs no code change for most applications. Behaviour you might notice:
+
+* **Assembly versions.** Every WolverineFx assembly now carries the package version (`7.2.0.0`, with a matching file
+  and informational version). Before, 47 of the 61 assemblies reported `0.0.0.0`, for example in JasperFx's command
+  discovery.
+* **HTTP startup refusals have their own exception types.** See [HTTP endpoints](/errors/#http-endpoints) in the
+  error reference. Most still derive from `InvalidOperationException`; a few that threw `ArgumentOutOfRangeException`
+  or `NotSupportedException` do not.
+* **An unreadable JSON request body answers 422**, not 400, and is logged at `Debug`, not `Error`. See
+  [Unreadable Request Bodies](/guide/http/json#unreadable-request-bodies). `opts.InvalidRequestBodyStatusCode = 400`
+  or `RestoreV6Defaults()` restore the 400.
+* **Managed event subscription distribution refuses a shadowed coordinator.** A host using
+  `UseWolverineManagedEventSubscriptionDistribution` that also registers a store-side daemon coordinator, such as
+  `MartenDaemonModeIsSolo()` in a test fixture, fails at startup. Use `RunWolverineInSoloMode()` in test hosts. See
+  [Managed Event Subscription Distribution](/guide/durability/marten/distribution).
+
 ## Key Changes in 7.0
 
 ### At a glance: settings & APIs that changed in 7.0
