@@ -945,6 +945,42 @@ public static class SliceScaffolder
     }
 
     /// <summary>
+    ///     GH-6666. Whether the bare name <paramref name="name" />, written in code inside namespace <paramref name="scope" />,
+    ///     would bind to a namespace rather than to the type: C# looks a simple name up in the enclosing namespaces,
+    ///     innermost first, before any using directive, and a namespace of that name inside one of them -- a chapter
+    ///     <c>Cart</c> beside the aggregate <c>Cart</c> -- is found first (CS0118). That is any segment of
+    ///     <paramref name="scope" /> itself, or any of <paramref name="namespaces" /> directly inside an enclosing one. Code
+    ///     the scaffold writes names such a type <c>global::</c>-qualified (<see cref="GlobalName" />).
+    /// </summary>
+    /// <param name="name">The type's simple name.</param>
+    /// <param name="scope">The namespace the code is in; null or empty for the global namespace.</param>
+    /// <param name="namespaces">The other namespaces the compilation has, as far as the scaffold knows them.</param>
+    public static bool NamesANamespace(string name, string? scope, IEnumerable<string> namespaces)
+    {
+        if (string.IsNullOrEmpty(name)) return false;
+
+        scope ??= "";
+        var known = namespaces.Append(scope).Where(x => x.Length > 0).ToList();
+
+        // A namespace exists when it, or one inside it, is known
+        bool exists(string ns) => known.Any(x => x == ns || x.StartsWith(ns + ".", StringComparison.Ordinal));
+
+        var enclosing = scope;
+        while (true)
+        {
+            if (exists(enclosing.Length == 0 ? name : enclosing + "." + name)) return true;
+            if (enclosing.Length == 0) return false;
+
+            var dot = enclosing.LastIndexOf('.');
+            enclosing = dot < 0 ? "" : enclosing[..dot];
+        }
+    }
+
+    /// <summary>GH-6666. <paramref name="name" /> in <paramref name="ns" />, written so no namespace can shadow it: <c>global::Shop.Carts.Cart</c>.</summary>
+    public static string GlobalName(string name, string? ns)
+        => string.IsNullOrEmpty(ns) ? $"global::{name}" : $"global::{ns}.{name}";
+
+    /// <summary>
     /// GH-6602. Whether the scaffold writes an automation as two handlers: one for the events it reacts to, issuing the
     /// command the slice declares (<c>.Command&lt;T&gt;()</c>, a type other than those events), and one for that command,
     /// which decides -- against the aggregate (<c>.Against&lt;T&gt;()</c>), starting a stream, through a DCB decider model or
@@ -1124,6 +1160,13 @@ public static class SliceScaffolder
         // Name-only types are stubbed once, in the first file that needs them
         private readonly HashSet<string> _stubbed = new(StringComparer.Ordinal);
 
+        // GH-6666: the namespace each name-only type was stubbed in
+        private readonly Dictionary<string, string> _stubNamespaces = new(StringComparer.Ordinal);
+
+        // GH-6666: every namespace the application will have, as far as the scaffold knows: the ones its new files go in
+        // and the ones the model's existing types are in
+        private List<string>? _namespaces;
+
         // Aggregates and views the scaffolded slices need Apply methods on, with the events to apply
         private readonly Dictionary<string, StateType> _stateTypes = new(StringComparer.Ordinal);
 
@@ -1171,6 +1214,46 @@ public static class SliceScaffolder
         public List<ScaffoldFile> Files { get; } = new();
         public List<ScaffoldNotice> Notices { get; } = new();
         public List<ScaffoldValidation> Validations { get; } = new();
+
+        /// <summary>
+        ///     GH-6666. Whether a bare <paramref name="name" /> in code in <paramref name="scope" /> binds to one of the
+        ///     application's namespaces -- a chapter's, or one the model's types are in -- rather than to the type.
+        /// </summary>
+        public bool NamesANamespace(string name, string scope)
+        {
+            _namespaces ??= model().ToList();
+            return SliceScaffolder.NamesANamespace(name, scope, _namespaces);
+
+            IEnumerable<string> model()
+            {
+                yield return _options.RootNamespace;
+                foreach (var slice in _model.Slices.Where(IsDeclaredOnly)) yield return homeOf(slice).Namespace;
+
+                var types = _model.Aggregates.Select(x => x.Type).Concat(_model.Slices.SelectMany(typesOf));
+                foreach (var type in types.DistinctBy(x => x.Name))
+                {
+                    if (_options.ResolveType(type)?.Namespace is { Length: > 0 } ns) yield return ns;
+                }
+            }
+
+            static IEnumerable<TypeDescriptor> typesOf(EventModelSliceDescriptor slice)
+            {
+                if (slice.CommandType is { } command) yield return command;
+                if (slice.StartsStream is { } started) yield return started;
+                if (slice.DeciderModel is { } decider) yield return decider;
+                foreach (var type in slice.AggregateTypes.Concat(slice.ReadModelTypes).Concat(slice.EmittedEvents)
+                             .Concat(slice.PublishedMessages).Concat(slice.ConsumedEvents).Concat(slice.ReadsFrom))
+                {
+                    yield return type;
+                }
+            }
+        }
+
+        /// <summary>GH-6666. The namespace a name-only type is declared in: the file that stubbed it, or its aggregate's or view's home.</summary>
+        public string? NamespaceOfNameOnly(string name)
+            => _stubNamespaces.TryGetValue(name, out var stubbed) ? stubbed
+                : _stateTypes.TryGetValue(name, out var state) ? state.Home.Namespace
+                : null;
 
         public void Scaffold(EventModelSliceDescriptor slice)
         {
@@ -1390,7 +1473,8 @@ public static class SliceScaffolder
                 return;
             }
 
-            var file = new SliceFile(this, appendTo is null ? namespaceFor(slice) : null);
+            var file = new SliceFile(this, appendTo is null ? namespaceFor(slice) : null,
+                appendTo is null ? null : _options.ResolveType(query!)?.Namespace);
             var writer = file.Body;
             var parameters = new List<string>();
             if (query is not null) parameters.Add($"{file.Use(query)} query");
@@ -1685,7 +1769,7 @@ public static class SliceScaffolder
             var appendTo = appendTargetFor(slice, command);
             if (appendTo is not null)
             {
-                var commandFile = new SliceFile(this, null);
+                var commandFile = new SliceFile(this, null, namespaceOf(slice, command));
                 writeHandlerClass(commandFile, slice, [command], http: false, commandClass, appendTo, HandlerPart.DecidesCommand);
                 Files.Add(new ScaffoldFile(appendTo, commandFile.RenderBody())
                 {
@@ -2389,7 +2473,8 @@ public static class SliceScaffolder
 
             planEmittedEvents(slice);
 
-            var file = new SliceFile(this, appendTo is null ? namespaceFor(slice) : null);
+            var file = new SliceFile(this, appendTo is null ? namespaceFor(slice) : null,
+                appendTo is null ? null : namespaceOf(slice, firstTrigger));
             writeHandlerClass(file, slice, triggers, http, className, path, HandlerPart.Whole);
 
             if (appendTo is not null)
@@ -3698,14 +3783,22 @@ public static class SliceScaffolder
         {
             private readonly ScaffoldContext _context;
             private readonly string? _namespace;
+            private readonly string? _scope;
             private readonly List<string> _stubs = new();
 
-            // A null namespace: the code is appended into an existing file, which already has one
-            public SliceFile(ScaffoldContext context, string? @namespace)
+            // A null namespace: the code is appended into an existing file, which already has one -- appendedInto, when
+            // the scaffold knows it
+            public SliceFile(ScaffoldContext context, string? @namespace, string? appendedInto = null)
             {
                 _context = context;
                 _namespace = @namespace;
+                _scope = @namespace ?? appendedInto;
             }
+
+            // GH-6666: a type whose name is also a namespace the code sits in, or beside -- a chapter named after its
+            // aggregate -- is written global::-qualified, and so needs no using
+            private string? qualified(string name, string? ns)
+                => _scope is not null && ns is not null && _context.NamesANamespace(name, _scope) ? GlobalName(name, ns) : null;
 
             /// <summary>The namespace the file declares; null for code appended to an existing file.</summary>
             public string? Namespace => _namespace;
@@ -3733,6 +3826,8 @@ public static class SliceScaffolder
             {
                 if (_context._options.ResolveType(type) is { } real)
                 {
+                    if (!real.IsNested && !real.IsGenericType && qualified(real.Name, real.Namespace) is { } global) return global;
+
                     if (real.Namespace is { } ns && ns != _namespace) Namespaces.Add(ns);
                     return real.ShortNameInCode();
                 }
@@ -3740,6 +3835,7 @@ public static class SliceScaffolder
                 if (!_context._stateTypeNames.Contains(type.Name) && _context._stubbed.Add(type.Name))
                 {
                     _stubs.Add(type.Name);
+                    if (_scope is not null) _context._stubNamespaces[type.Name] = _scope;
 
                     // GH-4883: a stub carries the id of the aggregate it belongs to
                     if (_context._stubMembers.TryGetValue(type.Name, out var members))
@@ -3748,12 +3844,14 @@ public static class SliceScaffolder
                     }
                 }
 
-                return type.Name;
+                return qualified(type.Name, _context.NamespaceOfNameOnly(type.Name)) ?? type.Name;
             }
 
             /// <summary>The name to write for an aggregate's identity, with a using for it when it needs one (GH-4883).</summary>
             public string Use(Identity identity)
             {
+                if (identity.TypeName.All(c => char.IsLetterOrDigit(c) || c == '_') && qualified(identity.TypeName, identity.Namespace) is { } global) return global;
+
                 if (identity.Namespace is { } ns && ns != _namespace) Namespaces.Add(ns);
                 return identity.TypeName;
             }

@@ -1407,8 +1407,12 @@ a source file yet does it fall back to a folder and namespace per chapter, `Feat
 in `MyApp.Scheduling` (or `Features/` and the root namespace for a slice with no chapter), the layout
 `critterstack import-event-model` writes. Events and messages never decide where a file goes, nor do the views a
 slice reads: they may be another chapter's or module's. An automation whose own name is the file of the command
-it issues gets a file named for its event's handler instead (`PriceChangedHandler.cs`). Skeletons are always in
-Wolverine's store-agnostic style, so the same code runs on the in-memory prototyping store, Marten, Polecat or Fisher:
+it issues gets a file named for its event's handler instead (`PriceChangedHandler.cs`). A chapter may share its name
+with a type the code names, the chapter `Cart` beside the aggregate `Cart` <Badge type="tip" text="7.2" />. Inside
+`MyApp.Cart`, or in any chapter beside it, a bare `Cart` would mean the namespace and not compile (CS0118), so the
+scaffold writes that type `global::`-qualified there (`global::MyApp.Carts.Cart`). It qualifies only names that
+collide; everything else is written as before. Skeletons are always in Wolverine's store-agnostic style, so the same
+code runs on the in-memory prototyping store, Marten, Polecat or Fisher:
 
 | Declared slice | Skeleton |
 | --- | --- |
@@ -1612,7 +1616,10 @@ no body (an example the model carries as a body is what a refusal's given is arr
 class bound to `[BobcatFeature("...")]` for the slice anywhere in the spec project. Like everything else `scaffold`
 writes, no file is ever overwritten, and `GlobalUsings.cs` only gains the namespaces it lacks. A specification names
 only types that exist or that this run scaffolds, so the spec project compiles; a slice declared by name with no
-trigger gets no skeleton and so no specification, and the report says which types were missing. Each skeleton is a
+trigger gets no skeleton and so no specification, and the report says which types were missing. A type whose name is
+also a chapter's namespace, the aggregate `Cart` in the chapter `Cart` (`MyApp.Specs.Cart`), is written
+`global::`-qualified wherever a bare name would bind to that namespace (`GivenEvents<global::MyApp.Carts.Cart>(...)`).
+The validation tests written beside the specifications are qualified the same way <Badge type="tip" text="7.2" />. Each skeleton is a
 line in the report and a notice in `--json` (`pending-spec`), with `pending-spec-skipped` for a slice that got none and
 `spec-project-file` for the project's own files, all with paths relative to `--output`:
 
