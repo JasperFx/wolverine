@@ -26,6 +26,11 @@
     </ItemGroup>
 
     <ItemGroup>
+        <!-- GH-6720: the awaitable-step audit, shared with Wolverine.Bobcat.Tests -->
+        <Compile Include="..\Wolverine.Bobcat.Tests\VocabularySteps.cs" Link="VocabularySteps.cs" />
+    </ItemGroup>
+
+    <ItemGroup>
         <ProjectReference Include="..\Wolverine.Bobcat.Http\Wolverine.Bobcat.Http.csproj" />
         <ProjectReference Include="..\..\Http\Wolverine.Http.Marten\Wolverine.Http.Marten.csproj" />
         <ProjectReference Include="..\..\Wolverine.RuntimeCompilation\Wolverine.RuntimeCompilation.csproj" />

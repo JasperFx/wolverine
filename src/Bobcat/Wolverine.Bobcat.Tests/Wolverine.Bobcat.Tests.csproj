@@ -39,6 +39,23 @@
         <ProjectReference Include="..\..\Transports\Kafka\Wolverine.Kafka\Wolverine.Kafka.csproj" />
     </ItemGroup>
 
+    <!-- GH-6720: unawaited_steps_6720 runs the Bobcat generator this project builds with over a snippet, to prove
+         BOBCAT043 reports an unawaited WolverineFx.Bobcat step. Roslyn to drive it, and the path of the generator,
+         stamped into this assembly once the package's analyzers are resolved -->
+    <ItemGroup>
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    </ItemGroup>
+
+    <Target Name="StampBobcatGeneratorPath" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="ResolveLockFileAnalyzers">
+        <ItemGroup>
+            <_BobcatGenerator Include="@(Analyzer)" Condition="'%(Filename)' == 'Bobcat.Generators'" />
+            <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+                <_Parameter1>BobcatGenerators</_Parameter1>
+                <_Parameter2>@(_BobcatGenerator->'%(FullPath)')</_Parameter2>
+            </AssemblyAttribute>
+        </ItemGroup>
+    </Target>
+
     <ItemGroup>
         <Compile Include="..\..\Servers.cs">
             <Link>Servers.cs</Link>
