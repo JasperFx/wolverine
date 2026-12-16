@@ -233,7 +233,8 @@ public static class ShopFloorApp
     /// ShopFloor's Event Model: HTTP commands with refusals (one with an example), a slice that starts the box stream, a
     /// translation from the kitchen's system, an event-triggered automation that fans out reading an inline view, one
     /// issuing a command with a success and a failure event, live, async and inline views, a keyed read, a GET query, and a
-    /// command whose example records nothing (GH-6649).
+    /// command whose example records nothing (GH-6649). GH-6684: the automation's command refuses by recording nothing, the
+    /// kitchen's translation leaves Recipe naming its stream only, and the view read only through the GET is advised live.
     /// </summary>
     public static EventModelDescriptor Model()
     {
@@ -276,7 +277,9 @@ public static class ShopFloorApp
             .Command("SealBox").Against("Box").Emits("BoxSealed")
             .Refuses("The box is empty");
 
-        m.View("BoxContents").InChapter("Boxes").From("BoxOpened").From("MealPacked").From("MealUnpacked").From("MealSwapped").Live();
+        // GH-6684: no lifecycle declared, and read only through the GET below, which streams it with StreamAggregate<T>: the
+        // scaffold advises a live aggregation, as a snapshot buys that endpoint nothing
+        m.View("BoxContents").InChapter("Boxes").From("BoxOpened").From("MealPacked").From("MealUnpacked").From("MealSwapped");
 
         m.Query("GET /api/boxes/{boxId}").InChapter("Boxes").TriggeredBy(TriggerKind.Http).Reads("BoxContents");
 
@@ -291,12 +294,16 @@ public static class ShopFloorApp
         // ---- Swaps: a retired recipe is swapped out of every box holding it, found through an inline view
         m.View("BoxesWithRecipes").InChapter("Swaps").From("MealPacked").From("MealUnpacked");
 
+        // GH-6684: only the automation issues SwapMeal, so its refusal records nothing rather than throwing
         m.Automation("Swap Retired Meal").InChapter("Swaps").On("RecipeRetired").Reads("BoxesWithRecipes")
-            .Command("SwapMeal").Against("Box").Emits("MealSwapped");
+            .Command("SwapMeal").Against("Box").Emits("MealSwapped")
+            .Refuses("The box has been sealed");
 
         // ---- Dispatch: a sealed box is dispatched, or the dispatch fails, and the courier is told
         m.Automation("Dispatch Box").InChapter("Dispatch").On("BoxSealed")
-            .Command("DispatchBox").Against("Box").Emits("BoxDispatched").Emits("DispatchFailed").Publishes("BoxShipped");
+            .Command("DispatchBox").Against("Box").Emits("BoxDispatched").Emits("DispatchFailed").Publishes("BoxShipped")
+            // GH-6684: and records nothing -- an empty EventsToAppend and OutgoingMessages -- when it refuses
+            .Refuses("The box has been dispatched already");
 
         return m.Build(Name).WithProvenance(EventModelProvenance.Declared);
     }

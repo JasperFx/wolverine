@@ -195,7 +195,9 @@ public class Bug_6672_scaffold_gaps : IDisposable
         refusal.ShouldContain("await GivenEvents<Basket>(theBasket,");
         refusal.ShouldContain("Specify<BasketCheckedOut>()");
         refusal.ShouldContain("await WhenReceived(Specify<RetireItem>()");
-        refusal.ShouldContain($"ThenRefusedWith(\"{CheckedOut}\");");
+        // GH-6684: only the automation issues RetireItem, so its refusal records nothing rather than refusing
+        refusal.ShouldContain("ThenNoEvents();");
+        refusal.ShouldNotContain("ThenRefusedWith");
         refusal.ShouldNotContain("ArticleRepriced");
 
         var nothing = method(code, "an_item_no_longer_in_the_basket_is_not_retired");
