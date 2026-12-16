@@ -88,11 +88,13 @@ public static class Storage
     /// loading the aggregate</b>. Works against any registered event store -- Marten, Polecat or Fisher.
     /// </summary>
     /// <remarks>
-    /// A plain, unversioned append in the session's tenant: the stream is started if it does not exist yet.
-    /// <b>No optimistic concurrency check is made.</b> When the handler needs the aggregate's state or a version
-    /// check, take a <c>[WriteAggregate]</c> / <c>[WriteModel]</c> parameter instead (or use <c>FetchForWriting</c>);
-    /// when no write model is necessary, the store's ordinary commit-time errors and Wolverine's normal error
-    /// handling are enough. See <see cref="Wolverine.Persistence.AppendEvents{T}"/>.
+    /// A plain, unversioned append in the session's tenant. If the stream does not exist yet, this append starts
+    /// it with <typeparamref name="T"/> as its aggregate type, on Marten, Polecat and Fisher alike -- including
+    /// under Marten's <c>UseMandatoryStreamTypeDeclaration</c> from Marten 10.3.1, because the append declares its
+    /// aggregate type. <b>No optimistic concurrency check is made.</b> When the handler needs the aggregate's state
+    /// or a version check, take a <c>[WriteAggregate]</c> / <c>[WriteModel]</c> parameter instead (or use
+    /// <c>FetchForWriting</c>); when no write model is necessary, the store's ordinary commit-time errors and
+    /// Wolverine's normal error handling are enough. See <see cref="Wolverine.Persistence.AppendEvents{T}"/>.
     /// </remarks>
     /// <param name="streamId">The identity of the aggregate's stream</param>
     /// <param name="events">The events to append, in order</param>
@@ -105,11 +107,13 @@ public static class Storage
     /// loading the aggregate</b>. Works against any registered event store -- Marten, Polecat or Fisher.
     /// </summary>
     /// <remarks>
-    /// A plain, unversioned append in the session's tenant: the stream is started if it does not exist yet.
-    /// <b>No optimistic concurrency check is made.</b> When the handler needs the aggregate's state or a version
-    /// check, take a <c>[WriteAggregate]</c> / <c>[WriteModel]</c> parameter instead (or use <c>FetchForWriting</c>);
-    /// when no write model is necessary, the store's ordinary commit-time errors and Wolverine's normal error
-    /// handling are enough. See <see cref="Wolverine.Persistence.AppendEvents{T}"/>.
+    /// A plain, unversioned append in the session's tenant. If the stream does not exist yet, this append starts
+    /// it with <typeparamref name="T"/> as its aggregate type, on Marten, Polecat and Fisher alike -- including
+    /// under Marten's <c>UseMandatoryStreamTypeDeclaration</c> from Marten 10.3.1, because the append declares its
+    /// aggregate type. <b>No optimistic concurrency check is made.</b> When the handler needs the aggregate's state
+    /// or a version check, take a <c>[WriteAggregate]</c> / <c>[WriteModel]</c> parameter instead (or use
+    /// <c>FetchForWriting</c>); when no write model is necessary, the store's ordinary commit-time errors and
+    /// Wolverine's normal error handling are enough. See <see cref="Wolverine.Persistence.AppendEvents{T}"/>.
     /// </remarks>
     /// <param name="streamKey">The string key of the aggregate's stream</param>
     /// <param name="events">The events to append, in order</param>

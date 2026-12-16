@@ -178,7 +178,9 @@ public static AppendEvents<FiSaProduct> Handle(FiSaRecordInventory command)
 <!-- endSnippet -->
 
 It is an unversioned append to the aggregate's stream, in the session's tenant (conjoined tenancy included), that
-starts the stream as `T`'s stream if it does not exist yet.
+starts the stream as `T`'s stream if it does not exist yet. Fisher has no mandatory stream type option, so that holds
+on its default settings; Marten gives the same guarantee, including under `UseMandatoryStreamTypeDeclaration` from
+Marten 10.3.1.
 
 ::: warning
 `Storage.AppendEvents<T>()` makes **no optimistic concurrency check**. Keep `[WriteModel]` for decisions that need
