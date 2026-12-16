@@ -50,6 +50,8 @@ What you give up is reading the whole flow top to bottom in one method. A saga's
 | Continue-as-new | Not needed: there's no history that grows with each turn |
 | Saga pattern, compensations | [`Compensate` methods](/guide/durability/sagas#compensating-failed-steps) and the undo stack on `CompensatingSaga` |
 | `Task.WhenAll` over activities | [Fan-out and fan-in](/guide/durability/saga-fan-in) with a pending set |
+| Child workflow, sub-orchestration | A second saga, started with `StartChild<TChild>()`, reporting back with `ChildSagaCompleted<TChild>` or `ChildSagaFailed<TChild>` (see [Parent and Child Sagas](/guide/durability/saga-children)) |
+| Parent close policy, cancelling child workflows | `CancelChildren()`, and a parent that completes cancels its running children (see [Cancelling children](/guide/durability/saga-children#cancelling-children)) |
 | Durable entity, virtual object | An [actor](/guide/durability/actors): a saga with its own mailbox, one message at a time |
 | Workflow versioning, `Patched()` | Nothing to replay; see [Changing Sagas That Are Still Running](/guide/durability/changing-running-sagas) |
 | Workflow history | [Saga message history](/guide/durability/sagas#recording-a-saga-s-message-history), or an [event-sourced saga](/guide/durability/event-sourced-sagas) whose stream is its history |

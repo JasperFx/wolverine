@@ -331,7 +331,9 @@ accept that a duplicate is counted twice. [Idempotent handlers](/guide/durabilit
 keep duplicates from being sent back in the first place.
 
 **Split it into child sagas.** Break the work into chunks of a few hundred items each, give each chunk a saga of its
-own, and have the parent wait for the chunks instead of for the items.
+own, and have the parent wait for the chunks instead of for the items. [Parent and child sagas](/guide/durability/saga-children)
+do the bookkeeping: `StartChild<TChild>()` per chunk, one report per chunk back to the parent, and cancelling the whole
+thing is one `CancelChildren()`.
 
 **Record results somewhere else.** If you need per-item results, write them to their own table or documents from the
 handler that does the work, and let the saga track only progress. The saga doesn't have to be the place the results
