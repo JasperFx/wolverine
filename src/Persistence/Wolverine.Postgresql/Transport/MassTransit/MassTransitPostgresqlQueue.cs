@@ -64,6 +64,13 @@ public class MassTransitPostgresqlQueue : Endpoint, IBrokerQueue, IMassTransitIn
     /// </summary>
     public TimeSpan LockDuration { get; set; } = 5.Minutes();
 
+    /// <summary>
+    ///     GH-6700. MassTransit's SQL transport leases what <c>fetch_messages</c> hands over for <see cref="LockDuration" />
+    ///     and delivers it again once the lease runs out without a <c>delete_message</c>, so a message whose listener
+    ///     crashed before acknowledging it comes back.
+    /// </summary>
+    internal override bool RedeliversUnacknowledged => true;
+
     protected override bool supportsMode(EndpointMode mode)
     {
         return mode == EndpointMode.BufferedInMemory || mode == EndpointMode.Inline;

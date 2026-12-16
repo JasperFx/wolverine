@@ -812,7 +812,7 @@ and its listener.
 | Any other listener | listener `Ordering = Unordered` |
 | A Kafka topic, which keys each record by the envelope's group id, and a partitioned topology (`PublishToPartitionedLocalMessaging`, `GlobalPartitioned`) | sender `Ordering = OrderedBy` with the partitioning rule's member, else `Unordered` |
 
-Which broker listeners acknowledge after handling, in `ProcessInline()` or native-ack mode:
+Which listeners acknowledge after handling, in `ProcessInline()` or native-ack mode:
 
 | Transport | `AcknowledgesAfterHandling` |
 | --- | --- |
@@ -824,7 +824,10 @@ Which broker listeners acknowledge after handling, in `ProcessInline()` or nativ
 | Pulsar | yes on a persistent topic; no for `TailFromLatest()`, which reads through a `Reader` with no cursor |
 | GCP Pub/Sub | yes: a message comes back when its ack deadline passes |
 | Redis Streams | only with `EnableAutoClaim()`, since an unacknowledged entry comes back only through `XAUTOCLAIM` |
-| Local queues, TCP, MQTT, SignalR, database queues and every other endpoint | no |
+| NServiceBus SQL Server and PostgreSQL interop queues | only with `ProcessInline().UseReceiveTransaction()`: the row stays in the table, locked, until the handler is done, and a failure or a crash rolls the receive back. Without it the listener pops the row with an autocommitted delete, so a crash mid-handler loses the message |
+| MassTransit PostgreSQL interop queues | yes: MassTransit leases what `fetch_messages` hands over and delivers it again once the lease (`LockDuration()`, 5 minutes by default) runs out |
+| Wolverine's own database queues (PostgreSQL, SQL Server, MySQL, Oracle, SQLite) | no: they are durable, where the pop moves the message into the inbox in the same transaction, or buffered, never inline |
+| Local queues, TCP, MQTT, SignalR and every other endpoint | no |
 
 A buffered listener acknowledges on receipt, so it never acknowledges after handling, whatever the broker. Whether an
 endpoint retries in the process (`Redelivers`) is a separate fact: a retry inside the process does nothing for a message

@@ -836,7 +836,9 @@ open while the handler runs:
 
 This is **at least once** delivery, not exactly once. The handler's own database work isn't enlisted in the receive
 transaction, so a crash after the handler did its work but before the commit means the message is handled again. Make
-these handlers idempotent.
+these handlers idempotent. The Event Model's
+[delivery observations](/guide/command-line#delivery-guarantees-and-ordering) report such a listener as acknowledging
+after handling, so it counts as at least once there too.
 
 The receive transaction isn't free, which is why it's opt-in:
 

@@ -800,7 +800,9 @@ still in flight when a shutdown's drain times out is rolled back too. Other cons
 `SKIP LOCKED`, and plain reads still see it.
 
 This is **at least once** delivery: the handler's own database work isn't part of the receive transaction, so a crash
-between the handler finishing and the commit means the message is handled again. Make these handlers idempotent.
+between the handler finishing and the commit means the message is handled again. Make these handlers idempotent. The Event Model's
+[delivery observations](/guide/command-line#delivery-guarantees-and-ordering) report such a listener as acknowledging
+after handling, so it counts as at least once there too.
 
 What it costs:
 
