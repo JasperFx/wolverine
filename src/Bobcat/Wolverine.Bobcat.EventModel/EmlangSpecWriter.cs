@@ -191,7 +191,7 @@ public static class EmlangSpecWriter
         string? specsNamespace, string? store, SkeletonOptions options)
         => write(null, model, ns, specsNamespace, store, StrongTypedIds.None, ActStyle.Board,
             new Skeletons(scenarios, appNamespaces, options.StringKeyedStreams.ToHashSet(StringComparer.Ordinal),
-                options.SingleStreamViews.ToHashSet(StringComparer.Ordinal), options.ExternalTransports), CodeDeclarations.None);
+                options.SingleStreamViews.ToHashSet(StringComparer.Ordinal), options.ExternalTransports, options.ExternalSystems), CodeDeclarations.None);
 
     /// <summary>
     /// What <c>scaffold --pending-specs</c> knows about the application beyond the model, for the skeletons it writes.
@@ -216,6 +216,13 @@ public static class EmlangSpecWriter
         /// still stubs them out, and says when to stop.
         /// </summary>
         public IReadOnlyList<string> ExternalTransports { get; init; } = [];
+
+        /// <summary>
+        /// The external systems the Event Model declares (<c>.ExternalSystem("Inventory system", ...)</c>), by name. When no
+        /// transport is in use yet -- a translation's listener is wired after the scaffold, as its notice says -- they are what
+        /// the test host's stubbed transports will be talking to, and the comment names them instead (7.2 rehearsal, F11).
+        /// </summary>
+        public IReadOnlyList<string> ExternalSystems { get; init; } = [];
     }
 
     /// <summary>
@@ -227,7 +234,8 @@ public static class EmlangSpecWriter
         IReadOnlyList<string> Namespaces,
         IReadOnlySet<string> StringKeyedStreams,
         IReadOnlySet<string> SingleStreamViews,
-        IReadOnlyList<string> ExternalTransports);
+        IReadOnlyList<string> ExternalTransports,
+        IReadOnlyList<string> ExternalSystems);
 
     /// <summary>The command a generated file says it came from.</summary>
     private static string toolOf(Skeletons? skeletons) => skeletons is null ? "`write-specs`" : "`scaffold --pending-specs`";
@@ -682,6 +690,13 @@ public static class EmlangSpecWriter
             writer.WriteLine($"        // The application listens to or publishes on {string.Join(" and ", transports)}; this stubs them out, so the");
             writer.WriteLine("        // specifications need no broker. Remove it to run them against a real one, and track what goes");
             writer.WriteLine("        // out to it with IncludeExternalTransports()");
+        }
+        else if (skeletons?.ExternalSystems is { Count: > 0 } systems)
+        {
+            // F11: no listener or publishing rule yet, but the model says the application talks to systems outside it
+            writer.WriteLine($"        // The application talks to {string.Join(" and ", systems)} through a transport; this stubs every");
+            writer.WriteLine("        // external transport out, so the specifications need no broker. Remove it to run them against a");
+            writer.WriteLine("        // real one, and track what goes out to it with IncludeExternalTransports()");
         }
 
         writer.WriteLine("        services.DisableAllExternalWolverineTransports();");

@@ -5,9 +5,6 @@
         <PackageId>WolverineFx.Http.Newtonsoft</PackageId>
         <GenerateAssemblyProductAttribute>false</GenerateAssemblyProductAttribute>
         <GenerateAssemblyCopyrightAttribute>false</GenerateAssemblyCopyrightAttribute>
-        <GenerateAssemblyVersionAttribute>false</GenerateAssemblyVersionAttribute>
-        <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
-        <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
         <!--
           AOT-compatible (#2746). Mirrors WolverineFx.Newtonsoft: the
           NewtonsoftHttpSerialization wrappers themselves are AOT-clean,

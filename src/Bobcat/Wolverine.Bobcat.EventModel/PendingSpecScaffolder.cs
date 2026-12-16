@@ -183,10 +183,14 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
         }
 
         // GH-6621 (GH-6610): the test host stubs out the application's brokers, and TestSupport.cs says when to stop
-        if (request.ExternalTransports.Count > 0 && files.Any(x => x.RelativePath.EndsWith(EmlangSpecWriter.TestSupportFile, StringComparison.Ordinal)))
+        var externalSystems = ExternalSystemsOf(request.Model);
+        var talksTo = request.ExternalTransports.Count > 0
+            ? $"listens to or publishes on {string.Join(" and ", request.ExternalTransports)}"
+            : externalSystems.Count > 0 ? $"talks to {string.Join(" and ", externalSystems)} through a transport" : null;
+        if (talksTo is not null && files.Any(x => x.RelativePath.EndsWith(EmlangSpecWriter.TestSupportFile, StringComparison.Ordinal)))
         {
             notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Edit, "spec project",
-                    $"the application listens to or publishes on {string.Join(" and ", request.ExternalTransports)}, which the test host stubs out with " +
+                    $"the application {talksTo}, which the test host stubs out with " +
                     "DisableAllExternalWolverineTransports() so the specifications need no broker. Remove that line in TestSupport.cs to run them " +
                     "against a real broker, and track the messages that go out to it with IncludeExternalTransports().",
                     relative(supportPath))
@@ -294,7 +298,8 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             {
                 StringKeyedStreams = StringKeyedStreams(request.Model, request.ResolveType, request.StreamIdentity),
                 SingleStreamViews = SingleStreamViews(request.Model),
-                ExternalTransports = request.ExternalTransports
+                ExternalTransports = request.ExternalTransports,
+                ExternalSystems = ExternalSystemsOf(request.Model)
             });
 
         // GlobalUsings.cs, TestSupport.cs, then one file per slice with scenarios, in the model's order
@@ -327,6 +332,14 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
         return keyed;
     }
+
+    /// <summary>
+    /// The external systems the Event Model declares on any slice, inbound or outbound, by name in the model's order
+    /// (7.2 rehearsal, F11).
+    /// </summary>
+    internal static IReadOnlyList<string> ExternalSystemsOf(EventModelDescriptor model)
+        => model.Slices.SelectMany(x => x.ExternalSystems).Select(x => x.Name)
+            .Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.Ordinal).ToList();
 
     /// <summary>
     /// GH-6621 (GH-6610): the views, by name, a View slice of the model projects from one stream -- declared
@@ -470,12 +483,17 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                     return nothing("the Translation slice declares no message it takes in, so there is no act to specify.");
                 }
 
-                var against = slice.AggregateTypes.ToList();
+                // 7.2 rehearsal, F12: as for a command, the stream the translation starts is not one to arrange. Counting it
+                // arranged the events of another slice that starts the same stream -- the inventory report's specification
+                // was given the pricing report's PriceChanged -- for a slice whose handler starts the stream itself
+                var against = slice.AggregateTypes
+                    .Where(x => slice.StartsStream is null || !EventModelSliceDescriptor.SameType(x, slice.StartsStream))
+                    .ToList();
                 var (given, note) = givenFor(model, slice, against, named);
-                foreach (var aggregate in against) named(aggregate);
+                foreach (var aggregate in against.Concat(slice.StartsStream is { } started && against.Count == 0 ? [started] : [])) named(aggregate);
 
                 var outcomes = new List<ScenarioOutcome>();
-                outcomes.AddRange(slice.EmittedEvents.Select(x => new EventEmitted(named(x), None) { Stream = slice.StartsStream?.Name }));
+                outcomes.AddRange(slice.EmittedEvents.Select(x => new EventEmitted(named(x), None) { Stream = against.Count == 0 ? slice.StartsStream?.Name : null }));
                 outcomes.AddRange(slice.PublishedMessages.Select(x => new MessageCaused(named(x), None, Scheduled: false)));
                 if (outcomes.Count == 0) outcomes.Add(new NothingEmitted());
 

@@ -39,6 +39,9 @@ public class PolecatIntegration : IWolverineExtension, IEventForwarding, Wolveri
     /// </summary>
     public bool UseFastEventForwarding { get; set; }
 
+    /// <inheritdoc />
+    bool Wolverine.Persistence.EventSourcing.Forwarding.IEventForwarding.ForwardsEventsOnCommit => UseFastEventForwarding;
+
     /// <summary>
     ///     Use Wolverine's agent framework to manage the distribution of Polecat event
     ///     subscription processing across nodes in a cluster. Default is false.

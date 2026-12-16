@@ -173,7 +173,8 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                 WolverineHttp = wolverineHttp,
                 StrongTypedIds = input.StrongTypedIdsFlag,
                 RegisteredTagTypes = RegisteredTagTypesOf(host.Services),
-                StreamIdentity = streamIdentity
+                StreamIdentity = streamIdentity,
+                ForwardsEventsOnCommit = ForwardsEventsOnCommitOf(host.Services)
             });
 
             // What only writing the files finds out, reported like any other notice
@@ -513,6 +514,20 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
             // The endpoint graph is there, it just could not be described; it is still mapped
             return true;
         }
+    }
+
+    /// <summary>
+    ///     Whether the application's event store integrations forward appended events to Wolverine handlers after
+    ///     commit: true when any of them does, false when there are some and none does, null when the host registers
+    ///     none (no event store integration, so nothing to say).
+    /// </summary>
+    internal static bool? ForwardsEventsOnCommitOf(IServiceProvider services)
+    {
+        var integrations = services.GetServices<IWolverineExtension>()
+            .OfType<Wolverine.Persistence.EventSourcing.Forwarding.IEventForwarding>()
+            .ToList();
+
+        return integrations.Count == 0 ? null : integrations.Any(x => x.ForwardsEventsOnCommit);
     }
 
     // GH-6009: the store decides how the spec project's test host runs the async daemon, as write-specs --store does.
