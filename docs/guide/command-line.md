@@ -816,7 +816,7 @@ and its listener.
 | The endpoint's mode: `Durable`, `BufferedInMemory`, `Inline` (`NativeAck` reads as `Inline`, since the broker holds the delivery) | `Durability`: `Durable`, `Buffered`, `Inline` |
 | A durable sender with a message store, so `UseDurableOutbox()`, `opts.Policies.UseDurableOutboxOnAllSendingEndpoints()` or `UseDurableLocalQueues()` with persistence configured | sender `UsesOutbox` |
 | A durable listener with a message store: `UseDurableInbox()`, `opts.Policies.UseDurableInboxOnAllListeners()`, `UseDurableLocalQueues()` | listener `UsesInbox` |
-| `ProcessInline()` or `ProcessInParallelWithNativeAcks()` on a broker that delivers again what isn't acknowledged, so the listener acknowledges only after the handler is done (see the table below). Never a local queue or TCP | listener `AcknowledgesAfterHandling` |
+| `ProcessInline()` or `ProcessInParallelWithNativeAcks()` on a broker that delivers again what isn't acknowledged, so the listener acknowledges only after the handler is done, and a buffered listener that settles each message only once it is handled, which today is Kafka's (see the table below). Never a local queue or TCP | listener `AcknowledgesAfterHandling` |
 | `[Deduplicated]` on the handler, or `opts.Policies.RequireDeduplicationId(...)` with a filter that matches its handler: logical de-duplication by a business id, and nothing else | listener `Deduplicated` |
 | A durable sender (the outbox sends again what was not acknowledged); an inline sender with a sending failure rule that retries | sender `Redelivers` |
 | A durable or native-ack listener, or an error policy that retries or requeues the message (`RetryTimes`, `RetryWithCooldown`, `ScheduleRetry`, `Requeue`, `MaximumAttempts` above 1), on the chain or globally | listener `Redelivers` |
@@ -825,26 +825,32 @@ and its listener.
 | Any other listener | listener `Ordering = Unordered` |
 | A Kafka topic, which keys each record by the envelope's group id, and a partitioned topology (`PublishToPartitionedLocalMessaging`, `GlobalPartitioned`) | sender `Ordering = OrderedBy` with the partitioning rule's member, else `Unordered` |
 
-Which listeners acknowledge after handling, in `ProcessInline()` or native-ack mode:
+Which listeners acknowledge after handling. What decides is when the listener acknowledges, not its mode. An inline
+(`ProcessInline()`) or native-ack (`ProcessInParallelWithNativeAcks()`) listener acknowledges once the handler is done.
+A buffered listener (`BufferedInMemory()`) hands each message to an in-memory queue, and nearly every transport's
+buffered listener acknowledges it right there, on receipt: a crash then loses whatever is still in the buffer, because
+the broker has already forgotten it. Kafka's buffered listener is the exception: it settles a record only once its
+message is handled, so a crash leaves the unfinished records with the consumer group.
 
-| Transport | `AcknowledgesAfterHandling` |
-| --- | --- |
-| Kafka | yes: every `CommitOffsets(...)` mode commits only finished records, and the consumer group reads the rest again. Not a `TailFromLatest()` listener, nor one whose consumer options turn on Kafka's own auto-commit with automatic offset storage |
-| RabbitMQ | yes for a classic or quorum queue: Wolverine acks manually and RabbitMQ requeues what a closed channel left unacknowledged. Not a stream |
-| Azure Service Bus | yes: Wolverine receives in `PeekLock` mode, and a message whose lock runs out is delivered again |
-| Amazon SQS | yes: a message is deleted once it is handled, and reappears when its visibility timeout runs out |
-| NATS | yes with JetStream (explicit acks, redelivered after `AckWait`); no for core NATS |
-| Pulsar | yes on a persistent topic; no for `TailFromLatest()`, which reads through a `Reader` with no cursor |
-| GCP Pub/Sub | yes: a message comes back when its ack deadline passes |
-| Redis Streams | only with `EnableAutoClaim()`, since an unacknowledged entry comes back only through `XAUTOCLAIM` |
-| NServiceBus SQL Server and PostgreSQL interop queues | only with `ProcessInline().UseReceiveTransaction()`: the row stays in the table, locked, until the handler is done, and a failure or a crash rolls the receive back. Without it the listener pops the row with an autocommitted delete, so a crash mid-handler loses the message |
-| MassTransit PostgreSQL interop queues | yes: MassTransit leases what `fetch_messages` hands over and delivers it again once the lease (`LockDuration()`, 5 minutes by default) runs out |
-| Wolverine's own database queues (PostgreSQL, SQL Server, MySQL, Oracle, SQLite) | no: they are durable, where the pop moves the message into the inbox in the same transaction, or buffered, never inline |
-| Local queues, TCP, MQTT, SignalR and every other endpoint | no |
+| Transport | Inline or native ack | Buffered |
+| --- | --- | --- |
+| Kafka | yes: every `CommitOffsets(...)` mode commits only finished records, and the consumer group reads the rest again. Not a `TailFromLatest()` listener, nor one whose consumer options turn on Kafka's own auto-commit with automatic offset storage | yes, with the same exceptions: the committed offset never passes a record still in the buffer, so a crash hands it to the next consumer in the group |
+| RabbitMQ | yes for a classic or quorum queue: Wolverine acks manually and RabbitMQ requeues what a closed channel left unacknowledged. Not a stream | no: acked on receipt, so a crash loses what is in the buffer |
+| Azure Service Bus | yes: Wolverine receives in `PeekLock` mode, and a message whose lock runs out is delivered again | no: completed on receipt |
+| Amazon SQS | yes: a message is deleted once it is handled, and reappears when its visibility timeout runs out | no: deleted on receipt |
+| NATS | yes with JetStream (explicit acks, redelivered after `AckWait`); no for core NATS | no: JetStream acks on receipt, and core NATS never acknowledges anything |
+| Pulsar | yes on a persistent topic; no for `TailFromLatest()`, which reads through a `Reader` with no cursor | no: acknowledged on receipt |
+| GCP Pub/Sub | yes: a message comes back when its ack deadline passes | no: the subscriber callback answers `Ack` as soon as the message is queued |
+| Redis Streams | only with `EnableAutoClaim()`, since an unacknowledged entry comes back only through `XAUTOCLAIM` | no: `XACK`ed on receipt |
+| NServiceBus SQL Server and PostgreSQL interop queues | only with `ProcessInline().UseReceiveTransaction()`: the row stays in the table, locked, until the handler is done, and a failure or a crash rolls the receive back. Without it the listener pops the row with an autocommitted delete, so a crash mid-handler loses the message | no |
+| MassTransit PostgreSQL interop queues | yes: MassTransit leases what `fetch_messages` hands over and delivers it again once the lease (`LockDuration()`, 5 minutes by default) runs out | no: deleted on receipt |
+| Wolverine's own database queues (PostgreSQL, SQL Server, MySQL, Oracle, SQLite) | no: they are durable, where the pop moves the message into the inbox in the same transaction, or buffered, never inline | no |
+| Local queues, TCP, MQTT, SignalR and every other endpoint | no | no |
 
-A buffered listener acknowledges on receipt, so it never acknowledges after handling, whatever the broker. Whether an
-endpoint retries in the process (`Redelivers`) is a separate fact: a retry inside the process does nothing for a message
-a crash takes with it.
+JasperFx 3.29.1 reads `AcknowledgesAfterHandling` only on an inline listener, so until Wolverine moves to a JasperFx that
+honours it on a buffered one too (3.29.2), a buffered Kafka listener reports the flag but still infers as a lossy
+listener. Whether an endpoint retries in the process (`Redelivers`) is a separate fact: a retry inside the process does
+nothing for a message a crash takes with it.
 
 A durable endpoint in an application with no message persistence uses neither the outbox nor the inbox, and is reported
 that way. Only explicit de-duplication is reported as `Deduplicated`: `[Deduplicated]` on the handler, or
@@ -863,7 +869,7 @@ every one of them can hand it over twice. So:
 - the durable outbox, with the durable inbox or an acknowledging listener on the other end, gives `AtLeastOnce`, and
   de-duplication on every listener on top gives `EffectivelyOnce`;
 - an inline sender that does not redeliver, with listeners that don't retry and that nothing redelivers to (a buffered
-  listener, which acknowledges on receipt, or an inline one with no broker behind it), gives `AtMostOnce`;
+  listener that acknowledges on receipt, or an inline one with no broker behind it), gives `AtMostOnce`;
 - anything else gives `FireAndForget`, including the mixed case of an end that can lose the message on a route where
   another can deliver it twice: the outbox into an inline listener that nothing redelivers to, or an inline sender into
   the inbox or an acknowledging listener.
@@ -1744,7 +1750,7 @@ in the JasperFx documentation). The lines it names:
 | `EffectivelyOnce` | an at-least-once listener that does not de-duplicate | `[Deduplicated]` on the handler, or `opts.Policies.RequireDeduplicationId(...)` |
 | `AtMostOnce` | a sender | `.SendInline()` on the subscriber rule (a local queue never sends inline) |
 | `AtMostOnce` | a durable listener | `.BufferedInMemory()`, which acknowledges on receipt, or `.ProcessInline()` where nothing redelivers to it |
-| `AtMostOnce` | a listener that acknowledges after handling | `.BufferedInMemory()` |
+| `AtMostOnce` | a listener that acknowledges after handling | `.BufferedInMemory()`; on Kafka, which commits only finished records in every mode, `.TailFromLatest()` |
 | `AtMostOnce` | a listener that retries | no error policy that retries or requeues the message |
 
 A declared `FireAndForget` never gets a notice: every configuration keeps it.

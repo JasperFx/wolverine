@@ -464,6 +464,16 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
     internal virtual bool RedeliversUnacknowledged => false;
 
     /// <summary>
+    ///     GH-6715. Whether a <see cref="EndpointMode.BufferedInMemory"/> listener on this endpoint settles each delivery
+    ///     only once its message is handled, rather than as soon as it is queued in memory (see
+    ///     <c>ISettlesAfterHandlingListener</c>). Most buffered listeners acknowledge on receipt, so a crash loses what is
+    ///     still in the buffer. One that settles after handling leaves that backlog with the broker, and with
+    ///     <see cref="RedeliversUnacknowledged"/> the Event Model reports it with <c>AcknowledgesAfterHandling</c>, as it
+    ///     does an inline listener. A Kafka topic says so; its committed offset never passes a record still queued.
+    /// </summary>
+    internal virtual bool BufferedListenerSettlesAfterHandling => false;
+
+    /// <summary>
     /// Is OpenTelemetry enabled for this endpoint?
     /// </summary>
     public bool TelemetryEnabled { get; set; } = true;

@@ -397,9 +397,9 @@ public static class EventModelDelivery
             Deduplicated = chains.Count > 0 && chains.All(chain => deduplicates(chain, options)),
             // An inline or native-ack listener acknowledges only once the handler is done, and a broker that redelivers
             // what is not acknowledged still holds the message after a crash. Never a local queue or TCP: nothing
-            // stands behind them (jasperfx#1442)
-            AcknowledgesAfterHandling = (endpoint.Mode is EndpointMode.Inline or EndpointMode.NativeAck) &&
-                                        endpoint is not LocalQueue && endpoint.RedeliversUnacknowledged,
+            // stands behind them (jasperfx#1442). GH-6715: when the acknowledgement happens decides, not the mode, so a
+            // buffered listener that settles only after handling (Kafka) counts too
+            AcknowledgesAfterHandling = AcknowledgesAfterHandling(endpoint),
             // The inbox handles again what a crash interrupted, and the broker redelivers what a native-ack listener
             // did not settle; otherwise only an error policy that retries or requeues handles a message twice
             Redelivers = durable || endpoint.Mode == EndpointMode.NativeAck ||
@@ -407,6 +407,25 @@ public static class EventModelDelivery
             Ordering = ordering,
             OrderingKey = key,
             Provenance = EventModelProvenance.Derived
+        };
+    }
+
+    /// <summary>
+    ///     GH-6715. Whether a listener on <paramref name="endpoint" /> acknowledges a message only once it is handled, on a
+    ///     broker that delivers it again when it is not acknowledged, so a crash cannot lose it there. Inline and native-ack
+    ///     listeners acknowledge after handling; a buffered one does only when its transport settles each delivery once the
+    ///     message is handled (<see cref="Endpoint.BufferedListenerSettlesAfterHandling" />), as Kafka's does. A durable
+    ///     listener is the inbox's business, and a local queue has no broker behind it.
+    /// </summary>
+    internal static bool AcknowledgesAfterHandling(Endpoint endpoint)
+    {
+        if (endpoint is LocalQueue || !endpoint.RedeliversUnacknowledged) return false;
+
+        return endpoint.Mode switch
+        {
+            EndpointMode.Inline or EndpointMode.NativeAck => true,
+            EndpointMode.BufferedInMemory => endpoint.BufferedListenerSettlesAfterHandling,
+            _ => false
         };
     }
 
