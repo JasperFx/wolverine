@@ -76,6 +76,18 @@ namespace Wolverine.Configuration.EventModeling;
 ///         slice named for the automation. Nothing is claimed when two automations hear <c>T</c>, or when
 ///         <c>T</c>'s handler publishes the commands of several automations.
 ///     </para>
+///     <para>
+///         <b>An automation joins the handler of its command first</b> (GH-6711). The trigger join keys a declared
+///         <c>Automation(...).On&lt;T&gt;().Command&lt;C&gt;()</c> on <c>T</c>, so when the automation is not named for its
+///         command (<c>FolioSettler</c> issuing <c>SettleFolio</c>) the trigger handler took the automation's name, the
+///         handler of <c>C</c> was left as a stray slice, and the merge compared <c>T</c> with <c>C</c> as the slice's
+///         command. So the command an automation issues is a join of its own, tried straight after the handler type: the
+///         slice that handles <c>C</c> takes the automation's name, and the claim above then folds in the handler of each
+///         event the automation hears -- <c>On&lt;A&gt;().On&lt;B&gt;()</c> claims a handler of each -- however the command
+///         decides (<c>Against&lt;T&gt;()</c>, <c>Decides&lt;T&gt;().ByTag&lt;TTag&gt;()</c>, or appending what it emits). A
+///         command two automations issue, or one a <c>Command&lt;C&gt;()</c> slice beside the automation handles, is left to
+///         the other joins.
+///     </para>
 /// </remarks>
 public static class EventModelSliceAlignment
 {
@@ -94,7 +106,7 @@ public static class EventModelSliceAlignment
         var joined = new HashSet<(int Descriptor, int Slice)>();
         var changed = false;
 
-        foreach (var join in Joins)
+        foreach (var join in joinsFor(current))
         {
             changed |= align(current, join, joined);
         }
@@ -276,6 +288,72 @@ public static class EventModelSliceAlignment
             : null,
     };
 
+    // GH-6711. The joins in order, with the command an automation issues tried straight after the handler type, before the
+    // events it reacts to
+    private static IEnumerable<Func<EventModelSliceDescriptor, JoinKey?>> joinsFor(EventModelDescriptor[] descriptors)
+    {
+        yield return Joins[0];
+
+        var commands = automationCommandsOf(descriptors);
+        if (commands.Count > 0)
+        {
+            yield return slice => automationCommandOf(slice, commands) is { } command && slice.Domain is { } domain
+                ? new JoinKey(command, "automation command", domain)
+                : null;
+            yield return slice => automationCommandOf(slice, commands) is { } command
+                ? new JoinKey(command, "automation command", null)
+                : null;
+        }
+
+        foreach (var join in Joins.Skip(1)) yield return join;
+    }
+
+    // An automation that hears at least one event and issues a command of its own: Automation(...).On<T>().Command<C>()
+    private static bool issuesACommand(EventModelSliceDescriptor slice)
+        => slice.Pattern == SlicePattern.Automation && slice.ConsumedEvents.Count > 0 && slice.CommandType is { } command &&
+           !slice.ConsumedEvents.Any(x => EventModelSliceDescriptor.SameType(x, command));
+
+    // GH-6711. The commands an automation issues and nothing else claims: one automation issues it, and no other slice of
+    // the automation's own descriptor handles it (a Command<C>() slice the board declares beside the automation owns its
+    // handler, as the scaffold has it)
+    private static IReadOnlyList<TypeDescriptor> automationCommandsOf(EventModelDescriptor[] descriptors)
+    {
+        var commands = new List<TypeDescriptor>();
+        var contested = new List<TypeDescriptor>();
+
+        foreach (var descriptor in descriptors)
+        foreach (var automation in descriptor.Slices.Where(issuesACommand))
+        {
+            var command = automation.CommandType!;
+            if (contested.Any(x => EventModelSliceDescriptor.SameType(x, command))) continue;
+
+            var issuedElsewhere = descriptors.SelectMany(x => x.Slices).Any(other =>
+                issuesACommand(other) && !string.Equals(other.Name, automation.Name, StringComparison.Ordinal) &&
+                EventModelSliceDescriptor.SameType(other.CommandType!, command));
+            var handledBeside = descriptor.Slices.Any(other => !ReferenceEquals(other, automation) &&
+                                                               other.CommandType is { } handled &&
+                                                               EventModelSliceDescriptor.SameType(handled, command));
+            if (issuedElsewhere || handledBeside)
+            {
+                contested.Add(command);
+                commands.RemoveAll(x => EventModelSliceDescriptor.SameType(x, command));
+                continue;
+            }
+
+            if (!commands.Any(x => EventModelSliceDescriptor.SameType(x, command))) commands.Add(command);
+        }
+
+        return commands;
+    }
+
+    // The automation itself, or a slice that handles its command; never a View or a Query
+    private static TypeDescriptor? automationCommandOf(EventModelSliceDescriptor slice, IReadOnlyList<TypeDescriptor> commands)
+    {
+        if (slice.Pattern is SlicePattern.View or SlicePattern.Query) return null;
+        if (slice.CommandType is not { } command) return null;
+        return commands.Any(x => EventModelSliceDescriptor.SameType(x, command)) ? command : null;
+    }
+
     // The message that starts a slice: the one event an Automation reacts to, else its command. A View
     // is started by nothing it handles, so it joins on its read model instead. A Query (GH-4975) is started
     // by its request when it has one -- a query message, an HTTP request type -- and otherwise falls through
@@ -334,7 +412,7 @@ public static class EventModelSliceAlignment
 
     private sealed record DeclaredAutomation(string Name, EventModelProvenance Rung, TypeDescriptor Trigger, TypeDescriptor Command);
 
-    // GH-6608. A declared Automation(...).On<T>().Command<C>() claims the slice a higher rung derived for the handler
+    // GH-6608. A declared Automation(...).On<T>().Command<C>() -- each T it hears, GH-6711 -- claims the slice a higher rung derived for the handler
     // of T that publishes C -- or whose publications the code cannot read (an OutgoingMessages, an IMessageBus):
     // that slice is dropped and its handler recorded as an entry point of the slice named for the automation in the
     // same descriptor, which the merge then folds with the declaration. Only the declaration says the two handlers are
@@ -342,11 +420,12 @@ public static class EventModelSliceAlignment
     // automations hear T, or when T's handler publishes the commands of several automations.
     private static bool claimTriggerHandlers(EventModelDescriptor[] descriptors, HashSet<(int Descriptor, int Slice)> joined)
     {
+        // GH-6711: one entry per event the automation hears, On<A>().On<B>() claiming a handler of each
         var automations = descriptors
             .SelectMany(x => x.Slices)
-            .Where(x => x.Pattern == SlicePattern.Automation && x.ConsumedEvents.Count == 1 && x.CommandType is not null)
-            .Select(x => new DeclaredAutomation(x.Name, x.Provenance ?? EventModelProvenance.Declared, x.ConsumedEvents[0],
-                x.CommandType!))
+            .Where(issuesACommand)
+            .SelectMany(x => x.ConsumedEvents.Select(trigger =>
+                new DeclaredAutomation(x.Name, x.Provenance ?? EventModelProvenance.Declared, trigger, x.CommandType!)))
             .ToList();
         if (automations.Count == 0) return false;
 
