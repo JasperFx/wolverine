@@ -569,7 +569,7 @@ public partial class WolverineScenario : CritterStackScenario
             if (session.AllExceptions().FirstOrDefault() is { } error)
             {
                 throw new SpecCriticalException(
-                    $"'{text}': handling it failed, so it arranged nothing: {error.GetType().Name}: {error.Message}", error);
+                    $"'{text}': handling it failed, so it arranged nothing: {ExceptionChain.Describe(error)}", error);
             }
 
             var own = messageInside(built);
@@ -818,6 +818,8 @@ public partial class WolverineScenario : CritterStackScenario
         // GH-4931: claimed before the act, so a step that throws before dispatching leaves nothing behind
         var dispatched = _dispatched;
         _dispatched = null;
+        // GH-6656: kept past a dispatch that throws before the session tracks it, for actFailureHint
+        _actMessageType = dispatched is null || ReferenceEquals(dispatched, NoMessage) ? null : messageInside(dispatched).GetType();
         var actMessages = _actMessages;
         _actMessages = null;
 
@@ -1486,7 +1488,7 @@ public partial class WolverineScenario : CritterStackScenario
 
         Verdicts.Check("sent", matching.Length > 0 ? "yes" : "no", "yes");
         messageFact(matching.Length > 0, sent.Length == 0
-            ? $"Expected a {typeof(T).Name} to be sent, but none was{(scheduledOf(typeof(T)).Any() ? " (one was SCHEDULED for later: use ThenMessageScheduled)" : "")}."
+            ? $"Expected a {typeof(T).Name} to be sent, but none was{(scheduledOf(typeof(T)).Any() ? " (one was SCHEDULED for later: use ThenMessageScheduled)" : "")}.{unforwardedSuffix()}"
             : $"Expected a {typeof(T).Name} to be sent to {destination}, but it went to {string.Join(", ", sent.Select(x => x.Destination?.ToString() ?? "(no destination)"))}.");
     }
 
@@ -1771,7 +1773,7 @@ public partial class WolverineScenario : CritterStackScenario
            ?? (IReadOnlyList<EnvelopeRecord>)Array.Empty<EnvelopeRecord>();
 
     private static string describeFailures(IEnumerable<EnvelopeRecord> failures)
-        => string.Join("; ", failures.Select(x => $"attempt {x.AttemptNumber} threw {x.Exception!.GetType().Name}: {x.Exception.Message}"));
+        => string.Join("; ", failures.Select(x => $"attempt {x.AttemptNumber} threw {ExceptionChain.Describe(x.Exception!)}"));
 
     // Every exception the act's tracked session captured that is not this message type's own
     private string otherExceptions(Type messageType)
@@ -1788,7 +1790,7 @@ public partial class WolverineScenario : CritterStackScenario
             .Select(e =>
             {
                 var owner = records.FirstOrDefault(x => ReferenceEquals(x.Exception, e))?.Message;
-                return $"{(owner is null ? "" : nameOf(owner.GetType()) + " threw ")}{e.GetType().Name}: {e.Message}";
+                return $"{(owner is null ? "" : nameOf(owner.GetType()) + " threw ")}{ExceptionChain.Describe(e)}";
             }));
     }
 
@@ -1834,7 +1836,7 @@ public partial class WolverineScenario : CritterStackScenario
         var type = PartialMatching.ExpectedType(expected);
         if (candidates.Length == 0)
         {
-            messageFact(false, $"Expected a {nameOf(type)} to be {verb}, but none was{elsewhere}.");
+            messageFact(false, $"Expected a {nameOf(type)} to be {verb}, but none was{elsewhere}.{(verb == "sent" ? unforwardedSuffix() : "")}");
             return;
         }
 

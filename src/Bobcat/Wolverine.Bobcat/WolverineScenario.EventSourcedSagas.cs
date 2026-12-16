@@ -158,7 +158,7 @@ public partial class WolverineScenario
 
         if (LastAct.Error is { } failure)
         {
-            Verdicts.Fail($"The read failed: {failure.GetType().Name}: {failure.Message}");
+            Verdicts.Fail($"The read failed: {ExceptionChain.Describe(failure)}");
             return;
         }
 
@@ -211,7 +211,7 @@ public partial class WolverineScenario
 
         if (LastAct.Error is { } failure)
         {
-            Verdicts.Fail($"The history read failed: {failure.GetType().Name}: {failure.Message}");
+            Verdicts.Fail($"The history read failed: {ExceptionChain.Describe(failure)}");
             return null;
         }
 
@@ -428,7 +428,7 @@ public partial class WolverineScenario
 
             if (LastAct.Error is { } failure)
             {
-                Verdicts.Fail($"The act failed: {failure.GetType().Name}: {failure.Message}");
+                Verdicts.Fail($"The act failed: {ExceptionChain.Describe(failure)}");
                 return;
             }
 

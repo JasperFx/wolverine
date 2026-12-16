@@ -5,6 +5,8 @@ using JasperFx.Events.Daemon;
 using JasperFx.Events.Descriptors;
 using JasperFx.Events.Projections;
 using JasperFx.Events.Tags;
+using JasperFx.Descriptors;
+using Wolverine.Configuration.EventModeling;
 
 namespace Bobcat.CritterStack;
 
@@ -552,6 +554,25 @@ public static class EventStores
         var subscription = usage?.Subscriptions.FirstOrDefault(x =>
             x.AggregateType is { } aggregate && aggregate.FullName == projected.FullName);
         return subscription?.SubscriptionType;
+    }
+
+    /// <summary>
+    /// GH-6653. Whether any projection the store registers builds <paramref name="projected"/> — aggregates it, or
+    /// declares it among the documents it writes — by the rules <see cref="EventModelProjections"/> applies. Null when
+    /// the store cannot describe its subscriptions, so a caller can tell "none" from "cannot tell".
+    /// </summary>
+    public static async Task<bool?> IsProjectedAsync(IEventStore store, Type projected, CancellationToken token = default)
+    {
+        try
+        {
+            var usage = await store.TryCreateUsage(token).ConfigureAwait(false);
+            if (usage is null) return null;
+            return EventModelProjections.ProjectionsOf(TypeDescriptor.For(projected), usage.Subscriptions).Count > 0;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     /// <summary>

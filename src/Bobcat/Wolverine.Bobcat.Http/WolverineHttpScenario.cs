@@ -1,5 +1,6 @@
 using Alba;
 using Bobcat;
+using Bobcat.CritterStack;
 using Bobcat.Engine;
 using Bobcat.Runtime;
 using Microsoft.AspNetCore.Mvc;
@@ -282,7 +283,17 @@ public partial class WolverineHttpScenario : WolverineScenario
 
         if (command is null) await ActAsync(step, dispatch, complete);
         else await ActAsync(step, command, dispatch, complete);
+
+        // GH-6655: which act was an HTTP call, so a refusal step after one whose endpoint threw before it answered
+        // names the exception rather than saying no HTTP call was made
+        _httpAct = LastAct;
     }
+
+    private ActOutcome? _httpAct;
+
+    // GH-6655: the last act was an HTTP call that failed without an answer to read -- the endpoint's exception reached
+    // the test's in-memory server rather than becoming a 500
+    private bool httpActThrew => LastResponse is null && LastAct.Error is not null && ReferenceEquals(httpRoot._httpAct, LastAct);
 
     /// <summary>
     /// GH-6649. A refusal's body as a person reads it: JSON written again without escaping the characters
@@ -372,6 +383,12 @@ public partial class WolverineHttpScenario : WolverineScenario
             ? "refused with ProblemDetails"
             : $"refused with {PartialObjects.Describe(partial)}");
 
+        if (httpActThrew)
+        {
+            Verdicts.Fail($"Expected the endpoint to refuse with a 4xx ProblemDetails, but it threw instead of answering — {serverFailure()}");
+            return null;
+        }
+
         if (LastResponse is null)
         {
             Verdicts.Fail("No HTTP response was captured: the last act was not an HTTP call. A bus-dispatched command refuses by throwing; use ThenRefusedWith<TException>.");
@@ -379,8 +396,18 @@ public partial class WolverineHttpScenario : WolverineScenario
         }
 
         var status = LastResponse.Context.Response.StatusCode;
+
+        // GH-6655: a server failure is not a disagreement about the status -- a failed status cell would hide the step's
+        // message, and with it the exception, behind "expected '4xx' actual '500'"
+        if (status >= 500)
+        {
+            Verdicts.Value("status", status);
+            Verdicts.Fail($"Expected the endpoint to refuse with a 4xx ProblemDetails, but it answered {status} — {serverFailure()}");
+            return null;
+        }
+
         Verdicts.Check("status", status is >= 400 and < 500 ? "4xx" : status.ToString(), "4xx");
-        if (status is < 400 or >= 500)
+        if (status < 400)
         {
             Verdicts.Fact(false, $"Expected the endpoint to refuse with a 4xx ProblemDetails, but it answered {status}: {httpRoot._lastResponseBody}");
             return null;
@@ -428,6 +455,12 @@ public partial class WolverineHttpScenario : WolverineScenario
     {
         using var step = ScenarioRecorder.Step("Then", stepText);
 
+        if (httpActThrew)
+        {
+            Verdicts.Fail($"Expected status {status}, but the endpoint threw instead of answering — {serverFailure()}");
+            return;
+        }
+
         if (LastResponse is null)
         {
             Verdicts.Fail("No HTTP response was captured: the last act was not an HTTP call. A bus-dispatched command refuses by throwing; use ThenValidationFails.");
@@ -435,7 +468,67 @@ public partial class WolverineHttpScenario : WolverineScenario
         }
 
         var actual = LastResponse.Context.Response.StatusCode;
+
+        // GH-6655: an unexpected server failure names the exception on the step, as the refusal steps do
+        if (actual >= 500 && actual != status)
+        {
+            Verdicts.Value("status", actual);
+            Verdicts.Fail($"Expected status {status} but the response was {actual} — {serverFailure()}");
+            return;
+        }
+
         Verdicts.Check("status", actual, status);
         Verdicts.Fact(actual == status, $"Expected status {status} but the response was {actual}");
     }
+
+    // GH-6655: the endpoint's own exception when the tracked session captured it, else what the response body says
+    private string serverFailure()
+        => LastAct.Error is { } error and not SpecificationFailedException
+            ? $"the server failed: {ExceptionChain.Describe(error)}"
+            : ServerFailure(httpRoot._lastResponseBody);
+
+    /// <summary>
+    /// GH-6655. A 5xx response body as a step's failure reads it: the server's exception and its inner exceptions, one
+    /// line each, without the stack trace a development-mode body carries — "the server failed:
+    /// System.NotImplementedException: TODO: AddItem". A ProblemDetails body is read for its title and detail.
+    /// </summary>
+    internal static string ServerFailure(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return "the server failed, with an empty response body.";
+
+        try
+        {
+            if (body.TrimStart().StartsWith('{'))
+            {
+                var problem = System.Text.Json.JsonSerializer.Deserialize<ProblemDetails>(body,
+                    new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+                var said = string.Join(": ", new[] { problem?.Title, problem?.Detail }.Where(x => !string.IsNullOrWhiteSpace(x)));
+                if (said.Length > 0) return $"the server failed: {said}";
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // not a ProblemDetails; read it as text
+        }
+
+        var lines = body.Split('\n')
+            .Select(x => x.TrimEnd('\r'))
+            .Where(x => x.Trim().Length > 0)
+            // Up to the first stack frame
+            .TakeWhile(x => !x.TrimStart().StartsWith("at ", StringComparison.Ordinal))
+            .ToList();
+
+        // The inner exceptions .NET nests after the first frame, each on a " ---> " line of its own
+        var inner = body.Split('\n')
+            .Select(x => x.TrimEnd('\r'))
+            .Where(x => x.TrimStart().StartsWith("--->", StringComparison.Ordinal))
+            .Where(x => !lines.Contains(x));
+
+        var text = string.Join(Environment.NewLine, lines.Concat(inner));
+        if (text.Length > MaxServerFailure) text = text[..MaxServerFailure] + "…";
+        return $"the server failed: {text}";
+    }
+
+    // The exception's first lines, not a page of them; the whole body is in the HTTP exchanges report
+    private const int MaxServerFailure = 1000;
 }
