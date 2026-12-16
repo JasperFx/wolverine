@@ -3674,9 +3674,8 @@ public static class SliceScaffolder
         ///     single-stream view by -- else <c>e</c>. A multi-stream view may group or fold by any id an event carries, and
         ///     an event declared by name only has no members yet, so both keep <c>e</c>.
         /// </summary>
-        [UnconditionalSuppressMessage("Trimming", "IL2070",
-            Justification = "CLI scaffold path, run against a built-but-not-started host; never dispatch.")]
-        [UnconditionalSuppressMessage("Trimming", "IL2072",
+        // GetProperties/GetFields on the type ResolveType hands back is IL2075 (an unannotated return value), not IL2070/IL2072
+        [UnconditionalSuppressMessage("Trimming", "IL2075",
             Justification = "CLI scaffold path, run against a built-but-not-started host; never dispatch.")]
         private string applyParameterFor(TypeDescriptor e, StateType state)
         {
