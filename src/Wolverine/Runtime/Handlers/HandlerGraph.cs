@@ -1,3 +1,4 @@
+using Wolverine.Persistence.Sagas.Children;
 ﻿using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
@@ -941,6 +942,10 @@ public partial class HandlerGraph : ICodeFileCollectionWithServices, IWithFailur
         // GH-5701: the saga descriptions and flow diagrams read what each Compensate method covers from here
         CompensationCoverage = coverage;
 
+        // GH-5669: the parent and child saga types, and the chain each child type gets for its parent's cancellation
+        ChildSagas = ChildSagaRegistry.Build(calls, out var childSagaCalls);
+        calls.AddRange(childSagaCalls);
+
         if (methods.Length == 0)
         {
             logger.LogWarning(
@@ -1293,6 +1298,9 @@ public partial class HandlerGraph : ICodeFileCollectionWithServices, IWithFailur
     /// GH-5553. The messages each saga asks for the <see cref="Fault{T}" /> of. See <see cref="SagaFaultReplies" />
     /// </summary>
     internal SagaFaultReplies FaultReplies { get; private set; } = SagaFaultReplies.None;
+
+    /// <summary>GH-5669. Which saga types start which child saga types and hear back from them</summary>
+    internal ChildSagaRegistry ChildSagas { get; private set; } = ChildSagaRegistry.Empty;
 
     /// <summary>
     /// GH-5553. Once routing is known: a saga does not ask for the fault of a <c>T</c> when this application already

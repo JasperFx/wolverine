@@ -409,6 +409,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                                 {text: 'Saga Patterns', link: '/guide/durability/saga-patterns'},
                                 {text: 'Compensation in Practice', link: '/guide/durability/saga-compensation'},
                                 {text: 'Fan-Out, Fan-In and Sizing', link: '/guide/durability/saga-fan-in'},
+                                {text: 'Parent and Child Sagas', link: '/guide/durability/saga-children'},
                                 {text: 'Changing Sagas That Are Still Running', link: '/guide/durability/changing-running-sagas'},
                             ]},
                         {text: 'Event-Sourced Sagas', link: '/guide/durability/event-sourced-sagas'},

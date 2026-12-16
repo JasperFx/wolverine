@@ -66,6 +66,9 @@ public partial class SagaChain : HandlerChain
             SagaIdMember = DetermineSagaIdMember(MessageType, SagaType,
                 allSagaHandlers.Select(x => x.Method).ToArray());
 
+            // GH-5669: a child's report and a parent's cancellation are always addressed by the saga id header
+            if (Children.ChildSagaLinks.IsLinkMessage(MessageType)) SagaIdMember = null;
+
             // Automatically audit the saga id
             if (SagaIdMember != null && AuditedMembers.All(x => x.Member != SagaIdMember))
             {
@@ -103,6 +106,9 @@ public partial class SagaChain : HandlerChain
         AssertVersionIsNotHidden(SagaType);
 
         SagaIdMember = DetermineSagaIdMember(MessageType, SagaType, [saga.Method]);
+
+        // GH-5669: a child's report and a parent's cancellation are always addressed by the saga id header
+        if (Children.ChildSagaLinks.IsLinkMessage(MessageType)) SagaIdMember = null;
 
         // Automatically audit the saga id
         if (SagaIdMember != null && AuditedMembers.All(x => x.Member != SagaIdMember))
@@ -304,7 +310,7 @@ public partial class SagaChain : HandlerChain
         StartingCalls = findByNames(Start, Starts, StartOrHandle, StartsOrHandles);
 
         ExistingCalls = findByNames(Orchestrate, Orchestrates, StartOrHandle, StartsOrHandles, Handle, Handles,
-            Consume, Consumes);
+            Consume, Consumes, nameof(Saga.CancelledByParent));
 
         CompensateCalls = findByNames(SagaCompensations.Compensate);
         if (CompensateCalls.Length != 0 && ExistingCalls.Length != 0)
@@ -404,6 +410,9 @@ public partial class SagaChain : HandlerChain
 
         // GH-5673: a reply about an undo message for a saga that has gone has nothing left to unwind
         if (IsUndoReplyChain) return SagaMissingBehavior.Discard;
+
+        // GH-5669: a report for a parent that has gone, or a cancellation for a child that has
+        if (Children.ChildSagaLinks.IsLinkMessage(MessageType)) return SagaMissingBehavior.Discard;
 
         if (MessageType.HasAttribute<DiscardIfSagaMissingAttribute>() ||
             SagaHandlerCalls().Any(x => x.Method.HasAttribute<DiscardIfSagaMissingAttribute>()))
@@ -582,12 +591,37 @@ public partial class SagaChain : HandlerChain
         // GH-6257: a new actor's declared reminders, and any it scheduled, go in with it
         if (IsActor) frames.Add(actorsFeature.FlushRemindersFrame(sagaVariable, true));
 
+        // GH-5669
+        frames.AddRange(childSagaFramesBeforeSave(sagaVariable, true));
+
         var ifNotCompleted = buildFrameForConditionalInsert(sagaVariable, frameProvider, container, retainsCompletedSagas);
         frames.Add(ifNotCompleted);
     }
 
     // GH-6601: does this starting call return a new saga of this chain's saga type?
     private bool returnsTheSaga(MethodCall call) => call.Creates.Any(x => x.VariableType == SagaType);
+
+    private Children.ChildSagaRegistry childSagas => _options?.HandlerGraph.ChildSagas ?? Children.ChildSagaRegistry.Empty;
+
+    /// <summary>GH-5669. Is this chain a parent saga's chain for a child's report?</summary>
+    internal bool IsChildReportChain => Children.ChildSagaLinks.ChildTypeOfReport(MessageType) != null;
+
+    /// <summary>GH-5669. Is this chain a child saga's chain for its parent's cancellation?</summary>
+    internal bool IsChildCancellationChain => Children.ChildSagaLinks.IsCancellation(MessageType);
+
+    // GH-5669: what a child saga and a parent saga do before the saga is saved
+    private IEnumerable<Frame> childSagaFramesBeforeSave(Variable saga, bool starting)
+    {
+        if (childSagas.ChildTypes.Contains(SagaType))
+        {
+            if (starting) yield return new Children.CaptureParentSagaFrame(saga);
+
+            // A child its parent cancelled does not report back: the parent asked
+            if (!IsChildCancellationChain) yield return new Children.ReportToParentSagaFrame(saga);
+        }
+
+        if (childSagas.ParentTypes.Contains(SagaType)) yield return new Children.CancelRunningChildSagasFrame(saga);
+    }
 
     // GH-5673: this chain is a compensating saga's sequential-unwind replies
     internal bool IsUndoReplyChain => MessageType.IsGenericType && MessageType.GetGenericTypeDefinition() == typeof(UndoReply<>);
@@ -689,6 +723,9 @@ public partial class SagaChain : HandlerChain
             // GH-6257: a new actor's declared reminders, and any it scheduled, go in with it
             if (IsActor) yield return actorsFeature.FlushRemindersFrame(saga, true);
 
+            // GH-5669
+            foreach (var frame in childSagaFramesBeforeSave(saga, true)) yield return frame;
+
             var ifNotCompleted = buildFrameForConditionalInsert(saga, frameProvider, container, retainsCompletedSagas);
             yield return ifNotCompleted;
         }
@@ -773,9 +810,18 @@ public partial class SagaChain : HandlerChain
         // GH-6257: the actor's reminder changes ride the transaction that saves the actor
         if (IsActor) body.Add(actorsFeature.FlushRemindersFrame(saga, false));
 
+        // GH-5669
+        body.AddRange(childSagaFramesBeforeSave(saga, false));
+
         body.Add(new SagaStoreOrDeleteFrame(saga, update, delete, retainsCompletedSagas));
 
         body.Add(frameProvider.CommitUnitOfWorkFrame(saga, container));
+
+        // GH-5669: a parent hears from each child once
+        if (IsChildReportChain)
+        {
+            body = [new Children.ChildReportGuardFrame(saga, MessageType, body.ToArray())];
+        }
 
         // GH-5674: a timeout a later one replaced reaches neither the saga's methods nor its storage
         if (SagaTimeouts.Replaces(MessageType))

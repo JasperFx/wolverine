@@ -1084,6 +1084,18 @@ public void Handle(CompleteOrder complete, ILogger<Order> logger)
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/OrderSagaSample/OrderSaga.cs#L42-L52' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_saga_mark_completed' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+`MarkFailed(reason)` <Badge type="tip" text="7.2" /> completes a saga as a failure. For a
+[child saga](/guide/durability/saga-children) that is what its parent hears, as `ChildSagaFailed<TChild>` with that
+reason. For any other saga it's the same as `MarkCompleted()`.
+
+## Parent and Child Sagas <Badge type="tip" text="7.2" />
+
+A saga can start other sagas and wait for their results, like a child workflow in Temporal or a sub-orchestration in
+Durable Functions. The parent calls `StartChild<TChild>(message)` with the child's starting message, and Wolverine
+sends it `ChildSagaCompleted<TChild>` or `ChildSagaFailed<TChild>`, carrying the child's final state, when the child
+completes. `CancelChildren()` cancels the children still running, and so does completing the parent. The links are
+kept in each saga's state, in `Saga.SagaLinks`. See [Parent and Child Sagas](/guide/durability/saga-children).
+
 ## Keeping Completed Sagas <Badge type="tip" text="7.0" />
 
 By default a saga is deleted as soon as it calls `MarkCompleted()`. That leaves nothing to look at afterward, so you

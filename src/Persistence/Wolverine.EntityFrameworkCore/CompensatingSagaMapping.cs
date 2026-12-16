@@ -86,8 +86,34 @@ public static class CompensatingSagaMapping
 
         return builder;
     }
+
+    /// <summary>
+    /// GH-5669. Map <see cref="Saga.SagaLinks" /> as JSON in one text column, for a parent saga that starts child sagas
+    /// with <c>StartChild&lt;TChild&gt;()</c>, or a saga that is started as a child. Without it EF Core does not keep the
+    /// links: a parent forgets which children it is waiting for, and a child never reports back to its parent
+    /// </summary>
+    public static EntityTypeBuilder<TSaga> MapSagaLinks<[DynamicallyAccessedMembers(EntityMembers)] TSaga>(
+        this EntityTypeBuilder<TSaga> builder)
+        where TSaga : Saga
+    {
+        builder.Property(x => x.SagaLinks)
+            .HasConversion(
+                links => links == null ? null : JsonSerializer.Serialize(links, CompensationLogJsonContext.Default.SagaLinks),
+                json => json == null ? null : JsonSerializer.Deserialize(json, CompensationLogJsonContext.Default.SagaLinks),
+                new ValueComparer<SagaLinks?>(
+                    (a, b) => JsonSerializer.Serialize(a, CompensationLogJsonContext.Default.SagaLinks) ==
+                              JsonSerializer.Serialize(b, CompensationLogJsonContext.Default.SagaLinks),
+                    links => links == null ? 0 : links.Children.Count,
+                    links => links == null
+                        ? null
+                        : JsonSerializer.Deserialize(JsonSerializer.Serialize(links, CompensationLogJsonContext.Default.SagaLinks),
+                            CompensationLogJsonContext.Default.SagaLinks)));
+
+        return builder;
+    }
 }
 
+[JsonSerializable(typeof(SagaLinks))]
 [JsonSerializable(typeof(List<CompensationLogEntry>))]
 [JsonSerializable(typeof(Dictionary<string, Guid>))]
 [JsonSerializable(typeof(List<UndoEntry>))]

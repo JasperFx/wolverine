@@ -363,3 +363,7 @@ for event-sourced sagas include `ThenTheSagaIsCompleted`, `ThenTheSagaSnapshot`,
 * No Dynamic Consistency Boundary (`[DcbModel]`, or `[BoundaryModel]`) in an event-sourced saga's handlers: a saga's
   consistency boundary is its own stream. Send a command to a `[DcbModel]` handler instead.
 * F# code generation does not support event-sourced sagas yet.
+* An event-sourced saga can't be a [parent or a child saga](/guide/durability/saga-children) yet: its state is rebuilt
+  from its events, and the parent and child links have no events of their own. A saga that handles
+  `ChildSagaCompleted<TChild>` / `ChildSagaFailed<TChild>`, with either itself or `TChild` event-sourced, fails at
+  startup with an `InvalidSagaException`.
