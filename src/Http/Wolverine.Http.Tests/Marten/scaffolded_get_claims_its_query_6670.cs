@@ -28,8 +28,10 @@ public class scaffolded_get_claims_its_query_6670
         {
             RootNamespace = "Shop",
             EventStore = "marten",
+            // The application before the scaffold ran: the endpoint below is the copy of what it writes, not yet there
             ResolveType = descriptor => typeof(ShopCartLines).Assembly.GetTypes()
-                .FirstOrDefault(x => x.Namespace == typeof(ShopCartLines).Namespace && x.Name == descriptor.Name)
+                .FirstOrDefault(x => x.Namespace == typeof(ShopCartLines).Namespace && x.Name == descriptor.Name &&
+                                     x != typeof(ShopCartLinesEndpoint))
         });
 
     [Fact]
