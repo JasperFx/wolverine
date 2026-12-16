@@ -17,10 +17,12 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Shouldly;
 using Wolverine.Configuration.EventModeling.Scaffolding;
 using Wolverine.Http;
 using Wolverine.Marten;
+using Wolverine.Tracking;
 
 namespace Wolverine.Bobcat.EventModel.Tests.GoldenScaffold;
 
@@ -138,6 +140,13 @@ public class ScaffoldedShopFloor : IAsyncLifetime
             }
         }
 
+        // GH-6685: the application's host as ScaffoldCommand has it, built from the pristine ShopFloorHost and never started
+        using var unstarted = Host.CreateDefaultBuilder().UseWolverine(opts =>
+        {
+            pristine.GetType("ShopFloor.ShopFloorHost", true)!.GetMethod("Configure")!.Invoke(null, [opts]);
+            opts.Discovery.DisableConventionalDiscovery();
+        }).Build();
+
         var specs = new PendingSpecScaffolder().Scaffold(new PendingSpecRequest
         {
             Model = model,
@@ -149,7 +158,12 @@ public class ScaffoldedShopFloor : IAsyncLifetime
             Store = "marten",
             StreamIdentity = StreamIdentity.AsGuid,
             // What ScaffoldCommand reads off the host: the kitchen's listener
-            ExternalTransports = ["TCP Sockets"]
+            ExternalTransports = ["TCP Sockets"],
+            // GH-6685: and, as ScaffoldCommand reads them off the host built but never started, the courier's sending
+            // failure rule and the kitchen's raw-JSON listener
+            SendingFailureRoutes = ScaffoldCommand.SendingFailureRoutesOf(unstarted.GetRuntime(),
+                model.Slices.SelectMany(x => x.PublishedMessages).Select(resolve).OfType<Type>()),
+            RawJsonListeners = ScaffoldCommand.RawJsonListenersOf(unstarted.GetRuntime().Options)
         });
 
         Notices = plan.Notices.Concat(specs.Notices).ToList();

@@ -8,6 +8,9 @@ using JasperFx.Descriptors;
 using JasperFx.Events.EventModeling;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Wolverine.ErrorHandling;
+using Wolverine.Runtime;
+using Wolverine.Tracking;
 
 namespace Wolverine.Configuration.EventModeling.Scaffolding;
 
@@ -275,6 +278,10 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                     WolverineHttp = wolverineHttp,
                     Store = StoreOf(host.Services),
                     ExternalTransports = ExternalTransportsOf(options),
+                    // GH-6685: what the delivery failure specifications and the raw-JSON contract tests are written for
+                    SendingFailureRoutes = SendingFailureRoutesOf(host.Services.GetRequiredService<IWolverineRuntime>(),
+                        model.Slices.SelectMany(x => x.PublishedMessages).Select(resolveType).OfType<Type>()),
+                    RawJsonListeners = RawJsonListenersOf(options),
                     StreamIdentity = streamIdentity,
                     DryRun = input.DryRunFlag
                 });
@@ -521,6 +528,110 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
         }
 
         return names;
+    }
+
+    /// <summary>
+    ///     GH-6685. Every external endpoint one of <paramref name="messageTypes" /> is explicitly published to
+    ///     (<c>PublishMessage&lt;T&gt;().To...()</c>) that has sending failure rules: its own from <c>ConfigureSending(...)</c>,
+    ///     or the global <see cref="WolverineOptions.SendingFailure" />. The host is never started: each such endpoint is
+    ///     compiled, which applies its delayed configuration -- <c>ConfigureSending(...)</c> is one -- without building a
+    ///     sender or connecting to anything.
+    /// </summary>
+    internal static IReadOnlyList<SendingFailureRoute> SendingFailureRoutesOf(IWolverineRuntime runtime, IEnumerable<Type> messageTypes)
+    {
+        var types = messageTypes.Distinct().ToList();
+        var routes = new List<SendingFailureRoute>();
+        if (types.Count == 0) return routes;
+
+        var options = runtime.Options;
+        foreach (var transport in options.Transports)
+        {
+            if (transport.Protocol is "local" or "stub") continue;
+
+            foreach (var endpoint in transport.Endpoints().Where(x => x.Role == EndpointRole.Application).ToArray())
+            {
+                var published = types.Where(endpoint.ShouldSendMessage).ToList();
+                if (published.Count == 0) continue;
+
+                try
+                {
+                    endpoint.Compile(runtime);
+                }
+                catch (Exception)
+                {
+                    // What the endpoint declared before it compiles is all there is to read
+                }
+
+                var own = endpoint.SendingFailure is { HasAnyRules: true } policies ? policies : null;
+                var global = options.SendingFailure.HasAnyRules ? options.SendingFailure : null;
+                if (own is null && global is null) continue;
+
+                var rules = new List<string>();
+                if (own is not null) rules.AddRange(WolverineSystemPart.SendingFailureLines(own));
+                if (global is not null) rules.AddRange(WolverineSystemPart.SendingFailureLines(global).Select(x => "Globally, " + x));
+
+                var combined = own is null ? global! : global is null ? own : own.CombineWith(global);
+                var attempts = SendAttemptsWhenEverySendFails(combined, endpoint.Uri);
+
+                routes.AddRange(published.Select(type =>
+                    new SendingFailureRoute(type.FullName ?? type.Name, endpoint.Uri, endpoint.EndpointName, own is not null, rules)
+                    {
+                        SendAttempts = attempts
+                    }));
+            }
+        }
+
+        return routes;
+    }
+
+    /// <summary>
+    ///     GH-6685. How many sends of one message the rules make when every send fails, as a stubbed endpoint's
+    ///     <c>SimulateSendFailures</c> makes them: the attempt whose continuation is anything but another try. Null when a
+    ///     failure matches no rule, or the rules keep retrying.
+    /// </summary>
+    internal static int? SendAttemptsWhenEverySendFails(SendingFailurePolicies policies, Uri destination)
+    {
+        var exception = new SimulatedSendFailureException(destination);
+        for (var attempt = 1; attempt <= 25; attempt++)
+        {
+            var envelope = new Envelope { Destination = destination, SendAttempts = attempt };
+            switch (policies.DetermineAction(exception, envelope))
+            {
+                case null:
+                    return null;
+                case RetryInlineContinuation or ScheduledRetryContinuation or RequeueContinuation:
+                    continue;
+                default:
+                    return attempt;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    ///     GH-6685. Every listener that reads each message it receives as one type, whatever envelope it lacks:
+    ///     <c>ReceiveRawJson&lt;T&gt;()</c> on Kafka and NATS, or <c>DefaultIncomingMessage&lt;T&gt;()</c> on any transport,
+    ///     with the external system it is declared to receive from.
+    /// </summary>
+    internal static IReadOnlyList<RawJsonListener> RawJsonListenersOf(WolverineOptions options)
+    {
+        var listeners = new List<RawJsonListener>();
+        foreach (var transport in options.Transports)
+        {
+            if (transport.Protocol is "local" or "stub") continue;
+
+            foreach (var endpoint in transport.Endpoints())
+            {
+                if (!endpoint.IsListener || endpoint.MessageType is not { } type) continue;
+                listeners.Add(new RawJsonListener(type.FullName ?? type.Name, endpoint.Uri, endpoint.ExternalSystemName)
+                {
+                    SupportsRawMessageReading = endpoint.SupportsRawMessageReading
+                });
+            }
+        }
+
+        return listeners;
     }
 
     // GH-4975: Wolverine.Http registers its Event Model source in AddWolverineHttp(), and the source only

@@ -193,7 +193,7 @@ public class Bug_6672_scaffold_gaps : IDisposable
         // The command's own decisions act on the command, on the basket the example arranges
         var refusal = method(code, "the_basket_has_been_checked_out");
         refusal.ShouldContain("await GivenEvents<Basket>(theBasket,");
-        refusal.ShouldContain("Specify<BasketCheckedOut>()");
+        refusal.ShouldContain("CheckedOut(theBasket)");
         refusal.ShouldContain("await WhenReceived(Specify<RetireItem>()");
         // GH-6684: only the automation issues RetireItem, so its refusal records nothing rather than refusing
         refusal.ShouldContain("ThenNoEvents();");
@@ -248,8 +248,8 @@ public class Bug_6672_scaffold_gaps : IDisposable
 
         refusal.ShouldContain("var theBasket = Guid.CreateVersion7(); // \"B1\" in the model");
         refusal.ShouldContain("var theArticle = Guid.CreateVersion7(); // \"A1\" in the model");
-        refusal.ShouldContain("Specify<ArticleStocked>().With(x => x.ArticleId, theArticle).With(x => x.Stock, 5)");
-        refusal.ShouldContain("Specify<BasketCreated>().With(x => x.BasketId, theBasket)");
+        refusal.ShouldContain("Stocked(theArticle).With(x => x.Stock, 5)");
+        refusal.ShouldContain("Created(theBasket)");
         refusal.ShouldContain(".With(x => x.ItemId, theItem3)");
 
         // Every item is on the basket's stream, which the example names on BasketCreated: no stream is keyed by an item
@@ -269,7 +269,7 @@ public class Bug_6672_scaffold_gaps : IDisposable
 
         // Starting the basket: only the article's stock arranged, and the act's values
         var start = method(code, "put_in_basket");
-        start.ShouldContain("Specify<ArticleStocked>().With(x => x.ArticleId, theArticle).With(x => x.Stock, 5)");
+        start.ShouldContain("Stocked(theArticle).With(x => x.Stock, 5)");
         start.ShouldContain("| Price | 10 |");
         start.ShouldContain("await GivenNoEventsFor<Basket>(theBasket);");
 

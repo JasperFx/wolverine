@@ -40,6 +40,14 @@ internal static class SpecNamedMembers
         foreach (var file in generated)
         {
             var root = CSharpSyntaxTree.ParseText(file.Content, parse).GetCompilationUnitRoot();
+
+            // GH-6685: a Given factory names the identity member it sets, which the specifications calling it no longer do
+            if (file.Path.StartsWith(GivenVocabulary.Folder + "/", StringComparison.Ordinal))
+            {
+                addNames(root, names);
+                continue;
+            }
+
             foreach (var type in root.DescendantNodes().OfType<ClassDeclarationSyntax>())
             {
                 if (ImportMerge.FeatureOf(type) is not { } feature) continue;
