@@ -17,6 +17,12 @@
   `UseWolverineManagedEventSubscriptionDistribution` that also registers a store-side daemon coordinator, such as
   `MartenDaemonModeIsSolo()` in a test fixture, fails at startup. Use `RunWolverineInSoloMode()` in test hosts. See
   [Managed Event Subscription Distribution](/guide/durability/marten/distribution).
+* **Amazon SQS `ReceiveRawJsonMessage()` reads camelCase JSON.** It reads with the endpoint's serializer, Wolverine's
+  configured System.Text.Json settings, as Kafka's and NATS's `ReceiveRawJson()` and every `DefaultIncomingMessage<T>()`
+  listener already did. Before, it read with `new JsonSerializerOptions()`, which is case-sensitive, so camelCase JSON
+  bound nothing. Its `configure` callback now starts from Wolverine's default settings, and a new overload takes exact
+  `JsonSerializerOptions`: pass `new JsonSerializerOptions()` to keep the old strict reads. See
+  [How the JSON is read](/guide/messaging/transports/sqs/interoperability#how-the-json-is-read).
 
 ## Key Changes in 7.0
 

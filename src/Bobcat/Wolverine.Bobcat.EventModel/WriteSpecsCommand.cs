@@ -320,10 +320,16 @@ public class WriteSpecsCommand : JasperFxAsyncCommand<WriteSpecsInput>
             ? StrongTypedIds.For(result.Model, CSharpModelWriter.StubNames(result.Model))
             : StrongTypedIds.None;
 
+        var outDirectory = Path.GetFullPath(input.OutFlag ?? Path.GetDirectoryName(Path.GetFullPath(input.FilePath))!);
+        var specsDirectory = Path.GetFullPath(input.SpecsOutFlag
+                                              ?? Path.Combine(Path.GetDirectoryName(outDirectory) ?? outDirectory, specsNamespace));
+
         // GH-6075/GH-6077: what the application's reviewed definitions declare -- an .Identity() member, a slice placed
-        // .Against<T>() -- reaches the specifications, which are otherwise written from the board alone
+        // .Against<T>() -- reaches the specifications, which are otherwise written from the board alone. GH-6685: they
+        // arrange through the Given vocabulary the spec project already has, by its own names; --force writes every file
+        // afresh, so it starts the vocabulary afresh too
         var specs = EmlangSpecWriter.Write(board, result.Model, ns, specsNamespace, input.StoreFlag, identities, acts,
-            new CodeDeclarations(run.Compiled));
+            new CodeDeclarations(run.Compiled), input.ForceFlag ? null : specsDirectory);
         var generated = CSharpModelWriter.Write(result.Model, ns, specs.Additions, perChapter: !input.SingleDefinitionFlag, identities);
 
         if (identities.Callouts.Count > 0)
@@ -332,16 +338,12 @@ public class WriteSpecsCommand : JasperFxAsyncCommand<WriteSpecsInput>
             run.Warn(identities.Callouts);
         }
 
-        var outDirectory = Path.GetFullPath(input.OutFlag ?? Path.GetDirectoryName(Path.GetFullPath(input.FilePath))!);
         Directory.CreateDirectory(outDirectory);
 
         // Nothing is overwritten without --force: an existing file is merged into instead, so the stubs gain only
         // what the specifications need and a re-run is additive
         var files = new ImportFileWriter(input.ForceFlag);
         run.Files = files.Files;
-
-        var specsDirectory = Path.GetFullPath(input.SpecsOutFlag
-                                              ?? Path.Combine(Path.GetDirectoryName(outDirectory) ?? outDirectory, specsNamespace));
 
         // GH-6086: an existing stub gains only the members a specification names, written now or already there; a
         // member the review deleted stays deleted, and is reported instead

@@ -1672,7 +1672,7 @@ public class confirm_appointment_specs(AppFixture app) : ClinicSpec(app)
     {
         var theAppointment = Guid.CreateVersion7();
 
-        await GivenEvents<Appointment>(theAppointment, Specify<AppointmentBooked>());
+        await GivenEvents<Appointment>(theAppointment, Booked(theAppointment));
 
         await WhenReceived(Specify<ConfirmAppointment>());
 
@@ -1686,7 +1686,7 @@ public class confirm_appointment_specs(AppFixture app) : ClinicSpec(app)
 
         var theAppointment = Guid.CreateVersion7();
 
-        await GivenEvents<Appointment>(theAppointment, Specify<AppointmentBooked>());
+        await GivenEvents<Appointment>(theAppointment, Booked(theAppointment));
 
         await WhenReceived(Specify<ConfirmAppointment>());
 
@@ -1726,7 +1726,9 @@ A declaration has no values to give, so a specification of a slice with no examp
 The model's examples do have values, and a specification arranged from an example carries them
 <Badge type="tip" text="7.2" />: the given events', the act's and the expected events'. An identity the example names
 becomes one local, so every event and the act agree on it, `var theCart = Guid.CreateVersion7(); // "C1" in the model`.
-Other values are written as the application's type declares the member,
+Other values are written as the application's type declares the member, after the stream's
+[Given factory](#one-given-vocabulary-per-aggregate) when the event is a given,
+`ChangedInventory(theProduct).With(x => x.Inventory, 5)`, and as a partial object otherwise,
 `Specify<InventoryChanged>().With(x => x.ProductId, theProduct).With(x => x.Inventory, 5)`. An event that leaves its
 stream's identity out (`ItemAdded(ItemId: "I2")` after `CartCreated(CartId: "C1")`) goes on the stream the example names
 elsewhere, never on a stream keyed by its other id. A value is kept only where the application's type has the member,
@@ -1762,6 +1764,152 @@ WROTE ../MyApp.Specs/Scheduling/ConfirmAppointment.cs -- ConfirmAppointment: pen
 WROTE ../MyApp.Specs/Scheduling/ConfirmAppointment.cs -- ConfirmAppointment: pending specification 'ConfirmAppointment/appointment is already confirmed' for the declared refusal "Appointment is already confirmed".
 SKIPPED CancelAppointment: the model already binds 1 specification(s) to the slice ('CancelAppointment/cancels a booked appointment'), so no pending specification was written.
 ```
+
+#### One Given vocabulary per aggregate <Badge type="tip" text="7.2" />
+
+A suite of pending specifications arranges the same streams over and over, so the givens come from one static class
+per aggregate rather than a `Specify<...>()` chain repeated in every class. `--pending-specs` writes
+`Givens/{Aggregate}Events.cs` in the spec project, with one factory per event the model stores on the aggregate's
+stream, keyed by the stream's id, and brings each class into every specification with `global using static` in
+`GlobalUsings.cs`:
+
+```csharp
+namespace ShopFloor.Specs.Givens;
+
+public static class BoxEvents
+{
+    public static Specified<BoxOpened> Opened(Guid box) => Specifications.Specify<BoxOpened>().With(x => x.BoxId, box);
+
+    public static Specified<MealPacked> PackedMeal(Guid box)
+        => Specifications.Specify<MealPacked>().With(x => x.BoxId, box);
+}
+```
+
+```csharp
+// in GlobalUsings.cs
+global using static ShopFloor.Specs.Givens.BoxEvents;
+
+// in a specification
+await GivenEvents<Box>(theBox, Opened(theBox), PackedMeal(theBox));
+```
+
+The `GivenEvents` call stays in the specification, so the Event Model still reads what it arranges. A factory sets the
+member that holds the stream's id, `{Aggregate}Id` or else `Id` when the application's event has one of the stream's
+key type, and a specification adds anything else with `.With(...)`, `Opened(theBox).With(x => x.SubscriberId, theSubscriber)`.
+An event with no such member gets a factory that takes nothing, `Opened()`.
+
+A factory is a simple name beside the application's types, so it can't be the event's own name. The aggregate's name
+comes off the front of the event's (`BoxOpened` is `Opened`), and an event that doesn't start with it puts its
+participle first (`MealPacked` is `PackedMeal`, `ItemPutInBasket` is `PutItemInBasket`), or gets `Event` after it when it
+has none. A name that's still taken gets the aggregate's name after it (`CreatedProduct`), or before it when it would
+still read as a step, then a number. A name is taken by a type, by a member of the specification base class or anything
+that reads like one of its steps (starting `Given`, `When`, `Then`, `The`, `While` or `After`), or by another
+aggregate's factory, which would make the call ambiguous.
+
+The classes are written once and extended on later runs. Before it writes anything, the scaffold reads the `Givens`
+folder: a specification arranges an event through the factory the folder already has for it (any static method
+returning `Specified<TEvent>`), under whatever name you gave it, and passes the stream's id when the factory takes a
+parameter. Only an event with no factory gets a new one, appended to its class. Rename `PackedMeal` to `Packed`, give
+it more parameters with defaults, or move a class elsewhere in the folder, and the next run calls it as it is.
+[`write-specs`](#writing-specifications-from-a-board) arranges through the same vocabulary.
+
+#### A specification of a sending failure rule <Badge type="tip" text="7.2" />
+
+When a slice publishes a message to an external endpoint that has sending failure rules, the endpoint's own
+`ConfigureSending(...)` or the global [`SendingFailure`](/guide/messaging/sending-error-handling) rules, the scaffold
+writes one more pending specification for the slice, in `{Slice}DeliveryFailure.cs`, bound to the slice as
+`{Slice} delivery failure`. Its class makes every send to that endpoint fail for each of its specifications, with the
+stubbed transport's `SimulateSendFailures` in `InitializeAsync` and `RestoreSends` in `DisposeAsync`, then arranges and
+acts as the slice's success specification does:
+
+```csharp
+// Every send to tcp://localhost:5997/ fails in these specifications (SimulateSendFailures), so the endpoint's
+// sending failure rules decide what becomes of BoxShipped:
+//   Exception is System.Exception:
+//     send attempt 1: Retry inline with a delay of 00:00:00.1000000
+//     send attempt 2: Retry inline with a delay of 00:00:00.2500000
+//     after that: move to error queue
+[BobcatFeature("Dispatch Box delivery failure")]
+[BobcatSlice(SliceType = typeof(DispatchBox))]
+public class dispatch_box_delivery_failure_specs(AppFixture app) : ShopFloorSpec(app), IAsyncLifetime
+{
+    private static readonly Uri Courier = new("tcp://localhost:5997/");
+
+    async ValueTask IAsyncLifetime.InitializeAsync()
+    {
+        await ResetAsync();
+        Host.SimulateSendFailures(Courier);
+    }
+
+    ValueTask IAsyncDisposable.DisposeAsync()
+    {
+        Host.RestoreSends(Courier);
+        return ValueTask.CompletedTask;
+    }
+
+    [BobcatSpec(Pending = true)]
+    public async Task box_shipped_cannot_be_delivered()
+    {
+        // TODO: assert what the rules cause once delivery fails -- the events or messages they record, or nothing at all
+
+        await WhenReceived(Specify<BoxSealed>());
+
+        ThenCaused<BoxDispatched>();
+        ThenMessageSent<DispatchBox>();
+
+        await ThenSendAttempts(Courier, 3);
+        await ThenNoOutgoingEnvelopesFor(Courier);
+    }
+}
+```
+
+It keeps the success's outcomes, except the messages that can't be delivered, and leaves what the rules cause, such as
+the event a `CustomAction` records, as the TODO. Then it checks the delivery itself with WolverineFx.Bobcat's
+[delivery steps](/guide/testing-with-bobcat): `ThenSendAttempts(uri, n)`, where `n` is the send attempt on which the
+rules stop retrying (discard, move to the error queue, run a custom action), and `ThenNoOutgoingEnvelopesFor(uri)`, so
+nothing is left in the outbox for that endpoint. When the rules never stop retrying, or match none of the failures a
+stubbed send raises, the endpoint's circuit breaker decides, so the count is a TODO instead; and an application with no
+message store has no outbox to check, which a comment says. The report names each rule and the API. The scaffold reads the rules
+the way `describe` lists them, from the host it builds and never starts, for every endpoint a message the model
+publishes is explicitly routed to (`PublishMessage<T>().To...()`). Nothing it writes turns on the durable outbox: the
+rules run in whatever sending agent the endpoint has, and whether it's durable is still your choice.
+
+#### A raw-JSON contract test per translation <Badge type="tip" text="7.2" />
+
+A translation's message comes from a system that isn't a Wolverine application, and when its listener reads every
+message as one type (`ReceiveRawJson<T>()` on Kafka or NATS, `DefaultIncomingMessage<T>()` on any transport), the wire
+format is a contract nothing in the Event Model states. The scaffold writes a pending contract test for each such
+translation, in `Contracts/RawJsonContracts.cs`: plain xUnit, skipped until you've checked the sample, with the
+sample JSON a literal in the test so the test documents the contract too:
+
+```csharp
+[Fact(Skip = "Pending: check the sample is what the Kitchen sends, then remove Skip")]
+public async Task the_kitchen_sends_recipe_stock_reported()
+{
+    const string sent = """
+        {
+          "recipeId": "0b8d2f3e-6a51-4c8e-9a47-1f2d3c4b5a69",
+          "portions": 5
+        }
+        """;
+
+    var received = await Listener("kafka://topic/recipe-stock").ReadRawMessageAsync<RecipeStockReported>(sent);
+
+    Assert.Equal(Guid.Parse("0b8d2f3e-6a51-4c8e-9a47-1f2d3c4b5a69"), received.RecipeId);
+    Assert.Equal(5, received.Portions);
+}
+```
+
+The sample is built from the model's example values for the message, in camel case as Wolverine's default
+System.Text.Json serializer reads them. A member the examples give no value gets its type's default and a
+`// TODO: what the Kitchen sends for ...` line, and with no values at all the assertions are a TODO. The test reads the
+sample from the running test host with the listener endpoint's `ReadRawMessageAsync<T>()`, through the endpoint's own
+envelope mapper, exactly as the listener would (see [reading a raw message as the listener would](/guide/messaging/transports/kafka#reading-a-raw-message-as-the-listener-would)).
+Kafka, RabbitMQ, Azure Service Bus, Amazon SQS and NATS endpoints read raw payloads that way. A listener on any other
+transport keeps its contract test, which then reads the sample with the endpoint's message type and serializer, with a
+TODO saying raw reading isn't supported there yet. To take a sample on through the handler as well, act with
+`WhenReceivedRaw(uri, json)` in a specification. The file is written once, and a later run adds the tests of new
+translations to it.
 
 ## Writing Specifications from a Board <Badge type="tip" text="7.0" />
 
@@ -1824,7 +1972,7 @@ A slice whose act is an HTTP request or a query gets a feature class over `Wolve
 
 | On the board | In the specification |
 | --- | --- |
-| A given event | `GivenEvents<Aggregate>(id, ...)` on the stream the model declares or the import inferred, `GivenEventsOn` for a second stream, and `.Tagged(...)` for the tag values a DCB event carries. When the slice names its aggregates, its own stream is arranged first and is the act's, and a stream of any other aggregate is one it only reads: `GivenContext<Aggregate>(id, ...)` <Badge type="tip" text="7.2" /> |
+| A given event | `GivenEvents<Aggregate>(id, ...)` on the stream the model declares or the import inferred, `GivenEventsOn` for a second stream, and `.Tagged(...)` for the tag values a DCB event carries. When the slice names its aggregates, its own stream is arranged first and is the act's, and a stream of any other aggregate is one it only reads: `GivenContext<Aggregate>(id, ...)` <Badge type="tip" text="7.2" />. Each event on an aggregate's stream comes from the aggregate's [Given vocabulary](#one-given-vocabulary-per-aggregate), `Created(theCart).With(x => x.Name, "Groceries")`, which `write-specs` writes in `Givens/` as `scaffold --pending-specs` does, keyed by the identity the model marks, and extends on a re-run <Badge type="tip" text="7.2" /> |
 | A `context` read model (the state the command decides against) | `GivenReadModel<T>(...)`, one per document or row |
 | A clock the source states | `GivenTheTimeIs(...)` or `GivenTheDateIs(...)` |
 | A tenant the source states | Every store step runs through `ForTenant("...")` |

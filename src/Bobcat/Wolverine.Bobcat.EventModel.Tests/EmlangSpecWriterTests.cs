@@ -93,7 +93,7 @@ public class EmlangSpecWriterTests
 
         // `Order / Order started` is a swimlane, not a declared stream (bobcat#439); the Order
         // aggregate is inferred from what the events are about (bobcat#444)
-        code.ShouldContain("await GivenEvents<Order>(theOrder, Specify<OrderStarted>().With(x => x.OrderId, theOrder));");
+        code.ShouldContain("await GivenEvents<Order>(theOrder, Started(theOrder));");
     }
 
     [Fact]
@@ -583,7 +583,8 @@ public class EmlangSpecWriterTests
         usings.ShouldContain("global using Wolverine.Bobcat.Http;");
         usings.ShouldContain("global using Bobcat.Xunit;");
         usings.ShouldNotContain("System.Collections.Generic");
-        specs.Files.Count.ShouldBe(4);
+        // GH-6685: and the Given vocabulary of the stream the specifications arrange
+        specs.Files.Count.ShouldBe(5);
     }
 
     [Fact]

@@ -86,3 +86,6 @@ using Wolverine.Attributes;
 [assembly: InternalsVisibleTo("RavenDbTests")]
 [assembly: InternalsVisibleTo("CosmosDbTests")]
 [assembly: InternalsVisibleTo("Wolverine.Bobcat")]
+
+// GH-6685: the golden scaffold fixture reads the sending failure routes and raw-JSON listeners as ScaffoldCommand does
+[assembly: InternalsVisibleTo("Wolverine.Bobcat.EventModel.Tests")]

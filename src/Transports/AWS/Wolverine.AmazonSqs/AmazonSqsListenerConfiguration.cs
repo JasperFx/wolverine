@@ -197,12 +197,43 @@ public class AmazonSqsListenerConfiguration : ListenerConfiguration<AmazonSqsLis
     /// Configure this listener to receive raw JSON of an expected message type from
     /// an external system
     /// </summary>
-    /// <param name="messageType"></param>
-    /// <param name="configure"></param>
+    /// <param name="messageType">The single message type this queue receives</param>
+    /// <param name="configure">
+    /// Optional. When supplied, customizes a copy of Wolverine's default System.Text.Json settings (camel cased,
+    /// case-insensitive reads), which then become this endpoint's serializer. When omitted, the raw JSON is read with
+    /// the application's configured serializer, the same as Kafka's and NATS's <c>ReceiveRawJson()</c> and every
+    /// <c>DefaultIncomingMessage&lt;T&gt;()</c> listener, so camelCase and PascalCase payloads both bind (GH-6693)
+    /// </param>
     /// <returns></returns>
     public AmazonSqsListenerConfiguration ReceiveRawJsonMessage(
         Type messageType,
         Action<JsonSerializerOptions>? configure = null)
+    {
+        JsonSerializerOptions? options = null;
+        if (configure != null)
+        {
+            options = SystemTextJsonSerializer.DefaultOptions();
+            configure(options);
+        }
+
+        return receiveRawJsonMessage(messageType, options);
+    }
+
+    /// <summary>
+    /// Configure this listener to receive raw JSON of an expected message type from an external system, read with
+    /// exactly these System.Text.Json settings. They become this endpoint's serializer, the same as Kafka's and
+    /// NATS's <c>ReceiveRawJson(type, options)</c>
+    /// </summary>
+    /// <param name="messageType">The single message type this queue receives</param>
+    /// <param name="options">The System.Text.Json settings to read (and write) this queue's messages with</param>
+    /// <returns></returns>
+    public AmazonSqsListenerConfiguration ReceiveRawJsonMessage(Type messageType, JsonSerializerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return receiveRawJsonMessage(messageType, options);
+    }
+
+    private AmazonSqsListenerConfiguration receiveRawJsonMessage(Type messageType, JsonSerializerOptions? options)
     {
         // GH-6624: the listener receives exactly this message type, said on the endpoint like Kafka's and NATS's
         // ReceiveRawJson do. DefaultIncomingMessage applies immediately (GH-6603), so the Event Model binds the
@@ -212,11 +243,15 @@ public class AmazonSqsListenerConfiguration : ListenerConfiguration<AmazonSqsLis
 
         add(e =>
         {
-            JsonSerializerOptions serializerOptions = new JsonSerializerOptions();
+            // GH-6693. Until 7.2 this read with new JsonSerializerOptions(), which is case-sensitive: camelCase JSON
+            // from a producer that is not Wolverine bound nothing and raised no error. Now the mapper hands the body
+            // to the endpoint's serializer, which explicit options replace, as with Kafka and NATS
+            if (options != null)
+            {
+                e.DefaultSerializer = new SystemTextJsonSerializer(options);
+            }
 
-            configure?.Invoke(serializerOptions);
-
-            e.Mapper = new RawJsonSqsEnvelopeMapper(messageType, serializerOptions);
+            e.Mapper = new RawJsonSqsEnvelopeMapper(messageType, e);
         });
 
         return this;

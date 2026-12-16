@@ -27,10 +27,10 @@ public class box_contents_specs(AppFixture app) : ShopFloorSpec(app)
         var theBox = Guid.CreateVersion7();
 
         await GivenEvents<Box>(theBox,
-            Specify<BoxOpened>(),
-            Specify<MealPacked>(),
-            Specify<MealUnpacked>(),
-            Specify<MealSwapped>());
+            Opened(theBox),
+            PackedMeal(theBox),
+            UnpackedMeal(theBox),
+            SwappedMeal(theBox));
 
         await ThenSingleReadModel<BoxContents>();
     }
@@ -51,10 +51,10 @@ public class get_api_boxes_box_id_specs(AppFixture app) : ShopFloorHttpSpec(app)
         var theBox = Guid.CreateVersion7();
 
         await GivenEvents<Box>(theBox,
-            Specify<BoxOpened>(),
-            Specify<MealPacked>(),
-            Specify<MealUnpacked>(),
-            Specify<MealSwapped>());
+            Opened(theBox),
+            PackedMeal(theBox),
+            UnpackedMeal(theBox),
+            SwappedMeal(theBox));
 
         var response = await WhenReading<BoxContents>("/api/boxes/{boxId}", theBox);
     }
@@ -88,7 +88,7 @@ public class pack_meal_specs(AppFixture app) : ShopFloorHttpSpec(app)
     {
         var theBox = Guid.CreateVersion7();
 
-        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+        await GivenEvents<Box>(theBox, Opened(theBox));
 
         await WhenPosted(Specify<PackMeal>(), "/api/pack-meal");
 
@@ -101,11 +101,11 @@ public class pack_meal_specs(AppFixture app) : ShopFloorHttpSpec(app)
         var theBox = Guid.CreateVersion7();
 
         await GivenEvents<Box>(theBox,
-            Specify<BoxOpened>(),
-            Specify<MealPacked>(),
-            Specify<MealPacked>(),
-            Specify<MealPacked>(),
-            Specify<MealPacked>());
+            Opened(theBox),
+            PackedMeal(theBox),
+            PackedMeal(theBox),
+            PackedMeal(theBox),
+            PackedMeal(theBox));
 
         await WhenPosted(Specify<PackMeal>(), "/api/pack-meal");
 
@@ -120,7 +120,7 @@ public class pack_meal_specs(AppFixture app) : ShopFloorHttpSpec(app)
 
         var theBox = Guid.CreateVersion7();
 
-        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+        await GivenEvents<Box>(theBox, Opened(theBox));
 
         await WhenPosted(Specify<PackMeal>(), "/api/pack-meal");
 
@@ -169,7 +169,7 @@ public class relabel_box_specs(AppFixture app) : ShopFloorHttpSpec(app)
     {
         var theBox = Guid.CreateVersion7();
 
-        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+        await GivenEvents<Box>(theBox, Opened(theBox));
 
         await WhenPosted(Specify<RelabelBox>(), "/api/relabel-box");
 
@@ -189,7 +189,7 @@ public class seal_box_specs(AppFixture app) : ShopFloorHttpSpec(app)
     {
         var theBox = Guid.CreateVersion7();
 
-        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+        await GivenEvents<Box>(theBox, Opened(theBox));
 
         await WhenPosted(Specify<SealBox>(), "/api/seal-box");
 
@@ -203,7 +203,7 @@ public class seal_box_specs(AppFixture app) : ShopFloorHttpSpec(app)
 
         var theBox = Guid.CreateVersion7();
 
-        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+        await GivenEvents<Box>(theBox, Opened(theBox));
 
         await WhenPosted(Specify<SealBox>(), "/api/seal-box");
 
@@ -240,7 +240,7 @@ public class unpack_meal_specs(AppFixture app) : ShopFloorHttpSpec(app)
     {
         var theBox = Guid.CreateVersion7();
 
-        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+        await GivenEvents<Box>(theBox, Opened(theBox));
 
         await WhenPosted(Specify<UnpackMeal>(), "/api/unpack-meal");
 
@@ -252,12 +252,65 @@ public class unpack_meal_specs(AppFixture app) : ShopFloorHttpSpec(app)
     {
         var theBox = Guid.CreateVersion7();
 
-        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+        await GivenEvents<Box>(theBox, Opened(theBox));
 
         await WhenPosted(Specify<UnpackMeal>(), "/api/unpack-meal");
 
         ThenTheActSucceeded();
         ThenNoEvents();
+    }
+}
+
+// ===== ShopFloor.Specs/Contracts/RawJsonContracts.cs =====
+using System.Text;
+using Microsoft.Extensions.DependencyInjection;
+using Wolverine;
+using Wolverine.Configuration;
+using Wolverine.Runtime;
+
+namespace ShopFloor.Specs.Contracts;
+
+// The contracts with the systems that send this application raw JSON: each sample is what the system puts on
+// the wire, and each test reads it the way the listener does, as the type its ReceiveRawJson<T>() names
+[Collection("ShopFloor")]
+public class raw_json_contracts(AppFixture app)
+{
+    [Fact(Skip = "Pending: check the sample is what the Kitchen sends, then remove Skip")]
+    public void the_kitchen_sends_recipe_stock_reported()
+    {
+        // TODO: tcp endpoints cannot read a raw payload as their listener would yet (ReadRawMessageAsync reads
+        // Kafka, RabbitMQ, Azure Service Bus, Amazon SQS and NATS), so this reads it with the endpoint's serializer
+        // TODO: what the Kitchen sends for RecipeId, Portions; the model's examples give no value
+        const string sent = """
+            {
+              "recipeId": "00000000-0000-0000-0000-000000000000",
+              "portions": 0
+            }
+            """;
+
+        var received = Assert.IsType<RecipeStockReported>(ReadWithTheEndpointsSerializer("tcp://localhost:5996/", sent));
+
+        // TODO: assert the RecipeStockReported the sample becomes
+    }
+
+    private Endpoint Listener(string uri)
+        => app.Host.Services.GetRequiredService<IWolverineRuntime>().Endpoints.EndpointFor(new Uri(uri))
+           ?? throw new InvalidOperationException($"No listener is configured at {uri}");
+
+    // For a transport that cannot read a raw payload as its listener would yet: the endpoint's message type,
+    // read by the endpoint's serializer, which is what ReceiveRawJson<T>() does without the transport's own mapper
+    private object ReadWithTheEndpointsSerializer(string uri, string json)
+    {
+        var runtime = app.Host.Services.GetRequiredService<IWolverineRuntime>();
+        var endpoint = Listener(uri);
+
+        var messageType = endpoint.MessageType
+                          ?? throw new InvalidOperationException($"{uri} has no default incoming message type (ReceiveRawJson<T>())");
+
+        var envelope = new Envelope { Data = Encoding.UTF8.GetBytes(json) };
+        var serializer = endpoint.DefaultSerializer ?? runtime.Options.DetermineSerializer(envelope);
+
+        return serializer.ReadFromData(messageType, envelope);
     }
 }
 
@@ -298,13 +351,103 @@ public class dispatch_box_specs(AppFixture app) : ShopFloorSpec(app)
 
         var theBox = Guid.CreateVersion7();
 
-        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+        await GivenEvents<Box>(theBox, Opened(theBox));
 
         await WhenReceived(Specify<DispatchBox>());
 
         ThenTheActSucceeded();
         ThenNoEvents();
     }
+}
+
+// ===== ShopFloor.Specs/Dispatch/DispatchBoxDeliveryFailure.cs =====
+namespace ShopFloor.Specs.Dispatch;
+
+// Every send to tcp://localhost:5997/ fails in these specifications (SimulateSendFailures), so the endpoint's
+// sending failure rules decide what becomes of BoxShipped:
+//   Exception is System.Exception:
+//     send attempt 1: Retry inline with a delay of 00:00:00.1000000
+//     send attempt 2: Retry inline with a delay of 00:00:00.2500000
+//     after that: move to error queue
+[BobcatFeature("Dispatch Box delivery failure")]
+[BobcatSlice(SliceType = typeof(DispatchBox))]
+public class dispatch_box_delivery_failure_specs(AppFixture app) : ShopFloorSpec(app), IAsyncLifetime
+{
+    private static readonly Uri Courier = new("tcp://localhost:5997/");
+
+    async ValueTask IAsyncLifetime.InitializeAsync()
+    {
+        await ResetAsync();
+        Host.SimulateSendFailures(Courier);
+    }
+
+    ValueTask IAsyncDisposable.DisposeAsync()
+    {
+        Host.RestoreSends(Courier);
+        return ValueTask.CompletedTask;
+    }
+
+    [BobcatSpec(Pending = true)]
+    public async Task box_shipped_cannot_be_delivered()
+    {
+        // TODO: assert what the rules cause once delivery fails -- the events or messages they record, or nothing at all
+
+        await WhenReceived(Specify<BoxSealed>());
+
+        ThenCaused<BoxDispatched>();
+        ThenMessageSent<DispatchBox>();
+
+        await ThenSendAttempts(Courier, 3);
+        await ThenNoOutgoingEnvelopesFor(Courier);
+    }
+}
+
+// ===== ShopFloor.Specs/Givens/BoxEvents.cs =====
+namespace ShopFloor.Specs.Givens;
+
+/// <summary>
+/// The shared Given vocabulary of the Box stream: one partial event per event it holds, which a
+/// specification extends with .With(...). The GivenEvents call stays in the specification, so the Event Model sees it there
+/// </summary>
+public static class BoxEvents
+{
+    public static Specified<BoxOpened> Opened(Guid box) => Specifications.Specify<BoxOpened>().With(x => x.BoxId, box);
+
+    public static Specified<MealPacked> PackedMeal(Guid box)
+        => Specifications.Specify<MealPacked>().With(x => x.BoxId, box);
+
+    public static Specified<MealUnpacked> UnpackedMeal(Guid box)
+        => Specifications.Specify<MealUnpacked>().With(x => x.BoxId, box);
+
+    public static Specified<BoxRelabelled> Relabelled(Guid box)
+        => Specifications.Specify<BoxRelabelled>().With(x => x.BoxId, box);
+
+    public static Specified<LabelPrinted> PrintedLabel(Guid box)
+        => Specifications.Specify<LabelPrinted>().With(x => x.BoxId, box);
+
+    public static Specified<BoxSealed> Sealed(Guid box) => Specifications.Specify<BoxSealed>().With(x => x.BoxId, box);
+
+    public static Specified<MealSwapped> SwappedMeal(Guid box)
+        => Specifications.Specify<MealSwapped>().With(x => x.BoxId, box);
+
+    public static Specified<BoxDispatched> Dispatched(Guid box)
+        => Specifications.Specify<BoxDispatched>().With(x => x.BoxId, box);
+
+    public static Specified<DispatchFailed> FailedDispatch(Guid box)
+        => Specifications.Specify<DispatchFailed>().With(x => x.BoxId, box);
+}
+
+// ===== ShopFloor.Specs/Givens/RecipeEvents.cs =====
+namespace ShopFloor.Specs.Givens;
+
+/// <summary>
+/// The shared Given vocabulary of the Recipe stream: one partial event per event it holds, which a
+/// specification extends with .With(...). The GivenEvents call stays in the specification, so the Event Model sees it there
+/// </summary>
+public static class RecipeEvents
+{
+    public static Specified<StockCounted> CountedStock(Guid recipe)
+        => Specifications.Specify<StockCounted>().With(x => x.RecipeId, recipe);
 }
 
 // ===== ShopFloor.Specs/GlobalUsings.cs =====
@@ -315,10 +458,13 @@ global using Bobcat.Xunit;
 global using Wolverine.Bobcat;
 global using Wolverine.Bobcat.Http;
 global using Xunit;
+global using Wolverine.Tracking;
 global using ShopFloor.Boxes;
 global using ShopFloor.Dispatch;
 global using ShopFloor.Recipes;
 global using ShopFloor.Swaps;
+global using static ShopFloor.Specs.Givens.BoxEvents;
+global using static ShopFloor.Specs.Givens.RecipeEvents;
 
 // ===== ShopFloor.Specs/Recipes/RecipeStock.cs =====
 namespace ShopFloor.Specs.Recipes;
@@ -332,7 +478,7 @@ public class recipe_stock_specs(AppFixture app) : ShopFloorSpec(app)
     {
         var theRecipe = Guid.CreateVersion7();
 
-        await GivenEvents<Recipe>(theRecipe, Specify<StockCounted>());
+        await GivenEvents<Recipe>(theRecipe, CountedStock(theRecipe));
 
         await ThenSingleReadModel<RecipeStock>();
     }
@@ -424,8 +570,8 @@ public class boxes_with_recipes_specs(AppFixture app) : ShopFloorSpec(app)
         var theBox = Guid.CreateVersion7();
 
         await GivenEvents<Box>(theBox,
-            Specify<MealPacked>(),
-            Specify<MealUnpacked>());
+            PackedMeal(theBox),
+            UnpackedMeal(theBox));
 
         await ThenSingleReadModel<BoxesWithRecipes>();
     }
@@ -456,7 +602,7 @@ public class swap_retired_meal_specs(AppFixture app) : ShopFloorSpec(app)
 
         var theBox = Guid.CreateVersion7();
 
-        await GivenEvents<Box>(theBox, Specify<BoxOpened>());
+        await GivenEvents<Box>(theBox, Opened(theBox));
 
         await WhenReceived(Specify<SwapMeal>());
 
@@ -843,6 +989,7 @@ public static class RecipeStockReportedHandler
 // ===== ShopFloor/ShopFloorHost.cs =====
 using Wolverine;
 using Wolverine.Configuration;
+using Wolverine.ErrorHandling;
 using Wolverine.Transports.Tcp;
 
 namespace ShopFloor;
@@ -850,6 +997,7 @@ namespace ShopFloor;
 public static class ShopFloorHost
 {
     public const int KitchenPort = 5996;
+    public const int CourierPort = 5997;
 
     public static void Configure(WolverineOptions opts)
     {
@@ -859,6 +1007,11 @@ public static class ShopFloorHost
         ((ListenerConfiguration)opts.ListenAtPort(KitchenPort))
             .DefaultIncomingMessage<ShopFloor.Recipes.RecipeStockReported>()
             .ExternalSystem("Kitchen");
+
+        // GH-6685: the courier is told of each box shipped; a failed send is retried twice, then given up
+        opts.PublishMessage<ShopFloor.Dispatch.BoxShipped>().ToPort(CourierPort).Named("courier")
+            .ConfigureSending(sending => sending.OnException<Exception>()
+                .RetryWithCooldown(TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(250)));
     }
 }
 
@@ -971,6 +1124,10 @@ WROTE ../ShopFloor.Specs/Swaps/SwapRetiredMeal.cs -- Swap Retired Meal: pending 
 WROTE ../ShopFloor.Specs/Swaps/SwapRetiredMeal.cs -- Swap Retired Meal: pending specification 'Swap Retired Meal/the box has been sealed' for the declared refusal "The box has been sealed", which records nothing: only an automation issues the command.
 WROTE ../ShopFloor.Specs/Boxes/UnpackMeal.cs -- UnpackMeal: pending specification 'UnpackMeal/unpack meal' for the declared slice.
 WROTE ../ShopFloor.Specs/Boxes/UnpackMeal.cs -- UnpackMeal: pending specification 'UnpackMeal/a meal the box does not hold changes nothing' for the model's example in which the command records nothing.
+WROTE ../ShopFloor.Specs/Dispatch/DispatchBoxDeliveryFailure.cs -- Dispatch Box: pending specification 'Dispatch Box delivery failure/box shipped cannot be delivered': every send to tcp://localhost:5997/ fails (SimulateSendFailures in InitializeAsync, RestoreSends in DisposeAsync), so its sending failure rules decide what happens -- Exception is System.Exception: send attempt 1: Retry inline with a delay of 00:00:00.1000000; send attempt 2: Retry inline with a delay of 00:00:00.2500000; after that: move to error queue. Assert what they cause; ThenSendAttempts and ThenNoOutgoingEnvelopesFor check the sends and the outbox, and the durable outbox stays the application's choice.
+WROTE ../ShopFloor.Specs/Givens/BoxEvents.cs -- spec project: the shared Given vocabulary of the Box stream, brought into every specification with global using static. Extend it or rename its factories: the next run arranges with them.
+WROTE ../ShopFloor.Specs/Givens/RecipeEvents.cs -- spec project: the shared Given vocabulary of the Recipe stream, brought into every specification with global using static. Extend it or rename its factories: the next run arranges with them.
+WROTE ../ShopFloor.Specs/Contracts/RawJsonContracts.cs -- Recipe Stock Reported: pending raw-JSON contract test the_kitchen_sends_recipe_stock_reported: tcp://localhost:5996/ reads each message as RecipeStockReported (ReceiveRawJson<T>()), so the test reads a literal sample with the endpoint's serializer: its transport cannot read a raw payload as its listener would yet. The model's examples give no value for RecipeId, Portions: write what the other system sends, then remove Skip.
 WROTE ../ShopFloor.Specs/GlobalUsings.cs -- spec project: the spec project's global usings.
 WROTE ../ShopFloor.Specs/TestSupport.cs -- spec project: the fixture and the base specification classes; it starts the application's own host through Alba.
 WROTE ../ShopFloor.Specs/ShopFloor.Specs.csproj -- spec project: the spec project, on xunit.v3 and Microsoft.Testing.Platform; the directory had none.
