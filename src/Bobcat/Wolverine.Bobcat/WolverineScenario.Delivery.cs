@@ -18,6 +18,11 @@ namespace Wolverine.Bobcat;
 // test re-created the Kafka raw JSON mapper by hand.
 public partial class WolverineScenario
 {
+    // GH-6720: an awaitable step with no Event Model role of its own carries [EventModelRole(SliceRole.Document, ...)].
+    // A Document role reaches only the specification's resolved types (no slot on a slice, nothing on its body), and
+    // it is what makes BOBCAT043 report a forgotten await on Bobcat 1.5.0, which does not read [StepText] as a step
+    // yet (bobcat#973). The run-time rendering is [StepText]'s and is unchanged; a [Then] would record every call twice.
+
     // The latest send attempt to a stubbed endpoint when the last act began: the act's attempts are the ones after it
     private long _sendAttemptMark;
 
@@ -58,6 +63,7 @@ public partial class WolverineScenario
     /// </remarks>
     /// <param name="destination">The stubbed endpoint, as its <see cref="Uri" />: <c>kafka://topic/published-carts</c>.</param>
     /// <param name="count">How many attempts, the first send included.</param>
+    [EventModelRole(SliceRole.Document, nameof(destination))]
     [StepText("sending to {destination} is attempted {count} times")]
     public Task ThenSendAttempts(Uri destination, int count)
     {
@@ -101,6 +107,7 @@ public partial class WolverineScenario
     }
 
     /// <inheritdoc cref="ThenSendAttempts(Uri, int)" />
+    [EventModelRole(SliceRole.Document, nameof(destination))]
     [StepText("sending to {destination} is attempted {count} times")]
     public Task ThenSendAttempts(string destination, int count) => ThenSendAttempts(new Uri(destination), count);
 
@@ -170,6 +177,7 @@ public partial class WolverineScenario
     /// with no message store at all fails the step, since it has no outbox to be empty.
     /// </remarks>
     /// <param name="by">The service whose outbox to read, one tracked with <see cref="AlsoTrack" />. This application when null.</param>
+    [EventModelRole(SliceRole.Document, nameof(by))]
     [StepText("the outbox is empty")]
     public Task ThenOutboxIsEmpty(string? by = null)
     {
@@ -195,6 +203,7 @@ public partial class WolverineScenario
     /// </summary>
     /// <param name="destination">The endpoint the envelopes are sent to.</param>
     /// <param name="by">The service whose outbox to read, one tracked with <see cref="AlsoTrack" />. This application when null.</param>
+    [EventModelRole(SliceRole.Document, nameof(destination))]
     [StepText("nothing waits in the outbox for {destination}")]
     public Task ThenNoOutgoingEnvelopesFor(Uri destination, string? by = null)
     {
@@ -216,6 +225,7 @@ public partial class WolverineScenario
     }
 
     /// <inheritdoc cref="ThenNoOutgoingEnvelopesFor(Uri, string?)" />
+    [EventModelRole(SliceRole.Document, nameof(destination))]
     [StepText("nothing waits in the outbox for {destination}")]
     public Task ThenNoOutgoingEnvelopesFor(string destination, string? by = null)
         => ThenNoOutgoingEnvelopesFor(new Uri(destination), by);
@@ -294,6 +304,7 @@ public partial class WolverineScenario
     /// <param name="payload">The message body as the other system sends it, encoded as UTF-8.</param>
     /// <param name="headers">The broker headers or attributes the message arrives with, if any.</param>
     /// <param name="configureTracking">Adjusts the tracked session.</param>
+    [EventModelRole(SliceRole.Document, nameof(listener))]
     [StepText("the listener at {listener} receives a raw message")]
     public Task WhenReceivedRaw(Uri listener, string payload, IReadOnlyDictionary<string, string?>? headers = null,
         Func<TrackedSessionConfiguration, TrackedSessionConfiguration>? configureTracking = null)
@@ -303,12 +314,14 @@ public partial class WolverineScenario
     }
 
     /// <inheritdoc cref="WhenReceivedRaw(Uri, string, IReadOnlyDictionary{string, string?}?, Func{TrackedSessionConfiguration, TrackedSessionConfiguration}?)" />
+    [EventModelRole(SliceRole.Document, nameof(listener))]
     [StepText("the listener at {listener} receives a raw message")]
     public Task WhenReceivedRaw(string listener, string payload, IReadOnlyDictionary<string, string?>? headers = null,
         Func<TrackedSessionConfiguration, TrackedSessionConfiguration>? configureTracking = null)
         => WhenReceivedRaw(new Uri(listener), payload, headers, configureTracking);
 
     /// <inheritdoc cref="WhenReceivedRaw(Uri, string, IReadOnlyDictionary{string, string?}?, Func{TrackedSessionConfiguration, TrackedSessionConfiguration}?)" />
+    [EventModelRole(SliceRole.Document, nameof(listener))]
     [StepText("the listener at {listener} receives a raw message")]
     public Task WhenReceivedRaw(Uri listener, byte[] payload, IReadOnlyDictionary<string, string?>? headers = null,
         Func<TrackedSessionConfiguration, TrackedSessionConfiguration>? configureTracking = null)

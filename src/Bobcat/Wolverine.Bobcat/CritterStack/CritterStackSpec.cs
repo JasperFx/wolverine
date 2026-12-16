@@ -36,6 +36,11 @@ namespace Bobcat.CritterStack;
 /// </remarks>
 public abstract class CritterStackSpec
 {
+    // GH-6720: an awaitable step with no Event Model role of its own carries [EventModelRole(SliceRole.Document, ...)].
+    // A Document role reaches only the specification's resolved types (no slot on a slice, nothing on its body), and
+    // it is what makes BOBCAT043 report a forgotten await on Bobcat 1.5.0, which does not read [StepText] as a step
+    // yet (bobcat#973). The run-time rendering is [StepText]'s and is unchanged; a [Then] would record every call twice.
+
     protected CritterStackSpec(IHost host, string? storeName = null) : this(new CritterStackScenario(host, storeName))
     {
     }
@@ -432,10 +437,12 @@ public abstract class CritterStackSpec
         => Scenario.ThenEventsOn<T>(key, afterVersion, events);
 
     /// <inheritdoc cref="CritterStackScenario.ThenNoEventsOn{T}(Guid, long)" />
+    [EventModelRole(SliceRole.Document, nameof(T))]
     [StepText("no events are emitted on the {T} stream {id} after version {afterVersion}")]
     public Task ThenNoEventsOn<T>(Guid id, long afterVersion) where T : class => Scenario.ThenNoEventsOn<T>(id, afterVersion);
 
     /// <inheritdoc cref="CritterStackScenario.ThenNoEventsOn{T}(string, long)" />
+    [EventModelRole(SliceRole.Document, nameof(T))]
     [StepText("no events are emitted on the {T} stream {key} after version {afterVersion}")]
     public Task ThenNoEventsOn<T>(string key, long afterVersion) where T : class => Scenario.ThenNoEventsOn<T>(key, afterVersion);
 
@@ -570,10 +577,12 @@ public abstract class CritterStackSpec
     public Task<T> ThenReadModel<T>(object id, object expected) where T : class => Scenario.ThenReadModel<T>(id, expected);
 
     /// <inheritdoc cref="CritterStackScenario.ThenNoReadModel{T}(object)" />
+    [EventModelRole(SliceRole.Document, nameof(T))]
     [StepText("there is no {T} {id}")]
     public Task ThenNoReadModel<T>(object id) where T : class => Scenario.ThenNoReadModel<T>(id);
 
     /// <inheritdoc cref="CritterStackScenario.ThenNoReadModel{T}()" />
+    [EventModelRole(SliceRole.Document, nameof(T))]
     [StepText("there is no {T}")]
     public Task ThenNoReadModel<T>() where T : class => Scenario.ThenNoReadModel<T>();
 
@@ -615,6 +624,7 @@ public abstract class CritterStackSpec
     public Task AfterAsyncDaemonsCatchUpAsync() => Scenario.AfterAsyncDaemonsCatchUpAsync();
 
     /// <inheritdoc cref="CritterStackScenario.AfterAsyncDaemonsCatchUpAsync(string)" />
+    [EventModelRole(SliceRole.Document, nameof(tenantId))]
     [StepText("the async daemons have caught up for tenant \"{tenantId}\"", Keyword = "Given")]
     public Task AfterAsyncDaemonsCatchUpAsync(string tenantId) => Scenario.AfterAsyncDaemonsCatchUpAsync(tenantId);
 
