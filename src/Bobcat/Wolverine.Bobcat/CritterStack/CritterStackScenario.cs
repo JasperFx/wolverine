@@ -219,6 +219,17 @@ public class CritterStackScenario
     protected virtual string? actTimeoutHint(TimeoutException timeout) => null;
 
     /// <summary>
+    /// GH-6656. A sentence on what a failed act's <paramref name="error" /> most likely means for the specification,
+    /// appended to every "The act failed" a step reports, or null for none. WolverineFx.Bobcat's scenario names the
+    /// Wolverine.HTTP endpoint a received command belongs to.
+    /// </summary>
+    protected virtual string? actFailureHint(Exception error) => null;
+
+    // GH-6652: the inner-exception chain, then GH-6656's hint
+    private string describeActFailure(Exception error)
+        => ExceptionChain.Describe(error) + (actFailureHint(error) is { Length: > 0 } hint ? Environment.NewLine + hint : "");
+
+    /// <summary>
     /// The application's event store — the default one, when it has several (the constructor's <c>storeName</c>,
     /// else the one main store among them, see <see cref="CritterStackHostExtensions.MainEventStores" />), or the
     /// one a view from <see cref="In{TStore}" /> / <see cref="In(string)" /> is pinned to. Throws, saying so, when
@@ -1156,7 +1167,7 @@ public class CritterStackScenario
         if (LastAct.Error is { } error)
         {
             fail($"Expected {(expected.Length == 0 ? "no events" : describeTypes(expected.Select(PartialMatching.ExpectedType).ToArray()))} on {where}, "
-                 + $"but the act failed: {error.GetType().Name}: {error.Message}");
+                 + $"but the act failed: {ExceptionChain.Describe(error)}");
             return;
         }
 
@@ -1385,8 +1396,19 @@ public class CritterStackScenario
             SetMode.Contains, tagsOf(LastAct.AllNewEvents));
         if (recording) run.Report();
 
-        fact(run.Succeeded, string.Join(Environment.NewLine, ObjectSetVerification.Problems(run, "event")) + storesSuffix() + crossTalkSuffix());
+        fact(run.Succeeded, run.Succeeded
+            ? ""
+            : string.Join(Environment.NewLine, ObjectSetVerification.Problems(run, "event")) + storesSuffix() + crossTalkSuffix() +
+              causedHint());
     }
+
+    /// <summary>
+    /// GH-6654. Why an event <see cref="ThenCaused(object[])" /> expected may never have been appended, as a sentence
+    /// to append to its failure, or nothing. A store-only act has no cascade to explain; WolverineFx.Bobcat's scenario
+    /// names an event the act appended that a Wolverine handler waits for but no message ever carried — the automation's
+    /// trigger was never forwarded to Wolverine.
+    /// </summary>
+    protected virtual string causedHint() => "";
 
     private void verifyEvents(object[] expected, SetMode mode, string format)
     {
@@ -1855,7 +1877,7 @@ public class CritterStackScenario
         if (thrown is null)
         {
             fact(false,
-                $"Expected a {typeof(TException).Name}, but the act threw {error.GetType().Name}: {error.Message}" +
+                $"Expected a {typeof(TException).Name}, but the act threw {ExceptionChain.Describe(error)}" +
                 (handled is null ? "" : handledNoteOf(handled)));
             return null;
         }
@@ -1918,7 +1940,7 @@ public class CritterStackScenario
 
         if (LastAct.Error is { } error)
         {
-            fail($"Expected the command to be cleanly refused, but it threw: {error.Message}. " +
+            fail($"Expected the command to be cleanly refused, but it threw: {ExceptionChain.Describe(error)}. " +
                  "A throwing refusal is what ThenValidationFails or ThenRefusedWith describes.");
             return;
         }
@@ -2137,13 +2159,31 @@ public class CritterStackScenario
         // The step opens before the load, so a missing document fails a rendered step
         return await inStep(ScenarioRecorder.Step("Then", asTenant(expected is null ? existsText<T>(id) : matchesText<T>(id))), async () =>
         {
-            var document = await EventStoreAuthoring.LoadDocumentAsync<T>(await storeForAsync(existsText<T>(id), typeof(T)), id, _tenant)
-                           ?? throw failureOf(
-                               $"No {nameOf(typeof(T))} document with id {id}. The projections caught up, so either nothing routed to this id or its identity rule differs.");
+            var store = await storeForAsync(existsText<T>(id), typeof(T));
+            var document = await EventStoreAuthoring.LoadDocumentAsync<T>(store, id, _tenant);
+            if (document is null) throw failureOf(await noDocumentMessageAsync(store, typeof(T), id));
             recordTouched(typeof(T));
             if (expected is not null) judge(document, expected);
             return document;
         });
+    }
+
+    /// <summary>
+    /// GH-6653. Why there is no <paramref name="type" /> document with this id. A view no registered projection builds
+    /// is never written at all, which is a registration to make, not a routing or identity rule to look into.
+    /// </summary>
+    private static async Task<string> noDocumentMessageAsync(IEventStore store, Type type, object id)
+    {
+        var noun = nameOf(type);
+        if (await EventStores.IsProjectedAsync(store, type) == false)
+        {
+            return $"No {noun} document with id {id}: no projection registered with the store builds {articleFor(type)} {noun}, " +
+                   $"so nothing could have written one. Register it, e.g. opts.Projections.Snapshot<{noun}>(SnapshotLifecycle.Inline) " +
+                   $"for a view of one stream, or opts.Projections.Add<{noun}Projection>(ProjectionLifecycle.Inline) for a projection class. " +
+                   $"(If {noun} is a plain document the act stores itself, the act stored none with this id.)";
+        }
+
+        return $"No {noun} document with id {id}. The projections caught up, so either nothing routed to this id or its identity rule differs.";
     }
 
     /// <summary>
@@ -2844,7 +2884,7 @@ public class CritterStackScenario
 
         if (LastAct.Error is { } error)
         {
-            return fail($"The act failed: {error.GetType().Name}: {error.Message}");
+            return fail($"The act failed: {describeActFailure(error)}");
         }
 
         if (LastAct.Refusal is { } refusal)
@@ -2857,7 +2897,7 @@ public class CritterStackScenario
 
     /// <summary>What the act's failure or refusal was, as a sentence's tail, or nothing when it succeeded.</summary>
     protected string failureSuffix()
-        => LastAct.Error is { } e ? $". The act failed: {e.GetType().Name}: {e.Message}"
+        => LastAct.Error is { } e ? $". The act failed: {describeActFailure(e)}"
             : LastAct.Refusal is { } r ? $". The act was refused: {r}" : "";
 
     private static string names(IReadOnlyList<object> values) => describeTypes(values.Select(PartialMatching.ExpectedType).ToArray());

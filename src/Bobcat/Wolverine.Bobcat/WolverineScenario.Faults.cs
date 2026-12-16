@@ -141,7 +141,7 @@ public partial class WolverineScenario
             nameOf(typeof(TException)));
         messageFact(match is not null,
             $"Expected the dead-lettered {nameOf(typeof(T))} to have failed with {nameOf(typeof(TException))}, but it failed with " +
-            $"{string.Join(", ", exceptions.Select(x => x is null ? "nothing recorded" : $"{x.GetType().Name}: {x.Message}"))}.");
+            $"{string.Join(", ", exceptions.Select(x => x is null ? "nothing recorded" : ExceptionChain.Describe(x)))}.");
     }
 
     private static string deadLetteredText<T>(string? by, string? tagged)

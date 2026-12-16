@@ -428,7 +428,7 @@ for further checks.
 | `ThenRefusedWith<TException>(expected?)` | the act threw a `TException`, matching a partial object when one is given. Hands it back |
 | `ThenTheActSucceeded()` | the act ran, threw nothing and was not refused. Write it when no other Then step would notice a failed act: a spec whose only claims are about what is *absent* |
 | `ThenCommandRefused()` | a *clean* refusal: the act ran, nothing threw, and it appended nothing. A handler that stops without throwing, or an HTTP 4xx |
-| `ThenRefusedWithProblem(expected?)` (`WolverineHttpSpec`) | the last HTTP act answered with a ProblemDetails body matching `Specify<ProblemDetails>()…` |
+| `ThenRefusedWithProblem(expected?)` (`WolverineHttpSpec`) | the last HTTP act answered with a ProblemDetails body matching `Specify<ProblemDetails>()…`. On a 5xx it fails naming the server's exception ([details](#what-a-failure-names)) |
 | `ThenResponseIs(status)` (`WolverineHttpSpec`) | the last HTTP act answered `status` |
 | `ThenNotFound()` (`WolverineHttpSpec`) | the last HTTP act answered 404: a read of something that does not exist |
 
@@ -517,6 +517,41 @@ Like every Bobcat scenario report, these are written out **only when the scenari
 so a green suite pays nothing for them, and each is capped at 200 rows with "…and N more" rather than a silent cut.
 `bobcat run --verbose` (or `BOBCAT_VERBOSE_REPORTS=1`) writes them for passing specifications too. See
 [Custom Telemetry on Failure](https://bobcat.jasperfx.net/failure-telemetry).
+
+### What a failure names <Badge type="tip" text="7.2" /> {#what-a-failure-names}
+
+Some failures have a likely cause in how the application is wired rather than in its logic, and the step says so:
+
+- **The inner exceptions of a failed act.** `The act failed: …` (and `but the act threw …`, `handling it failed, so it
+  arranged nothing: …`) lists the exception, then one ` ---> Type: message` line per inner exception, every inner
+  exception of an `AggregateException` included, so a wrapper's `InvalidOperationException: Could not post the order`
+  is followed by the ` ---> NotImplementedException: TODO: …` inside it. An inner message the outer one already quotes is
+  shown once: since JasperFx 3.28 an `ApplyEventException` names the event, the projected type and its inner exception
+  itself (`Failure to apply event #1 Id(…) (CartCreated) to Cart: NotImplementedException: TODO: Cart.Apply(CartCreated)`),
+  so no line repeats it. A step that *throws* such an exception itself (a live aggregation in `ThenAggregate`, say)
+  gets the same chain from the Bobcat release after 1.4.0 on.
+- **A view nothing builds.** `ThenReadModel<T>` / `ThenDocument<T>` with no document says `no projection registered with
+  the store builds a T, so nothing could have written one`, with the registration to add
+  (`opts.Projections.Snapshot<T>(SnapshotLifecycle.Inline)`, or `opts.Projections.Add<TProjection>(…)`). It does this
+  when the store's description of its projections lists none that aggregates `T` or declares it as a document it
+  writes. When one does, the step still says `either nothing routed to this id or its identity rule differs`.
+- **An automation whose trigger was never forwarded.** When `ThenCaused`, `ThenMessageSent<T>` or
+  `ThenMessageSent(expected)` finds nothing, and the act (or a cascade) appended an event that a Wolverine handler
+  takes but that no message in the tracked session carried, the failure names that event and its handler: `PriceChanged
+  was appended and Wolverine handles it (ArchiveOnPriceChangeHandler), but no message carried it: the event was never
+  forwarded to Wolverine, so that handler never ran. Is event forwarding on (UseFastEventForwarding, or a subscription
+  such as PublishEventsToWolverine)?`
+- **A received command that only an endpoint accepts.** `WhenReceived` on a command that no message handler takes but
+  a Wolverine.HTTP endpoint does fails with `IndeterminateRoutesException`, followed by `SubmitCart is accepted by POST
+  /api/submit-cart, not by a message handler: act with WhenPosted on a WolverineHttpSpec.`
+- **A server failure on a refusal or status step.** `ThenRefusedWithProblem`, `ThenResponseIs` and `ThenNotFound` after a
+  5xx show the status as an unjudged value and fail with the server's exception: `Expected the endpoint to refuse with
+  a 4xx ProblemDetails, but it answered 500 — the server failed: NotImplementedException: TODO: AddItem`. That is the
+  exception the tracked session captured, or else the response body's message lines without the stack trace, or a
+  ProblemDetails body's title and detail. A failed status cell would hide that message behind `expected '4xx' actual
+  '500'`, so the cell is not judged here. When the endpoint's exception reached the test's in-memory server instead of
+  becoming a response, the step says `it threw instead of answering — the server failed: …`. Before, it said no HTTP
+  call had been made.
 
 ## Faults, dead letters and sagas across services <Badge type="tip" text="7.0" /> {#faults-dead-letters-and-sagas}
 
