@@ -97,6 +97,38 @@ string and the members of the message or request body, trying these names in ord
 Each name counts only for a value of the entity's identity type, so a `string BookingId` on the message is passed over
 for a document keyed by a `Guid`. Name the value in the attribute, as in `[Entity("bookingId")]`, when none of these fit.
 
+#### A strong-typed id on the message <Badge type="tip" text="7.2" />
+
+When the document's identity is a primitive (`Guid`, `string`, `int` or `long`) and the message or request body carries
+that value as a strong-typed id, Wolverine loads by the value the strong-typed id wraps. Nothing to configure:
+
+```cs
+public readonly record struct BookingId(Guid Value);
+
+public record CheckedOut(BookingId BookingId);
+
+public class Folio
+{
+    public Guid Id { get; set; }
+    public decimal Balance { get; set; }
+}
+
+// Loaded by command.BookingId.Value, since Folio is keyed by a Guid
+public static void Handle(CheckedOut command, [Entity(nameof(CheckedOut.BookingId))] Folio? folio) { }
+```
+
+This is only a fallback, tried after every name above has failed for a value of the identity type, and only for a
+strong-typed id whose wrapped value is exactly that type. A strong-typed id is the usual shape: one public value property,
+built by a constructor or a static factory that takes the value. Some cases are not unwrapped:
+
+* A nullable strong-typed id, such as `BookingId?`.
+* A strong-typed id that wraps another type, such as a `string` id against a `Guid`-keyed document.
+* A primitive on the message against a document keyed by a strong-typed id.
+
+These fail at startup with an [`InvalidEntityLoadUsageException`](/errors/invalid-entity-load-usage-exception) that names
+the member, its type and the identity type, rather than only saying the value could not be found. Make the types agree, or
+load the entity in a `Load` or `Before` method.
+
 ```cs
 public class BookingLookup
 {
@@ -449,6 +481,40 @@ public static InventoryCounted Handle(
 That generates one `CreateBatchQuery()`, enlists both reads, executes once, and then resolves each result -- 
 instead of two separate round trips. `[All]` batches alongside the other batchable operations too, so an
 `[All]` next to an `[Entity]` load or a query specification joins the same batch.
+
+<Badge type="tip" text="7.2" /> Every declarative read below joins the same batch, in any combination, on the stores
+listed:
+
+| Read | Marten | Polecat | Fisher |
+|---|---|---|---|
+| `[FirstOrDefault]` | Yes | Yes | Yes |
+| `[All]` | Yes | Yes | Yes |
+| `[Entity]`, and `[Document]` on HTTP endpoints | Yes | Yes, for a `Guid`, `string`, `int` or `long` id, or a strong-typed id wrapping one | Yes, as Polecat |
+| `[WriteAggregate]`, `[ReadAggregate]`, `[WriteModel]`, `[ReadModel]` | Yes | Yes | Yes |
+| `[StreamState]`, `[StreamEvents]` | Yes | Yes | Yes |
+| `[DcbModel]` / `[BoundaryModel]` | Yes | Yes | Yes |
+| `[ReadDcbModel]` (the model and the events) | Yes | Yes | Yes |
+| `[DocumentExists<T>]` / `[DocumentDoesNotExist<T>]` | Yes | Yes | Yes |
+| Query specifications (`[FromQuerySpecification]`, a `Load` method returning one) | Yes, when the plan can batch | Not supported | Not supported |
+
+So the handler below, with a singleton document and one other document, makes one round trip on all three stores:
+
+```cs
+public static IEnumerable<RollAvailability> Handle(RoomAdded added,
+    [FirstOrDefault] BookingWindow? window,
+    [Entity(nameof(RoomAdded.RoomNumber))] AvailabilityHorizon? horizon)
+    => window is null || horizon is null ? [] : RollsBehind(window, [horizon]);
+```
+
+What does **not** join a batch:
+
+* `[Queryable]`, which runs no query of its own.
+* An actor's load, whose copy in memory comes first.
+* On Polecat and Fisher, an `[Entity]` keyed by anything their batched `Load<T>()` does not take, such as a nullable id.
+* A read keyed by what another read in the batch returns. When an `[Entity]` id comes from a method that takes a
+  `[FirstOrDefault]` document, or a DCB tag query is built from a loaded document, that read waits for the batch and runs
+  on its own after it. The other reads still share the batch.
+* EF Core, RavenDb and CosmosDb reads. EF Core batches query specifications against the same `DbContext`, and nothing else.
 
 <!-- Jeremy to review -->
 The event-sourced reads join it as well: the aggregate loads behind `[WriteAggregate]`, `[ReadAggregate]`,
@@ -863,8 +929,9 @@ public static class RoomAvailabilityQueryHandler
   query matched, from the store's `QueryByTagsAsync()`, in global sequence order, and is never missing, only empty.
   A handler can take both the model and the events; they are two reads, not one snapshot. Set `AggregateType` on an
   events-only parameter when more than one event store integration is registered.
-* **Not batched.** No store's batched query (Marten's or Polecat's `IBatchEvents`, Fisher's `IBatchedQuery`) has an
-  `AggregateByTags` or `QueryByTags` to enlist in yet, so these reads run on their own beside any batched loads.
+* **Batched** <Badge type="tip" text="7.2" />. A handler that takes both the model and the events, or either one beside
+  another batchable read, reads them in one batched query on Marten, Polecat and Fisher. See
+  [batched reads](#batched-reads).
 * Marten, Polecat and Fisher all support it, on HTTP endpoints and message handlers alike.
 
 #### What the Event Model reads off a DCB handler <Badge type="tip" text="7.0" />

@@ -66,13 +66,11 @@ internal partial class PolecatPersistenceFrameProvider : IEventSourcingFrameProv
 
     public Frame BuildLoadBoundaryFrame(Type modelType) => new LoadBoundaryFrame(modelType);
 
-    // GH-6574: the read-only DCB reads behind [ReadDcbModel], Polecat's session handed to Wolverine core's frames. No
-    // batched variant, because Polecat's batched query has no AggregateByTags or QueryByTags to enlist in.
-    public Frame BuildAggregateByTagsFrame(Type modelType)
-        => new Wolverine.Persistence.EventSourcing.Codegen.AggregateByTagsFrame(modelType, typeof(IDocumentSession));
+    // GH-6574: the read-only DCB reads behind [ReadDcbModel], Polecat's session handed to Wolverine core's frames.
+    // GH-6729: batchable, since Polecat's batched query has AggregateByTags and QueryByTags.
+    public Frame BuildAggregateByTagsFrame(Type modelType) => new PolecatAggregateByTagsFrame(modelType);
 
-    public Frame BuildQueryByTagsFrame()
-        => new Wolverine.Persistence.EventSourcing.Codegen.QueryByTagsFrame(typeof(IDocumentSession));
+    public Frame BuildQueryByTagsFrame() => new PolecatQueryByTagsFrame();
 
     public StreamIdentity DetermineStreamIdentity(IServiceContainer container)
         => container.Services.GetRequiredService<StoreOptions>().Events.StreamIdentity;

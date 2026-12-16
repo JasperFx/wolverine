@@ -21,8 +21,12 @@ namespace Wolverine.Marten.Codegen;
 /// when multiple batchable operations are present in the same method.
 /// </para>
 /// </summary>
-internal class FetchSpecificationFrame : AsyncFrame, IBatchableFrame
+internal class FetchSpecificationFrame : AsyncFrame, IBatchableFrame, Wolverine.Persistence.IBatchedReadInputs
 {
+    // GH-6729: the specification a Load method built, which a batching policy checks before enlisting this read
+    IEnumerable<Variable> Wolverine.Persistence.IBatchedReadInputs.KeyedBy => [_spec];
+    IEnumerable<Type> Wolverine.Persistence.IBatchedReadInputs.FindsByType => [];
+
     private readonly Variable _spec;
     private readonly SpecKind _kind;
     private readonly Type? _docType;

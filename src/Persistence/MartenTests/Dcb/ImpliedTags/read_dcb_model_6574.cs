@@ -178,8 +178,12 @@ public class read_dcb_model_6574 : IAsyncLifetime
         chain.IsTransactional.ShouldBeFalse();
 
         var code = chain.SourceCode.ShouldNotBeNull();
-        code.ShouldContain("AggregateByTagsAsync<");
-        code.ShouldContain("QueryByTagsAsync(");
+        // GH-6729: the model and the events are two reads, so they share one batched query
+        code.Split("CreateBatchQuery()").Length.ShouldBe(2);
+        code.ShouldContain("AggregateByTags<");
+        code.ShouldContain("QueryByTags(");
+        code.ShouldNotContain("AggregateByTagsAsync<");
+        code.ShouldNotContain("QueryByTagsAsync(");
         code.ShouldNotContain("FetchForWritingByTags");
         code.ShouldNotContain("SaveChangesAsync");
     }

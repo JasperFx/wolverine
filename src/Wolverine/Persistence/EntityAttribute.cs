@@ -4,6 +4,7 @@ using JasperFx;
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
+using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Wolverine.Attributes;
 using Wolverine.Configuration;
@@ -217,12 +218,17 @@ public class EntityAttribute : WolverineParameterAttribute, IDataRequirement
 
         // GH-6552: the member the store maps as the identity is the last name tried
         var identityMember = provider.DetermineIdentityMember(parameter.ParameterType, chain, container);
-        if (!tryFindIdentityVariable(chain, parameter, idType, identityMember?.Name, out var identity))
+        // GH-6729: last, a strong-typed id on the message or request body that wraps the store's primitive identity
+        if (!tryFindIdentityVariable(chain, parameter, idType, identityMember?.Name, out var identity) &&
+            !tryFindWrappedIdentityVariable(chain, parameter, idType, identityMember?.Name, out identity))
         {
             var explanation = identityMember == null
                 ? null
                 : $" It also looked for '{identityMember.Name}', the member the store maps as the identity of {parameter.ParameterType.NameInCode()}.";
-            throw new InvalidEntityLoadUsageException(this, parameter, idType, explanation);
+
+            // GH-6729: a member of that name with the wrong type is the usual cause, so say so rather than "unable to find"
+            explanation += DescribeIdentityTypeMismatch(chain, parameter, idType, identityMember?.Name);
+            throw new InvalidEntityLoadUsageException(this, parameter, idType, explanation.IsEmpty() ? null : explanation);
         }
 
         if (identity.Creator != null)
