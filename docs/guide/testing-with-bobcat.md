@@ -569,6 +569,13 @@ Some failures have a likely cause in how the application is wired rather than in
   `. The act was refused: 404: …`. An HTTP act's server failure reads as the exception's message lines, not the whole
   response body: `POST /api/add-item answered 500 — the server failed: …`, without the stack trace or the headers a
   development-mode body carries.
+- **Every member that differs** <Badge type="tip" text="7.2" />. A partial object that does not match, in `ThenMatches`,
+  `ThenAggregate`, `ThenReadModel`, `ThenDocument`, `ThenSingleReadModel`, `ThenSingleDocument`, a saga step,
+  `Verify`, `ThenRefusedWith<TException>` or `ThenRefusedWithProblem`, fails with one line naming every member that
+  differs and its values: `Delivery did not match: RetriedThreeTimes: expected 'True', got 'False'; OutboxRowsLeft:
+  expected '0', got '1'`. After ten members the line ends `…and N more`; the step's table still shows every cell.
+  Before, a recorded step's summary named only its first failed cell, so a second wrong member was visible only in the
+  table.
 - **A handler that stopped on a missing entity.** A message handler whose required `[Entity]`, `[ReadModel]` or
   `[WriteModel]` is not found logs that and stops, and Wolverine counts the execution a success, so whatever it would
   have appended or sent is simply missing. When `ThenEvents`, `ThenEmitted`, `ThenCaused` or `ThenMessageSent` then

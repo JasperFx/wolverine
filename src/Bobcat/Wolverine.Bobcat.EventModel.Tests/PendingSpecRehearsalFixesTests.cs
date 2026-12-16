@@ -85,12 +85,12 @@ public class PendingSpecRehearsalFixesTests : IDisposable
         });
 
         var support = fileOf(PendingSpecScaffolder.Plan(request(model, output)), "TestSupport.cs");
-        support.ShouldContain("// The application talks to Stock system and Pricing system and Order system through a transport; this stubs every");
+        support.ShouldContain("// The application talks to the stock, pricing, and order systems through a transport; this stubs every");
         support.ShouldContain("services.DisableAllExternalWolverineTransports();");
 
         var result = new PendingSpecScaffolder().Scaffold(request(model, output, dryRun: true));
         result.Notices.ShouldContain(x => x.Code == ScaffoldNoticeCodes.SpecProjectCheck &&
-                                          x.Message.Contains("the application talks to Stock system and Pricing system and Order system through a transport"));
+                                          x.Message.Contains("the application talks to the stock, pricing, and order systems through a transport"));
     }
 
     [Fact]
@@ -107,7 +107,7 @@ public class PendingSpecRehearsalFixesTests : IDisposable
         var support = fileOf(PendingSpecScaffolder.Plan(withTransport), "TestSupport.cs");
 
         support.ShouldContain("// The application listens to or publishes on Kafka; this stubs them out, so the");
-        support.ShouldNotContain("talks to Stock system");
+        support.ShouldNotContain("talks to the stock");
     }
 
     [Fact]

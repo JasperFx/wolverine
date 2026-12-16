@@ -124,7 +124,9 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             foreach (var (spec, _) in plan.Specs.Where(x => x.File == file.Path))
             {
                 notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Wrote, spec.Slice,
-                    spec.Refusal is not null ? $"pending specification '{spec.Identity}' for the declared refusal \"{spec.Refusal}\"."
+                    spec.Refusal is not null && spec.RecordsNothing
+                        ? $"pending specification '{spec.Identity}' for the declared refusal \"{spec.Refusal}\", which records nothing: only an automation issues the command."
+                    : spec.Refusal is not null ? $"pending specification '{spec.Identity}' for the declared refusal \"{spec.Refusal}\"."
                     : spec.RecordsNothing ? $"pending specification '{spec.Identity}' for the model's example in which the command records nothing."
                     : $"pending specification '{spec.Identity}' for the declared slice.",
                     relative(path)) { Code = ScaffoldNoticeCodes.PendingSpec });
@@ -222,8 +224,8 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
         // GH-6621 (GH-6610): the test host stubs out the application's brokers, and TestSupport.cs says when to stop
         var externalSystems = ExternalSystemsOf(request.Model);
         var talksTo = request.ExternalTransports.Count > 0
-            ? $"listens to or publishes on {string.Join(" and ", request.ExternalTransports)}"
-            : externalSystems.Count > 0 ? $"talks to {string.Join(" and ", externalSystems)} through a transport" : null;
+            ? $"listens to or publishes on {EmlangSpecWriter.OxfordList(request.ExternalTransports)}"
+            : externalSystems.Count > 0 ? $"talks to {EmlangSpecWriter.ExternalSystemsPhrase(externalSystems)} through a transport" : null;
         if (talksTo is not null && files.Any(x => x.RelativePath.EndsWith(EmlangSpecWriter.TestSupportFile, StringComparison.Ordinal)))
         {
             notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Edit, "spec project",
@@ -385,7 +387,8 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             scenarios[lowered.Slice] = lowered.Scenarios;
             planned.Add((lowered.Slice, lowered.Scenarios
                 .Select(x => new PendingSpec(slice.Name, SpecificationIdentity.Of(slice.Name, EmlangSpecWriter.ScenarioTitle(x.Name)),
-                    EmlangSpecWriter.MethodName(x.Name), x.Refuses ? ((Refusal)x.Outcomes.First(o => o is Refusal)).Reason : null)
+                    EmlangSpecWriter.MethodName(x.Name),
+                    x.Refuses ? ((Refusal)x.Outcomes.First(o => o is Refusal)).Reason : lowered.RefusalsRecordingNothing.GetValueOrDefault(x.Name))
                 {
                     RecordsNothing = x.Name != slice.Name && x.Outcomes.Count > 0 && x.Outcomes.All(o => o is NothingEmitted)
                 })
@@ -460,7 +463,14 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             .ToHashSet(StringComparer.Ordinal);
 
     /// <summary>One slice as the writer reads it, the scenarios it gets, and every type they name.</summary>
-    internal sealed record Lowered(CuratedSlice Slice, IReadOnlyList<ScenarioModel> Scenarios, IReadOnlyList<TypeDescriptor> Types, string? Reason = null);
+    internal sealed record Lowered(CuratedSlice Slice, IReadOnlyList<ScenarioModel> Scenarios, IReadOnlyList<TypeDescriptor> Types, string? Reason = null)
+    {
+        /// <summary>
+        /// GH-6684: the scenarios, by name, for a declared refusal of a command only an automation issues, which records
+        /// nothing rather than refusing, and the refusal each is for.
+        /// </summary>
+        public IReadOnlyDictionary<string, string> RefusalsRecordingNothing { get; init; } = new Dictionary<string, string>();
+    }
 
     /// <summary>
     /// A declared slice as scenarios: one success scenario named for the slice, and for a command -- or the command an
@@ -504,8 +514,11 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             return type.Name;
         }
 
+        // GH-6684: the scenarios, by name, of a declared refusal that records nothing, and the refusal each is for
+        var noOpRefusals = new Dictionary<string, string>(StringComparer.Ordinal);
+
         Lowered nothing(string reason) => new(curated, [], [], reason);
-        Lowered some(params ScenarioModel[] scenarios) => new(curated, scenarios, types);
+        Lowered some(params ScenarioModel[] scenarios) => new(curated, scenarios, types) { RefusalsRecordingNothing = noOpRefusals };
 
         ScenarioModel scenario(string name) => new(name) { Slice = slice.Name, Chapter = slice.Chapter, Pattern = curated.Pattern, Status = ScenarioStatus.Pending };
 
@@ -582,16 +595,27 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
         IEnumerable<ScenarioModel> refusalsAndNothing(TypeDescriptor command, ScenarioAct act, IReadOnlyList<GivenEvent> given,
             string? note, Func<string, string> unique)
         {
+            // GH-6684: the command only an automation issues records nothing when a guard holds, as scaffold writes its
+            // handler, so its refusal's specification expects no events rather than a refusal
+            var recordsNothing = SliceScaffolder.RefusalRecordsNothing(model, slice);
+
             foreach (var reason in slice.RejectionReasons.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.Ordinal))
             {
                 var body = refusing(reason);
                 var example = body is null ? null : givenBy(body);
-                yield return scenario(unique(reason)) with
+                var name = unique(reason);
+                if (recordsNothing) noOpRefusals[name] = reason;
+
+                var why = recordsNothing
+                    ? $"Only an automation issues {command.Name}, so \"{reason}\" records nothing rather than refusing"
+                    : null;
+                var stated = example is null ? join(note, "TODO: the events that make this refusal true") : note;
+                yield return scenario(name) with
                 {
                     GivenEvents = example ?? given,
                     Act = actBy(act, body, command),
-                    Outcomes = [new Refusal(reason, RefusalKind.Refused, [])],
-                    Note = example is null ? join(note, "TODO: the events that make this refusal true") : note,
+                    Outcomes = recordsNothing ? [new NothingEmitted()] : [new Refusal(reason, RefusalKind.Refused, [])],
+                    Note = why is null ? stated : stated is null ? why : join(why, stated),
                 };
             }
 
