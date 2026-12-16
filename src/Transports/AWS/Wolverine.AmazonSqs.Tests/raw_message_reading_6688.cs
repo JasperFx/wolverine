@@ -66,12 +66,12 @@ public class raw_message_reading_6688 : IAsyncLifetime
     }
 
     [Fact]
-    public async Task the_raw_json_mapper_reads_with_its_own_settings_which_are_case_sensitive()
+    public async Task reads_a_camel_cased_payload_as_the_listener_would()
     {
-        // ReceiveRawJsonMessage() reads with new JsonSerializerOptions(): camel case JSON binds nothing. A contract test
-        // shows it before production does
+        // GH-6693. ReceiveRawJsonMessage() reads with the endpoint's serializer, Wolverine's configured System.Text.Json
+        // settings, as Kafka's and NATS's ReceiveRawJson do. Until 7.2 it read case-sensitively and this bound nothing
         var received = await listener().ReadRawMessageAsync<SqsRawInventoryChanged>("""{ "productId": "0b8d2f3e-6a51-4c8e-9a47-1f2d3c4b5a69", "inventory": 5 }""");
 
-        received.ProductId.ShouldBe(Guid.Empty);
+        received.ShouldBe(new SqsRawInventoryChanged(Product, 5));
     }
 }

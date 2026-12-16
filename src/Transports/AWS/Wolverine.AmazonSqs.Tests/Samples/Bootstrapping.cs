@@ -338,8 +338,10 @@ public class Bootstrapping
                     // Specify the single message type for this queue
                     typeof(Message1),
 
-                    // Optionally customize System.Text.Json configuration
-                    o => { o.PropertyNamingPolicy = JsonNamingPolicy.CamelCase; });
+                    // Optionally customize System.Text.Json configuration. Without it, the JSON is read with
+                    // Wolverine's configured serializer (camelCase or PascalCase both bind). With it, this starts
+                    // from Wolverine's default System.Text.Json settings
+                    o => { o.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower; });
             }).StartAsync();
 
         #endregion
