@@ -46,6 +46,11 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
         }
     }
 
+    // GH-6715: a buffered KafkaListener settles each record once its message is handled (ISettlesAfterHandlingListener),
+    // so the committed offset never passes a record still in the buffer and a crash leaves it with the group. Whether
+    // the group reads it again is RedeliversUnacknowledged's question
+    internal override bool BufferedListenerSettlesAfterHandling => true;
+
     [IgnoreDescription]
     public KafkaTransport Parent { get; }
 

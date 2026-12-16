@@ -1,3 +1,4 @@
+using Dekaf.Consumer;
 using JasperFx.CodeGeneration;
 using JasperFx.Events.EventModeling;
 using Microsoft.Extensions.DependencyInjection;
@@ -88,22 +89,83 @@ public class event_model_delivery_observations_6682
             "Delivery of BasketPriced: declared AtMostOnce, but the configuration delivers FireAndForget");
     }
 
-    [Fact]
-    public async Task at_most_once_matches_an_inline_sender_and_a_buffered_listener_with_no_retries()
+    // GH-6715. A buffered Kafka listener settles each record only once its message is handled, so the committed offset
+    // never passes a record still in its buffer and a crash hands that record to the next consumer in the group. It
+    // acknowledges after handling as an inline one does. JasperFx 3.29.1 ignores the flag on a buffered listener, so
+    // these tests assert the observation, not the inferred guarantee. Once Wolverine pins JasperFx 3.29.2, add:
+    //   - a_buffered_kafka_listener_acknowledges_after_handling: basket(model).InferredGuarantee.ShouldBe(FireAndForget),
+    //     and a Delivery disagreement with the declared AtMostOnce (an inline send can be lost, the group can redeliver)
+    //   - at_least_once_matches_the_outbox_and_a_buffered_kafka_listener: InferredGuarantee.ShouldBe(AtLeastOnce), no
+    //     Delivery disagreement and ScaffoldDeliveryNotices.For(model) empty
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task a_buffered_kafka_listener_acknowledges_after_handling(bool explicitlyBuffered)
     {
         var model = await describe(opts =>
             {
                 // A topic is one endpoint for both sides, so a sender and a listener in different modes use two
                 opts.PublishMessage<BasketPriced>().ToKafkaTopic("outgoing-baskets").SendInline();
-                opts.ListenToKafkaTopic("baskets").BufferedInMemory().DefaultIncomingMessage<BasketPriced>();
+
+                // Buffered is a Kafka listener's default mode
+                var listener = opts.ListenToKafkaTopic("baskets");
+                if (explicitlyBuffered) listener.BufferedInMemory();
+                listener.DefaultIncomingMessage<BasketPriced>();
             },
             m => m.Message<BasketPriced>().Delivery(DeliveryGuarantee.AtMostOnce));
 
-        // A buffered listener acknowledges on receipt, so nothing hands the message over again
+        var observed = basket(model).Observations.Single(x => x.Side == MessageEndpointSide.Listener);
+        observed.Durability.ShouldBe(EndpointDurability.Buffered);
+        observed.AcknowledgesAfterHandling.ShouldBeTrue();
+        observed.Describe().ShouldStartWith("listener kafka://topic/baskets: Buffered, no inbox, acks after handling");
+    }
+
+    [Fact]
+    public async Task at_least_once_matches_the_outbox_and_a_buffered_kafka_listener()
+    {
+        var model = await describe(opts =>
+            {
+                opts.Services.AddSingleton<IMessageStore>(new DescribedMessageStore());
+                // A topic is one endpoint for both sides, so a sender and a listener in different modes use two
+                opts.PublishMessage<BasketPriced>().ToKafkaTopic("outgoing-baskets").UseDurableOutbox();
+                opts.ListenToKafkaTopic("baskets").BufferedInMemory().DefaultIncomingMessage<BasketPriced>();
+            },
+            m => m.Message<BasketPriced>().Delivery(DeliveryGuarantee.AtLeastOnce));
+
+        var observed = basket(model).Observations.Single(x => x.Side == MessageEndpointSide.Listener);
+        observed.AcknowledgesAfterHandling.ShouldBeTrue();
+        observed.UsesInbox.ShouldBeFalse();
+    }
+
+    // Neither reads a record again after a crash, so a buffered listener over them acknowledges nothing it still needs
+    [Fact]
+    public async Task a_buffered_hot_tail_kafka_listener_does_not_acknowledge_after_handling()
+    {
+        var model = await describe(opts =>
+            {
+                opts.PublishMessage<BasketPriced>().ToKafkaTopic("outgoing-baskets").SendInline();
+                opts.ListenToKafkaTopic("baskets").BufferedInMemory().TailFromLatest().DefaultIncomingMessage<BasketPriced>();
+            },
+            m => m.Message<BasketPriced>().Delivery(DeliveryGuarantee.AtMostOnce));
+
         basket(model).Observations.Single(x => x.Side == MessageEndpointSide.Listener)
             .AcknowledgesAfterHandling.ShouldBeFalse();
-        basket(model).InferredGuarantee.ShouldBe(DeliveryGuarantee.AtMostOnce);
-        disagreements(model, MessageDisagreement.Delivery).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_buffered_kafka_listener_on_kafkas_own_auto_commit_does_not_acknowledge_after_handling()
+    {
+        var model = await describe(opts =>
+            {
+                opts.PublishMessage<BasketPriced>().ToKafkaTopic("outgoing-baskets").SendInline();
+                opts.ListenToKafkaTopic("baskets").BufferedInMemory()
+                    .ConfigureConsumer(c => c.OffsetCommitMode = OffsetCommitMode.Auto)
+                    .DefaultIncomingMessage<BasketPriced>();
+            },
+            m => m.Message<BasketPriced>().Delivery(DeliveryGuarantee.AtMostOnce));
+
+        basket(model).Observations.Single(x => x.Side == MessageEndpointSide.Listener)
+            .AcknowledgesAfterHandling.ShouldBeFalse();
     }
 
     [Fact]
@@ -118,8 +180,22 @@ public class event_model_delivery_observations_6682
             },
             m => m.Message<BasketPriced>().Delivery(DeliveryGuarantee.AtMostOnce));
 
-        disagreements(model, MessageDisagreement.Delivery).Single().Text.ShouldBe(
-            "Delivery of BasketPriced: declared AtMostOnce, but the configuration delivers FireAndForget: the listener on kafka://topic/baskets is buffered and retries");
+        // The note differs by JasperFx version (3.29.1 blames the retries, 3.29.2 the listener that acknowledges after
+        // handling), the verdict does not
+        disagreements(model, MessageDisagreement.Delivery).Single().Text.ShouldStartWith(
+            "Delivery of BasketPriced: declared AtMostOnce, but the configuration delivers FireAndForget");
+    }
+
+    // GH-6715. .BufferedInMemory() is no way to AtMostOnce on Kafka: every mode commits only finished records
+    [Fact]
+    public async Task the_at_most_once_notice_for_a_kafka_listener_does_not_suggest_buffering()
+    {
+        var model = await describe(inline, m => m.Message<BasketPriced>().Delivery(DeliveryGuarantee.AtMostOnce));
+
+        var notice = ScaffoldDeliveryNotices.For(model).Select(x => x.Message)
+            .Single(x => x.Contains("the listener on kafka://topic/baskets"));
+        notice.ShouldContain(".TailFromLatest()");
+        notice.ShouldNotContain("it needs .BufferedInMemory()");
     }
 
     [Fact]
