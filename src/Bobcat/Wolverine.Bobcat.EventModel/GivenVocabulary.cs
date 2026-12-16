@@ -160,6 +160,24 @@ internal sealed class GivenVocabulary
         foreach (var name in names) _taken.Add(name);
     }
 
+    /// <summary>
+    /// GH-6714. One more event of a DCB model, on no aggregate's stream, carrying <paramref name="tag"/>: its factory goes in
+    /// the class of that tag type (<c>RoomEvents</c> for <c>RoomNumber</c>), keyed by nothing, since a boundary arranges events
+    /// by their tags rather than on one stream. The developer gives it the tag and defaults the specifications share.
+    /// </summary>
+    public void DeclareTag(string vocabulary, string tag, string @event)
+    {
+        _tags.TryAdd(vocabulary, tag);
+        Declare(vocabulary, @event, null);
+    }
+
+    // GH-6714: the classes that are a tag type's vocabulary rather than an aggregate's, with the tag type each is for
+    private readonly Dictionary<string, string> _tags = new(StringComparer.Ordinal);
+
+    /// <summary>GH-6714. The tag type each class written for a tag is the vocabulary of, by class name.</summary>
+    public IReadOnlyDictionary<string, string> TagClasses
+        => _tags.ToDictionary(x => x.Key + "Events", x => x.Value, StringComparer.Ordinal);
+
     /// <summary>One more event the aggregate's stream holds, so the class has its factory whether or not a specification uses it yet.</summary>
     public void Declare(string aggregate, string @event, (string Member, string Type)? identity)
     {
@@ -290,8 +308,19 @@ internal sealed class GivenVocabulary
             var builder = new StringBuilder();
             builder.Append($"namespace {specsNamespace}.{Folder};\n\n");
             builder.Append("/// <summary>\n");
-            builder.Append($"/// The shared Given vocabulary of the {aggregate.Name} stream: one partial event per event it holds, which a\n");
-            builder.Append("/// specification extends with .With(...). The GivenEvents call stays in the specification, so the Event Model sees it there\n");
+            if (_tags.TryGetValue(aggregate.Name, out var tag))
+            {
+                // GH-6714: a DCB model's events are arranged by their tags, on no one stream
+                builder.Append($"/// The shared Given vocabulary of the events tagged by {tag}: one partial event per event, which a specification\n");
+                builder.Append($"/// extends with .With(...). Give each the {tag} and the defaults the specifications share. The GivenEvents call\n");
+                builder.Append("/// stays in the specification, so the Event Model sees it there\n");
+            }
+            else
+            {
+                builder.Append($"/// The shared Given vocabulary of the {aggregate.Name} stream: one partial event per event it holds, which a\n");
+                builder.Append("/// specification extends with .With(...). The GivenEvents call stays in the specification, so the Event Model sees it there\n");
+            }
+
             builder.Append("/// </summary>\n");
             builder.Append($"public static class {aggregate.ClassName}\n{{\n");
 

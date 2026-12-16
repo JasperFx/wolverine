@@ -230,14 +230,14 @@ internal static class RawJsonContractWriter
         if (type == typeof(DateTimeOffset))
         {
             return DateTimeOffset.TryParse(text, invariant, DateTimeStyles.AssumeUniversal, out var at)
-                ? ($"\"{at.ToString("O", invariant)}\"", $"DateTimeOffset.Parse(\"{at.ToString("O", invariant)}\")")
+                ? ($"\"{at.ToString("O", invariant)}\"", DateLiterals.Of(at) ?? $"DateTimeOffset.Parse(\"{at.ToString("O", invariant)}\")")
                 : null;
         }
 
         if (type == typeof(DateOnly))
         {
             return DateOnly.TryParse(text, invariant, out var date)
-                ? ($"\"{date.ToString("yyyy-MM-dd", invariant)}\"", $"DateOnly.Parse(\"{date.ToString("yyyy-MM-dd", invariant)}\")")
+                ? ($"\"{date.ToString("yyyy-MM-dd", invariant)}\"", DateLiterals.Of(date))
                 : null;
         }
 

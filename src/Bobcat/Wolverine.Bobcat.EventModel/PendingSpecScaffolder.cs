@@ -61,6 +61,9 @@ public sealed record PendingSpecPlan(
     /// <summary>GH-6666: what qualifies a type name a namespace would shadow, for the validation tests written beside the files.</summary>
     internal ShadowedTypeNames? Shadowed { get; init; }
 
+    /// <summary>GH-6714. The Given vocabulary classes written for a DCB model's tag types, with the tag type each is for.</summary>
+    internal IReadOnlyDictionary<string, string> TagVocabularies { get; init; } = new Dictionary<string, string>();
+
     /// <summary>GH-6685: the raw-JSON contract tests in <see cref="ContractsFile"/>, one per translation whose listener reads raw JSON.</summary>
     public IReadOnlyList<ContractTest> Contracts { get; init; } = [];
 }
@@ -205,7 +208,12 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                 files.Add(new ScaffoldFile(relative(path), file.Content));
                 if (givens)
                 {
-                    notices.Add(projectFile($"the shared Given vocabulary of the {Path.GetFileNameWithoutExtension(file.Path)[..^"Events".Length]} stream, " +
+                    // GH-6714: a DCB model's vocabulary is per tag type
+                    var vocabulary = Path.GetFileNameWithoutExtension(file.Path);
+                    var of = plan.TagVocabularies.TryGetValue(vocabulary, out var tag)
+                        ? $"the events tagged by {tag}"
+                        : $"the {vocabulary[..^"Events".Length]} stream";
+                    notices.Add(projectFile($"the shared Given vocabulary of {of}, " +
                                             "brought into every specification with global using static. Extend it or rename its factories: the next run arranges with them.",
                         relative(path)));
                 }
@@ -491,6 +499,7 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
         // factory the developer renamed or extended is the one the new specifications call
         var givens = GivenVocabulary.Read(specsDirectory, TypesOf(request.Model).Select(x => x.Name).Concat(known.PlannedNames));
         var streamEvents = StreamEventsOf(request.Model, known);
+        var tagEvents = TagEventsOf(request.Model, known, streamEvents);
 
         // GH-6685: a slice publishing to an endpoint with sending failure rules gets a pending specification of what they do
         var deliveries = new Dictionary<string, IReadOnlyList<EmlangSpecWriter.DeliveryFailure>>(StringComparer.Ordinal);
@@ -509,6 +518,7 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                 ExternalSystems = ExternalSystemsOf(request.Model),
                 GivenIdentity = (@event, aggregate) => GivenIdentityOf(request.Model, request.ResolveType, stringKeyed, @event, aggregate),
                 StreamEvents = streamEvents,
+                TagEvents = tagEvents,
                 DeliveryFailures = deliveries,
                 Givens = givens
             });
@@ -554,7 +564,58 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             files.Add(contractsFile with { Content = shadowed.Qualify(contractsFile.Content) });
         }
 
-        return new PendingSpecPlan(specsDirectory, specsNamespace, files, specs, notices) { Shadowed = shadowed, Contracts = contracts.Tests };
+        return new PendingSpecPlan(specsDirectory, specsNamespace, files, specs, notices)
+        {
+            Shadowed = shadowed, Contracts = contracts.Tests, TagVocabularies = givens.TagClasses
+        };
+    }
+
+    /// <summary>
+    /// GH-6714. Every event of a DCB model that the model puts on no aggregate's stream, in the model's order, with the
+    /// vocabulary class of the first tag type the model reports it carries: what each tag type's Given class has a factory
+    /// for. A DCB model has no stream per aggregate to share givens by, so it shares them by tag type, as the
+    /// HotelManagement rehearsal's hand-written <c>RoomHistory</c>, <c>GuestHistory</c> and <c>BookingHistory</c> did.
+    /// </summary>
+    private static IReadOnlyList<(string Vocabulary, string Tag, string Event)> TagEventsOf(EventModelDescriptor model, KnownTypes known,
+        IReadOnlyList<(string Aggregate, string Event)> streamEvents)
+    {
+        if (!model.Slices.Any(x => x.DeciderModel is not null || x.Reads.Count > 0)) return [];
+
+        var tagged = EventModelBoundaryQueries.KnownEventTags(model);
+        var aggregates = streamEvents.Select(x => x.Aggregate).ToHashSet(StringComparer.Ordinal);
+        var events = new List<(string, string, string)>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var @event in model.Slices.SelectMany(x => x.EmittedEvents.Concat(x.ConsumedEvents)))
+        {
+            if (!seen.Add(@event.Name) || !known.Has(@event) || streamOf(model, @event) is not null) continue;
+            if (tagged.FirstOrDefault(x => EventModelSliceDescriptor.SameType(x.Event, @event)) is not { Tags: [var tag, ..] }) continue;
+            if (model.Tags.FirstOrDefault(x => string.Equals(x.Name, tag, StringComparison.Ordinal))?.Type is not { Name.Length: > 0 } tagType) continue;
+
+            known.Use(@event);
+            events.Add((TagVocabularyOf(tagType.Name, aggregates), tagType.Name, @event.Name));
+        }
+
+        return events;
+    }
+
+    private static readonly string[] TagSuffixes = ["Id", "Number", "Email", "Key", "Code"];
+
+    /// <summary>
+    /// GH-6714. The name of a tag type's Given vocabulary: what the tag identifies, its type's name without a trailing
+    /// <c>Id</c>, <c>Number</c>, <c>Email</c>, <c>Key</c> or <c>Code</c> (<c>RoomNumber</c> -&gt; <c>Room</c>, <c>GuestEmail</c>
+    /// -&gt; <c>Guest</c>), else the whole name. The whole name, too, when an aggregate's vocabulary has the shorter one.
+    /// </summary>
+    internal static string TagVocabularyOf(string tagType, IReadOnlySet<string> aggregates)
+    {
+        foreach (var suffix in TagSuffixes)
+        {
+            if (tagType.Length <= suffix.Length || !tagType.EndsWith(suffix, StringComparison.Ordinal)) continue;
+
+            var subject = tagType[..^suffix.Length];
+            return aggregates.Contains(subject) ? tagType : subject;
+        }
+
+        return tagType;
     }
 
     // GH-6703: the translations, in the order the specifications are planned in
@@ -788,6 +849,14 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
         // GH-6672: the model's examples on the slice -- LinksToSpecification(identity, body) -- and the values they give
         var examples = slice.Specifications.Where(x => x.Body is not null).ToList();
 
+        // GH-6714: an automation's to-do-list example -- the read models it reads given as rows -- acts on the event the
+        // automation reacts to, not on the command it issues, so it is specified on that event (toDoList below) and
+        // never as one of the command's refusals or examples that record nothing
+        bool actsOnTrigger(SpecificationBody body)
+            => body.Act?.Subject is { } subject && slice.ConsumedEvents.Any(x => string.Equals(x.Name, subject, StringComparison.Ordinal));
+        var toDoExamples = examples.Where(x => actsOnTrigger(x.Body!)).ToList();
+        examples = examples.Except(toDoExamples).ToList();
+
         IReadOnlyDictionary<string, string> valuesOf(TypeDescriptor type, IReadOnlyDictionary<string, string>? values)
             => ExampleValues(curated, type, values, resolveType);
 
@@ -894,6 +963,61 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                     Note = example is null ? join(note, "TODO: the events that make the command record nothing") : note,
                 };
             }
+        }
+
+        // GH-6714: an automation's to-do-list example as a specification: the read models it gives as rows arranged
+        // directly (GivenReadModel), the event the automation reacts to as the act, with the example's values, and the
+        // command it issues expected as sent -- or expected not to be, when the example records nothing. Null when it
+        // names a read model, event or outcome the model does not know
+        ScenarioModel? toDoList(SpecificationDescriptor example, TypeDescriptor issued, Func<string, string> unique)
+        {
+            var body = example.Body!;
+            if (slice.ConsumedEvents.FirstOrDefault(x => x.Name == body.Act!.Subject) is not { } trigger) return null;
+
+            var context = new List<ContextReadModel>();
+            foreach (var row in body.Context)
+            {
+                if (TypesOf(model).FirstOrDefault(x => x.Name == row.ReadModel) is not { } readModel) return null;
+                context.Add(row.Rows is { Count: > 0 } rows
+                    ? new ContextReadModel(named(readModel), None) { Rows = rows.Select(x => valuesOf(readModel, x)).ToList() }
+                    : new ContextReadModel(named(readModel), valuesOf(readModel, row.Values)));
+            }
+
+            var outcomes = new List<ScenarioOutcome>();
+            foreach (var outcome in body.Outcomes)
+            {
+                switch (outcome.Kind)
+                {
+                    case SpecificationOutcomeKind.MessageCaused:
+                        var message = issued.Name == outcome.Subject ? issued
+                            : slice.PublishedMessages.FirstOrDefault(x => x.Name == outcome.Subject);
+                        if (message is null) return null;
+                        outcomes.Add(new MessageCaused(named(message), valuesOf(message, outcome.Values), Scheduled: outcome.Scheduled));
+                        break;
+
+                    case SpecificationOutcomeKind.EventEmitted:
+                        if (slice.EmittedEvents.FirstOrDefault(x => x.Name == outcome.Subject) is not { } emitted) return null;
+                        outcomes.Add(new EventEmitted(named(emitted), valuesOf(emitted, outcome.Values)));
+                        break;
+
+                    case SpecificationOutcomeKind.NothingEmitted:
+                        outcomes.Add(new NothingEmitted());
+                        break;
+
+                    default:
+                        return null;
+                }
+            }
+
+            if (outcomes.Count == 0) outcomes.Add(new NothingEmitted());
+
+            return scenario(unique(ScenarioOf(example))) with
+            {
+                GivenEvents = givenBy(body) ?? [],
+                Context = context,
+                Act = new MessageReceived(named(trigger), valuesOf(trigger, body.Act!.Values)),
+                Outcomes = outcomes,
+            };
         }
 
         switch (pattern)
@@ -1096,6 +1220,12 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
                     automations.AddRange(refusalsAndNothing(issued, new MessageReceived(named(issued), None), given, note, unique));
 
+                    // GH-6714: and each to-do-list example on the event the automation reacts to, as the example states it
+                    foreach (var toDo in toDoExamples)
+                    {
+                        if (toDoList(toDo, issued, unique) is { } specified) automations.Add(specified);
+                    }
+
                     return some(automations.ToArray());
                 }
 
@@ -1274,6 +1404,9 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             : underlying == typeof(double) ? "double"
             : underlying == typeof(DateTimeOffset) ? "DateTimeOffset"
             : underlying == typeof(DateOnly) ? "DateOnly"
+            // GH-6714: written as constructors, like DateOnly and DateTimeOffset
+            : underlying == typeof(DateTime) ? "DateTime"
+            : underlying == typeof(TimeOnly) ? "TimeOnly"
             : underlying == typeof(TimeSpan) ? "TimeSpan"
             : null;
     }
@@ -1293,6 +1426,8 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             "double" => double.TryParse(text, System.Globalization.NumberStyles.Float, invariant, out _),
             "DateTimeOffset" => DateTimeOffset.TryParse(text, invariant, System.Globalization.DateTimeStyles.None, out _),
             "DateOnly" => DateOnly.TryParse(text, invariant, out _),
+            "DateTime" => DateTime.TryParse(text, invariant, System.Globalization.DateTimeStyles.None, out _),
+            "TimeOnly" => TimeOnly.TryParse(text, invariant, out _),
             "TimeSpan" => TimeSpan.TryParse(text, invariant, out _),
             _ => false
         };

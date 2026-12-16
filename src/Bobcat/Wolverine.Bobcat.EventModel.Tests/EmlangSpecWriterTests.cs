@@ -209,7 +209,7 @@ public class EmlangSpecWriterTests
                           paid: true
             """);
 
-        code.ShouldContain(".With(x => x.Starts, DateTimeOffset.Parse(\"2026-08-10T09:00:00Z\"))");
+        code.ShouldContain(".With(x => x.Starts, new DateTimeOffset(2026, 8, 10, 9, 0, 0, TimeSpan.Zero))");
         code.ShouldContain(".With(x => x.Seats, 2)");
         code.ShouldContain(".With(x => x.Paid, true)");
     }
@@ -597,7 +597,10 @@ public class EmlangSpecWriterTests
 
         var plain = support(null);
         plain.ShouldContain("public IAlbaHost Host { get; private set; } = null!;");
-        plain.ShouldContain("=> Host = await AlbaHost.For<Program>(x => x.ConfigureServices(services =>");
+        plain.ShouldContain("Host = await AlbaHost.For<Program>(x => x.ConfigureServices(services =>");
+        // GH-6714: a host that never started is not disposed, and every specification says why it did not
+        plain.ShouldContain("if (Host is not null) await Host.DisposeAsync();");
+        plain.ShouldContain("The application did not start: {e.GetBaseException().Message}");
         plain.ShouldContain("services.RunWolverineInSoloMode();");
         plain.ShouldContain("opts.ApplicationAssembly = typeof(Program).Assembly");
         plain.ShouldNotContain("TODO");

@@ -223,7 +223,7 @@ public class ScenarioModelSpecTests
             Clock = "2026-03-01T09:00:00Z",
             Act = new MessageReceived("Issue invoice", values(("invoice id", "inv-1"))),
             Outcomes = [new EventEmitted("Invoice issued", values(("invoice id", "inv-1"))) { Stream = "Invoice" }],
-        }).AllCode().ShouldContain("GivenTheTimeIs(DateTimeOffset.Parse(\"2026-03-01T09:00:00Z\"));\n        await GivenNoEventsFor<Invoice>(theInvoice);");
+        }).AllCode().ShouldContain("GivenTheTimeIs(new DateTimeOffset(2026, 3, 1, 9, 0, 0, TimeSpan.Zero));\n        await GivenNoEventsFor<Invoice>(theInvoice);");
     }
 
     [Fact]
