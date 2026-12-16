@@ -71,13 +71,11 @@ internal partial class FisherPersistenceFrameProvider : IEventSourcingFrameProvi
 
     public Frame BuildLoadBoundaryFrame(Type modelType) => new LoadBoundaryFrame(modelType);
 
-    // GH-6574: the read-only DCB reads behind [ReadDcbModel], Fisher's session handed to Wolverine core's frames. No
-    // batched variant, because Fisher's batched query has no AggregateByTags or QueryByTags to enlist in.
-    public Frame BuildAggregateByTagsFrame(Type modelType)
-        => new Wolverine.Persistence.EventSourcing.Codegen.AggregateByTagsFrame(modelType, typeof(IDocumentSession));
+    // GH-6574: the read-only DCB reads behind [ReadDcbModel], Fisher's session handed to Wolverine core's frames.
+    // GH-6729: batchable, since Fisher's batched query has AggregateByTags and QueryByTags.
+    public Frame BuildAggregateByTagsFrame(Type modelType) => new FisherAggregateByTagsFrame(modelType);
 
-    public Frame BuildQueryByTagsFrame()
-        => new Wolverine.Persistence.EventSourcing.Codegen.QueryByTagsFrame(typeof(IDocumentSession));
+    public Frame BuildQueryByTagsFrame() => new FisherQueryByTagsFrame();
 
     public StreamIdentity DetermineStreamIdentity(IServiceContainer container)
         => container.Services.GetRequiredService<StoreOptions>().Events.StreamIdentity;

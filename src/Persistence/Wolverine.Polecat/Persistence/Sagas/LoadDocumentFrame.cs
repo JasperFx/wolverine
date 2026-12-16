@@ -8,8 +8,12 @@ using Polecat;
 
 namespace Wolverine.Polecat.Persistence.Sagas;
 
-internal class LoadDocumentFrame : AsyncFrame
+internal class LoadDocumentFrame : AsyncFrame, Wolverine.Polecat.Codegen.IBatchableFrame
 {
+    private static readonly Type[] _batchableIdTypes = [typeof(Guid), typeof(string), typeof(int), typeof(long)];
+    private Variable? _batchQuery;
+    private Variable? _batchQueryItem;
+
     public const string ExpectedSagaRevision = "expectedSagaRevision";
 
     private readonly Variable _sagaId;
@@ -41,6 +45,48 @@ internal class LoadDocumentFrame : AsyncFrame
 
     public Variable Saga { get; }
 
+    /// <summary>
+    ///     GH-6729. Whether this load can join a batched query: Polecat's batched <c>Load&lt;T&gt;</c> takes a
+    ///     <c>Guid</c>, <c>string</c>, <c>int</c> or <c>long</c>, so an id of another type (a nullable one, say) stays a
+    ///     standalone <c>LoadAsync</c>, and so does an actor, whose copy in memory comes first.
+    /// </summary>
+    public bool CanBatch => !InMemoryActor && _batchableIdTypes.Contains(rawIdType);
+
+    private Type rawIdType => _valuePropertyName != null
+        ? _sagaId.VariableType.GetProperty(_valuePropertyName)!.PropertyType
+        : _sagaId.VariableType;
+
+    private string idExpression => _valuePropertyName != null
+        ? $"{_sagaId.Usage}.{_valuePropertyName}"
+        : _sagaId.Usage;
+
+    private string fsharpIdExpression => _valuePropertyName != null
+        ? $"{_sagaId.FSharpUsage}.{_valuePropertyName}"
+        : _sagaId.FSharpUsage;
+
+    public void EnlistInBatchQuery(Variable batchQuery)
+    {
+        _batchQuery = batchQuery;
+        _batchQueryItem = new Variable(typeof(Task<>).MakeGenericType(Saga.VariableType), Saga.Usage + "_BatchItem",
+            this);
+    }
+
+    public void WriteCodeToEnlistInBatchQuery(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_batchQueryItem == null) return;
+
+        writer.WriteLine(
+            $"var {_batchQueryItem.Usage} = {_batchQuery!.Usage}.Load<{Saga.VariableType.FullNameInCode()}>({idExpression});");
+    }
+
+    public void WriteFSharpCodeToEnlistInBatchQuery(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_batchQueryItem == null) return;
+
+        writer.WriteLine(
+            $"let {_batchQueryItem.Usage} = {_batchQuery!.FSharpUsage}.Load<{Saga.VariableType.FSharpName()}>({fsharpIdExpression})");
+    }
+
     // GH-6572. An [Entity] document is loaded by this frame as well as a saga, so the comment says which
     private string loadComment => Saga.VariableType.CanBeCastTo<Saga>()
         ? "Try to load the existing saga document"
@@ -63,6 +109,11 @@ internal class LoadDocumentFrame : AsyncFrame
         _cancellation = chain.FindVariable(typeof(CancellationToken));
         yield return _cancellation;
 
+        if (_batchQuery != null)
+        {
+            yield return _batchQuery;
+        }
+
         if (InMemoryActor)
         {
             _context = chain.FindVariable(typeof(Wolverine.Runtime.MessageContext));
@@ -73,20 +124,26 @@ internal class LoadDocumentFrame : AsyncFrame
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.WriteLine("");
-        writer.WriteComment(loadComment);
 
-        // For StronglyTypedId, unwrap to the underlying value (e.g., sagaId.Value)
-        var idExpression = _valuePropertyName != null
-            ? $"{_sagaId.Usage}.{_valuePropertyName}"
-            : _sagaId.Usage;
+        if (_batchQueryItem != null)
+        {
+            // GH-6729: the load joined the batched query, which has run by now
+            writer.WriteComment(loadComment + ", from the batched query");
+            writer.Write($"var {Saga.Usage} = await {_batchQueryItem.Usage}.ConfigureAwait(false);");
+        }
+        else
+        {
+            writer.WriteComment(loadComment);
 
-        // GH-6258: an actor's copy kept in memory by its slot comes first
-        var inMemory = InMemoryActor
-            ? $"{typeof(Wolverine.Actors.ActorMemory).FullNameInCode()}.{nameof(Wolverine.Actors.ActorMemory.TakeInMemory)}<{Saga.VariableType.FullNameInCode()}>({_context!.Usage}) ?? "
-            : "";
+            // GH-6258: an actor's copy kept in memory by its slot comes first
+            var inMemory = InMemoryActor
+                ? $"{typeof(Wolverine.Actors.ActorMemory).FullNameInCode()}.{nameof(Wolverine.Actors.ActorMemory.TakeInMemory)}<{Saga.VariableType.FullNameInCode()}>({_context!.Usage}) ?? "
+                : "";
 
-        writer.Write(
-            $"var {Saga.Usage} = {inMemory}await {_session!.Usage}.LoadAsync<{Saga.VariableType.FullNameInCode()}>({idExpression}, {_cancellation!.Usage}).ConfigureAwait(false);");
+            // For StronglyTypedId, idExpression unwraps to the underlying value (e.g., sagaId.Value)
+            writer.Write(
+                $"var {Saga.Usage} = {inMemory}await {_session!.Usage}.LoadAsync<{Saga.VariableType.FullNameInCode()}>({idExpression}, {_cancellation!.Usage}).ConfigureAwait(false);");
+        }
 
         // GH-5658: a revisioned saga is updated at the revision after the one it was loaded with, the way
         // Wolverine's Marten saga storage does it. Polecat turns on numeric revisions for an IRevisioned
@@ -103,6 +160,9 @@ internal class LoadDocumentFrame : AsyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    private string fsharpLoad =>
+        $"{_session!.FSharpUsage}.LoadAsync<{Saga.VariableType.FSharpName()}>({fsharpIdExpression}, {_cancellation!.FSharpUsage})";
+
     /// <summary>
     ///     GH-6411. The F# form of <see cref="GenerateCode" />. F# has no null-coalescing operator and no reassignment of
     ///     a plain binding, so the in-memory copy and the expected revision are each one expression.
@@ -112,23 +172,23 @@ internal class LoadDocumentFrame : AsyncFrame
         writer.WriteLine("");
         writer.WriteComment(loadComment);
 
-        var idExpression = _valuePropertyName != null
-            ? $"{_sagaId.FSharpUsage}.{_valuePropertyName}"
-            : _sagaId.FSharpUsage;
         var sagaType = Saga.VariableType.FSharpName();
-        var load = $"{_session!.FSharpUsage}.LoadAsync<{sagaType}>({idExpression}, {_cancellation!.FSharpUsage})";
 
-        if (InMemoryActor)
+        if (_batchQueryItem != null)
+        {
+            writer.WriteLine($"let! {Saga.Usage} = {_batchQueryItem.FSharpUsage}");
+        }
+        else if (InMemoryActor)
         {
             var inMemory = $"{Saga.Usage}_inMemory";
             writer.WriteLine(
                 $"let {inMemory} = {typeof(Wolverine.Actors.ActorMemory).FSharpName()}.{nameof(Wolverine.Actors.ActorMemory.TakeInMemory)}<{sagaType}>({_context!.FSharpUsage})");
             writer.WriteLine(
-                $"let! {Saga.Usage} = if isNull (box {inMemory}) then {load} else System.Threading.Tasks.Task.FromResult<{sagaType}>({inMemory})");
+                $"let! {Saga.Usage} = if isNull (box {inMemory}) then {fsharpLoad} else System.Threading.Tasks.Task.FromResult<{sagaType}>({inMemory})");
         }
         else
         {
-            writer.WriteLine($"let! {Saga.Usage} = {load}");
+            writer.WriteLine($"let! {Saga.Usage} = {fsharpLoad}");
         }
 
         if (Saga.VariableType.CanBeCastTo<IRevisioned>() && Saga.VariableType.CanBeCastTo<Saga>())

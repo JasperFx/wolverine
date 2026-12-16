@@ -170,4 +170,106 @@ public abstract class WolverineParameterAttribute : Attribute
         variable = default!;
         return false;
     }
+
+    /// <summary>
+    ///     GH-6729. The fallback for an entity whose store identity is a primitive (a <c>Guid</c>, <c>string</c>,
+    ///     <c>int</c> or <c>long</c>) when the message or request body carries that value as a strong-typed id under
+    ///     one of the names <see cref="tryFindIdentityVariable(IChain, ParameterInfo, Type, string?, out Variable)" />
+    ///     tries: the value the strong-typed id wraps, <c>command.BookingId.Value</c>, is what the entity is loaded by.
+    ///     Only a strong-typed id whose wrapped value is exactly <paramref name="idType" /> qualifies, so nothing that
+    ///     found a value before finds a different one now.
+    /// </summary>
+    protected bool tryFindWrappedIdentityVariable(IChain chain, ParameterInfo parameter, Type idType,
+        string? identityMemberName, out Variable variable)
+    {
+        variable = default!;
+        if (ValueSource is not (ValueSource.Anything or ValueSource.InputMember)) return false;
+        if (chain.InputType() is not { } inputType) return false;
+
+        foreach (var name in identityNames(parameter, identityMemberName))
+        {
+            var memberType = findMemberType(inputType, name);
+            if (memberType == null || memberType == idType) continue;
+            if (!tryUnwrap(memberType, idType, out var valueProperty)) continue;
+
+            if (chain.TryFindVariable(name, ValueSource, memberType, out var wrapped))
+            {
+                variable = new MemberAccessVariable(wrapped, valueProperty);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    ///     GH-6729. When the value was not found, but the message or request body has a member under one of the names
+    ///     tried with a type other than <paramref name="idType" />: a sentence naming the mismatch and what to do about it.
+    /// </summary>
+    internal string? DescribeIdentityTypeMismatch(IChain chain, ParameterInfo parameter, Type idType,
+        string? identityMemberName)
+    {
+        if (chain.InputType() is not { } inputType) return null;
+
+        foreach (var name in identityNames(parameter, identityMemberName))
+        {
+            var memberType = findMemberType(inputType, name);
+            if (memberType == null || memberType == idType) continue;
+
+            var entityName = parameter.ParameterType.NameInCode();
+            var inner = Nullable.GetUnderlyingType(memberType);
+            var advice = inner != null && tryUnwrap(inner, idType, out _)
+                ? $" A nullable strong-typed id is not unwrapped: make {inputType.NameInCode()}.{name} a non-nullable {inner.NameInCode()}, or load the {entityName} in a Load or Before method."
+                : $" Wolverine unwraps a strong-typed id only when the value it wraps is a {idType.NameInCode()}. Make the two types agree, or load the {entityName} in a Load or Before method.";
+
+            return $" {inputType.NameInCode()} has a member '{name}', but it is a {memberType.NameInCode()}, and {entityName} is identified by a {idType.NameInCode()}.{advice}";
+        }
+
+        return null;
+    }
+
+    private IEnumerable<string> identityNames(ParameterInfo parameter, string? identityMemberName)
+    {
+        if (ArgumentName.IsNotEmpty()) yield return ArgumentName;
+        yield return parameter.ParameterType.Name + "Id";
+        yield return "Id";
+        if (identityMemberName.IsNotEmpty()) yield return identityMemberName;
+    }
+
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Reads the members of a message or request type at codegen time; those types are rooted by handler and endpoint discovery. See AOT guide.")]
+    private static Type? findMemberType(Type inputType, string name)
+    {
+        var property = inputType.GetProperties().FirstOrDefault(x => x.Name.EqualsIgnoreCase(name));
+        if (property != null) return property.PropertyType;
+
+        return inputType.GetFields().FirstOrDefault(x => x.Name.EqualsIgnoreCase(name))?.FieldType;
+    }
+
+    // A strong-typed id (JasperFx's ValueTypeInfo shape: one public value property, built by a constructor or a static
+    // factory) whose wrapped value is exactly idType
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "Reads a strong-typed id's shape at codegen time; the id type is rooted by the message or request type.")]
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2067",
+        Justification = "Reads a strong-typed id's shape at codegen time; the id type is rooted by the message or request type.")]
+    private static bool tryUnwrap(Type memberType, Type idType, out PropertyInfo valueProperty)
+    {
+        valueProperty = default!;
+        if (memberType.IsPrimitive || memberType == typeof(string) || memberType == typeof(Guid)) return false;
+        if (Nullable.GetUnderlyingType(memberType) != null) return false;
+        if (idType != typeof(Guid) && idType != typeof(string) && idType != typeof(int) && idType != typeof(long)) return false;
+
+        try
+        {
+            var info = ValueTypeInfo.ForType(memberType);
+            if (info.SimpleType != idType) return false;
+
+            valueProperty = info.ValueProperty;
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
 }
