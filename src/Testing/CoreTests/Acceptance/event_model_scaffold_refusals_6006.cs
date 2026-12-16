@@ -7,8 +7,8 @@ using Xunit;
 namespace CoreTests.Acceptance.EventModel4832;
 
 // GH-6006 (jasperfx#1297): a command slice that declares Refuses("...") gets one guard per reason in the
-// handler skeleton, the message in place -- a ProblemDetails for an HTTP endpoint, a thrown exception for a
-// message handler -- so the generated spec's ThenRefusedWith("...") binds on day one. The rule behind each
+// handler skeleton, the message in place -- yielded by an HTTP endpoint's IEnumerable<string> Validate (GH-6649), a
+// thrown exception for a message handler -- so the generated spec's ThenRefusedWith("...") binds on day one. The rule behind each
 // guard is the one thing the model cannot say, and stays a TODO.
 public class event_model_scaffold_refusals_6006
 {
@@ -33,7 +33,7 @@ public class event_model_scaffold_refusals_6006
         });
 
     [Fact]
-    public void an_http_command_refuses_each_declared_reason_with_a_problem_details_in_validate()
+    public void an_http_command_yields_each_declared_reason_from_validate()
     {
         var result = plan(declared(m => m.Slice("ConfirmAppointment").TriggeredBy(TriggerKind.Http)
             .Command<ConfirmAppointmentRequest>().Against<Appointment>().Emits<AppointmentConfirmed>()
@@ -42,11 +42,13 @@ public class event_model_scaffold_refusals_6006
 
         var code = result.Files.Single().Code;
 
-        code.ShouldContain("public static ProblemDetails Validate(ConfirmAppointmentRequest command, Appointment appointment)");
+        // GH-6649: IEnumerable<string>, which Wolverine.HTTP answers with a 400 ProblemDetails carrying the messages
+        code.ShouldContain("public static IEnumerable<string> Validate(ConfirmAppointmentRequest command, Appointment appointment)");
         code.ShouldContain("var appointmentIsAlreadyConfirmed = false;   // TODO: when is \"Appointment is already confirmed\" true?");
-        code.ShouldContain("if (appointmentIsAlreadyConfirmed) return new ProblemDetails { Detail = \"Appointment is already confirmed\", Status = 400 };");
-        code.ShouldContain("if (theSlotHasBeenTaken) return new ProblemDetails { Detail = \"The slot has been taken\", Status = 400 };");
-        code.ShouldContain("return WolverineContinue.NoProblems;");
+        code.ShouldContain("if (appointmentIsAlreadyConfirmed) yield return \"Appointment is already confirmed\";");
+        code.ShouldContain("if (theSlotHasBeenTaken) yield return \"The slot has been taken\";");
+        code.ShouldNotContain("ProblemDetails");
+        code.ShouldNotContain("WolverineContinue");
         code.ShouldNotContain("TODO: the guards your specifications describe");
 
         // the guards live in Validate, not in the endpoint method
@@ -57,7 +59,14 @@ public class event_model_scaffold_refusals_6006
         notice.Kind.ShouldBe(ScaffoldNoticeKind.Wrote);
         notice.Subject.ShouldBe("ConfirmAppointment");
         notice.Message.ShouldContain("2 guard(s) written for the declared refusals \"Appointment is already confirmed\", \"The slot has been taken\"");
-        notice.Message.ShouldContain("as a ProblemDetails");
+        notice.Message.ShouldContain("yielded by Validate, which Wolverine.HTTP answers with a 400 ProblemDetails");
+
+        // GH-6649: the Validate the pending unit tests call
+        var validation = result.Validations.Single();
+        validation.Slice.ShouldBe("ConfirmAppointment");
+        validation.ClassName.ShouldBe("ConfirmAppointmentEndpoint");
+        validation.Parameters.ShouldBe([("ConfirmAppointmentRequest", "command"), ("Appointment", "appointment")]);
+        validation.Refusals.ShouldBe(["Appointment is already confirmed", "The slot has been taken"]);
         notice.Path.ShouldBe(result.Files.Single().RelativePath);
     }
 
@@ -70,7 +79,7 @@ public class event_model_scaffold_refusals_6006
 
         var code = result.Files.Single().Code;
 
-        code.ShouldContain("public static AppointmentConfirmed? Handle(ConfirmAppointmentRequest command, [WriteModel] Appointment appointment)");
+        code.ShouldContain("public static AppointmentConfirmed Handle(ConfirmAppointmentRequest command, [WriteModel] Appointment appointment)");
         code.ShouldContain("var appointmentIsAlreadyConfirmed = false;   // TODO: when is \"Appointment is already confirmed\" true?");
         code.ShouldContain("if (appointmentIsAlreadyConfirmed) throw new InvalidOperationException(\"Appointment is already confirmed\");");
         code.ShouldNotContain("ProblemDetails");
@@ -80,6 +89,9 @@ public class event_model_scaffold_refusals_6006
             .ShouldBeLessThan(code.IndexOf("throw new NotImplementedException", StringComparison.Ordinal));
 
         result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.RefusalGuards).Message.ShouldContain("by throwing");
+
+        // A message handler has no Validate: an IEnumerable<string> one would only log, and Bobcat's ThenRefusedWith reads a throw
+        result.Validations.ShouldBeEmpty();
 
         ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
     }

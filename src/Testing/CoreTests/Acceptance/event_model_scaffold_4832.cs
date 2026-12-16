@@ -57,7 +57,7 @@ public class event_model_scaffold_4832
         file.Code.ShouldContain("[EmptyResponse]");
 
         // GH-4889: one event onto the stream it loads -- the signature says so, so no [Emits]
-        file.Code.ShouldContain("public static AppointmentConfirmed? Post(ConfirmAppointmentRequest command, [WriteModel] Appointment appointment)");
+        file.Code.ShouldContain("public static AppointmentConfirmed Post(ConfirmAppointmentRequest command, [WriteModel] Appointment appointment)");
         file.Code.ShouldNotContain("[Emits(");
         file.Code.ShouldContain($"using {typeof(Appointment).Namespace};");
 
@@ -93,7 +93,7 @@ public class event_model_scaffold_4832
         insert.RelativePath.ShouldBe("Domain/Appointment.cs");
         insert.InsertInto.ShouldBe(nameof(Appointment));
         // GH-6621: the placeholder throws, with the shape to write in its message
-        insert.Code.ReplaceLineEndings("\n").ShouldContain("public void Apply(AppointmentConfirmed e)\n    => throw new NotImplementedException(\"TODO: Appointment.Apply(AppointmentConfirmed)\");");
+        insert.Code.ReplaceLineEndings("\n").ShouldContain("public void Apply(AppointmentConfirmed _)\n    => throw new NotImplementedException(\"TODO: Appointment.Apply(AppointmentConfirmed)\");");
 
         result.Notices.ShouldNotContain(x => x.Kind == ScaffoldNoticeKind.Edit);
         result.Notices.ShouldContain(x => x.Kind == ScaffoldNoticeKind.Wrote && x.Path == "Domain/Appointment.cs");
@@ -108,7 +108,7 @@ public class event_model_scaffold_4832
         result.Files.ShouldNotContain(x => x.InsertInto != null);
         var edit = result.Notices.Single(x => x.Kind == ScaffoldNoticeKind.Edit);
         edit.Subject.ShouldBe($"{typeof(Appointment).FullName} (aggregate)");
-        edit.Message.ShouldContain("public void Apply(AppointmentConfirmed e)");
+        edit.Message.ShouldContain("public void Apply(AppointmentConfirmed _)");
     }
 
     private static readonly ScaffoldFile ApplyConfirmed = new("Domain/Appointment.cs",
@@ -240,9 +240,10 @@ public class event_model_scaffold_4832
         // GH-6621: every placeholder throws, the shape to write in its message
         ScaffoldCompilation.Unwrapped(code).ShouldContain("public static AppointmentBoard Create(AppointmentConfirmed e)");
         ScaffoldCompilation.Unwrapped(code).ShouldContain("\"TODO: AppointmentBoard.Create(AppointmentConfirmed) -- return new AppointmentBoard(...);\");");
-        code.ShouldNotContain("Apply(AppointmentConfirmed e)");
+        code.ShouldNotContain("Apply(AppointmentConfirmed");
         var unwrapped = ScaffoldCompilation.Unwrapped(code);
-        unwrapped.ShouldContain("public AppointmentBoard Apply(AppointmentReminderScheduled e)");
+        // GH-6649: the reminder carries only the appointment's id, which the store keys the view by already
+        unwrapped.ShouldContain("public AppointmentBoard Apply(AppointmentReminderScheduled _)");
         unwrapped.ShouldContain("TODO: AppointmentBoard.Apply(AppointmentReminderScheduled) -- return this with { ... };");
         insert.Usings.ShouldContain("System");
     }
@@ -262,7 +263,7 @@ public class event_model_scaffold_4832
 
         var code = result.Files.Single(x => x.InsertInto == nameof(AppointmentBoard)).Code;
         var create = code.IndexOf("public static AppointmentBoard Create(AppointmentConfirmed e)", StringComparison.Ordinal);
-        var apply = code.IndexOf("public AppointmentBoard Apply(AppointmentReminderScheduled e)", StringComparison.Ordinal);
+        var apply = code.IndexOf("public AppointmentBoard Apply(AppointmentReminderScheduled _)", StringComparison.Ordinal);
 
         create.ShouldBeGreaterThanOrEqualTo(0);
         apply.ShouldBeGreaterThan(create);
@@ -286,8 +287,9 @@ public class event_model_scaffold_4832
 
         // A class folds its first event like any other, so it needs no Create
         code.ShouldNotContain("Create(");
-        code.IndexOf("Apply(AppointmentConfirmed e)", StringComparison.Ordinal)
-            .ShouldBeLessThan(code.IndexOf("Apply(AppointmentReminderScheduled e)", StringComparison.Ordinal));
+        code.IndexOf("Apply(AppointmentConfirmed _)", StringComparison.Ordinal).ShouldBeGreaterThanOrEqualTo(0);
+        code.IndexOf("Apply(AppointmentConfirmed _)", StringComparison.Ordinal)
+            .ShouldBeLessThan(code.IndexOf("Apply(AppointmentReminderScheduled _)", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -393,7 +395,7 @@ public class event_model_scaffold_4832
 
         var view = result.Files.Single().Code;
         view.ShouldContain("public class AppointmentsQueue");
-        view.ShouldContain("public void Apply(AppointmentConfirmed e)");
+        view.ShouldContain("public void Apply(AppointmentConfirmed _)");
     }
 
     [Fact]
@@ -403,8 +405,9 @@ public class event_model_scaffold_4832
         var code = plan(declared(m => m.Slice("ConfirmAppointment").TriggeredBy(TriggerKind.MessageHandler)
             .Command<ConfirmAppointmentRequest>().Against<Appointment>().Emits<AppointmentConfirmed>())).Files.Single().Code;
 
-        code.ShouldContain("public static AppointmentConfirmed? Handle(ConfirmAppointmentRequest command, [WriteModel] Appointment appointment)");
-        ScaffoldCompilation.Unwrapped(code).ShouldContain("TODO: ConfirmAppointment -- return new AppointmentConfirmed(...); or null to record nothing");
+        // GH-6649: recorded whenever the command is accepted, so not nullable
+        code.ShouldContain("public static AppointmentConfirmed Handle(ConfirmAppointmentRequest command, [WriteModel] Appointment appointment)");
+        ScaffoldCompilation.Unwrapped(code).ShouldContain("TODO: ConfirmAppointment -- return new AppointmentConfirmed(...);\")");
         code.ShouldNotContain("[Emits(");
         code.ShouldNotContain("EventsToAppend");
     }
@@ -448,7 +451,7 @@ public class event_model_scaffold_4832
             m.Command<ConfirmAppointmentRequest>().TriggeredBy(TriggerKind.MessageHandler).Emits<AppointmentConfirmed>();
         })).Files.Single().Code;
 
-        code.ShouldContain("public static AppointmentConfirmed? Handle(ConfirmAppointmentRequest command, [WriteModel] Appointment appointment)");
+        code.ShouldContain("public static AppointmentConfirmed Handle(ConfirmAppointmentRequest command, [WriteModel] Appointment appointment)");
     }
 
     [Fact]
@@ -488,7 +491,7 @@ public class event_model_scaffold_4832
         code.ShouldNotContain("[WriteModel]");
 
         // A self-aggregate: the decider folds what the slice emits
-        result.Files.Single(x => x.InsertInto == nameof(SeatAvailability)).Code.ShouldContain("public void Apply(SeatReserved e)");
+        result.Files.Single(x => x.InsertInto == nameof(SeatAvailability)).Code.ShouldContain("public void Apply(SeatReserved _)");
 
         var register = result.Notices.Single(x => x.Kind == ScaffoldNoticeKind.Edit && x.Subject == "ReserveSeat");
         register.Message.ShouldContain("(ScreeningTag, CustomerTag)");
@@ -659,14 +662,14 @@ public class event_model_scaffold_4832
         var inserts = result.Files.Where(x => x.InsertInto is not null).ToDictionary(x => x.InsertInto!);
         inserts.Keys.OrderBy(x => x).ShouldBe([nameof(Account), nameof(Contact), nameof(Lead)]);
 
-        inserts[nameof(Lead)].Code.ShouldContain("Apply(LeadConvertedToAccount e)");
+        inserts[nameof(Lead)].Code.ShouldContain("Apply(LeadConvertedToAccount _)");
         inserts[nameof(Lead)].Code.ShouldNotContain(nameof(AccountCreated));
         inserts[nameof(Lead)].Code.ShouldNotContain(nameof(ContactCreated));
 
-        inserts[nameof(Account)].Code.ShouldContain("(AccountCreated e)");
+        inserts[nameof(Account)].Code.ShouldContain("(AccountCreated _)");
         inserts[nameof(Account)].Code.ShouldNotContain(nameof(LeadConvertedToAccount));
 
-        inserts[nameof(Contact)].Code.ShouldContain("(ContactCreated e)");
+        inserts[nameof(Contact)].Code.ShouldContain("(ContactCreated _)");
         inserts[nameof(Contact)].Code.ShouldNotContain(nameof(LeadConvertedToAccount));
 
         result.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.EmittedEventStreamAmbiguous);
@@ -1131,7 +1134,7 @@ public class event_model_scaffold_4832
         var close = result.Files.Single(x => x.RelativePath.EndsWith("CloseTicket.cs")).Code;
         close.ShouldContain("public record CloseTicketRequest(TicketId Id);");
         close.ShouldContain("public record TicketClosed;");
-        close.ShouldContain("public static TicketClosed? Handle(CloseTicketRequest command, [WriteModel] Ticket ticket)");
+        close.ShouldContain("public static TicketClosed Handle(CloseTicketRequest command, [WriteModel] Ticket ticket)");
 
         // A query of it is asked by it
         result.Files.Single(x => x.RelativePath.EndsWith("GetTicket.cs")).Code

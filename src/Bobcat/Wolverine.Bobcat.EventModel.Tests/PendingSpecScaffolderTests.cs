@@ -219,8 +219,10 @@ public class PendingSpecScaffolderTests : IDisposable
 
         code.ShouldContain("public class cancel_appointment_specs(AppFixture app) : ClinicHttpSpec(app)");
         code.ShouldContain("await WhenPosted(Specify<CancelAppointment>(), \"/api/cancel-appointment\");");
-        code.ShouldContain("await ThenRefusedWithProblem(Specify<ProblemDetails>().With(x => x.Detail, \"Too late to cancel\"));");
-        result.Files.Single(x => x.Path == EmlangSpecWriter.GlobalUsingsFile).Content.ShouldContain("global using Microsoft.AspNetCore.Mvc;");
+        // GH-6649: the endpoint's Validate yields the reason, which the 400 ProblemDetails carries in "errors"; ThenRefusedWith
+        // finds it there (or in a detail), and binds the reason to the model's refusal
+        code.ShouldContain("ThenRefusedWith(\"Too late to cancel\");");
+        code.ShouldNotContain("ThenRefusedWithProblem");
     }
 
     [Fact]

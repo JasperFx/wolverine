@@ -109,16 +109,44 @@ public class event_model_scaffold_http_4832
         compile(plan).ShouldBeEmpty();
     }
 
-    private static ScaffoldPlan planFor(EventModelBuilder builder, bool strongTypedIds)
-        => SliceScaffolder.Plan(builder.Build("Clinic").WithProvenance(EventModelProvenance.Declared),
-            new SliceScaffoldOptions
-            {
-                RootNamespace = "Clinic",
-                StrongTypedIds = strongTypedIds,
-                ResolveType = descriptor => typeof(event_model_scaffold_http_4832).Assembly.GetTypes()
-                    .FirstOrDefault(x => x.Namespace == typeof(event_model_scaffold_http_4832).Namespace &&
-                                         x.Name == descriptor.Name)
-            });
+    [Fact]
+    public void a_streamed_get_and_a_validate_yielding_its_refusals_compile()
+    {
+        // GH-6649: on Marten, a GET of an aggregate streams it with Marten.AspNetCore's StreamAggregate<T>, and a refusal is
+        // a message an IEnumerable<string> Validate yields
+        _ = typeof(global::Marten.AspNetCore.StreamAggregate<>);
+
+        var builder = new EventModelBuilder();
+        builder.Query<Appointment>().TriggeredBy(TriggerKind.Http);
+        builder.Command<ConfirmAppointmentRequest>().TriggeredBy(TriggerKind.Http).Against<Appointment>()
+            .Emits<AppointmentConfirmed>().Refuses("Appointment is already confirmed");
+
+        var plan = planFor(builder, strongTypedIds: false, o => o.EventStore = "marten");
+
+        var get = plan.Files.Single(x => x.RelativePath.EndsWith("AppointmentEndpoint.cs")).Code;
+        get.ShouldContain("using Marten.AspNetCore;");
+        get.ShouldContain("public static StreamAggregate<Appointment> Get(Guid id, IDocumentSession session) => new(session, id);");
+
+        var confirm = plan.Files.Single(x => x.Code.Contains("[WolverinePost(")).Code;
+        confirm.ShouldContain("public static IEnumerable<string> Validate(ConfirmAppointmentRequest command, Appointment appointment)");
+        confirm.ShouldContain("if (appointmentIsAlreadyConfirmed) yield return \"Appointment is already confirmed\";");
+
+        compile(plan).ShouldBeEmpty();
+    }
+
+    private static ScaffoldPlan planFor(EventModelBuilder builder, bool strongTypedIds, Action<SliceScaffoldOptions>? configure = null)
+    {
+        var options = new SliceScaffoldOptions
+        {
+            RootNamespace = "Clinic",
+            StrongTypedIds = strongTypedIds,
+            ResolveType = descriptor => typeof(event_model_scaffold_http_4832).Assembly.GetTypes()
+                .FirstOrDefault(x => x.Namespace == typeof(event_model_scaffold_http_4832).Namespace &&
+                                     x.Name == descriptor.Name)
+        };
+        configure?.Invoke(options);
+        return SliceScaffolder.Plan(builder.Build("Clinic").WithProvenance(EventModelProvenance.Declared), options);
+    }
 
     private static string[] compile(ScaffoldPlan plan)
     {
