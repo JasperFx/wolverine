@@ -24,6 +24,7 @@ public partial class WolverineHttpScenario
     /// that route, and no command type, since it sends none.
     /// </remarks>
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "POST")]
+    [StepText("a POST is sent to \"{route}\"")]
     public Task WhenPostedTo(string route, params object[] routeValues) => bodyLessAsync("POST", route, null, routeValues);
 
     /// <summary>
@@ -31,24 +32,29 @@ public partial class WolverineHttpScenario
     /// <paramref name="configure" /> applying Alba overrides — <c>x =&gt; x.WithRequestHeader("x-tenant", "red")</c> — on top.
     /// </summary>
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "POST")]
+    [StepText("a POST is sent to \"{route}\"")]
     public Task WhenPostedTo(string route, Action<Scenario> configure, params object[] routeValues)
         => bodyLessAsync("POST", route, configure, routeValues);
 
     /// <summary>GH-5076. PUT to <paramref name="route" /> with no body, as for <see cref="WhenPostedTo(string, object[])" />.</summary>
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "PUT")]
+    [StepText("a PUT is sent to \"{route}\"")]
     public Task WhenPutTo(string route, params object[] routeValues) => bodyLessAsync("PUT", route, null, routeValues);
 
     /// <summary>GH-5076. PUT to <paramref name="route" /> with no body and Alba overrides, as for <see cref="WhenPostedTo(string, Action{Scenario}, object[])" />.</summary>
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "PUT")]
+    [StepText("a PUT is sent to \"{route}\"")]
     public Task WhenPutTo(string route, Action<Scenario> configure, params object[] routeValues)
         => bodyLessAsync("PUT", route, configure, routeValues);
 
     /// <summary>GH-5076. PATCH <paramref name="route" /> with no body, as for <see cref="WhenPostedTo(string, object[])" />.</summary>
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "PATCH")]
+    [StepText("a PATCH is sent to \"{route}\"")]
     public Task WhenPatchedTo(string route, params object[] routeValues) => bodyLessAsync("PATCH", route, null, routeValues);
 
     /// <summary>GH-5076. PATCH <paramref name="route" /> with no body and Alba overrides, as for <see cref="WhenPostedTo(string, Action{Scenario}, object[])" />.</summary>
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "PATCH")]
+    [StepText("a PATCH is sent to \"{route}\"")]
     public Task WhenPatchedTo(string route, Action<Scenario> configure, params object[] routeValues)
         => bodyLessAsync("PATCH", route, configure, routeValues);
 
@@ -58,10 +64,12 @@ public partial class WolverineHttpScenario
     /// sends a command as the body instead.
     /// </summary>
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "DELETE")]
+    [StepText("a DELETE is sent to \"{route}\"")]
     public Task WhenDeletedAt(string route, params object[] routeValues) => bodyLessAsync("DELETE", route, null, routeValues);
 
     /// <summary>GH-5076. DELETE <paramref name="route" /> with no body and Alba overrides, as for <see cref="WhenPostedTo(string, Action{Scenario}, object[])" />.</summary>
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "DELETE")]
+    [StepText("a DELETE is sent to \"{route}\"")]
     public Task WhenDeletedAt(string route, Action<Scenario> configure, params object[] routeValues)
         => bodyLessAsync("DELETE", route, configure, routeValues);
 

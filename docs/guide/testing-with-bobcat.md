@@ -924,6 +924,67 @@ their types, and `In<TStore>()` / `In("name")` address one explicitly, see [Seve
 and `ResetAsync()` clears every store and forgets the last act (a `WolverineScenario`'s clears Wolverine's persisted
 envelopes too).
 
+## Reviewing specifications without running them <Badge type="tip" text="7.2" /> {#reviewing-without-running}
+
+A reviewer can read a suite written in this vocabulary without a database, a broker or a host. Bobcat 1.5's generator
+reads every specification's steps from source when the spec project builds, and writes them into the built assembly.
+`bobcat preview` and the Specifications tab of `bobcat ui` read them back from there, so nothing runs: no module
+initializer, no fixture, no Postgres.
+
+```bash
+bobcat preview                                            # the spec project found from the current directory
+bobcat preview src/ShoppingCart.Specs --html specs.html   # also as one self-contained page, to attach to a pull request
+bobcat ui --specs src/ShoppingCart.Specs                  # the Specifications tab, grouped by chapter, slice and rule
+```
+
+Every Given, When and Then on `WolverineSpec`, `WolverineHttpSpec`, `CritterStackSpec` and their scenarios declares
+how a call to it reads with Bobcat's `[StepText]`, in the words the step records when it runs. A spec reviews as it
+will read in the run's results:
+
+```
+Given Cart #theCart has already recorded CartCreated(CartId: #theCart)
+When  AddItem(CartId: #theCart, ItemId: #second, Price: 10) is posted to "/api/add-item"
+Then  ItemAdded(CartId: #theCart, ItemId: #second, Price: 10) are emitted
+And   no InventoryRequested is sent
+```
+
+Values read the way the run shows them: `#theCart` for a local or field holding an id, `Type(Member: value)` for an
+object, and a grid under the step once a list grows past the inline limit. A value the act computes, or anything else
+the generator cannot follow, is shown as its source expression and counted on the summary line.
+
+A template is fixed text around its arguments, so a few steps review a little differently from how they run:
+
+- **Grammar.** A template cannot agree with its argument: one event reads "ItemAdded are emitted", and
+  `ThenAggregate<Order>` reads "there is a Order". The run says "is" and "an".
+- **Types or values.** `ThenEvents(new ItemAdded(…))` names the event's values in review; the run names its type and
+  puts the values in cells.
+- **What only the run knows.** An HTTP act with no route (`WhenPosted(command)`) or with a route name
+  (`WhenPostedToRoute`) reviews without the URL the run resolves from the host's endpoints.
+  `WhenScheduledMessagesAreExecuted` cannot name the messages the earlier act scheduled, nor `ThenTheSagaWas` the saga
+  type the earlier read named.
+- **Optional clauses.** A clause the run leaves out for a null argument is left out of the template: the `by` service
+  of the fault, dead-letter and outbox steps, `ThenMessageSent<T>`'s destination, `ThenMessageScheduled<T>`'s delay,
+  and the "for tenant" suffix of a step taken through `ForTenant(…)`.
+- **More than one sentence.** `WhenActingOn` (the version, the act and its outcome), `ThenStreamIsStartedWithEvents`
+  and `ThenDcbModel` record two or three steps when they run and review as one.
+
+A vocabulary of your own declares its text the same way. A placeholder names a parameter or a type parameter, and one
+that names neither is BOBCAT047 where the method is declared:
+
+```cs
+// On your spec base class: the step records "the Order #order is archived" when it runs
+[StepText("the {TAggregate} {id} is archived")]
+public async Task ThenArchived<TAggregate>(Guid id) where TAggregate : class
+{
+    using var step = ScenarioRecorder.Step("Then", $"the {typeof(TAggregate).Name} {ScenarioValues.Format(id)} is archived");
+    // ...check it
+}
+```
+
+Bobcat's [Reviewing Specifications Without Running Them](https://bobcat.jasperfx.net/reviewing-specifications) covers
+what is read from source, the last run's snapshots that fill in a step it cannot read, `--docs` and `--json`, and
+[the Specifications tab](https://bobcat.jasperfx.net/bobcat-ui#the-specifications-tab).
+
 ## The Event Model, from the vocabulary {#the-event-model-from-the-vocabulary}
 
 Every step above that names a command, an aggregate, an event, a read model, a document or a message carries
