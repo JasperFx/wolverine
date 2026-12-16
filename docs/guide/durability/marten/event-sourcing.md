@@ -783,6 +783,13 @@ that doesn't exist yet is started as `Product`'s stream. It is store agnostic --
 and Fisher -- and composes with cascaded messages and other side effects in a tuple. See
 [Appending to an Aggregate's Stream Without Loading It](/guide/handlers/side-effects#appending-to-an-aggregate-s-stream-without-loading-it).
 
+That includes `opts.Events.UseMandatoryStreamTypeDeclaration = true`, **from Marten 10.3.1** (Wolverine 7.2 pins it):
+the append declares `Product` as its aggregate type, so Marten's mandatory stream type guard lets it start a missing
+stream, in Rich and Quick append modes alike, and `mt_streams.type` records the same value `StartStream<Product>()`
+would. Marten 10.3.0 and earlier threw `NonExistentStreamException` on the first message for a new id. An untyped
+`Storage.AppendEvents(id, ...)` declares no aggregate type, so under that setting Marten still refuses it when it
+would start a stream (`MandatoryStreamTypeAppendException`, a `NonExistentStreamException`).
+
 ::: warning
 `Storage.AppendEvents<T>()` makes **no optimistic concurrency check**. When the handler needs the aggregate's
 state, or needs to know the stream has not moved on since it was read, use `[WriteAggregate]` / `[WriteModel]`

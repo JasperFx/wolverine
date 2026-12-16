@@ -347,7 +347,8 @@ public static AppendEvents<PcSaProduct> Handle(PcSaRecordInventory command)
 <!-- endSnippet -->
 
 It is a plain, unversioned append in the session's tenant (conjoined tenancy included) that starts the stream as
-`T`'s stream if it does not exist yet.
+`T`'s stream if it does not exist yet. Polecat has no mandatory stream type option, so that holds on its default
+settings; Marten gives the same guarantee, including under `UseMandatoryStreamTypeDeclaration` from Marten 10.3.1.
 
 ::: warning
 `Storage.AppendEvents<T>()` makes **no optimistic concurrency check**. Use `[WriteAggregate]` / `[WriteModel]`

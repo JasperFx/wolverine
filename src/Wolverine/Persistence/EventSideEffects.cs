@@ -201,6 +201,14 @@ public class AppendEvents : ISideEffectAware, ICarriesEvents
 ///         report, say &mdash; when the decision needs nothing from the aggregate.
 ///     </para>
 ///     <para>
+///         <b>A missing stream is started on every store.</b> On Marten, Polecat and Fisher the first append for a
+///         new identity starts the stream with <typeparamref name="T" /> as its aggregate type, the same stream type
+///         <c>StartStream&lt;T&gt;()</c> records. That includes Marten under
+///         <c>UseMandatoryStreamTypeDeclaration = true</c> from Marten 10.3.1 (marten#6325): the append declares its
+///         aggregate type, so the mandatory guard lets it start the stream. An untyped <see cref="AppendEvents" />
+///         declares none and is still refused there. Polecat and Fisher have no mandatory option. GH-6668.
+///     </para>
+///     <para>
 ///         <b>There is no optimistic concurrency check.</b> No expected version is asserted, so this append does not
 ///         fail because someone else appended to the stream after the handler started. If the handler needs the
 ///         aggregate's state to decide, or needs the stream not to have moved on, use the aggregate handler

@@ -405,6 +405,16 @@ append starts it. What the `T` adds over an untyped `Storage.AppendEvents(id, ..
 * Wolverine's [derived Event Model](/tutorials/event-modeling) knows the handler writes to `T`, exactly as it
   did when the handler took a `[WriteModel] T` parameter.
 
+::: tip A missing stream is started on every store
+The first `AppendEvents<T>` for a new identity starts the stream with `T` as its aggregate type -- the same
+stream type `StartStream<T>()` records -- on Marten, Polecat and Fisher. That holds under Marten's
+`opts.Events.UseMandatoryStreamTypeDeclaration = true` too, **from Marten 10.3.1**: the append declares its
+aggregate type, so the mandatory guard lets it start the stream (Marten 10.3.0 and earlier threw
+`NonExistentStreamException` on the first message for a new id). An untyped `Storage.AppendEvents(id, ...)`
+declares no aggregate type, so Marten still refuses it under that setting when it would start a stream. Polecat
+and Fisher have no mandatory stream type option, and their plain append starts a missing stream either way.
+:::
+
 ::: warning No optimistic concurrency check
 `AppendEvents<T>` asserts no expected version, so it does not fail because something else appended to the
 stream after the handler started. If the handler needs the aggregate's current state to decide what
