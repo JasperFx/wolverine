@@ -49,6 +49,10 @@ public class ScaffoldInput : NetCoreInput
     [Description("With --pending-specs: root namespace of the specifications, which should be the spec project's name; defaults to '<namespace>.Specs'. Each chapter folder adds a segment")]
     [FlagAlias("specs-namespace", true)]
     public string? SpecsNamespaceFlag { get; set; }
+
+    [Description("The shape of the aggregates and views the scaffold declares itself: 'mutable' (the default) for classes with void Apply methods, or 'immutable' for records built by a static Create and folded by Apply methods that return a new instance with a with expression. Overrides [assembly: ScaffoldDocuments(...)]")]
+    [FlagAlias("documents", true)]
+    public string? DocumentsFlag { get; set; }
 }
 
 /// <summary>
@@ -149,7 +153,27 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
             }
 
             var options = host.Services.GetRequiredService<WolverineOptions>();
-            var output = (input.OutputFlag.IsNotEmpty() ? input.OutputFlag! : Directory.GetCurrentDirectory()).ToFullPath();
+
+            // GH-6649: --documents, else the application's [assembly: ScaffoldDocuments(...)], else mutable
+            ScaffoldDocuments? documents = null;
+            if (input.DocumentsFlag.IsNotEmpty())
+            {
+                if (!Enum.TryParse<ScaffoldDocuments>(input.DocumentsFlag, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+                {
+                    Console.WriteLine($"--documents takes 'mutable' or 'immutable', not '{input.DocumentsFlag}'. Nothing was written.");
+                    return false;
+                }
+
+                documents = parsed;
+            }
+            else
+            {
+                documents = options.ApplicationAssembly?.GetCustomAttribute<ScaffoldDocumentsAttribute>()?.Documents;
+            }
+
+            var eventStore = EventStoreOf(host.Services);
+
+            var output =(input.OutputFlag.IsNotEmpty() ? input.OutputFlag! : Directory.GetCurrentDirectory()).ToFullPath();
             var rootNamespace = input.NamespaceFlag.IsNotEmpty()
                 ? input.NamespaceFlag!
                 : options.ApplicationAssembly?.GetName().Name ?? "App";
@@ -174,7 +198,10 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                 StrongTypedIds = input.StrongTypedIdsFlag,
                 RegisteredTagTypes = RegisteredTagTypesOf(host.Services),
                 StreamIdentity = streamIdentity,
-                ForwardsEventsOnCommit = ForwardsEventsOnCommitOf(host.Services)
+                ForwardsEventsOnCommit = ForwardsEventsOnCommitOf(host.Services),
+                Documents = documents,
+                EventStore = eventStore,
+                StoreAspNetCoreReferenced = eventStore is null ? null : StoreAspNetCoreReferenced(eventStore)
             });
 
             // What only writing the files finds out, reported like any other notice
@@ -535,7 +562,17 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
     // daemon (MartenDaemonModeIsSolo() would shadow Wolverine's coordinator, and the host is refused at start)
     internal static string? StoreOf(IServiceProvider services)
     {
-        var store = services.GetServices<JasperFx.Events.IEventStore>().FirstOrDefault()?.GetType().Assembly.GetName().Name switch
+        var store = EventStoreOf(services);
+
+        // Registered only under UseWolverineManagedEventSubscriptionDistribution, and asked without building anything
+        return store is not null && services.GetService<IServiceProviderIsService>()?.IsService(typeof(Wolverine.Runtime.Agents.IEventSubscriptionAgentFamily)) == true
+            ? "wolverine"
+            : store;
+    }
+
+    /// <summary>GH-6649. The host's event store -- <c>marten</c>, <c>polecat</c> or <c>fisher</c> -- or null when it has none of them.</summary>
+    internal static string? EventStoreOf(IServiceProvider services)
+        => services.GetServices<JasperFx.Events.IEventStore>().FirstOrDefault()?.GetType().Assembly.GetName().Name switch
         {
             "Marten" => "marten",
             "Polecat" => "polecat",
@@ -543,10 +580,31 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
             _ => null
         };
 
-        // Registered only under UseWolverineManagedEventSubscriptionDistribution, and asked without building anything
-        return store is not null && services.GetService<IServiceProviderIsService>()?.IsService(typeof(Wolverine.Runtime.Agents.IEventSubscriptionAgentFamily)) == true
-            ? "wolverine"
-            : store;
+    /// <summary>
+    ///     GH-6649. Does the application reference the store's ASP.NET Core package, which holds the
+    ///     <c>StreamAggregate&lt;T&gt;</c> a scaffolded query streams its view with? WolverineFx.Http.Marten brings
+    ///     Marten.AspNetCore; Polecat.AspNetCore and Fisher.AspNetCore are referenced by the application itself.
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2057", Justification = "CLI scaffold path; never dispatch.")]
+    internal static bool StoreAspNetCoreReferenced(string store)
+    {
+        var package = store switch
+        {
+            "marten" => "Marten.AspNetCore",
+            "polecat" => "Polecat.AspNetCore",
+            "fisher" => "Fisher.AspNetCore",
+            _ => null
+        };
+        if (package is null) return false;
+
+        try
+        {
+            return Type.GetType($"{package}.StreamAggregate`1, {package}", false) is not null;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     // GH-6531: how the host's event store keys its streams, so a stream nothing else names an identity for is keyed the

@@ -42,7 +42,7 @@ public class event_model_scaffold_guard_reads
             .Refuses("The cart already holds three items")
             .Refuses("The product is out of stock")), "AddItem.cs");
 
-        code.ShouldContain("public static ProblemDetails Validate(AddItem command, Cart cart, Inventories? inventories)");
+        code.ShouldContain("public static IEnumerable<string> Validate(AddItem command, Cart cart, Inventories? inventories)");
         code.ShouldContain("[Entity(nameof(AddItem.ProductId))] Inventories? inventories");
     }
 
@@ -55,7 +55,7 @@ public class event_model_scaffold_guard_reads
             .Emits<CouponApplied>()
             .Refuses("The coupon has expired")), "ApplyCoupon.cs");
 
-        code.ShouldContain("public static ProblemDetails Validate(ApplyCoupon command, Cart cart, Coupon coupon)");
+        code.ShouldContain("public static IEnumerable<string> Validate(ApplyCoupon command, Cart cart, Coupon coupon)");
     }
 
     [Fact]
@@ -67,7 +67,7 @@ public class event_model_scaffold_guard_reads
             .Emits<ItemAdded>()
             .Refuses("The product is out of stock")), "AddItem.cs");
 
-        code.ShouldContain("public static ProblemDetails Validate(AddItem command, Inventories? inventories)");
+        code.ShouldContain("public static IEnumerable<string> Validate(AddItem command, Inventories? inventories)");
     }
 
     [Fact]

@@ -41,8 +41,10 @@ public class event_model_scaffold_starts_or_appends
 
         var code = codeOf(result, "AddItem.cs");
         code.ShouldContain("public static EventsToAppend Handle(AddItem command, [WriteModel] Cart? cart)");
-        code.ShouldContain(
-            "return cart is null ? new EventsToAppend { new CartCreated(...), new ItemAdded(...) } : new EventsToAppend { new ItemAdded(...) };");
+        code.ShouldContain("var events = new EventsToAppend();");
+        code.ShouldContain("if (cart is null) events += new CartCreated(...);");
+        code.ShouldContain("events += new ItemAdded(...);");
+        code.IndexOf("CartCreated(...)", StringComparison.Ordinal).ShouldBeLessThan(code.IndexOf("ItemAdded(...)", StringComparison.Ordinal));
         code.ShouldNotContain("StartStream");
 
         ScaffoldCompilation.Errors(result.Files).ShouldBeEmpty();
@@ -55,7 +57,7 @@ public class event_model_scaffold_starts_or_appends
             .StartsOrAppendsTo<Cart>().Emits<CartCreated>().Emits<ItemAdded>()
             .Refuses("The cart already holds three items")), http: true), "AddItem.cs");
 
-        code.ShouldContain("public static ProblemDetails Validate(AddItem command, Cart? cart)");
+        code.ShouldContain("public static IEnumerable<string> Validate(AddItem command, Cart? cart)");
         code.ShouldContain("[WriteModel] Cart? cart");
         code.ShouldNotContain("CreationResponse");
         code.ShouldNotContain("StartStream");

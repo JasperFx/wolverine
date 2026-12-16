@@ -12,7 +12,6 @@ global using Bobcat.Xunit;
 global using Wolverine.Bobcat;
 global using Wolverine.Bobcat.Http;
 global using Xunit;
-global using Microsoft.AspNetCore.Mvc;
 global using Orders;
 global using Orders.Ordering;
 
@@ -103,7 +102,7 @@ public class place_order(AppFixture app) : OrdersHttpSpec(app)
             .With(x => x.OrderId, theOrder)
             .With(x => x.Total, 0m), HttpRoutes.Fill("/orders/{orderId}", theOrder));
 
-        await ThenRefusedWithProblem(Specify<ProblemDetails>().With(x => x.Detail, "An order needs at least one line"));
+        ThenRefusedWith("An order needs at least one line");
         ThenNoEvents();
     }
 }

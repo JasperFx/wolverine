@@ -818,7 +818,9 @@ message:
 * The message is handled on a **durable** local queue, for example with `opts.Policies.UseDurableLocalQueues()` or
   `opts.LocalQueueFor<T>().UseDurableInbox()`. Without one, a deferred request could be lost.
 
-A deferral declared in `MapWolverineEndpoints()` or in `opts.Policies` is refused at startup. Declare it on the
+A deferral declared in `MapWolverineEndpoints()` or in `opts.Policies` is refused at startup with an
+[InvalidHttpErrorPolicyException](/errors/invalid-http-error-policy-exception), as is any deferral the endpoint or the
+application cannot honour. Declare it on the
 endpoints that can defer, with the attribute, `Configure(HttpChain)` or an `IHttpPolicy` that picks them.
 
 ### OpenAPI

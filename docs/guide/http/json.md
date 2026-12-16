@@ -131,6 +131,12 @@ business rule refusing the request. Those other refusals are unchanged:
 - A body the server itself refused before any JSON was read, such as one over the size limit or a malformed chunk,
   keeps the status the server gave it.
 
+An unreadable body is the client's error, not the server's, so from 7.2 it is logged at `Debug`, with the exception,
+under the request type's logging category (`ILogger<T>` for the body type `T`). It used to be logged at `Error` on
+every bad request. Turn `Debug` on for that category to see why a request was refused. A failure on the server's side while reading the
+body, such as a custom converter that throws something other than a `JsonException`, still answers 500 and is still
+logged at `Error`.
+
 To answer 400 again, set the status in `MapWolverineEndpoints()`. `RestoreV6Defaults()` sets it back to 400 as well, and
 an explicit setting wins over both:
 

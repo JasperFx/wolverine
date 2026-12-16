@@ -19,7 +19,7 @@
          answered by NuGetAuditMode (GH-4773) at none of that cost. -->
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="Alba" Version="9.0.0" />
+    <PackageVersion Include="Alba" Version="9.0.1" />
     <!-- The Aspire AppHost Wolverine.Aspire.Hosting.Tests starts (src/Testing/AspireTestApps). Keep these on
          the same version as the Aspire.AppHost.Sdk that AppHost project declares. -->
     <PackageVersion Include="Aspire.Hosting.Kafka" Version="13.6.5" />
