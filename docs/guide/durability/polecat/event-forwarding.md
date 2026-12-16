@@ -43,6 +43,13 @@ builder.Services.AddPolecat(opts =>
     .IntegrateWithWolverine(x => x.UseFastEventForwarding = true);
 ```
 
+::: tip Appended events with no handler log at Debug <Badge type="tip" text="7.2" />
+Every appended event is forwarded, but most events have no handler or subscription, because only projections read them.
+An event that Wolverine has no route for is logged at `Debug`, as `No routes can be determined for event ItemAdded#<event id>`,
+naming the event type rather than the store's `Event<T>` wrapper. Before 7.2 this was an `Information` entry for every
+such event, naming ``Event`1``. Any other message published with no route still logs at `Information`.
+:::
+
 If you also need to transform events into a different message type before they hit Wolverine's
 routing rules, use `SubscribeToEvent<T>().TransformedTo(...)` on the same `PolecatIntegration`
 instance -- exactly like the Marten side:
