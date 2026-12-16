@@ -110,6 +110,10 @@ internal static class SagaDescriptorBuilder
             });
         }
 
+        // GH-5669: the parent and child saga types this saga is linked to
+        descriptor.ChildSagaTypes.AddRange(graph.ChildSagas.ChildTypesOf(sagaType).Select(TypeDescriptor.For));
+        descriptor.ParentSagaTypes.AddRange(graph.ChildSagas.ParentTypesOf(sagaType).Select(TypeDescriptor.For));
+
         return descriptor;
     }
 
@@ -150,6 +154,8 @@ internal static class SagaDescriptorBuilder
             SagaChain.StartOrHandle or SagaChain.StartsOrHandles => SagaRole.StartOrHandle,
             SagaChain.Start or SagaChain.Starts => SagaRole.Start,
             SagaChain.Orchestrate or SagaChain.Orchestrates or "Handle" or "Handles" or "Consume" or "Consumes" => SagaRole.Orchestrate,
+            // GH-5669: what a child saga does with its parent's cancellation when it declares no Handle for it
+            nameof(Saga.CancelledByParent) => SagaRole.Orchestrate,
             SagaChain.NotFound => SagaRole.NotFound,
             _ => null
         };
@@ -303,7 +309,8 @@ internal static class SagaDescriptorBuilder
 
         if (methodNames.Contains(SagaChain.Orchestrate) || methodNames.Contains(SagaChain.Orchestrates)
             || methodNames.Contains("Handle") || methodNames.Contains("Handles")
-            || methodNames.Contains("Consume") || methodNames.Contains("Consumes"))
+            || methodNames.Contains("Consume") || methodNames.Contains("Consumes")
+            || methodNames.Contains(nameof(Saga.CancelledByParent)))
             return SagaRole.Orchestrate;
 
         if (methodNames.Contains(SagaChain.NotFound))

@@ -91,12 +91,8 @@ public class event_model_delivery_observations_6682
 
     // GH-6715. A buffered Kafka listener settles each record only once its message is handled, so the committed offset
     // never passes a record still in its buffer and a crash hands that record to the next consumer in the group. It
-    // acknowledges after handling as an inline one does. JasperFx 3.29.1 ignores the flag on a buffered listener, so
-    // these tests assert the observation, not the inferred guarantee. Once Wolverine pins JasperFx 3.29.2, add:
-    //   - a_buffered_kafka_listener_acknowledges_after_handling: basket(model).InferredGuarantee.ShouldBe(FireAndForget),
-    //     and a Delivery disagreement with the declared AtMostOnce (an inline send can be lost, the group can redeliver)
-    //   - at_least_once_matches_the_outbox_and_a_buffered_kafka_listener: InferredGuarantee.ShouldBe(AtLeastOnce), no
-    //     Delivery disagreement and ScaffoldDeliveryNotices.For(model) empty
+    // acknowledges after handling as an inline one does, and JasperFx 3.29.2 (jasperfx#1446) reads the flag on a
+    // buffered listener too
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -118,6 +114,12 @@ public class event_model_delivery_observations_6682
         observed.Durability.ShouldBe(EndpointDurability.Buffered);
         observed.AcknowledgesAfterHandling.ShouldBeTrue();
         observed.Describe().ShouldStartWith("listener kafka://topic/baskets: Buffered, no inbox, acks after handling");
+
+        // An inline send can be lost, and the consumer group can hand the record over again: neither AtMostOnce nor
+        // AtLeastOnce
+        basket(model).InferredGuarantee.ShouldBe(DeliveryGuarantee.FireAndForget);
+        disagreements(model, MessageDisagreement.Delivery).Single().Text.ShouldStartWith(
+            "Delivery of BasketPriced: declared AtMostOnce, but the configuration delivers FireAndForget");
     }
 
     [Fact]
@@ -135,6 +137,10 @@ public class event_model_delivery_observations_6682
         var observed = basket(model).Observations.Single(x => x.Side == MessageEndpointSide.Listener);
         observed.AcknowledgesAfterHandling.ShouldBeTrue();
         observed.UsesInbox.ShouldBeFalse();
+
+        basket(model).InferredGuarantee.ShouldBe(DeliveryGuarantee.AtLeastOnce);
+        disagreements(model, MessageDisagreement.Delivery).ShouldBeEmpty();
+        ScaffoldDeliveryNotices.For(model).ShouldBeEmpty();
     }
 
     // Neither reads a record again after a crash, so a buffered listener over them acknowledges nothing it still needs
