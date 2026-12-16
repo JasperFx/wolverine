@@ -581,15 +581,28 @@ public static class SliceScaffolder
     /// </remarks>
     public static bool IsDeclaredOnly(EventModelSliceDescriptor slice)
     {
-        var declared = false;
+        if (implementationRungs(slice).Any(x => x.Outranks(EventModelProvenance.Declared))) return false;
+        return Enum.GetValues<EventModelRole>().Any(role => slice.ProvenanceFor(role) is not null);
+    }
+
+    /// <summary>Is there code behind this slice: a handler, an HTTP endpoint or gRPC service, or a registered projection?</summary>
+    /// <remarks>
+    ///     GH-6706: the rule <see cref="IsDeclaredOnly" /> applies, read the other way up for the EM Spec export's
+    ///     <c>Done</c>. A role outside <see cref="EdgeRoles" /> claimed by the code (the derived rung) or seen in a running
+    ///     system (the observed rung) implements the slice; a listener and the external system it names do not, so a
+    ///     declared translation whose listener is wired but whose handler is not written yet is not implemented.
+    /// </remarks>
+    public static bool IsImplemented(EventModelSliceDescriptor slice)
+        => implementationRungs(slice).Any(x => x.Rank() >= EventModelProvenance.Derived.Rank());
+
+    /// <summary>The rungs that claim the roles only code behind a slice can claim: every role but <see cref="EdgeRoles" />.</summary>
+    private static IEnumerable<EventModelProvenance> implementationRungs(EventModelSliceDescriptor slice)
+    {
         foreach (var role in Enum.GetValues<EventModelRole>())
         {
-            if (slice.ProvenanceFor(role) is not { } rung) continue;
-            if (!EdgeRoles.Contains(role) && rung.Outranks(EventModelProvenance.Declared)) return false;
-            declared = true;
+            if (EdgeRoles.Contains(role)) continue;
+            if (slice.ProvenanceFor(role) is { } rung) yield return rung;
         }
-
-        return declared;
     }
 
     /// <summary>

@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using JasperFx.Core;
 using JasperFx.Descriptors;
 using JasperFx.Events.EventModeling;
+using Wolverine.Configuration.EventModeling.Scaffolding;
 
 namespace Wolverine.Configuration.EventModeling;
 
@@ -488,13 +489,18 @@ public static class EventModelEmSpec
         ///     only document make it <c>Informational</c>, code behind it (the derived or observed rung) makes it
         ///     <c>Done</c>, specifications alone <c>InProgress</c>, a declaration alone <c>Planned</c>.
         /// </summary>
+        /// <remarks>
+        ///     GH-6706: code behind a slice is what the scaffold counts (<see cref="SliceScaffolder.IsImplemented" />): a
+        ///     handler, an endpoint or a projection. A listener and the external system it names claim only the slice's
+        ///     edge roles, so a declared translation with its listener wired and no handler is not <c>Done</c>.
+        /// </remarks>
         private static string statusOf(EventModelSliceDescriptor slice)
         {
             var bodies = slice.Specifications.Select(x => x.Body).Where(x => x is not null).Select(x => x!).ToList();
             if (bodies.Any(x => x.Status == SpecificationStatus.Pending)) return "Blocked";
             if (bodies.Count > 0 && bodies.All(x => x.Status == SpecificationStatus.Informational)) return "Informational";
 
-            if (slice.HasRung(EventModelProvenance.Derived) || slice.HasRung(EventModelProvenance.Observed)) return "Done";
+            if (SliceScaffolder.IsImplemented(slice)) return "Done";
             if (slice.HasRung(EventModelProvenance.Specified)) return "InProgress";
             return "Planned";
         }
