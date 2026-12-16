@@ -36,7 +36,11 @@ public sealed record PendingSpec(string Slice, string Identity, string Method, s
 /// <param name="Listener">The listener's address.</param>
 /// <param name="Message">The type the listener reads the JSON as.</param>
 /// <param name="Unvalued">The members the model's examples give no value, which the sample leaves a TODO.</param>
-public sealed record ContractTest(string Slice, string Method, string Listener, string Message, IReadOnlyList<string> Unvalued);
+public sealed record ContractTest(string Slice, string Method, string Listener, string Message, IReadOnlyList<string> Unvalued)
+{
+    /// <summary>Whether the test reads the sample as the listener would (<c>ReadRawMessageAsync&lt;T&gt;()</c>), which its transport supports.</summary>
+    public bool ReadsAsTheListener { get; init; }
+}
 
 /// <summary>What <see cref="PendingSpecScaffolder.Plan"/> decided, before anything touches the disk (GH-6009).</summary>
 /// <param name="SpecsDirectory">The spec project's directory, as a full path.</param>
@@ -147,7 +151,8 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                     spec.SendsFailTo is { } destination
                         ? $"pending specification '{spec.Identity}': every send to {destination} fails (SimulateSendFailures in InitializeAsync, RestoreSends in DisposeAsync), " +
                           $"so its sending failure rules decide what happens -- {string.Join(" ", spec.SendingFailureRules.Select(x => x.TrimEnd('.') + "."))} " +
-                          "Assert what they cause; the durable outbox stays the application's choice."
+                          "Assert what they cause; ThenSendAttempts and ThenNoOutgoingEnvelopesFor check the sends and the outbox, " +
+                          "and the durable outbox stays the application's choice."
                     : spec.Refusal is not null && spec.RecordsNothing
                         ? $"pending specification '{spec.Identity}' for the declared refusal \"{spec.Refusal}\", which records nothing: only an automation issues the command."
                     : spec.Refusal is not null ? $"pending specification '{spec.Identity}' for the declared refusal \"{spec.Refusal}\"."
@@ -222,7 +227,9 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
             {
                 notices.Add(new ScaffoldNotice(ScaffoldNoticeKind.Wrote, contract.Slice,
                         $"pending raw-JSON contract test {contract.Method}: {contract.Listener} reads each message as {contract.Message} " +
-                        "(ReceiveRawJson<T>()), so the test reads a literal sample through the listener's own serializer. " +
+                        (contract.ReadsAsTheListener
+                            ? "(ReceiveRawJson<T>()), so the test reads a literal sample as the listener would, with ReadRawMessageAsync<T>(). "
+                            : "(ReceiveRawJson<T>()), so the test reads a literal sample with the endpoint's serializer: its transport cannot read a raw payload as its listener would yet. ") +
                         (contract.Unvalued.Count == 0
                             ? "The sample is the model's example: check it is what the other system sends, then remove Skip."
                             : $"The model's examples give no value for {string.Join(", ", contract.Unvalued)}: write what the other system sends, then remove Skip."),
@@ -601,7 +608,11 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                 .Select(x => x.Name).Distinct(StringComparer.Ordinal).ToList();
             var route = destination.First();
             failures.Add(new EmlangSpecWriter.DeliveryFailure(messages, destination.Key.ToString(), FieldFor(route.EndpointName, request.Model),
-                route.Rules));
+                route.Rules)
+            {
+                SendAttempts = route.SendAttempts,
+                MessageStore = request.Store is not null
+            });
         }
 
         return failures;

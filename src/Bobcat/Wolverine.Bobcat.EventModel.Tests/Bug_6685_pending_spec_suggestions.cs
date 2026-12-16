@@ -93,10 +93,17 @@ public class Bug_6685_pending_spec_suggestions : IDisposable
         };
     }
 
-    private static SendingFailureRoute reminderRoute(bool own = true)
-        => new(typeof(SendReminder).FullName!, new Uri(Reminders), "reminders", own, [RetryThenDiscard]);
+    private static SendingFailureRoute reminderRoute(bool own = true, int? attempts = 2)
+        => new(typeof(SendReminder).FullName!, new Uri(Reminders), "reminders", own, [RetryThenDiscard]) { SendAttempts = attempts };
 
-    private static RawJsonListener stockListener() => new(typeof(ExternalStockReported).FullName!, new Uri(Stock), "Stock system");
+    // A Kafka topic reads a raw payload as its listener would; the TCP transport cannot yet
+    private const string KafkaStock = "kafka://topic/stock";
+
+    private static RawJsonListener stockListener(bool supported = true)
+        => new(typeof(ExternalStockReported).FullName!, new Uri(supported ? KafkaStock : Stock), "Stock system")
+        {
+            SupportsRawMessageReading = supported
+        };
 
     private static string fileOf(PendingSpecPlan plan, string path) => plan.Files.Single(x => x.Path == path).Content;
 
@@ -122,12 +129,13 @@ public class Bug_6685_pending_spec_suggestions : IDisposable
             namespace Clinic.Specs.Givens;
 
             /// <summary>
-            /// The shared Given vocabulary of a Basket's stream: one partial event per event it holds, which a
+            /// The shared Given vocabulary of the Basket stream: one partial event per event it holds, which a
             /// specification extends with .With(...). The GivenEvents call stays in the specification, so the Event Model sees it there
             /// </summary>
             public static class BasketEvents
             {
-                public static Specified<BasketCreated> Created(Guid basket) => Specifications.Specify<BasketCreated>().With(x => x.BasketId, basket);
+                public static Specified<BasketCreated> Created(Guid basket)
+                    => Specifications.Specify<BasketCreated>().With(x => x.BasketId, basket);
 
                 public static Specified<ItemPutInBasket> PutItemInBasket(Guid basket)
                     => Specifications.Specify<ItemPutInBasket>().With(x => x.BasketId, basket);
@@ -308,7 +316,6 @@ public class Bug_6685_pending_spec_suggestions : IDisposable
                 public async Task send_reminder_cannot_be_delivered()
                 {
                     // TODO: assert what the rules cause once delivery fails -- the events or messages they record, or nothing at all
-                    // TODO: ThenSendAttempts(Reminders, ...) and ThenOutboxIsEmpty() once WolverineFx.Bobcat has them (wolverine#6688)
 
                     var theAppointment = Guid.CreateVersion7();
 
@@ -317,6 +324,9 @@ public class Bug_6685_pending_spec_suggestions : IDisposable
                     await WhenReceived(Specify<CancelAppointment>());
 
                     ThenEvents(typeof(AppointmentCancelled));
+
+                    await ThenSendAttempts(Reminders, 2);
+                    await ThenNoOutgoingEnvelopesFor(Reminders);
                 }
             }
 
@@ -327,6 +337,17 @@ public class Bug_6685_pending_spec_suggestions : IDisposable
         spec.SendingFailureRules.ShouldBe([RetryThenDiscard]);
 
         fileOf(plan, EmlangSpecWriter.GlobalUsingsFile).ShouldContain("global using Wolverine.Tracking;\n");
+    }
+
+    [Fact]
+    public void rules_that_never_give_up_leave_the_send_attempts_to_the_developer()
+    {
+        var plan = PendingSpecScaffolder.Plan(requestFor(cancellations, routes: [reminderRoute(attempts: null)]));
+
+        var code = fileOf(plan, "Scheduling/CancelAppointmentDeliveryFailure.cs");
+        code.ShouldNotContain("await ThenSendAttempts(");
+        code.ShouldNotContain("await ThenNoOutgoingEnvelopesFor(");
+        code.ShouldContain("// endpoint's circuit breaker decides: assert what you expect with ThenSendAttempts(Reminders, ...)");
     }
 
     [Fact]
@@ -378,7 +399,7 @@ public class Bug_6685_pending_spec_suggestions : IDisposable
         contracts.ShouldContain(
             """
                 [Fact(Skip = "Pending: check the sample is what the Stock system sends, then remove Skip")]
-                public void the_stock_system_sends_external_stock_reported()
+                public async Task the_stock_system_sends_external_stock_reported()
                 {
                     const string sent = \"\"\"
                         {
@@ -387,22 +408,35 @@ public class Bug_6685_pending_spec_suggestions : IDisposable
                         }
                         \"\"\";
 
-                    var received = Assert.IsType<ExternalStockReported>(ReadAsTheListenerDoes("tcp://localhost:2686/", sent));
+                    var received = await Listener("kafka://topic/stock").ReadRawMessageAsync<ExternalStockReported>(sent);
 
                     Assert.Equal(Guid.Parse("0b8d2f3e-6a51-4c8e-9a47-1f2d3c4b5a69"), received.StockedProductId);
                     Assert.Equal(5, received.Quantity);
                 }
             """.Replace("\\\"", "\""));
         contracts.ShouldContain("[Collection(\"Clinic\")]");
-        contracts.ShouldContain("// TODO: read with the endpoint's ReadRawMessageAsync<T>(json), through the listener's own envelope mapper, once");
-        contracts.ShouldContain("var serializer = endpoint.DefaultSerializer ?? runtime.Options.DetermineSerializer(envelope);");
+        contracts.ShouldContain("private Endpoint Listener(string uri)");
+        contracts.ShouldNotContain("ReadWithTheEndpointsSerializer");
 
         var contract = plan.Contracts.ShouldHaveSingleItem();
         contract.Slice.ShouldBe("StockReport");
         contract.Method.ShouldBe("the_stock_system_sends_external_stock_reported");
-        contract.Listener.ShouldBe(Stock);
+        contract.Listener.ShouldBe(KafkaStock);
         contract.Message.ShouldBe(nameof(ExternalStockReported));
         contract.Unvalued.ShouldBeEmpty();
+        contract.ReadsAsTheListener.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void a_transport_that_cannot_read_raw_payloads_yet_keeps_its_contract_test_with_a_todo()
+    {
+        var plan = PendingSpecScaffolder.Plan(requestFor(m => stockReports(m), listeners: [stockListener(supported: false)]));
+
+        var contracts = fileOf(plan, PendingSpecScaffolder.ContractsFile);
+        contracts.ShouldContain("public void the_stock_system_sends_external_stock_reported()");
+        contracts.ShouldContain("// TODO: tcp endpoints cannot read a raw payload as their listener would yet (ReadRawMessageAsync reads");
+        contracts.ShouldContain("var received = Assert.IsType<ExternalStockReported>(ReadWithTheEndpointsSerializer(\"tcp://localhost:2686/\", sent));");
+        contracts.ShouldContain("var serializer = endpoint.DefaultSerializer ?? runtime.Options.DetermineSerializer(envelope);");
     }
 
     [Fact]
@@ -434,6 +468,8 @@ public class Bug_6685_pending_spec_suggestions : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path,
             """
+            using Wolverine.Configuration;
+
             namespace Clinic.Specs.Contracts;
 
             [Collection("Clinic")]
@@ -444,7 +480,7 @@ public class Bug_6685_pending_spec_suggestions : IDisposable
                 {
                 }
 
-                private object ReadAsTheListenerDoes(string uri, string json) => throw new NotImplementedException();
+                private Endpoint Listener(string uri) => throw new NotImplementedException();
             }
 
             """);
@@ -453,9 +489,9 @@ public class Bug_6685_pending_spec_suggestions : IDisposable
 
         var merged = File.ReadAllText(path);
         merged.ShouldContain("public void the_pricing_system_sends_a_price()");
-        merged.ShouldContain("public void the_stock_system_sends_external_stock_reported()");
-        merged.ShouldContain("private object ReadAsTheListenerDoes(string uri, string json) => throw new NotImplementedException();");
-        merged.Split("ReadAsTheListenerDoes(string").Length.ShouldBe(2);
+        merged.ShouldContain("public async Task the_stock_system_sends_external_stock_reported()");
+        merged.ShouldContain("private Endpoint Listener(string uri) => throw new NotImplementedException();");
+        merged.Split("Endpoint Listener(string").Length.ShouldBe(2);
 
         result.Notices.ShouldContain(x => x.Message.StartsWith("pending raw-JSON contract test the_stock_system_sends_external_stock_reported",
             StringComparison.Ordinal));

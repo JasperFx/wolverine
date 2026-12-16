@@ -18,8 +18,9 @@ namespace Wolverine.Bobcat.EventModel;
 /// model's example values where it gives them and a TODO where it does not, and reads it the way the listener does.
 /// </summary>
 /// <remarks>
-/// Wolverine has no public way yet to push a raw record through a listener's own mapper (wolverine#6688), so the tests
-/// share a helper that does what the listener does: the endpoint's message type, read by the endpoint's serializer.
+/// Each test reads the sample with the endpoint's <c>ReadRawMessageAsync&lt;T&gt;()</c> (GH-6688), through the listener's own
+/// envelope mapper. An endpoint whose transport cannot read a raw payload that way yet keeps its test, which then reads the
+/// sample with the endpoint's message type and serializer, with a TODO saying why.
 /// </remarks>
 internal static class RawJsonContractWriter
 {
@@ -30,6 +31,7 @@ internal static class RawJsonContractWriter
     {
         var tests = new List<ContractTest>();
         var blocks = new List<string>();
+        var fallback = false;
         var methods = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var slice in slices.Where(x => x.Pattern == SlicePattern.Translation))
@@ -45,8 +47,12 @@ internal static class RawJsonContractWriter
             for (var i = 2; !methods.Add(method); i++) method = EmlangSpecWriter.MethodName($"{method} {i}");
 
             var (block, unvalued) = test(slice, message, type, listener, system, method);
+            fallback |= !listener.SupportsRawMessageReading;
             blocks.Add(block);
-            tests.Add(new ContractTest(slice.Name, method, listener.Uri.ToString(), message.Name, unvalued));
+            tests.Add(new ContractTest(slice.Name, method, listener.Uri.ToString(), message.Name, unvalued)
+            {
+                ReadsAsTheListener = listener.SupportsRawMessageReading
+            });
         }
 
         if (tests.Count == 0) return new Planned([], null);
@@ -54,35 +60,47 @@ internal static class RawJsonContractWriter
         var modelName = CSharpModelWriter.Identifiers.Sanitize(request.Model.Name);
         if (modelName.Length == 0) modelName = "Imported";
 
-        return new Planned(tests, new GeneratedFile(PendingSpecScaffolder.ContractsFile, file(specsNamespace, modelName, blocks)));
+        return new Planned(tests, new GeneratedFile(PendingSpecScaffolder.ContractsFile, file(specsNamespace, modelName, blocks, fallback)));
     }
 
-    private static string file(string specsNamespace, string modelName, IReadOnlyList<string> blocks)
+    private static string file(string specsNamespace, string modelName, IReadOnlyList<string> blocks, bool fallback)
     {
         var builder = new StringBuilder();
-        builder.Append("using System.Text;\n");
+        if (fallback) builder.Append("using System.Text;\n");
         builder.Append("using Microsoft.Extensions.DependencyInjection;\n");
-        builder.Append("using Wolverine;\n");
+        if (fallback) builder.Append("using Wolverine;\n");
+        builder.Append("using Wolverine.Configuration;\n");
         builder.Append("using Wolverine.Runtime;\n\n");
         builder.Append($"namespace {specsNamespace}.Contracts;\n\n");
         builder.Append("// The contracts with the systems that send this application raw JSON: each sample is what the system puts on\n");
         builder.Append("// the wire, and each test reads it the way the listener does, as the type its ReceiveRawJson<T>() names\n");
         builder.Append($"[Collection(\"{modelName}\")]\n");
         builder.Append("public class raw_json_contracts(AppFixture app)\n{\n");
-        foreach (var block in blocks)
+        for (var i = 0; i < blocks.Count; i++)
         {
-            builder.Append(block);
-            builder.Append('\n');
+            if (i > 0) builder.Append('\n');
+            builder.Append(blocks[i]);
         }
 
+        // The listener's own reader (GH-6688)
+        builder.Append('\n');
         builder.Append("""
-                           // TODO: read with the endpoint's ReadRawMessageAsync<T>(json), through the listener's own envelope mapper, once
-                           // Wolverine has it (wolverine#6688). Until then: the endpoint's message type, read by the endpoint's serializer
-                           private object ReadAsTheListenerDoes(string uri, string json)
+                           private Endpoint Listener(string uri)
+                               => app.Host.Services.GetRequiredService<IWolverineRuntime>().Endpoints.EndpointFor(new Uri(uri))
+                                  ?? throw new InvalidOperationException($"No listener is configured at {uri}");
+
+                       """);
+
+        if (fallback)
+        {
+            builder.Append('\n');
+            builder.Append("""
+                           // For a transport that cannot read a raw payload as its listener would yet: the endpoint's message type,
+                           // read by the endpoint's serializer, which is what ReceiveRawJson<T>() does without the transport's own mapper
+                           private object ReadWithTheEndpointsSerializer(string uri, string json)
                            {
                                var runtime = app.Host.Services.GetRequiredService<IWolverineRuntime>();
-                               var endpoint = runtime.Endpoints.EndpointFor(new Uri(uri))
-                                              ?? throw new InvalidOperationException($"No listener is configured at {uri}");
+                               var endpoint = Listener(uri);
 
                                var messageType = endpoint.MessageType
                                                  ?? throw new InvalidOperationException($"{uri} has no default incoming message type (ReceiveRawJson<T>())");
@@ -94,6 +112,8 @@ internal static class RawJsonContractWriter
                            }
 
                        """);
+        }
+
         builder.Append("}\n");
         return builder.ToString();
     }
@@ -134,12 +154,19 @@ internal static class RawJsonContractWriter
         }
 
         var who = system is null ? "the other system" : $"the {system}";
+        var supported = listener.SupportsRawMessageReading;
         var lines = new List<string>
         {
             $"    [Fact(Skip = \"Pending: check the sample is what {who} sends, then remove Skip\")]",
-            $"    public void {method}()",
+            $"    public {(supported ? "async Task" : "void")} {method}()",
             "    {"
         };
+
+        if (!supported)
+        {
+            lines.Add($"        // TODO: {listener.Uri.Scheme} endpoints cannot read a raw payload as their listener would yet (ReadRawMessageAsync reads");
+            lines.Add("        // Kafka, RabbitMQ, Azure Service Bus, Amazon SQS and NATS), so this reads it with the endpoint's serializer");
+        }
 
         if (unvalued.Count > 0)
         {
@@ -152,7 +179,9 @@ internal static class RawJsonContractWriter
         lines.Add("            }");
         lines.Add("            \"\"\";");
         lines.Add("");
-        lines.Add($"        var received = Assert.IsType<{message.Name}>(ReadAsTheListenerDoes({quote(listener.Uri.ToString())}, sent));");
+        lines.Add(supported
+            ? $"        var received = await Listener({quote(listener.Uri.ToString())}).ReadRawMessageAsync<{message.Name}>(sent);"
+            : $"        var received = Assert.IsType<{message.Name}>(ReadWithTheEndpointsSerializer({quote(listener.Uri.ToString())}, sent));");
         lines.Add("");
         if (asserts.Count == 0)
         {

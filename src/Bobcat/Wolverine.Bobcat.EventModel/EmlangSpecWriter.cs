@@ -266,7 +266,14 @@ public static class EmlangSpecWriter
     /// <param name="Destination">The endpoint's address, as the stubbed transport knows it.</param>
     /// <param name="Field">The name of the static field holding the address in the specification class.</param>
     /// <param name="Rules">Each rule, one line each: the endpoint's own first, then the global ones.</param>
-    public sealed record DeliveryFailure(IReadOnlyList<string> Messages, string Destination, string Field, IReadOnlyList<string> Rules);
+    public sealed record DeliveryFailure(IReadOnlyList<string> Messages, string Destination, string Field, IReadOnlyList<string> Rules)
+    {
+        /// <summary>How many sends the rules make before they give up, when they do; null when they never stop or match no failure.</summary>
+        public int? SendAttempts { get; init; }
+
+        /// <summary>Whether the application keeps a message store, so the specification can check its outbox.</summary>
+        public bool MessageStore { get; init; }
+    }
 
     /// <summary>
     /// What turns the writer to pending skeletons (GH-6009): the scenarios, the namespaces their types are in, the
@@ -568,8 +575,7 @@ public static class EmlangSpecWriter
 
         var notes = new List<string>
         {
-            $"TODO: assert what the rules cause once delivery fails -- the events or messages they record, or nothing at all",
-            $"TODO: ThenSendAttempts({failure.Field}, ...) and ThenOutboxIsEmpty() once WolverineFx.Bobcat has them (wolverine#6688)"
+            "TODO: assert what the rules cause once delivery fails -- the events or messages they record, or nothing at all"
         };
         if (success.Note is { Length: > 0 } note) notes.Add(note);
 
@@ -582,6 +588,23 @@ public static class EmlangSpecWriter
             Status = ScenarioStatus.Pending
         };
         var test = new TestWriter(context, slice, scenario, null, undecided: true).Write();
+
+        // How many sends the rules make, and that nothing is left waiting to go there (WolverineFx.Bobcat, GH-6688)
+        var delivery = new List<string> { "" };
+        if (failure.SendAttempts is { } attempts)
+        {
+            delivery.Add($"await ThenSendAttempts({failure.Field}, {attempts});");
+            delivery.Add(failure.MessageStore
+                ? $"await ThenNoOutgoingEnvelopesFor({failure.Field});"
+                : "// The application keeps no message store, so there is no outbox to check");
+        }
+        else
+        {
+            delivery.Add("// TODO: the rules never stop retrying a send that fails like this, or match none of its failures, so the");
+            delivery.Add($"// endpoint's circuit breaker decides: assert what you expect with ThenSendAttempts({failure.Field}, ...)");
+        }
+
+        test = test with { Lines = [..test.Lines, ..delivery] };
 
         using var writer = new SourceWriter();
         var messages = OxfordList(failure.Messages);

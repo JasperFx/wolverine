@@ -1751,18 +1751,25 @@ public class dispatch_box_delivery_failure_specs(AppFixture app) : ShopFloorSpec
     public async Task box_shipped_cannot_be_delivered()
     {
         // TODO: assert what the rules cause once delivery fails -- the events or messages they record, or nothing at all
-        // TODO: ThenSendAttempts(Courier, ...) and ThenOutboxIsEmpty() once WolverineFx.Bobcat has them (wolverine#6688)
 
         await WhenReceived(Specify<BoxSealed>());
 
         ThenCaused<BoxDispatched>();
         ThenMessageSent<DispatchBox>();
+
+        await ThenSendAttempts(Courier, 3);
+        await ThenNoOutgoingEnvelopesFor(Courier);
     }
 }
 ```
 
 It keeps the success's outcomes, except the messages that can't be delivered, and leaves what the rules cause, such as
-the event a `CustomAction` records, as the TODO. The report names each rule and the API. The scaffold reads the rules
+the event a `CustomAction` records, as the TODO. Then it checks the delivery itself with WolverineFx.Bobcat's
+[delivery steps](/guide/testing-with-bobcat): `ThenSendAttempts(uri, n)`, where `n` is the send attempt on which the
+rules stop retrying (discard, move to the error queue, run a custom action), and `ThenNoOutgoingEnvelopesFor(uri)`, so
+nothing is left in the outbox for that endpoint. When the rules never stop retrying, or match none of the failures a
+stubbed send raises, the endpoint's circuit breaker decides, so the count is a TODO instead; and an application with no
+message store has no outbox to check, which a comment says. The report names each rule and the API. The scaffold reads the rules
 the way `describe` lists them, from the host it builds and never starts, for every endpoint a message the model
 publishes is explicitly routed to (`PublishMessage<T>().To...()`). Nothing it writes turns on the durable outbox: the
 rules run in whatever sending agent the endpoint has, and whether it's durable is still your choice.
@@ -1777,7 +1784,7 @@ sample JSON a literal in the test so the test documents the contract too:
 
 ```csharp
 [Fact(Skip = "Pending: check the sample is what the Kitchen sends, then remove Skip")]
-public void the_kitchen_sends_recipe_stock_reported()
+public async Task the_kitchen_sends_recipe_stock_reported()
 {
     const string sent = """
         {
@@ -1786,7 +1793,7 @@ public void the_kitchen_sends_recipe_stock_reported()
         }
         """;
 
-    var received = Assert.IsType<RecipeStockReported>(ReadAsTheListenerDoes("tcp://localhost:5996/", sent));
+    var received = await Listener("kafka://topic/recipe-stock").ReadRawMessageAsync<RecipeStockReported>(sent);
 
     Assert.Equal(Guid.Parse("0b8d2f3e-6a51-4c8e-9a47-1f2d3c4b5a69"), received.RecipeId);
     Assert.Equal(5, received.Portions);
@@ -1795,11 +1802,14 @@ public void the_kitchen_sends_recipe_stock_reported()
 
 The sample is built from the model's example values for the message, in camel case as Wolverine's default
 System.Text.Json serializer reads them. A member the examples give no value gets its type's default and a
-`// TODO: what the Kitchen sends for ...` line, and with no values at all the assertions are a TODO. The class's
-`ReadAsTheListenerDoes` reads the sample from the running test host the way the listener does: the endpoint's message
-type, through the endpoint's serializer. Until the endpoint's own `ReadRawMessageAsync<T>()` reader is in
-(wolverine#6688), that helper does those two steps itself, with a TODO to switch. The file is written once, and a later
-run adds the tests of new translations to it.
+`// TODO: what the Kitchen sends for ...` line, and with no values at all the assertions are a TODO. The test reads the
+sample from the running test host with the listener endpoint's `ReadRawMessageAsync<T>()`, through the endpoint's own
+envelope mapper, exactly as the listener would (see [reading a raw message as the listener would](/guide/messaging/transports/kafka#reading-a-raw-message-as-the-listener-would)).
+Kafka, RabbitMQ, Azure Service Bus, Amazon SQS and NATS endpoints read raw payloads that way. A listener on any other
+transport keeps its contract test, which then reads the sample with the endpoint's message type and serializer, with a
+TODO saying raw reading isn't supported there yet. To take a sample on through the handler as well, act with
+`WhenReceivedRaw(uri, json)` in a specification. The file is written once, and a later run adds the tests of new
+translations to it.
 
 ## Writing Specifications from a Board <Badge type="tip" text="7.0" />
 

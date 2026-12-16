@@ -290,7 +290,7 @@ internal sealed class GivenVocabulary
             var builder = new StringBuilder();
             builder.Append($"namespace {specsNamespace}.{Folder};\n\n");
             builder.Append("/// <summary>\n");
-            builder.Append($"/// The shared Given vocabulary of a {aggregate.Name}'s stream: one partial event per event it holds, which a\n");
+            builder.Append($"/// The shared Given vocabulary of the {aggregate.Name} stream: one partial event per event it holds, which a\n");
             builder.Append("/// specification extends with .With(...). The GivenEvents call stays in the specification, so the Event Model sees it there\n");
             builder.Append("/// </summary>\n");
             builder.Append($"public static class {aggregate.ClassName}\n{{\n");
@@ -315,12 +315,12 @@ internal sealed class GivenVocabulary
     {
         var head = $"public static Specified<{factory.Event}> {factory.Method}";
         var body = $"Specifications.Specify<{factory.Event}>()";
-        if (factory.Member is null || factory.MemberType is null) return $"{head}() => {body};";
+        var (signature, expression) = factory.Member is null || factory.MemberType is null
+            ? ($"{head}()", body)
+            : ($"{head}({factory.MemberType} {parameter})", $"{body}.With(x => x.{factory.Member}, {parameter})");
 
-        var oneLine = $"{head}({factory.MemberType} {parameter}) => {body}.With(x => x.{factory.Member}, {parameter});";
-        return oneLine.Length + 4 <= EmlangSpecWriter.MaxLineLength
-            ? oneLine
-            : $"{head}({factory.MemberType} {parameter})\n        => {body}.With(x => x.{factory.Member}, {parameter});";
+        var oneLine = $"{signature} => {expression};";
+        return oneLine.Length + 4 <= EmlangSpecWriter.MaxLineLength ? oneLine : $"{signature}\n        => {expression};";
     }
 
     /// <summary>The factory's parameter: the aggregate in camel case, escaped where it is a keyword (<c>@event</c>).</summary>

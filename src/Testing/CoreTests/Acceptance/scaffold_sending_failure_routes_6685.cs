@@ -50,6 +50,25 @@ public class scaffold_sending_failure_routes_6685
         rule.ShouldStartWith("Exception is System.TimeoutException: send attempt 1: ");
         rule.ShouldContain("send attempt 2: ");
         rule.ShouldEndWith("after that: move to error queue");
+
+        // A SimulatedSendFailureException is no TimeoutException, so no rule takes it: the circuit breaker decides
+        route.SendAttempts.ShouldBeNull();
+    }
+
+    [Fact]
+    public void the_send_attempts_are_the_one_on_which_the_rules_stop_retrying()
+    {
+        using var host = unstarted(opts =>
+        {
+            opts.PublishMessage<ParcelShipped6685>().ToPort(CourierPort)
+                .ConfigureSending(sending => sending.OnException<Exception>()
+                    .RetryWithCooldown(100.Milliseconds(), 250.Milliseconds(), 500.Milliseconds())
+                    .Then.CustomAction((_, _, _) => ValueTask.CompletedTask, "Record the failed delivery"));
+        });
+
+        // Three retries, then the custom action on the fourth failed send
+        ScaffoldCommand.SendingFailureRoutesOf(host.GetRuntime(), [typeof(ParcelShipped6685)]).ShouldHaveSingleItem()
+            .SendAttempts.ShouldBe(4);
     }
 
     [Fact]
@@ -65,6 +84,7 @@ public class scaffold_sending_failure_routes_6685
 
         route.OwnRules.ShouldBeFalse();
         route.Rules.ShouldHaveSingleItem().ShouldBe("Globally, Exception is System.TimeoutException: send attempt 1: Discard the message; after that: move to error queue");
+        route.SendAttempts.ShouldBeNull();
     }
 
     [Fact]
@@ -104,6 +124,9 @@ public class scaffold_sending_failure_routes_6685
         listener.MessageType.ShouldBe(typeof(StockReported6685).FullName);
         listener.Uri.ShouldBe(TcpEndpoint.ToUri(KitchenPort));
         listener.ExternalSystem.ShouldBe("Kitchen");
+
+        // The TCP transport cannot read a raw payload as its listener would (GH-6688)
+        listener.SupportsRawMessageReading.ShouldBeFalse();
     }
 }
 

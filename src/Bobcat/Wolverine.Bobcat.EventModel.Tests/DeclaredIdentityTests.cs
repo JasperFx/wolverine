@@ -56,7 +56,9 @@ public class DeclaredIdentityTests
         var code = generate(EventModelersJsonReader.Read(ValuelessConfig));
 
         code.ShouldContain("var theAuthorityLimit = Guid.CreateVersion7();");
-        code.ShouldContain("Specify<LimitRequested>().With(x => x.AuthorityLimitId, theAuthorityLimit)");
+        // GH-6685: the given sets the identity through its Given factory
+        code.ShouldContain("RequestedLimit(theAuthorityLimit)");
+        code.ShouldContain("Specifications.Specify<LimitRequested>().With(x => x.AuthorityLimitId, authorityLimit)");
         // GH-6669: the export's chapter GrantLimit is the namespace Limits.Specs.GrantLimit, so the command is named through global::
         EmlangSpecWriterTests.unindented(code).ShouldContain(EmlangSpecWriterTests.unindented("""
             Specify<global::Limits.GrantLimit.GrantLimit>()

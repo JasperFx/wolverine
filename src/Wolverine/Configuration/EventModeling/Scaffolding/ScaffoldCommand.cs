@@ -8,7 +8,9 @@ using JasperFx.Descriptors;
 using JasperFx.Events.EventModeling;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Wolverine.ErrorHandling;
 using Wolverine.Runtime;
+using Wolverine.Tracking;
 
 namespace Wolverine.Configuration.EventModeling.Scaffolding;
 
@@ -568,12 +570,43 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                 if (own is not null) rules.AddRange(WolverineSystemPart.SendingFailureLines(own));
                 if (global is not null) rules.AddRange(WolverineSystemPart.SendingFailureLines(global).Select(x => "Globally, " + x));
 
+                var combined = own is null ? global! : global is null ? own : own.CombineWith(global);
+                var attempts = SendAttemptsWhenEverySendFails(combined, endpoint.Uri);
+
                 routes.AddRange(published.Select(type =>
-                    new SendingFailureRoute(type.FullName ?? type.Name, endpoint.Uri, endpoint.EndpointName, own is not null, rules)));
+                    new SendingFailureRoute(type.FullName ?? type.Name, endpoint.Uri, endpoint.EndpointName, own is not null, rules)
+                    {
+                        SendAttempts = attempts
+                    }));
             }
         }
 
         return routes;
+    }
+
+    /// <summary>
+    ///     GH-6685. How many sends of one message the rules make when every send fails, as a stubbed endpoint's
+    ///     <c>SimulateSendFailures</c> makes them: the attempt whose continuation is anything but another try. Null when a
+    ///     failure matches no rule, or the rules keep retrying.
+    /// </summary>
+    internal static int? SendAttemptsWhenEverySendFails(SendingFailurePolicies policies, Uri destination)
+    {
+        var exception = new SimulatedSendFailureException(destination);
+        for (var attempt = 1; attempt <= 25; attempt++)
+        {
+            var envelope = new Envelope { Destination = destination, SendAttempts = attempt };
+            switch (policies.DetermineAction(exception, envelope))
+            {
+                case null:
+                    return null;
+                case RetryInlineContinuation or ScheduledRetryContinuation or RequeueContinuation:
+                    continue;
+                default:
+                    return attempt;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -591,7 +624,10 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
             foreach (var endpoint in transport.Endpoints())
             {
                 if (!endpoint.IsListener || endpoint.MessageType is not { } type) continue;
-                listeners.Add(new RawJsonListener(type.FullName ?? type.Name, endpoint.Uri, endpoint.ExternalSystemName));
+                listeners.Add(new RawJsonListener(type.FullName ?? type.Name, endpoint.Uri, endpoint.ExternalSystemName)
+                {
+                    SupportsRawMessageReading = endpoint.SupportsRawMessageReading
+                });
             }
         }
 

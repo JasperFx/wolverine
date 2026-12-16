@@ -104,13 +104,28 @@ public sealed class PendingSpecRequest
 /// <param name="EndpointName">The endpoint's name.</param>
 /// <param name="OwnRules">Whether the endpoint has rules of its own (<c>ConfigureSending(...)</c>); else only the global ones apply.</param>
 /// <param name="Rules">Each rule as one line, the endpoint's own first: what it matches, then what each send attempt does.</param>
-public sealed record SendingFailureRoute(string MessageType, Uri Destination, string EndpointName, bool OwnRules, IReadOnlyList<string> Rules);
+public sealed record SendingFailureRoute(string MessageType, Uri Destination, string EndpointName, bool OwnRules, IReadOnlyList<string> Rules)
+{
+    /// <summary>
+    ///     How many times a message is sent there, in all, when every send fails: the attempt on which the rules stop
+    ///     retrying (discard it, move it to the error queue, run a custom action). Null when the rules never stop, or a
+    ///     failed send matches none of them, which leaves it to the endpoint's circuit breaker.
+    /// </summary>
+    public int? SendAttempts { get; init; }
+}
 
 /// <summary>GH-6685. A listener that reads a raw message as <paramref name="MessageType" />.</summary>
 /// <param name="MessageType">The type the listener reads every message as, by its full name.</param>
 /// <param name="Uri">The listener's address.</param>
 /// <param name="ExternalSystem">The external system the listener is declared to receive from (<c>.ExternalSystem("...")</c>), if any.</param>
-public sealed record RawJsonListener(string MessageType, Uri Uri, string? ExternalSystem);
+public sealed record RawJsonListener(string MessageType, Uri Uri, string? ExternalSystem)
+{
+    /// <summary>
+    ///     Whether the endpoint reads a raw payload as its listener would (<c>Endpoint.ReadRawMessageAsync&lt;T&gt;()</c>,
+    ///     GH-6688): Kafka, RabbitMQ, Azure Service Bus, Amazon SQS and NATS do.
+    /// </summary>
+    public bool SupportsRawMessageReading { get; init; }
+}
 
 /// <summary>What <see cref="IPendingSpecScaffolder" /> wrote, or under a dry run would write (GH-6009).</summary>
 /// <param name="Files">Every file written or merged into, its path relative to the scaffold's output directory.</param>
