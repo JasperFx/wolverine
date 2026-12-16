@@ -48,7 +48,7 @@ partial class Build
     /// <summary>
     /// How many times <see cref="ComposeUp"/> will try `docker compose up -d` before giving up.
     /// </summary>
-    const int DockerComposeAttempts = 3;
+    const int DockerComposeAttempts = 6;
 
     /// <summary>
     /// Fires `docker compose up -d` for the services and returns as soon as the containers are
@@ -149,6 +149,13 @@ partial class Build
     /// just takes <see cref="DockerComposeAttempts"/> tries to get there, and the exception it throws
     /// carries the real reason either way. Each failed attempt logs the tool's own output, so the
     /// job log always says which it was instead of leaving the reader to infer it.</para>
+    ///
+    /// <para>On 2026-12-16 CICodegenDrift failed all three attempts in 16 seconds with
+    /// `failed to fetch oauth token: unexpected status from POST request to https://auth.docker.io/token: 429 Too Many Requests`
+    /// for both `postgres:17` and `rabbitmq:4-management`. GitHub-hosted runners share IPs, and
+    /// Docker Hub throttles anonymous token requests per IP in bursts, which outlasts the short
+    /// 5s/10s retry delays. The retries now back off exponentially over several minutes so a
+    /// throttled runner waits for the window to clear instead of reddening an unrelated PR.</para>
     /// </summary>
     void ComposeUp(string args, string serviceList)
     {
@@ -192,7 +199,7 @@ partial class Build
                 return;
             }
 
-            var delay = TimeSpan.FromSeconds(5 * attempt);
+            var delay = TimeSpan.FromSeconds(10 * Math.Pow(2, attempt - 1));
             Log.Warning(
                 "docker compose up failed for {Services} (attempt {Attempt} of {Attempts}), retrying in {Delay}s:{NewLine}{Output}",
                 serviceList, attempt, DockerComposeAttempts, delay.TotalSeconds, Environment.NewLine, output);
