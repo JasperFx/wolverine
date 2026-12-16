@@ -816,7 +816,7 @@ and its listener.
 | The endpoint's mode: `Durable`, `BufferedInMemory`, `Inline` (`NativeAck` reads as `Inline`, since the broker holds the delivery) | `Durability`: `Durable`, `Buffered`, `Inline` |
 | A durable sender with a message store, so `UseDurableOutbox()`, `opts.Policies.UseDurableOutboxOnAllSendingEndpoints()` or `UseDurableLocalQueues()` with persistence configured | sender `UsesOutbox` |
 | A durable listener with a message store: `UseDurableInbox()`, `opts.Policies.UseDurableInboxOnAllListeners()`, `UseDurableLocalQueues()` | listener `UsesInbox` |
-| `ProcessInline()` or `ProcessInParallelWithNativeAcks()` on a broker that delivers again what isn't acknowledged, so the listener acknowledges only after the handler is done (see the table below). Never a local queue or TCP | listener `AcknowledgesAfterHandling` |
+| `ProcessInline()` or `ProcessInParallelWithNativeAcks()` on a broker that delivers again what isn't acknowledged, so the listener acknowledges only after the handler is done, and a buffered listener that settles each message only once it is handled, which today is Kafka's (see the table below). Never a local queue or TCP | listener `AcknowledgesAfterHandling` |
 | `[Deduplicated]` on the handler, or `opts.Policies.RequireDeduplicationId(...)` with a filter that matches its handler: logical de-duplication by a business id, and nothing else | listener `Deduplicated` |
 | A durable sender (the outbox sends again what was not acknowledged); an inline sender with a sending failure rule that retries | sender `Redelivers` |
 | A durable or native-ack listener, or an error policy that retries or requeues the message (`RetryTimes`, `RetryWithCooldown`, `ScheduleRetry`, `Requeue`, `MaximumAttempts` above 1), on the chain or globally | listener `Redelivers` |
@@ -825,26 +825,32 @@ and its listener.
 | Any other listener | listener `Ordering = Unordered` |
 | A Kafka topic, which keys each record by the envelope's group id, and a partitioned topology (`PublishToPartitionedLocalMessaging`, `GlobalPartitioned`) | sender `Ordering = OrderedBy` with the partitioning rule's member, else `Unordered` |
 
-Which listeners acknowledge after handling, in `ProcessInline()` or native-ack mode:
+Which listeners acknowledge after handling. What decides is when the listener acknowledges, not its mode. An inline
+(`ProcessInline()`) or native-ack (`ProcessInParallelWithNativeAcks()`) listener acknowledges once the handler is done.
+A buffered listener (`BufferedInMemory()`) hands each message to an in-memory queue, and nearly every transport's
+buffered listener acknowledges it right there, on receipt: a crash then loses whatever is still in the buffer, because
+the broker has already forgotten it. Kafka's buffered listener is the exception: it settles a record only once its
+message is handled, so a crash leaves the unfinished records with the consumer group.
 
-| Transport | `AcknowledgesAfterHandling` |
-| --- | --- |
-| Kafka | yes: every `CommitOffsets(...)` mode commits only finished records, and the consumer group reads the rest again. Not a `TailFromLatest()` listener, nor one whose consumer options turn on Kafka's own auto-commit with automatic offset storage |
-| RabbitMQ | yes for a classic or quorum queue: Wolverine acks manually and RabbitMQ requeues what a closed channel left unacknowledged. Not a stream |
-| Azure Service Bus | yes: Wolverine receives in `PeekLock` mode, and a message whose lock runs out is delivered again |
-| Amazon SQS | yes: a message is deleted once it is handled, and reappears when its visibility timeout runs out |
-| NATS | yes with JetStream (explicit acks, redelivered after `AckWait`); no for core NATS |
-| Pulsar | yes on a persistent topic; no for `TailFromLatest()`, which reads through a `Reader` with no cursor |
-| GCP Pub/Sub | yes: a message comes back when its ack deadline passes |
-| Redis Streams | only with `EnableAutoClaim()`, since an unacknowledged entry comes back only through `XAUTOCLAIM` |
-| NServiceBus SQL Server and PostgreSQL interop queues | only with `ProcessInline().UseReceiveTransaction()`: the row stays in the table, locked, until the handler is done, and a failure or a crash rolls the receive back. Without it the listener pops the row with an autocommitted delete, so a crash mid-handler loses the message |
-| MassTransit PostgreSQL interop queues | yes: MassTransit leases what `fetch_messages` hands over and delivers it again once the lease (`LockDuration()`, 5 minutes by default) runs out |
-| Wolverine's own database queues (PostgreSQL, SQL Server, MySQL, Oracle, SQLite) | no: they are durable, where the pop moves the message into the inbox in the same transaction, or buffered, never inline |
-| Local queues, TCP, MQTT, SignalR and every other endpoint | no |
+| Transport | Inline or native ack | Buffered |
+| --- | --- | --- |
+| Kafka | yes: every `CommitOffsets(...)` mode commits only finished records, and the consumer group reads the rest again. Not a `TailFromLatest()` listener, nor one whose consumer options turn on Kafka's own auto-commit with automatic offset storage | yes, with the same exceptions: the committed offset never passes a record still in the buffer, so a crash hands it to the next consumer in the group |
+| RabbitMQ | yes for a classic or quorum queue: Wolverine acks manually and RabbitMQ requeues what a closed channel left unacknowledged. Not a stream | no: acked on receipt, so a crash loses what is in the buffer |
+| Azure Service Bus | yes: Wolverine receives in `PeekLock` mode, and a message whose lock runs out is delivered again | no: completed on receipt |
+| Amazon SQS | yes: a message is deleted once it is handled, and reappears when its visibility timeout runs out | no: deleted on receipt |
+| NATS | yes with JetStream (explicit acks, redelivered after `AckWait`); no for core NATS | no: JetStream acks on receipt, and core NATS never acknowledges anything |
+| Pulsar | yes on a persistent topic; no for `TailFromLatest()`, which reads through a `Reader` with no cursor | no: acknowledged on receipt |
+| GCP Pub/Sub | yes: a message comes back when its ack deadline passes | no: the subscriber callback answers `Ack` as soon as the message is queued |
+| Redis Streams | only with `EnableAutoClaim()`, since an unacknowledged entry comes back only through `XAUTOCLAIM` | no: `XACK`ed on receipt |
+| NServiceBus SQL Server and PostgreSQL interop queues | only with `ProcessInline().UseReceiveTransaction()`: the row stays in the table, locked, until the handler is done, and a failure or a crash rolls the receive back. Without it the listener pops the row with an autocommitted delete, so a crash mid-handler loses the message | no |
+| MassTransit PostgreSQL interop queues | yes: MassTransit leases what `fetch_messages` hands over and delivers it again once the lease (`LockDuration()`, 5 minutes by default) runs out | no: deleted on receipt |
+| Wolverine's own database queues (PostgreSQL, SQL Server, MySQL, Oracle, SQLite) | no: they are durable, where the pop moves the message into the inbox in the same transaction, or buffered, never inline | no |
+| Local queues, TCP, MQTT, SignalR and every other endpoint | no | no |
 
-A buffered listener acknowledges on receipt, so it never acknowledges after handling, whatever the broker. Whether an
-endpoint retries in the process (`Redelivers`) is a separate fact: a retry inside the process does nothing for a message
-a crash takes with it.
+JasperFx 3.29.1 reads `AcknowledgesAfterHandling` only on an inline listener, so until Wolverine moves to a JasperFx that
+honours it on a buffered one too (3.29.2), a buffered Kafka listener reports the flag but still infers as a lossy
+listener. Whether an endpoint retries in the process (`Redelivers`) is a separate fact: a retry inside the process does
+nothing for a message a crash takes with it.
 
 A durable endpoint in an application with no message persistence uses neither the outbox nor the inbox, and is reported
 that way. Only explicit de-duplication is reported as `Deduplicated`: `[Deduplicated]` on the handler, or
@@ -863,7 +869,7 @@ every one of them can hand it over twice. So:
 - the durable outbox, with the durable inbox or an acknowledging listener on the other end, gives `AtLeastOnce`, and
   de-duplication on every listener on top gives `EffectivelyOnce`;
 - an inline sender that does not redeliver, with listeners that don't retry and that nothing redelivers to (a buffered
-  listener, which acknowledges on receipt, or an inline one with no broker behind it), gives `AtMostOnce`;
+  listener that acknowledges on receipt, or an inline one with no broker behind it), gives `AtMostOnce`;
 - anything else gives `FireAndForget`, including the mixed case of an end that can lose the message on a route where
   another can deliver it twice: the outbox into an inline listener that nothing redelivers to, or an inline sender into
   the inbox or an acknowledging listener.
@@ -901,6 +907,32 @@ The buffered sender can lose the message and send it again, so it is the end the
 acknowledges after handling shows `acks after handling` on its line:
 `observed listener rabbitmq://queue/carts: Inline, no inbox, acks after handling, sequential`. `event-model` writes the observations and the inference on the model's `messages`
 array, and the Event Model canvas (event-model-vue 0.25) draws them as badges on each message card.
+
+A message the application only publishes is observed by its sending end alone <Badge type="tip" text="7.2" />. Which
+messages are observed: every message a handler here handles, every message a derived slice visibly publishes, every
+message a publishing rule names (`opts.PublishMessage<T>().To...()`, `opts.PublishMessage(typeof(T))`), and every message
+the declared Event Model names, with `model.Message<T>()` or as what a declared slice `Publishes<T>()`. So an integration
+contract routed like this, published from an `OutgoingMessages` and handled nowhere in the application, has its declared
+`AtLeastOnce` checked against the outbox:
+
+```cs
+opts.PublishMessage<RoomBookedV1>().ToKafkaTopic("room-booked").PublishRawJson().UseDurableOutbox();
+opts.MessagePartitioning.ByPropertyNamed(nameof(RoomBookedV1.BookingId));
+```
+
+```
+Messages (delivery and ordering: declared, then as built)
+  RoomBookedV1: AtLeastOnce, ordered by BookingId
+    inferred AtLeastOnce, ordered by BookingId
+    observed sender kafka://topic/room-booked: Durable, outbox, redelivers, ordered by BookingId
+```
+
+Before 7.2 it showed `nothing observed`. Keyed by a function instead, `ByMessage<RoomBookedV1>(x => x.BookingId.ToString())`,
+the sender reads `ordered by key`, since the member a function reads has no name, and a declared `OrderedBy(x => x.BookingId)`
+is not reported as a disagreement. A rule that names no type -- `PublishAllMessages()`, a namespace or an assembly --
+and a broker routing convention (`UseConventionalRouting()`) route the messages something else names, so a declared message
+they route is observed too. A declared message nothing routes and nothing handles still shows `nothing observed`. All of
+it works on a host that was never started.
 
 A message nobody declared is never a disagreement, but one case gets a question: a slice that appends events **and**
 publishes or sends a message with no declared delivery guarantee gets the standard `Question`, `Must CartPublished
@@ -1445,6 +1477,37 @@ This works when both handlers are methods of one class, too. Nothing is claimed 
 when `T`'s handler publishes the commands of several automations. A specification that acts by receiving `T` links
 to the automation, because no slice handles `T` as its command any more.
 
+The automation need not be named for its command <Badge type="tip" text="7.2" />. The command an automation issues is a
+join of its own, tried straight after the handler type and before the event it hears: the handler of `C` takes the
+automation's name, and then the automation claims the handler of each event it hears. That holds however the command
+decides -- against an aggregate with `Against<T>()`, through a DCB decider model with `Decides<T>().ByTag<TTag>(...)`, or by
+appending what it emits -- and for an automation that hears several events, which claims a handler of each:
+
+```cs
+// CheckedOutHandler.Handle(CheckedOut) issues SettleFolio; SettleFolioHandler.Handle(SettleFolio) decides
+model.Automation("FolioSettler")
+    .On<CheckedOut>()
+    .Command<SettleFolio>()
+    .Decides<SettlementDecision>().ByTag<BookingId>(nameof(SettleFolio.BookingId))
+    .Emits<FolioSettled>().TaggedBy<BookingId>();
+
+// AvailabilityMaintainerAutomationHandler handles both events; RollAvailabilityHandler decides
+model.Automation("AvailabilityMaintainer")
+    .On<BookingWindowExtended>()
+    .On<RoomAdded>()
+    .Command<RollAvailability>()
+    .Decides<RollAvailabilityDecision>().ByTag<RoomNumber>(nameof(RollAvailability.RoomNumber))
+    .Emits<AvailabilityRolled>().TaggedBy<RoomNumber>();
+```
+
+Before 7.2 the first of these gave the automation's name to `CheckedOutHandler`, left `SettleFolioHandler` as a stray
+`(no chapter)` slice named `SettleFolio`, and reported `SourceDisagreement: CommandType: ... claims CheckedOut; ... claims
+SettleFolio`. The second left both of its event handlers stray. Now each reads as the one slice the board declares, with
+the command's handler as its `handled by:` and the event handlers as its additional entry points, which is what
+`describe-event-model` shows straight after `scaffold` writes the two handlers. A command that two automations issue, or
+that a `Command<C>()` slice declared beside the automation handles, is left to the other joins: the scaffold writes its
+handler for that slice, not for the automation.
+
 A declared `Query<T>()` over HTTP also joins the GET at its route <Badge type="tip" text="7.2" />. `Query<CartItems>()` is
 named `GetCartItems`, and the endpoint `scaffold` writes for it is a GET at `/api/cart-items/{id}`, which Wolverine.HTTP
 derives as the slice `GET /api/cart-items/{id}`. What that GET returns may be a wrapper, `StreamAggregate<CartItems>`, so
@@ -1687,7 +1750,7 @@ in the JasperFx documentation). The lines it names:
 | `EffectivelyOnce` | an at-least-once listener that does not de-duplicate | `[Deduplicated]` on the handler, or `opts.Policies.RequireDeduplicationId(...)` |
 | `AtMostOnce` | a sender | `.SendInline()` on the subscriber rule (a local queue never sends inline) |
 | `AtMostOnce` | a durable listener | `.BufferedInMemory()`, which acknowledges on receipt, or `.ProcessInline()` where nothing redelivers to it |
-| `AtMostOnce` | a listener that acknowledges after handling | `.BufferedInMemory()` |
+| `AtMostOnce` | a listener that acknowledges after handling | `.BufferedInMemory()`; on Kafka, which commits only finished records in every mode, `.TailFromLatest()` |
 | `AtMostOnce` | a listener that retries | no error policy that retries or requeues the message |
 
 A declared `FireAndForget` never gets a notice: every configuration keeps it.

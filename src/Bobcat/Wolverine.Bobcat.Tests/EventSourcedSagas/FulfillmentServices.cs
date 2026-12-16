@@ -4,6 +4,7 @@ using Bobcat.Xunit;
 using Bobcat.CritterStack;
 using EventSourcedSagas.Fulfillment;
 using EventSourcedSagas.GiftCards;
+using EventSourcedSagas.Mistakes;
 using EventSourcedSagas.Returns;
 using EventSourcedSagas.Support;
 using Fisher;
@@ -25,7 +26,7 @@ using Wolverine.Runtime;
 namespace EventSourcedSagas.Specs;
 
 /// <summary>
-/// The "fulfillment" service: the OrderFulfillment, SupportTicket and ReturnRequest sagas on one event store, with durable
+/// The "fulfillment" service: the OrderFulfillment, SupportTicket, ReturnRequest and Parcel sagas on one event store, with durable
 /// local queues so a failed message is dead-lettered where a specification can read it, and completed sagas retained for
 /// 30 days (GH-5572). One subclass per store: the same specifications run on Marten, Polecat and Fisher.
 /// </summary>
@@ -56,6 +57,7 @@ public abstract class FulfillmentServices : IAsyncLifetime
                     .IncludeType(typeof(OrderFulfillment))
                     .IncludeType(typeof(SupportTicket))
                     .IncludeType(typeof(ReturnRequest))
+                    .IncludeType(typeof(Parcel))
                     .IncludeType(typeof(Payments));
 
                 // Retried twice, then dead-lettered (or compensated)

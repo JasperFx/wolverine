@@ -81,6 +81,75 @@ public static class EventModelDelivery
         }
     }
 
+    /// <summary>
+    ///     GH-6712. The message types a publishing rule names explicitly: <c>opts.PublishMessage&lt;T&gt;().To...()</c>,
+    ///     <c>opts.PublishMessage(typeof(T))</c>, or <c>opts.Publish(x => x.Message&lt;T&gt;().To...())</c>. A message the
+    ///     application only publishes -- an integration contract with no handler here, whose handler or publishing code
+    ///     the derived model cannot read (<c>OutgoingMessages</c>, <c>IMessageBus</c>) -- is observed by its sending end
+    ///     alone. Rules by namespace, assembly or base type (<c>PublishAllMessages()</c> among them) name no type, so the
+    ///     types they route are observed when something else names them: a handler, a slice, or a declared model
+    ///     (<see cref="DeclaredMessageTypes" />).
+    /// </summary>
+    internal static IEnumerable<Type> ExplicitlyRoutedMessageTypes(WolverineOptions options)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var endpoint in options.Transports.AllEndpoints())
+        {
+            foreach (var subscription in endpoint.Subscriptions)
+            {
+                if (subscription.Scope == RoutingScope.Type && subscription.Match.IsNotEmpty()) names.Add(subscription.Match);
+            }
+        }
+
+        foreach (var name in names.Order(StringComparer.Ordinal))
+        {
+            if (resolveByFullName(options, name) is { } type && !type.IsSystemMessageType()) yield return type;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6712. The message types the declared Event Models name as messages: each <c>model.Message&lt;T&gt;()</c>
+    ///     declaration, and what each declared slice publishes. A declared message nothing here handles is still observed
+    ///     where a rule or a routing convention routes it, so its declared delivery guarantee is checked against the sender
+    ///     alone. A type declared by name, with no assembly, is resolved nowhere.
+    /// </summary>
+    internal static IEnumerable<Type> DeclaredMessageTypes(IEnumerable<EventModelDescriptor> declared)
+    {
+        foreach (var model in declared)
+        {
+            var named = (model.Messages ?? []).Select(x => x.MessageType)
+                .Concat(model.Slices.SelectMany(x => x.PublishedMessages));
+
+            foreach (var descriptor in named)
+            {
+                if (Resolve(descriptor) is { } type && !type.IsSystemMessageType()) yield return type;
+            }
+        }
+    }
+
+    // A publishing rule names its type by full name only: the application's assemblies first, then whatever is loaded
+    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Event Model description path; never dispatch.")]
+    private static Type? resolveByFullName(WolverineOptions options, string fullName)
+    {
+        var assemblies = new[] { options.ApplicationAssembly }.Concat(options.Assemblies).OfType<System.Reflection.Assembly>()
+            .Concat(AppDomain.CurrentDomain.GetAssemblies().Where(x => !x.IsDynamic))
+            .Distinct();
+
+        foreach (var assembly in assemblies)
+        {
+            try
+            {
+                if (assembly.GetType(fullName, throwOnError: false) is { } type) return type;
+            }
+            catch (Exception)
+            {
+                // An assembly that cannot be read names nothing here
+            }
+        }
+
+        return null;
+    }
+
     // A message type a slice publishes, by the name the descriptor carries: a diagnostic path, never dispatch
     [UnconditionalSuppressMessage("Trimming", "IL2057", Justification = "Event Model description path; never dispatch.")]
     internal static Type? Resolve(TypeDescriptor descriptor, IReadOnlyDictionary<string, Type>? knownTypes = null)
@@ -328,9 +397,9 @@ public static class EventModelDelivery
             Deduplicated = chains.Count > 0 && chains.All(chain => deduplicates(chain, options)),
             // An inline or native-ack listener acknowledges only once the handler is done, and a broker that redelivers
             // what is not acknowledged still holds the message after a crash. Never a local queue or TCP: nothing
-            // stands behind them (jasperfx#1442)
-            AcknowledgesAfterHandling = (endpoint.Mode is EndpointMode.Inline or EndpointMode.NativeAck) &&
-                                        endpoint is not LocalQueue && endpoint.RedeliversUnacknowledged,
+            // stands behind them (jasperfx#1442). GH-6715: when the acknowledgement happens decides, not the mode, so a
+            // buffered listener that settles only after handling (Kafka) counts too
+            AcknowledgesAfterHandling = AcknowledgesAfterHandling(endpoint),
             // The inbox handles again what a crash interrupted, and the broker redelivers what a native-ack listener
             // did not settle; otherwise only an error policy that retries or requeues handles a message twice
             Redelivers = durable || endpoint.Mode == EndpointMode.NativeAck ||
@@ -338,6 +407,25 @@ public static class EventModelDelivery
             Ordering = ordering,
             OrderingKey = key,
             Provenance = EventModelProvenance.Derived
+        };
+    }
+
+    /// <summary>
+    ///     GH-6715. Whether a listener on <paramref name="endpoint" /> acknowledges a message only once it is handled, on a
+    ///     broker that delivers it again when it is not acknowledged, so a crash cannot lose it there. Inline and native-ack
+    ///     listeners acknowledge after handling; a buffered one does only when its transport settles each delivery once the
+    ///     message is handled (<see cref="Endpoint.BufferedListenerSettlesAfterHandling" />), as Kafka's does. A durable
+    ///     listener is the inbox's business, and a local queue has no broker behind it.
+    /// </summary>
+    internal static bool AcknowledgesAfterHandling(Endpoint endpoint)
+    {
+        if (endpoint is LocalQueue || !endpoint.RedeliversUnacknowledged) return false;
+
+        return endpoint.Mode switch
+        {
+            EndpointMode.Inline or EndpointMode.NativeAck => true,
+            EndpointMode.BufferedInMemory => endpoint.BufferedListenerSettlesAfterHandling,
+            _ => false
         };
     }
 
