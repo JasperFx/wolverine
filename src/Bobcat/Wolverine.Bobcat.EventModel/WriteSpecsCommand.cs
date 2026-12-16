@@ -350,15 +350,24 @@ public class WriteSpecsCommand : JasperFxAsyncCommand<WriteSpecsInput>
             : SpecNamedMembers.Filter(generated.StubFiles, outDirectory, files.IndexOf(outDirectory),
                 SpecNamedMembers.NamedBySpecifications(specs.Files, specsDirectory), files.Callouts);
 
+        IReadOnlyList<GeneratedFile> definitionFiles = generated.DefinitionFiles.Count > 0
+            ? generated.DefinitionFiles
+            : [new GeneratedFile($"{model}.cs", generated.Definition)];
+
+        // GH-6669: a stub or definition that names a type another chapter's namespace would shadow -- the chapter
+        // Checkout's definition .Against<Cart>(), beside the chapter Cart -- names it global::-qualified, as the
+        // specifications do. A file with no such name, the chapter Cart's own included, is written exactly as before
+        var shadowed = ShadowedTypeNames.For(CSharpModelWriter.Layout(result.Model, ns, specs.Additions), ns,
+            identities.Declarations.Select(x => x.Name), stubFiles.Concat(definitionFiles).Concat(specs.Files));
+        stubFiles = stubFiles.Select(x => x with { Content = shadowed.Qualify(x.Content) }).ToList();
+        definitionFiles = definitionFiles.Select(x => x with { Content = shadowed.Qualify(x.Content) }).ToList();
+
         var stubs = files.WriteStubs(outDirectory, stubFiles);
         run.Out.WriteLine(
             $"Stubs under {Path.Combine(outDirectory, ModelLayout.FeaturesFolder)}: wrote {stubs.Written}"
             + (stubs.Merged > 0 ? $", merged the members the specifications need into {stubs.Merged}" : "")
             + (stubs.Kept > 0 ? $", kept {stubs.Kept} that already have everything" : "") + ".");
 
-        var definitionFiles = generated.DefinitionFiles.Count > 0
-            ? generated.DefinitionFiles
-            : [new GeneratedFile($"{model}.cs", generated.Definition)];
         var definitions = files.WriteDefinitions(outDirectory, definitionFiles, result.Model, boardSlices);
         if (definitions.Written + definitions.Merged > 0)
         {
