@@ -138,10 +138,14 @@ public static class ScaffoldDeliveryNotices
                         : $"the listener needs .BufferedInMemory() on the listener {endpoint}, which acknowledges on receipt, or .ProcessInline() where nothing redelivers to it";
                 }
 
-                // The broker delivers it again after a crash, so only acknowledging on receipt stops a second handling
+                // The broker delivers it again after a crash, so only acknowledging on receipt stops a second handling.
+                // GH-6715: a Kafka listener commits only finished records in every mode, buffered too, so
+                // .BufferedInMemory() is no answer there
                 if (MessageDeliveryDescriptor.HoldsUntilHandled(observation))
                 {
-                    return $"the listener on {endpoint} acknowledges after handling on a broker that redelivers, so a crash hands {messageType} over again: it needs .BufferedInMemory(), which acknowledges on receipt";
+                    return isKafka(endpoint)
+                        ? $"the listener on {endpoint} acknowledges after handling, so a crash hands {messageType} over again: a Kafka listener commits only finished records whether it is inline or buffered. AtMostOnce on Kafka needs .TailFromLatest(), which never reads a record twice but skips what arrives while no listener runs, or FireAndForget declared instead; either is a choice to make with your team"
+                        : $"the listener on {endpoint} acknowledges after handling on a broker that redelivers, so a crash hands {messageType} over again: it needs .BufferedInMemory(), which acknowledges on receipt";
                 }
 
                 return $"the listener on {endpoint} needs no error policy that retries or requeues {messageType}: remove the RetryWithCooldown/RetryTimes/Requeue/ScheduleRetry rules that apply to its handler";
@@ -186,6 +190,8 @@ public static class ScaffoldDeliveryNotices
             _ => null
         };
     }
+
+    private static bool isKafka(string endpoint) => endpoint.StartsWith("kafka://", StringComparison.OrdinalIgnoreCase);
 
     private static bool isLocal(string endpoint) => endpoint.StartsWith(LocalScheme, StringComparison.OrdinalIgnoreCase);
 
