@@ -28,6 +28,12 @@ internal class RequireDeduplicationIdPolicy : IHandlerPolicy
         _requirement = requirement;
     }
 
+    /// <summary>
+    ///     GH-6682. Whether this policy gives <paramref name="chain" /> a de-duplication requirement when the handler
+    ///     policies run. The Event Model reads it on a host that has not run them yet.
+    /// </summary>
+    internal bool Matches(HandlerChain chain) => chain.Deduplication == null && _filter(chain);
+
     public void Apply(IReadOnlyList<HandlerChain> chains, GenerationRules rules, IServiceContainer container)
     {
         foreach (var chain in chains.Where(x => x.Deduplication == null && _filter(x)))

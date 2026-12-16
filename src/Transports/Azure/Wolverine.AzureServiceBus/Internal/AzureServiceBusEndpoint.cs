@@ -256,6 +256,10 @@ public abstract class AzureServiceBusEndpoint : Endpoint<IAzureServiceBusEnvelop
         return true;
     }
 
+    // GH-6682 (jasperfx#1442): Wolverine always receives in PeekLock mode, so a message whose lock expires without being
+    // completed is delivered again
+    internal override bool RedeliversUnacknowledged => true;
+
     /// <summary>
     /// GH-4049. Does this endpoint listen through Azure Service Bus sessions? Only queues and subscriptions
     /// carry a <c>RequiresSession</c> flag; a topic is never listened to directly.

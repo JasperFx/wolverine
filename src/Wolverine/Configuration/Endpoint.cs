@@ -455,6 +455,15 @@ public abstract partial class Endpoint : ICircuitParameters, IDescribesPropertie
     internal virtual bool KeysSendsByGroupId => false;
 
     /// <summary>
+    ///     GH-6682 (jasperfx#1442). Whether the broker behind this endpoint delivers a message again when its listener does
+    ///     not acknowledge it, after a crash, a lost connection or a nack. An Inline or NativeAck listener acknowledges
+    ///     only after the handler is done, so on such a broker a crash cannot lose the message: the Event Model reports
+    ///     that listener with <c>AcknowledgesAfterHandling</c>, at-least-once on its side without an inbox. False for a
+    ///     local queue, TCP and anything else with no broker holding the message; a broker transport says so itself.
+    /// </summary>
+    internal virtual bool RedeliversUnacknowledged => false;
+
+    /// <summary>
     /// Is OpenTelemetry enabled for this endpoint?
     /// </summary>
     public bool TelemetryEnabled { get; set; } = true;

@@ -123,6 +123,10 @@ public partial class RabbitMqQueue : RabbitMqEndpoint, IBrokerQueue, IRabbitMqQu
     /// </summary>
     protected override bool supportsNativeAck => true;
 
+    // GH-6682 (jasperfx#1442): Wolverine consumes with manual acks, and RabbitMQ requeues whatever a closed channel left
+    // unacknowledged. Not a stream, whose consumer resumes from its offset argument rather than from what it acked
+    internal override bool RedeliversUnacknowledged => QueueType != QueueType.stream;
+
     /// <summary>
     /// GH-4199. On RabbitMQ the prefetch window IS the ceiling on unacknowledged deliveries -- it is applied
     /// with <c>BasicQosAsync</c> and the broker stops delivering once it is reached -- so it is the number a

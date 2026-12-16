@@ -846,4 +846,7 @@ public class PubsubEndpoint : Endpoint<IPubsubEnvelopeMapper, PubsubEnvelopeMapp
     /// surfaced as PubsubClientOptions.MaxOutstandingMessages, which must be at least lanes x per-lane depth.
     /// </remarks>
     protected override bool supportsNativeAck => true;
+
+    // GH-6682 (jasperfx#1442): Pub/Sub delivers a message again when its ack deadline passes without an ack
+    internal override bool RedeliversUnacknowledged => true;
 }

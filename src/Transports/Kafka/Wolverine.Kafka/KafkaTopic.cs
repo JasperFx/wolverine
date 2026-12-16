@@ -24,6 +24,28 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     // GH-6682: a record's key is the envelope's group id when it has one, else its partition key (KafkaEnvelopeMapper)
     internal override bool KeysSendsByGroupId => true;
 
+    // GH-6682 (jasperfx#1442): every CommitMode commits or stores only the offsets of finished records, so the consumer
+    // group reads anything unfinished again after a crash. Not a hot-tail listener, whose throwaway group never replays,
+    // nor one whose consumer options turn on Kafka's own auto-commit with automatic offset storage
+    internal override bool RedeliversUnacknowledged
+    {
+        get
+        {
+            if (IsHotTail) return false;
+
+            try
+            {
+                var config = GetListenerConsumerConfig();
+                return !(config.OffsetCommitMode == Dekaf.Consumer.OffsetCommitMode.Auto &&
+                         config.EnableAutoOffsetStore != false);
+            }
+            catch (Exception)
+            {
+                return true;
+            }
+        }
+    }
+
     [IgnoreDescription]
     public KafkaTransport Parent { get; }
 

@@ -966,6 +966,10 @@ public class AmazonSqsQueue : Endpoint, IBrokerQueue, IMassTransitInteropEndpoin
     /// </summary>
     protected override bool supportsNativeAck => true;
 
+    // GH-6682 (jasperfx#1442): a message is deleted only once it is handled; one that is not reappears when its
+    // visibility timeout runs out
+    internal override bool RedeliversUnacknowledged => true;
+
     /// <summary>
     /// GH-4048. An unsettled SQS delivery is invisible only for <see cref="VisibilityTimeout" /> seconds, after
     /// which SQS redelivers it -- so a NativeAck endpoint here has to renew that clock for as long as the

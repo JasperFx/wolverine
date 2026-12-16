@@ -440,6 +440,9 @@ public class NatsEndpoint : Endpoint<INatsEnvelopeMapper, NatsEnvelopeMapper>, I
     /// </remarks>
     protected override bool supportsNativeAck => true;
 
+    // GH-6682 (jasperfx#1442): a JetStream consumer acks explicitly and redelivers after AckWait; core NATS keeps nothing
+    internal override bool RedeliversUnacknowledged => UseJetStream;
+
     /// <summary>
     /// GH-4053. Native acks are JetStream-only. Core NATS has no redelivery-on-unacked semantics at all -- a core
     /// subscription is fire-and-forget, there is nothing to leave unsettled and nothing to hand back -- so the
