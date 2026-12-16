@@ -40,7 +40,9 @@ public static class ScaffoldedHotel
             .Refuses("A room with that number already exists");
 
         // GH-6379: a decider the scaffold writes, reading the room by the tag ScaffoldAddRoom appends
-        // ScaffoldRoomAdded under, so it folds that event as well as the one it emits
+        // ScaffoldRoomAdded under. GH-6714: nothing BookRoom declares reads ScaffoldRoomAdded (it appends only
+        // ScaffoldRoomBooked, has no examples, and its decider does not exist yet), so its boundary is narrowed to
+        // ScaffoldRoomBooked and the Load TODO names ScaffoldRoomAdded as the event it left out
         model.Command<ScaffoldBookRoom>().TriggeredBy("The Guest books a room", TriggerKind.Http)
             .Decides("ScaffoldBookingDecision").ByTag<ScaffoldRoomNumber>(nameof(ScaffoldBookRoom.RoomNumber))
             .Emits<ScaffoldRoomBooked>().TaggedBy<ScaffoldRoomNumber>();
@@ -144,13 +146,18 @@ public class scaffolded_dcb_endpoint_and_automation_shapes_6369
     {
         var code = ScaffoldedHotel.CodeFor(ScaffoldedHotel.Plan(), "ScaffoldAddRoom.cs");
 
-        // GH-6369: Load is only the load step; the route and [EmptyResponse] sit on Post
+        // GH-6369: Load is only the load step; the route and [EmptyResponse] sit on Post. GH-6714: the declared tag
+        // is narrowed to what AddRoom's declarations show it reads -- ScaffoldRoomAdded, which it appends and its
+        // decider applies, and ScaffoldRoomBooked, which its decider applies -- so no event carrying the tag is left
+        // out and there is no TODO
         code.ShouldContain("""
                                public static EventTagQuery Load(ScaffoldAddRoom command)
                                {
-                                   return EventTagQuery.For(new ScaffoldRoomNumber(command.RoomNumber));
+                                   return EventTagQuery
+                                       .For(new ScaffoldRoomNumber(command.RoomNumber)).AndEventsOfType<ScaffoldRoomAdded, ScaffoldRoomBooked>();
                                }
                            """.ReplaceLineEndings("\n"));
+        code.ShouldNotContain("TODO: the events this boundary reads");
         // GH-6379: the model is null until an event matches the query, and [DcbModel] is not Required
         code.ShouldContain("""
                                [WolverinePost("/api/scaffold-add-room")]
@@ -190,13 +197,23 @@ public class scaffolded_dcb_endpoint_and_automation_shapes_6369
     [Fact]
     public void a_decider_the_scaffold_writes_folds_the_events_its_boundary_reads()
     {
-        // GH-6379: ScaffoldRoomAdded is read through the ScaffoldRoomNumber tag, though only ScaffoldAddRoom appends it
-        var decider = ScaffoldedHotel.CodeFor(ScaffoldedHotel.Plan(), "ScaffoldBookingDecision.cs");
-        decider.ShouldContain("public void Apply(ScaffoldRoomBooked e)");
-        decider.ShouldContain("public void Apply(ScaffoldRoomAdded e)");
+        // GH-6714: BookRoom's boundary reads what it appends, ScaffoldRoomBooked, and nothing else it declares reads
+        // ScaffoldRoomAdded, so Load narrows the tag to ScaffoldRoomBooked and its TODO names ScaffoldRoomAdded
+        var plan = ScaffoldedHotel.Plan();
+        var endpoint = ScaffoldedHotel.CodeFor(plan, "ScaffoldBookRoom.cs");
+        endpoint.ShouldContain(
+            "return EventTagQuery.For(new ScaffoldRoomNumber(command.RoomNumber)).AndEventsOfType<ScaffoldRoomBooked>();");
+        endpoint.ShouldContain("Add any of these the decision also needs -- by ScaffoldRoomNumber: ScaffoldRoomAdded");
 
-        ScaffoldedHotel.Assembly.GetType("ScaffoldedHotel.ScaffoldBookingDecision", true)!
-            .GetMethod("Apply", [typeof(ScaffoldRoomAdded)]).ShouldNotBeNull();
+        // The decider the scaffold writes folds exactly what its boundary reads, as a [BoundaryAggregate]
+        var decider = ScaffoldedHotel.CodeFor(plan, "ScaffoldBookingDecision.cs");
+        decider.ShouldContain("[BoundaryAggregate]");
+        decider.ShouldContain("public void Apply(ScaffoldRoomBooked e)");
+        decider.ShouldNotContain("Apply(ScaffoldRoomAdded");
+
+        var compiled = ScaffoldedHotel.Assembly.GetType("ScaffoldedHotel.ScaffoldBookingDecision", true)!;
+        compiled.GetMethod("Apply", [typeof(ScaffoldRoomBooked)]).ShouldNotBeNull();
+        compiled.GetMethod("Apply", [typeof(ScaffoldRoomAdded)]).ShouldBeNull();
     }
 
     [Fact]
@@ -293,24 +310,46 @@ public class scaffolded_dcb_endpoint_and_automation_run_6369 : IAsyncLifetime
     [Fact]
     public async Task a_dcb_endpoint_whose_decider_the_scaffold_wrote_folds_the_events_its_boundary_reads()
     {
-        // GH-6379: a room added under the tag, which the scaffolded decider now has an Apply for
-        await using (var session = theHost.Services.GetRequiredService<IDocumentStore>().LightweightSession())
-        {
-            var added = session.Events.BuildEvent(new ScaffoldRoomAdded(202));
-            added.WithTag(new ScaffoldRoomNumber(202));
-            session.Events.Append(Guid.CreateVersion7(), added);
-            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
-        }
+        // GH-6379: a booking under the tag, which the scaffolded decider has an Apply for. GH-6714: the boundary reads
+        // ScaffoldRoomBooked, what BookRoom appends. A room number of its own, since the schema is never reset
+        var room = Random.Shared.Next(10_000, int.MaxValue);
+        await appendTagged(new ScaffoldRoomBooked(room), room);
 
-        // Load's query is fetched and folded, Validate passes, and the request reaches the skeleton's own throw
+        // Load's query is fetched and folded, and the request reaches the decider's placeholder Apply
         var exception = await Should.ThrowAsync<Exception>(() => theHost.Scenario(x =>
         {
-            x.Post.Json(new ScaffoldBookRoom(202)).ToUrl("/api/scaffold-book-room");
+            x.Post.Json(new ScaffoldBookRoom(room)).ToUrl("/api/scaffold-book-room");
         }));
 
-        // GH-6621: the decider the scaffold wrote folds the room under the tag, and its placeholder Apply throws
-        exception.ToString().ShouldContain("TODO: ScaffoldBookingDecision.Apply(ScaffoldRoomAdded)");
+        // GH-6621: the decider the scaffold wrote folds the event under the tag, and its placeholder Apply throws
+        exception.ToString().ShouldContain("TODO: ScaffoldBookingDecision.Apply(ScaffoldRoomBooked)");
         exception.ToString().ShouldNotContain("TODO: the tags");
+    }
+
+    [Fact]
+    public async Task a_dcb_endpoint_whose_boundary_is_narrowed_does_not_fold_an_event_it_leaves_out()
+    {
+        // GH-6714: ScaffoldRoomAdded carries the tag but is outside BookRoom's narrowed boundary, so Load's query
+        // matches nothing, the decider is never folded, and the request reaches the skeleton's own throw in Post
+        var room = Random.Shared.Next(10_000, int.MaxValue);
+        await appendTagged(new ScaffoldRoomAdded(room), room);
+
+        var exception = await Should.ThrowAsync<Exception>(() => theHost.Scenario(x =>
+        {
+            x.Post.Json(new ScaffoldBookRoom(room)).ToUrl("/api/scaffold-book-room");
+        }));
+
+        exception.ToString().ShouldContain("TODO: ScaffoldBookRoom -- return new ScaffoldRoomBooked(...)");
+        exception.ToString().ShouldNotContain("TODO: ScaffoldBookingDecision.Apply");
+    }
+
+    private async Task appendTagged(object @event, int room)
+    {
+        await using var session = theHost.Services.GetRequiredService<IDocumentStore>().LightweightSession();
+        var wrapped = session.Events.BuildEvent(@event);
+        wrapped.WithTag(new ScaffoldRoomNumber(room));
+        session.Events.Append(Guid.CreateVersion7(), wrapped);
+        await session.SaveChangesAsync(TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -326,11 +365,13 @@ public class scaffolded_dcb_endpoint_and_automation_run_6369 : IAsyncLifetime
         // ScaffoldAddRoomDecision is a [BoundaryAggregate] reading a registered tag: nothing left to register
         plan.Notices.ShouldNotContain(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags && x.Subject == nameof(ScaffoldAddRoom));
 
-        // The decider the scaffold writes is no [BoundaryAggregate], so only its own registration is left to say
+        // The decider the scaffold writes does not exist yet, so only its marking is left to say. GH-6714: the scaffold
+        // marks it [BoundaryAggregate], and no live single-stream registration is advised
         var register = plan.Notices
             .Single(x => x.Code == ScaffoldNoticeCodes.RegisterDcbTags && x.Subject == nameof(ScaffoldBookRoom)).Message;
         register.ShouldNotContain("RegisterTagType");
         register.ShouldContain("(ScaffoldRoomNumber) already");
+        register.ShouldContain("is marked [BoundaryAggregate]");
     }
 
     [Fact]
