@@ -429,6 +429,30 @@ a message to an existing saga. In the case of creating a new `Saga` and needing 
 to that `Saga` in the same logical transaction, you will have to embed the new `Saga` identity into the outgoing message bodies.
 :::
 
+The `Start()` method can also be an instance method. Wolverine creates a new, empty saga and calls `Start()` on it, and
+that saga is stored unless the method returns a new saga of its own type, in which case the returned saga replaces it
+and is the one stored: <Badge type="tip" text="7.2" />
+
+```cs
+public record StartShipment(string ShipmentId, string Carrier);
+
+public class Shipment : Saga
+{
+    public string? Id { get; set; }
+    public string? Carrier { get; set; }
+
+    // Called on a new, empty Shipment. The Shipment it returns is the one that is stored
+    public Shipment Start(StartShipment command) => new() { Id = command.ShipmentId, Carrier = command.Carrier };
+}
+```
+
+Before 7.2, an instance `Start()` returning its own saga type generated code that did not compile, and where the same
+message also handled an existing saga, the returned saga was dropped and the empty one stored instead.
+
+A saga type may also declare `required` members that its parameterless constructor does not set <Badge type="tip" text="7.2" />.
+Wolverine creates such a saga with `Activator.CreateInstance<T>()` rather than `new T()`, which would not compile
+(CS9035), so set those members in `Start()` before the saga is stored. Every other saga is still created with `new T()`.
+
 You can also simply return one or more `Saga` type objects from a handler method as shown below where `Reservation` is a Wolverine saga:
 
 <!-- snippet: sample_reservation_saga -->
