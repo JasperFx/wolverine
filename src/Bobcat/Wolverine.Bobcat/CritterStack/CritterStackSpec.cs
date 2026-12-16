@@ -124,96 +124,115 @@ public abstract class CritterStackSpec
     /// <inheritdoc cref="CritterStackScenario.GivenEvents{TAggregate}(Guid, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TAggregate} {id} has already recorded {events}")]
     public Task GivenEvents<TAggregate>(Guid id, params object[] events) where TAggregate : class
         => Scenario.GivenEvents<TAggregate>(id, events);
 
     /// <inheritdoc cref="CritterStackScenario.GivenEvents{TAggregate}(string, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TAggregate} \"{key}\" has already recorded {events}")]
     public Task GivenEvents<TAggregate>(string key, params object[] events) where TAggregate : class
         => Scenario.GivenEvents<TAggregate>(key, events);
 
     /// <inheritdoc cref="CritterStackScenario.GivenEvents{TAggregate}(object, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TAggregate} {id} has already recorded {events}")]
     public Task GivenEvents<TAggregate>(object id, params object[] events) where TAggregate : class
         => Scenario.GivenEvents<TAggregate>(id, events);
 
     /// <inheritdoc cref="CritterStackScenario.GivenEvents(Type, object, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(aggregate))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{aggregate} {id} has already recorded {events}")]
     public Task GivenEvents(Type? aggregate, object id, params object[] events) => Scenario.GivenEvents(aggregate, id, events);
 
     /// <inheritdoc cref="CritterStackScenario.GivenEvents(Guid, object[])" />
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("stream {id} has already recorded {events}")]
     public Task GivenEvents(Guid id, params object[] events) => Scenario.GivenEvents(id, events);
 
     /// <inheritdoc cref="CritterStackScenario.GivenEvents(string, object[])" />
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("stream \"{key}\" has already recorded {events}")]
     public Task GivenEvents(string key, params object[] events) => Scenario.GivenEvents(key, events);
 
     /// <inheritdoc cref="CritterStackScenario.GivenContext{TContext}(Guid, object[])" />
     [EventModelRole(SliceRole.Context, nameof(TContext))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TContext} {id} has already recorded {events}")]
     public Task GivenContext<TContext>(Guid id, params object[] events) where TContext : class
         => Scenario.GivenContext<TContext>(id, events);
 
     /// <inheritdoc cref="CritterStackScenario.GivenContext{TContext}(string, object[])" />
     [EventModelRole(SliceRole.Context, nameof(TContext))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TContext} \"{key}\" has already recorded {events}")]
     public Task GivenContext<TContext>(string key, params object[] events) where TContext : class
         => Scenario.GivenContext<TContext>(key, events);
 
     /// <inheritdoc cref="CritterStackScenario.GivenContext{TContext}(object, object[])" />
     [EventModelRole(SliceRole.Context, nameof(TContext))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TContext} {id} has already recorded {events}")]
     public Task GivenContext<TContext>(object id, params object[] events) where TContext : class
         => Scenario.GivenContext<TContext>(id, events);
 
     /// <inheritdoc cref="CritterStackScenario.GivenContext(Type, object, object[])" />
     [EventModelRole(SliceRole.Context, nameof(context))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{context} {id} has already recorded {events}")]
     public Task GivenContext(Type context, object id, params object[] events) => Scenario.GivenContext(context, id, events);
 
     /// <inheritdoc cref="CritterStackScenario.GivenNoEventsFor{TAggregate}(Guid)" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
+    [StepText("{TAggregate} {id} has no events yet")]
     public Task GivenNoEventsFor<TAggregate>(Guid id) where TAggregate : class => Scenario.GivenNoEventsFor<TAggregate>(id);
 
     /// <inheritdoc cref="CritterStackScenario.GivenNoEventsFor{TAggregate}(string)" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
+    [StepText("{TAggregate} \"{key}\" has no events yet")]
     public Task GivenNoEventsFor<TAggregate>(string key) where TAggregate : class => Scenario.GivenNoEventsFor<TAggregate>(key);
 
     /// <inheritdoc cref="CritterStackScenario.GivenNoEventsFor{TAggregate}(object)" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
+    [StepText("{TAggregate} {id} has no events yet")]
     public Task GivenNoEventsFor<TAggregate>(object id) where TAggregate : class => Scenario.GivenNoEventsFor<TAggregate>(id);
 
     /// <inheritdoc cref="CritterStackScenario.GivenReadModel{T}(object)" />
     [EventModelRole(SliceRole.ArrangedReadModel, nameof(T))]
+    [StepText("there is a {T} with {document}")]
     public Task GivenReadModel<T>(object document) where T : class => Scenario.GivenReadModel<T>(document);
 
     /// <inheritdoc cref="CritterStackScenario.GivenReadModel{T}(T)" />
     [EventModelRole(SliceRole.ArrangedReadModel, nameof(T))]
+    [StepText("there is a {T} with {document}")]
     public Task GivenReadModel<T>(T document) where T : class => Scenario.GivenReadModel<T>(document);
 
     /// <inheritdoc cref="CritterStackScenario.GivenReadModel{T}(Specified{T})" />
     [EventModelRole(SliceRole.ArrangedReadModel, nameof(T))]
+    [StepText("there is a {T} with {document}")]
     public Task GivenReadModel<T>(Specified<T> document) where T : class => Scenario.GivenReadModel<T>(document);
 
     /// <inheritdoc cref="CritterStackScenario.GivenEventsOn{TAggregate}(Guid, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TAggregate} {id} has already recorded {events}")]
     public Task GivenEventsOn<TAggregate>(Guid id, params object[] events) where TAggregate : class
         => Scenario.GivenEventsOn<TAggregate>(id, events);
 
     /// <inheritdoc cref="CritterStackScenario.GivenEventsOn{TAggregate}(string, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TAggregate} \"{key}\" has already recorded {events}")]
     public Task GivenEventsOn<TAggregate>(string key, params object[] events) where TAggregate : class
         => Scenario.GivenEventsOn<TAggregate>(key, events);
 
     /// <inheritdoc cref="CritterStackScenario.GivenEventsOn{TAggregate}(object, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.ArrangedEvent, nameof(events))]
+    [StepText("{TAggregate} {id} has already recorded {events}")]
     public Task GivenEventsOn<TAggregate>(object id, params object[] events) where TAggregate : class
         => Scenario.GivenEventsOn<TAggregate>(id, events);
 
@@ -221,12 +240,14 @@ public abstract class CritterStackSpec
 
     /// <inheritdoc cref="CritterStackScenario.WhenActing" />
     [EventModelAct]
+    [StepText("{description}")]
     public Task WhenActing(string description, Func<IServiceProvider, Task> act) => Scenario.WhenActing(description, act);
 
     /// <inheritdoc cref="CritterStackScenario.WhenActingOn{T}(Guid, Func{IServiceProvider, Task}, object[])" />
     [EventModelAct]
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("the {T} stream {id} is acted on")]
     public Task WhenActingOn<T>(Guid id, Func<IServiceProvider, Task> act, params object[] events) where T : class
         => Scenario.WhenActingOn<T>(id, act, events);
 
@@ -234,6 +255,7 @@ public abstract class CritterStackSpec
     [EventModelAct]
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("the {T} stream {key} is acted on")]
     public Task WhenActingOn<T>(string key, Func<IServiceProvider, Task> act, params object[] events) where T : class
         => Scenario.WhenActingOn<T>(key, act, events);
 
@@ -241,6 +263,7 @@ public abstract class CritterStackSpec
     [EventModelAct]
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{description}")]
     public Task WhenActingOn<T>(Guid id, string description, Func<IServiceProvider, Task> act, params object[] events)
         where T : class
         => Scenario.WhenActingOn<T>(id, description, act, events);
@@ -249,6 +272,7 @@ public abstract class CritterStackSpec
     [EventModelAct]
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{description}")]
     public Task WhenActingOn<T>(string key, string description, Func<IServiceProvider, Task> act, params object[] events)
         where T : class
         => Scenario.WhenActingOn<T>(key, description, act, events);
@@ -259,66 +283,83 @@ public abstract class CritterStackSpec
     public TimeProvider Clock => Scenario.Clock;
 
     /// <inheritdoc cref="CritterStackScenario.GivenTheDateIs" />
+    [StepText("the date is {date}")]
     public void GivenTheDateIs(DateOnly date) => Scenario.GivenTheDateIs(date);
 
     /// <inheritdoc cref="CritterStackScenario.GivenTheTimeIs" />
+    [StepText("the current time is {now}")]
     public void GivenTheTimeIs(DateTimeOffset now) => Scenario.GivenTheTimeIs(now);
 
     /// <inheritdoc cref="CritterStackScenario.WhenTheClockAdvancesBy" />
     [EventModelAct(ActKind.TimeAdvances, From = nameof(duration))]
+    [StepText("the clock advances by {duration}")]
     public void WhenTheClockAdvancesBy(TimeSpan duration) => Scenario.WhenTheClockAdvancesBy(duration);
 
     /// <inheritdoc cref="CritterStackScenario.WhenTimePasses" />
     [EventModelAct(ActKind.TimeAdvances, From = nameof(duration))]
+    [StepText("{duration} passes")]
     public void WhenTimePasses(TimeSpan duration) => Scenario.WhenTimePasses(duration);
 
     /// <inheritdoc cref="CritterStackScenario.WhenTheClockAdvancesTo" />
+    [StepText("the clock advances to {instant}")]
     public void WhenTheClockAdvancesTo(DateTimeOffset instant) => Scenario.WhenTheClockAdvancesTo(instant);
 
     // ---- assert: events --------------------------------------------------------------------
 
     /// <inheritdoc cref="CritterStackScenario.ThenEvents(Type[])" />
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted")]
     public void ThenEvents(params Type[] events) => Scenario.ThenEvents(events);
 
     /// <inheritdoc cref="CritterStackScenario.ThenEvents(object[])" />
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted")]
     public void ThenEvents(params object[] events) => Scenario.ThenEvents(events);
 
     /// <inheritdoc cref="CritterStackScenario.ThenEventsInAnyOrder(object[])" />
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted in any order")]
     public void ThenEventsInAnyOrder(params object[] events) => Scenario.ThenEventsInAnyOrder(events);
 
     /// <inheritdoc cref="CritterStackScenario.ThenEventsInAnyOrder(Type[])" />
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted in any order")]
     public void ThenEventsInAnyOrder(params Type[] events) => Scenario.ThenEventsInAnyOrder(events);
 
     /// <inheritdoc cref="CritterStackScenario.ThenEmitted(object[])" />
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted")]
     public void ThenEmitted(params object[] events) => Scenario.ThenEmitted(events);
 
     /// <inheritdoc cref="CritterStackScenario.ThenEmitted{T}" />
     [EventModelRole(SliceRole.Event, nameof(T))]
+    [StepText("{T} is emitted")]
     public void ThenEmitted<T>() => Scenario.ThenEmitted<T>();
 
     /// <inheritdoc cref="CritterStackScenario.ThenNotEmitted{T}" />
+    [StepText("{T} is not emitted")]
     public void ThenNotEmitted<T>() => Scenario.ThenNotEmitted<T>();
 
     /// <inheritdoc cref="CritterStackScenario.ThenNotEmitted(object[])" />
+    [StepText("{events} are not emitted")]
     public void ThenNotEmitted(params object[] events) => Scenario.ThenNotEmitted(events);
 
     /// <inheritdoc cref="CritterStackScenario.ThenCaused(object[])" />
+    [StepText("{events} are caused")]
     public void ThenCaused(params object[] events) => Scenario.ThenCaused(events);
 
     /// <inheritdoc cref="CritterStackScenario.ThenCaused{T}" />
+    [StepText("{T} is caused")]
     public void ThenCaused<T>() => Scenario.ThenCaused<T>();
 
     /// <inheritdoc cref="CritterStackScenario.ThenNoEvents" />
     [EventModelOutcome(OutcomeKind.NothingEmitted)]
+    [StepText("no events are emitted")]
     public void ThenNoEvents() => Scenario.ThenNoEvents();
 
     /// <inheritdoc cref="CritterStackScenario.ThenNothingCaused" />
     [EventModelOutcome(OutcomeKind.NothingEmitted)]
+    [StepText("nothing is caused")]
     public void ThenNothingCaused() => Scenario.ThenNothingCaused();
 
     /// <inheritdoc cref="CritterStackScenario.TheEvent{T}" />
@@ -331,35 +372,43 @@ public abstract class CritterStackSpec
     /// <inheritdoc cref="CritterStackScenario.ThenEventsOn{TAggregate}(Guid, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted on the {TAggregate} stream {id}")]
     public void ThenEventsOn<TAggregate>(Guid id, params object[] events) where TAggregate : class
         => Scenario.ThenEventsOn<TAggregate>(id, events);
 
     /// <inheritdoc cref="CritterStackScenario.ThenEventsOn{TAggregate}(string, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted on the {TAggregate} stream {key}")]
     public void ThenEventsOn<TAggregate>(string key, params object[] events) where TAggregate : class
         => Scenario.ThenEventsOn<TAggregate>(key, events);
 
     /// <inheritdoc cref="CritterStackScenario.ThenEventsOn{TAggregate}(object, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted on the {TAggregate} stream {id}")]
     public void ThenEventsOn<TAggregate>(object id, params object[] events) where TAggregate : class
         => Scenario.ThenEventsOn<TAggregate>(id, events);
 
     /// <inheritdoc cref="CritterStackScenario.ThenNoEventsOn{TAggregate}(Guid)" />
+    [StepText("no events are emitted on the {TAggregate} stream {id}")]
     public void ThenNoEventsOn<TAggregate>(Guid id) where TAggregate : class => Scenario.ThenNoEventsOn<TAggregate>(id);
 
     /// <inheritdoc cref="CritterStackScenario.ThenNoEventsOn{TAggregate}(string)" />
+    [StepText("no events are emitted on the {TAggregate} stream {key}")]
     public void ThenNoEventsOn<TAggregate>(string key) where TAggregate : class => Scenario.ThenNoEventsOn<TAggregate>(key);
 
     /// <inheritdoc cref="CritterStackScenario.ThenNoEventsOn{TAggregate}(object)" />
+    [StepText("no events are emitted on the {TAggregate} stream {id}")]
     public void ThenNoEventsOn<TAggregate>(object id) where TAggregate : class => Scenario.ThenNoEventsOn<TAggregate>(id);
 
     /// <inheritdoc cref="CritterStackScenario.ThenEventsOn(EventTagQuery, object[])" />
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted on {query}")]
     public void ThenEventsOn(EventTagQuery query, params object[] events) => Scenario.ThenEventsOn(query, events);
 
     /// <inheritdoc cref="CritterStackScenario.ThenNoEventsOn(EventTagQuery)" />
+    [StepText("no events are emitted on {query}")]
     public void ThenNoEventsOn(EventTagQuery query) => Scenario.ThenNoEventsOn(query);
 
     /// <inheritdoc cref="CritterStackScenario.TheStreamVersion(Guid)" />
@@ -371,36 +420,44 @@ public abstract class CritterStackSpec
     /// <inheritdoc cref="CritterStackScenario.ThenEventsOn{T}(Guid, long, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted on the {T} stream {id} after version {afterVersion}")]
     public Task ThenEventsOn<T>(Guid id, long afterVersion, params object[] events) where T : class
         => Scenario.ThenEventsOn<T>(id, afterVersion, events);
 
     /// <inheritdoc cref="CritterStackScenario.ThenEventsOn{T}(string, long, object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("{events} are emitted on the {T} stream {key} after version {afterVersion}")]
     public Task ThenEventsOn<T>(string key, long afterVersion, params object[] events) where T : class
         => Scenario.ThenEventsOn<T>(key, afterVersion, events);
 
     /// <inheritdoc cref="CritterStackScenario.ThenNoEventsOn{T}(Guid, long)" />
+    [StepText("no events are emitted on the {T} stream {id} after version {afterVersion}")]
     public Task ThenNoEventsOn<T>(Guid id, long afterVersion) where T : class => Scenario.ThenNoEventsOn<T>(id, afterVersion);
 
     /// <inheritdoc cref="CritterStackScenario.ThenNoEventsOn{T}(string, long)" />
+    [StepText("no events are emitted on the {T} stream {key} after version {afterVersion}")]
     public Task ThenNoEventsOn<T>(string key, long afterVersion) where T : class => Scenario.ThenNoEventsOn<T>(key, afterVersion);
 
     /// <inheritdoc cref="CritterStackScenario.ThenStreamIsStarted{TAggregate}(Guid)" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
+    [StepText("a {TAggregate} stream is started with id \"{id}\"")]
     public Task ThenStreamIsStarted<TAggregate>(Guid id) where TAggregate : class => Scenario.ThenStreamIsStarted<TAggregate>(id);
 
     /// <inheritdoc cref="CritterStackScenario.ThenStreamIsStarted{TAggregate}(string)" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
+    [StepText("a {TAggregate} stream is started with id \"{key}\"")]
     public Task ThenStreamIsStarted<TAggregate>(string key) where TAggregate : class => Scenario.ThenStreamIsStarted<TAggregate>(key);
 
     /// <inheritdoc cref="CritterStackScenario.ThenStreamIsStarted{TAggregate}(object)" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
+    [StepText("a {TAggregate} stream is started with id \"{id}\"")]
     public Task ThenStreamIsStarted<TAggregate>(object id) where TAggregate : class => Scenario.ThenStreamIsStarted<TAggregate>(id);
 
     /// <inheritdoc cref="CritterStackScenario.ThenStreamIsStartedWithEvents{TAggregate}(object[])" />
     [EventModelRole(SliceRole.Aggregate, nameof(TAggregate))]
     [EventModelRole(SliceRole.Event, nameof(events))]
+    [StepText("a {TAggregate} stream is started and {events} are emitted on it")]
     public Task ThenStreamIsStartedWithEvents<TAggregate>(params object[] events) where TAggregate : class
         => Scenario.ThenStreamIsStartedWithEvents<TAggregate>(events);
 
@@ -416,29 +473,36 @@ public abstract class CritterStackSpec
 
     /// <inheritdoc cref="CritterStackScenario.ThenRefusedWith(string)" />
     [EventModelOutcome(OutcomeKind.Refusal, nameof(reason))]
+    [StepText("refused with \"{reason}\"")]
     public void ThenRefusedWith(string reason) => Scenario.ThenRefusedWith(reason);
 
     /// <inheritdoc cref="CritterStackScenario.ThenRefusedWith(string, object[])" />
     [EventModelOutcome(OutcomeKind.Refusal, nameof(reason), Mentioning = nameof(mentioning))]
+    [StepText("refused with \"{reason}\", naming {mentioning}")]
     public void ThenRefusedWith(string reason, params object[] mentioning) => Scenario.ThenRefusedWith(reason, mentioning);
 
     /// <inheritdoc cref="CritterStackScenario.ThenRefusedWith{TException}(object?)" />
     [EventModelOutcome(OutcomeKind.Refusal)]
+    [StepText("refused with {TException}")]
     public TException? ThenRefusedWith<TException>(object? expected = null) where TException : Exception
         => Scenario.ThenRefusedWith<TException>(expected);
 
     /// <inheritdoc cref="CritterStackScenario.ThenValidationFails" />
     [EventModelOutcome(OutcomeKind.ValidationRefusal, nameof(reason))]
+    [StepText("validation fails with \"{reason}\"")]
     public void ThenValidationFails(string reason) => Scenario.ThenValidationFails(reason);
 
     /// <inheritdoc cref="CritterStackScenario.ThenCommandRefused" />
+    [StepText("the command is refused")]
     public void ThenCommandRefused() => Scenario.ThenCommandRefused();
 
     /// <inheritdoc cref="CritterStackScenario.ThenTheActSucceeded" />
+    [StepText("the act succeeds")]
     public void ThenTheActSucceeded() => Scenario.ThenTheActSucceeded();
 
     /// <inheritdoc cref="CritterStackScenario.ThenMessagesSent{T}" />
     [EventModelRole(SliceRole.Message, nameof(T))]
+    [StepText("{T} is sent")]
     public void ThenMessagesSent<T>(int count = 1) => Scenario.ThenMessagesSent<T>(count);
 
     // ---- assert: aggregates, documents and read models ------------------------------------
@@ -457,64 +521,80 @@ public abstract class CritterStackSpec
 
     /// <inheritdoc cref="CritterStackScenario.ThenAggregate{T}(Guid)" />
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
+    [StepText("there is a {T} {id}")]
     public Task<T> ThenAggregate<T>(Guid id) where T : class => Scenario.ThenAggregate<T>(id);
 
     /// <inheritdoc cref="CritterStackScenario.ThenAggregate{T}(string)" />
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
+    [StepText("there is a {T} {key}")]
     public Task<T> ThenAggregate<T>(string key) where T : class => Scenario.ThenAggregate<T>(key);
 
     /// <inheritdoc cref="CritterStackScenario.ThenAggregate{T}(object)" />
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
+    [StepText("there is a {T} {id}")]
     public Task<T> ThenAggregate<T>(object id) where T : class => Scenario.ThenAggregate<T>(id);
 
     /// <inheritdoc cref="CritterStackScenario.ThenAggregate{T}(Guid, object)" />
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
+    [StepText("the {T} {id} matches")]
     public Task<T> ThenAggregate<T>(Guid id, object expected) where T : class => Scenario.ThenAggregate<T>(id, expected);
 
     /// <inheritdoc cref="CritterStackScenario.ThenAggregate{T}(string, object)" />
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
+    [StepText("the {T} {key} matches")]
     public Task<T> ThenAggregate<T>(string key, object expected) where T : class => Scenario.ThenAggregate<T>(key, expected);
 
     /// <inheritdoc cref="CritterStackScenario.ThenAggregate{T}(object, object)" />
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
+    [StepText("the {T} {id} matches")]
     public Task<T> ThenAggregate<T>(object id, object expected) where T : class => Scenario.ThenAggregate<T>(id, expected);
 
     /// <inheritdoc cref="CritterStackScenario.ThenDocument{T}(object)" />
     [EventModelRole(SliceRole.Document, nameof(T))]
+    [StepText("there is a {T} {id}")]
     public Task<T> ThenDocument<T>(object id) where T : class => Scenario.ThenDocument<T>(id);
 
     /// <inheritdoc cref="CritterStackScenario.ThenDocument{T}(object, object)" />
     [EventModelRole(SliceRole.Document, nameof(T))]
+    [StepText("the {T} {id} matches")]
     public Task<T> ThenDocument<T>(object id, object expected) where T : class => Scenario.ThenDocument<T>(id, expected);
 
     /// <inheritdoc cref="CritterStackScenario.ThenReadModel{T}(object)" />
     [EventModelRole(SliceRole.ReadModel, nameof(T))]
+    [StepText("there is a {T} {id}")]
     public Task<T> ThenReadModel<T>(object id) where T : class => Scenario.ThenReadModel<T>(id);
 
     /// <inheritdoc cref="CritterStackScenario.ThenReadModel{T}(object, object)" />
     [EventModelRole(SliceRole.ReadModel, nameof(T))]
+    [StepText("the {T} {id} matches")]
     public Task<T> ThenReadModel<T>(object id, object expected) where T : class => Scenario.ThenReadModel<T>(id, expected);
 
     /// <inheritdoc cref="CritterStackScenario.ThenNoReadModel{T}(object)" />
+    [StepText("there is no {T} {id}")]
     public Task ThenNoReadModel<T>(object id) where T : class => Scenario.ThenNoReadModel<T>(id);
 
     /// <inheritdoc cref="CritterStackScenario.ThenNoReadModel{T}()" />
+    [StepText("there is no {T}")]
     public Task ThenNoReadModel<T>() where T : class => Scenario.ThenNoReadModel<T>();
 
     /// <inheritdoc cref="CritterStackScenario.ThenSingleReadModel{T}(object?)" />
     [EventModelRole(SliceRole.ReadModel, nameof(T))]
+    [StepText("there is a {T} for the scenario's stream")]
     public Task<T> ThenSingleReadModel<T>(object? expected = null) where T : class => Scenario.ThenSingleReadModel<T>(expected);
 
     /// <inheritdoc cref="CritterStackScenario.ThenSingleReadModel{T}(Specified{T})" />
     [EventModelRole(SliceRole.ReadModel, nameof(T))]
+    [StepText("the {T} matches")]
     public Task<T> ThenSingleReadModel<T>(Specified<T> expected) where T : class => Scenario.ThenSingleReadModel<T>(expected);
 
     /// <inheritdoc cref="CritterStackScenario.ThenSingleDocument{T}(object?)" />
     [EventModelRole(SliceRole.Document, nameof(T))]
+    [StepText("there is a {T} for the scenario's stream")]
     public Task<T> ThenSingleDocument<T>(object? expected = null) where T : class => Scenario.ThenSingleDocument<T>(expected);
 
     /// <inheritdoc cref="CritterStackScenario.ThenSingleDocument{T}(Specified{T})" />
     [EventModelRole(SliceRole.Document, nameof(T))]
+    [StepText("the {T} matches")]
     public Task<T> ThenSingleDocument<T>(Specified<T> expected) where T : class => Scenario.ThenSingleDocument<T>(expected);
 
     /// <inheritdoc cref="CritterStackScenario.TheDocuments{T}" />
@@ -522,16 +602,20 @@ public abstract class CritterStackSpec
 
     /// <inheritdoc cref="CritterStackScenario.ThenDocuments{T}" />
     [EventModelRole(SliceRole.Document, nameof(T))]
+    [StepText("the {T} documents are {expected}")]
     public Task<IReadOnlyList<T>> ThenDocuments<T>(params object[] expected) where T : class => Scenario.ThenDocuments<T>(expected);
 
     /// <inheritdoc cref="CritterStackScenario.ThenProjectionsAreCaughtUp" />
     [EventModelRole(SliceRole.ReadModel, nameof(readModel))]
+    [StepText("the {readModel} read model has caught up")]
     public Task ThenProjectionsAreCaughtUp(Type readModel) => Scenario.ThenProjectionsAreCaughtUp(readModel);
 
     /// <inheritdoc cref="CritterStackScenario.AfterAsyncDaemonsCatchUpAsync()" />
+    [StepText("the async daemons have caught up", Keyword = "Given")]
     public Task AfterAsyncDaemonsCatchUpAsync() => Scenario.AfterAsyncDaemonsCatchUpAsync();
 
     /// <inheritdoc cref="CritterStackScenario.AfterAsyncDaemonsCatchUpAsync(string)" />
+    [StepText("the async daemons have caught up for tenant \"{tenantId}\"", Keyword = "Given")]
     public Task AfterAsyncDaemonsCatchUpAsync(string tenantId) => Scenario.AfterAsyncDaemonsCatchUpAsync(tenantId);
 
     /// <inheritdoc cref="CritterStackScenario.TheDcbModel{T}(EventTagQuery)" />
@@ -540,13 +624,16 @@ public abstract class CritterStackSpec
 
     /// <inheritdoc cref="CritterStackScenario.ThenDcbModel{T}(EventTagQuery, object)" />
     [EventModelRole(SliceRole.Aggregate, nameof(T))]
+    [StepText("the {T} over {query} matches")]
     public Task ThenDcbModel<T>(EventTagQuery query, object expected) where T : class => Scenario.ThenDcbModel<T>(query, expected);
 
     // ---- assert: any object ----------------------------------------------------------------
 
     /// <inheritdoc cref="CritterStackScenario.Verify" />
+    [StepText("{subject} has", Keyword = "Then")]
     public void Verify(object subject, StepTable expected) => Scenario.Verify(subject, expected);
 
     /// <inheritdoc cref="CritterStackScenario.ThenMatches" />
+    [StepText("{subject} matches {expected}")]
     public void ThenMatches(object? subject, object expected) => Scenario.ThenMatches(subject, expected);
 }

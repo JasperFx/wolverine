@@ -77,12 +77,14 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// </remarks>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http)]
+    [StepText("{command} is posted")]
     public Task WhenPosted(object command, Action<Scenario>? configure = null)
         => commandAsync("POST", command, null, null, configure);
 
     /// <summary>POST <paramref name="command" /> to <paramref name="route" />.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route))]
+    [StepText("{command} is posted to \"{route}\"")]
     public Task WhenPosted(object command, string route, Action<Scenario>? configure = null)
         => commandAsync("POST", command, route, null, configure);
 
@@ -93,42 +95,49 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// </summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, RouteName = nameof(routeName), HttpMethod = "POST")]
+    [StepText("{command} is posted to route \"{routeName}\"")]
     public Task WhenPostedToRoute(object command, string routeName, Action<Scenario>? configure = null)
         => commandAsync("POST", command, null, routeName, configure);
 
     /// <summary>PUT <paramref name="command" /> to the Wolverine.HTTP endpoint that accepts its type on PUT.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, HttpMethod = "PUT")]
+    [StepText("{command} is put")]
     public Task WhenPut(object command, Action<Scenario>? configure = null)
         => commandAsync("PUT", command, null, null, configure);
 
     /// <summary>PUT <paramref name="command" /> to <paramref name="route" />.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "PUT")]
+    [StepText("{command} is put to \"{route}\"")]
     public Task WhenPut(object command, string route, Action<Scenario>? configure = null)
         => commandAsync("PUT", command, route, null, configure);
 
     /// <summary>PUT <paramref name="command" /> to the endpoint named <paramref name="routeName" />, as for <see cref="WhenPostedToRoute" />.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, RouteName = nameof(routeName), HttpMethod = "PUT")]
+    [StepText("{command} is put to route \"{routeName}\"")]
     public Task WhenPutToRoute(object command, string routeName, Action<Scenario>? configure = null)
         => commandAsync("PUT", command, null, routeName, configure);
 
     /// <summary>PATCH <paramref name="command" /> to the Wolverine.HTTP endpoint that accepts its type on PATCH.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, HttpMethod = "PATCH")]
+    [StepText("{command} is patched")]
     public Task WhenPatched(object command, Action<Scenario>? configure = null)
         => commandAsync("PATCH", command, null, null, configure);
 
     /// <summary>PATCH <paramref name="command" /> to <paramref name="route" />.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "PATCH")]
+    [StepText("{command} is patched to \"{route}\"")]
     public Task WhenPatched(object command, string route, Action<Scenario>? configure = null)
         => commandAsync("PATCH", command, route, null, configure);
 
     /// <summary>PATCH <paramref name="command" /> to the endpoint named <paramref name="routeName" />, as for <see cref="WhenPostedToRoute" />.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, RouteName = nameof(routeName), HttpMethod = "PATCH")]
+    [StepText("{command} is patched to route \"{routeName}\"")]
     public Task WhenPatchedToRoute(object command, string routeName, Action<Scenario>? configure = null)
         => commandAsync("PATCH", command, null, routeName, configure);
 
@@ -138,18 +147,21 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// </summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, HttpMethod = "DELETE")]
+    [StepText("{command} is sent as a DELETE")]
     public Task WhenDeleted(object command, Action<Scenario>? configure = null)
         => commandAsync("DELETE", command, null, null, configure);
 
     /// <summary>Send <paramref name="command" /> as the JSON body of a DELETE to <paramref name="route" />.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "DELETE")]
+    [StepText("{command} is sent as a DELETE to \"{route}\"")]
     public Task WhenDeleted(object command, string route, Action<Scenario>? configure = null)
         => commandAsync("DELETE", command, route, null, configure);
 
     /// <summary>DELETE to the endpoint named <paramref name="routeName" /> with <paramref name="command" /> as the body, as for <see cref="WhenPostedToRoute" />.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, RouteName = nameof(routeName), HttpMethod = "DELETE")]
+    [StepText("{command} is sent as a DELETE to route \"{routeName}\"")]
     public Task WhenDeletedToRoute(object command, string routeName, Action<Scenario>? configure = null)
         => commandAsync("DELETE", command, null, routeName, configure);
 
@@ -171,6 +183,7 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// </remarks>
     [EventModelRole(SliceRole.ReadModel, nameof(T))]
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route), HttpMethod = "GET")]
+    [StepText("{T} is read from \"{route}\"")]
     public Task<T?> WhenReading<T>(string route, params object[] routeValues)
         => httpRoot.readAsync<T>(route, HttpRoutes.Fill(route, routeValues));
 
@@ -182,6 +195,7 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// </summary>
     [EventModelRole(SliceRole.ReadModel, nameof(T))]
     [EventModelTrigger(ActTrigger.Http, RouteName = nameof(routeName), HttpMethod = "GET")]
+    [StepText("{T} is read from route \"{routeName}\"")]
     public Task<T?> WhenReadingRoute<T>(string routeName, params object[] routeValues)
     {
         var template = HttpRoutes.Named(Host, routeName, "GET");
@@ -360,6 +374,7 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// </summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http)]
+    [StepText("{command} is posted")]
     public async Task<TResponse?> WhenPosted<TResponse>(object command, Action<Scenario>? configure = null)
     {
         await WhenPosted(command, configure);
@@ -369,6 +384,7 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// <summary>POST <paramref name="command" /> to <paramref name="route" /> and hand back the 2xx response body.</summary>
     [EventModelRole(SliceRole.Command, nameof(command))]
     [EventModelTrigger(ActTrigger.Http, Route = nameof(route))]
+    [StepText("{command} is posted to \"{route}\"")]
     public async Task<TResponse?> WhenPosted<TResponse>(object command, string route, Action<Scenario>? configure = null)
     {
         await WhenPosted(command, route, configure);
@@ -407,6 +423,7 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// <c>Type</c> and <c>Instance</c>: whichever the partial names.
     /// </remarks>
     [EventModelOutcome(OutcomeKind.ProblemDetailsRefusal)]
+    [StepText("refused with ProblemDetails")]
     public async Task<ProblemDetails?> ThenRefusedWithProblem(object? expected = null)
     {
         if (expected is not null and not IPartialObject)
@@ -477,6 +494,7 @@ public partial class WolverineHttpScenario : WolverineScenario
     }
 
     /// <summary>The last HTTP act answered <paramref name="status" />.</summary>
+    [StepText("the response is {status}")]
     public void ThenResponseIs(int status) => checkStatus($"the response is {status}", status);
 
     /// <summary>
@@ -484,6 +502,7 @@ public partial class WolverineHttpScenario : WolverineScenario
     /// <c>[Document]</c>, <c>[Entity]</c> or <c>[ReadAggregate]</c>.
     /// </summary>
     [EventModelOutcome(OutcomeKind.NotFoundRefusal)]
+    [StepText("nothing is found (404)")]
     public void ThenNotFound() => checkStatus("nothing is found (404)", 404);
 
     private void checkStatus(string stepText, int status)

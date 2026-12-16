@@ -92,6 +92,7 @@ public abstract partial class WolverineSpec : CritterStackSpec
 
     /// <inheritdoc cref="WolverineScenario.WhenReceived" />
     [EventModelRole(SliceRole.Command, nameof(message))]
+    [StepText("{message} is received")]
     public Task WhenReceived(object message,
         Func<TrackedSessionConfiguration, TrackedSessionConfiguration>? configureTracking = null,
         DeliveryOptions? options = null)
@@ -100,6 +101,7 @@ public abstract partial class WolverineSpec : CritterStackSpec
     /// <inheritdoc cref="WolverineScenario.WhenPublished" />
     [EventModelRole(SliceRole.Command, nameof(message))]
     [EventModelAct(ActKind.MessagePublished)]
+    [StepText("{message} is published")]
     public Task WhenPublished(object message,
         Func<TrackedSessionConfiguration, TrackedSessionConfiguration>? configureTracking = null,
         DeliveryOptions? options = null)
@@ -107,11 +109,13 @@ public abstract partial class WolverineSpec : CritterStackSpec
 
     /// <inheritdoc cref="WolverineScenario.WhenScheduledMessagesAreExecuted" />
     [EventModelAct(ActKind.ScheduledMessagesExecute)]
+    [StepText("the scheduled messages are executed")]
     public Task WhenScheduledMessagesAreExecuted(TimeSpan? timeout = null, bool playInline = false)
         => Scenario.WhenScheduledMessagesAreExecuted(timeout, playInline);
 
     /// <inheritdoc cref="WolverineScenario.WhenTimePasses(TimeSpan, TimeSpan?, bool)" />
     [EventModelAct(ActKind.TimeAdvances, From = nameof(duration))]
+    [StepText("{duration} passes")]
     public Task WhenTimePasses(TimeSpan duration, TimeSpan? timeout = null, bool playInline = false)
         => Scenario.WhenTimePasses(duration, timeout, playInline);
 
@@ -119,17 +123,20 @@ public abstract partial class WolverineSpec : CritterStackSpec
     // An arranged message is run evidence, never the act: the Document role puts its type in the specification's resolved
     // types only -- no canvas element -- and, unlike a Command role or a trigger, does not make this call the slice's act
     [EventModelRole(SliceRole.Document, nameof(message))]
+    [StepText("{message} has already been received")]
     public Task GivenReceived(object message,
         Func<TrackedSessionConfiguration, TrackedSessionConfiguration>? configureTracking = null,
         DeliveryOptions? options = null)
         => Scenario.GivenReceived(message, configureTracking, options);
 
     /// <inheritdoc cref="WolverineScenario.WhenTracked(string, Func{Task}, Func{TrackedSessionConfiguration, TrackedSessionConfiguration}?)" />
+    [StepText("{description}")]
     public Task WhenTracked(string description, Func<Task> act,
         Func<TrackedSessionConfiguration, TrackedSessionConfiguration>? configureTracking = null)
         => Scenario.WhenTracked(description, act, configureTracking);
 
     /// <inheritdoc cref="WolverineScenario.WhenTracked(string, Func{IMessageBus, Task}, Func{TrackedSessionConfiguration, TrackedSessionConfiguration}?)" />
+    [StepText("{description}")]
     public Task WhenTracked(string description, Func<IMessageBus, Task> act,
         Func<TrackedSessionConfiguration, TrackedSessionConfiguration>? configureTracking = null)
         => Scenario.WhenTracked(description, act, configureTracking);
@@ -138,17 +145,21 @@ public abstract partial class WolverineSpec : CritterStackSpec
 
     /// <inheritdoc cref="WolverineScenario.WhileActing" />
     [EventModelRole(SliceRole.ArrangedEvent, nameof(concurrently))]
+    [StepText("while the act runs, a concurrent writer appends {concurrently}", Keyword = "Given")]
     public void WhileActing(params object[] concurrently) => Scenario.WhileActing(concurrently);
 
     /// <inheritdoc cref="WolverineScenario.ThenRetried" />
+    [StepText("the act is retried and succeeds")]
     public void ThenRetried() => Scenario.ThenRetried();
 
     // ---- assert: events past an asynchronous boundary (GH-4939) ---------------------------------
 
     /// <inheritdoc cref="WolverineScenario.ThenEventuallyCaused(object[])" />
+    [StepText("{events} are eventually emitted")]
     public Task ThenEventuallyCaused(params object[] events) => Scenario.ThenEventuallyCaused(events);
 
     /// <inheritdoc cref="WolverineScenario.ThenEventuallyCaused{T}" />
+    [StepText("{T} is eventually emitted")]
     public Task ThenEventuallyCaused<T>() => Scenario.ThenEventuallyCaused<T>();
 
     /// <inheritdoc cref="WolverineScenario.ActCorrelationId" />
@@ -158,67 +169,82 @@ public abstract partial class WolverineSpec : CritterStackSpec
 
     /// <inheritdoc cref="WolverineScenario.ThenTheConsistencyBoundaryIs(JasperFx.Events.Tags.EventTagQuery)" />
     [EventModelOutcome(OutcomeKind.BoundaryExpectation, nameof(expected))]
+    [StepText("the consistency boundary is {expected}")]
     public void ThenTheConsistencyBoundaryIs(JasperFx.Events.Tags.EventTagQuery expected) => Scenario.ThenTheConsistencyBoundaryIs(expected);
 
     /// <inheritdoc cref="WolverineScenario.ThenTheConsistencyBoundaryIs{TModel}(JasperFx.Events.Tags.EventTagQuery)" />
     [EventModelRole(SliceRole.Aggregate, nameof(TModel))]
     [EventModelOutcome(OutcomeKind.BoundaryExpectation, nameof(expected))]
+    [StepText("the {TModel} consistency boundary is {expected}")]
     public void ThenTheConsistencyBoundaryIs<TModel>(JasperFx.Events.Tags.EventTagQuery expected)
         => Scenario.ThenTheConsistencyBoundaryIs<TModel>(expected);
 
     /// <inheritdoc cref="WolverineScenario.ThenAConcurrentEventWouldConflict(object)" />
     [EventModelOutcome(OutcomeKind.WouldConflict, nameof(@event))]
+    [StepText("a concurrent {event} would conflict")]
     public void ThenAConcurrentEventWouldConflict(object @event) => Scenario.ThenAConcurrentEventWouldConflict(@event);
 
     /// <inheritdoc cref="WolverineScenario.ThenAConcurrentEventWouldConflict{TEvent}(object[])" />
     [EventModelOutcome(OutcomeKind.WouldConflict, nameof(TEvent))]
+    [StepText("a concurrent {TEvent} tagged {tags} would conflict")]
     public void ThenAConcurrentEventWouldConflict<TEvent>(params object[] tags) => Scenario.ThenAConcurrentEventWouldConflict<TEvent>(tags);
 
     /// <inheritdoc cref="WolverineScenario.ThenAConcurrentEventWouldNotConflict(object)" />
     [EventModelOutcome(OutcomeKind.WouldNotConflict, nameof(@event))]
+    [StepText("a concurrent {event} would not conflict")]
     public void ThenAConcurrentEventWouldNotConflict(object @event) => Scenario.ThenAConcurrentEventWouldNotConflict(@event);
 
     /// <inheritdoc cref="WolverineScenario.ThenAConcurrentEventWouldNotConflict{TEvent}(object[])" />
     [EventModelOutcome(OutcomeKind.WouldNotConflict, nameof(TEvent))]
+    [StepText("a concurrent {TEvent} tagged {tags} would not conflict")]
     public void ThenAConcurrentEventWouldNotConflict<TEvent>(params object[] tags) => Scenario.ThenAConcurrentEventWouldNotConflict<TEvent>(tags);
 
     // ---- assert: cascaded messages -----------------------------------------------------------
 
     /// <inheritdoc cref="WolverineScenario.ThenMessageSent{T}(string?)" />
     [EventModelRole(SliceRole.Message, nameof(T))]
+    [StepText("{T} is sent")]
     public void ThenMessageSent<T>(string? destination = null) => Scenario.ThenMessageSent<T>(destination);
 
     /// <inheritdoc cref="WolverineScenario.ThenMessageSent(object)" />
     [EventModelRole(SliceRole.Message, nameof(expected))]
+    [StepText("{expected} is sent")]
     public void ThenMessageSent(object expected) => Scenario.ThenMessageSent(expected);
 
     /// <inheritdoc cref="WolverineScenario.ThenMessageSentLocally{T}" />
     [EventModelRole(SliceRole.Message, nameof(T))]
+    [StepText("{T} is sent to \"local://\"")]
     public void ThenMessageSentLocally<T>() => Scenario.ThenMessageSentLocally<T>();
 
     /// <inheritdoc cref="WolverineScenario.ThenMessageSentExternally{T}" />
     [EventModelRole(SliceRole.Message, nameof(T))]
+    [StepText("{T} is sent to an external transport")]
     public void ThenMessageSentExternally<T>() => Scenario.ThenMessageSentExternally<T>();
 
     /// <inheritdoc cref="WolverineScenario.ThenMessageScheduled{T}" />
     [EventModelRole(SliceRole.Message, nameof(T))]
     [EventModelOutcome(OutcomeKind.MessageScheduled)]
+    [StepText("{T} is scheduled")]
     public void ThenMessageScheduled<T>(TimeSpan? delay = null) => Scenario.ThenMessageScheduled<T>(delay);
 
     /// <inheritdoc cref="WolverineScenario.ThenMessageScheduled(object)" />
     [EventModelRole(SliceRole.Message, nameof(expected))]
     [EventModelOutcome(OutcomeKind.MessageScheduled)]
+    [StepText("{expected} is scheduled")]
     public void ThenMessageScheduled(object expected) => Scenario.ThenMessageScheduled(expected);
 
     /// <inheritdoc cref="WolverineScenario.ThenMessagesScheduled" />
     [EventModelRole(SliceRole.Message, nameof(messages))]
     [EventModelOutcome(OutcomeKind.MessageScheduled)]
+    [StepText("{messages} are scheduled")]
     public void ThenMessagesScheduled(params object[] messages) => Scenario.ThenMessagesScheduled(messages);
 
     /// <inheritdoc cref="WolverineScenario.ThenNoMessageScheduled{T}" />
+    [StepText("no {T} is scheduled")]
     public void ThenNoMessageScheduled<T>() => Scenario.ThenNoMessageScheduled<T>();
 
     /// <inheritdoc cref="WolverineScenario.ThenNoMessageSent{T}" />
+    [StepText("no {T} is sent")]
     public void ThenNoMessageSent<T>() => Scenario.ThenNoMessageSent<T>();
 
     /// <inheritdoc cref="WolverineScenario.TheMessagesSent" />
@@ -227,14 +253,18 @@ public abstract partial class WolverineSpec : CritterStackSpec
     // ---- assert: handled messages (GH-5076) ----------------------------------------------------
 
     /// <inheritdoc cref="WolverineScenario.ThenHandled{T}" />
+    [StepText("{T} is handled")]
     public void ThenHandled<T>() => Scenario.ThenHandled<T>();
 
     /// <inheritdoc cref="WolverineScenario.ThenHandled(Type)" />
+    [StepText("{messageType} is handled")]
     public void ThenHandled(Type messageType) => Scenario.ThenHandled(messageType);
 
     /// <inheritdoc cref="WolverineScenario.ThenNotHandled{T}" />
+    [StepText("no {T} is handled")]
     public void ThenNotHandled<T>() => Scenario.ThenNotHandled<T>();
 
     /// <inheritdoc cref="WolverineScenario.ThenNotHandled(Type)" />
+    [StepText("no {messageType} is handled")]
     public void ThenNotHandled(Type messageType) => Scenario.ThenNotHandled(messageType);
 }
