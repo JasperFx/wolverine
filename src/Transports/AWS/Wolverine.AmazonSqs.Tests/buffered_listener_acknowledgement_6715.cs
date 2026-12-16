@@ -3,7 +3,6 @@ using JasperFx.Events.EventModeling;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Wolverine.AmazonSqs.Internal;
-using Wolverine.Runtime;
 using Shouldly;
 using Wolverine.Configuration;
 using Wolverine.Configuration.EventModeling;
@@ -45,12 +44,14 @@ public class buffered_listener_acknowledgement_6715
     [Theory]
     [InlineData(EndpointMode.Inline, true)]
     [InlineData(EndpointMode.BufferedInMemory, false)]
-    public void the_listener_observation_follows_when_it_acknowledges(EndpointMode mode, bool expected)
+    public async Task the_listener_observation_follows_when_it_acknowledges(EndpointMode mode, bool expected)
     {
         DynamicCodeBuilder.WithinCodegenCommand = true;
         try
         {
             using var host = Host.CreateDefaultBuilder()
+                .ConfigureServices(services => services.AddEventModel("Sqs6715",
+                    m => m.Message<SqsCartPriced6715>().Delivery(DeliveryGuarantee.FireAndForget)))
                 .UseWolverine(opts =>
                 {
                     opts.ServiceName = "Sqs6715";
@@ -63,8 +64,11 @@ public class buffered_listener_acknowledgement_6715
                 })
                 .Build();
 
-            var observed = EventModelDelivery.ObservationsFor(host.Services.GetRequiredService<IWolverineRuntime>(),
-                    typeof(SqsCartPriced6715))
+            _ = host.Services.GetServices<ICodeFileCollection>().ToArray();
+
+            var model = await WolverineEventModelExport.AssembleAsync(host.Services,
+                token: TestContext.Current.CancellationToken);
+            var observed = model.Messages!.Single(x => x.MessageType.Name == nameof(SqsCartPriced6715)).Observations
                 .Single(x => x.Side == MessageEndpointSide.Listener);
 
             observed.AcknowledgesAfterHandling.ShouldBe(expected);

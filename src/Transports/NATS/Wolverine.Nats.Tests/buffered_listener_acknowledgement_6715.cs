@@ -5,7 +5,6 @@ using Microsoft.Extensions.Hosting;
 using Shouldly;
 using Wolverine.Configuration;
 using Wolverine.Configuration.EventModeling;
-using Wolverine.Runtime;
 using Xunit;
 
 namespace Wolverine.Nats.Tests.BufferedAcks6715;
@@ -26,12 +25,15 @@ public static class NatsCartPriced6715Handler
 // describe-event-model builds it and never started, so no broker is needed.
 public class buffered_listener_acknowledgement_6715
 {
-    private static MessageEndpointObservation listenerFor(Action<WolverineOptions> configure)
+    // Built and read the way describe-event-model does: the host is never started
+    private static async Task<MessageEndpointObservation> listenerFor(Action<WolverineOptions> configure)
     {
         DynamicCodeBuilder.WithinCodegenCommand = true;
         try
         {
             using var host = Host.CreateDefaultBuilder()
+                .ConfigureServices(services => services.AddEventModel("Nats6715",
+                    m => m.Message<NatsCartPriced6715>().Delivery(DeliveryGuarantee.FireAndForget)))
                 .UseWolverine(opts =>
                 {
                     opts.ServiceName = "Nats6715";
@@ -40,7 +42,12 @@ public class buffered_listener_acknowledgement_6715
                 })
                 .Build();
 
-            return EventModelDelivery.ObservationsFor(host.Services.GetRequiredService<IWolverineRuntime>(), typeof(NatsCartPriced6715))
+            _ = host.Services.GetServices<ICodeFileCollection>().ToArray();
+
+            var model = await WolverineEventModelExport.AssembleAsync(host.Services,
+                token: TestContext.Current.CancellationToken);
+
+            return model.Messages!.Single(x => x.MessageType.Name == nameof(NatsCartPriced6715)).Observations
                 .Single(x => x.Side == MessageEndpointSide.Listener);
         }
         finally
@@ -52,9 +59,9 @@ public class buffered_listener_acknowledgement_6715
     [Theory]
     [InlineData(EndpointMode.Inline, true)]
     [InlineData(EndpointMode.BufferedInMemory, false)]
-    public void a_jetstream_listener_acknowledges_after_handling_only_when_inline(EndpointMode mode, bool expected)
+    public async Task a_jetstream_listener_acknowledges_after_handling_only_when_inline(EndpointMode mode, bool expected)
     {
-        var observed = listenerFor(opts =>
+        var observed = await listenerFor(opts =>
         {
             opts.UseNats("nats://localhost:1");
             opts.PublishMessage<NatsCartPriced6715>().ToNatsSubject("carts6715");
@@ -70,9 +77,9 @@ public class buffered_listener_acknowledgement_6715
     [Theory]
     [InlineData(EndpointMode.Inline)]
     [InlineData(EndpointMode.BufferedInMemory)]
-    public void a_core_nats_listener_never_acknowledges_after_handling(EndpointMode mode)
+    public async Task a_core_nats_listener_never_acknowledges_after_handling(EndpointMode mode)
     {
-        var observed = listenerFor(opts =>
+        var observed = await listenerFor(opts =>
         {
             opts.UseNats("nats://localhost:1");
             opts.PublishMessage<NatsCartPriced6715>().ToNatsSubject("carts6715");
