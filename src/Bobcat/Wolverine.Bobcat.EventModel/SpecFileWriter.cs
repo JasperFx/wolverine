@@ -16,7 +16,7 @@ namespace Wolverine.Bobcat.EventModel;
 /// A file that does not exist is written; with <c>--force</c> every file is overwritten; otherwise an example with
 /// no specification gets one in the existing class bound to its feature, wherever that class is.
 /// <c>TestSupport.cs</c> is never merged into, only written when missing; <c>GlobalUsings.cs</c> gains the
-/// namespaces it lacks.
+/// namespaces it lacks; a <c>Givens</c> class gains the factories it lacks (GH-6685).
 /// </remarks>
 public sealed class SpecFileWriter(ImportFileWriter files, bool force)
 {
@@ -74,6 +74,14 @@ public sealed class SpecFileWriter(ImportFileWriter files, bool force)
         {
             return File.Exists(path)
                 ? mergeInto(path, relative, SpecMerge.MergeGlobalUsings(File.ReadAllText(path), file.Content, path), index, "global using", "global usings")
+                : write(path, file.Content, index);
+        }
+
+        // GH-6685: the Given vocabulary is written once, then gains the factories its classes lack
+        if (file.Path.StartsWith(GivenVocabulary.Folder + "/", StringComparison.Ordinal))
+        {
+            return File.Exists(path)
+                ? mergeInto(path, relative, SpecMerge.MergeMembers(File.ReadAllText(path), file.Content, path), index, "Given factory", "Given factories")
                 : write(path, file.Content, index);
         }
 

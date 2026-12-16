@@ -64,6 +64,7 @@ public static class ShopFloorApp
         ["ShopFloor/ShopFloorHost.cs"] = """
             using Wolverine;
             using Wolverine.Configuration;
+            using Wolverine.ErrorHandling;
             using Wolverine.Transports.Tcp;
 
             namespace ShopFloor;
@@ -71,6 +72,7 @@ public static class ShopFloorApp
             public static class ShopFloorHost
             {
                 public const int KitchenPort = 5996;
+                public const int CourierPort = 5997;
 
                 public static void Configure(WolverineOptions opts)
                 {
@@ -80,6 +82,11 @@ public static class ShopFloorApp
                     ((ListenerConfiguration)opts.ListenAtPort(KitchenPort))
                         .DefaultIncomingMessage<ShopFloor.Recipes.RecipeStockReported>()
                         .ExternalSystem("Kitchen");
+
+                    // GH-6685: the courier is told of each box shipped; a failed send is retried twice, then given up
+                    opts.PublishMessage<ShopFloor.Dispatch.BoxShipped>().ToPort(CourierPort).Named("courier")
+                        .ConfigureSending(sending => sending.OnException<Exception>()
+                            .RetryWithCooldown(TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(250)));
                 }
             }
             """,

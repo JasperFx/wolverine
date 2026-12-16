@@ -478,6 +478,28 @@ internal class WolverineSystemPart : SystemPartBase
         return true;
     }
 
+    /// <summary>
+    /// GH-6685. The same rules as <see cref="SendingFailureTree"/>, one line each, for the comments of a scaffolded
+    /// delivery failure specification: what the rule matches, then what each send attempt does
+    /// </summary>
+    internal static IEnumerable<string> SendingFailureLines(SendingFailurePolicies policies)
+    {
+        foreach (var rule in policies.Failures)
+        {
+            var attempts = rule.Select(slot => $"send attempt {slot.Attempt}: {slot.Describe()}").ToList();
+            if (rule.InfiniteSlot != null)
+            {
+                attempts.Add($"{(attempts.Count > 0 ? "every send attempt after that" : "every send attempt")}: {rule.InfiniteSlot.Describe()}");
+            }
+            else
+            {
+                attempts.Add("after that: move to error queue");
+            }
+
+            yield return $"{rule.Match.Description}: {string.Join("; ", attempts)}";
+        }
+    }
+
     internal static Tree SendingFailureTree(string title, SendingFailurePolicies policies)
     {
         var tree = new Tree(title.EscapeMarkup());

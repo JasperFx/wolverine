@@ -67,7 +67,7 @@ public class Bug_6666_chapter_named_after_its_aggregate : IDisposable
         var confirm = plan.Files.Single(x => x.Path.EndsWith("ConfirmAppointment.cs", StringComparison.Ordinal)).Content;
 
         confirm.ShouldContain("namespace Clinic.Specs.Appointment;");
-        confirm.ShouldContain("await GivenEvents<global::Wolverine.Bobcat.EventModel.Tests.Clinic.Appointment>(theAppointment, Specify<AppointmentBooked>());");
+        confirm.ShouldContain("await GivenEvents<global::Wolverine.Bobcat.EventModel.Tests.Clinic.Appointment>(theAppointment, Booked());");
 
         // Only the colliding name is qualified
         confirm.ShouldContain("[BobcatSlice(SliceType = typeof(ConfirmAppointment))]");

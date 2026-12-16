@@ -140,6 +140,15 @@ public static class EmlangSpecWriter
         string? store, StrongTypedIds? identities, ActStyle acts, CodeDeclarations? declared)
         => write(board, model, ns, specsNamespace, store, identities ?? StrongTypedIds.None, acts, null, declared ?? CodeDeclarations.None);
 
+    /// <summary>
+    /// The same, arranging through the Given vocabulary the spec project already has (GH-6685): <paramref name="specsDirectory"/>'s
+    /// <c>Givens</c> classes, whose factories the specifications call under the names the developer gave them.
+    /// </summary>
+    internal static GeneratedSpecs Write(EmlangBoard? board, ImportedEventModel model, string ns, string? specsNamespace,
+        string? store, StrongTypedIds? identities, ActStyle acts, CodeDeclarations? declared, string? specsDirectory)
+        => write(board, model, ns, specsNamespace, store, identities ?? StrongTypedIds.None, acts, null, declared ?? CodeDeclarations.None,
+            GivenVocabulary.Read(specsDirectory, []));
+
     /// <inheritdoc cref="Write(EmlangBoard?, ImportedEventModel, string, string?, string?, StrongTypedIds?, ActStyle)"/>
     public static GeneratedSpecs Write(EmlangBoard board, ImportedEventModel model, string ns, string? specsNamespace,
         string? store, StrongTypedIds? identities)
@@ -191,7 +200,12 @@ public static class EmlangSpecWriter
         string? specsNamespace, string? store, SkeletonOptions options)
         => write(null, model, ns, specsNamespace, store, StrongTypedIds.None, ActStyle.Board,
             new Skeletons(scenarios, appNamespaces, options.StringKeyedStreams.ToHashSet(StringComparer.Ordinal),
-                options.SingleStreamViews.ToHashSet(StringComparer.Ordinal), options.ExternalTransports, options.ExternalSystems), CodeDeclarations.None);
+                options.SingleStreamViews.ToHashSet(StringComparer.Ordinal), options.ExternalTransports, options.ExternalSystems)
+            {
+                GivenIdentity = options.GivenIdentity,
+                StreamEvents = options.StreamEvents,
+                DeliveryFailures = options.DeliveryFailures
+            }, CodeDeclarations.None, options.Givens);
 
     /// <summary>
     /// What <c>scaffold --pending-specs</c> knows about the application beyond the model, for the skeletons it writes.
@@ -223,6 +237,42 @@ public static class EmlangSpecWriter
         /// the test host's stubbed transports will be talking to, and the comment names them instead (7.2 rehearsal, F11).
         /// </summary>
         public IReadOnlyList<string> ExternalSystems { get; init; } = [];
+
+        /// <summary>
+        /// GH-6685: the member of an event (first) that holds an aggregate's (second) stream id, and its type, as the
+        /// application declares it, so the Given vocabulary keys each factory by it; null where it declares none.
+        /// </summary>
+        public Func<string, string, (string Member, string Type)?>? GivenIdentity { get; init; }
+
+        /// <summary>GH-6685: every event the model stores on each aggregate's stream, in the model's order, so each aggregate's Given class has a factory for all of them.</summary>
+        public IReadOnlyList<(string Aggregate, string Event)> StreamEvents { get; init; } = [];
+
+        /// <summary>
+        /// GH-6685: the slices whose published messages go to an endpoint with sending failure rules, each with a
+        /// pending specification of its own that makes delivery fail, by the slice's name.
+        /// </summary>
+        public IReadOnlyDictionary<string, IReadOnlyList<DeliveryFailure>> DeliveryFailures { get; init; } = new Dictionary<string, IReadOnlyList<DeliveryFailure>>();
+
+        /// <summary>GH-6685: the Given vocabulary the spec project already has; none when null.</summary>
+        internal GivenVocabulary? Givens { get; init; }
+    }
+
+    /// <summary>
+    /// GH-6685. A pending specification of what an endpoint's sending failure rules do for a slice: every send to
+    /// <paramref name="Destination"/> fails (<c>SimulateSendFailures</c>), the slice acts as its success specification
+    /// does, and the rules, as <paramref name="Rules"/> describes them, decide what happens.
+    /// </summary>
+    /// <param name="Messages">The messages the slice publishes there.</param>
+    /// <param name="Destination">The endpoint's address, as the stubbed transport knows it.</param>
+    /// <param name="Field">The name of the static field holding the address in the specification class.</param>
+    /// <param name="Rules">Each rule, one line each: the endpoint's own first, then the global ones.</param>
+    public sealed record DeliveryFailure(IReadOnlyList<string> Messages, string Destination, string Field, IReadOnlyList<string> Rules)
+    {
+        /// <summary>How many sends the rules make before they give up, when they do; null when they never stop or match no failure.</summary>
+        public int? SendAttempts { get; init; }
+
+        /// <summary>Whether the application keeps a message store, so the specification can check its outbox.</summary>
+        public bool MessageStore { get; init; }
     }
 
     /// <summary>
@@ -235,7 +285,12 @@ public static class EmlangSpecWriter
         IReadOnlySet<string> StringKeyedStreams,
         IReadOnlySet<string> SingleStreamViews,
         IReadOnlyList<string> ExternalTransports,
-        IReadOnlyList<string> ExternalSystems);
+        IReadOnlyList<string> ExternalSystems)
+    {
+        public Func<string, string, (string Member, string Type)?>? GivenIdentity { get; init; }
+        public IReadOnlyList<(string Aggregate, string Event)> StreamEvents { get; init; } = [];
+        public IReadOnlyDictionary<string, IReadOnlyList<DeliveryFailure>> DeliveryFailures { get; init; } = new Dictionary<string, IReadOnlyList<DeliveryFailure>>();
+    }
 
     /// <summary>
     /// GH-6684. The external systems as a sentence names them: <c>the inventory system</c>, <c>the inventory and pricing
@@ -293,22 +348,39 @@ public static class EmlangSpecWriter
     internal static ScenarioModel? ModelOf(CuratedScenario scenario) => scenario.Model ?? scenario.Source?.Model;
 
     private static GeneratedSpecs write(EmlangBoard? board, ImportedEventModel model, string ns, string? specsNamespace,
-        string? store, StrongTypedIds identities, ActStyle acts, Skeletons? skeletons, CodeDeclarations declared)
+        string? store, StrongTypedIds identities, ActStyle acts, Skeletons? skeletons, CodeDeclarations declared,
+        GivenVocabulary? givens = null)
     {
-        var context = new Context(model, identities, acts)
-        {
-            Skeleton = skeletons is not null, Declared = declared, Board = board,
-            StringKeyedStreams = skeletons?.StringKeyedStreams ?? new HashSet<string>(),
-            SingleStreamViews = skeletons?.SingleStreamViews ?? new HashSet<string>()
-        };
-        context.Declare(model);
-        if (board is not null) context.Declare(board);
         var modelName = CSharpModelWriter.Identifiers.Sanitize(model.Model);
         if (modelName.Length == 0) modelName = "Imported";
         var root = specsNamespace is { Length: > 0 } ? specsNamespace : ns + ".Specs";
 
+        // GH-6685: no Given factory takes the name of a type a specification may name
+        givens ??= GivenVocabulary.Empty([]);
+        givens.Reserve(typeNamesOf(model).Concat(identities.Declarations.Select(x => x.Name))
+            .Concat(["AppFixture", modelName + "Spec", modelName + "HttpSpec", modelName + "Collection", "Program"]));
+
+        var context = new Context(model, identities, acts)
+        {
+            Skeleton = skeletons is not null, Declared = declared, Board = board,
+            StringKeyedStreams = skeletons?.StringKeyedStreams ?? new HashSet<string>(),
+            SingleStreamViews = skeletons?.SingleStreamViews ?? new HashSet<string>(),
+            Givens = givens,
+            SkeletonIdentity = skeletons?.GivenIdentity
+        };
+        context.Declare(model);
+        if (board is not null) context.Declare(board);
+
+        // GH-6685: every event each aggregate's stream holds gets its factory, in the model's order, so the names are the
+        // same whichever specifications this run writes
+        foreach (var (aggregate, @event) in skeletons?.StreamEvents ?? streamEventsOf(model, context))
+        {
+            givens.Declare(aggregate, @event, context.GivenIdentityOf(@event, aggregate));
+        }
+
         // Bodies first: what they name decides the stubs, and so the namespaces to bring in
         var bodies = new List<(string? Chapter, string FileName, string Body)>();
+        var deliveryBodies = new List<(string? Chapter, string FileName, string Body)>();
         var features = 0;
         var specs = 0;
         var classNames = new HashSet<string>(StringComparer.Ordinal);
@@ -382,6 +454,20 @@ public static class EmlangSpecWriter
             // GH-6621: a skeleton's file is named as scaffold names the slice's own, GET /api/carts/{id} -> GETApiCartsId
             var fileName = skeletons is null ? CSharpModelWriter.Identifiers.Sanitize(slice.Name) : SliceScaffolder.IdentifierFor(slice.Name);
             bodies.Add((ModelLayout.ChapterFolder(slice.Chapter), fileName.Length == 0 ? className : fileName, writer.Code()));
+
+            // GH-6685: a slice publishing to an endpoint with sending failure rules gets a class of its own, which makes
+            // every send there fail; written after every slice's own file
+            var failures = skeletons?.DeliveryFailures.GetValueOrDefault(slice.Name) ?? [];
+            for (var i = 0; i < failures.Count; i++)
+            {
+                var success = scenarios.Select(x => x.Model).FirstOrDefault(x => x.Name == slice.Name) ?? scenarios[0].Model;
+                var feature = DeliveryFailureFeature(slice.Name, i);
+                var failureClass = unique(classNames, SkeletonClassName(feature));
+                deliveryBodies.Add((ModelLayout.ChapterFolder(slice.Chapter), (fileName.Length == 0 ? className : fileName) + "DeliveryFailure" + (i == 0 ? "" : $"{i + 1}"),
+                    writeDeliveryFailure(context, slice, success, failures[i], feature, failureClass, modelName)));
+                features++;
+                specs++;
+            }
         }
 
         // A test the import attached to no slice still gets its specification, under its chapter as
@@ -442,15 +528,18 @@ public static class EmlangSpecWriter
 
         var files = new List<GeneratedFile>
         {
-            new(GlobalUsingsFile, writeGlobalUsings(appNamespaces, context, skeletons)),
+            new(GlobalUsingsFile, writeGlobalUsings(appNamespaces, context, skeletons, root)),
             new(TestSupportFile, writeTestSupport(root, modelName, store, toolOf(skeletons), skeletons))
         };
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { GlobalUsingsFile, TestSupportFile };
-        foreach (var (chapter, fileName, body) in bodies)
+        foreach (var (chapter, fileName, body) in bodies.Concat(deliveryBodies))
         {
             var path = uniquePath(paths, chapter is null ? fileName : $"{chapter}/{fileName}");
             files.Add(new GeneratedFile(path, writeSpecFile(ModelLayout.NamespaceFor(root, chapter), body, skeletons is not null)));
         }
+
+        // GH-6685: the Given vocabulary, last, one class per aggregate a specification arranges
+        files.AddRange(givens.Files(root));
 
         // GH-6669: a board chapter named after one of its types -- the chapter Cart beside the aggregate Cart -- puts the
         // specifications in {SpecsRoot}.Cart and the stubs in {Root}.Cart, where a bare Cart is the namespace (CS0118), so
@@ -463,6 +552,117 @@ public static class EmlangSpecWriter
         }
 
         return new GeneratedSpecs(files, features, specs, additions, context.Report);
+    }
+
+    /// <summary>GH-6685. The feature a slice's delivery failure specification is bound to: <c>{slice} delivery failure</c>, numbered after the first.</summary>
+    public static string DeliveryFailureFeature(string slice, int index = 0)
+        => index == 0 ? $"{slice} delivery failure" : $"{slice} delivery failure {index + 1}";
+
+    /// <summary>GH-6685. The delivery failure specification's scenario: the first message it publishes there cannot be delivered.</summary>
+    public static string DeliveryFailureScenario(DeliveryFailure failure) => $"{failure.Messages[0]} cannot be delivered";
+
+    /// <summary>
+    /// GH-6685. A slice's delivery failure specification: a class of its own, bound to the slice, that makes every send to
+    /// the endpoint fail for each specification (<c>SimulateSendFailures</c> in <c>InitializeAsync</c>, <c>RestoreSends</c>
+    /// in <c>DisposeAsync</c>), and one pending specification arranged and acting as the slice's success specification
+    /// does, with what the rules do in its TODOs. Nothing here turns the durable outbox on: the rules run in whatever
+    /// sending agent the endpoint has.
+    /// </summary>
+    private static string writeDeliveryFailure(Context context, CuratedSlice slice, ScenarioModel success, DeliveryFailure failure,
+        string feature, string className, string modelName)
+    {
+        context.UsesSendFailures = true;
+
+        var notes = new List<string>
+        {
+            "TODO: assert what the rules cause once delivery fails -- the events or messages they record, or nothing at all"
+        };
+        if (success.Note is { Length: > 0 } note) notes.Add(note);
+
+        // What still follows from the act: the success's outcomes but the messages that cannot be delivered
+        var scenario = success with
+        {
+            Name = DeliveryFailureScenario(failure),
+            Outcomes = success.Outcomes.Where(x => x is not MessageCaused caused || !failure.Messages.Contains(caused.Message)).ToList(),
+            Note = string.Join("\n", notes),
+            Status = ScenarioStatus.Pending
+        };
+        var test = new TestWriter(context, slice, scenario, null, undecided: true).Write();
+
+        // How many sends the rules make, and that nothing is left waiting to go there (WolverineFx.Bobcat, GH-6688)
+        var delivery = new List<string> { "" };
+        if (failure.SendAttempts is { } attempts)
+        {
+            delivery.Add($"await ThenSendAttempts({failure.Field}, {attempts});");
+            delivery.Add(failure.MessageStore
+                ? $"await ThenNoOutgoingEnvelopesFor({failure.Field});"
+                : "// The application keeps no message store, so there is no outbox to check");
+        }
+        else
+        {
+            delivery.Add("// TODO: the rules never stop retrying a send that fails like this, or match none of its failures, so the");
+            delivery.Add($"// endpoint's circuit breaker decides: assert what you expect with ThenSendAttempts({failure.Field}, ...)");
+        }
+
+        test = test with { Lines = [..test.Lines, ..delivery] };
+
+        using var writer = new SourceWriter();
+        var messages = OxfordList(failure.Messages);
+        writer.WriteLine($"// Every send to {failure.Destination} fails in these specifications (SimulateSendFailures), so the endpoint's");
+        writer.WriteLine($"// sending failure rules decide what becomes of {messages}:");
+        foreach (var rule in failure.Rules)
+        {
+            // What the rule matches, then each send attempt on a line of its own
+            var colon = rule.IndexOf(": ", StringComparison.Ordinal);
+            if (colon < 0)
+            {
+                writer.WriteLine($"//   {comment(rule)}");
+                continue;
+            }
+
+            writer.WriteLine($"//   {comment(rule[..(colon + 1)])}");
+            foreach (var attempt in rule[(colon + 2)..].Split("; ")) writer.WriteLine($"//     {comment(attempt)}");
+        }
+        writer.WriteLine($"[BobcatFeature({quote(feature)})]");
+        writer.WriteLine(sliceBinding(slice, context));
+        writer.Write($"BLOCK:public class {className}(AppFixture app) : {modelName}{(test.Http ? "HttpSpec" : "Spec")}(app), IAsyncLifetime");
+        writer.WriteLine($"private static readonly Uri {failure.Field} = new({quote(failure.Destination)});");
+        writer.BlankLine();
+        writer.Write("BLOCK:async ValueTask IAsyncLifetime.InitializeAsync()");
+        writer.WriteLine("await ResetAsync();");
+        writer.WriteLine($"Host.SimulateSendFailures({failure.Field});");
+        writer.FinishBlock();
+        writer.BlankLine();
+        writer.Write("BLOCK:ValueTask IAsyncDisposable.DisposeAsync()");
+        writer.WriteLine($"Host.RestoreSends({failure.Field});");
+        writer.WriteLine("return ValueTask.CompletedTask;");
+        writer.FinishBlock();
+        writer.BlankLine();
+        writeTest(writer, test, skeleton: true);
+        writer.FinishBlock();
+        return writer.Code();
+    }
+
+    /// <summary>GH-6685. Every type name the model gives an element, which no Given factory may take.</summary>
+    private static IEnumerable<string> typeNamesOf(ImportedEventModel model)
+        => model.Slices.SelectMany(x => new[] { x.Command, x.StartsStream }.OfType<string>()
+                .Concat(x.Events).Concat(x.Messages).Concat(x.ReadModels).Concat(x.ConsumedEvents).Concat(x.Aggregates).Concat(x.ReadsFrom)
+                .Concat(x.Elements.Keys))
+            .Select(TypeName)
+            .Where(x => x.Length > 0);
+
+    /// <summary>
+    /// GH-6685. Every event a board's model stores on an aggregate's stream, in the model's order: what each aggregate's
+    /// Given class has a factory for.
+    /// </summary>
+    private static IEnumerable<(string Aggregate, string Event)> streamEventsOf(ImportedEventModel model, Context context)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var @event in model.Slices.SelectMany(x => x.Events.Concat(x.ConsumedEvents)).Select(TypeName))
+        {
+            if (@event.Length == 0 || !seen.Add(@event)) continue;
+            if (context.StreamOf(@event) is { Length: > 0 } stream && TypeName(stream) is { Length: > 0 } aggregate) yield return (aggregate, @event);
+        }
     }
 
     /// <summary>What an example the import attached to no slice lacks (GH-6077).</summary>
@@ -631,7 +831,7 @@ public static class EmlangSpecWriter
     /// <c>GlobalUsings.cs</c>: every namespace a specification names, once for the whole project, and
     /// what the generated specifications are.
     /// </summary>
-    private static string writeGlobalUsings(IReadOnlyList<string> appNamespaces, Context context, Skeletons? skeletons)
+    private static string writeGlobalUsings(IReadOnlyList<string> appNamespaces, Context context, Skeletons? skeletons, string specsRoot)
     {
         var builder = new StringBuilder();
 
@@ -650,9 +850,18 @@ public static class EmlangSpecWriter
         if (context.UsesProblemDetails) namespaces.Add("Microsoft.AspNetCore.Mvc");
         if (context.UsesEventTagQuery) namespaces.Add("JasperFx.Events.Tags");
 
+        // GH-6685: SimulateSendFailures and RestoreSends, for a delivery failure specification
+        if (context.UsesSendFailures) namespaces.Add("Wolverine.Tracking");
+
         foreach (var ns in namespaces.Concat(appNamespaces))
         {
             builder.Append($"global using {ns};\n");
+        }
+
+        // GH-6685: the Given vocabulary, each class's factories a simple name in every specification
+        foreach (var vocabulary in context.Givens.StaticUsings(specsRoot))
+        {
+            builder.Append($"global using static {vocabulary};\n");
         }
 
         return builder.ToString();
@@ -835,6 +1044,30 @@ public static class EmlangSpecWriter
         /// <summary>What the application's compiled definitions declare (GH-6075, GH-6077); none when there are none.</summary>
         public CodeDeclarations Declared { get; init; } = CodeDeclarations.None;
 
+        /// <summary>GH-6685: the shared Given vocabulary the specifications arrange through, one class per aggregate.</summary>
+        public GivenVocabulary Givens { get; init; } = GivenVocabulary.Empty([]);
+
+        /// <summary>
+        /// GH-6685: what a skeleton knows of an event's stream identity -- the member holding the stream's id, and its type --
+        /// from the application's own types; null for a board, whose identities are the model's.
+        /// </summary>
+        public Func<string, string, (string Member, string Type)?>? SkeletonIdentity { get; init; }
+
+        /// <summary>
+        /// GH-6685. The member of <paramref name="typeName"/> that holds <paramref name="stream"/>'s id, and its type: what a
+        /// Given factory is keyed by. A board's is the identity the model marks, the one named for the stream first; a
+        /// skeleton's is what the application's type declares.
+        /// </summary>
+        public (string Member, string Type)? GivenIdentityOf(string typeName, string stream)
+        {
+            if (Skeleton) return SkeletonIdentity?.Invoke(typeName, stream);
+
+            var identities = IdentitiesOf(typeName);
+            var prop = identities.FirstOrDefault(x => CSharpModelWriter.Identifiers.Sanitize(EmlangImport.PascalName(x)) == stream + "Id")
+                       ?? identities.FirstOrDefault();
+            return prop is null ? null : Member(typeName, prop);
+        }
+
         /// <summary>The board the model was imported from; null for a model a reader lowered itself.</summary>
         public EmlangBoard? Board { get; init; }
 
@@ -888,6 +1121,9 @@ public static class EmlangSpecWriter
 
         /// <summary>A specification named <c>EventTagQuery</c>, so the usings bring in JasperFx.Events.Tags.</summary>
         public bool UsesEventTagQuery { get; set; }
+
+        /// <summary>GH-6685: a delivery failure specification, so the usings bring in Wolverine.Tracking.</summary>
+        public bool UsesSendFailures { get; set; }
 
         /// <summary>
         /// The primitive a member's type IS: a strong-typed identity's inner <c>Guid</c> or
@@ -1095,8 +1331,13 @@ public static class EmlangSpecWriter
 
         private bool _http;
 
-        public TestWriter(Context context, CuratedSlice? slice, ScenarioModel model, EmlangTest? source)
+        // GH-6685: a delivery failure specification states only what still follows from the act; what the sending
+        // failure rules cause is its TODO, so it never says that nothing does
+        private readonly bool _undecided;
+
+        public TestWriter(Context context, CuratedSlice? slice, ScenarioModel model, EmlangTest? source, bool undecided = false)
         {
+            _undecided = undecided;
             _context = context;
             _slice = slice;
             _model = model;
@@ -1518,7 +1759,7 @@ public static class EmlangSpecWriter
                     groups.Add(group);
                 }
 
-                group.Events.Add(partial(reference));
+                group.Events.Add(spoken(stream, key, partial(reference)));
             }
 
             // A skeleton's only locals are the stream keys minted just now: set apart from the steps, as an example's are
@@ -1597,6 +1838,28 @@ public static class EmlangSpecWriter
 
             if (_lines.Count > 0 && _lines[^1].Length > 0) _lines.Add("");
             return actStreamArranged;
+        }
+
+        /// <summary>
+        /// GH-6685. A given event on an aggregate's stream, arranged through the shared Given vocabulary: the factory for the
+        /// event keyed by the stream's id -- the identity the partial names, else the stream's key -- and the partial's other
+        /// members after it. An event on a stream with no aggregate type keeps its <c>Specify&lt;T&gt;()</c>.
+        /// </summary>
+        private PartialSpec spoken(string? stream, string key, PartialSpec spec)
+        {
+            if (stream is null) return spec;
+
+            var identity = _context.GivenIdentityOf(spec.TypeName, stream);
+            var factory = _context.Givens.For(stream, spec.TypeName, identity);
+            if (!factory.TakesKey)
+            {
+                spec.Head = $"{factory.Name}()";
+                return spec;
+            }
+
+            var argument = identity is { } id && spec.Remove(id.Member) is { } named ? named : key;
+            spec.Head = $"{factory.Name}({argument})";
+            return spec;
         }
 
         /// <summary>The clock the example runs under: frozen at the instant or the date the source wrote, when it is one.</summary>
@@ -2018,6 +2281,10 @@ public static class EmlangSpecWriter
             {
                 call(eventsVerb, _emitted.Select(partial).ToList(), ");");
             }
+            else if (_undecided)
+            {
+                // GH-6685: nothing to say until the TODO says what the rules cause
+            }
             else if (acted && actsOnACommand && _views.Count == 0 && _caused.Count == 0 && !_nothingEmitted && _trigger is null)
             {
                 // A refusal appends nothing, and neither does an act the model expects nothing from
@@ -2417,6 +2684,23 @@ public static class EmlangSpecWriter
 
         public bool Has(string member) => _members.Any(x => x.Member == member);
 
+        /// <summary>
+        /// GH-6685: what the partial starts from in place of <c>Specify&lt;T&gt;()</c> -- a Given factory call such as
+        /// <c>Opened(theBox)</c> -- which its members then extend.
+        /// </summary>
+        public string? Head { get; set; }
+
+        /// <summary>Takes a member out, for a Given factory to set instead; its expression, or null when the partial has none.</summary>
+        public string? Remove(string member)
+        {
+            var index = _members.FindIndex(x => x.Member == member);
+            if (index < 0) return null;
+
+            var expression = _members[index].Expression;
+            _members.RemoveAt(index);
+            return expression;
+        }
+
         public void Add(string member, string expression, string? cell) => _members.Add((member, expression, cell));
 
         /// <summary>A tag value the event carries, appended as <c>.Tagged(...)</c>.</summary>
@@ -2436,16 +2720,18 @@ public static class EmlangSpecWriter
         /// <param name="trailing">What follows the partial on its line, such as <c>);</c> or a route argument.</param>
         public string Render(int column = 0, int trailing = 2)
         {
-            var oneLine = $"Specify<{typeName}>()" + string.Concat(_members.Select(x => $".With(x => x.{x.Member}, {x.Expression})")) + tagged;
+            var start = Head ?? $"Specify<{typeName}>()";
+            var oneLine = start + string.Concat(_members.Select(x => $".With(x => x.{x.Member}, {x.Expression})")) + tagged;
 
             // A chain of two or more that fits stays on one line; a longer one, or a value with no
-            // faithful cell form past the table threshold, puts each member on its own line
+            // faithful cell form past the table threshold, puts each member on its own line. GH-6685: a Given factory's
+            // partial is always a chain, as a table starts from Specify<T>
             var wraps = _members.Count >= 2 && column + oneLine.Length + trailing > MaxLineLength;
             if (_members.Count <= MaxWithCalls && !wraps) return oneLine;
 
-            if (_members.Count <= MaxWithCalls || _members.Any(x => x.Cell is null))
+            if (Head is not null || _members.Count <= MaxWithCalls || _members.Any(x => x.Cell is null))
             {
-                return $"Specify<{typeName}>()" + string.Concat(_members.Select(x => $"\n    .With(x => x.{x.Member}, {x.Expression})"))
+                return start + string.Concat(_members.Select(x => $"\n    .With(x => x.{x.Member}, {x.Expression})"))
                        + (_tags.Count == 0 ? "" : "\n    " + tagged);
             }
 
