@@ -35,6 +35,7 @@ public sealed partial class WolverineRuntime : IMessageTracker
         new Action<ILogger, string, Guid, Exception?>[(int)LogLevel.Critical + 1];
     private static readonly Action<ILogger, string?, string, Guid, string, Exception?> _noHandler;
     private static readonly Action<ILogger, string, Guid, Exception?> _noRoutes;
+    private static readonly Action<ILogger, string, Guid, Exception?> _noRoutesForEvent;
     private static readonly Action<ILogger, string, string, Guid, string, string, Exception?> _received;
     private static readonly Action<ILogger, string, string, Guid, string, Exception?> _sent;
     private static readonly Action<ILogger, string, Guid, Exception?> _undeliverable;
@@ -60,6 +61,12 @@ public sealed partial class WolverineRuntime : IMessageTracker
 
         _noRoutes = LoggerMessage.Define<string, Guid>(LogLevel.Information, NoRoutesEventId,
             "No routes can be determined for {Name}#{Id}");
+
+        // GH-6674: an event-store event published to Wolverine -- what UseFastEventForwarding does with every event
+        // a session appends -- usually has no handler, and that is not news: most appended events are only ever
+        // read by projections. Debug, and named for the event type rather than the store's Event<T> wrapper
+        _noRoutesForEvent = LoggerMessage.Define<string, Guid>(LogLevel.Debug, NoRoutesEventId,
+            "No routes can be determined for event {Name}#{Id}");
 
         for (var level = LogLevel.Trace; level <= LogLevel.Critical; level++)
         {
@@ -368,6 +375,13 @@ public sealed partial class WolverineRuntime : IMessageTracker
     public void NoRoutesFor(Envelope envelope)
     {
         ActiveSession?.Record(MessageEventType.NoRoutes, envelope, _serviceName, _uniqueNodeId);
+
+        if (envelope.Message is IEvent e)
+        {
+            _noRoutesForEvent(Logger, e.EventType.Name, e.Id, null);
+            return;
+        }
+
         _noRoutes(Logger, envelope.GetMessageTypeName(), envelope.Id, null);
     }
 
