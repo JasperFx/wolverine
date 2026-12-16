@@ -58,6 +58,21 @@ using var host = await Host.CreateDefaultBuilder()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/Azure/Wolverine.AzureServiceBus.Tests/Samples.cs#L111-L123' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_custom_envelope_mapper_for_azure_service_bus' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+### Testing the contract <Badge type="tip" text="7.2" />
+
+The payload a system that is not Wolverine sends is a contract. `ReadRawMessageAsync()` reads a sample payload exactly as
+this endpoint's listener would: through its own envelope mapper (a custom one like the mapper above, or the built in one with `DefaultIncomingMessage<T>()`). A `content-type` header is the message's `ContentType` too, and every header is an application property and the serializer the handler pipeline
+picks. It needs no running broker, so the test host can stub its transports:
+
+```csharp
+var listener = host.GetRuntime().Endpoints.EndpointFor(new Uri("asb://queue/incoming"))!;
+var received = await listener.ReadRawMessageAsync<Message1>(json);
+```
+
+See [reading a raw message as the listener would](/guide/messaging/transports/kafka#reading-a-raw-message-as-the-listener-would)
+for the overloads and what they throw, and Bobcat's [`WhenReceivedRaw`](/guide/testing-with-bobcat#raw-messages) to
+take the payload on through the handler.
+
 ## Interoperability with NServiceBus and MassTransit
 
 Azure Service Bus has built in recipes for exchanging messages with NServiceBus and MassTransit applications. Opt into

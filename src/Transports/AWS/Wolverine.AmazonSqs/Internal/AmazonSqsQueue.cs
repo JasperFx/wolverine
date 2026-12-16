@@ -444,6 +444,31 @@ public class AmazonSqsQueue : Endpoint, IBrokerQueue, IMassTransitInteropEndpoin
         return _parent.Queues[lastSegment].Uri;
     }
 
+    /// <summary>
+    /// GH-6688. A raw message is read through this queue's envelope mapper (<c>ReceiveRawJsonMessage()</c>, the
+    /// default Wolverine mapper, an interop mapper or a custom one), as its listener reads one
+    /// </summary>
+    public override bool SupportsRawMessageReading => true;
+
+    /// <summary>
+    /// GH-6688. The envelope this queue's listener builds for an SQS message with this body and these message
+    /// attributes, each a <c>String</c> attribute
+    /// </summary>
+    protected internal override Envelope mapRawMessage(IWolverineRuntime runtime, byte[] payload,
+        IReadOnlyDictionary<string, string?> headers)
+    {
+        var attributes = new Dictionary<string, MessageAttributeValue>();
+        foreach (var pair in headers)
+        {
+            if (pair.Value == null) continue;
+            attributes[pair.Key] = new MessageAttributeValue { DataType = "String", StringValue = pair.Value };
+        }
+
+        var envelope = new Envelope();
+        BuildMapper(runtime).ReadEnvelopeData(envelope, System.Text.Encoding.UTF8.GetString(payload), attributes);
+        return envelope;
+    }
+
     internal ISqsEnvelopeMapper BuildMapper(IWolverineRuntime runtime)
     {
         if (Mapper != null)

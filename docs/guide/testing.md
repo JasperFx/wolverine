@@ -1735,6 +1735,33 @@ var report = await host.RunDurabilityPassAsync(30.Seconds());
 report.OutgoingSent.ShouldBe(1);
 ```
 
+### Counting Send Attempts <Badge type="tip" text="7.2" />
+
+A stubbed external endpoint also records every attempt to send to it, so a test can count the retries a
+[sending failure rule](/guide/messaging/sending-error-handling) made instead of inferring them from the time that
+passed. A retry is an attempt of its own, with the same envelope id:
+
+```cs
+var carts = new Uri("kafka://topic/published-carts");
+host.SimulateSendFailures(carts);
+
+await host.MessageBus().PublishAsync(new CartSubmitted(cartId));
+
+// Each StubbedSendAttempt has the destination, the envelope id, the message type, when it was
+// attempted, and whether it was Accepted, Failed (with the exception) or Hung
+IReadOnlyList<StubbedSendAttempt> attempts = host.SendAttempts(carts);
+
+// Every attempt to every stubbed endpoint, oldest first
+var all = host.SendAttempts();
+
+// Forget what was recorded so far
+host.ClearSendAttempts();
+```
+
+The retries of a sending failure rule outlive the send that started them, so poll until the count you expect is
+reached. A host keeps the most recent 10,000 attempts. In a [Bobcat specification](/guide/testing-with-bobcat#delivery)
+`ThenSendAttempts(destination, count)` does the waiting for you.
+
 ## Resetting All Wolverine Storage in Tests <Badge type="tip" text="6.22" />
 
 If your application uses durable messaging and/or one of the

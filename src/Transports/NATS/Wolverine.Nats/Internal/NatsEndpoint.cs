@@ -54,6 +54,33 @@ public class NatsEndpoint : Endpoint<INatsEnvelopeMapper, NatsEnvelopeMapper>, I
     /// </summary>
     internal bool UsesCustomEnvelopeMapper => HasCustomEnvelopeMapper;
 
+    /// <summary>
+    /// GH-6688. A raw message is read through this endpoint's envelope mapper (<c>ReceiveRawJson&lt;T&gt;()</c>, the
+    /// built in mapper or a custom one) and the listener's own incoming mapping
+    /// </summary>
+    public override bool SupportsRawMessageReading => true;
+
+    /// <summary>
+    /// GH-6688. The envelope this endpoint's listener builds for a core NATS message with this body and these headers,
+    /// delivered on <see cref="Subject" /> with no reply subject
+    /// </summary>
+    protected internal override Envelope mapRawMessage(IWolverineRuntime runtime, byte[] payload,
+        IReadOnlyDictionary<string, string?> headers)
+    {
+        NatsHeaders? natsHeaders = null;
+        if (headers.Count > 0)
+        {
+            natsHeaders = new NatsHeaders();
+            foreach (var pair in headers) natsHeaders[pair.Key] = pair.Value;
+        }
+
+        var mapping = new NatsIncomingMapping(this, BuildMapper(runtime), null);
+        return mapping.TryMap(new NatsMsg<byte[]>(Subject, null, payload.Length, natsHeaders, payload, null))
+               ?? throw new InvalidOperationException(
+                   $"The listener at {Uri} cannot identify this message: it carries no message type header, and the " +
+                   "endpoint names no default message type (ReceiveRawJson<T>() or DefaultIncomingMessage<T>())");
+    }
+
     public string Subject { get; }
     [IgnoreDescription]
     public object? NatsSerializer { get; set; }

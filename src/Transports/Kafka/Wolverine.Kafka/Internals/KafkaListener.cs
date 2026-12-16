@@ -691,20 +691,30 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
 
     private Envelope buildEnvelope(ConsumeResult<string, byte[]> result)
     {
-        var envelope = _endpoint.EnvelopeMapper!.CreateEnvelope(result, _recordIdentity);
+        return BuildEnvelope(_endpoint, _endpoint.EnvelopeMapper!, result, _recordIdentity, _messageTypeName, Config.GroupId);
+    }
+
+    /// <summary>
+    /// The envelope a listener on <paramref name="endpoint" /> builds for a consumed record. GH-6688: shared with
+    /// <see cref="KafkaTopic" />'s raw message reading, so a contract test reads a record exactly as the listener does
+    /// </summary>
+    internal static Envelope BuildEnvelope(KafkaTopic endpoint, IKafkaEnvelopeMapper mapper,
+        ConsumeResult<string, byte[]> result, KafkaRecordIdentity? identity, string? messageTypeName, string? groupId)
+    {
+        var envelope = mapper.CreateEnvelope(result, identity);
         envelope.TopicName = result.Topic;
         envelope.Offset = result.Offset;
         envelope.PartitionId = result.Partition;
-        envelope.MessageType ??= _messageTypeName;
+        envelope.MessageType ??= messageTypeName;
 
-        if (_endpoint.GroupByMessageKey)
+        if (endpoint.GroupByMessageKey)
         {
             // GH-3140: shard by-key processing on the Kafka message key.
             envelope.GroupId = result.Key;
         }
-        else if (_endpoint.StampConsumerGroupIdOnEnvelope)
+        else if (endpoint.StampConsumerGroupIdOnEnvelope)
         {
-            envelope.GroupId = Config.GroupId;
+            envelope.GroupId = groupId;
         }
 
         return envelope;

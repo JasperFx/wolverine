@@ -49,7 +49,31 @@ public partial class RabbitMqQueue : RabbitMqEndpoint, IBrokerQueue, IRabbitMqQu
         }
     }
 
-    
+    /// <summary>
+    /// GH-6688. A raw message is read through this queue's envelope mapper (<c>DefaultIncomingMessage&lt;T&gt;()</c>,
+    /// an interop mapper or a custom one), as its listener reads one
+    /// </summary>
+    public override bool SupportsRawMessageReading => true;
+
+    /// <summary>
+    /// GH-6688. The envelope this queue's listener builds for a delivery with this body and these headers. A
+    /// <c>content-type</c> header is the delivery's <c>content_type</c> property too
+    /// </summary>
+    protected internal override Envelope mapRawMessage(IWolverineRuntime runtime, byte[] payload,
+        IReadOnlyDictionary<string, string?> headers)
+    {
+        var properties = new BasicProperties { Headers = new Dictionary<string, object?>() };
+        foreach (var pair in headers)
+        {
+            properties.Headers[pair.Key] = pair.Value == null ? null : System.Text.Encoding.UTF8.GetBytes(pair.Value);
+            if (pair.Key == EnvelopeConstants.ContentTypeKey) properties.ContentType = pair.Value;
+        }
+
+        var envelope = new Envelope { Data = payload };
+        BuildMapper(runtime).MapIncomingToEnvelope(envelope, properties);
+        return envelope;
+    }
+
     /// <summary>
     /// Governs the declaration of the Rabbit MQ queue if Wolverine is building the queues
     /// Has no impact on Wolverine or your code. Default is classic

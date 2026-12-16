@@ -904,6 +904,58 @@ recovered from the durable inbox too: `ReceiveRawJson()` keeps the record's key 
 envelope header (empty for a record without a key), which the inbox persists and `PublishRawJson()` never writes
 to Kafka.
 
+### Reading a raw message as the listener would <Badge type="tip" text="7.2" /> {#reading-a-raw-message-as-the-listener-would}
+
+The JSON a system that is not Wolverine sends is a contract, and a contract test should read a sample payload exactly as
+the listener does. Every endpoint has `ReadRawMessageAsync()`, which takes the payload through the endpoint's own
+envelope mapper (`ReceiveRawJson<T>()`'s, the default Wolverine mapper, or your own from `UseInterop(...)`), the
+endpoint's incoming rules, and the serializer and message type lookup of the handler pipeline, and hands back the
+message the handler would get. Nothing is handled, stored or tracked, and no broker is needed: the host can stub its
+transports.
+
+```csharp
+[Fact]
+public async Task the_inventory_system_reports_a_products_inventory()
+{
+    const string sent = """
+        {
+          "productId": "0b8d2f3e-6a51-4c8e-9a47-1f2d3c4b5a69",
+          "inventory": 5
+        }
+        """;
+
+    var runtime = host.GetRuntime();
+    var listener = runtime.Endpoints.EndpointFor(new Uri("kafka://topic/inventories"))!;
+
+    var received = await listener.ReadRawMessageAsync<ExternalInventoryChanged>(sent);
+
+    received.ShouldBe(new ExternalInventoryChanged(Guid.Parse("0b8d2f3e-6a51-4c8e-9a47-1f2d3c4b5a69"), 5));
+}
+```
+
+The overloads take the payload as a `string` (encoded as UTF-8) or a `byte[]`, and optionally the record headers as an
+`IReadOnlyDictionary<string, string?>`. The generic form checks the message is a `T`; the other returns the message as
+an `object`.
+
+```csharp
+Task<object> ReadRawMessageAsync(byte[] payload, IReadOnlyDictionary<string, string?>? headers = null);
+Task<object> ReadRawMessageAsync(string json, IReadOnlyDictionary<string, string?>? headers = null);
+Task<T> ReadRawMessageAsync<T>(byte[] payload, IReadOnlyDictionary<string, string?>? headers = null);
+Task<T> ReadRawMessageAsync<T>(string json, IReadOnlyDictionary<string, string?>? headers = null);
+bool SupportsRawMessageReading { get; }
+```
+
+Where the listener would move the message to the error queue, the reader throws: the serializer's own exception for a
+body that is not valid JSON, an `InvalidOperationException` when the payload names no message type and the endpoint has
+no default one, or names a type this application has no handler for. JSON that is valid but does not fit (snake case
+on a listener reading camel case, say) reads without an error, with the members it could not bind left empty, which is
+what the listener would hand its handler too. With no `JsonSerializerOptions` given, `ReceiveRawJson<T>()` reads with
+Wolverine's defaults: camel case, case-insensitive.
+
+Kafka, RabbitMQ, Azure Service Bus, Amazon SQS and NATS endpoints can read a raw payload this way; any other endpoint
+says so with a `NotSupportedException` (`SupportsRawMessageReading` is false). To take the payload on through the
+handler as well, use Bobcat's [`WhenReceivedRaw`](/guide/testing-with-bobcat#raw-messages).
+
 ## Confluent Schema Registry Serializers
 
 When you need to interoperate with other Kafka clients that use the [Confluent Schema Registry](https://docs.confluent.io/platform/current/schema-registry/index.html)

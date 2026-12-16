@@ -209,7 +209,7 @@ public abstract class Endpoint<TMapper, TConcreteMapper> : Endpoint
 /// <summary>
 ///     Configuration for a single message listener within a Wolverine application
 /// </summary>
-public abstract class Endpoint : ICircuitParameters, IDescribesProperties
+public abstract partial class Endpoint : ICircuitParameters, IDescribesProperties
 {
     internal readonly List<IDelayedEndpointConfiguration> DelayedConfiguration = new();
 
