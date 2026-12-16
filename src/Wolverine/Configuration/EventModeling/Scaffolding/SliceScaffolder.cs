@@ -691,6 +691,15 @@ public static class SliceScaffolder
         return [new ScaffoldNotice(ScaffoldNoticeKind.Edit, "event forwarding", message) { Code = ScaffoldNoticeCodes.ForwardTriggerEvent }];
     }
 
+    /// <summary>
+    ///     7.2 rehearsal, F5: an event that creates <paramref name="aggregate" />'s stream -- <c>{Aggregate}Created</c>, or
+    ///     one named for the aggregate and a creation word (<c>CartStarted</c>) -- which a start-or-append slice appends
+    ///     only when the stream is missing.
+    /// </summary>
+    public static bool IsCreationEvent(string eventName, string aggregate)
+        => eventName == aggregate + "Created" ||
+           (eventName.StartsWith(aggregate, StringComparison.Ordinal) && CreationWords.Any(w => eventName.EndsWith(w, StringComparison.Ordinal)));
+
     private static readonly string[] CreationWords =
         ["Created", "Started", "Opened", "Registered", "Initiated", "Begun", "Began", "Launched", "Submitted", "Placed", "Added"];
 
@@ -2413,11 +2422,16 @@ public static class SliceScaffolder
             // handler decides, appends and refuses
             var issuesCommand = part == HandlerPart.IssuesCommand;
 
-            // A stream the slice starts has no aggregate to load yet, so it is never a [WriteModel]
+            // 7.2 rehearsal, F5 (jasperfx#1430): a slice declared StartsOrAppendsTo<T>() starts its stream when it is
+            // missing and appends to it when it exists -- a cart that begins with its first item. It loads the stream as
+            // a nullable write model, which starts it on the first append, rather than a StartStream that collides
+            var startsOrAppends = !issuesCommand && slice.StartsOrAppends && slice.StartsStream is not null;
+
+            // A stream the slice only starts has no aggregate to load yet, so it is never a [WriteModel]
             var aggregates = issuesCommand
                 ? new List<TypeDescriptor>()
                 : slice.AggregateTypes
-                    .Where(x => slice.StartsStream is null || !EventModelSliceDescriptor.SameType(x, slice.StartsStream))
+                    .Where(x => slice.StartsStream is null || startsOrAppends || !EventModelSliceDescriptor.SameType(x, slice.StartsStream))
                     .ToList();
             // GH-4895: two or more aggregates are one IEventStream<T> each, so there is no single
             // aggregate for the typed shapes or for Validate
@@ -2467,6 +2481,9 @@ public static class SliceScaffolder
                     file.Namespaces.Add("Wolverine.Persistence.EventSourcing");
                     aggregateName = file.Use(decided);
                     aggregateArgument = argumentFor(aggregateName);
+
+                    // F5: null when the stream does not exist yet; the first append starts it
+                    if (startsOrAppends) aggregateName += "?";
                     parameters.Add($"[WriteModel] {aggregateName} {aggregateArgument}");
                 }
                 else if (withheld)
@@ -2545,7 +2562,7 @@ public static class SliceScaffolder
 
                 // GH-6621: said after the shape, when the slice emits a failure event as the alternative to its success
                 string? failureNote = null;
-                var startsStream = issuesCommand ? null : slice.StartsStream;
+                var startsStream = issuesCommand || startsOrAppends ? null : slice.StartsStream;
 
                 // GH-6602: the half that issues the command issues nothing else; what the slice publishes, its command's
                 // handler does
@@ -2659,7 +2676,21 @@ public static class SliceScaffolder
                     // GH-6621: an event recording a failure is the alternative to the success, never appended beside it
                     var failures = emitted.Where(IsFailureEvent).ToList();
                     var successes = failures.Count == emitted.Count ? emitted : emitted.Except(failures).ToList();
-                    shape.AddRange(eventsToAppend(successes));
+                    // F5: the events that create the stream go first, and only when there is no stream yet
+                    var creating = startsOrAppends
+                        ? successes.Where(x => IsCreationEvent(x, decided.Name)).ToList()
+                        : [];
+                    if (creating.Count > 0 && creating.Count < successes.Count)
+                    {
+                        shape.Add("var events = new EventsToAppend();");
+                        foreach (var e in creating) shape.Add($"if ({aggregateArgument} is null) events += new {e}(...);");
+                        foreach (var e in successes.Except(creating)) shape.Add($"events += new {e}(...);");
+                        shape.Add("return events;");
+                    }
+                    else
+                    {
+                        shape.AddRange(eventsToAppend(successes));
+                    }
                     if (failures.Count > 0 && failures.Count < emitted.Count) failureNote = $"{string.Join(" or ", failures)} instead when it fails";
                 }
                 else if (multiStream)

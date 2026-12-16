@@ -193,7 +193,11 @@ public static class EventModelReport
         if (slice.Schedule is { } schedule) facts.Add($"schedule: {schedule}");
         if (slice.Screen is { Length: > 0 } screen) facts.Add($"screen: {screen}");
         if (slice.CommandType is { } command) facts.Add($"command: {command.Name}");
-        if (slice.StartsStream is { } started) facts.Add($"starts: the {started.Name} stream");
+        // 7.2 rehearsal, F5 (jasperfx#1430): StartsOrAppendsTo<T>() starts the stream only when it is missing
+        if (slice.StartsStream is { } started)
+        {
+            facts.Add(slice.StartsOrAppends ? $"starts or appends to: the {started.Name} stream" : $"starts: the {started.Name} stream");
+        }
 
         // jasperfx#1115: a slice can declare the decider beside the stream it starts (or the aggregate it
         // is Against), and JasperFx 2.100 keeps both, so say both rather than only "starts:"

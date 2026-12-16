@@ -483,6 +483,23 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
 
         ScenarioModel scenario(string name) => new(name) { Slice = slice.Name, Chapter = slice.Chapter, Pattern = curated.Pattern, Status = ScenarioStatus.Pending };
 
+        // F5: for a slice declared StartsOrAppendsTo<T>(), the specification onto a stream that exists: arranged with the
+        // slice's own events, and expecting the ones that do not create the stream (CartCreated is appended only once)
+        ScenarioModel? appendingTo(IReadOnlyList<TypeDescriptor> emitted, ScenarioAct act, string? note)
+        {
+            if (!slice.StartsOrAppends || slice.StartsStream is not { } stream || emitted.Count == 0) return null;
+
+            var appended = emitted.Where(x => !SliceScaffolder.IsCreationEvent(x.Name, stream.Name)).ToList();
+            var streamName = named(stream);
+            return scenario($"{SliceScaffolder.IdentifierFor(slice.Name)} to an existing {stream.Name}") with
+            {
+                GivenEvents = emitted.Select(x => new GivenEvent(named(x), None) { Stream = streamName }).ToList(),
+                Act = act,
+                Outcomes = (appended.Count > 0 ? appended : emitted).Select(x => new EventEmitted(named(x), None)).ToList(),
+                Note = join(note, $"TODO: the events the {stream.Name} stream already has; this specification appends to it"),
+            };
+        }
+
         switch (pattern)
         {
             case SlicePattern.Command:
@@ -543,6 +560,10 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                     });
                 }
 
+                // 7.2 rehearsal, F5 (jasperfx#1430): a slice that starts its stream or appends to it is specified both ways.
+                // The specification above starts the stream; this one acts on a stream that exists already
+                if (appendingTo(successes, act, note) is { } appending) all.Add(appending with { Name = unique(appending.Name) });
+
                 // One per declared refusal, named for its reason; a name two reasons share is numbered. GH-6621: arranged
                 // from the model's example of that refusal when it has one, else a TODO for the events that make it true
                 foreach (var reason in slice.RejectionReasons.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.Ordinal))
@@ -583,13 +604,19 @@ public sealed class PendingSpecScaffolder : IPendingSpecScaffolder
                 outcomes.AddRange(slice.PublishedMessages.Select(x => new MessageCaused(named(x), None, Scheduled: false)));
                 if (outcomes.Count == 0) outcomes.Add(new NothingEmitted());
 
-                return some(scenario(slice.Name) with
+                var published = new MessagePublished(named(message), None);
+                var translated = scenario(slice.Name) with
                 {
                     GivenEvents = given,
-                    Act = new MessagePublished(named(message), None),
+                    Act = published,
                     Outcomes = outcomes,
                     Note = note,
-                });
+                };
+
+                // F5: the first report about a product starts its stream, a later one appends to it
+                return appendingTo(slice.EmittedEvents, published, note) is { } appending
+                    ? some(translated, appending)
+                    : some(translated);
             }
 
             case SlicePattern.Automation:
