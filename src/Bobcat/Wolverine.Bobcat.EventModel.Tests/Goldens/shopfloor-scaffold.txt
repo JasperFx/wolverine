@@ -1094,6 +1094,7 @@ public static class RecipeRetiredHandler
 WROTE Dispatch/DispatchBox.cs -- Dispatch Box: 1 guard(s) written for the declared refusals "The box has been dispatched already" -- each records nothing when it holds, rather than throwing: only an automation issues DispatchBox, so a refusal is a race with its to-do list, not an error to dead-letter; the rule behind each is a TODO.
 WROTE Dispatch/DispatchBox.cs -- Dispatch Box: DispatchBoxHandler appended to the file that declares DispatchBox.
 WROTE Dispatch/BoxSealedHandler.cs -- Dispatch Box: scaffolded. BoxSealedHandler reacts to BoxSealed by issuing DispatchBox, and DispatchBoxHandler decides.
+WROTE GET /api/boxes/{boxId}: GET /api/boxes/{boxId} writes the BoxContents as the event store stores its JSON (PascalCase by default on Marten, where a response Wolverine serializes is camelCase). To make the two match, see https://wolverinefx.net/guide/http/marten.html#json-casing-of-streamed-responses
 WROTE Boxes/BoxContentsEndpoint.cs -- GET /api/boxes/{boxId}: scaffolded.
 WROTE Boxes/OpenBox.cs -- OpenBox: OpenBoxEndpoint appended to the file that declares OpenBox.
 WROTE Boxes/PackMeal.cs -- PackMeal: 2 guard(s) written for the declared refusals "The box already holds four meals", "The recipe is sold out" -- each refuses with its message in place, yielded by Validate, which Wolverine.HTTP answers with a 400 ProblemDetails; the rule behind each is a TODO.

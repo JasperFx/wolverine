@@ -152,12 +152,15 @@ public class scaffolded_dcb_endpoint_and_automation_shapes_6369
     {
         var code = ScaffoldedHotel.CodeFor(ScaffoldedHotel.Plan(), "ScaffoldAddRoom.cs");
 
-        // GH-6369: Load is only the load step; the route and [EmptyResponse] sit on Post. GH-6714: narrowed to what the
-        // slice appends, under a TODO naming the other events carrying the tag
+        // GH-6369: Load is only the load step; the route and [EmptyResponse] sit on Post. GH-6714: the tag is narrowed to
+        // what the slice appends and what ScaffoldAddRoomDecision applies already, which is every event carrying it here
         code.ShouldContain("public static EventTagQuery Load(ScaffoldAddRoom command)");
-        code.ShouldContain("For(new ScaffoldRoomNumber(command.RoomNumber))", customMessage: code);
-        code.ShouldContain(".AndEventsOfType<ScaffoldRoomAdded>()", customMessage: code);
-        code.ShouldContain("TODO: the events this boundary reads", customMessage: code);
+        code.ShouldContain("""
+                                   return EventTagQuery
+                                       .For(new ScaffoldRoomNumber(command.RoomNumber)).AndEventsOfType<ScaffoldRoomAdded, ScaffoldRoomBooked>();
+                           """.ReplaceLineEndings("\n"), customMessage: code);
+        code.ShouldNotContain("TODO: the events this boundary reads");
+
         // GH-6379: the model is null until an event matches the query, and [DcbModel] is not Required
         code.ShouldContain("""
                                [WolverinePost("/api/scaffold-add-room")]
