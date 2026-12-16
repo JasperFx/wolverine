@@ -204,7 +204,8 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
                 ForwardsEventsOnCommit = ForwardsEventsOnCommitOf(host.Services),
                 Documents = documents,
                 EventStore = eventStore,
-                StoreAspNetCoreReferenced = eventStore is null ? null : StoreAspNetCoreReferenced(eventStore)
+                StoreAspNetCoreReferenced = eventStore is null ? null : StoreAspNetCoreReferenced(eventStore),
+                ProjectionsNamingNoDocument = await ProjectionsNamingNoDocumentAsync(host.Services, model)
             });
 
             // What only writing the files finds out, reported like any other notice
@@ -645,6 +646,20 @@ public class ScaffoldCommand : JasperFxAsyncCommand<ScaffoldInput>
     // GH-4975: Wolverine.Http registers its Event Model source in AddWolverineHttp(), and the source only
     // describes anything once MapWolverineEndpoints() has built the endpoint graph -- which a host built for
     // a command has done, because Program.cs maps its endpoints before it hands over to the command line
+    /// <summary>
+    ///     GH-6713. The projections the application's event stores register that name no document they write, less those
+    ///     the model already joins to a slice: candidates for a declared view that is joined to none.
+    /// </summary>
+    public static async Task<IReadOnlyList<TypeDescriptor>> ProjectionsNamingNoDocumentAsync(IServiceProvider services,
+        EventModelDescriptor model)
+    {
+        var registered = await EventModelProjections.RegisteredAsync(services).ConfigureAwait(false);
+
+        return EventModelProjections.NamingNoDocument(registered)
+            .Where(x => !model.Slices.Any(s => s.ProjectionTypes.Any(p => EventModelSliceDescriptor.SameType(p, x))))
+            .ToList();
+    }
+
     private static async Task<bool> mapsWolverineHttpEndpointsAsync(IServiceProvider services)
     {
         var http = services.GetServices<IEventModelDefinitionSource>()
