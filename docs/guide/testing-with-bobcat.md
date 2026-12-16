@@ -175,6 +175,7 @@ captured on `LastAct`, so a refusal can be asserted afterwards.
 | `WhenPublished(message, configureTracking?, options?)` | published to every subscriber, and the scenario waits for what it caused |
 | `WhenScheduledMessagesAreExecuted(timeout?)` | the messages the last act scheduled for later are executed now, and this is the new act. See [Scheduled messages](#scheduled-messages) |
 | `WhenTimePasses(duration, timeout?)` | `duration` passes on the spec's clock, and the scheduled messages that come due within it are executed in due order, as the new act. See [Letting time pass](#letting-time-pass) |
+| `WhenReceivedRaw(listener, payload, headers?, configureTracking?)` <Badge type="tip" text="7.2" /> | a raw payload, such as JSON from a system that is not Wolverine, is received at the listening endpoint `listener` and goes through the endpoint's own envelope mapper and serializer to its handler. See [Raw messages](#raw-messages) |
 | `WhenTracked(description, act, configureTracking?)` | any act that reaches the application from outside (an HTTP call, a client SDK, a hosted service poke) run inside the tracked session. What the act reaches sends or schedules is what the act caused. It cannot tell the act's events from its cascades' and never records a refusal: see [HTTP without WolverineFx.Bobcat.Http](#http-without-wolverinefx-bobcat-http) |
 | `WhenTracked(description, bus => …, configureTracking?)` | an act of your own, handed the tracked session's `IMessageBus`. What it sends, publishes or schedules through `bus` is the act's **own** message, exactly as `WhenReceived`'s message is: never counted as sent, and when only scheduled, caught by the [only-scheduled guard](#the-only-scheduled-guard) |
 | `WhenActing(description, services => …)` | any act at all, handed a fresh service scope. In a `WolverineScenario` it runs inside the tracked session too, so it waits for what it caused and carries the messages it sent. A message its own code sends through an `IMessageBus` or `IMessageContext` it resolves from `services` is its own message, as for the `bus` overload above |
@@ -613,6 +614,101 @@ Some failures can only be arranged from inside Wolverine, so these steps go thro
 | `GivenTheNextDeadLetterMoveFails(service)` | the next dead-letter move fails before it commits and rolls back. The act waits until the message is handed back to the inbox |
 | `WhileCompensatingTheSagaIsChanged<TSaga>(id, onEveryAttempt)` | another message saves the saga while it is being compensated, once or on every attempt |
 | `WhileCompensatingTheSagaIsCompleted<TSaga>(id)` | another message completes the saga just before it is compensated |
+
+## Delivery: send attempts, the outbox and raw messages <Badge type="tip" text="7.2" /> {#delivery}
+
+These steps are about what happens to a message on its way out of the application, and on its way in from a system
+that is not Wolverine. They expect the specification host to stub its brokers (`opts.StubAllExternalTransports()` or
+`services.DisableAllExternalWolverineTransports()`), as a scaffolded TestSupport does.
+
+| Step | |
+|---|---|
+| `ThenSendAttempts(destination, count)` | since the act began, sending to the stubbed endpoint `destination` was attempted exactly `count` times, the first send and every retry. Reads "sending to kafka://topic/published-carts is attempted 4 times" |
+| `ThenOutboxIsEmpty(by?)` | nothing waits in the durable outbox, in any message store of the application (or of the service named `by`). Reads "the outbox is empty" |
+| `ThenNoOutgoingEnvelopesFor(destination, by?)` | nothing waits in the durable outbox to be sent to `destination`. Reads "nothing waits in the outbox for kafka://topic/published-carts" |
+| `WhenReceivedRaw(listener, payload, headers?)` | the act: a raw payload received at a listening endpoint. See [Raw messages](#raw-messages) |
+
+### Send attempts and the outbox {#send-attempts-and-the-outbox}
+
+Make the sends to an endpoint fail with `Host.SimulateSendFailures(uri)` (or `x.FailSendsTo(uri)` in
+`StubAllExternalTransports(x => ...)`), and the endpoint's own sending agent runs its
+[sending failure rules](/guide/messaging/sending-error-handling#proving-a-rule-in-a-specification), with their real
+cooldowns, exactly as in production. Every attempt to a stubbed endpoint is recorded, so:
+
+```csharp
+Host.SimulateSendFailures(OrderSystem);
+
+await WhenReceived(new PublishCart(cartId));
+
+ThenEvents(new CartPublished(cartId));
+
+// The first send and the rule's three retries
+await ThenSendAttempts(OrderSystem, 4);
+
+// The rule's last action completed the envelope, so it left the outbox
+await ThenNoOutgoingEnvelopesFor(OrderSystem);
+```
+
+Retries outlive the act: the act's tracked session ends once the message is sent, while a sending failure rule retries
+after its cooldowns. So `ThenSendAttempts` waits up to `EventuallyTimeout` for the attempts to reach `count`, then,
+when the last attempt failed, for half a second without another one, so a retry too many is counted too. Only the
+attempts made since the last act began count. A wrong count fails naming every attempt, timed from the first:
+
+```
+Expected sending to kafka://topic/published-carts to be attempted 3 times, but it was attempted 4 times:
++0 ms failed (SimulatedSendFailureException), +52 ms failed (SimulatedSendFailureException), ... See the Send attempts report.
+```
+
+The *Send attempts* report lists every attempt the step saw, to every destination, with its outcome and exception.
+
+`ThenOutboxIsEmpty` and `ThenNoOutgoingEnvelopesFor` read the outbox of every message store the application has (the
+main store, ancillary stores, tenant databases) through the store's admin API, so they work with any durable store.
+They look again until the outbox is empty or `EventuallyTimeout` passes, because an envelope leaves the outbox only once
+it is sent or a rule gives up on it. The outbox holds the envelopes of an endpoint the application made durable with
+`UseDurableOutbox()`, which is a choice the application makes, never a default. An application with no message store
+fails both steps, saying it has no outbox. A failure names what still waits:
+
+```
+Expected nothing in the outbox for kafka://topic/published-carts, but 1 envelope (cart-published 08df... to
+kafka://topic/published-carts) still waits there.
+```
+
+`ThenSendAttempts` fails on a host that sends to real brokers: only a stubbed endpoint records its attempts.
+
+### Raw messages {#raw-messages}
+
+A system that is not Wolverine sends plain JSON, received with `ReceiveRawJson<T>()` (Kafka, NATS),
+`ReceiveRawJsonMessage(...)` (Amazon SQS) or `DefaultIncomingMessage<T>()` (RabbitMQ, Azure Service Bus). Its payload is
+a contract, and `WhenReceivedRaw` tests it end to end: the payload goes through the listening endpoint's own envelope
+mapper and the serializer the handler pipeline would pick, then through the endpoint's handler pipeline to the handler.
+
+```csharp
+[Fact]
+public async Task the_inventory_system_reports_a_products_inventory()
+{
+    // What the inventory system puts on the wire
+    await WhenReceivedRaw("kafka://topic/inventories", """
+        {
+          "productId": "0b8d2f3e-6a51-4c8e-9a47-1f2d3c4b5a69",
+          "inventory": 5
+        }
+        """);
+
+    ThenEvents(new InventoryChanged(Guid.Parse("0b8d2f3e-6a51-4c8e-9a47-1f2d3c4b5a69"), 5));
+}
+```
+
+The listener need not run: in a host with stubbed transports its endpoint is still configured, and that is what the act
+uses. It does not go through the durable inbox. The message read from the payload is the act's own message, as
+`WhenReceived`'s is. Pass `headers` for a payload that arrives with broker headers or attributes.
+
+A payload the listener cannot read, such as JSON that is not valid or a payload with no message type to read it as, is
+the act failing, as a handler throwing is: `ThenRefusedWith<JsonException>()` judges it, and every other step fails
+saying so. An endpoint that does not exist, does not listen, or whose transport cannot read a raw payload this way fails
+the specification at the act. The transports that can are Kafka, RabbitMQ, Azure Service Bus, Amazon SQS and NATS.
+
+To check only the contract, without a handler, read the payload with the endpoint's
+[raw message reader](/guide/messaging/transports/kafka#reading-a-raw-message-as-the-listener-would) in an ordinary test.
 
 ## Dynamic Consistency Boundaries {#dynamic-consistency-boundaries}
 

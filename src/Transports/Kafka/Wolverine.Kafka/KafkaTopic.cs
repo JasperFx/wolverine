@@ -1,5 +1,8 @@
+using System.Text;
 using JasperFx.Core;
 using Dekaf.Admin;
+using Dekaf.Consumer;
+using Dekaf.Serialization;
 using Dekaf.Errors;
 using Dekaf.Protocol;
 using JasperFx.Descriptors;
@@ -9,6 +12,7 @@ using Wolverine.Kafka.Internals;
 using Wolverine.Runtime;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
+using Wolverine.Util;
 
 namespace Wolverine.Kafka;
 
@@ -281,6 +285,37 @@ public class KafkaTopic : Endpoint<IKafkaEnvelopeMapper, KafkaEnvelopeMapper>, I
     internal IKafkaEnvelopeMapper EnsureEnvelopeMapper(IWolverineRuntime runtime)
     {
         return EnvelopeMapper ??= BuildMapper(runtime);
+    }
+
+    /// <summary>
+    /// GH-6688. A raw record is read through this topic's envelope mapper (<c>ReceiveRawJson&lt;T&gt;()</c>, the
+    /// default Wolverine mapper or a custom one) and the listener's own envelope building
+    /// </summary>
+    public override bool SupportsRawMessageReading => true;
+
+    /// <summary>
+    /// GH-6688. The envelope this topic's listener builds for a record with this value and these headers, received
+    /// now on partition 0 with no key
+    /// </summary>
+    protected internal override Envelope mapRawMessage(IWolverineRuntime runtime, byte[] payload,
+        IReadOnlyDictionary<string, string?> headers)
+    {
+        var mapper = EnsureEnvelopeMapper(runtime);
+        var record = new ConsumeResult<string, byte[]>(
+            TopicName, 0, 0,
+            ReadOnlyMemory<byte>.Empty, true,
+            payload, false,
+            headers.Select(pair => pair.Value == null
+                ? new Header(pair.Key, ReadOnlyMemory<byte>.Empty, true)
+                : new Header(pair.Key, Encoding.UTF8.GetBytes(pair.Value))).ToList(),
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            TimestampType.CreateTime,
+            null,
+            Serializers.String, Serializers.ByteArray,
+            false);
+
+        return KafkaListener.BuildEnvelope(this, mapper, record, null, MessageType?.ToMessageTypeName(),
+            GetListenerConsumerConfig().GroupId);
     }
 
     /// <summary>

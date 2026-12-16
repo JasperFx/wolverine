@@ -20,7 +20,7 @@ internal class NullSender : ISender
 
     public ValueTask SendAsync(Envelope envelope)
     {
-        return _stubbedSends == null ? ValueTask.CompletedTask : _stubbedSends.SendAsync(Destination);
+        return _stubbedSends == null ? ValueTask.CompletedTask : _stubbedSends.SendAsync(Destination, envelope);
     }
 
     public Task<bool> PingAsync()

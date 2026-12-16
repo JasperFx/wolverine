@@ -1291,6 +1291,21 @@ can't set the tenant id or saga identity of your messages with a header, and cop
 are still written. Request/reply and the tenant id header need Wolverine's headers, so neither works through a
 `PublishRawJson()` endpoint.
 
+### Testing the contract <Badge type="tip" text="7.2" />
+
+The payload a system that is not Wolverine sends is a contract. `ReadRawMessageAsync()` reads a sample payload exactly as
+this endpoint's listener would: through its own envelope mapper (`ReceiveRawJson<T>()`'s, the built in one or your own) and the serializer the handler pipeline
+picks. It needs no running broker, so the test host can stub its transports:
+
+```csharp
+var listener = host.GetRuntime().Endpoints.EndpointFor(new Uri("nats://subject/colors"))!;
+var received = await listener.ReadRawMessageAsync<NatsInteropColor>(json);
+```
+
+See [reading a raw message as the listener would](/guide/messaging/transports/kafka#reading-a-raw-message-as-the-listener-would)
+for the overloads and what they throw, and Bobcat's [`WhenReceivedRaw`](/guide/testing-with-bobcat#raw-messages) to
+take the payload on through the handler.
+
 ## Error Handling
 
 ### JetStream

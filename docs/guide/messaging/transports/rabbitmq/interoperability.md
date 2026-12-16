@@ -50,6 +50,21 @@ With this setting, there is **no other required headers** for Wolverine to proce
 unable to send responses back to the sender and may have a limited ability to create correlated tracking between
 the upstream non-Wolverine system and your Wolverine system.
 
+### Testing the contract <Badge type="tip" text="7.2" />
+
+The payload a system that is not Wolverine sends is a contract. `ReadRawMessageAsync()` reads a sample payload exactly as
+this endpoint's listener would: through its own envelope mapper and its `DefaultIncomingMessage<T>()`. A `content-type` header is the delivery's `content_type` property too and the serializer the handler pipeline
+picks. It needs no running broker, so the test host can stub its transports:
+
+```csharp
+var listener = host.GetRuntime().Endpoints.EndpointFor(new Uri("rabbitmq://queue/emails"))!;
+var received = await listener.ReadRawMessageAsync<SendEmail>(json);
+```
+
+See [reading a raw message as the listener would](/guide/messaging/transports/kafka#reading-a-raw-message-as-the-listener-would)
+for the overloads and what they throw, and Bobcat's [`WhenReceivedRaw`](/guide/testing-with-bobcat#raw-messages) to
+take the payload on through the handler.
+
 
 ## Roll Your Own Interoperability
 
