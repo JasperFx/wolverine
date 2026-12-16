@@ -32,6 +32,41 @@ public class read_your_writes(ReadYourWritesAppHost app) : WolverineHttpSpec(app
 
     #endregion
 
+    // GH-6710. A GET over an Async view waits for the async daemons first, as ThenReadModel does, rather than racing them
+    [Fact]
+    public async Task reading_an_async_view_waits_for_the_daemon_to_project_the_givens()
+    {
+        var account = Guid.NewGuid();
+        await GivenEvents<LoyaltyBalance>(account, new LoyaltyPointsAdded(10), new LoyaltyPointsAdded(15));
+
+        LoyaltyBalance? balance = null;
+        var recording = await Recordings.RecordAsync(async () =>
+        {
+            balance = await WhenReading<LoyaltyBalance>("/api/loyalty/{id}", account);
+            ThenResponseIs(200);
+        });
+
+        recording.GatheredFailures().ShouldBeNull();
+        balance.ShouldNotBeNull().Points.ShouldBe(25);
+
+        // The wait renders before the read
+        recording.Steps.Select(x => x.Text).Take(2).ShouldBe([
+            "the async daemons have caught up",
+            "LoyaltyBalance is read from \"/api/loyalty/{id}\""
+        ]);
+    }
+
+    [Fact]
+    public async Task reading_by_route_name_waits_for_the_daemon_too()
+    {
+        var account = Guid.NewGuid();
+        await GivenEvents<LoyaltyBalance>(account, new LoyaltyPointsAdded(40));
+
+        var balance = await WhenReadingRoute<LoyaltyBalance>("LoyaltyBalance", account);
+
+        balance.ShouldNotBeNull().Points.ShouldBe(40);
+    }
+
     [Fact]
     public async Task the_response_carries_the_consistency_token()
     {
@@ -62,6 +97,10 @@ public static class LoyaltyEndpoints
     [WaitForProjection<LoyaltyBalance>]
     public static void Post(AddLoyaltyPoints command, IDocumentSession session)
         => session.Events.Append(command.AccountId, new LoyaltyPointsAdded(command.Points));
+
+    // GH-6710: a read of the Async view, with no wait of its own
+    [WolverineGet("/api/loyalty/{id}", RouteName = "LoyaltyBalance")]
+    public static LoyaltyBalance Get([Wolverine.Http.Marten.Document] LoyaltyBalance balance) => balance;
 }
 
 // Its own host, so the other specs keep a store with no async projection and no daemon
