@@ -23,6 +23,7 @@ These all speak one vocabulary, and none of it names your database:
 | A stream's raw events, **unfolded** | [`[StreamEvents]`](#raw-stream-reads) |
 | To write a document back | `Storage.Store` / `Insert` / `Update` / `Delete` / `Nothing<T>` |
 | To append events to a stream | [`Storage.AppendEvents` / `Storage.StartStream`](/guide/handlers/side-effects#event-side-effects) |
+| To append to an aggregate's stream **without loading** the aggregate | [`Storage.AppendEvents<T>`](/guide/handlers/side-effects#appending-to-an-aggregate-s-stream-without-loading-it) |
 | Every document of a type | [`[All]`](#reading-every-document-of-a-type) |
 | The store's raw `IQueryable<T>` | [`[Queryable]`](#the-raw-iqueryable-escape-hatch) |
 | The event store's write API | [`IEventStoreOperations`](#injecting-the-event-store-operations) |

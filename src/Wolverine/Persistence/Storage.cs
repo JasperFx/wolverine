@@ -84,6 +84,40 @@ public static class Storage
         => new(streamKey, events) { ExpectedVersion = expectedVersion };
 
     /// <summary>
+    /// Append events to the stream of a <typeparamref name="T"/> aggregate identified by a Guid, <b>without
+    /// loading the aggregate</b>. Works against any registered event store -- Marten, Polecat or Fisher.
+    /// </summary>
+    /// <remarks>
+    /// A plain, unversioned append in the session's tenant: the stream is started if it does not exist yet.
+    /// <b>No optimistic concurrency check is made.</b> When the handler needs the aggregate's state or a version
+    /// check, take a <c>[WriteAggregate]</c> / <c>[WriteModel]</c> parameter instead (or use <c>FetchForWriting</c>);
+    /// when no write model is necessary, the store's ordinary commit-time errors and Wolverine's normal error
+    /// handling are enough. See <see cref="Wolverine.Persistence.AppendEvents{T}"/>.
+    /// </remarks>
+    /// <param name="streamId">The identity of the aggregate's stream</param>
+    /// <param name="events">The events to append, in order</param>
+    /// <typeparam name="T">The aggregate type whose stream this is</typeparam>
+    public static AppendEvents<T> AppendEvents<T>(Guid streamId, params object[] events) where T : class
+        => new(streamId, events);
+
+    /// <summary>
+    /// Append events to the stream of a <typeparamref name="T"/> aggregate identified by a string key, <b>without
+    /// loading the aggregate</b>. Works against any registered event store -- Marten, Polecat or Fisher.
+    /// </summary>
+    /// <remarks>
+    /// A plain, unversioned append in the session's tenant: the stream is started if it does not exist yet.
+    /// <b>No optimistic concurrency check is made.</b> When the handler needs the aggregate's state or a version
+    /// check, take a <c>[WriteAggregate]</c> / <c>[WriteModel]</c> parameter instead (or use <c>FetchForWriting</c>);
+    /// when no write model is necessary, the store's ordinary commit-time errors and Wolverine's normal error
+    /// handling are enough. See <see cref="Wolverine.Persistence.AppendEvents{T}"/>.
+    /// </remarks>
+    /// <param name="streamKey">The string key of the aggregate's stream</param>
+    /// <param name="events">The events to append, in order</param>
+    /// <typeparam name="T">The aggregate type whose stream this is</typeparam>
+    public static AppendEvents<T> AppendEvents<T>(string streamKey, params object[] events) where T : class
+        => new(streamKey, events);
+
+    /// <summary>
     /// Start a brand new event stream with a user supplied Guid identity.
     /// </summary>
     public static StartStream StartStream(Guid streamId, params object[] events) => new(streamId, null, events);
