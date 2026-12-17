@@ -227,6 +227,12 @@ model.Command<AcceptHomeCheckAssignment>()
     .Emits<HomeCheckAssignmentAccepted>();
 ```
 
+To say which tags the boundary reads, and which of each tag's events, use `Decides<T>().ByTag<TTag>(...)` with
+`.Of<...>()` after it <Badge type="tip" text="7.2" />. That's the narrowing the handler's `Load()` writes with
+`AndEventsOfType<...>()`. `scaffold` writes it into `Load()`, and `describe-event-model` reports a hotspot when the
+model's `Apply` methods fold a different set of events. See
+[Which events a boundary reads](/guide/command-line#which-events-a-boundary-reads).
+
 
 ### Domains for Modular Monoliths
 

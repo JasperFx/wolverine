@@ -203,7 +203,11 @@ public class scaffolded_dcb_endpoint_and_automation_shapes_6369
         var endpoint = ScaffoldedHotel.CodeFor(plan, "ScaffoldBookRoom.cs");
         endpoint.ShouldContain(
             "return EventTagQuery.For(new ScaffoldRoomNumber(command.RoomNumber)).AndEventsOfType<ScaffoldRoomBooked>();");
-        endpoint.ShouldContain("Add any of these the decision also needs -- by ScaffoldRoomNumber: ScaffoldRoomAdded");
+        // The TODO is wrapped at word boundaries, so read it back as one line. GH-6728: it says how to declare the events
+        var todo = string.Join(" ", endpoint.ReplaceLineEndings("\n").Split('\n')
+            .Where(x => x.TrimStart().StartsWith("//")).Select(x => x.Trim()[2..].Trim()));
+        todo.ShouldContain("Add any of these the decision also needs -- by ScaffoldRoomNumber: ScaffoldRoomAdded");
+        todo.ShouldContain("declare them with .Decides<T>().ByTag<TTag>(...).Of<E1, E2>()");
 
         // The decider the scaffold writes folds exactly what its boundary reads, as a [BoundaryAggregate]
         var decider = ScaffoldedHotel.CodeFor(plan, "ScaffoldBookingDecision.cs");

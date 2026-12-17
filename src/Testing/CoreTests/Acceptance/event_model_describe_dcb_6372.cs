@@ -138,7 +138,9 @@ public class describe_event_model_dcb_6372
     {
         var text = EventModelReport.Plain(model()).ReplaceLineEndings("\n");
 
-        text.ShouldContain("boundary reads: BookingDecision (model) by roomNo from Room; BookingDecision (model) by guestKey from Guest");
+        // GH-6728 (jasperfx#1445): each read names the events BookingDecision folds, which the code reads through it
+        const string folds = "folds [RoomAdded, GuestRegistered, RoomBooked, CheckedOut]";
+        text.ShouldContain($"boundary reads: BookingDecision (model) {folds} by roomNo from Room; BookingDecision (model) {folds} by guestKey from Guest");
         text.ShouldContain("boundary query: roomNo: RoomBooked, RoomAdded, CheckedOut; guestKey: GuestRegistered, CheckedOut");
         text.ShouldNotContain("(no event types)");
     }

@@ -450,19 +450,85 @@ public static class EventModelRoles
         foreach (var model in models)
         {
             var type = TypeDescriptor.For(model);
+
+            // GH-6728 (jasperfx#1445): the events the code reads through the boundary are the events the model folds,
+            // on every read of it. The tags still come from the command's members, never from Load()'s body
+            var fold = BoundaryFoldOf(model);
+            BoundaryReadDescriptor withFold(BoundaryReadDescriptor read) => fold.Unknown
+                ? read with { DerivedEventTypesUnknown = true }
+                : read with { DerivedEventTypes = fold.EventTypes };
+
             foreach (var (member, _, tag) in members)
             {
-                reads.Add(new BoundaryReadDescriptor(BoundaryReadKind.Model, type, tag, member));
+                reads.Add(withFold(new BoundaryReadDescriptor(BoundaryReadKind.Model, type, tag, member)));
             }
 
             foreach (var registration in derivation.TagTypes.Where(x => x.AggregateType == model))
             {
                 if (members.Any(x => x.TagType == registration.TagType)) continue;
-                reads.Add(new BoundaryReadDescriptor(BoundaryReadKind.Model, type, EventTagDescriptor.NameFor(registration.TagType)));
+                reads.Add(withFold(new BoundaryReadDescriptor(BoundaryReadKind.Model, type, EventTagDescriptor.NameFor(registration.TagType))));
             }
         }
 
         return reads;
+    }
+
+    private static readonly string[] _boundaryFoldMethodNames =
+        ["Apply", "ApplyAsync", "Create", "CreateAsync", "Evolve", "EvolveAsync", "ShouldDelete", "ShouldDeleteAsync"];
+
+    /// <summary>
+    ///     GH-6728 (jasperfx#1445). The event types a DCB boundary model folds, which are the events the code reads
+    ///     through its boundary: the event parameter types of its public <c>Apply</c>, <c>Create</c>, <c>Evolve</c> and
+    ///     <c>ShouldDelete</c> methods (and their <c>Async</c> forms), instance or static, declared or inherited, with
+    ///     <c>IEvent&lt;T&gt;</c> unwrapped to <c>T</c>. The event parameter is the first one that is neither the model
+    ///     itself nor a <see cref="CancellationToken" />.
+    /// </summary>
+    /// <returns>
+    ///     The event types, in the order the methods declare them, or <c>Unknown</c> when they cannot be listed: a fold
+    ///     over <c>object</c> or a bare <see cref="IEvent" /> (<c>Evolve(object)</c>), over a batch of events (a collection
+    ///     parameter), over an interface or abstract event type that stands for events it does not name, or a model with
+    ///     none of the methods at all, which something else (a registered projection, a hand-written evolver) folds.
+    /// </returns>
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Boundary model types come from handler discovery, which already roots them. Diagnostic surface only.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2072",
+        Justification = "Boundary model types come from handler discovery, which already roots them; Closes() only reads interfaces. Diagnostic surface only.")]
+    public static (IReadOnlyList<TypeDescriptor> EventTypes, bool Unknown) BoundaryFoldOf(Type modelType)
+    {
+        ArgumentNullException.ThrowIfNull(modelType);
+
+        var types = new List<Type>();
+        var folds = 0;
+
+        foreach (var method in modelType.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static))
+        {
+            if (!_boundaryFoldMethodNames.Contains(method.Name) || method.DeclaringType == typeof(object)) continue;
+
+            var parameter = method.GetParameters()
+                .FirstOrDefault(x => x.ParameterType != modelType && x.ParameterType != typeof(CancellationToken));
+            if (parameter is null) continue;
+
+            folds++;
+            var eventType = parameter.ParameterType;
+            if (eventType.IsGenericType && eventType.GetGenericTypeDefinition() == typeof(IEvent<>))
+            {
+                eventType = eventType.GetGenericArguments()[0];
+            }
+
+            // Evolve(object), Evolve(IEvent), a fold over the whole batch, or an interface standing for many events
+            if (eventType == typeof(object) || eventType == typeof(IEvent) || eventType.IsGenericParameter ||
+                (eventType != typeof(string) && typeof(System.Collections.IEnumerable).IsAssignableFrom(eventType)) ||
+                eventType.IsInterface || eventType.IsAbstract)
+            {
+                return (Array.Empty<TypeDescriptor>(), true);
+            }
+
+            if (!types.Contains(eventType)) types.Add(eventType);
+        }
+
+        return folds == 0
+            ? (Array.Empty<TypeDescriptor>(), true)
+            : (types.Select(TypeDescriptor.For).ToList(), false);
     }
 
     /// <summary>
