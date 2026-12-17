@@ -286,7 +286,7 @@ rather than a 500: a `GET`, an endpoint that calls `SaveChangesAsync()` on a ses
 transactional, an endpoint calling a service that throws one. Every exception the mapping covers counts, along with:
 
 - `DcbConcurrencyException` and `SagaConcurrencyException`, which are `ConcurrencyException`s
-- EF Core's `DbUpdateConcurrencyException`, recognized by name since Wolverine.Http does not reference EF Core
+- EF Core's `DbUpdateConcurrencyException` and RavenDB's `Raven.Client.Exceptions.ConcurrencyException`, both recognized by name
 - an `AggregateException` made of nothing but these
 
 The ProblemDetails factory passed to `MapConcurrencyFailuresToConflict(toProblemDetails: ...)` shapes these 409s too.
