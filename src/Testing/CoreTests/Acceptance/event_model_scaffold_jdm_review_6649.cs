@@ -90,9 +90,12 @@ public class event_model_scaffold_jdm_review_6649
     [Fact]
     public void a_multi_stream_view_keeps_every_event_parameter_it_may_group_by()
     {
+        // GH-6720: on the projection, which folds the view, rather than on the view
         var result = plan(declared(m => m.View<ShelvesBySection>().From<ShelfEmptied>().AsMultiStream()));
 
-        result.Files.Single(x => x.InsertInto == nameof(ShelvesBySection)).Code.ShouldContain("public void Apply(ShelfEmptied e)");
+        result.Files.ShouldNotContain(x => x.InsertInto == nameof(ShelvesBySection));
+        result.Notices.Single(x => x.Code == ScaffoldNoticeCodes.WriteMultiStreamProjection).Message
+            .ShouldContain("public void Apply(ShelfEmptied e, ShelvesBySection shelvesBySection)");
     }
 
     // ------------------------------------------------------------------ EventsToAppend
