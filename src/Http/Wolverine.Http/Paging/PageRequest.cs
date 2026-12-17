@@ -63,9 +63,12 @@ public sealed record PageRequest(int Page, int PageSize)
         var details = new ProblemDetails
         {
             Status = StatusCodes.Status400BadRequest,
-            Title = "Invalid query string value",
+            Title = ProblemDetailsConstants.InvalidQueryStringValueTitle,
             Detail = $"Query string parameter '{name}' has the value '{value}', but it must be {expected}"
         };
+
+        details.Extensions[ProblemDetailsConstants.ParameterExtension] = name;
+        details.Extensions[ProblemDetailsConstants.ValueExtension] = value;
 
         return Results.Problem(details).ExecuteAsync(context);
     }
