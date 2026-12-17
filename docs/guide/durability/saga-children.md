@@ -12,7 +12,10 @@ and Wolverine keeps the links between them:
 * The parent can cancel the children it still has running, and a parent that completes cancels them anyway.
 
 You don't need a parent id on any message, a result message per outcome, or a set of pending children of your own.
-Wolverine keeps all of that in each saga's own state, so nothing changes in your database schema.
+Wolverine keeps all of that in each saga's own state, so nothing changes in your database schema. An
+[event-sourced saga](/guide/durability/event-sourced-sagas) keeps it as events of Wolverine's own in its stream, and
+can be a parent or a child of a document saga too: see
+[event-sourced parents and children](#event-sourced-parents-and-children).
 
 ## Starting child sagas
 
@@ -293,7 +296,7 @@ as follows:
 | In memory | Yes, for as long as the process runs |
 | EF Core | Once the saga's mapping calls `MapSagaLinks()`, see below |
 | Actors | Yes, through the actor's own storage |
-| [Event-sourced sagas](/guide/durability/event-sourced-sagas) | Not yet: an event-sourced saga can't be a parent or a child, and fails at startup |
+| [Event-sourced sagas](/guide/durability/event-sourced-sagas) | Yes, as Wolverine's own events in the saga's stream, applied to `SagaLinks`. See [below](#event-sourced-parents-and-children) |
 
 Because the links are part of each saga's state, they survive a restart of the application like the rest of it.
 
@@ -339,6 +342,240 @@ public class LinkedSagaDbContext : DbContext
 Without `MapSagaLinks()`, EF Core doesn't keep the links. A parent forgets which children it's waiting for, and a child
 never reports back. Add the column to your migration like any other change to the mapping.
 
+## Event-sourced parents and children <Badge type="tip" text="7.2" />
+
+An [event-sourced saga](/guide/durability/event-sourced-sagas) can be a parent, a child, or both, with document sagas
+or other event-sourced sagas on the other side. Everything above works the same way: `StartChild()`,
+`HasRunningChildren()`, `CancelChildren()`, `MarkFailed()`, the two reports and the cancellations. What differs is
+where the links live. An event-sourced saga's state comes only from its stream, so the links are events too, events of
+Wolverine's own that the `EventSourcedSaga` base type applies to `SagaLinks`:
+
+| Event | Alias in the store | Appended to | When |
+|---|---|---|---|
+| `SagaChildStarted(ChildId, SagaType)` | `wolverine_saga_child_started` | the parent's stream | after the handler that called `StartChild()` |
+| `SagaChildFinished(ChildId, Outcome) { Reason }` | `wolverine_saga_child_finished` | the parent's stream | before the handler of the child's report, with `Outcome` `Completed` or `Failed`; or when the parent cancels the child, with `Outcome` `Cancelled` |
+| `SagaParentLinked(ParentId, SagaType)` | `wolverine_saga_parent_linked` | the child's stream | after the child's `Start` |
+
+Wolverine registers them with Marten, Polecat or Fisher along with its other saga events. Because the links are in the
+stream, a rebuilt snapshot has them, and the [history and time travel](/guide/durability/event-sourced-sagas#history-and-time-travel)
+reads show them as they were at every step: `ReadSagaAtAsync()` at any version returns the children the parent was
+still waiting for at that point.
+
+Here's a workflow adapted from the order and shipment workflows of Temporal's
+[Order Management System reference application](https://github.com/temporalio/reference-app-orders-go) (see its
+[technical description](https://github.com/temporalio/reference-app-orders-go/blob/main/docs/technical-description.md)).
+An order is split into fulfillments, each shipped on its own. The order starts one shipment child per fulfillment and
+completes when every shipment is delivered or lost. The code is our own; only the shape of the workflow comes from
+Temporal's sample. The parent, the order:
+
+<!-- snippet: sample_event_sourced_parent_saga_order -->
+<a id='snippet-sample_event_sourced_parent_saga_order'></a>
+```cs
+public record PlaceOrder(Guid OrderId, string CustomerId, Fulfillment[] Fulfillments);
+
+// One part of an order that ships on its own, from one warehouse
+public record Fulfillment(Guid ShipmentId, string Warehouse, string[] Items);
+
+public record CancelOrder(Guid OrderId, string Reason);
+
+// The order's own events
+public record OrderPlaced(string CustomerId, int Fulfillments);
+public record FulfillmentDelivered(Guid ShipmentId, string Courier);
+public record FulfillmentFailed(Guid ShipmentId, string Reason);
+
+// The order is the parent: one Shipment child saga per fulfillment
+[WolverineIgnore] // Kept out of the other tests' handler discovery
+public class Order : EventSourcedSaga
+{
+    public Guid Id { get; set; }
+    public string CustomerId { get; set; } = "";
+    public List<Guid> Delivered { get; set; } = [];
+    public List<Guid> Failed { get; set; } = [];
+
+    // Start is static and returns events: the order's state comes only from its stream. StartChild() still needs an
+    // order with its id to start the shipments from
+    public static (OrderPlaced, OutgoingMessages) Start(PlaceOrder command)
+    {
+        var order = new Order { Id = command.OrderId };
+
+        var shipments = new OutgoingMessages();
+        shipments.AddRange(command.Fulfillments.Select(f =>
+            order.StartChild<Shipment>(new RequestShipment(f.ShipmentId, f.Warehouse, f.Items))));
+
+        // Wolverine appends a wolverine_saga_child_started event per shipment after this one
+        return (new OrderPlaced(command.CustomerId, command.Fulfillments.Length), shipments);
+    }
+
+    public void Apply(OrderPlaced e) => CustomerId = e.CustomerId;
+    public void Apply(FulfillmentDelivered e) => Delivered.Add(e.ShipmentId);
+    public void Apply(FulfillmentFailed e) => Failed.Add(e.ShipmentId);
+
+    // child.Child is the shipment's final state, with the events of its last message applied
+    public FulfillmentDelivered Handle(ChildSagaCompleted<Shipment> child)
+    {
+        completeWhenEveryShipmentIsBack();
+        return new FulfillmentDelivered(child.Child.Id, child.Child.Courier!);
+    }
+
+    // A lost shipment fails its fulfillment, not the whole order
+    public FulfillmentFailed Handle(ChildSagaFailed<Shipment> child)
+    {
+        completeWhenEveryShipmentIsBack();
+        return new FulfillmentFailed(child.Child.Id, child.Reason ?? "unknown");
+    }
+
+    // Every shipment still on its way is cancelled
+    public OutgoingMessages Handle(CancelOrder command)
+    {
+        MarkCompleted();
+        return CancelChildren(command.Reason);
+    }
+
+    private void completeWhenEveryShipmentIsBack()
+    {
+        // Wolverine removed the reporting shipment from the running children before this handler
+        if (!HasRunningChildren()) MarkCompleted();
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Saga/ChildSagaSample/OrderShipments.cs#L9-L76' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_event_sourced_parent_saga_order' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`Start` is static and returns events, as an event-sourced saga's `Start` does. `StartChild()` is called on an order
+that has just its id: Wolverine records the children from the messages that go out, not from that instance, which is
+never saved.
+
+The child, the shipment, hears from the courier. In Temporal's sample the shipment also forwards each status change to
+the order. Here the order only hears the outcome; a child that needs to tell its parent more along the way can send
+it a message of its own, addressed by `SagaLinks.Parent.Id`.
+
+<!-- snippet: sample_event_sourced_child_saga_shipment -->
+<a id='snippet-sample_event_sourced_child_saga_shipment'></a>
+```cs
+public record RequestShipment(Guid ShipmentId, string Warehouse, string[] Items);
+
+// What the courier tells us, and what we ask of it
+public record BookCourier(Guid ShipmentId, string Warehouse);
+public record CourierBooked(Guid ShipmentId, string Courier);
+public record CourierDispatched(Guid ShipmentId);
+public record CourierDelivered(Guid ShipmentId);
+public record CourierLostPackage(Guid ShipmentId, string Reason);
+
+// The shipment's own events
+public record ShipmentRequested(string Warehouse, string[] Items);
+public record ShipmentBooked(string Courier);
+public record ShipmentDispatched;
+public record ShipmentDelivered;
+public record ShipmentLost(string Reason);
+
+public enum ShipmentStage
+{
+    Requested,
+    Booked,
+    Dispatched,
+    Delivered,
+    Lost
+}
+
+// The shipment is the child. It doesn't know about the order: completing is its result
+[WolverineIgnore]
+public class Shipment : EventSourcedSaga
+{
+    public Guid Id { get; set; }
+    public string Warehouse { get; set; } = "";
+    public string? Courier { get; set; }
+    public ShipmentStage Stage { get; set; }
+
+    // Wolverine appends a wolverine_saga_parent_linked event after this one, naming the order. Anything an event-sourced
+    // saga returns is an event unless it's in an OutgoingMessages, so the message to the courier goes in one
+    public static (ShipmentRequested, OutgoingMessages) Start(RequestShipment command)
+        => (new ShipmentRequested(command.Warehouse, command.Items), [new BookCourier(command.ShipmentId, command.Warehouse)]);
+
+    public void Apply(ShipmentRequested e) => Warehouse = e.Warehouse;
+
+    public void Apply(ShipmentBooked e)
+    {
+        Courier = e.Courier;
+        Stage = ShipmentStage.Booked;
+    }
+
+    public void Apply(ShipmentDispatched _) => Stage = ShipmentStage.Dispatched;
+    public void Apply(ShipmentDelivered _) => Stage = ShipmentStage.Delivered;
+    public void Apply(ShipmentLost _) => Stage = ShipmentStage.Lost;
+
+    public ShipmentBooked Handle(CourierBooked message) => new(message.Courier);
+
+    public ShipmentDispatched Handle(CourierDispatched _) => new();
+
+    // The order hears ChildSagaCompleted<Shipment>
+    public ShipmentDelivered Handle(CourierDelivered _)
+    {
+        MarkCompleted();
+        return new ShipmentDelivered();
+    }
+
+    // The order hears ChildSagaFailed<Shipment>, with this reason
+    public ShipmentLost Handle(CourierLostPackage message)
+    {
+        MarkFailed(message.Reason);
+        return new ShipmentLost(message.Reason);
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Saga/ChildSagaSample/OrderShipments.cs#L78-L148' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_event_sourced_child_saga_shipment' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+After one shipment is delivered and the other is lost, the two streams hold these events, the order's and the
+shipment's own events among Wolverine's:
+
+<!-- snippet: sample_event_sourced_child_saga_streams -->
+<a id='snippet-sample_event_sourced_child_saga_streams'></a>
+```cs
+(await streamOfAsync<Order>(orderId)).ShouldBe([
+    "order_placed",
+    "wolverine_saga_child_started",  // the delivered shipment
+    "wolverine_saga_child_started",  // the lost shipment
+    "wolverine_saga_child_finished", // the delivered shipment reported back...
+    "fulfillment_delivered",         // ...and the order's own event about it
+    "wolverine_saga_child_finished", // the lost shipment reported its failure
+    "fulfillment_failed",
+    "wolverine_saga_completed"       // no shipment left running
+]);
+
+(await streamOfAsync<Shipment>(delivered)).ShouldBe([
+    "shipment_requested",
+    "wolverine_saga_parent_linked",  // the order that started it
+    "shipment_booked",
+    "shipment_dispatched",
+    "shipment_delivered",
+    "wolverine_saga_completed"       // reported to the order in the same unit of work
+]);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Saga/ChildSagaSample/order_shipments_sample_6731.cs#L80-L100' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_event_sourced_child_saga_streams' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+A few things to know:
+
+* **The report carries the child's final state.** A child completes in the handler of its last message, whose events
+  aren't saved yet when the report goes out. Wolverine applies them to a copy of the child with the event store's own
+  aggregation of the saga, so `child.Child` above is the shipment as its snapshot will be, `Stage` of `Delivered` and
+  all. The report still goes out in the same unit of work as the child's events. One caveat: those events have no
+  timestamps from the store yet, so `CompletedAt` on the reported copy is the time of the report (the time the store
+  gave the unsaved event, or now where it gave none), not the timestamp recorded in the child's stream. Read the
+  child's snapshot or history for that.
+* **The report is recorded before the parent's own events.** `wolverine_saga_child_finished` is appended before the
+  report's handler runs, so the parent's stream reads in order: the child reported back, then what the parent made of
+  it.
+* **Completing with a `SagaCompleted` event counts.** A child that completes by returning `new SagaCompleted()` among
+  its events, instead of calling `MarkCompleted()`, reports to its parent the same way. So does a parent that
+  completes either way with children still running: it cancels them, and records a `wolverine_saga_child_finished`
+  with `Outcome` `Cancelled` for each one before its `wolverine_saga_completed`.
+* **`MarkFailed()` isn't an event.** A failed child's stream ends with `wolverine_saga_completed` like a successful
+  one. The failure and its reason are in the report, and in the parent's `wolverine_saga_child_finished` event, with
+  `Outcome` `Failed` and the `Reason`.
+* **Mixing works both ways.** An event-sourced parent can start document sagas as children, and a document parent can
+  start event-sourced children. The event-sourced side keeps its links as events, the document side in its document.
+
 ## Testing
 
 Parent and child sagas are tested like any other saga. With a [tracked session](/guide/testing), the reports show up
@@ -353,7 +590,9 @@ report.Child.DeviceId.ShouldBe("device-1");
 
 To start a test in the middle of a workflow, store a parent and its children with their links already set: a
 `SagaLinks` with the children's ids on the parent, and one with the parent's id on each child. Bobcat's `GivenSaga<T>()`
-does that through the saga's own storage.
+does that through the saga's own storage. For an event-sourced saga, give its stream the link events instead, such as
+a `SagaChildStarted` for each child among the parent's `GivenEvents<TSaga>()`, and a `SagaParentLinked` among each
+child's.
 
 ## API reference
 
@@ -369,3 +608,7 @@ does that through the saga's own storage.
 | `CancelChildSaga<TChild>(Reason)` | message | The parent cancelled the child |
 | `MapSagaLinks()` | `EntityTypeBuilder<TSaga>` | EF Core: keeps `SagaLinks` as JSON |
 | `SagaDescriptor.ChildSagaTypes` / `ParentSagaTypes` | saga descriptions | The child and parent saga types of a saga type |
+| `SagaChildStarted(ChildId, SagaType)` | event | An event-sourced parent started a child (`wolverine_saga_child_started`) |
+| `SagaChildFinished(ChildId, Outcome) { Reason }` | event | An event-sourced parent heard back from a child or cancelled it (`wolverine_saga_child_finished`) |
+| `ChildSagaOutcome` | enum | `Completed`, `Failed` or `Cancelled`, on `SagaChildFinished` |
+| `SagaParentLinked(ParentId, SagaType)` | event | An event-sourced child was started by a parent (`wolverine_saga_parent_linked`) |
