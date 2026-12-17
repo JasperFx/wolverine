@@ -863,6 +863,60 @@ public static StreamOne<Invoice> Create(CreateInvoice cmd, IQuerySession session
     };
 ```
 
+### JSON casing of streamed responses <Badge type="tip" text="7.2" />
+
+The `Stream*` results write the JSON the **store** serializes, not the JSON Wolverine serializes. Marten's serializer
+keeps .NET property names by default, so a streamed document or aggregate is PascalCase, while every response
+Wolverine.HTTP serializes itself (a returned `T`, `CreationResponse`, `ProblemDetails`, ...) uses ASP.NET Core's JSON
+options, which are camelCase by default. A client of an application that mixes the two sees both:
+
+```json
+// GET /api/rooms/265, a StreamAggregate<Room> on Marten's default serializer
+{ "Id": "0b0c...", "RoomNumber": 265, "Capacity": 2 }
+
+// POST /api/rooms, a CreationResponse Wolverine serializes
+{ "url": "/api/rooms/265" }
+```
+
+Pick one casing for the whole API up front, and make the two serializers agree. Either make Marten write camelCase:
+
+```csharp
+using Weasel.Core;
+
+builder.Services.AddMarten(opts =>
+{
+    opts.Connection(connectionString);
+
+    // Store (and therefore stream) documents and aggregates in camelCase, as Wolverine writes its responses
+    opts.UseSystemTextJsonForSerialization(casing: Casing.CamelCase);
+});
+```
+
+or make Wolverine write what Marten stores, through the JSON options Wolverine.HTTP reads (see
+[Configuring System.Text.Json](/guide/http/json#configuring-system-text-json)):
+
+```csharp
+builder.Services.ConfigureSystemTextJsonForWolverineOrMinimalApi(o =>
+{
+    // null keeps .NET property names, the casing Marten's default serializer stores
+    o.SerializerOptions.PropertyNamingPolicy = null;
+});
+```
+
+Changing Marten's casing changes the JSON it **stores**, not only what it streams, and its LINQ queries find members by
+their stored names. Decide it before the database holds documents; on an existing store, rewrite the documents and
+rebuild the projections after the change. Changing Wolverine's options only changes responses, and request bodies keep
+binding either way, since ASP.NET Core reads property names case-insensitively by default.
+
+Polecat and Fisher stream with their store's serializer too, and both are camelCase by default, so their streamed
+responses already match Wolverine's. Configure the store with another casing and the streamed responses follow it.
+Before polecat#1238 and fisher#778 (the releases after Polecat 6.2.0 and Fisher 2.1.0), Polecat's `StreamMany<T>` and
+`StreamAggregate<T>` wrote PascalCase whatever the store was configured with, and Fisher's `StreamAggregate<T>` used
+ASP.NET Core's options rather than the store's.
+
+`wolverine scaffold` writes a query of an aggregate or single-stream view as a `StreamAggregate<T>` GET, and says so in a
+`stream-response-casing` notice that points here. It changes no configuration.
+
 ### When to prefer streaming over returning `T`
 
 Reach for these types when:

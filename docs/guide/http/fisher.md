@@ -164,3 +164,9 @@ exactly as Marten's do: the stored JSON is written straight to the response, a m
 responses in OpenAPI. Reference the `Fisher.AspNetCore` package and see
 [Polecat and Fisher Streaming Responses](/guide/http/marten#polecat-and-fisher-streaming-responses) for an example and
 the few differences between the three stores.
+
+Every `Stream*` result writes its JSON with the Fisher store's serializer, which is camelCase by default, the same as
+the responses Wolverine serializes. Configure the store with another casing and the streamed responses follow it, so
+keep Wolverine's JSON options in step with it. Before fisher#778 (the releases after Fisher 2.1.0),
+`StreamAggregate<T>` wrote with ASP.NET Core's JSON options rather than the store's. See
+[JSON casing of streamed responses](/guide/http/marten#json-casing-of-streamed-responses).

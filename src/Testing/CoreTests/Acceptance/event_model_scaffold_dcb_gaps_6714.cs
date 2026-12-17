@@ -280,8 +280,9 @@ public class event_model_scaffold_dcb_gaps_6714
 
         // Without a store's multi-stream base, in the notice
         var notice = plan(model).Notices.Single(x => x.Code == ScaffoldNoticeCodes.WriteMultiStreamProjection).Message;
-        notice.ShouldContain("Or, keyed by the RoomNumber tag every event it folds carries, register the store's " +
-                             "opts.Projections.Add(new Marten.Events.Projections.SingleTagProjection<RoomCalendar, RoomNumber>(), ProjectionLifecycle.Async); instead");
+        // GH-6720: as the base of the projection, which keeps the Apply methods that fold the view
+        notice.ShouldContain("Or, keyed by the RoomNumber tag every event it folds carries, derive RoomCalendarProjection from the store's " +
+                             "Marten.Events.Projections.SingleTagProjection<RoomCalendar, RoomNumber> in place of the identity rules.");
 
         // With one, beside IdentityFromTag in the projection the scaffold writes
         var projection = plan(model, options =>
@@ -290,7 +291,7 @@ public class event_model_scaffold_dcb_gaps_6714
             options.EventStore = "polecat";
         }).Files.Single(x => x.RelativePath.EndsWith("RoomCalendarProjection.cs")).Code;
         projection.ShouldContain("//     IdentityFromTag<TTag>();");
-        projection.ShouldContain("//     opts.Projections.Add(new Polecat.Projections.SingleTagProjection<RoomCalendar, RoomNumber>(), ProjectionLifecycle.Async);");
+        projection.ShouldContain("//     Polecat.Projections.SingleTagProjection<RoomCalendar, RoomNumber>");
     }
 
     [Fact]

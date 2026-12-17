@@ -525,8 +525,12 @@ public class event_model_scaffold_4832
         result.Notices.ShouldContain(x => x.Kind == ScaffoldNoticeKind.Edit
                                           && x.Message.Contains("opts.Projections.Add<AppointmentBoardProjection>(ProjectionLifecycle.Async)"));
 
-        // The view still folds what it consumes itself
-        result.Files.Single(x => x.InsertInto == nameof(AppointmentBoard)).Code.ShouldContain("Create(AppointmentConfirmed e)");
+        // GH-6720: the projection folds what the view consumes, so the view gets no Apply or Create of its own. The view is a
+        // record, so the projection creates it from the first event
+        result.Files.ShouldNotContain(x => x.InsertInto == nameof(AppointmentBoard));
+        var folds = ScaffoldCompilation.Unwrapped(projection);
+        folds.ShouldContain("public AppointmentBoard Create(AppointmentConfirmed e)");
+        folds.ShouldContain("public AppointmentBoard Apply(AppointmentReminderScheduled e, AppointmentBoard appointmentBoard)");
     }
 
     [Fact]
