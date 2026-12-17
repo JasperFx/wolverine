@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Raven.Client.Documents;
@@ -54,6 +55,33 @@ public class durability_agent_lifecycle : IAsyncLifetime
     {
         var live = liveDurabilityAgents(_host).Where(a => a.IsPolling).ToList();
         live.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public void queue_depth_measurements_include_the_raven_database_name()
+    {
+        var runtime = _host.Services.GetRequiredService<IWolverineRuntime>();
+        string[] gauges = [MetricsConstants.InboxCount, MetricsConstants.OutboxCount, MetricsConstants.ScheduledCount];
+        var measurements = new Dictionary<string, IReadOnlyDictionary<string, object?>>();
+
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, meterListener) =>
+            {
+                if (instrument.Meter == runtime.Meter && gauges.Contains(instrument.Name))
+                    meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<int>((instrument, _, tags, _) =>
+            measurements.Add(instrument.Name, tags.ToArray().ToDictionary()));
+        listener.Start();
+        listener.RecordObservableInstruments();
+
+        foreach (var gauge in gauges)
+        {
+            measurements[gauge].ShouldContainKeyAndValue(MetricsConstants.SourceKey, runtime.Options.ServiceName);
+            measurements[gauge].ShouldContainKeyAndValue(MetricsConstants.DatabaseKey, _store.Database);
+        }
     }
 
     private static IEnumerable<RavenDbDurabilityAgent> liveDurabilityAgents(IHost host)
