@@ -106,7 +106,8 @@ public class event_model_scaffold_dcb_gaps_6714
 
         code.Split("TODO").Length.ShouldBe(2 + 1); // the Load's one, and the Handle's NotImplementedException
         var todo = string.Join(" ", code.Split('\n').Where(x => x.TrimStart().StartsWith("//")).Select(x => x.Trim()[2..].Trim()));
-        todo.ShouldContain("The model can't declare them yet (.Decides<T>().ByTag<TTag>() takes no event types)");
+        // GH-6728 (jasperfx#1445): the model can declare them now, and the TODO says how
+        todo.ShouldContain("The model does not say (declare them with .Decides<T>().ByTag<TTag>(...).Of<E1, E2>())");
         todo.ShouldContain("by RoomNumber: RoomReadied, AvailabilityRolled");
         todo.ShouldNotContain("by GuestEmail");
     }

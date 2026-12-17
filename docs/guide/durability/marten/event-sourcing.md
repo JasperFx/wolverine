@@ -2116,7 +2116,7 @@ public static class MartenRoomAvailabilityEndpoint
         => new(room.Sessions, room.Booked, room.Sessions - room.Booked);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Dcb/ImpliedTags/read_dcb_model_6574.cs#L270-L283' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_read_dcb_model_get_endpoint' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/MartenTests/Dcb/ImpliedTags/read_dcb_model_6574.cs#L274-L287' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_read_dcb_model_get_endpoint' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 A `[ReadDcbModel] IReadOnlyList<IEvent>` parameter gets the matching events from `QueryByTagsAsync()`. See
@@ -2312,3 +2312,33 @@ folded over:
 When the save is refused with a `DcbConcurrencyException`, the handler's activity also gets a
 `wolverine.dcb.boundary.conflict` event with the refused query's tags and its `last_seen_sequence`. Both are plain
 OpenTelemetry activity events: they cost nothing unless something is listening to Wolverine's activities.
+
+### The Boundary in the Event Model <Badge type="tip" text="7.2" />
+
+`describe-event-model` and the `event-model` export describe a `[DcbModel]` handler's boundary without reading its
+`Load()` method. Each boundary read names the model, the tag and the command member the tag's value comes from. Since
+7.2 it also names the events the code reads through it: the events the model folds, from the event parameters of its
+`Apply`, `Create`, `Evolve` and `ShouldDelete` methods (with `IEvent<T>` read as `T`). An `Evolve(object)`, a fold
+over a batch of events, or a model a registered projection folds is marked "unknown" instead.
+
+Your Event Model can declare the narrowing that `Load()` builds with `AndEventsOfType<...>()`, using `.Of<...>()`
+after the read (JasperFx 3.30):
+
+```cs
+model.Command<BookRoom>()
+    .Decides<BookingDecision>()
+    .ByTag<RoomNumber>().Of<RoomAdded, RoomBooked, CheckedOut>()
+    .ByTag<GuestEmail>().Of<Registered>()
+    .Emits<RoomBooked>();
+```
+
+Wolverine compares the two. When `BookingDecision` folds an event the declaration doesn't name, or doesn't fold one
+it names, the slice gets a boundary disagreement hotspot:
+
+```
+  SourceDisagreement: Boundary of BookingDecision by roomNumber, guestEmail: the code reads CheckedOut, which the declaration does not name. Correct the .Of<…>() or the events the code folds
+```
+
+`scaffold` writes `Load()` and the decider's `Apply` methods from the declared events. This works the same on
+Marten, Polecat and Fisher. See [Which events a boundary reads](/guide/command-line#which-events-a-boundary-reads) and
+[A DCB boundary the model narrows](/guide/command-line#a-dcb-boundary-the-model-narrows).

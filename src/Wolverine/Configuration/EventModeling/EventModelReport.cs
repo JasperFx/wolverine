@@ -262,7 +262,9 @@ public static class EventModelReport
 
         if (slice.Reads.Count > 0)
         {
-            facts.Add($"boundary reads: {string.Join("; ", slice.Reads.Select(read))}");
+            // GH-6728 (jasperfx#1445): the read's own line, which names the events a narrowed read selects
+            // ("reads [RoomAdded, RoomBooked]") or, when only the code says, the events it folds ("folds [...]")
+            facts.Add($"boundary reads: {string.Join("; ", slice.Reads.Select(x => x.ToString()))}");
             // GH-6372: per tag, only the events that can carry the tag
             var query = EventModelBoundaryQueries.For(model, slice);
             if (!query.IsEmpty)
@@ -356,10 +358,15 @@ public static class EventModelReport
     ///             the fields of its views and emitted events that come from nowhere the model can see (jasperfx#1299).
     ///             Only the model carries the shapes, so the model computes those.
     ///         </item>
+    ///         <item>
+    ///             GH-6728 (jasperfx#1445): its boundary disagreements, where the events a read declares with
+    ///             <c>.Of&lt;...&gt;()</c> differ from the events the code's boundary model folds.
+    ///         </item>
     ///     </list>
     /// </summary>
     internal static IReadOnlyList<HotspotDescriptor> HotspotsOf(EventModelSliceDescriptor slice, EventModelDescriptor model)
         => slice.Hotspots.Concat(slice.PatternViolations).Concat(slice.RuleHotspots).Concat(slice.InferredHintHotspots)
+            .Concat(slice.BoundaryDisagreements.Where(x => !slice.Hotspots.Any(h => string.Equals(h.Text, x.Text, StringComparison.Ordinal))))
             .Concat(model.IncompleteInformationFor(slice)).ToList();
 
     /// <summary>
@@ -391,10 +398,6 @@ public static class EventModelReport
         if (body.Act is { } act) yield return $"when: {act}";
         foreach (var outcome in body.Outcomes) yield return $"then: {outcome}";
     }
-
-    // "SubscriptionState (model) by courseId from CourseId"
-    private static string read(BoundaryReadDescriptor read)
-        => $"{read.Type.Name} ({read.Kind.ToString().ToLowerInvariant()}) by {read.Tag}{(read.Member is { Length: > 0 } member ? $" from {member}" : "")}";
 
     // "Total: Decimal", then what reflection or a declaration marked it as: identity, tag courseId, generated, pii
     private static string field(FieldDescriptor field)

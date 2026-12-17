@@ -102,6 +102,25 @@ public class event_model_dcb_derived_6005 : IAsyncLifetime
     }
 
     [Fact]
+    public void each_boundary_read_carries_the_events_the_model_folds()
+    {
+        // GH-6728 (jasperfx#1445): read off SubscriptionState's Apply methods, on every read of it
+        foreach (var read in slice().Reads)
+        {
+            read.DerivedEventTypes!.Select(x => x.Name).ShouldBe(
+            [
+                nameof(CourseCreated), nameof(CourseCapacityChanged), nameof(StudentEnrolledInFaculty),
+                nameof(StudentSubscribedToCourse), nameof(StudentUnsubscribedFromCourse)
+            ]);
+            read.DerivedEventTypesUnknown.ShouldBeFalse();
+            read.EventTypes.ShouldBeEmpty();
+        }
+
+        // Nothing declares the boundary here, so nothing disagrees with it
+        slice().BoundaryDisagreements.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void rejection_reasons_are_never_derived()
     {
         // The handler throws five different refusals; none of them is read
@@ -124,7 +143,9 @@ public class event_model_dcb_derived_6005 : IAsyncLifetime
     {
         var text = EventModelReport.Plain(_model).ReplaceLineEndings("\n");
 
-        text.ShouldContain("boundary reads: SubscriptionState (model) by studentId from StudentId; SubscriptionState (model) by courseId from CourseId");
+        // GH-6728 (jasperfx#1445): each read names the events SubscriptionState folds, which the code reads through it
+        const string folds = "folds [CourseCreated, CourseCapacityChanged, StudentEnrolledInFaculty, StudentSubscribedToCourse, StudentUnsubscribedFromCourse]";
+        text.ShouldContain($"boundary reads: SubscriptionState (model) {folds} by studentId from StudentId; SubscriptionState (model) {folds} by courseId from CourseId");
         text.ShouldContain("tags: StudentSubscribedToCourse [facultyId, studentId, courseId]");
         text.ShouldContain("boundary query: studentId: ");
     }

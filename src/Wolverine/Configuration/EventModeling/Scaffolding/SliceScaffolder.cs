@@ -2653,9 +2653,10 @@ public static class SliceScaffolder
         internal sealed record BoundaryTerm(string Tag, IReadOnlyList<TypeDescriptor> Reads, IReadOnlyList<TypeDescriptor> LeftOut, bool Declared);
 
         /// <summary>
-        ///     GH-6714 (was GH-6379). What a DCB slice's boundary reads by <paramref name="tag" />. The model cannot say which
-        ///     events a read selects (<c>.Decides&lt;T&gt;().ByTag&lt;TTag&gt;(...)</c> has no event-type form), so unless the
-        ///     read names them itself (<see cref="BoundaryReadDescriptor.EventTypes" />, jasperfx#1382), the term is narrowed
+        ///     GH-6714 (was GH-6379). What a DCB slice's boundary reads by <paramref name="tag" />. When the read names the
+        ///     events it selects (<see cref="BoundaryReadDescriptor.EventTypes" />: a declared
+        ///     <c>.Decides&lt;T&gt;().ByTag&lt;TTag&gt;(...).Of&lt;E1, E2&gt;()</c>, GH-6728 / jasperfx#1445, or an import,
+        ///     jasperfx#1382), the term reads exactly those. Otherwise the term is narrowed
         ///     to what the slice's own declarations show it reads: the events it appends, the events its examples arrange
         ///     before the act (<c>GivenEvents</c>), and the events a decider that exists already applies -- each only when it
         ///     can carry the tag. Every other event the model tags with the tag is left out, for the <c>Load</c> TODO to
@@ -2668,19 +2669,24 @@ public static class SliceScaffolder
                 if (!found.Any(x => EventModelSliceDescriptor.SameType(x, type))) found.Add(type);
             }
 
+            // jasperfx#1382, GH-6728 (jasperfx#1445): a read that names the events it selects -- .ByTag<TTag>(...).Of<E1, E2>()
+            // -- says it all. The term reads exactly that set, whichever tags the model says the events carry, and nothing
+            // was left out by the scaffold, so there is no TODO
+            var declaredReads = slice.Reads
+                .Where(x => string.Equals(x.Tag, tag, StringComparison.Ordinal) && x.EventTypes.Count > 0)
+                .ToList();
+            if (declaredReads.Count > 0)
+            {
+                var declared = new List<TypeDescriptor>();
+                foreach (var e in declaredReads.SelectMany(x => x.EventTypes)) take(declared, e);
+                return new BoundaryTerm(tag, declared, [], true);
+            }
+
             var known = EventModelBoundaryQueries.KnownEventTags(_model);
             var query = EventModelBoundaryQueries.For(_model, slice).Terms
                 .Where(x => string.Equals(x.Tag, tag, StringComparison.Ordinal))
                 .SelectMany(x => x.EventTypes)
                 .ToList();
-
-            // jasperfx#1382: a read that names the events it selects says it all; the boundary query already holds them
-            if (slice.Reads.Any(x => string.Equals(x.Tag, tag, StringComparison.Ordinal) && x.EventTypes.Count > 0))
-            {
-                var declared = new List<TypeDescriptor>();
-                foreach (var e in query) take(declared, e);
-                return new BoundaryTerm(tag, declared, [], true);
-            }
 
             var candidates = new List<TypeDescriptor>();
             foreach (var e in query) take(candidates, e);
@@ -2767,9 +2773,10 @@ public static class SliceScaffolder
             var lines = new List<string>();
             if (leftOut.Count > 0)
             {
-                var todo = "TODO: the events this boundary reads. The model can't declare them yet (.Decides<T>().ByTag<TTag>() takes no " +
-                           $"event types), so each tag reads only what {slice.Name} appends, what its examples arrange and what the decider " +
-                           $"applies already. Add any of these the decision also needs -- {string.Join("; ", leftOut)}";
+                // GH-6728 (jasperfx#1445): the model can declare them now, with .Of<...>() after the read
+                var todo = "TODO: the events this boundary reads. The model does not say (declare them with " +
+                           $".Decides<T>().ByTag<TTag>(...).Of<E1, E2>()), so each tag reads only what {slice.Name} appends, what its " +
+                           $"examples arrange and what the decider applies already. Add any of these the decision also needs -- {string.Join("; ", leftOut)}";
                 lines.AddRange(commentLines(todo, 112));
             }
 
@@ -3496,7 +3503,6 @@ public static class SliceScaffolder
                     // GH-6714: it is a [BoundaryAggregate], marked where the scaffold writes its Apply methods
                     var deciderState = stateType(model, slice, isView: false);
                     deciderState.Boundary = true;
-                    deciderState.Events.AddRange(slice.EmittedEvents);
 
                     if (emitted.Count == 1 && outgoing.Count == 0 && !refusalRecordsNothing)
                     {
@@ -3530,6 +3536,11 @@ public static class SliceScaffolder
                         .Distinct(StringComparer.Ordinal)
                         .ToList();
                     var boundary = termTags.ToDictionary(x => x, x => boundaryTermOf(slice, model, x), StringComparer.Ordinal);
+
+                    // GH-6728 (jasperfx#1445): when every read of the decider declares its events (.Of<...>()), the decider
+                    // folds exactly those -- an Apply for an event the boundary never reads would be dead code, and the
+                    // derived model would report it as a boundary disagreement. Otherwise it folds what the slice emits too
+                    if (boundary.Count == 0 || boundary.Values.Any(x => !x.Declared)) deciderState.Events.AddRange(slice.EmittedEvents);
                     foreach (var term in boundary.Values) deciderState.Events.AddRange(term.Reads);
 
                     deciderLoad = tags.Count == 0 ? null : boundaryLoad(slice, tags, boundary, file);
