@@ -121,20 +121,26 @@ internal class ChildReportGuardFrame : Frame
     private readonly Variable _saga;
     private readonly Type _messageType;
     private readonly Frame[] _inner;
+    private readonly Variable? _stream;
     private Variable? _message;
 
-    public ChildReportGuardFrame(Variable saga, Type messageType, Frame[] inner) : base(true)
+    /// <param name="stream">GH-6731: an event-sourced parent's stream, which records the child it heard back from</param>
+    public ChildReportGuardFrame(Variable saga, Type messageType, Frame[] inner, Variable? stream = null) : base(true)
     {
         _saga = saga;
         _messageType = messageType;
         _inner = inner;
+        _stream = stream;
         uses.Add(saga);
+        if (stream != null) uses.Add(stream);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _message = chain.FindVariable(_messageType);
         yield return _message;
+
+        if (_stream != null) yield return _stream;
 
         foreach (var frame in _inner)
         {
@@ -149,8 +155,9 @@ internal class ChildReportGuardFrame : Frame
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.WriteComment("GH-5669: a report for a child the parent is no longer waiting for is a duplicate");
-        writer.Write(
-            $"BLOCK:if ({typeof(ChildSagaLinks).FullNameInCode()}.{nameof(ChildSagaLinks.Finish)}({_saga.Usage}, {_message!.Usage}))");
+        writer.Write(_stream == null
+            ? $"BLOCK:if ({typeof(ChildSagaLinks).FullNameInCode()}.{nameof(ChildSagaLinks.Finish)}({_saga.Usage}, {_message!.Usage}))"
+            : $"BLOCK:if ({typeof(ChildSagaLinks).FullNameInCode()}.{nameof(ChildSagaLinks.FinishEventSourced)}({_stream.Usage}, {_saga.Usage}, {_message!.Usage}))");
         foreach (var frame in _inner) frame.GenerateCode(method, writer);
         writer.FinishBlock();
         Next?.GenerateCode(method, writer);
@@ -164,5 +171,62 @@ internal class ChildReportGuardFrame : Frame
         foreach (var frame in _inner) frame.GenerateFSharpCode(method, writer);
         writer.FinishBlock();
         Next?.GenerateFSharpCode(method, writer);
+    }
+}
+
+/// <summary>
+/// GH-6731. In an event-sourced parent or child saga's chains: one of the <see cref="ChildSagaLinks" /> methods that
+/// append Wolverine's own link events to the saga's stream, and send the reports and cancellations those links call for
+/// </summary>
+[FSharpEmit(Skip = true, Reason = Wolverine.Persistence.Sagas.AfterEventSourcedSagaHandlingFrame.UnsupportedInFSharp)]
+internal class EventSourcedSagaLinksFrame : AsyncFrame
+{
+    private readonly string _method;
+    private readonly string _comment;
+    private readonly Variable _stream;
+    private readonly Variable _saga;
+    private readonly Variable _sagaId;
+    private Variable? _context;
+
+    private EventSourcedSagaLinksFrame(string method, string comment, Variable stream, Variable saga, Variable sagaId)
+    {
+        _method = method;
+        _comment = comment;
+        _stream = stream;
+        _saga = saga;
+        _sagaId = sagaId;
+        uses.Add(stream);
+        uses.Add(saga);
+        uses.Add(sagaId);
+    }
+
+    /// <summary>A new child records the parent named on its starting message</summary>
+    public static EventSourcedSagaLinksFrame CaptureParent(Variable stream, Variable saga, Variable sagaId)
+        => new(nameof(ChildSagaLinks.CaptureParentAsync), "GH-6731: a child saga records the parent that started it",
+            stream, saga, sagaId);
+
+    /// <summary>A parent records the children it started and cancelled, and cancels them if it has completed</summary>
+    public static EventSourcedSagaLinksFrame RecordChildren(Variable stream, Variable saga, Variable sagaId)
+        => new(nameof(ChildSagaLinks.RecordChildLinksAsync),
+            "GH-6731: a parent saga records the children it started or cancelled, and a completed one cancels the rest",
+            stream, saga, sagaId);
+
+    /// <summary>A completed child reports to its parent</summary>
+    public static EventSourcedSagaLinksFrame ReportToParent(Variable stream, Variable saga, Variable sagaId)
+        => new(nameof(ChildSagaLinks.ReportEventSourcedAsync),
+            "GH-6731: a completed child saga reports to its parent, in this unit of work", stream, saga, sagaId);
+
+    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
+    {
+        _context = chain.FindVariable(typeof(MessageContext));
+        yield return _context;
+    }
+
+    public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment(_comment);
+        writer.Write(
+            $"await {typeof(ChildSagaLinks).FullNameInCode()}.{_method}<{_saga.VariableType.FullNameInCode()}>({_stream.Usage}, {_saga.Usage}, {_sagaId.Usage}, {_context!.Usage}).ConfigureAwait(false);");
+        Next?.GenerateCode(method, writer);
     }
 }

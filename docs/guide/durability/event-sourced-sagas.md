@@ -304,6 +304,21 @@ type rebuilds `Status` and `CompensationLog` from them, so time travel shows the
 conflict saving the compensation (another message appended to the stream meanwhile) is retried under the compensation's
 error policies, and if it never succeeds the saga is marked `CompensationFailed` in a transaction of its own.
 
+## Parent and child sagas <Badge type="tip" text="7.2" />
+
+An event-sourced saga can be a [parent or a child saga](/guide/durability/saga-children), with a document saga or
+another event-sourced saga on the other side. The links are events of Wolverine's own in each saga's stream, which the
+base type applies to `Saga.SagaLinks`:
+
+| Event | Alias in the store | Appended to | Means |
+|---|---|---|---|
+| `SagaChildStarted(ChildId, SagaType)` | `wolverine_saga_child_started` | the parent | it started a child with `StartChild<TChild>()` |
+| `SagaChildFinished(ChildId, Outcome) { Reason }` | `wolverine_saga_child_finished` | the parent | the child reported back (`Completed` or `Failed`), or the parent cancelled it (`Cancelled`) |
+| `SagaParentLinked(ParentId, SagaType)` | `wolverine_saga_parent_linked` | the child | it was started by that parent |
+
+See [event-sourced parents and children](/guide/durability/saga-children#event-sourced-parents-and-children) for a
+worked example and what the streams hold.
+
 ## Keeping and archiving completed sagas
 
 With [retention](/guide/durability/sagas#keeping-completed-sagas) on (`opts.Policies.RetainCompletedSagas(...)` or
@@ -363,7 +378,3 @@ for event-sourced sagas include `ThenTheSagaIsCompleted`, `ThenTheSagaSnapshot`,
 * No Dynamic Consistency Boundary (`[DcbModel]`, or `[BoundaryModel]`) in an event-sourced saga's handlers: a saga's
   consistency boundary is its own stream. Send a command to a `[DcbModel]` handler instead.
 * F# code generation does not support event-sourced sagas yet.
-* An event-sourced saga can't be a [parent or a child saga](/guide/durability/saga-children) yet: its state is rebuilt
-  from its events, and the parent and child links have no events of their own. A saga that handles
-  `ChildSagaCompleted<TChild>` / `ChildSagaFailed<TChild>`, with either itself or `TChild` event-sourced, fails at
-  startup with an `InvalidSagaException`.

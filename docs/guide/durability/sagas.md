@@ -1094,7 +1094,8 @@ A saga can start other sagas and wait for their results, like a child workflow i
 Durable Functions. The parent calls `StartChild<TChild>(message)` with the child's starting message, and Wolverine
 sends it `ChildSagaCompleted<TChild>` or `ChildSagaFailed<TChild>`, carrying the child's final state, when the child
 completes. `CancelChildren()` cancels the children still running, and so does completing the parent. The links are
-kept in each saga's state, in `Saga.SagaLinks`. See [Parent and Child Sagas](/guide/durability/saga-children).
+kept in each saga's state, in `Saga.SagaLinks`, and an event-sourced saga records them as events in its stream. See
+[Parent and Child Sagas](/guide/durability/saga-children).
 
 ## Keeping Completed Sagas <Badge type="tip" text="7.0" />
 

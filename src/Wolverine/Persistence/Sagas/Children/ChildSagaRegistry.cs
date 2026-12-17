@@ -98,7 +98,6 @@ internal sealed class ChildSagaRegistry
                         $"Saga {parentType.FullNameInCode()} hears back from child saga {childType.FullNameInCode()}, but does not handle {missing}<{childType.NameInCode()}>. A parent handles both reports of each child type, or it could wait forever for a child that failed or finished");
                 }
 
-                assertNotEventSourced(childType, "child");
                 if (childType.IsAbstract)
                 {
                     throw new InvalidSagaException(
@@ -106,7 +105,6 @@ internal sealed class ChildSagaRegistry
                 }
             }
 
-            assertNotEventSourced(parentType, "parent");
             childrenByParent[parentType] = children;
         }
 
@@ -131,14 +129,4 @@ internal sealed class ChildSagaRegistry
 
     private static Func<string?, CancelChildSaga> cancellationOf<TChild>() where TChild : Saga
         => reason => new CancelChildSaga<TChild>(reason);
-
-    // Event-sourced sagas rebuild their state from their events, so the links would need events of their own
-    private static void assertNotEventSourced(Type sagaType, string role)
-    {
-        if (sagaType.CanBeCastTo<EventSourcedSaga>())
-        {
-            throw new InvalidSagaException(
-                $"Saga {sagaType.FullNameInCode()} is an event-sourced saga, which cannot be a {role} saga yet: parent and child saga links are kept with a stored saga's state (GH-5669)");
-        }
-    }
 }

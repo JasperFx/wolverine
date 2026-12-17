@@ -22,11 +22,20 @@ public sealed record ChildSagaCompleted<TChild>(string ChildId, TChild Child) : 
 /// <param name="Child">The child saga as it was when it completed</param>
 /// <param name="Reason">Why the child failed</param>
 public sealed record ChildSagaFailed<TChild>(string ChildId, TChild Child, string? Reason) : ChildSagaReport(ChildId)
-    where TChild : Saga;
+    where TChild : Saga
+{
+    internal override ChildSagaOutcome Outcome => ChildSagaOutcome.Failed;
+    internal override string? FailureReason => Reason;
+}
 
 /// <summary>GH-5669. Either report of a child saga to its parent: <see cref="ChildSagaCompleted{TChild}" /> or <see cref="ChildSagaFailed{TChild}" /></summary>
 /// <param name="ChildId">The child saga's id, as text</param>
-public abstract record ChildSagaReport(string ChildId);
+public abstract record ChildSagaReport(string ChildId)
+{
+    // GH-6731: what an event-sourced parent records in its stream when it hears back
+    internal virtual ChildSagaOutcome Outcome => ChildSagaOutcome.Completed;
+    internal virtual string? FailureReason => null;
+}
 
 /// <summary>
 /// GH-5669. Sent by Wolverine to each child saga a parent still has running when the parent calls
@@ -44,7 +53,9 @@ public abstract record CancelChildSaga(string? Reason);
 
 /// <summary>
 /// GH-5669. A saga's links to the saga that started it and to the child sagas it started, kept with the saga's own
-/// state (<see cref="Saga.SagaLinks" />). Written by Wolverine; application code reads it.
+/// state (<see cref="Saga.SagaLinks" />). Written by Wolverine; application code reads it. GH-6731: an
+/// <see cref="EventSourcedSaga" /> rebuilds it from Wolverine's own events in its stream (<see cref="SagaChildStarted" />,
+/// <see cref="SagaChildFinished" />, <see cref="SagaParentLinked" />).
 /// </summary>
 public sealed class SagaLinks
 {
@@ -104,6 +115,9 @@ public sealed class ChildSagaStart : ISendMyself
         var options = new DeliveryOptions { SagaId = ChildId };
         options.Headers[ChildSagaLinks.ParentIdHeader] = _parentId;
         options.Headers[ChildSagaLinks.ParentTypeHeader] = _parentType.FullName!;
+
+        // GH-6731: an event-sourced parent records the child it started from this message's envelope
+        options.Headers[ChildSagaLinks.ChildTypeHeader] = ChildType.FullName!;
         return context.PublishAsync(Message, options);
     }
 }

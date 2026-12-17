@@ -111,7 +111,13 @@ public partial class SagaChain
             if (tracksUndoSteps) yield return SagaUndoFrame.AfterEventSourced(stream);
             if (usesReplacingTimeouts) yield return new RecordSagaTimeoutsFrame(stream, true);
 
+            // GH-6731
+            foreach (var frame in eventSourcedLinkFramesBeforeCompletion(stream, saga, sagaId, true)) yield return frame;
+
             yield return new AfterEventSourcedSagaHandlingFrame(stream, saga, archiveWhenCompleted);
+
+            // GH-6731: after Wolverine's own SagaCompleted, which the child's report carries
+            foreach (var frame in eventSourcedLinkFramesAfterCompletion(stream, saga, sagaId)) yield return frame;
 
             // GH-6258: a new event-sourced actor's declared reminders, and any it scheduled, are written with its events
             if (IsActor) yield return actorsFeature.FlushEventSourcedRemindersFrame(SagaType, stream, saga, sagaId, true);
@@ -131,6 +137,30 @@ public partial class SagaChain
         else
         {
             yield return whenTheSagaIsMissing(saga, sagaId);
+        }
+    }
+
+    // GH-6731: what an event-sourced child and parent saga append to their streams before Wolverine's SagaCompleted
+    private IEnumerable<Frame> eventSourcedLinkFramesBeforeCompletion(Variable stream, Variable saga, Variable sagaId,
+        bool starting)
+    {
+        if (starting && childSagas.ChildTypes.Contains(SagaType))
+        {
+            yield return Children.EventSourcedSagaLinksFrame.CaptureParent(stream, saga, sagaId);
+        }
+
+        if (childSagas.ParentTypes.Contains(SagaType))
+        {
+            yield return Children.EventSourcedSagaLinksFrame.RecordChildren(stream, saga, sagaId);
+        }
+    }
+
+    // GH-6731: a completed event-sourced child reports to its parent, unless the parent cancelled it
+    private IEnumerable<Frame> eventSourcedLinkFramesAfterCompletion(Variable stream, Variable saga, Variable sagaId)
+    {
+        if (childSagas.ChildTypes.Contains(SagaType) && !IsChildCancellationChain)
+        {
+            yield return Children.EventSourcedSagaLinksFrame.ReportToParent(stream, saga, sagaId);
         }
     }
 
@@ -208,12 +238,24 @@ public partial class SagaChain
         // GH-5674: a SagaTimeoutScheduled event for each replacing timeout the handler scheduled
         if (usesReplacingTimeouts) body.Add(new RecordSagaTimeoutsFrame(stream, true));
 
+        // GH-6731
+        body.AddRange(eventSourcedLinkFramesBeforeCompletion(stream, saga, sagaId, false));
+
         body.Add(new AfterEventSourcedSagaHandlingFrame(stream, saga, archiveWhenCompleted));
+
+        // GH-6731: after Wolverine's own SagaCompleted, which the child's report carries
+        body.AddRange(eventSourcedLinkFramesAfterCompletion(stream, saga, sagaId));
 
         // GH-6258: the actor's reminder changes are written with its events
         if (IsActor) body.Add(actorsFeature.FlushEventSourcedRemindersFrame(SagaType, stream, saga, sagaId, false));
 
         body.Add(frameProvider.CommitUnitOfWorkFrame(saga, container));
+
+        // GH-6731: a parent hears from each child once, and records it in its stream
+        if (IsChildReportChain)
+        {
+            body = [new Children.ChildReportGuardFrame(saga, MessageType, body.ToArray(), stream)];
+        }
 
         // GH-5674: a timeout a later one replaced is discarded before the saga's methods run
         if (SagaTimeouts.Replaces(MessageType))

@@ -25,6 +25,11 @@ namespace Wolverine;
 /// <see cref="SagaCompensationFailed" />). The <c>Apply</c> methods below handle Wolverine's own events; a saga never
 /// handles them itself.
 /// </para>
+/// <para>
+/// GH-6731. An event-sourced saga can be a parent or a child saga (<see cref="Saga.StartChild{TChild}" />). Its links
+/// are Wolverine's own events in its stream too (<see cref="SagaChildStarted" />, <see cref="SagaChildFinished" />,
+/// <see cref="SagaParentLinked" />), applied to <see cref="Saga.SagaLinks" />.
+/// </para>
 /// </remarks>
 public abstract class EventSourcedSaga : CompensatingSaga
 {
@@ -74,6 +79,15 @@ public abstract class EventSourcedSaga : CompensatingSaga
 
     /// <summary>GH-5673. Wolverine's own event: an undo message of a sequential unwind failed for good.</summary>
     public void Apply(IEvent<SagaUndoFailed> e) => ApplyCompensationEvent(UndoStack, e.Data, e.Timestamp, this);
+
+    /// <summary>GH-6731. Wolverine's own event: the saga started a child saga, and waits for it.</summary>
+    public void Apply(SagaChildStarted e) => SagaLinkEvents.Apply(this, e);
+
+    /// <summary>GH-6731. Wolverine's own event: a child saga reported back, or the saga cancelled it.</summary>
+    public void Apply(SagaChildFinished e) => SagaLinkEvents.Apply(this, e);
+
+    /// <summary>GH-6731. Wolverine's own event: the saga was started as the child of another saga.</summary>
+    public void Apply(SagaParentLinked e) => SagaLinkEvents.Apply(this, e);
 }
 
 /// <summary>
@@ -122,7 +136,12 @@ internal static class EventSourcedSagaEventNames
         (typeof(SagaUndoConfirmed), "wolverine_saga_undo_confirmed"),
         (typeof(SagaUndoSent), "wolverine_saga_undo_sent"),
         (typeof(SagaUndoCompleted), "wolverine_saga_undo_completed"),
-        (typeof(SagaUndoFailed), "wolverine_saga_undo_failed")
+        (typeof(SagaUndoFailed), "wolverine_saga_undo_failed"),
+
+        // GH-6731: parent and child saga links
+        (typeof(SagaChildStarted), "wolverine_saga_child_started"),
+        (typeof(SagaChildFinished), "wolverine_saga_child_finished"),
+        (typeof(SagaParentLinked), "wolverine_saga_parent_linked")
     ];
 
     public static string StepName(Type messageType) => messageType.ToMessageTypeName();

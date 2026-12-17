@@ -52,6 +52,10 @@ internal static class PolecatEventSourcedSagas
             registration.Record(sagaType, ProjectionLifecycle.Inline);
         }
 
+        // GH-6731: a child saga's report to its parent carries its state evolved by this store's own aggregation
+        var evolver = new PolecatSagaEvolver(options);
+        foreach (var sagaType in sagaTypes) registration.UseEvolver(sagaType, evolver);
+
         // GH-6258 / C4: event-sourced actors stay in memory between their messages through the store's write cache
         Wolverine.Actors.ActorAggregateWriteCache.Enroll(options.Events.AggregateWriteCaching, sagaTypes);
     }

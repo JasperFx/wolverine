@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using ImTools;
 using JasperFx.Core.Reflection;
 using JasperFx.Events;
 using JasperFx.Events.Projections;
@@ -17,6 +18,7 @@ internal sealed class EventSourcedSagaRegistration
     private readonly ConcurrentDictionary<Type, ProjectionLifecycle> _lifecycles = new();
     private readonly object _gate = new();
     private Type[]? _sagaTypes;
+    private ImHashMap<Type, IEventSourcedSagaEvolver> _evolvers = ImHashMap<Type, IEventSourcedSagaEvolver>.Empty;
 
     /// <summary>
     /// Every event-sourced saga type Wolverine's handler discovery finds. Read while a store is configured, which can
@@ -91,6 +93,25 @@ internal sealed class EventSourcedSagaRegistration
                 $"Key it by {(identity == StreamIdentity.AsGuid ? "Guid" : "string")}, or use a {storeName ?? "store"} store with StreamIdentity.{expected}.");
         }
     }
+
+    /// <summary>
+    /// GH-6731. The store that keeps <paramref name="sagaType" /> evolves its state with <paramref name="evolver" />.
+    /// Called while the store is configured
+    /// </summary>
+    public void UseEvolver(Type sagaType, IEventSourcedSagaEvolver evolver)
+    {
+        lock (_gate)
+        {
+            _evolvers = _evolvers.AddOrUpdate(sagaType, evolver);
+        }
+    }
+
+    /// <summary>GH-6731. The live aggregation of the store that keeps <paramref name="sagaType" /></summary>
+    public IEventSourcedSagaEvolver EvolverFor(Type sagaType)
+        => _evolvers.TryFind(sagaType, out var evolver)
+            ? evolver
+            : throw new InvalidOperationException(
+                $"No event store registered a live aggregation for event-sourced saga {sagaType.FullNameInCode()}. Event-sourced sagas are kept by Marten, Polecat or Fisher: integrate one with IntegrateWithWolverine().");
 
     /// <summary>How the saga is kept, if a store registered it</summary>
     public ProjectionLifecycle? LifecycleOf(Type sagaType)
