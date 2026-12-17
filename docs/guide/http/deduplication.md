@@ -173,6 +173,9 @@ For a given `Idempotency-Key`:
 | The same request while the first is still running | **409** with a `ProblemDetails` body. With [`ClaimInTransaction`](#claiming-inside-the-transaction), it runs too ([see below](#claiming-inside-the-transaction)) |
 | No key | **400**, unless `Required = false` |
 
+The details of the 422 and the 409 are `ProblemDetailsConstants.IdempotencyKeyReusedDetail` and
+`ProblemDetailsConstants.IdempotencyKeyInProgressDetail`, formatted with the key's header name.
+
 A request that ends before the endpoint's work is done -- it throws, answers 400 or above, or is stopped
 early by middleware, even successfully -- gives the key back, so a retry runs. Once the work is done the
 key is kept. The refusal codes are registered as endpoint metadata.
@@ -245,7 +248,7 @@ public static Created<DeduplicatedSecret> PostSecretResult(DeduplicatedOrder req
         new DeduplicatedSecret(created.Id, Guid.NewGuid().ToString()));
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/deduplicated_with_response.cs#L1020-L1030' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_deduplicated_with_response_without_storing_the_body' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/deduplicated_with_response.cs#L1024-L1034' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_deduplicated_with_response_without_storing_the_body' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The body is never serialized or written. The claim still stores the status and `Location`, so a repeat

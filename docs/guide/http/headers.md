@@ -55,7 +55,8 @@ public string GetETag([FromHeader] string accepts)
 
 From Wolverine 7.0, a `[FromHeader]` value that is *present but cannot be parsed* to the parameter type, such as
 `x-wolverine: abc` on the `int number` parameter above, answers `400 Bad Request` with a `ProblemDetails` body naming
-the header, as ASP.NET Core minimal APIs do. A header sent more than once binds as its comma-joined values (`"1,2"`) and
+the header, as ASP.NET Core minimal APIs do. The problem carries the header's name in its `header` extension and the
+raw value in `value`. A header sent more than once binds as its comma-joined values (`"1,2"`) and
 is rejected the same way. A *missing* header still binds the parameter's default value, and a `string` header is never
 rejected. This is `WolverineHttpOptions.RejectUnparseableHeaderValues`, the header counterpart of
 [`RejectUnparseableQueryValues`](./querystring):
