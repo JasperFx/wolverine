@@ -919,7 +919,7 @@ answers. On a message handler it is sent when the handler completes.
 
 ### When it runs
 
-* Only when one of the frames that **commit** the unit of work throws: Marten's, Polecat's or Fisher's
+* Only when one of the frames that **commit** the unit of work throws: Marten's, Polecat's, Fisher's or RavenDB's
   `SaveChangesAsync()`, or EF Core's `SaveChangesAsync()` and transaction commit. An exception from the endpoint
   itself, from its middleware or from writing the response is not a failed commit.
 * With [error policies](#error-policies-on-http-endpoints), **once, after the final attempt**. While a policy will
