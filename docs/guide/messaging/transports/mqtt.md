@@ -166,6 +166,66 @@ Connecting to multiple named brokers is distinct from [broker-per-tenant multi-t
 named broker is a statically-addressed second connection that you target explicitly, whereas per-tenant
 connections are selected at runtime from each message's tenant id.
 
+## Disable the MQTT Reply Topic <Badge type="tip" text="7.2" />
+
+Each node subscribes to its own reply topic, `wolverine/response/{node}`, for remote request/reply
+(`InvokeAsync<T>()`). `{node}` can change on restart, so an ACL has to allow `wolverine/response/#`. If it doesn't,
+turn the topic off:
+
+<!-- snippet: sample_disable_mqtt_system_reply_topic -->
+<a id='snippet-sample_disable_mqtt_system_reply_topic'></a>
+```cs
+using var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        opts.UseMqtt(mqtt => mqtt.WithClientOptions(client => client.WithTcpServer("broker")))
+
+            // Stop Wolverine from subscribing to a reply topic
+            // for this node if your MQTT user does not have permission
+            // to subscribe to it on your broker
+            .DisableSystemRequestReplyTopicDeclaration();
+
+        opts.ListenToMqttTopic("app/acme/incoming");
+    }).StartAsync();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/MQTT/Wolverine.MQTT.Tests/Samples.cs#L193-L207' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_disable_mqtt_system_reply_topic' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`Serverless` and `ServerlessWithOutbox` never subscribe to the reply topic.
+
+::: warning
+Without the reply topic, replies go to the listener marked `UseForReplies()`, or else the first MQTT listener, as with
+Rabbit MQ. Wildcard and `$share/` listeners are skipped, because a reply is published to that topic. Every node
+subscribed to it gets the reply, so use a topic unique to the node. With no such listener, request/reply over MQTT does
+not work.
+:::
+
+To keep the reply topic inside a namespace the ACL already allows, prefix it:
+
+<!-- snippet: sample_mqtt_reply_topic_prefix -->
+<a id='snippet-sample_mqtt_reply_topic_prefix'></a>
+```cs
+using var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        opts.UseMqtt(mqtt => mqtt.WithClientOptions(client => client.WithTcpServer("broker")))
+
+            // The reply topic becomes app/acme/wolverine/response/{node},
+            // so a broker ACL that allows app/acme/# covers it
+            .ReplyTopicPrefix("app/acme");
+    }).StartAsync();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/MQTT/Wolverine.MQTT.Tests/Samples.cs#L212-L223' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mqtt_reply_topic_prefix' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+### Refused Subscriptions and Reconnects
+
+* A subscription the broker refuses (SUBACK reason code, e.g. `NotAuthorized`) is logged as a warning, and the MQTT
+  health check reports `Degraded` until it is granted.
+* Some brokers, such as RabbitMQ, also close the connection. A connection that closes within 30 seconds of connecting
+  waits `AutoReconnectDelay` (default 5 seconds) before reconnecting, doubling on each repeat up to 1 minute. Each wait
+  is logged with the broker's disconnect reason.
+
 ## Broadcast to User Defined Topics
 
 As long as the MQTT transport is enabled in your application, you can explicitly publish messages to any named topic
