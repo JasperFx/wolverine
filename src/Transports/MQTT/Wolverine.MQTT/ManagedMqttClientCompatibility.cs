@@ -1,6 +1,10 @@
+using System.Collections.Concurrent;
 using System.Text;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using MQTTnet.Diagnostics.Logger;
 using MQTTnet.Protocol;
+using Wolverine.MQTT.Internals;
 
 namespace MQTTnet.Extensions.ManagedClient;
 
@@ -96,11 +100,19 @@ internal class ManagedMqttClient : IManagedMqttClient
     private readonly SemaphoreSlim _publishingLock = new(1, 1);
     private readonly object _reconnectLock = new();
     private readonly Dictionary<string, MqttQualityOfServiceLevel> _subscriptions = new();
+    private readonly ConcurrentDictionary<string, MqttClientSubscribeResultCode> _refusedSubscriptions = new();
+    private readonly MqttReconnectBackoff _backoff = new();
     private CancellationTokenSource? _lifetime;
     private ManagedMqttClientOptions _options = new();
-    private Task? _reconnectTask;
     private bool _started;
     private bool _stopping;
+
+    // #6756. Guarded by _reconnectLock. _reconnecting is cleared by the reconnect loop itself rather than read off
+    // Task.IsCompleted, so a drop that lands while a loop is finishing on what it saw as a live connection is never lost
+    private bool _reconnecting;
+    private bool _reconnectAgain;
+    private TimeSpan _pendingBackoff;
+    private long _connectedAt;
 
     public ManagedMqttClient(IMqttClient client)
     {
@@ -134,6 +146,16 @@ internal class ManagedMqttClient : IManagedMqttClient
     /// refreshed; Wolverine uses it to put a current JWT into them
     /// </summary>
     internal Func<MqttClientOptions, CancellationToken, Task>? BeforeConnectAsync { get; set; }
+
+    /// <summary>
+    /// #6756. Where refused subscriptions and reconnect back-off are reported
+    /// </summary>
+    internal ILogger Logger { get; set; } = NullLogger.Instance;
+
+    /// <summary>
+    /// #6756. The topics the broker refused in its SUBACK the last time they were subscribed, with the reason code
+    /// </summary>
+    internal IReadOnlyDictionary<string, MqttClientSubscribeResultCode> RefusedSubscriptions => _refusedSubscriptions;
 
     public int PendingApplicationMessagesCount
     {
@@ -224,7 +246,7 @@ internal class ManagedMqttClient : IManagedMqttClient
 
         try
         {
-            await _client.SubscribeAsync(topic, qualityOfServiceLevel, CancellationToken.None);
+            await subscribeAsync(topic, qualityOfServiceLevel, CancellationToken.None);
         }
         catch
         {
@@ -274,6 +296,9 @@ internal class ManagedMqttClient : IManagedMqttClient
                     await prepare(_options.ClientOptions, cancellationToken);
                 }
 
+                // #6756. Stamped before the attempt, because a broker that closes the connection straight after
+                // CONNACK can raise the disconnect before ConnectAsync returns
+                Volatile.Write(ref _connectedAt, TimeProvider.System.GetTimestamp());
                 await _client.ConnectAsync(_options.ClientOptions, cancellationToken);
             }
 
@@ -357,16 +382,81 @@ internal class ManagedMqttClient : IManagedMqttClient
 
         foreach (var subscription in subscriptions)
         {
-            await _client.SubscribeAsync(subscription.Key, subscription.Value, cancellationToken);
+            await subscribeAsync(subscription.Key, subscription.Value, cancellationToken);
         }
     }
 
-    private Task onClientDisconnectedAsync(MqttClientDisconnectedEventArgs _)
+    private async Task subscribeAsync(string topic, MqttQualityOfServiceLevel qualityOfServiceLevel,
+        CancellationToken cancellationToken)
     {
-        if (_started && !_stopping)
+        var result = await _client.SubscribeAsync(topic, qualityOfServiceLevel, cancellationToken);
+
+        // #6756. A broker refuses a subscription in the SUBACK, not with an exception, and one that refused it
+        // because of a topic ACL may also close the connection without a DISCONNECT reason, so this is the only
+        // place the refusal can be seen
+        foreach (var item in result.Items)
         {
-            scheduleReconnect();
+            recordSubscribeResult(topic, item.ResultCode, result.ReasonString);
         }
+    }
+
+    private void recordSubscribeResult(string topic, MqttClientSubscribeResultCode resultCode, string? reason)
+    {
+        if (resultCode is MqttClientSubscribeResultCode.GrantedQoS0 or MqttClientSubscribeResultCode.GrantedQoS1
+            or MqttClientSubscribeResultCode.GrantedQoS2)
+        {
+            if (_refusedSubscriptions.TryRemove(topic, out _))
+            {
+                Logger.LogInformation("The MQTT broker granted the subscription to topic {TopicName} that it refused before",
+                    topic);
+            }
+
+            return;
+        }
+
+        var previous = _refusedSubscriptions.TryGetValue(topic, out var code) ? code : (MqttClientSubscribeResultCode?)null;
+        _refusedSubscriptions[topic] = resultCode;
+
+        if (previous == resultCode)
+        {
+            Logger.LogDebug("The MQTT broker refused the subscription to topic {TopicName} again with {ReasonCode}",
+                topic, resultCode);
+            return;
+        }
+
+        Logger.LogWarning(
+            "The MQTT broker refused the subscription to topic {TopicName} with reason code {ReasonCode} ({Reason}). Nothing is received from this topic. Check the topic permissions of this client on the broker",
+            topic, resultCode, string.IsNullOrEmpty(reason) ? "no reason given" : reason);
+    }
+
+    private Task onClientDisconnectedAsync(MqttClientDisconnectedEventArgs args)
+    {
+        if (!_started || _stopping)
+        {
+            return Task.CompletedTask;
+        }
+
+        // #6756. A failed connection attempt is already paced by the reconnect loop. A connection the broker closed
+        // soon after it was established was reconnected at once, so a broker that closes it on every SUBSCRIBE it
+        // refuses was reconnected to several times a second, for ever
+        if (args.ClientWasConnected)
+        {
+            var lifetime = TimeProvider.System.GetElapsedTime(Volatile.Read(ref _connectedAt));
+            var delay = _backoff.DelayAfterDrop(lifetime, _options.AutoReconnectDelay);
+            if (delay > TimeSpan.Zero)
+            {
+                Logger.LogWarning(
+                    "The MQTT connection was closed ({Reason}) {Lifetime} after it was established, {Count} time(s) in a row. Waiting {Delay} before reconnecting. A broker that refuses a subscription may close the connection, and so does one that sees a second connection with the same ClientId: check for refused subscriptions, duplicate client ids and the broker's logs",
+                    args.Reason, lifetime, _backoff.ShortLivedConnections, delay);
+
+                lock (_reconnectLock)
+                {
+                    _pendingBackoff = delay;
+                }
+            }
+        }
+
+        scheduleReconnect();
 
         return Task.CompletedTask;
     }
@@ -380,14 +470,54 @@ internal class ManagedMqttClient : IManagedMqttClient
 
         lock (_reconnectLock)
         {
-            if (_reconnectTask is null || _reconnectTask.IsCompleted)
+            if (_reconnecting)
             {
-                _reconnectTask = Task.Run(reconnectAsync);
+                _reconnectAgain = true;
+                return;
             }
+
+            startReconnect();
+        }
+    }
+
+    // Under _reconnectLock
+    private void startReconnect()
+    {
+        _reconnecting = true;
+        _reconnectAgain = false;
+        _ = Task.Run(reconnectAsync);
+    }
+
+    private TimeSpan takePendingBackoff()
+    {
+        lock (_reconnectLock)
+        {
+            var delay = _pendingBackoff;
+            _pendingBackoff = TimeSpan.Zero;
+            return delay;
         }
     }
 
     private async Task reconnectAsync()
+    {
+        try
+        {
+            await reconnectUntilConnectedAsync();
+        }
+        finally
+        {
+            lock (_reconnectLock)
+            {
+                _reconnecting = false;
+                if (_reconnectAgain && _started && !_stopping)
+                {
+                    startReconnect();
+                }
+            }
+        }
+    }
+
+    private async Task reconnectUntilConnectedAsync()
     {
         var lifetime = _lifetime;
         if (lifetime is null)
@@ -399,6 +529,12 @@ internal class ManagedMqttClient : IManagedMqttClient
         {
             try
             {
+                var backoff = takePendingBackoff();
+                if (backoff > TimeSpan.Zero)
+                {
+                    await Task.Delay(backoff, lifetime.Token);
+                }
+
                 await ensureConnectedAsync(lifetime.Token);
                 var published = await tryPublishQueuedMessagesAsync(lifetime.Token);
 

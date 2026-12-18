@@ -18,6 +18,8 @@ namespace Wolverine.MQTT.Internals;
 
 public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
 {
+    public const string ResponseEndpointName = "MqttResponses";
+
     [IgnoreDescription]
     public LightweightCache<string, MqttTopic> Topics { get; } = new();
 
@@ -145,25 +147,45 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
         return Topics[topicName];
     }
 
-    public string ResponseTopic { get; private set; } = "wolverine/response";
+    private MqttTopic? _replyTopic;
+
+    /// <summary>
+    /// The topic replies to this node's messages come back on, sent as the MQTT response topic of every outgoing
+    /// message: the per-node system reply topic, or without it the listener <see cref="ReplyEndpoint"/> falls back to.
+    /// Null when there is neither
+    /// </summary>
+    public string? ResponseTopic { get; private set; } = "wolverine/response";
+
+    internal bool DeclareRequestReplySystemTopic { get; set; } = true;
+
+    /// <summary>
+    /// #6756. Prepended to the system reply topic, so that it can live inside a topic namespace the broker allows
+    /// </summary>
+    internal string? ReplyTopicPrefix { get; set; }
 
     public override async ValueTask InitializeAsync(IWolverineRuntime runtime)
     {
         // GH-5196. Read when the transport starts, never at registration
         _v6DefaultsRestored = runtime.Options.V6DefaultsRestored;
 
-        // The per-node reply topic must be unique to this running node. In Solo mode the assigned
-        // node number is always 1 (#3188), so several Solo services on one broker would collide on
-        // the same topic and cross-deliver each other's replies — use the always unique
-        // UniqueNodeId instead. Balanced nodes get a unique AssignedNodeNumber via election, so they
-        // keep the existing, more readable topic. See #3189.
-        var responseNode = runtime.Options.Durability.Mode == DurabilityMode.Solo
-            ? runtime.Options.UniqueNodeId.ToString("N")
-            : runtime.Options.Durability.AssignedNodeNumber.ToString();
-        ResponseTopic = "wolverine/response/" + responseNode;
-        var mqttTopic = Topics[ResponseTopic];
-        mqttTopic.IsUsedForReplies = true;
-        mqttTopic.IsListener = true;
+        // #6756. The serverless modes listen for no replies, so a system reply topic would be one more subscription
+        // nobody consumes, and every outgoing message would point replies at it. The same as
+        // DisableSystemRequestReplyTopicDeclaration(), applied automatically, as Rabbit MQ does for its reply queue
+        var isServerless = runtime.Options.Durability.Mode is DurabilityMode.Serverless
+            or DurabilityMode.ServerlessWithOutbox;
+
+        if (DeclareRequestReplySystemTopic && !isServerless && _replyTopic == null)
+        {
+            var topicName = buildResponseTopic(runtime);
+            _replyTopic = new MqttTopic(topicName, this, EndpointRole.System)
+            {
+                IsListener = true,
+                IsUsedForReplies = true,
+                EndpointName = ResponseEndpointName
+            };
+
+            Topics[topicName] = _replyTopic;
+        }
 
         var topics = Topics[MqttTopic.WolverineTopicsName];
         topics.RoutingType = RoutingMode.ByTopic;
@@ -173,8 +195,7 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
 
         var mqttFactory = new MqttClientFactory();
 
-        var logger = new MqttNetLogger(runtime.LoggerFactory.CreateLogger<MqttClient>());
-        Client = mqttFactory.CreateManagedMqttClient(logger);
+        Client = createManagedClient(runtime, mqttFactory);
 
         Options.ClientOptions.ProtocolVersion = MqttProtocolVersion.V500;
         if (JwtAuthenticationOptions is not null)
@@ -209,13 +230,44 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
         {
             endpoint.Compile(runtime);
         }
+
+        // After Compile(), which applies UseForReplies() to the listeners the fallback looks at
+        ResponseTopic = (ReplyEndpoint() as MqttTopic)?.TopicName;
+    }
+
+    private string buildResponseTopic(IWolverineRuntime runtime)
+    {
+        // The per-node reply topic must be unique to this running node. In Solo mode the assigned
+        // node number is always 1 (#3188), so several Solo services on one broker would collide on
+        // the same topic and cross-deliver each other's replies — use the always unique
+        // UniqueNodeId instead. Balanced nodes get a unique AssignedNodeNumber via election, so they
+        // keep the existing, more readable topic. See #3189.
+        var responseNode = runtime.Options.Durability.Mode == DurabilityMode.Solo
+            ? runtime.Options.UniqueNodeId.ToString("N")
+            : runtime.Options.Durability.AssignedNodeNumber.ToString();
+
+        var topic = "wolverine/response/" + responseNode;
+        return ReplyTopicPrefix.IsEmpty() ? topic : ReplyTopicPrefix + "/" + topic;
+    }
+
+    private static IManagedMqttClient createManagedClient(IWolverineRuntime runtime, MqttClientFactory mqttFactory)
+    {
+        var logger = new MqttNetLogger(runtime.LoggerFactory.CreateLogger<MqttClient>());
+        var client = mqttFactory.CreateManagedMqttClient(logger);
+
+        // #6756: refused subscriptions and reconnect back-off are reported through the host's logging
+        if (client is ManagedMqttClient managed)
+        {
+            managed.Logger = runtime.LoggerFactory.CreateLogger<ManagedMqttClient>();
+        }
+
+        return client;
     }
 
     private async Task<IManagedMqttClient> buildTenantClientAsync(IWolverineRuntime runtime, MqttClientFactory mqttFactory,
         MqttTenant tenant)
     {
-        var logger = new MqttNetLogger(runtime.LoggerFactory.CreateLogger<MqttClient>());
-        var client = mqttFactory.CreateManagedMqttClient(logger);
+        var client = createManagedClient(runtime, mqttFactory);
 
         var options = tenant.Options;
         options.ClientOptions.ProtocolVersion = MqttProtocolVersion.V500;
@@ -542,9 +594,9 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
         }
     }
 
-    public override Endpoint ReplyEndpoint()
+    public override Endpoint? ReplyEndpoint()
     {
-        return Topics[ResponseTopic];
+        return _replyTopic ?? base.ReplyEndpoint();
     }
 
     public async ValueTask DisposeAsync()

@@ -1,3 +1,4 @@
+using MQTTnet.Extensions.ManagedClient;
 using Wolverine.Transports;
 
 namespace Wolverine.MQTT.Internals;
@@ -26,6 +27,14 @@ internal class MqttHealthCheck : WolverineTransportHealthCheck
             {
                 status = TransportHealthStatus.Unhealthy;
                 message = "MQTT client is not connected";
+            }
+            else if (client is ManagedMqttClient { RefusedSubscriptions.Count: > 0 } managed)
+            {
+                // #6756: connected, but nothing arrives from a topic the broker refused
+                var refused = managed.RefusedSubscriptions.Select(x => $"{x.Key} ({x.Value})").ToArray();
+                status = TransportHealthStatus.Degraded;
+                message = "The MQTT broker refused the subscription to " + string.Join(", ", refused);
+                data["RefusedSubscriptions"] = refused;
             }
         }
         catch
