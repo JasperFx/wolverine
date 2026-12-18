@@ -195,8 +195,9 @@ using var host = await Host.CreateDefaultBuilder()
 
 ::: warning
 Without the reply topic, replies go to the listener marked `UseForReplies()`, or else the first MQTT listener, as with
-Rabbit MQ. Every node subscribed to that topic gets the reply, so use a topic unique to the node. With no MQTT listener,
-request/reply over MQTT does not work.
+Rabbit MQ. Wildcard and `$share/` listeners are skipped, because a reply is published to that topic. Every node
+subscribed to it gets the reply, so use a topic unique to the node. With no such listener, request/reply over MQTT does
+not work.
 :::
 
 To keep the reply topic inside a namespace the ACL already allows, prefix it:

@@ -596,7 +596,19 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable
 
     public override Endpoint? ReplyEndpoint()
     {
-        return _replyTopic ?? base.ReplyEndpoint();
+        if (_replyTopic != null)
+        {
+            return _replyTopic;
+        }
+
+        // #6756. A reply is published to the reply topic, so a wildcard or shared subscription cannot be one
+        var listeners = Topics.Where(x => x.IsListener && canBePublishedTo(x.TopicName)).ToArray();
+        return listeners.FirstOrDefault(x => x.IsUsedForReplies) ?? listeners.FirstOrDefault();
+    }
+
+    private static bool canBePublishedTo(string topicName)
+    {
+        return !topicName.StartsWith("$share/") && topicName.IndexOfAny(['+', '#']) < 0;
     }
 
     public async ValueTask DisposeAsync()

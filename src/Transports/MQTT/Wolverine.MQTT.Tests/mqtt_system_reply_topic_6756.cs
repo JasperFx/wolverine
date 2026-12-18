@@ -453,6 +453,48 @@ public class mqtt_reply_topic_prefix_validation_6756
     }
 }
 
+public class mqtt_reply_endpoint_fallback_6756
+{
+    private readonly MqttTransport theTransport = new();
+
+    private void listenTo(string topicName, bool forReplies = false)
+    {
+        var topic = theTransport.Topics[topicName];
+        topic.IsListener = true;
+        topic.IsUsedForReplies = forReplies;
+    }
+
+    [Fact]
+    public void a_wildcard_or_shared_listener_cannot_take_replies()
+    {
+        listenTo("app/#", forReplies: true);
+        listenTo("app/+/in");
+        listenTo("$share/group/app/in");
+
+        theTransport.ReplyEndpoint().ShouldBeNull();
+    }
+
+    [Fact]
+    public void the_first_concrete_listener_takes_replies()
+    {
+        listenTo("app/#");
+        listenTo("$share/group/app/in");
+        listenTo("app/in");
+
+        theTransport.ReplyEndpoint().ShouldBeOfType<MqttTopic>().TopicName.ShouldBe("app/in");
+    }
+
+    [Fact]
+    public void a_concrete_listener_marked_for_replies_wins()
+    {
+        listenTo("app/in");
+        listenTo("app/#", forReplies: true);
+        listenTo("app/replies", forReplies: true);
+
+        theTransport.ReplyEndpoint().ShouldBeOfType<MqttTopic>().TopicName.ShouldBe("app/replies");
+    }
+}
+
 public class mqtt_tenant_refused_subscription_health_6756
 {
     private static async Task<ManagedMqttClient> connectedClientAsync(MqttClientSubscribeResultCode resultCode)
