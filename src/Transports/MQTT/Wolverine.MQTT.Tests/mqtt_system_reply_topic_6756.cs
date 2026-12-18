@@ -7,8 +7,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using MQTTnet;
+using MQTTnet.Extensions.ManagedClient;
 using MQTTnet.Protocol;
 using MQTTnet.Server;
+using NSubstitute;
 using Shouldly;
 using Wolverine.Configuration;
 using Wolverine.MQTT.Internals;
@@ -448,6 +450,40 @@ public class mqtt_reply_topic_prefix_validation_6756
         var mqtt = options.UseMqttWithLocalBroker();
 
         Should.Throw<ArgumentOutOfRangeException>(() => mqtt.ReplyTopicPrefix(prefix));
+    }
+}
+
+public class mqtt_tenant_refused_subscription_health_6756
+{
+    private static async Task<ManagedMqttClient> connectedClientAsync(MqttClientSubscribeResultCode resultCode)
+    {
+        var inner = Substitute.For<IMqttClient>();
+        inner.IsConnected.Returns(true);
+        inner.SubscribeAsync(Arg.Any<MqttClientSubscribeOptions>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            var filter = call.Arg<MqttClientSubscribeOptions>().TopicFilters[0];
+            return Task.FromResult(new MqttClientSubscribeResult(1, [new MqttClientSubscribeResultItem(filter, resultCode)],
+                null, []));
+        });
+
+        var managed = new ManagedMqttClient(inner);
+        await managed.SubscribeAsync("app/in");
+        return managed;
+    }
+
+    [Fact]
+    public async Task a_subscription_a_tenant_broker_refused_degrades_the_health_check()
+    {
+        var transport = new MqttTransport
+        {
+            Client = await connectedClientAsync(MqttClientSubscribeResultCode.GrantedQoS1)
+        };
+        transport.Tenants["tenant-a"].Client = await connectedClientAsync(MqttClientSubscribeResultCode.NotAuthorized);
+
+        var result = await new MqttHealthCheck(transport).CheckHealthAsync(TestContext.Current.CancellationToken);
+
+        result.Status.ShouldBe(TransportHealthStatus.Degraded);
+        result.Message.ShouldBe("The MQTT broker refused the subscription to app/in (NotAuthorized) for tenant tenant-a");
     }
 }
 
