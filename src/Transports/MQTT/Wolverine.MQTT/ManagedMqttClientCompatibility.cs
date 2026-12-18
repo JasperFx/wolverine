@@ -108,11 +108,13 @@ internal class ManagedMqttClient : IManagedMqttClient
     private bool _stopping;
 
     // #6756. Guarded by _reconnectLock. _reconnecting is cleared by the reconnect loop itself rather than read off
-    // Task.IsCompleted, so a drop that lands while a loop is finishing on what it saw as a live connection is never lost
+    // Task.IsCompleted, so a drop that lands while a loop is finishing on what it saw as a live connection is never lost.
+    // _establishedAt is the start of the last connection that succeeded, 0 once the reconnect loop has accounted for
+    // its drop; the loop, not the disconnect handler, decides the back-off, so no path can reconnect ahead of it
     private bool _reconnecting;
     private bool _reconnectAgain;
-    private TimeSpan _pendingBackoff;
-    private long _connectedAt;
+    private long _establishedAt;
+    private MqttClientDisconnectReason? _lastDisconnectReason;
 
     public ManagedMqttClient(IMqttClient client)
     {
@@ -174,6 +176,10 @@ internal class ManagedMqttClient : IManagedMqttClient
         _stopping = false;
         _started = true;
         _lifetime = new CancellationTokenSource();
+        lock (_reconnectLock)
+        {
+            _establishedAt = 0;
+        }
 
         try
         {
@@ -296,10 +302,20 @@ internal class ManagedMqttClient : IManagedMqttClient
                     await prepare(_options.ClientOptions, cancellationToken);
                 }
 
-                // #6756. Stamped before the attempt, because a broker that closes the connection straight after
+                // #6756. Timed from before the attempt, because a broker that closes the connection straight after
                 // CONNACK can raise the disconnect before ConnectAsync returns
-                Volatile.Write(ref _connectedAt, TimeProvider.System.GetTimestamp());
+                var attemptStartedAt = TimeProvider.System.GetTimestamp();
+                lock (_reconnectLock)
+                {
+                    _lastDisconnectReason = null;
+                }
+
                 await _client.ConnectAsync(_options.ClientOptions, cancellationToken);
+
+                lock (_reconnectLock)
+                {
+                    _establishedAt = attemptStartedAt;
+                }
             }
 
             await restoreSubscriptionsAsync(cancellationToken);
@@ -436,23 +452,12 @@ internal class ManagedMqttClient : IManagedMqttClient
             return Task.CompletedTask;
         }
 
-        // #6756. A failed connection attempt is already paced by the reconnect loop. A connection the broker closed
-        // soon after it was established was reconnected at once, so a broker that closes it on every SUBSCRIBE it
-        // refuses was reconnected to several times a second, for ever
+        // #6756. Only for the back-off warning: a send can start the reconnect before this handler runs
         if (args.ClientWasConnected)
         {
-            var lifetime = TimeProvider.System.GetElapsedTime(Volatile.Read(ref _connectedAt));
-            var delay = _backoff.DelayAfterDrop(lifetime, _options.AutoReconnectDelay);
-            if (delay > TimeSpan.Zero)
+            lock (_reconnectLock)
             {
-                Logger.LogWarning(
-                    "The MQTT connection was closed ({Reason}) {Lifetime} after it was established, {Count} time(s) in a row. Waiting {Delay} before reconnecting. A broker that refuses a subscription may close the connection, and so does one that sees a second connection with the same ClientId: check for refused subscriptions, duplicate client ids and the broker's logs",
-                    args.Reason, lifetime, _backoff.ShortLivedConnections, delay);
-
-                lock (_reconnectLock)
-                {
-                    _pendingBackoff = delay;
-                }
+                _lastDisconnectReason = args.Reason;
             }
         }
 
@@ -488,14 +493,37 @@ internal class ManagedMqttClient : IManagedMqttClient
         _ = Task.Run(reconnectAsync);
     }
 
-    private TimeSpan takePendingBackoff()
+    // #6756. A failed connection attempt is already paced by the reconnect loop. A connection the broker closed
+    // soon after it was established was reconnected at once, so a broker that closes it on every SUBSCRIBE it
+    // refuses was reconnected to several times a second, for ever
+    private TimeSpan backoffAfterDrop()
     {
+        TimeSpan lifetime;
+        TimeSpan delay;
+        int shortLivedConnections;
+        MqttClientDisconnectReason? reason;
         lock (_reconnectLock)
         {
-            var delay = _pendingBackoff;
-            _pendingBackoff = TimeSpan.Zero;
-            return delay;
+            if (_establishedAt == 0 || _client.IsConnected)
+            {
+                return TimeSpan.Zero;
+            }
+
+            lifetime = TimeProvider.System.GetElapsedTime(_establishedAt);
+            _establishedAt = 0;
+            delay = _backoff.DelayAfterDrop(lifetime, _options.AutoReconnectDelay);
+            shortLivedConnections = _backoff.ShortLivedConnections;
+            reason = _lastDisconnectReason;
         }
+
+        if (delay > TimeSpan.Zero)
+        {
+            Logger.LogWarning(
+                "The MQTT connection was closed ({Reason}) {Lifetime} after it was established, {Count} time(s) in a row. Waiting {Delay} before reconnecting. A broker that refuses a subscription may close the connection, and so does one that sees a second connection with the same ClientId: check for refused subscriptions, duplicate client ids and the broker's logs",
+                reason?.ToString() ?? "reason not known yet", lifetime, shortLivedConnections, delay);
+        }
+
+        return delay;
     }
 
     private async Task reconnectAsync()
@@ -529,7 +557,7 @@ internal class ManagedMqttClient : IManagedMqttClient
         {
             try
             {
-                var backoff = takePendingBackoff();
+                var backoff = backoffAfterDrop();
                 if (backoff > TimeSpan.Zero)
                 {
                     await Task.Delay(backoff, lifetime.Token);

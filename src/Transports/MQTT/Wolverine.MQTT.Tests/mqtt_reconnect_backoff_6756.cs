@@ -1,4 +1,7 @@
 using JasperFx.Core;
+using MQTTnet;
+using MQTTnet.Extensions.ManagedClient;
+using NSubstitute;
 using Shouldly;
 using Wolverine.MQTT.Internals;
 
@@ -57,5 +60,60 @@ public class mqtt_reconnect_backoff_6756
         theBackoff.ShortLivedConnections.ShouldBe(0);
 
         theBackoff.DelayAfterDrop(TimeSpan.Zero, 5.Seconds()).ShouldBe(5.Seconds());
+    }
+}
+
+/// <summary>
+/// #6756. The client turns IsConnected false before it raises DisconnectedAsync, so a send in between starts the
+/// reconnect before the disconnect handler has run
+/// </summary>
+public class managed_client_reconnect_backoff_6756
+{
+    private readonly IMqttClient _inner = Substitute.For<IMqttClient>();
+    private bool _connected;
+    private int _connects;
+
+    public managed_client_reconnect_backoff_6756()
+    {
+        _inner.IsConnected.Returns(_ => Volatile.Read(ref _connected));
+        _inner.ConnectAsync(Arg.Any<MqttClientOptions>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            Interlocked.Increment(ref _connects);
+            Volatile.Write(ref _connected, true);
+            return Task.FromResult(new MqttClientConnectResult());
+        });
+    }
+
+    [Fact]
+    public async Task a_send_before_the_disconnect_event_still_waits_out_the_backoff()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var managed = new ManagedMqttClient(_inner);
+        await managed.StartAsync(new ManagedMqttClientOptions
+        {
+            ClientOptions = new MqttClientOptions(),
+            AutoReconnectDelay = 1.Seconds()
+        });
+        Volatile.Read(ref _connects).ShouldBe(1);
+
+        Volatile.Write(ref _connected, false);
+        await managed.EnqueueAsync("app/out", "payload");
+        await Task.Delay(300.Milliseconds(), cancellation);
+        Volatile.Read(ref _connects).ShouldBe(1);
+
+        _inner.DisconnectedAsync += Raise.Event<Func<MqttClientDisconnectedEventArgs, Task>>(
+            new MqttClientDisconnectedEventArgs(true, null, MqttClientDisconnectReason.NormalDisconnection, null, null,
+                null));
+        await Task.Delay(300.Milliseconds(), cancellation);
+        Volatile.Read(ref _connects).ShouldBe(1);
+
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(5);
+        while (Volatile.Read(ref _connects) < 2 && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(50.Milliseconds(), cancellation);
+        }
+
+        Volatile.Read(ref _connects).ShouldBe(2);
+        await managed.StopAsync();
     }
 }
