@@ -76,6 +76,31 @@ public class full_batches_are_paced_by_the_handlers : IAsyncLifetime
         await listener.StopAsync(TestContext.Current.CancellationToken);
     }
 
+    [Fact]
+    public async Task a_discarded_duplicate_does_not_make_a_full_batch_look_like_the_last_one()
+    {
+        await publishBacklogAsync(5 * BatchSize);
+        PacedHandler.Gate.SetResult();
+
+        // The oldest message of the backlog was already handled at another address
+        await using (var conn = new NpgsqlConnection(Servers.PostgresConnectionString))
+        {
+            await conn.OpenAsync(TestContext.Current.CancellationToken);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $@"
+insert into {Schema}.wolverine_incoming_envelopes (id, status, owner_id, body, message_type, received_at, keep_until)
+select id, 'Handled', 0, body, message_type, 'postgresql://elsewhere/', now() + interval '1 hour'
+from {Schema}.wolverine_queue_{QueueName} order by timestamp limit 1";
+            (await cmd.ExecuteNonQueryAsync(TestContext.Current.CancellationToken)).ShouldBe(1);
+        }
+
+        // The first batch yields one envelope less than the batch size, and the polling interval is an hour
+        using var listener = await startListenerAsync(new BufferingLimits(1000, 500));
+        await waitUntilAsync(() => Task.FromResult(PacedHandler.Handled.Count == 5 * BatchSize - 1), 30.Seconds());
+
+        await listener.StopAsync(TestContext.Current.CancellationToken);
+    }
+
     private static PostgresqlQueue queueFor(IHost host)
     {
         return host.GetRuntime().Options.Transports.GetOrCreate<PostgresqlTransport>().Queues[QueueName];
