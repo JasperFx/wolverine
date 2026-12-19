@@ -773,8 +773,9 @@ using var host = await Host.CreateDefaultBuilder()
                     return;
                 }
 
-                // Keep trying later with a delay
-                await lifecycle.ReScheduleAsync(DateTimeOffset.UtcNow.AddSeconds(15));
+                // Keep trying later with a delay. ScheduleDelayed() counts from the application's
+                // TimeProvider, the clock the scheduled message poller compares with
+                await lifecycle.ReScheduleAsync(lifecycle.Envelope.ScheduleDelayed(TimeSpan.FromSeconds(15)).ScheduledTime!.Value);
             }, "Handle SpecialException with conditional reschedule/stop");
     }).StartAsync();
 ```

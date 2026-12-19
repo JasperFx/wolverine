@@ -1696,6 +1696,10 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
 
         originalEnvelope.MaybeCorrectReplyUri();
 
+        // GH-6758. Every execution path funnels through here (see GH-4640 below), so an error action or handler that
+        // schedules a delay on the envelope counts it from the application's clock
+        originalEnvelope.Clock = Runtime.DurabilitySettings.Clock;
+
         CorrelationId = originalEnvelope.CorrelationId;
         ConversationId = originalEnvelope.Id;
         _channel = channel;
