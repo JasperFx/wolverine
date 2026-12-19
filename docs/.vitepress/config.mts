@@ -488,7 +488,13 @@ const config: UserConfig<DefaultTheme.Config> = {
     },
     ignoreDeadLinks: [/^https?:\/\/localhost/, /^https?:\/\//],
     vite: {
-        plugins: [llmstxt()]
+        plugins: [llmstxt()],
+        // mermaid 11.17 imports fastdom, which is CommonJS. The mermaid plugin's own list of
+        // dependencies to pre-bundle predates it, so the dev server would serve it raw and the
+        // browser would fail on its missing default export, leaving every page blank
+        optimizeDeps: {
+            include: ['mermaid > fastdom', 'mermaid > fastdom/extensions/fastdom-promised.js']
+        }
     }
 }
 
