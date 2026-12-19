@@ -181,6 +181,16 @@ public partial class Envelope
 
     [JsonIgnore]
     public IListener? Listener { get; internal set; }
+
+    /// <summary>
+    /// GH-6758. The application's clock (<see cref="DurabilitySettings.Clock" />), set once the runtime handles this
+    /// envelope, so a delay scheduled on it counts from the clock the scheduled message pollers compare with. Null on an
+    /// envelope the runtime has not handled, which counts from the real clock as before
+    /// </summary>
+    [JsonIgnore]
+    internal TimeProvider? Clock { get; set; }
+
+    private DateTimeOffset applicationNow() => Clock?.GetUtcNow() ?? DateTimeOffset.UtcNow;
     
     [JsonIgnore]
     public bool IsResponse { get; set; }
@@ -839,6 +849,7 @@ public partial class Envelope
         FromPool = false;
         Sender = null;
         Listener = null;
+        Clock = null;
         IsResponse = false;
         Failure = null;
         Batch = null;
