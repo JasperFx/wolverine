@@ -23,10 +23,38 @@ public static async Task Handle(DebitAccount command, IDocumentSession session, 
     // do the real processing
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L28-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_common_scenario' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Middleware/Account.cs#L28-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_common_scenario' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-That added up to a lot of repetitive code, and it'd be nice if we introduced some kind of middleware to eliminate the duplication -- so let's do just that!
+That added up to a lot of repetitive code. Wolverine has two ways to get rid of it.
+
+## Try `[Entity]` First
+
+If all you need is "load this, and stop if it isn't there", you don't have to write any middleware. The
+[`[Entity]` attribute](/guide/handlers/persistence#automatically-loading-entities-to-method-parameters) does exactly that:
+
+<!-- snippet: sample_account_with_entity_attribute -->
+<a id='snippet-sample_account_with_entity_attribute'></a>
+```cs
+public static Update<Account> Handle(CreditAccount command, [Entity] Account account)
+{
+    account.Balance += command.Amount;
+    return Storage.Update(account);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Middleware/Account.cs#L44-L50' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_account_with_entity_attribute' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Wolverine finds `AccountId` on the command, loads the `Account` with the application's persistence tooling, and stops and logs when there is
+no such account. In an HTTP endpoint the same attribute is a 404.
+
+Likewise, if only one handler needs the extra step, put a `LoadAsync()` or `Validate()` method
+[on the handler class itself](/guide/handlers/#compound-handlers).
+
+Write middleware when many handlers need the same step and it does more than `[Entity]` can. In our case, the system also has to publish
+an `InvalidAccount` message when somebody refers to an unknown account. So let's build that.
+
+## Building the Middleware
 
 Using Wolverine's [conventional middleware approach](/guide/handlers/middleware.html#conventional-middleware) strategy, we'll start by lifting a common interface for
 command message types that reference an `Account` like so:
@@ -39,7 +67,7 @@ public interface IAccountCommand
     Guid AccountId { get; }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L44-L49' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_iaccountcommand' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Middleware/Account.cs#L53-L58' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_iaccountcommand' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 So a command message might look like this:
@@ -49,7 +77,7 @@ So a command message might look like this:
 ```cs
 public record CreditAccount(Guid AccountId, decimal Amount) : IAccountCommand;
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L51-L53' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_creditaccount' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Middleware/Account.cs#L60-L62' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_creditaccount' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Skipping ahead a little bit, if we had a handler for the `CreditAccount` command type above that was counting on some kind of middleware to just "push" the matching
@@ -75,10 +103,10 @@ public static class CreditAccountHandler
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L63-L80' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_creditaccounthandler' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Middleware/Account.cs#L72-L89' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_creditaccounthandler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-You'll notice at this point that the message handler is synchronous because it's no longer doing any calls to the database. Besides removing some repetitive code, this appproach
+You'll notice at this point that the message handler is synchronous because it's no longer doing any calls to the database. Besides removing some repetitive code, this approach
 arguably makes the Wolverine message handler methods easier to unit test now that you can happily "push" in system state rather than fool around with stubs or mocks.
 
 Next, let's build the actual middleware that will attempt to load an `Account` matching a command's `AccountId`, then determine if the message handling should continue
@@ -92,7 +120,6 @@ or be aborted. Here's sample code to do exactly that:
 // looks for Before/BeforeAsync, Load/LoadAsync, or After/AfterAsync
 public static class AccountLookupMiddleware
 {
-    // The message *has* to be first in the parameter list
     // Load or LoadAsync tells Wolverine this method should be called before the actual action
     public static async Task<(HandlerContinuation, Account?, OutgoingMessages)> LoadAsync(
         IAccountCommand command,
@@ -103,22 +130,21 @@ public static class AccountLookupMiddleware
 
         CancellationToken cancellation)
     {
-        var messages = new OutgoingMessages();
         var account = await session.LoadAsync<Account>(command.AccountId, cancellation);
         if (account == null)
         {
             logger.LogInformation("Unable to find an account for {AccountId}, aborting the requested operation", command.AccountId);
 
-            messages.RespondToSender(new InvalidAccount(command.AccountId));
-            return (HandlerContinuation.Stop, null, messages);
+            // Stop here, and publish a message to tell the rest of the system about it
+            return (HandlerContinuation.Stop, null, [new InvalidAccount(command.AccountId)]);
         }
 
-        // messages would be empty here
-        return (HandlerContinuation.Continue, account, messages);
+        // Keep going, with no extra messages
+        return (HandlerContinuation.Continue, account, []);
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L84-L115' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_accountlookupmiddleware' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Middleware/Account.cs#L93-L122' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_accountlookupmiddleware' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Now, some notes about the code above:
@@ -127,39 +153,72 @@ Now, some notes about the code above:
 * The `ILogger` would be the `ILogger<T>` for the message type that is currently being handled. So in the case of the `CreditAccount`, the logger would be `ILogger<CreditAccount>`
 * Wolverine can wire up the `Account` object returned from the middleware method to the actual `Handle()` method's `Account` argument
 * By returning `HandlerContinuation` from the `LoadAsync()` method, we can conditionally tell Wolverine to abort the message processing
+* Anything in the returned `OutgoingMessages` is published, even when the processing stops here
+
+::: warning
+Returning `OutgoingMessages` from middleware only works for message handlers. See [Sending Messages from Middleware](/guide/handlers/middleware#sending-messages-from-middleware)
+for the alternatives in an HTTP endpoint.
+:::
+
+## Applying the Middleware
 
 Lastly, let's apply the newly built middleware to only the message handlers that work against some kind of `IAccountCommand` message:
 
 <!-- snippet: sample_registering_middleware_by_message_type -->
 <a id='snippet-sample_registering_middleware_by_message_type'></a>
 ```cs
-builder.Host.UseWolverine(opts =>
-{
-    // This middleware should be applied to all handlers where the
-    // command type implements the IAccountCommand interface that is the
-    // "detected" message type of the middleware
-    opts.Policies.ForMessagesOfType<IAccountCommand>().AddMiddleware(typeof(AccountLookupMiddleware));
+// Inside of UseWolverine(opts => { ... })
 
-    opts.UseFluentValidation();
+// This middleware should be applied to all handlers where the
+// command type implements the IAccountCommand interface that is the
+// "detected" message type of the middleware
+opts.Policies.ForMessagesOfType<IAccountCommand>().AddMiddleware(typeof(AccountLookupMiddleware));
 
-    // Every handler that touches Marten runs in a Marten transaction,
-    // with Wolverine's outbox, and without a [Transactional] attribute
-    opts.Policies.AutoApplyTransactions();
-
-    // Explicit routing for the AccountUpdated
-    // message handling. This has precedence over conventional routing
-    opts.PublishMessage<AccountUpdated>()
-        .ToLocalQueue("signalr")
-
-        // Throw the message away if it's not successfully
-        // delivered within 10 seconds
-        .DeliverWithin(10.Seconds())
-
-        // Not durable
-        .BufferedInMemory();
-});
+// Every handler that touches Marten runs in a Marten transaction,
+// with Wolverine's outbox, and without a [Transactional] attribute
+opts.Policies.AutoApplyTransactions();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Program.cs#L48-L74' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_registering_middleware_by_message_type' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Middleware/Program.cs#L71-L82' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_registering_middleware_by_message_type' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The full sample is [Middleware](https://github.com/JasperFx/CritterStackSamples/tree/main/Middleware) in the CritterStackSamples repository.
+
+## Testing It
+
+The handler is a pure function, so it needs no more than a unit test. The middleware is best tested along with a handler it applies to, because
+what you want to know is that it was applied, that the `Account` got to the handler, and that the handler is skipped without one. Use
+a [tracked session](/guide/testing#integration-testing-with-tracked-sessions) for that:
+
+<!-- snippet: sample_testing_account_middleware -->
+<a id='snippet-sample_testing_account_middleware'></a>
+```cs
+[Fact]
+public async Task loads_the_account_for_the_handler()
+{
+    var account = new Account { Id = Guid.NewGuid(), Balance = 100 };
+    await _host.StoreAsync(account);
+
+    await _host.InvokeMessageAndWaitAsync(new CreditAccount(account.Id, 50));
+
+    (await _host.LoadAsync<Account>(account.Id))!.Balance.ShouldBe(150);
+}
+
+[Fact]
+public async Task stops_when_there_is_no_account()
+{
+    var id = Guid.NewGuid();
+    var tracked = await _host.InvokeMessageAndWaitAsync(new CreditAccount(id, 50));
+
+    (await _host.LoadAsync<Account>(id)).ShouldBeNull();
+    tracked.Executed.SingleMessage<InvalidAccount>().AccountId.ShouldBe(id);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Middleware/Tests/account_middleware.cs#L36-L57' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_testing_account_middleware' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+## Next Steps
+
+* [Middleware](/guide/handlers/middleware) is the full reference, including `After` and `Finally` methods, attributes, and policies
+* [One Handler for HTTP and Messages](/tutorials/http-and-messaging) shows how to apply middleware to only HTTP endpoints or only message handlers
+* [Railway Programming](/tutorials/railway-programming) has the other ways for a step to stop the processing
+* Run `dotnet run -- codegen preview` to [see the code](/guide/codegen) that Wolverine generates around your handler, middleware included

@@ -938,6 +938,11 @@ ahead of every built-in strategy, which is also how you would override built-in 
 
 ## Http Endpoint / Message Handler Combo
 
+::: tip
+See the [One Handler for HTTP and Messaging](/tutorials/http-and-messaging) tutorial for a complete example, including return values,
+failure handling and testing.
+:::
+
 Here's a common scenario that has come up from Wolverine users. Let's say that you have some kind of logical command message that 
 your system needs to handle that might come in from the outside from either HTTP clients or from asynchronous messaging. 
 Folks have frequently asked about how to reuse code between the message handling invocation and the HTTP endpoint. You've

@@ -16,7 +16,7 @@ public static class CategoriseIncidentEndpoint
     public static ProblemDetails Validate(Incident incident)
     {
         return incident.Status == IncidentStatus.Closed
-            ? new ProblemDetails { Detail = "Incident is already closed" }
+            ? new ProblemDetails { Detail = "Incident is already closed", Status = 400 }
             : WolverineContinue.NoProblems;
     }
 

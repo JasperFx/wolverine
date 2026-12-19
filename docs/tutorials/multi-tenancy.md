@@ -49,16 +49,33 @@ tenant id is propagated automatically when messages are sent.
 
 You can explicitly set the tenant id when publishing or invoking messages:
 
+<!-- snippet: sample_invoking_by_tenant -->
+<a id='snippet-sample_invoking_by_tenant'></a>
 ```cs
-// Option 1: Using DeliveryOptions
-await bus.PublishAsync(new CreateOrder(orderId), new DeliveryOptions
+private static async Task invoking_by_tenant(IMessageBus bus)
 {
-    TenantId = "tenant-abc"
-});
+    // Invoke inline
+    await bus.InvokeForTenantAsync("tenant1", new CreateTodo("Release Wolverine 1.0"));
 
-// Option 2: Using InvokeForTenantAsync
-var result = await bus.InvokeForTenantAsync<OrderConfirmation>("tenant-abc", new CreateOrder(orderId));
+    // Invoke with an expected result (request/response)
+    var created =
+        await bus.InvokeForTenantAsync<TodoCreated>("tenant2", new CreateTodo("Update the Documentation"));
+}
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/MultiTenantedTodoService/Tests/messaging_by_tenant.cs#L13-L24' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_invoking_by_tenant' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+<!-- snippet: sample_publish_by_tenant -->
+<a id='snippet-sample_publish_by_tenant'></a>
+```cs
+private static async Task publish_by_tenant(IMessageBus bus)
+{
+    await bus.PublishAsync(new CreateTodo("Fix that last broken test"),
+        new DeliveryOptions { TenantId = "tenant3" });
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/MultiTenantedTodoService/Tests/messaging_by_tenant.cs#L26-L33' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_publish_by_tenant' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 See [Multi-Tenancy in Message Handlers](/guide/handlers/multi-tenancy) for more details.
 
@@ -66,12 +83,21 @@ See [Multi-Tenancy in Message Handlers](/guide/handlers/multi-tenancy) for more 
 
 Wolverine can inject the current tenant id directly into your handler methods via the `TenantId` value type:
 
+<!-- snippet: sample_injecting_tenant_id -->
+<a id='snippet-sample_injecting_tenant_id'></a>
 ```cs
-public static void Handle(CreateOrder command, TenantId tenantId, ILogger logger)
+public static class SomeCommandHandler
 {
-    logger.LogInformation("Processing order for tenant {TenantId}", tenantId.Value);
+    // Wolverine is keying off the type, the parameter name
+    // doesn't really matter
+    public static void Handle(SomeCommand command, TenantId tenantId)
+    {
+        Debug.WriteLine($"I got a command {command} for tenant {tenantId.Value}");
+    }
 }
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Acceptance/multi_tenancy.cs#L147-L158' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_injecting_tenant_id' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 Cascading messages automatically inherit the tenant id from the originating message, so downstream handlers
 will receive the same tenant context without any extra work.
@@ -79,82 +105,118 @@ will receive the same tenant context without any extra work.
 ## Database-Per-Tenant Persistence
 
 The most common multi-tenancy pattern is **database-per-tenant**, where each tenant's data lives in a separate
-database. Wolverine supports this across all three persistence integrations:
+database. Wolverine supports this with EF Core, Marten, and Polecat:
 
 ### With Entity Framework Core
 
 Wolverine manages the mapping between tenant ids and database connection strings, and automatically configures
 each `DbContext` instance with the correct connection for the active tenant:
 
+<!-- snippet: sample_static_tenant_registry_with_postgresql -->
+<a id='snippet-sample_static_tenant_registry_with_postgresql'></a>
 ```cs
 var builder = Host.CreateApplicationBuilder();
+
 var configuration = builder.Configuration;
 
 builder.UseWolverine(opts =>
 {
-    // A "main" database is always required for messaging infrastructure
-    opts.PersistMessagesWithPostgresql(configuration.GetConnectionString("main"))
+    // First, you do have to have a "main" PostgreSQL database for messaging persistence
+    // that will store information about running nodes, agents, and non-tenanted operations
+    opts.PersistMessagesWithPostgresql(configuration.GetConnectionString("main")!)
+
+        // Add known tenants at bootstrapping time
         .RegisterStaticTenants(tenants =>
         {
-            tenants.Register("tenant1", configuration.GetConnectionString("tenant1"));
-            tenants.Register("tenant2", configuration.GetConnectionString("tenant2"));
-            tenants.Register("tenant3", configuration.GetConnectionString("tenant3"));
+            // Add connection strings for the expected tenant ids
+            tenants.Register("tenant1", configuration.GetConnectionString("tenant1")!);
+            tenants.Register("tenant2", configuration.GetConnectionString("tenant2")!);
+            tenants.Register("tenant3", configuration.GetConnectionString("tenant3")!);
         });
-
-    // Register your DbContext with Wolverine-managed multi-tenancy
-    opts.Services.AddDbContextWithWolverineManagedMultiTenancy<AppDbContext>(
-        (builder, connectionString, _) =>
-        {
-            builder.UseNpgsql(connectionString.Value);
-        }, AutoCreate.CreateOrUpdate);
+    
+    opts.Services.AddDbContextWithWolverineManagedMultiTenancy<ItemsDbContext>((builder, connectionString, _) =>
+    {
+        builder.UseNpgsql(connectionString.Value, b => b.MigrationsAssembly("MultiTenantedEfCoreWithPostgreSQL"));
+    }, AutoCreate.CreateOrUpdate);
 });
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/EfCoreTests.MultiTenancy/MultiTenancyDocumentationSamples.cs#L27-L53' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_static_tenant_registry_with_postgresql' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 Key points about EF Core multi-tenancy:
 
 - Wolverine creates a **separate transactional inbox and outbox** in each tenant database
 - The **transactional middleware** is fully multi-tenant aware
 - **Storage actions** and the `[Entity]` attribute respect the active tenant
-- Both **PostgreSQL** and **SQL Server** are supported as backends
+- **PostgreSQL**, **SQL Server**, and [**MySQL**](/guide/durability/mysql#multi-tenancy) are supported as backends
 - You can register **multiple `DbContext` types** with multi-tenancy simultaneously
 
 You can also combine EF Core multi-tenancy with Marten, letting Marten manage the tenant-to-database mapping
 while EF Core rides along:
 
+<!-- snippet: sample_use_multi_tenancy_with_both_marten_and_ef_core -->
+<a id='snippet-sample_use_multi_tenancy_with_both_marten_and_ef_core'></a>
 ```cs
 opts.Services.AddMarten(m =>
 {
     m.MultiTenantedDatabases(x =>
     {
-        x.AddSingleTenantDatabase(tenant1Conn, "red");
-        x.AddSingleTenantDatabase(tenant2Conn, "blue");
-        x.AddSingleTenantDatabase(tenant3Conn, "green");
+        x.AddSingleTenantDatabase(tenant1ConnectionString, "red");
+        x.AddSingleTenantDatabase(tenant2ConnectionString, "blue");
+        x.AddSingleTenantDatabase(tenant3ConnectionString, "green");
     });
 }).IntegrateWithWolverine(x =>
 {
-    x.MainDatabaseConnectionString = mainConn;
+    x.MainDatabaseConnectionString = Servers.PostgresConnectionString;
 });
 
-opts.Services.AddDbContextWithWolverineManagedMultiTenancyByDbDataSource<AppDbContext>(
-    (builder, dataSource, _) =>
-    {
-        builder.UseNpgsql(dataSource);
-    }, AutoCreate.CreateOrUpdate);
+opts.Services.AddDbContextWithWolverineManagedMultiTenancyByDbDataSource<ItemsDbContext>((builder, dataSource, _) =>
+{
+    builder.UseNpgsql(dataSource, b => b.MigrationsAssembly("MultiTenantedEfCoreWithPostgreSQL"));
+}, AutoCreate.CreateOrUpdate);
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/EfCoreTests.MultiTenancy/multi_tenancy_with_marten_managed_multi_tenancy.cs#L24-L43' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_use_multi_tenancy_with_both_marten_and_ef_core' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 For using EF Core multi-tenancy outside of Wolverine handlers (e.g., in legacy MVC controllers),
 use `IDbContextOutboxFactory`:
 
+<!-- snippet: sample_using_idbcontextoutboxfactory -->
+<a id='snippet-sample_using_idbcontextoutboxfactory'></a>
 ```cs
-public async Task HandleAsync(CreateItem command, TenantId tenantId, CancellationToken ct)
+public class MyMessageHandler
 {
-    var outbox = await _factory.CreateForTenantAsync<AppDbContext>(tenantId.Value, ct);
-    var item = new Item { Name = command.Name };
-    outbox.DbContext.Items.Add(item);
-    await outbox.PublishAsync(new ItemCreated { Id = item.Id });
-    await outbox.SaveChangesAndFlushMessagesAsync(ct);
+    private readonly IDbContextOutboxFactory _factory;
+
+    public MyMessageHandler(IDbContextOutboxFactory factory)
+    {
+        _factory = factory;
+    }
+
+    public async Task HandleAsync(CreateItem command, TenantId tenantId, CancellationToken cancellationToken)
+    {
+        // Get an EF Core DbContext wrapped in a Wolverine IDbContextOutbox<ItemsDbContext>
+        // for message sending wrapped in a transaction spanning the DbContext and Wolverine
+        var outbox = await _factory.CreateForTenantAsync<ItemsDbContext>(tenantId.Value, cancellationToken);
+        var item = new Item { Name = command.Name, Id = SequentialGuid.NextPostgresOrder() };
+
+        outbox.DbContext.Items.Add(item);
+        
+        // Don't worry, this messages doesn't *actually* get sent until
+        // the transaction succeeds
+        await outbox.PublishAsync(new ItemCreated { Id = item.Id });
+
+        // Save and commit the unit of work with the outgoing message,
+        // then "flush" the outgoing messages through Wolverine
+        await outbox.SaveChangesAndFlushMessagesAsync(cancellationToken);
+    }
 }
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/EfCoreTests.MultiTenancy/MultiTenancyDocumentationSamples.cs#L187-L216' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_idbcontextoutboxfactory' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Wolverine also supports [conjoined tenancy with EF Core](/guide/durability/efcore/multi-tenancy), where all the tenants share one database and Wolverine
+takes care of the tenant id column.
 
 See [Multi-Tenancy with EF Core](/guide/durability/efcore/multi-tenancy) for the full reference.
 
@@ -182,6 +244,11 @@ strategies available.
 
 See [Multi-Tenancy and Polecat](/guide/durability/polecat/multi-tenancy) for details.
 
+### With Fisher
+
+Fisher's database-per-tenant tenancy is a separate SQLite file for each tenant. The Wolverine integration doesn't support that yet.
+See [what is not supported yet](/guide/durability/fisher/#what-is-not-supported-yet).
+
 ## Message Broker Isolation Per Tenant
 
 For scenarios requiring complete message isolation between tenants -- such as IoT systems where each tenant's
@@ -191,21 +258,64 @@ devices connect to separate broker infrastructure -- Wolverine supports **broker
 
 Route tenants to separate RabbitMQ virtual hosts (or entirely separate brokers):
 
+<!-- snippet: sample_configuring_rabbit_mq_for_tenancy -->
+<a id='snippet-sample_configuring_rabbit_mq_for_tenancy'></a>
 ```cs
+var builder = Host.CreateApplicationBuilder();
+
 builder.UseWolverine(opts =>
 {
-    opts.UseRabbitMq(new Uri(builder.Configuration.GetConnectionString("main")))
+    // At this point, you still have to have a *default* broker connection to be used for 
+    // messaging. 
+    opts.UseRabbitMq(new Uri(builder.Configuration.GetConnectionString("main")!))
+        
+        // This will be respected across *all* the tenant specific
+        // virtual hosts and separate broker connections
         .AutoProvision()
-        .TenantIdBehavior(TenantedIdBehavior.FallbackToDefault)
-        .AddTenant("one", "vh1")       // virtual host per tenant
-        .AddTenant("two", "vh2")
-        .AddTenant("three", new Uri(connectionString));  // or a completely separate broker
 
+        // This was the 6.x default: an outgoing message with no tenant id, or an
+        // unrecognized one, uses the default broker. Since 7.0 the default is
+        // DeadLetterUnknownTenants, which dead letters an unrecognized tenant id
+        .TenantIdBehavior(TenantedIdBehavior.FallbackToDefault)
+
+        // Or tell Wolverine instead to just quietly ignore messages sent
+        // to unrecognized tenant ids
+        .TenantIdBehavior(TenantedIdBehavior.IgnoreUnknownTenants)
+
+        // Or be draconian and make Wolverine assert and throw an exception
+        // if an outgoing message does not have a tenant id
+        .TenantIdBehavior(TenantedIdBehavior.TenantIdRequired)
+
+        // Add specific tenants for separate virtual host names
+        // on the same broker as the default connection
+        .AddTenant("one", "vh1")
+        .AddTenant("two", "vh2")
+        .AddTenant("three", "vh3")
+
+        // Or, you can add a broker connection to something completel
+        // different for a tenant
+        .AddTenant("four", new Uri(builder.Configuration.GetConnectionString("rabbit_four")!));
+
+    // This Wolverine application would be listening to a queue
+    // named "incoming" on all virtual hosts and/or tenant specific message
+    // brokers
     opts.ListenToRabbitQueue("incoming");
-    opts.ListenToRabbitQueue("global-queue").GlobalListener();  // not tenant-routed
-    opts.PublishMessage<GlobalEvent>().ToRabbitQueue("events").GlobalSender();
+
+    opts.ListenToRabbitQueue("incoming_global")
+        
+        // This opts this queue out from being per-tenant, such that
+        // there will only be the single "incoming_global" queue for the default
+        // broker connection
+        .GlobalListener();
+
+    // This sender is tenant aware, so a message sent with a tenant id
+    // goes to the "outgoing" queue on that tenant's virtual host
+    opts.PublishMessage<Message1>()
+        .ToRabbitQueue("outgoing");
 });
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/multi_tenancy_through_virtual_hosts.cs#L489-L543' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_rabbit_mq_for_tenancy' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 See [RabbitMQ Multi-Tenancy](/guide/messaging/transports/rabbitmq/multi-tenancy) for details.
 
@@ -213,17 +323,68 @@ See [RabbitMQ Multi-Tenancy](/guide/messaging/transports/rabbitmq/multi-tenancy)
 
 Route tenants to separate Azure Service Bus namespaces:
 
+<!-- snippet: sample_configuring_azure_service_bus_for_multi_tenancy -->
+<a id='snippet-sample_configuring_azure_service_bus_for_multi_tenancy'></a>
 ```cs
+var builder = Host.CreateApplicationBuilder();
+
 builder.UseWolverine(opts =>
 {
-    opts.UseAzureServiceBus(defaultConnectionString)
-        .TenantIdBehavior(TenantedIdBehavior.FallbackToDefault)
-        .AddTenantByNamespace("one", namespace1)
-        .AddTenantByConnectionString("two", connectionString2);
+    // One way or another, you're probably pulling the fully qualified
+    // Azure Service Bus namespace out of configuration
+    var fullyQualifiedNamespace = builder.Configuration.GetValue<string>("asb_ns")!;
 
+    // Connect with a credential rather than a connection string. The tenants
+    // registered by namespace below connect with this same credential
+    opts.UseAzureServiceBus(fullyQualifiedNamespace, new DefaultAzureCredential())
+
+        // This was the 6.x default: an outgoing message with no tenant id, or an
+        // unrecognized one, uses the default broker. Since 7.0 the default is
+        // DeadLetterUnknownTenants, which dead letters an unrecognized tenant id
+        .TenantIdBehavior(TenantedIdBehavior.FallbackToDefault)
+
+        // Or tell Wolverine instead to just quietly ignore messages sent
+        // to unrecognized tenant ids
+        .TenantIdBehavior(TenantedIdBehavior.IgnoreUnknownTenants)
+
+        // Or be draconian and make Wolverine assert and throw an exception
+        // if an outgoing message does not have a tenant id
+        .TenantIdBehavior(TenantedIdBehavior.TenantIdRequired)
+
+        // Add new tenants by registering the tenant id and a separate fully qualified namespace
+        // to a different Azure Service Bus connection
+        .AddTenantByNamespace("one", builder.Configuration.GetValue<string>("asb_ns_one")!)
+        .AddTenantByNamespace("two", builder.Configuration.GetValue<string>("asb_ns_two")!)
+        .AddTenantByNamespace("three", builder.Configuration.GetValue<string>("asb_ns_three")!)
+
+        // OR, instead, add tenants by registering the tenant id and a separate connection string
+        // to a different Azure Service Bus connection
+        .AddTenantByConnectionString("four", builder.Configuration.GetConnectionString("asb_four")!)
+        .AddTenantByConnectionString("five", builder.Configuration.GetConnectionString("asb_five")!)
+        .AddTenantByConnectionString("six", builder.Configuration.GetConnectionString("asb_six")!);
+    
+    // This Wolverine application would be listening to a queue
+    // named "incoming" on all Azure Service Bus connections, including the default
     opts.ListenToAzureServiceBusQueue("incoming");
+
+    // This Wolverine application would listen to a single queue
+    // at the default connection regardless of tenant
+    opts.ListenToAzureServiceBusQueue("incoming_global")
+        .GlobalListener();
+    
+    // Likewise, you can override the queue, subscription, and topic behavior
+    // to be "global" for all tenants with this syntax:
+    opts.PublishMessage<Message1>()
+        .ToAzureServiceBusQueue("message1")
+        .GlobalSender();
+
+    opts.PublishMessage<Message2>()
+        .ToAzureServiceBusTopic("message2")
+        .GlobalSender();
 });
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/Azure/Wolverine.AzureServiceBus.Tests/Samples.cs#L131-L189' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_azure_service_bus_for_multi_tenancy' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 See [Azure Service Bus Multi-Tenancy](/guide/messaging/transports/azureservicebus/multi-tenancy) for details.
 
@@ -275,6 +436,11 @@ In a real-world system, you'll typically combine several of these features toget
 Wolverine handles all of this plumbing automatically once configured. The key insight is that
 **tenant id flows as message metadata** -- once established, it propagates through the entire
 processing pipeline without manual intervention.
+
+## Testing
+
+In a [tracked session](/guide/testing#integration-testing-with-tracked-sessions), pass `new DeliveryOptions { TenantId = "tenant1" }` to `SendMessageAndWaitAsync()`. The most
+valuable test is to do the same thing for two tenants, then check that each one only sees its own data.
 
 ## Further Reading
 

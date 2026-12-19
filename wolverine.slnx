@@ -190,6 +190,8 @@
   <Folder Name="/Samples/">
     <Project Path="src/Samples/ChaosSender/ChaosSender.csproj" />
     <Project Path="src/Samples/DocumentationSamples/DocumentationSamples.csproj" />
+    <!-- The code in docs/tutorials, run by the CITutorialSamples target -->
+    <Project Path="src/Samples/TutorialSamples/TutorialSamples.csproj" />
   </Folder>
   <!-- GH-6282: a Kiota client generated from a Wolverine.Http application's OpenAPI document, and its tests -->
   <Folder Name="/Samples/GeneratedClientSample/">
