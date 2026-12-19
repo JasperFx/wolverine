@@ -460,7 +460,6 @@ public static class QueryOrdersEndpoint
 
 #endregion
 
-#region sample_showing_concurrency_exception_moving_directly_to_dlq
 public static class MarkItemReadyHandler
 {
     // This will let us specify error handling policies specific
@@ -491,8 +490,6 @@ public static class MarkItemReadyHandler
         yield break;
     }
 }
-
-#endregion
 
 public record OrderTimeline(long Version, string[] EventTypes);
 

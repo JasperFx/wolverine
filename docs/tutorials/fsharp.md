@@ -15,8 +15,8 @@ projects) and the behavioural test under
 
 For every message handler, Wolverine generates a small adapter class (a `MessageHandler`) that pulls the
 message off the envelope, resolves dependencies, runs your handler, applies middleware (transactions,
-validation, the outbox, OpenTelemetry tagging, cascading messages…), and saves changes. By default that
-adapter is generated and compiled **at startup** with Roslyn (`TypeLoadMode.Dynamic`). Wolverine can also
+validation, the outbox, OpenTelemetry tagging, cascading messages…), and saves changes. During
+development, that adapter is generated and compiled **at startup** with Roslyn (`TypeLoadMode.Dynamic`). Wolverine can also
 emit that adapter as **F#** and load it from your already-compiled assembly at runtime
 (`TypeLoadMode.Static`) -- so an F# app can ship with zero runtime compilation.
 
@@ -24,6 +24,11 @@ There are therefore two ways to run an F# Wolverine app:
 
 1. **Dynamic code generation** -- quickest to get going; needs the Roslyn runtime compiler.
 2. **Pre-generated (static) code** -- commit the generated F# and load it under `TypeLoadMode.Static`.
+
+::: warning
+In the `Production` environment, `TypeLoadMode.Static` has been the default since Wolverine 7.0. Either ship the pre-generated code as shown below, or
+opt back into dynamic code generation. See [deploying 7.0 to production](/guide/migration#deploying-7-0-to-production).
+:::
 
 ## Writing a handler in F#
 
@@ -79,7 +84,7 @@ let host =
 <!-- endSnippet -->
 
 ::: warning Dynamic code generation needs the runtime compiler
-Core Wolverine no longer ships the Roslyn compiler ([GH-2876](https://github.com/JasperFx/wolverine/issues/2876)).
+Core Wolverine does not include the Roslyn compiler.
 To run via **dynamic** code generation, reference the `WolverineFx.RuntimeCompilation` package and call
 `opts.UseRuntimeCompilation()` as shown above. Apps that run on pre-generated code (below) do not need it.
 :::
@@ -129,7 +134,7 @@ type BehaviouralPingHandler1244766258() =
 ## Generating the F# code from the command line
 
 Wolverine apps answer the JasperFx command line (the final `RunJasperFxCommands(args)` in your
-`Program`). As of JasperFx 2.4.1 the `codegen` command takes a `--language` flag, so you can write the
+`Program`). The `codegen` command takes a `--language` flag, so you can write the
 pre-generated code out as **F#** instead of C#:
 
 ```bash
@@ -203,10 +208,15 @@ a loud, useful signal to regenerate.
 
 ## What Wolverine can generate as F# <Badge type="tip" text="7.0" />
 
-<!-- Jeremy to review -->
 Not every code generation frame in Wolverine has an F# rendering yet. When a handler uses something that doesn't,
 generating its F# code fails with a `NotSupportedException` that names the frame or read, rather than writing F#
-that won't compile. Wolverine 7.0 fills in the reads and middleware that F# handlers reach for most often, on Marten,
+that won't compile. To see exactly which frames render F# in your application, run:
+
+```bash
+dotnet run -- wolverine-diagnostics fsharp-coverage
+```
+
+Wolverine 7.0 fills in the reads and middleware that F# handlers reach for most often, on Marten,
 Polecat and Fisher alike:
 
 * **Batched reads.** A handler with two or more batchable reads, like an aggregate load plus an `[All]` read, shares
@@ -249,8 +259,7 @@ type ReserveSeatHandler =
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/WolverineMartenFSharpSample/Deduplication.fs#L25-L30' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_deduplicated_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-A few frames still have no F# rendering. To see exactly which frames render F# in your application, run
-`dotnet run -- wolverine-diagnostics fsharp-coverage`. And since F# can't apply a generic attribute, name a natural
+A few frames still have no F# rendering. And since F# can't apply a generic attribute, name a natural
 key's type with `NaturalKey = typeof<LedgerCode>` instead of `[ReadAggregate<LedgerCode>]`.
 
 ## Persistence and middleware in F#
@@ -349,10 +358,16 @@ type CreateThingHandler =
 
 ## F# gotchas, summarized
 
-- **Dynamic codegen** needs `WolverineFx.RuntimeCompilation` + `opts.UseRuntimeCompilation()` (GH-2876).
+- **Dynamic codegen** needs `WolverineFx.RuntimeCompilation` + `opts.UseRuntimeCompilation()`.
   Pre-generated/static apps don't.
 - **Entities & documents**: use `[<CLIMutable>]` records so the persistence tooling can construct/populate them.
 - **Marten aggregates**: override `Evolve` rather than using convention `Create`/`Apply` (the source
   generator is C#-only).
 - **FluentValidation**: F# auto-quotes `RuleFor` lambdas to expression trees -- no special handling needed.
 - **Static loading**: set `opts.ApplicationAssembly` to the assembly carrying the committed F# adapters.
+
+## Next Steps
+
+- [Code Generation](/guide/codegen)
+- [Vertical Slice Architecture](/tutorials/vertical-slice-architecture) -- pure functions are just as natural a fit here as they are in C#
+- [Railway Programming](/tutorials/railway-programming) -- and how it differs from what you may be used to in F#

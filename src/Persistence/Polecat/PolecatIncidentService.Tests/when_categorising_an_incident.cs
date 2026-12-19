@@ -67,14 +67,11 @@ public class when_categorising_an_incident : IntegrationContext
         });
 
         // Try to categorise — should fail (incident is closed)
-        // NOTE: With Polecat's [Aggregate] the Validate middleware returns 500
-        // instead of 400 for ProblemDetails. This differs from Marten and needs
-        // investigation in Wolverine.Http.Polecat validation middleware.
         var categorise = new CategoriseIncident(IncidentCategory.Software, Guid.NewGuid(), 2);
         await Scenario(x =>
         {
             x.Post.Json(categorise).ToUrl($"/api/incidents/{incidentId}/category");
-            x.StatusCodeShouldBe(500);
+            x.StatusCodeShouldBe(400);
         });
     }
 }

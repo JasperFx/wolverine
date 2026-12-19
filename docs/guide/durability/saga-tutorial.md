@@ -1,6 +1,5 @@
 # Building Sagas: A Tutorial <Badge type="tip" text="7.0" />
 
-<!-- Jeremy to review -->
 This tutorial builds up Wolverine sagas one workflow at a time, from a simple "wait for a person" approval to
 compensation, months-long loops and fan-out. Every workflow in it is one of the samples that Temporal,
 Restate, Dapr Workflow and Durable Functions publish for their own tools, rebuilt as an ordinary Wolverine saga. If you
@@ -21,7 +20,6 @@ The [Sagas](/guide/durability/sagas) guide is the reference for everything used 
 
 ## The setup
 
-<!-- Jeremy to review -->
 Every saga in the sample is stored by Marten, which is also Wolverine's transactional inbox and outbox. Here's the
 whole of the infrastructure:
 
@@ -91,7 +89,8 @@ A few things in there matter for every saga:
   sends are committed in the same transaction. A saga can never move on without its messages going out, or send
   messages for a step it didn't save.
 * `UseDurableLocalQueues()` backs every local queue with the durable inbox, so a step, a reply or a scheduled timeout
-  survives a crash. This is what a workflow tool's history gives you.
+  survives a crash. This is what a workflow tool's history gives you. That costs a database write per message, and
+  it's the right trade for a workflow that must not lose a step.
 * The error policies decide what a failure *is*. A `ConcurrencyException` is retried quickly. Anything else is tried
   three times and then dead lettered, and that dead letter is what tells a saga a step failed for good.
 * The partitioned queues are for fan-in, which we'll get to.
@@ -101,7 +100,6 @@ saga. In a real system they'd often be in another service. Nothing in the sagas 
 
 ## 1. Waiting for a person: order approval
 
-<!-- Jeremy to review -->
 We'll start with Dapr's order processing workflow, because it's the case sagas were made for. Reserve stock, ask a
 manager to approve a big order and wait for the answer or a timeout, take the payment, then update the stock. Here are
 the messages:
@@ -116,11 +114,7 @@ public record InventoryChecked(Guid OrderId, bool Success);
 
 public record RequestApproval(Guid OrderId, decimal TotalCost);
 
-// The "external event" / signal: a person answered. Comes in over HTTP (OrderEndpoints.cs). Answers are signals a person
-// sends, so they can arrive after the order is closed: cancelled by the customer, timed out, or already answered. A
-// TimeoutMessage for a closed saga is dropped quietly; [DiscardIfSagaMissing] gives a signal the same treatment, where it
-// says so. Each signal below shows one placement of the policy.
-// [DiscardIfSagaMissing] for ManagerDecision is on the saga's Handle method for it
+// A person answered. Comes in over HTTP
 public record ManagerDecision(Guid OrderId, bool Approved, string Manager);
 
 // A manager's note on the order, marked on the message type itself: late notes are dropped wherever they go
@@ -141,7 +135,7 @@ public record InventoryUpdated(Guid OrderId);
 
 public record NotifyCustomer(Guid OrderId, string Text);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/OrderApproval.cs#L20-L52' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_order_approval_messages' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/OrderApproval.cs#L20-L48' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_order_approval_messages' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 And the saga:
@@ -238,7 +232,7 @@ public class Order : CompensatingSaga, IRevisioned
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/OrderApproval.cs#L55-L144' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_discard_if_saga_missing' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/OrderApproval.cs#L51-L140' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_discard_if_saga_missing' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Walking through it:
@@ -300,7 +294,6 @@ answers 404 for an order that doesn't exist.
 
 ## 2. Steps that can fail: a money transfer
 
-<!-- Jeremy to review -->
 Next is Temporal's money transfer: withdraw from one account, deposit to another, record it in the ledger, and if a
 step fails for good, undo what already happened, newest first. The messages:
 
@@ -465,7 +458,6 @@ public class Transfer : CompensatingSaga, IRevisioned
 
 ## 3. Undoing one step at a time: trip booking
 
-<!-- Jeremy to review -->
 Restate's trip booking books a flight, a car and a hotel, and a refusal cancels them in reverse order, *each
 cancellation finished before the next starts*. `UndoMessages()` sends every undo message at once, so this one needs
 `UndoSequentially()`:
@@ -527,7 +519,6 @@ the next one. See [An undo stack with confirmed cancellations](/guide/durability
 
 ## 4. A loop that runs for months: subscription billing
 
-<!-- Jeremy to review -->
 Temporal's subscription tutorial has a free trial, then a charge every billing period up to a maximum, with signals to
 cancel or change the plan and queries for how far along it is. The `while (true) { charge; sleep(period); }` loop is a
 `BillingPeriodEnded` timeout whose handler schedules the next one:
@@ -610,13 +601,13 @@ public class Subscription : Saga, IRevisioned
 <!-- endSnippet -->
 
 `[ReplacesEarlierTimeouts]` on `BillingPeriodEnded` means that when `ChangePlan` starts a new billing period, the
-timeout already scheduled for the old one never reaches `Handle`. `[SagaMissing(SagaMissingBehavior.Discard)]` drops a
-signal that arrives after the subscription ended, and `[RetainWhenCompleted(Days = 30)]` keeps the queries answering for
-a month afterward. See [A loop as a self-scheduling timeout](/guide/durability/saga-patterns#a-loop-as-a-self-scheduling-timeout).
+timeout already scheduled for the old one never reaches `Handle`. `[SagaMissing(SagaMissingBehavior.Discard)]` on the
+saga class drops *any* signal that arrives after the subscription ended. It does the same thing as the
+`[DiscardIfSagaMissing]` from the order approval, which only covers the one message it's on. `[RetainWhenCompleted(Days = 30)]`
+keeps the queries answering for a month afterward. See [A loop as a self-scheduling timeout](/guide/durability/saga-patterns#a-loop-as-a-self-scheduling-timeout).
 
 ## 5. Fan-out and fan-in: a backup
 
-<!-- Jeremy to review -->
 Durable Functions' cloud backup lists the files in a directory, copies every one in parallel, then adds up the bytes:
 
 <!-- snippet: sample_fan_in_backup_saga -->
@@ -699,25 +690,240 @@ reply.
 
 The catch is that all those replies come back for the same saga at the same time. That's what the partitioned queues in
 the setup are for: they handle the replies for one saga one at a time. In Wolverine 7.0 you can also make the saga an
-[actor](/guide/durability/actors), which does that by itself.
+[actor](/guide/durability/actors), which does that by itself. The [actors tutorial](/tutorials/actors) builds one.
 [Fan-Out, Fan-In and Sizing](/guide/durability/saga-fan-in) covers both, and how big a fan-out one saga should take on.
 
-## 6. Polling, and an agent loop
+## 6. A loop with a model in it: an AI agent
 
-<!-- Jeremy to review -->
-The last two samples are on the [patterns page](/guide/durability/saga-patterns):
+The last workflow is the one people reach for a workflow engine for now: an LLM agent calling tools. Ask the model, run
+the tools it asks for, feed the results back, and go round again until it answers. A person approves the risky tools,
+and the loop gives up after a set number of turns. That's
+[temporal-ai-agent](https://github.com/temporal-community/temporal-ai-agent) and the human approval agents in Restate's
+AI examples. Nothing in it is new. It's the approval and its timeout from the first workflow, the fan-in from the
+fifth, and a `Compensate` method from the second.
 
-* [Polling with backoff](/guide/durability/saga-patterns#polling-with-backoff) asks a slow system until a job is done,
-  waiting longer each time, with a self-scheduling timeout, or without a saga at all, with a `ScheduleRetry` error
-  policy.
-* [An agent loop](/guide/durability/saga-patterns#an-agent-loop) runs an LLM's tool calls as a saga: parallel tool calls,
-  a person approving risky tools, a failed tool fed back to the model, and a turn limit.
+The messages are the model call, the tool calls, and a person's approval:
+
+<!-- snippet: sample_agent_loop_messages -->
+<a id='snippet-sample_agent_loop_messages'></a>
+```cs
+public record ChatMessage(string Role, string Text);
+public record ToolCall(string CallId, string Tool, string Argument);
+
+public record AskAgent(Guid AgentRunId, string Question, int MaxTurns);
+
+// Activities: the model, and the tools
+public record CallModel(Guid AgentRunId, ChatMessage[] Conversation);
+public record ModelReplied(Guid AgentRunId, string? Answer, ToolCall[] ToolCalls);
+public record RunTool(Guid AgentRunId, ToolCall Call);
+public record ToolFinished(Guid AgentRunId, string CallId, string Result);
+
+// Human in the loop
+public record ApprovalNeeded(Guid AgentRunId, ToolCall Call);
+public record ToolApproval(Guid AgentRunId, string CallId, bool Approved);
+public record ToolApprovalTimedOut(Guid AgentRunId, string CallId) : TimeoutMessage(1.Hours());
+
+public record AgentAnswered(Guid AgentRunId, string Answer, int Turns);
+public record AgentGaveUp(Guid AgentRunId, int Turns);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/AgentRun.cs#L19-L38' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_agent_loop_messages' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The model and the tools are activities like any other, a handler each, which reply to the saga:
+
+<!-- snippet: sample_agent_loop_activities -->
+<a id='snippet-sample_agent_loop_activities'></a>
+```cs
+public static class AgentActivityHandler
+{
+    public static Task<ModelReplied> Handle(CallModel command, IChatModel model, CancellationToken cancellation)
+        => model.CompleteAsync(command.AgentRunId, command.Conversation, cancellation);
+
+    public static ToolFinished Handle(RunTool command, ToolBox tools)
+        => new(command.AgentRunId, command.Call.CallId, tools.Run(command.Call));
+
+    public static void Handle(ApprovalNeeded request, ToolBox tools) => tools.ApprovalRequests.Enqueue(request);
+
+    public static void Handle(AgentAnswered _) { }
+    public static void Handle(AgentGaveUp _) { }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/AgentModel.cs#L77-L93' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_agent_loop_activities' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+And the saga is the loop:
+
+<!-- snippet: sample_agent_loop_saga -->
+<a id='snippet-sample_agent_loop_saga'></a>
+```cs
+public class AgentRun : Saga, IRevisioned
+{
+    // Tools that change something outside the agent need a person's yes
+    public static readonly string[] NeedApproval = ["issue_refund"];
+
+    public Guid Id { get; set; }
+
+    public int MaxTurns { get; set; }
+    public int Turns { get; set; }
+    public List<ChatMessage> Conversation { get; set; } = [];
+
+    // The tool calls of the current turn that have no result yet, and the ones waiting for a person
+    public List<string> Pending { get; set; } = [];
+    public List<ToolCall> AwaitingApproval { get; set; } = [];
+
+    public static (AgentRun, CallModel) Start(AskAgent command)
+    {
+        var run = new AgentRun
+        {
+            Id = command.AgentRunId,
+            MaxTurns = command.MaxTurns,
+            Conversation = [new ChatMessage("user", command.Question)]
+        };
+
+        return (run, new CallModel(run.Id, [..run.Conversation]));
+    }
+
+    public OutgoingMessages Handle(ModelReplied reply)
+    {
+        Turns++;
+
+        if (reply.Answer is not null)
+        {
+            Conversation.Add(new ChatMessage("assistant", reply.Answer));
+            MarkCompleted();
+            return [new AgentAnswered(Id, reply.Answer, Turns)];
+        }
+
+        if (Turns >= MaxTurns)
+        {
+            MarkCompleted();
+            return [new AgentGaveUp(Id, Turns)];
+        }
+
+        // Run the tools the model asked for, all at once; ask first for the ones that need it
+        var messages = new OutgoingMessages();
+        foreach (var call in reply.ToolCalls)
+        {
+            Conversation.Add(new ChatMessage("assistant", $"call {call.Tool}({call.Argument})"));
+            Pending.Add(call.CallId);
+
+            if (NeedApproval.Contains(call.Tool))
+            {
+                AwaitingApproval.Add(call);
+                messages.Add(new ApprovalNeeded(Id, call));
+                messages.Add(new ToolApprovalTimedOut(Id, call.CallId));
+            }
+            else
+            {
+                messages.Add(new RunTool(Id, call));
+            }
+        }
+
+        return messages;
+    }
+
+    public object? Handle(ToolApproval approval)
+    {
+        var call = AwaitingApproval.FirstOrDefault(x => x.CallId == approval.CallId);
+        if (call is null) return null;
+
+        AwaitingApproval.Remove(call);
+        return approval.Approved ? new RunTool(Id, call) : record(call.CallId, "The user declined this action");
+    }
+
+    public CallModel? Handle(ToolApprovalTimedOut timedOut)
+    {
+        var call = AwaitingApproval.FirstOrDefault(x => x.CallId == timedOut.CallId);
+        if (call is null) return null;
+
+        AwaitingApproval.Remove(call);
+        return record(call.CallId, "Nobody approved this action in time");
+    }
+
+    public CallModel? Handle(ToolFinished finished) => record(finished.CallId, finished.Result);
+
+    // A tool that failed after its retries is an observation for the model, not the end of the run
+    public CallModel? Compensate(RunTool failed, ExceptionInfo ex) => record(failed.Call.CallId, $"The tool failed: {ex.Message}");
+
+    // Go round again once every tool call of this turn has a result
+    private CallModel? record(string callId, string result)
+    {
+        if (!Pending.Remove(callId)) return null;
+
+        Conversation.Add(new ChatMessage("tool", $"{callId}: {result}"));
+        return Pending.Count == 0 ? new CallModel(Id, [..Conversation]) : null;
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/SagaWorkflows/AgentRun.cs#L40-L139' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_agent_loop_saga' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+* **The loop is messages.** `CallModel` goes to the handler that calls the model, and its `ModelReplied` comes back to
+  the saga. Each turn is one round trip, and the conversation is a property of the saga that any UI can read at any
+  time. A crash between turns loses nothing, because the conversation so far was saved with the last turn.
+* **Parallel tool calls.** When the model asks for several tools at once, the saga sends a `RunTool` for each and keeps
+  their call ids in `Pending`. That's the same fan-in as the backup, so `ToolFinished` goes through the same
+  partitioned queues in the setup.
+* **Approval with a timeout.** A tool in `NeedApproval` isn't run right away. The saga asks a person with
+  `ApprovalNeeded` and schedules a `ToolApprovalTimedOut`. Whichever comes first wins, and the other one finds the call
+  gone from `AwaitingApproval` and does nothing.
+* **A failed tool is an observation.** `Compensate(RunTool, ExceptionInfo)` catches a tool that failed after its
+  retries and records the failure in the conversation as that tool's result. The model sees "the tool failed" and
+  decides what to do about it. The run doesn't end.
+* **A limit on turns.** `MaxTurns` stops a model that keeps asking for tools and never answers.
+
+::: tip
+This version owns the whole loop and talks to the model through its own small interface. To build the same thing on
+Microsoft.Extensions.AI's `IChatClient`, see [Durable AI Agents](/guide/ai-agents). The
+[patterns page](/guide/durability/saga-patterns#an-agent-loop) has more on this one.
+:::
+
+## One more pattern
+
+[Polling with backoff](/guide/durability/saga-patterns#polling-with-backoff) asks a slow system until a job is done,
+waiting longer each time. It's a self-scheduling timeout like the billing loop, or no saga at all, with a
+`ScheduleRetry` error policy. The test below uses it.
 
 ## Testing it
 
-<!-- Jeremy to review -->
 Most of a saga's methods are pure functions, so plenty of saga tests need no host at all: create the saga, call
-`Handle`, check its state and what it returned.
+`Handle`, check its state and what it returned. Here are two for the manager's answer in the order approval:
+
+<!-- snippet: sample_testing_a_saga_without_a_host -->
+<a id='snippet-sample_testing_a_saga_without_a_host'></a>
+```cs
+[Fact]
+public void an_approved_order_goes_on_to_payment()
+{
+    // No host, no database: a saga is an object, and its methods return the messages to send
+    var order = new Order
+    {
+        Id = Guid.NewGuid(), Item = "Cars", Quantity = 10, TotalCost = 150_000m,
+        Stage = "Waiting for approval"
+    };
+
+    var messages = order.Handle(new ManagerDecision(order.Id, true, "Marge"));
+
+    order.Stage.ShouldBe("Processing payment");
+    messages.ShouldHaveSingleItem()
+        .ShouldBe(new ProcessPayment(order.Id, "Cars", 10, 150_000m));
+}
+
+[Fact]
+public void a_rejected_order_is_closed_and_the_customer_is_told()
+{
+    var order = new Order { Id = Guid.NewGuid(), Stage = "Waiting for approval" };
+
+    var messages = order.Handle(new ManagerDecision(order.Id, false, "Marge"));
+
+    order.IsCompleted().ShouldBeTrue();
+    order.Processed.ShouldBe(false);
+    messages.ShouldHaveSingleItem()
+        .ShouldBe(new NotifyCustomer(order.Id, "Order was rejected by approver"));
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Sagas/order_saga_without_a_host.cs#L9-L41' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_testing_a_saga_without_a_host' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 For the rest, run the real thing with a [tracked session](/guide/testing): send a message, and wait for everything it
 set off, across every queue, to finish. A saga with timers needs one more thing, which is time. A tracked session can
@@ -763,10 +969,79 @@ cover the compensation features as Given / When / Then.
 
 ## Seeing the flow
 
-<!-- Jeremy to review -->
 A saga's steps are spread across its methods, so it helps to see them drawn. `dotnet run -- saga-flow` draws every saga
 in the application as a Mermaid diagram: each message in, the method that handles it, and what it sends, schedules or
-compensates. See [Drawing a Saga's Flow](/guide/durability/sagas#drawing-a-sagas-flow).
+compensates. Here's what it draws for the order approval:
+
+```mermaid
+flowchart TD
+    %% The flow of Order, drawn by Wolverine from its saga metadata
+    msg_PlaceOrder(["PlaceOrder"])
+    msg_ApprovalTimedOut{{"ApprovalTimedOut"}}
+    msg_CancelOrder(["CancelOrder"])
+    msg_InventoryChecked(["InventoryChecked"])
+    msg_InventoryUpdated(["InventoryUpdated"])
+    msg_ManagerComment(["ManagerComment"])
+    msg_ManagerDecision(["ManagerDecision"])
+    msg_PaymentProcessed(["PaymentProcessed"])
+    msg_NotifyCustomer(["NotifyCustomer"])
+    msg_ReserveInventory(["ReserveInventory"])
+    msg_UpdateInventory(["UpdateInventory"])
+    subgraph saga_Order["Order"]
+        Start_PlaceOrder["Start(PlaceOrder)"]
+        Handle_ApprovalTimedOut["Handle(ApprovalTimedOut)"]
+        Handle_CancelOrder["Handle(CancelOrder)"]
+        NotFound_CancelOrder["NotFound(CancelOrder)"]
+        Handle_InventoryChecked["Handle(InventoryChecked)"]
+        Handle_InventoryUpdated["Handle(InventoryUpdated)"]
+        Handle_ManagerComment["Handle(ManagerComment)"]
+        Handle_ManagerDecision["Handle(ManagerDecision)"]
+        Handle_PaymentProcessed["Handle(PaymentProcessed)"]
+        Compensate_UpdateInventory_1["Compensate(UpdateInventory, Exception)"]
+    end
+    dropped["logged and dropped"]
+    runtime["more messages, decided at run time"]
+    msg_PlaceOrder --> Start_PlaceOrder
+    Start_PlaceOrder --> msg_NotifyCustomer
+    Start_PlaceOrder --> msg_ReserveInventory
+    msg_ApprovalTimedOut --> Handle_ApprovalTimedOut
+    Handle_ApprovalTimedOut -.-> runtime
+    msg_CancelOrder --> Handle_CancelOrder
+    Handle_CancelOrder -.-> runtime
+    msg_CancelOrder -.->|"no saga, or completed"| NotFound_CancelOrder
+    NotFound_CancelOrder --> msg_NotifyCustomer
+    msg_InventoryChecked --> Handle_InventoryChecked
+    Handle_InventoryChecked -.-> runtime
+    msg_InventoryUpdated --> Handle_InventoryUpdated
+    Handle_InventoryUpdated -.-> runtime
+    msg_ManagerComment -.->|"no saga, or completed"| dropped
+    msg_ManagerComment --> Handle_ManagerComment
+    msg_ManagerDecision -.->|"no saga, or completed"| dropped
+    msg_ManagerDecision --> Handle_ManagerDecision
+    Handle_ManagerDecision -.-> runtime
+    msg_PaymentProcessed --> Handle_PaymentProcessed
+    Handle_PaymentProcessed --> msg_UpdateInventory
+    msg_UpdateInventory -.->|"fails"| Compensate_UpdateInventory_1
+    Compensate_UpdateInventory_1 -.-> runtime
+    subgraph legend["Legend"]
+        legend_text["Rounded: a message<br/>Hexagon: a message scheduled for later, such as a timeout<br/>Rectangle: a method of the saga<br/>Dashed: scheduled, a failure, or a message that finds no saga or a completed one<br/>A timeout that finds no saga, or a completed one, is dropped<br/>Messages a method sends through IMessageBus, rather than returns, are shown only when it declares them with [Sends] or [Schedules]"]
+    end
+    classDef message fill:#e8f1fb,stroke:#3b78c2,color:#10243e
+    classDef timeout fill:#fff4dd,stroke:#c98a00,color:#3d2a00
+    classDef event fill:#ffe2c6,stroke:#d9731a,color:#3d1f00
+    classDef method fill:#f4f4f4,stroke:#6b6b6b,color:#1c1c1c
+    classDef compensate fill:#fde8e8,stroke:#c53030,color:#3d0d0d
+    classDef legend fill:#ffffff,stroke:#b0b0b0,color:#333333
+    class msg_PlaceOrder,msg_CancelOrder,msg_InventoryChecked,msg_InventoryUpdated,msg_ManagerComment,msg_ManagerDecision,msg_PaymentProcessed,msg_NotifyCustomer,msg_ReserveInventory,msg_UpdateInventory message
+    class msg_ApprovalTimedOut timeout
+    class Start_PlaceOrder,Handle_ApprovalTimedOut,Handle_CancelOrder,NotFound_CancelOrder,Handle_InventoryChecked,Handle_InventoryUpdated,Handle_ManagerComment,Handle_ManagerDecision,Handle_PaymentProcessed method
+    class Compensate_UpdateInventory_1 compensate
+    class legend_text legend
+```
+
+A method that returns `OutgoingMessages` decides what to send as it runs, so the diagram shows it as "more messages,
+decided at run time". A method with a message in its return type, like `Handle(PaymentProcessed)`, gets its arrow drawn.
+See [Drawing a Saga's Flow](/guide/durability/sagas#drawing-a-sagas-flow).
 
 ## Where to go next
 

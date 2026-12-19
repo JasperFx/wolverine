@@ -13,10 +13,10 @@ Wolverine is well suited for a "Vertical Slice Architecture" approach where, to 
 generally try to organize code by feature or use case rather than by horizontal technical layering. Most of the content
 about "Vertical Slice Architecture" practices in the .NET ecosystem involve the MediatR framework. It's important
 to note that while you can use [Wolverine as "just" a mediator tool](/tutorials/mediator) and a drop in replacement for MediatR,
-we feel that you'll achieve better results, more testable code, and far simpler code over all by instead leaning into Wolverine capabilities.
+we feel that you'll achieve better results, more testable code, and far simpler code overall by instead leaning into Wolverine capabilities.
 
 ::: tip
-See [Wolverine for MediatR User](/introduction/from-mediatr) for more information about moving from MediatR to Wolverine. 
+See [Wolverine for MediatR Users](/introduction/from-mediatr) for more information about moving from MediatR to Wolverine. 
 :::
 
 ## Wolverine's Philosophy toward Vertical Slice Architecture
@@ -98,57 +98,65 @@ Do utilize Wolverine's
 
 Let's just jump into a couple simple examples. First, let's say you're building a message handler that processes a `PlaceOrder`
 command. With this example, I'm going to use [Marten](/guide/durability/marten/) for object persistence, but it's just not that different with Wolverine's 
-[EF Core](/guide/durability/efcore/) or [RavenDb](/guide/durability/ravendb) integration. 
+[EF Core](/guide/durability/efcore/), [Polecat](/guide/durability/polecat/), [Fisher](/guide/durability/fisher/), [RavenDb](/guide/durability/ravendb) or [CosmosDb](/guide/durability/cosmosdb) integrations.
 
 I'll do that in a single C# file named `PlaceOrder.cs`:
 
-```csharp
+<!-- snippet: sample_vsa_place_order_types -->
+<a id='snippet-sample_vsa_place_order_types'></a>
+```cs
 public record PlaceOrder(string OrderId, string CustomerId, decimal Amount)
 {
     public class Validator : AbstractValidator<PlaceOrder>
     {
         public Validator()
         {
-            RuleFor(x => x.OrderId).NotNull();
-            RuleFor(x => x.CustomerId).NotNull();
-            RuleFor(x => x.Amount).NotNull();
+            RuleFor(x => x.OrderId).NotEmpty();
+            RuleFor(x => x.CustomerId).NotEmpty();
+            RuleFor(x => x.Amount).GreaterThan(0);
         }
     }
 }
 
 public class Order
 {
-    public string Id { get; set; }
-    public string CustomerId { get; set; }
+    public string Id { get; set; } = null!;
+    public string CustomerId { get; set; } = null!;
     public decimal Amount { get; set; }
     public bool HasShipped { get; set; }
 }
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L59-L80' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_place_order_types' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
+<!-- snippet: sample_vsa_place_order_transaction_script -->
+<a id='snippet-sample_vsa_place_order_transaction_script'></a>
+```cs
 public static class PlaceOrderHandler
 {
     // Transaction Script style
     // I'm assuming the usage of transactional middleware
     // to actually call IDocumentSession.SaveChangesAsync()
-    public static void Handle(
-        PlaceOrder command, 
-        IDocumentSession session)
+    public static void Handle(PlaceOrder command, IDocumentSession session)
     {
         var order = new Order
         {
-            Id = command.OrderId, 
-            CustomerId = command.CustomerId, 
+            Id = command.OrderId,
+            CustomerId = command.CustomerId,
             Amount = command.Amount
         };
-        
+
         session.Store(order);
     }
 }
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L10-L28' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_place_order_transaction_script' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 For the first pass, I'm using a very simple [transaction script](https://martinfowler.com/eaaCatalog/transactionScript.html) approach that
 just mixes in the Marten `IDocumentSession` (basically the equivalent to an EF Core `DbContext`) right in the behavioral code. For very
 simplistic cases, this is probably just fine, especially if the interfaces for the infrastructure are easily "mockable" to substitute
-out in isolated, solitary unit tests. Or if you happen to be using infrastructure like [Marten](https://martendb.io) that has is relatively
+out in isolated, solitary unit tests. Or if you happen to be using infrastructure like [Marten](https://martendb.io) that is relatively
 friendly to "sociable" integration testing. 
 
 ::: tip
@@ -158,7 +166,8 @@ See [Martin Fowler's Unit Test](https://martinfowler.com/bliki/UnitTest.html) wr
 A couple other things to note about the code sample above:
 
 * You'll notice that the method is synchronous and doesn't call into `IDocumentSession.SaveChangesAsync()` to commit the implied unit of work.
-  I'm assuming that's happening by utilizing Wolverine's [transactional middleware](/guide/durability/marten/transactional-middleware) approach that happily works for Marten, EF Core, and RavenDb at the time of this writing.
+  I'm assuming that's happening by utilizing Wolverine's [transactional middleware](/guide/durability/marten/transactional-middleware) approach that works for every persistence
+  tool Wolverine integrates with.
 * There's a Fluent Validation validator up there, but I didn't directly use it, because I'm assuming the usage of the [Fluent Validation middleware package](/guide/handlers/fluent-validation)
   that comes in a Wolverine extension Nuget.
 * I didn't utilize any kind of repository abstraction around the raw Marten `IDocumentSession`. Much more on this below, but my value
@@ -168,15 +177,17 @@ A "transaction script" style isn't going to be applicable in every case, so let'
 from Marten and make it a ["pure function"](https://en.wikipedia.org/wiki/Pure_function) that's a little easier to get into a unit test by leveraging some of Wolverine's 
 "special sauce":
 
-```csharp
+<!-- snippet: sample_vsa_place_order_pure_function -->
+<a id='snippet-sample_vsa_place_order_pure_function'></a>
+```cs
 public static class PlaceOrderHandler
 {
     public static Insert<Order> Handle(PlaceOrder command)
     {
         var order = new Order
         {
-            Id = command.OrderId, 
-            CustomerId = command.CustomerId, 
+            Id = command.OrderId,
+            CustomerId = command.CustomerId,
             Amount = command.Amount
         };
 
@@ -184,25 +195,31 @@ public static class PlaceOrderHandler
     }
 }
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L82-L97' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_place_order_pure_function' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 The `Insert<T>` is one of Wolverine's [Storage Side Effect types](/guide/handlers/side-effects.html#storage-side-effects) that can help you specify persistence actions as side
 effects from message or HTTP endpoint handlers without actually having to couple the handler or HTTP endpoint methods to
 persistence tooling or even their abstractions. With this being a "pure function", we can walk right up to it and test its
 functionality with a simple little unit test like so (using [xUnit.Net](https://xunit.net/)):
 
-```csharp
-    [Fact]
-    public void handling_place_order_creates_new_order()
-    {
-        // Look Ma, no mocks anywhere in sight!
-        var command = new PlaceOrder("111", "222", 100.23M);
-        var action = PlaceOrderHandler.Handle(command);
-        
-        action.Entity.Id.ShouldBe(command.OrderId);
-        action.Entity.CustomerId.ShouldBe(command.CustomerId);
-        action.Entity.Amount.ShouldBe(command.Amount);
-    }
+<!-- snippet: sample_vsa_unit_test -->
+<a id='snippet-sample_vsa_unit_test'></a>
+```cs
+[Fact]
+public void handling_place_order_creates_new_order()
+{
+    // Look Ma, no mocks anywhere in sight!
+    var command = new PlaceOrder("111", "222", 100.23M);
+    var action = PlaceOrderHandler.Handle(command);
+
+    action.Entity.Id.ShouldBe(command.OrderId);
+    action.Entity.CustomerId.ShouldBe(command.CustomerId);
+    action.Entity.Amount.ShouldBe(command.Amount);
+}
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/vertical_slices_tutorial.cs#L22-L34' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_unit_test' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 If you'll notice, we didn't use any further database abstractions, we didn't create umpteen separate Clean/Onion Architecture
 projects for each and every technical layer, and we also didn't use any mock objects whatsoever to test the code. We just walked right up
@@ -214,35 +231,45 @@ has already been shipped. Otherwise, we should delete the order and publish a `O
 in the system or to notify other, external systems. Again, starting with a transaction script approach *first*, we could
 have this code:
 
-```csharp
+<!-- snippet: sample_vsa_cancel_order_messages -->
+<a id='snippet-sample_vsa_cancel_order_messages'></a>
+```cs
 public record CancelOrder(string OrderId);
 
 public record OrderCancelled(string OrderId);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L117-L121' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_cancel_order_messages' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
+<!-- snippet: sample_vsa_cancel_order_transaction_script -->
+<a id='snippet-sample_vsa_cancel_order_transaction_script'></a>
+```cs
 public static class CancelOrderHandler
 {
     public static async Task Handle(
-        CancelOrder command, 
-        IDocumentSession session, 
+        CancelOrder command,
+        IDocumentSession session,
         IMessageBus messageBus,
         CancellationToken token)
     {
         var order = await session.LoadAsync<Order>(command.OrderId, token);
-        
+
         // You should probably log something at the least here
         if (order == null) return;
-        
+
         if (order.HasShipped) return;
-        
+
         // Maybe it's a soft delete here?
         session.Delete(order);
-        
+
         // Publish a domain event to let other things in the system know to
         // take actions to stop shipping, inventory, who knows what
         await messageBus.PublishAsync(new OrderCancelled(command.OrderId));
     }
 }
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L30-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_cancel_order_transaction_script' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 Now, to hook this up to HTTP, we *could* delegate to Wolverine as a mediator tool as
 is common in the .NET ecosystem today, either directly in the `Program` file:
@@ -251,7 +278,7 @@ is common in the .NET ecosystem today, either directly in the `Program` file:
 app.MapPost("/api/orders/cancel", (CancelOrder command, IMessageBus bus, CancellationToken token) => bus.InvokeAsync(command, token));
 ```
 
-But since the `Program` file would get absolutely overrun with a lot of unrelated forwarding calls to Wolverine's `IMessageBus`
+But the `Program` file would get absolutely overrun with a lot of unrelated forwarding calls to Wolverine's `IMessageBus`
 entry point, and the ugliness would be much worse when you remember how much extra code you would add for [OpenAPI metadata](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/openapi/overview).
 There's no kind of automatic discovery for Minimal API like there is for MVC Core (or MediatR or Wolverine itself of course),
 so you might have to resort to extra mechanisms in the same file just to register the Minimal API endpoints or give up 
@@ -259,7 +286,7 @@ and toss in an MVC Core controller just to delegate to Wolverine as a "Mediator"
 
 But wait, there's more! You probably want to give your HTTP API's clients some decent response to explain when and why a 
 request to cancel an order was rejected. The Minimal API `IResult` gives you an easy way to do that, so we *could* 
-have our Wolverine return an `IResult` result something like this:
+have our Wolverine handler return an `IResult` result something like this:
 
 ```csharp
 public static class CancelOrderHandler
@@ -300,17 +327,19 @@ Now, the `IResult` return type by itself is a bit of a "mystery meat" response t
 can't glean any useful OpenAPI metadata from that, so you'd have to chain some extra code behind the call to `MapPost()`
 just to add OpenAPI declarations. That's tedious noise code. 
 
-Let's instead introduce [Wolverine.HTTP endpoints instead](/guide/http/endpoints) and rewrite the cancel order process -- this time with a route
+Let's use [Wolverine.HTTP endpoints](/guide/http/endpoints) instead and rewrite the cancel order process -- this time with a route
 value instead of the request body -- to simplify the code:
 
-```csharp
+<!-- snippet: sample_vsa_cancel_order_endpoint -->
+<a id='snippet-sample_vsa_cancel_order_endpoint'></a>
+```cs
 public static class CancelOrderEndpoint
 {
     public static ProblemDetails Validate(Order order)
     {
         return order.HasShipped
             ? new ProblemDetails { Status = 400, Detail = "Order has already shipped" }
-            
+
             // It's all good, just keep going!
             : WolverineContinue.NoProblems;
     }
@@ -322,6 +351,8 @@ public static class CancelOrderEndpoint
     }
 }
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L123-L141' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_cancel_order_endpoint' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 And there's admittedly a bit to unpack here:
 
@@ -344,10 +375,15 @@ And there's admittedly a bit to unpack here:
   keep your handler/endpoint methods "pure functions" whenever possible, and also to make the code more declarative about the side
   effects that happen as a result of system inputs
 * The `[Entity]` attribute is a [persistence helper](/guide/handlers/persistence.html#automatically-loading-entities-to-method-parameters) in Wolverine. Wolverine
-  is actually generating code using your persistence tooling (Marten in this case, but EF Core and RavenDb are also supported) to load
+  is actually generating code using your persistence tooling (Marten in this case, but all of the other integrations work the same way) to load
   the order using the "id" route argument from Marten's `IDocumentSession` service and passing it into both the main method and
   the `Validate()` method. By default, the `[Entity]` value is considered to be "Required", so if the entity is not found, it will
   stop all other processing and return a 404 status code. No other code is necessary.
+
+::: tip
+Does the same use case have to work for an HTTP request *and* a message from a queue? One class can do both. See
+[One Handler for HTTP and Messages](/tutorials/http-and-messaging).
+:::
 
 Whew, but wait, there's more! Let's say that you've opted to use Wolverine's transactional outbox integration, and for now,
 let's assume that you're just using local queues with this configuration in your `Program` file:
@@ -374,6 +410,11 @@ builder.Services.AddMarten(opts =>
     // to Wolverine in this application
     .IntegrateWithWolverine();
 ```
+
+::: tip
+Whether a local queue should be durable is a decision, not a default. A durable queue survives a crash, and costs a database
+write for every message. If losing a message now and then is fine for some queue, leave it out.
+:::
 
 ::: info
 Wolverine makes no distinction between "events" and "commands". It's all a message to Wolverine. "Event vs command" is 
@@ -424,20 +465,28 @@ public record PlaceOrder(string OrderId, string CustomerId, decimal Amount)
 {
     public class Validator : AbstractValidator<PlaceOrder>
     {
-        public Validator()
-        {
-            RuleFor(x => x.OrderId).NotNull();
-            RuleFor(x => x.CustomerId).NotNull();
-            RuleFor(x => x.Amount).NotNull();
-        }
+        // the validation rules from above
     }
 }
 
 public static class PlaceOrderHandler
 {
-    public static void Handle(
-        PlaceOrder command,
-        IDocumentSession session)
+    public static Insert<Order> Handle(PlaceOrder command)
+    {
+        // same as above
+    }
+}
+```
+
+Or for an HTTP endpoint, just swap out `PlaceOrderHandler` for this:
+
+<!-- snippet: sample_vsa_place_order_endpoint -->
+<a id='snippet-sample_vsa_place_order_endpoint'></a>
+```cs
+public static class PlaceOrderEndpoint
+{
+    [WolverinePost("/api/orders/place")]
+    public static Insert<Order> Post(PlaceOrder command)
     {
         var order = new Order
         {
@@ -446,32 +495,12 @@ public static class PlaceOrderHandler
             Amount = command.Amount
         };
 
-        session.Store(order);
+        return Storage.Insert(order);
     }
 }
 ```
-
-Or for an HTTP endpoint, just swap out `PlaceOrderHandler` for this:
-
-```csharp
-public static class PlaceOrderEndpoint
-{
-    [WolverinePost("/api/orders/place")]
-    public static void Post(
-        PlaceOrder command, 
-        IDocumentSession session)
-    {
-        var order = new Order
-        {
-            Id = command.OrderId, 
-            CustomerId = command.CustomerId, 
-            Amount = command.Amount
-        };
-        
-        session.Store(order);
-    }
-}
-```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/VerticalSlices/Orders.cs#L99-L115' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_vsa_place_order_endpoint' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 We feel like it's much more important and common to need to reason about a single system input at one time than it ever is to 
 need to reason about the entire data access layer or even the entire domain logic layer at one time. To that end the Wolverine
@@ -488,4 +517,13 @@ We admittedly don't have nearly as much to say about using Wolverine on the quer
    that is a very common approach for teams that use ASP.Net MVC Core or Minimal API with MediatR, but we believe that is just
    unnecessary complexity and that will cause you to write more code to satisfy OpenAPI needs
 2. We would probably just use the application's raw persistence tooling directly in `GET` endpoint methods and depend on 
-   integration testing for the query handlers -- maybe through [Alba specifications](https://jasperfx.github.io/alba).
+   integration testing for the query handlers -- maybe through [Alba specifications](https://jasperfx.github.io/alba)
+3. If the query is "give me this one thing by its id", use [`[Entity]`](/guide/handlers/persistence#automatically-loading-entities-to-method-parameters), and return it.
+   A missing entity is a 404 with no code from you
+
+## Next Steps
+
+* [CQRS and Event Sourcing with Marten](/tutorials/cqrs-with-marten) builds a whole service in this style
+* [Railway Programming](/tutorials/railway-programming) goes deeper into `Validate` methods and the other ways to stop early
+* [Modular Monoliths](/tutorials/modular-monolith) is about the boundaries around groups of slices
+* [Event Modeling](/tutorials/event-modeling) starts from the slices themselves, before there is any code

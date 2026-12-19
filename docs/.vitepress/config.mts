@@ -106,6 +106,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                     collapsed: true,
                     items: [                    
                         {text: 'Wolverine as Mediator', link: '/tutorials/mediator'},
+                        {text: 'One Handler for HTTP and Messaging', link: '/tutorials/http-and-messaging'},
                         {text: 'Ping/Pong Messaging', link: '/tutorials/ping-pong'},
                         {text: 'Custom Middleware', link: '/tutorials/middleware'},                                  
                         {text: 'Vertical Slice Architecture', link: '/tutorials/vertical-slice-architecture'},
@@ -118,6 +119,10 @@ const config: UserConfig<DefaultTheme.Config> = {
                         {text: 'Interoperability with Non-Wolverine Systems', link: '/tutorials/interop'},
                         {text: 'Leader Election and Agents', link: '/tutorials/leader-election'},
                         {text: 'Dealing with Concurrency', link:'/tutorials/concurrency'},
+                        {text: 'Actors: One Thing at a Time', link: '/tutorials/actors'},
+                        {text: 'Testing a Critter Stack Application', link: 'https://jasperfx.net/tutorials/testing/'},
+                        {text: 'Wolverine with EF Core, Start to Finish', link: '/tutorials/efcore'},
+                        {text: 'Building a Resilient System', link: '/tutorials/resiliency'},
                         {text: 'Dead Letter Queues', link: '/tutorials/dead-letter-queues'},
                         {text: 'Idempotency in Messaging', link: '/tutorials/idempotency'},
                         {text: 'Multi-Tenancy', link: '/tutorials/multi-tenancy'},
@@ -488,7 +493,13 @@ const config: UserConfig<DefaultTheme.Config> = {
     },
     ignoreDeadLinks: [/^https?:\/\/localhost/, /^https?:\/\//],
     vite: {
-        plugins: [llmstxt()]
+        plugins: [llmstxt()],
+        // mermaid 11.17 imports fastdom, which is CommonJS. The mermaid plugin's own list of
+        // dependencies to pre-bundle predates it, so the dev server would serve it raw and the
+        // browser would fail on its missing default export, leaving every page blank
+        optimizeDeps: {
+            include: ['mermaid > fastdom', 'mermaid > fastdom/extensions/fastdom-promised.js']
+        }
     }
 }
 

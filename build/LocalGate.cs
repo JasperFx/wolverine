@@ -415,6 +415,12 @@ partial class Build
             Frameworks = ["net10.0"]
         },
 
+        // The documentation tutorials' samples: a Marten schema per tutorial, and one SQL Server database of its own
+        new("src/Samples/TutorialSamples/TutorialSamples.csproj", "CITutorialSamples")
+        {
+            Postgres = ServerUse.OwnDatabase, SqlServer = ServerUse.OwnDatabase, Frameworks = ["net10.0"]
+        },
+
         // ─── CIBobcat ───
         new("src/Bobcat/Wolverine.Bobcat.Tests/Wolverine.Bobcat.Tests.csproj", "CIBobcat")
         {

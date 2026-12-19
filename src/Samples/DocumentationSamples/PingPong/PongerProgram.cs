@@ -21,11 +21,7 @@ public class Program
 
         builder.UseWolverine(opts =>
         {
-            // Normally inferred. Said out loud here because the tests run the Pinger and
-            // the Ponger in one process, and the inferred assembly is shared process-wide
-            opts.ApplicationAssembly = typeof(Program).Assembly;
-
-            // Using Wolverine's built in TCP transport
+            // Listen for incoming messages at port 5581
             opts.ListenAtPort(5581);
         });
 

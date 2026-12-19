@@ -32,7 +32,6 @@ stubs out persistence and transports, so these are safe to run in CI or on a lap
 :::
 
 ::: warning Run them in Development <Badge type="tip" text="7.0" />
-<!-- Jeremy to review -->
 Since 7.0, a Wolverine application in the `Production` environment loads pre-generated code instead of compiling it
 at runtime, and a plain `dotnet run` with no `Properties/launchSettings.json` runs in `Production`. Until that code
 has been generated, `describe`, `saga-flow` and `capabilities` stop with a
@@ -61,9 +60,9 @@ dotnet run -- describe
 - **Error Handling** -- a preview of the active message-failure policies
 - **Sending Failure Rules** <Badge type="tip" text="7.2" /> -- the global and per-endpoint
   [sending failure rules](/guide/messaging/sending-error-handling), with what each does on every send attempt
-- **Saga Flows** <Badge type="tip" text="7.0" /> -- each saga's flow as a Mermaid diagram <!-- Jeremy to review -->
-  (only when the application has sagas), and **Stored Messages With Unknown Message Types**
-  <Badge type="tip" text="7.0" /> -- stored messages that no handler or alias recognizes
+- **Saga Flows** <Badge type="tip" text="7.0" /> -- each saga's flow as a Mermaid diagram, only when the application has sagas
+- **Stored Messages With Unknown Message Types** <Badge type="tip" text="7.0" /> -- stored messages that no handler
+  or alias recognizes
 
 The [Command Line Integration](/guide/command-line#describe-a-wolverine-application) guide lists every section.
 
@@ -181,8 +180,9 @@ dotnet run -- storage flush                                     # run one durabi
 
 `storage counts` is the quick "is anything backing up?" check. `replay` marks dead-lettered envelopes as replayable
 so Wolverine picks them up again (optionally filtered to a single exception type), and `release` releases the node
-ownership of every persisted envelope so any running node can recover them. `flush` starts the application, runs one <!-- Jeremy to review -->
-durability pass, prints what it did and exits, for a serverless job; see [From the Command Line](/guide/serverless#from-the-command-line).
+ownership of every persisted envelope so any running node can recover them. `flush` is for serverless and scheduled
+jobs. It starts the application, runs one durability pass, prints what it did, and exits. See
+[From the Command Line](/guide/serverless#from-the-command-line).
 To purge inbox rows already marked `Handled`:
 
 ```bash
@@ -213,7 +213,6 @@ dotnet run -- openapi -d v1 -o swagger.json    # generate a document to a file
 dotnet run -- openapi --route /orders         # only the paths whose template contains "/orders"
 ```
 
-<!-- Jeremy to review -->
 `--route` matches the path template only (case-insensitive, any part of it), not the HTTP method, so it keeps every
 method on the matching paths.
 

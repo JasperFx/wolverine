@@ -25,11 +25,7 @@ public record InventoryChecked(Guid OrderId, bool Success);
 
 public record RequestApproval(Guid OrderId, decimal TotalCost);
 
-// The "external event" / signal: a person answered. Comes in over HTTP (OrderEndpoints.cs). Answers are signals a person
-// sends, so they can arrive after the order is closed: cancelled by the customer, timed out, or already answered. A
-// TimeoutMessage for a closed saga is dropped quietly; [DiscardIfSagaMissing] gives a signal the same treatment, where it
-// says so. Each signal below shows one placement of the policy.
-// [DiscardIfSagaMissing] for ManagerDecision is on the saga's Handle method for it
+// A person answered. Comes in over HTTP
 public record ManagerDecision(Guid OrderId, bool Approved, string Manager);
 
 // A manager's note on the order, marked on the message type itself: late notes are dropped wherever they go
