@@ -98,9 +98,9 @@ internal static class DestinationRecovery
                 logger.LogInformation("Successfully recovered {Count} messages from the inbox for listener {Listener}",
                     claimed.Count, destination);
 
-                // P7 of the 12/20 review: what was claimed, not the page size, so a page partly lost to another node
-                // does not shorten the pass
-                remaining -= claimed.Count;
+                // By the page size, as before: the count the poll saw bounds the pass, and a row lost to another node
+                // is that node's to deliver
+                remaining -= pageSize;
 
                 return new RecoveryPage(pageSize, loaded);
             }, int.MaxValue, settings.ScheduledJobPollingTime, room.Check, token)
