@@ -30,6 +30,9 @@ public class EfCoreEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTrans
     private readonly IMessageDatabase _database = null!;
     private Action? _onDeduplicationClaimCommitted;
 
+    // Changes each time a pooled DbContext is handed out again
+    private readonly DbContextId _contextId;
+
     public EfCoreEnvelopeTransaction(DbContext dbContext, MessageContext messaging, IEnumerable<IDomainEventScraper> scrapers)
     {
         _messaging = messaging;
@@ -57,6 +60,7 @@ public class EfCoreEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTrans
         }
 
         DbContext = dbContext;
+        _contextId = dbContext.ContextId;
     }
 
     // Keep this for backward compatibility w/ existing generated code
@@ -179,12 +183,16 @@ public class EfCoreEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTrans
 
     public ValueTask RollbackAsync()
     {
-        if (DbContext.Database.CurrentTransaction != null)
-        {
-            return new ValueTask(DbContext.Database.CurrentTransaction.RollbackAsync());
-        }
+        var current = DbContext.Database.CurrentTransaction;
+        if (current == null) return ValueTask.CompletedTask;
 
-        return ValueTask.CompletedTask;
+        // MessageContext.ClearAllAsync rolls back once more after a failed handler, when the handler has already let
+        // go of its DbContext. One from a DbContext pool may be serving another message by then, and this would roll
+        // back that message's transaction. Compared after reading the transaction: a context handed out again has its
+        // new id before anyone can begin a transaction on it
+        if (DbContext.ContextId != _contextId) return ValueTask.CompletedTask;
+
+        return new ValueTask(current.RollbackAsync());
     }
 
     // GH-5665: the saga's history row joins the DbContext's open transaction, when there is one. Without one, nothing
