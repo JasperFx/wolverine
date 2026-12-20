@@ -26,7 +26,7 @@ namespace RavenDbTests;
 /// </remarks>
 public class after_commit_runs_after_the_commit
 {
-    private static string generateCode()
+    private static string generateCode(bool withFailureHook = false)
     {
         using var store = new DocumentStore
         {
@@ -46,6 +46,11 @@ public class after_commit_runs_after_the_commit
                 opts.Durability.Mode = DurabilityMode.Solo;
 
                 opts.Policies.AutoApplyTransactions();
+                if (withFailureHook)
+                {
+                    opts.Policies.AddMiddleware<CommitFailureMiddleware>();
+                }
+
                 opts.Discovery.DisableConventionalDiscovery()
                     .IncludeType(typeof(RavenAfterCommitHandler));
             })
@@ -66,9 +71,43 @@ public class after_commit_runs_after_the_commit
     }
 
     [Fact]
+    public void only_the_session_save_is_inside_the_commit_failure_try_block()
+    {
+        var code = generateCode(withFailureHook: true);
+
+        int position(string text)
+        {
+            var index = code.IndexOf(text, StringComparison.Ordinal);
+            index.ShouldBeGreaterThan(-1, $"Missing {text} in the generated handler");
+            return index;
+        }
+
+        new[]
+        {
+            position(".EnlistInOutbox("),
+            position(".Handle("),
+            position(".PostProcess("),
+            position("try"),
+            position(".SaveChangesAsync(cancellation)"),
+            position("catch (Raven.Client.Exceptions.ConcurrencyException "),
+            position(".OnCommitFailedAsync("),
+            position(".FlushOutgoingMessagesAsync("),
+            position(".AfterCommit(")
+        }.ShouldBeInOrder();
+
+        code.LastIndexOf(".SaveChangesAsync(", StringComparison.Ordinal).ShouldBe(position(".SaveChangesAsync("));
+    }
+
+    public class CommitFailureMiddleware
+    {
+        public static Task OnCommitFailedAsync(Raven.Client.Exceptions.ConcurrencyException exception) => Task.CompletedTask;
+    }
+
+    [Fact]
     public void the_after_commit_call_is_emitted_after_the_commit()
     {
         var code = generateCode();
+        code.ShouldNotContain("catch (");
 
         // Searching the emitted CALL form, not the bare name: the handler type name itself contains
         // "AfterCommit", so a bare search matches the type name first and silently compares the wrong

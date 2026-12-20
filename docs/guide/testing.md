@@ -1163,10 +1163,12 @@ The durable side reads the same clock (GH-6181). The scheduled message poller of
 queue, runs a stored message once its time has passed on the registered `TimeProvider`, and the retries Wolverine
 schedules itself (`ScheduleRetry()`, a rate limit's pause) are timed from it too. So under a frozen clock a durable
 scheduled message or scheduled retry waits until the test moves the clock past it, then runs at the next poll, within
-`ScheduledJobPollingTime`. The poller itself still polls in real time, and stale times, expiry and other housekeeping
-stay on the real clock. Recurring schedules compute their occurrences from the registered `TimeProvider` as well, and
-their agents wait on it, so under a frozen clock the next occurrence fires once the test moves the clock past it
-(GH-6185).
+`ScheduledJobPollingTime`. A delay scheduled on the envelope being handled, with `Envelope.ScheduleDelayed()` or
+`Envelope.ScheduleDelay` as a custom error action does before `ReScheduleAsync()`, counts from the registered
+`TimeProvider` as well, and so does the time an inline continuation of `InvokeAsync()` is handed (GH-6758). The poller
+itself still polls in real time, and stale times, expiry and other housekeeping stay on the real clock. Recurring
+schedules compute their occurrences from the registered `TimeProvider` as well, and their agents wait on it, so under a
+frozen clock the next occurrence fires once the test moves the clock past it (GH-6185).
 :::
 
 <!-- Jeremy to review -->

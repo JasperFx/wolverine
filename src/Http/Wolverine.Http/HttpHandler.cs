@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -791,7 +792,7 @@ public abstract partial class HttpHandler
         {
             recordDeduplicationOutcome(context, ClaimOutcome.Mismatched);
             await WriteProblems(StatusCodes.Status422UnprocessableEntity,
-                $"This '{keyName}' was already used for a different request; send a new key for a new request",
+                string.Format(CultureInfo.InvariantCulture, ProblemDetailsConstants.IdempotencyKeyReusedDetail, keyName),
                 context, null).ConfigureAwait(false);
             return;
         }
@@ -800,8 +801,8 @@ public abstract partial class HttpHandler
         {
             recordDeduplicationOutcome(context, ClaimOutcome.InProgress);
             await WriteProblems(StatusCodes.Status409Conflict,
-                $"A request with this '{keyName}' is still being processed; retry later", context, null)
-                .ConfigureAwait(false);
+                string.Format(CultureInfo.InvariantCulture, ProblemDetailsConstants.IdempotencyKeyInProgressDetail, keyName),
+                context, null).ConfigureAwait(false);
             return;
         }
 
@@ -1245,7 +1246,7 @@ public abstract partial class HttpHandler
             await Results.Problem(new()
             {
                 Type = $"https://httpstatuses.com/{e.StatusCode}",
-                Title = "Request body could not be read",
+                Title = ProblemDetailsConstants.RequestBodyNotReadTitle,
                 Status = e.StatusCode,
                 Detail = WolverineErrorReference.MessageForClients(e),
                 Instance = context.Request.Path
@@ -1269,19 +1270,28 @@ public abstract partial class HttpHandler
                 // GH-6619. A 422 by default: the request was understood, its body could not be processed. Query
                 // string, header and route values that do not parse stay a 400
                 var status = _options.InvalidRequestBodyStatusCode;
-                await Results.Problem(new()
+                var details = new ProblemDetails
                 {
                     Type = $"https://httpstatuses.com/{status}",
-                    Title = "Invalid JSON format",
+                    Title = ProblemDetailsConstants.InvalidJsonFormatTitle,
                     Status = status,
                     Detail = WolverineErrorReference.MessageForClients(jsonException),
                     Instance = context.Request.Path,
                     Extensions =
                     {
-                        { "lineNumber", jsonException.LineNumber ?? 0 },
-                        { "bytePositionInLine", jsonException.BytePositionInLine ?? 0 }
+                        { ProblemDetailsConstants.LineNumberExtension, jsonException.LineNumber ?? 0 },
+                        { ProblemDetailsConstants.BytePositionInLineExtension, jsonException.BytePositionInLine ?? 0 }
                     }
-                }).ExecuteAsync(context);
+                };
+
+                // GH-6745. A JsonException a custom converter throws has its own message without the path, but
+                // System.Text.Json still sets Path on it
+                if (jsonException.Path != null)
+                {
+                    details.Extensions[ProblemDetailsConstants.PathExtension] = jsonException.Path;
+                }
+
+                await Results.Problem(details).ExecuteAsync(context);
             }
             else
             {
@@ -1343,7 +1353,7 @@ public abstract partial class HttpHandler
         await Results.Problem(new()
         {
             Type = $"https://httpstatuses.com/{status}",
-            Title = "Request body is required",
+            Title = ProblemDetailsConstants.RequestBodyRequiredTitle,
             Status = status,
             Detail = $"The request body for {typeof(T).NameInCode()} is required, and was JSON null.",
             Instance = context.Request.Path
@@ -1438,12 +1448,13 @@ public abstract partial class HttpHandler
         var details = new ProblemDetails
         {
             Status = 400,
-            Title = "Invalid query string value",
+            Title = ProblemDetailsConstants.InvalidQueryStringValueTitle,
             Detail =
                 $"Query string parameter '{parameterName}' has the value '{rawValue}' which cannot be parsed to the expected type {expectedType}"
         };
 
-        details.Extensions["parameter"] = parameterName;
+        details.Extensions[ProblemDetailsConstants.ParameterExtension] = parameterName;
+        details.Extensions[ProblemDetailsConstants.ValueExtension] = rawValue;
 
         return Results.Problem(details).ExecuteAsync(context);
     }
@@ -1460,12 +1471,13 @@ public abstract partial class HttpHandler
         var details = new ProblemDetails
         {
             Status = 400,
-            Title = "Invalid header value",
+            Title = ProblemDetailsConstants.InvalidHeaderValueTitle,
             Detail =
                 $"Header '{headerName}' has the value '{rawValue}' which cannot be parsed to the expected type {expectedType}"
         };
 
-        details.Extensions["header"] = headerName;
+        details.Extensions[ProblemDetailsConstants.HeaderExtension] = headerName;
+        details.Extensions[ProblemDetailsConstants.ValueExtension] = rawValue;
 
         return Results.Problem(details).ExecuteAsync(context);
     }

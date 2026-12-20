@@ -153,7 +153,7 @@ public partial class Envelope : IHasTenantId
             _scheduleDelay = value;
             if (value != null)
             {
-                ScheduledTime = DateTimeOffset.UtcNow.Add(value.Value);
+                ScheduledTime = applicationNow().Add(value.Value);
             }
         }
         get => _scheduleDelay;
@@ -585,7 +585,7 @@ public partial class Envelope : IHasTenantId
     /// <returns></returns>
     public Envelope ScheduleDelayed(TimeSpan delay)
     {
-        ScheduledTime = DateTimeOffset.UtcNow.Add(delay);
+        ScheduledTime = applicationNow().Add(delay);
         return this;
     }
     

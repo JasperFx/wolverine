@@ -104,7 +104,8 @@ await host.Scenario(x =>
 A JSON request body that cannot be read as the endpoint's request type is answered with **422 Unprocessable Entity**
 and a ProblemDetails body. That covers a malformed body, an empty one, a wrong-typed one such as `"abc"` for a `decimal`
 member, and the JSON literal `null` for a required body. A malformed or wrong-typed body's problem is titled
-`Invalid JSON format` and carries the `lineNumber` and `bytePositionInLine` the parser stopped at:
+`Invalid JSON format` and carries the `lineNumber` and `bytePositionInLine` the parser stopped at, and the JSON
+`path` it was reading, even when a custom `JsonConverter` throws a `JsonException` with its own message:
 
 ```json
 {
@@ -114,9 +115,13 @@ member, and the JSON literal `null` for a required body. A malformed or wrong-ty
   "detail": "The JSON value could not be converted to PlaceOrder. Path: $.total | LineNumber: 0 | BytePositionInLine: 31.",
   "instance": "/orders",
   "lineNumber": 0,
-  "bytePositionInLine": 31
+  "bytePositionInLine": 31,
+  "path": "$.total"
 }
 ```
+
+`ProblemDetailsConstants` holds the titles and extension names of the problems Wolverine writes for a request it
+cannot bind, for an application that maps them to its own error shape.
 
 The OpenAPI description of every endpoint that reads a JSON body lists that 422 as `application/problem+json`, unless
 the endpoint already declares a 422 itself. The same holds in a Native AOT application; see
