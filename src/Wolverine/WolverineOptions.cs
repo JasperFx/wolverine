@@ -351,7 +351,9 @@ public sealed partial class WolverineOptions
         // Pre-generated code is compiled by the application's own project, so its compiler settings decide there.
         CodeGeneration.UseRuntimeAsync = true;
 #endif
-        CodeGeneration.Sources.Add(new NowTimeVariableSource());
+        // GH-6739: the built-in 'now' argument reads the registered TimeProvider, where JasperFx's NowTimeVariableSource
+        // read DateTimeOffset.UtcNow
+        CodeGeneration.Sources.Add(new Runtime.Handlers.ApplicationClockVariableSource());
         CodeGeneration.Sources.Add(new TenantIdSource());
         CodeGeneration.Sources.Add(new Runtime.Batching.BatchContextVariableSource());
 
