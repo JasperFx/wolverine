@@ -278,7 +278,8 @@ internal class TracingExecutor : IExecutor
             await context.ResetForInlineRetryAsync().ConfigureAwait(false);
 
             return await retry
-                .ExecuteInlineAsync(context, context.Runtime, DateTimeOffset.UtcNow, Activity.Current, cancellation)
+                .ExecuteInlineAsync(context, context.Runtime, context.Runtime.DurabilitySettings.Clock.GetUtcNow(),
+                    Activity.Current, cancellation)
                 .ConfigureAwait(false);
         }
     }
