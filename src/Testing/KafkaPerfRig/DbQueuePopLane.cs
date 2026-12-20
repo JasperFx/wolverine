@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
 using IntegrationTests;
+using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Data.SqlClient;
@@ -21,6 +22,7 @@ using Wolverine.SqlServer;
 using Wolverine.SqlServer.Transport;
 using Wolverine.Tracking;
 using Wolverine.Transports;
+using Wolverine.Util;
 
 namespace KafkaPerfRig;
 
@@ -55,6 +57,14 @@ namespace KafkaPerfRig;
 /// between rounds keeps them, deleting only what the pops themselves inserted. Without it the inbox starts every
 /// round empty, which hides any cost that grows with the inbox.
 /// </para>
+///
+/// <para>
+/// GH-6777. <c>RIG_LISTENER_DRAIN</c> (default 0) adds one end-to-end cell after the rounds,
+/// <c>listener_drain_msgs_per_s</c>: that many messages are put in the queue, then a real durable listener with a
+/// trivial handler, <c>MaximumMessagesToReceive</c> 20 and a one-hour polling interval drains them, timed from the
+/// first message handled to the last. The pop cells call the pop directly, so they cannot see how the listener paces
+/// its polls; this one can.
+/// </para>
 /// </summary>
 public static class DbQueuePopLane
 {
@@ -68,6 +78,7 @@ public static class DbQueuePopLane
         var emptyPops = envInt("RIG_EMPTY_POPS", 200);
         var drainMessages = envInt("RIG_DRAIN_MESSAGES", 5000);
         var inboxSeed = envInt("RIG_INBOX_SEED", 0);
+        var listenerDrain = envInt("RIG_LISTENER_DRAIN", 0);
         var schema = Environment.GetEnvironmentVariable("RIG_POP_SCHEMA") ?? (store == "oracle" ? "RIG_POP" : "rig_pop");
 
         using var host = await RigHost.CreateDefaultBuilder()
@@ -78,30 +89,7 @@ public static class DbQueuePopLane
                 opts.ApplicationAssembly = typeof(LocalRigHandlers).Assembly;
 
                 // Declare the queue without a listener: the lane pops it directly
-                if (store == "mysql")
-                {
-                    opts.UseMySqlPersistenceAndTransport(Servers.MySqlConnectionString, schema,
-                        transportSchema: schema);
-                    opts.PublishMessage<PopProbe>().ToMySqlQueue(QueueName);
-                }
-                else if (store == "oracle")
-                {
-                    // In Oracle a schema is a user; the queue tables go to the transport's WOLVERINE_QUEUES
-                    opts.PersistMessagesWithOracle(Servers.OracleConnectionString, schema).EnableMessageTransport();
-                    opts.PublishMessage<PopProbe>().ToOracleQueue(QueueName);
-                }
-                else if (store == "sqlserver")
-                {
-                    opts.UseSqlServerPersistenceAndTransport(Servers.SqlServerConnectionString, schema)
-                        .AutoProvision();
-                    opts.PublishMessage<PopProbe>().ToSqlServerQueue(QueueName);
-                }
-                else
-                {
-                    opts.UsePostgresqlPersistenceAndTransport(Servers.PostgresConnectionString, schema,
-                        transportSchema: schema);
-                    opts.PublishMessage<PopProbe>().ToPostgresqlQueue(QueueName);
-                }
+                configureStore(opts, store, schema);
             }).StartAsync();
 
         var runtime = host.GetRuntime();
@@ -188,6 +176,15 @@ public static class DbQueuePopLane
             await popper.ResetAsync();
         }
 
+        double? listenerDrainRate = null;
+        if (listenerDrain > 0)
+        {
+            await popper.ResetAsync();
+            listenerDrainRate = await listenerDrainAsync(store, schema, popper, listenerDrain);
+            Console.WriteLine($"[rig] listener drain: {listenerDrainRate:N0} msg/s over {listenerDrain} messages");
+            await popper.ResetAsync();
+        }
+
         var summary = new Dictionary<string, object>
         {
             ["store"] = store,
@@ -198,6 +195,7 @@ public static class DbQueuePopLane
             ["batch_pop_ms"] = describe(batchPop),
             ["drain_msgs_per_s"] = describe(drainRate)
         };
+        if (listenerDrainRate.HasValue) summary["listener_drain_msgs_per_s"] = Math.Round(listenerDrainRate.Value, 1);
 
         Directory.CreateDirectory(cfg.OutDir);
         var json = JsonSerializer.Serialize(summary, new JsonSerializerOptions { WriteIndented = true });
@@ -207,8 +205,102 @@ public static class DbQueuePopLane
         await host.StopAsync();
     }
 
-    private sealed record Popper(int BatchSize, string Address, Func<int, Task<int>> PopAsync, Func<int, Task> FillAsync,
-        Func<Task> PurgeQueueAsync, Func<Task> ResetAsync);
+    private static async Task<double> listenerDrainAsync(string store, string schema, Popper popper, int count)
+    {
+        var body = "{}"u8.ToArray();
+        var messageType = typeof(PopProbe).ToMessageTypeName();
+        for (var i = 0; i < count; i++)
+        {
+            await popper.SendAsync(new Envelope
+            {
+                Id = Guid.NewGuid(),
+                MessageType = messageType,
+                ContentType = "application/json",
+                Data = body
+            });
+        }
+
+        PopProbeHandler.Reset();
+
+        using var listener = await RigHost.CreateDefaultBuilder()
+            .ConfigureLogging(logging => logging.SetMinimumLevel(LogLevel.Warning))
+            .UseWolverine(opts =>
+            {
+                opts.Durability.Mode = DurabilityMode.Solo;
+                opts.ApplicationAssembly = typeof(LocalRigHandlers).Assembly;
+                configureStore(opts, store, schema);
+
+                // Nothing but the drain itself brings on the next poll
+                switch (store)
+                {
+                    case "mysql":
+                        opts.ListenToMySqlQueue(QueueName).UseDurableInbox().MaximumMessagesToReceive(20)
+                            .PollingInterval(1.Hours());
+                        break;
+                    case "oracle":
+                        opts.ListenToOracleQueue(QueueName).UseDurableInbox().MaximumMessagesToReceive(20)
+                            .PollingInterval(1.Hours());
+                        break;
+                    case "sqlserver":
+                        opts.ListenToSqlServerQueue(QueueName).UseDurableInbox().MaximumMessagesToReceive(20)
+                            .PollingInterval(1.Hours());
+                        break;
+                    default:
+                        opts.ListenToPostgresqlQueue(QueueName).UseDurableInbox().MaximumMessagesToReceive(20)
+                            .PollingInterval(1.Hours());
+                        break;
+                }
+            }).StartAsync();
+
+        var deadline = Stopwatch.GetTimestamp();
+        while (PopProbeHandler.Count < count)
+        {
+            if (Stopwatch.GetElapsedTime(deadline) > TimeSpan.FromMinutes(10))
+            {
+                throw new TimeoutException($"The listener handled {PopProbeHandler.Count} of {count}");
+            }
+
+            await Task.Delay(20);
+        }
+
+        await listener.StopAsync();
+
+        return (count - 1) / Stopwatch.GetElapsedTime(PopProbeHandler.First, PopProbeHandler.Last).TotalSeconds;
+    }
+
+    private static void configureStore(WolverineOptions opts, string store, string schema)
+    {
+        if (store == "mysql")
+        {
+            opts.UseMySqlPersistenceAndTransport(Servers.MySqlConnectionString, schema,
+                transportSchema: schema);
+            opts.PublishMessage<PopProbe>().ToMySqlQueue(QueueName);
+        }
+        else if (store == "oracle")
+        {
+            // In Oracle a schema is a user; the queue tables go to the transport's WOLVERINE_QUEUES
+            opts.PersistMessagesWithOracle(Servers.OracleConnectionString, schema).EnableMessageTransport();
+            opts.PublishMessage<PopProbe>().ToOracleQueue(QueueName);
+        }
+        else if (store == "sqlserver")
+        {
+            opts.UseSqlServerPersistenceAndTransport(Servers.SqlServerConnectionString, schema)
+                .AutoProvision();
+            opts.PublishMessage<PopProbe>().ToSqlServerQueue(QueueName);
+        }
+        else
+        {
+            opts.UsePostgresqlPersistenceAndTransport(Servers.PostgresConnectionString, schema,
+                transportSchema: schema);
+            opts.PublishMessage<PopProbe>().ToPostgresqlQueue(QueueName);
+        }
+    }
+
+    private sealed record Popper(int BatchSize, string Address, Func<int, Task<int>> PopAsync,
+        Func<Envelope, ValueTask> SendAsync, Func<Task> PurgeQueueAsync, Func<Task> ResetAsync)
+    {
+        public Task FillAsync(int count) => fillAsync(count, SendAsync);
+    }
 
     private static Popper sqlServerPopper(IWolverineRuntime runtime)
     {
@@ -221,7 +313,7 @@ public static class DbQueuePopLane
             queue.Uri.ToString(),
             async count => (await queue.TryPopDurablyAsync(count, runtime.DurabilitySettings, NullLogger.Instance,
                 CancellationToken.None)).Count,
-            count => fillAsync(count, envelope => queue.SendAsync(envelope)),
+            envelope => queue.SendAsync(envelope),
             async () => await queue.PurgeAsync(NullLogger.Instance),
             async () =>
             {
@@ -284,7 +376,7 @@ public static class DbQueuePopLane
                     [count, runtime.DurabilitySettings, NullLogger.Instance, CancellationToken.None])!;
                 return (await task).Count;
             },
-            count => fillAsync(count, send),
+            send,
             async () => await purge(),
             async () =>
             {
@@ -334,6 +426,35 @@ public static class DbQueuePopLane
 }
 
 public record PopProbe;
+
+/// <summary>
+/// GH-6777. The listener-drain cell's handler: counts, and stamps the first and last message handled
+/// </summary>
+public static class PopProbeHandler
+{
+    private static int _count;
+    private static long _first;
+    private static long _last;
+
+    public static int Count => Volatile.Read(ref _count);
+    public static long First => Interlocked.Read(ref _first);
+    public static long Last => Interlocked.Read(ref _last);
+
+    public static void Reset()
+    {
+        Volatile.Write(ref _count, 0);
+        Interlocked.Exchange(ref _first, 0);
+        Interlocked.Exchange(ref _last, 0);
+    }
+
+    public static void Handle(PopProbe message)
+    {
+        var now = Stopwatch.GetTimestamp();
+        Interlocked.CompareExchange(ref _first, now, 0);
+        Interlocked.Exchange(ref _last, now);
+        Interlocked.Increment(ref _count);
+    }
+}
 
 /// <summary>
 /// GH-6778. Handled inbox rows at the queue's own address, written straight into the inbox table in one statement
