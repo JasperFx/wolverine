@@ -40,6 +40,7 @@ No environment variable is needed. Neither `DOTNET_ENVIRONMENT` nor `ASPNETCORE_
 | `worker` | Handles `Work`, `LocalStep` and `DelayedStep` in Balanced mode with short durability timings. |
 | `producer` | Commits batches of `Sent` ledger rows together with their `Work` messages through the outbox. |
 | `report` | Reads the ledger of the run in `CHAOS_DIR` again and prints the report. |
+| `recover` | Times durable recovery of a seeded outbox or inbox backlog on one node. See [recovery bench](#recovery-bench-recover). |
 
 ### What the messages do
 
@@ -146,6 +147,47 @@ docker run -d --name wolverine-tenant-pg -p 5445:5432 -e POSTGRES_USER=postgres 
 CHAOS_TENANTS=1 CHAOS_DB_CONTAINER=wolverine-tenant-pg CHAOS_FAULTS=kill:4,term:2,pause:2,dbdown:3 \
   dotnet DurabilityChaosRig.dll driver 120 3 81
 ```
+
+## Recovery bench (`recover`)
+
+GH-6779 / GH-6789. One process, no faults: it drops and recreates `CHAOS_SCHEMA` on the compose PostgreSQL, seeds a
+backlog straight into the outbox or the inbox, owned by no node, through a node whose recovery is held off, then starts
+a fresh Solo node and samples once a second until the backlog is drained or `BENCH_TIMEOUT` runs out. The ledger is in
+memory: every message id the destination (outbox) or the handler (inbox) saw, so duplicates and losses are exact.
+
+```bash
+CHAOS_SCHEMA=bench BENCH_MODE=outbox BENCH_BACKLOG=100000 dotnet DurabilityChaosRig.dll recover
+CHAOS_SCHEMA=bench BENCH_MODE=outbox BENCH_BACKLOG=20000 BENCH_RATE=500 dotnet DurabilityChaosRig.dll recover
+CHAOS_SCHEMA=bench BENCH_MODE=inbox BENCH_BACKLOG=10000 BENCH_HANDLER_MS=20 dotnet DurabilityChaosRig.dll recover
+```
+
+The outbox destination is `bench://slow`, a broker-free transport in `RecoveryBench.cs` whose sends wait on a fixed
+rate. `BENCH_SENDER=batched` (the default) puts a `BatchedSender` in front of it, the shape of Kafka, SQS, SNS, Pub/Sub,
+Pulsar, MQTT and TCP, where a send returns once the envelope is queued for a batch. `BENCH_SENDER=inline` returns only
+once the envelope is "delivered", the shape of RabbitMQ and the database queues. The inbox destination is the durable
+local queue `bench-inbox`.
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `BENCH_MODE` | `outbox` or `inbox` | `outbox` |
+| `BENCH_BACKLOG` | rows to seed | `10000` |
+| `BENCH_RATE` | messages a second the outbox destination takes; `0` is as fast as it can | `0` |
+| `BENCH_SENDER` | `batched` or `inline` | `batched` |
+| `BENCH_HANDLER_MS` | how long each inbox handler takes | `0` |
+| `BENCH_PARALLEL` | `MaximumParallelMessages` of the inbox queue | `10` |
+| `BENCH_POLL_MS` | `ScheduledJobPollingTime`, when not the default 5 seconds | default |
+| `BENCH_SETTINGS` | `DurabilitySettings` values, e.g. `OutboxRecoveryMaxInFlight=1000000,OutboxRecoveryMaxPagesPerPass=1`. Set by reflection, so the rig builds against a Wolverine without them; one the build lacks is reported as `absent` | none |
+| `BENCH_TIMEOUT` | seconds before the run gives up and reports the rate so far | `300` |
+| `BENCH_LABEL` / `BENCH_RESULTS` | a label for the run, and a file to append its summary JSON to | none |
+
+`CHAOS_DIR` gets `timeline.csv` (once a second: delivered, outbox rows, outbox rows owned by the node, inbox rows still
+`Incoming`, the sending agent's queue depth, the listener's queue count, the managed heap) and `summary.json`. The
+outbox rows owned by the node are the recovered envelopes it holds in memory: claimed, and not yet sent and deleted.
+That count works on any build; `agent_depth` is GH-6779's `ISendingQueueDepth` and reads -1 on a build without it. The
+exit code is 0 for a clean run, 1 for duplicates, losses or rows left behind, and 3 for a run that timed out.
+
+For a before/after pair, build two worktrees independently, each with this rig code, and interleave the runs:
+`recover-bench.sh` does that. It is the same in every worktree, so only the product code differs.
 
 ## Containers
 
