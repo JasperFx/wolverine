@@ -572,6 +572,52 @@ group by o.name, ps.index_id, i.name";
 
     private string? _markManyAsHandledSql;
 
+    /// <summary>
+    /// GH-6780. A page of recovered inbox rows claimed in one statement per destination, where it was one UPDATE per
+    /// envelope. GH-5073's contract holds: the statement only takes rows that are still globally owned and Incoming,
+    /// and OUTPUT reports exactly the rows this claim changed, which are the only ones returned. READPAST skips a row
+    /// another claim has locked rather than waiting on it, so two claims cannot deadlock whatever order their pages
+    /// came in; a skipped row is the other claim's to win, or the next recovery pass's.
+    /// </summary>
+    public override async Task<IReadOnlyList<Envelope>> TryClaimIncomingAsync(int ownerId,
+        IReadOnlyList<Envelope> incoming)
+    {
+        if (incoming.Count == 0) return Array.Empty<Envelope>();
+
+        _claimIncomingSql ??=
+            $"update {QuotedTableNameFor(DatabaseConstants.IncomingTable)} with (readpast, rowlock) " +
+            $"set {DatabaseConstants.OwnerId} = @owner{restartIncomingStaleClock} " +
+            $"output inserted.{DatabaseConstants.Id} " +
+            $"where {DatabaseConstants.ReceivedAt} = @destination " +
+            $"and {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} " +
+            $"and {DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}' " +
+            $"and {DatabaseConstants.Id} in (select {DatabaseConstants.Id} from @ids)";
+
+        var won = new HashSet<(Guid Id, string Destination)>();
+        await using var conn = await DataSource.OpenConnectionAsync(_cancellation);
+        await using var tx = await conn.BeginTransactionAsync(_cancellation);
+
+        foreach (var (destination, envelopes) in claimChunks(incoming))
+        {
+            await using var cmd = conn.CreateCommand(_claimIncomingSql)
+                .WithIdList(this, envelopes, "ids")
+                .With("owner", ownerId)
+                .With("destination", destination, AddressParameterType);
+            cmd.Transaction = tx;
+
+            await using var reader = await cmd.ExecuteReaderAsync(_cancellation);
+            while (await reader.ReadAsync(_cancellation))
+            {
+                won.Add((reader.GetGuid(0), destination));
+            }
+        }
+
+        await tx.CommitAsync(_cancellation);
+        return claimedFrom(incoming, won, ownerId);
+    }
+
+    private string? _claimIncomingSql;
+
     // GH-5292. received_at and destination are varchar(250)
     protected override DbType AddressParameterType => DbType.AnsiString;
 

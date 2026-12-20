@@ -80,6 +80,43 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
     }
 
     /// <summary>
+    /// GH-6780. For a set-based claim: the candidates whose (id, destination) the claim statement reported winning,
+    /// in the order they were handed in, with their owner set. Each identity is returned at most once.
+    /// </summary>
+    protected static IReadOnlyList<Envelope> claimedFrom(IReadOnlyList<Envelope> candidates,
+        HashSet<(Guid Id, string Destination)> won, int ownerId)
+    {
+        var result = new List<Envelope>(won.Count);
+        foreach (var envelope in candidates)
+        {
+            if (!won.Remove((envelope.Id, envelope.Destination!.ToString()))) continue;
+
+            envelope.OwnerId = ownerId;
+            result.Add(envelope);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// GH-6780. The candidates of a claim, split by destination and then into runs of at most
+    /// <see cref="MaximumIdsPerMarkStatement" />, each in <see cref="DatabasePersistence.InClaimOrder" />.
+    /// </summary>
+    protected IEnumerable<(string Destination, IReadOnlyList<Envelope> Envelopes)> claimChunks(
+        IReadOnlyList<Envelope> candidates)
+    {
+        var chunkSize = MaximumIdsPerMarkStatement;
+        foreach (var group in DatabasePersistence.InClaimOrder(candidates).GroupBy(x => x.Destination!.ToString()))
+        {
+            var all = group.ToList();
+            for (var start = 0; start < all.Count; start += chunkSize)
+            {
+                yield return (group.Key, all.GetRange(start, Math.Min(chunkSize, all.Count - start)));
+            }
+        }
+    }
+
+    /// <summary>
     /// GH-4375. Chunked for the same reason as the outgoing transactional path: this array is sized by
     /// the caller's transaction rather than by any batch-size setting, and 234 envelopes was enough to
     /// exceed SQL Server's 2,100-parameter ceiling.

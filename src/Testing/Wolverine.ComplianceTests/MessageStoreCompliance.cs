@@ -692,6 +692,8 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
 
         var handledElsewhere = ObjectMother.Envelope();
         handledElsewhere.Status = EnvelopeStatus.Handled;
+        // This host's own node, which the orphan sweep leaves alone (GH-5711); a rewrite would set it to AnyNode
+        handledElsewhere.OwnerId = LiveNodeNumber();
         handledElsewhere.KeepUntil = new DateTimeOffset(DateTime.UtcNow.Date.AddDays(3).AddHours(7), TimeSpan.Zero);
 
         await thePersistence.Inbox.StoreIncomingAsync([first, second, handledElsewhere]);
@@ -769,6 +771,85 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
         var counts = await thePersistence.Admin.FetchCountsAsync();
         counts.Incoming.ShouldBe(0);
         counts.Handled.ShouldBe(1001);
+    }
+
+    /// <summary>
+    /// GH-6783. Under <see cref="MessageIdentity.IdAndDestination"/> a fanned-out message has one inbox row per
+    /// destination. Releasing one destination's copy must leave the other copy with the node that is running it, or
+    /// recovery claims that copy and runs it a second time. Oracle matched on the id alone.
+    /// </summary>
+    [Fact]
+    public virtual async Task reassigning_one_destinations_copy_leaves_the_other_copy_alone()
+    {
+        if (thePersistence is not IMessageDatabase) return;
+        if (identityStyle() != MessageIdentity.IdAndDestination) return;
+
+        // This host's own node, which the durability agent's orphan sweep leaves alone (GH-5711)
+        var running = LiveNodeNumber();
+
+        var here = ObjectMother.Envelope();
+        here.OwnerId = running;
+
+        var elsewhere = ObjectMother.Envelope();
+        elsewhere.Id = here.Id;
+        elsewhere.Destination = new Uri("stub://elsewhere");
+        elsewhere.OwnerId = running;
+
+        await thePersistence.Inbox.StoreIncomingAsync([here, elsewhere]);
+
+        await thePersistence.ReassignIncomingAsync(TransportConstants.AnyNode, [here]);
+
+        (await readRowAsync(here)).OwnerId.ShouldBe(TransportConstants.AnyNode);
+        (await readRowAsync(elsewhere)).OwnerId.ShouldBe(running,
+            "Releasing one destination's copy released the copy another node is running");
+    }
+
+    /// <summary>
+    /// GH-6780 and GH-5073. The claim is one statement per destination now, and it still returns only the rows this
+    /// node won: not a row another node owns, not a row already Handled, not an id with no row. A page with two
+    /// destinations is claimed at both.
+    /// </summary>
+    [Fact]
+    public virtual async Task a_claim_returns_only_the_rows_it_won()
+    {
+        if (thePersistence is not IMessageDatabase) return;
+
+        var destination = UnlistenedInboxDestination();
+        var other = new Uri("stub://claim-other");
+
+        Envelope incomingAt(Uri uri, int owner)
+        {
+            var envelope = ObjectMother.Envelope();
+            envelope.Destination = uri;
+            envelope.Status = EnvelopeStatus.Incoming;
+            envelope.OwnerId = owner;
+            return envelope;
+        }
+
+        var claimable = Enumerable.Range(0, 3).Select(_ => incomingAt(destination, TransportConstants.AnyNode)).ToList();
+        var atOther = incomingAt(other, TransportConstants.AnyNode);
+        // Owned already: by this host's node, which the durability agent's orphan sweep leaves alone (GH-5711)
+        var ownedElsewhere = incomingAt(destination, LiveNodeNumber());
+        var handled = incomingAt(destination, TransportConstants.AnyNode);
+        handled.Status = EnvelopeStatus.Handled;
+        var missing = incomingAt(destination, TransportConstants.AnyNode);
+
+        await thePersistence.Inbox.StoreIncomingAsync([..claimable, atOther, ownedElsewhere, handled]);
+
+        var owner = LiveNodeNumber();
+        var claimed = await thePersistence.TryClaimIncomingAsync(owner,
+            [ownedElsewhere, claimable[2], handled, atOther, missing, claimable[0], claimable[1]]);
+
+        claimed.Select(x => x.Id).OrderBy(x => x)
+            .ShouldBe(claimable.Append(atOther).Select(x => x.Id).OrderBy(x => x));
+        claimed.ShouldAllBe(x => x.OwnerId == owner);
+
+        foreach (var envelope in claimable.Append(atOther))
+        {
+            (await readRowAsync(envelope)).OwnerId.ShouldBe(owner);
+        }
+
+        (await readRowAsync(handled)).Status.ShouldBe(EnvelopeStatus.Handled);
     }
 
     private async Task<Envelope> readRowAsync(Envelope envelope)
