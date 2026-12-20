@@ -94,8 +94,10 @@ public partial class HttpGraph
 
     private static IEnumerable<(Type Type, string Usage)> problemShapesOfBeforeMethods(Type handlerType)
     {
+        // GH-6773: an endpoint named like a Before method is not one
         var methods = handlerType.GetMethods()
-            .Where(x => MiddlewarePolicy.BeforeMethodNames.Contains(x.Name));
+            .Where(x => MiddlewarePolicy.BeforeMethodNames.Contains(x.Name) &&
+                        !x.HasAttribute<WolverineHttpMethodAttribute>());
 
         foreach (var method in methods)
         {
