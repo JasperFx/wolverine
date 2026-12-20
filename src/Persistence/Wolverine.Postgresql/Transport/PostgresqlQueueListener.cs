@@ -9,11 +9,16 @@ using Wolverine.Configuration;
 using Wolverine.RDBMS;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Serialization;
+using Wolverine.Runtime.WorkerQueues;
 using Wolverine.Transports;
 
 namespace Wolverine.Postgresql.Transport;
 
 internal record UnconfirmedPop(Guid[] Ids, int NodeNumber);
+
+/// <param name="Envelopes">The envelopes to process</param>
+/// <param name="RowCount">The rows that left the queue, which also counts the duplicates that were discarded</param>
+internal record PoppedBatch(IReadOnlyList<Envelope> Envelopes, int RowCount);
 
 internal class PostgresqlQueueListener : IListener, IReportReceiveLoopHealth, IFencedListener
 {
@@ -354,40 +359,69 @@ SELECT count(*) FROM moved");
             await ReleaseUnconfirmedPopAsync(_logger, token);
         }
 
-        var messages = await popAsync(token);
+        var popped = await popAsync(token);
 
-        if (!messages.Any())
+        if (popped.RowCount == 0)
         {
             return false;
         }
 
-        await _receiver.ReceivedAsync(this, messages.ToArray());
+        if (popped.Envelopes.Count > 0)
+        {
+            await _receiver.ReceivedAsync(this, popped.Envelopes.ToArray());
+        }
 
-        // Preserve the original post-process pacing, but let a queue notification start the next poll immediately.
-        // GH-5413: a full batch means more is probably waiting, so poll again shortly. This was `>`, which a pop
-        // limited to MaximumMessagesToReceive can never satisfy, so once the notifications stopped (the producer
-        // finished, or a restarted node found a backlog) the queue drained one batch per polling interval.
-        await _loop!.WaitForWakeupOrTimeoutAsync(
-            messages.Count >= _queue.MaximumMessagesToReceive ? 250.Milliseconds() : _pollingInterval, token);
+        if (popped.RowCount >= _queue.MaximumMessagesToReceive)
+        {
+            // GH-5413: a full batch means more is probably waiting, so poll again without the polling interval
+            await waitForRoomAsync(token);
+        }
+        else
+        {
+            // Preserve the original post-process pacing, but let a queue notification start the next poll immediately
+            await _loop!.WaitForWakeupOrTimeoutAsync(_pollingInterval, token);
+        }
 
         return true;
     }
 
-    private async Task<IReadOnlyList<Envelope>> popAsync(CancellationToken token)
+    private static readonly TimeSpan FullBatchPause = 250.Milliseconds();
+    private static readonly TimeSpan RoomCheckInterval = 10.Milliseconds();
+
+    /// <summary>
+    /// The pause between two full batches. It used to be a flat 250ms, which capped a listener at four batches a
+    /// second however fast its handlers were. Now the next poll starts at once while the receiver holds no more than
+    /// <see cref="BufferingLimits.Restart" /> messages. With more than that the handlers are behind, so the listener
+    /// leaves the rows in the queue for other nodes until they catch up, for at most the same 250ms as before.
+    /// </summary>
+    private async Task waitForRoomAsync(CancellationToken token)
+    {
+        if (_receiver is not IHasQueueDepth receiver) return;
+
+        var started = TimeProvider.System.GetTimestamp();
+        while (receiver.QueueCount > _queue.BufferingLimits.Restart &&
+               TimeProvider.System.GetElapsedTime(started) < FullBatchPause)
+        {
+            // A queue notification still starts the next poll immediately
+            if (await _loop!.WaitForWakeupOrTimeoutAsync(RoomCheckInterval, token)) return;
+        }
+    }
+
+    private async Task<PoppedBatch> popAsync(CancellationToken token)
     {
         if (_fence == null)
         {
             if (BeforePollForTesting != null) await BeforePollForTesting(token);
 
             return _queue.Mode == EndpointMode.Durable
-                ? await TryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, token)
-                : await TryPopAsync(_queue.MaximumMessagesToReceive, _logger, token);
+                ? await tryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, null, token)
+                : await tryPopAsync(_queue.MaximumMessagesToReceive, _logger, null, token);
         }
 
         // GH-6331. No lock, no poll: another session holds it, most likely the node that owned this listener
         // before, and it may still be reading the queue. The loop's idle delay paces the next attempt.
         var connection = await _fence.EnterAsync(token);
-        if (connection == null) return Array.Empty<Envelope>();
+        if (connection == null) return new PoppedBatch([], 0);
 
         Exception? failure = null;
         try
@@ -411,23 +445,16 @@ SELECT count(*) FROM moved");
         }
     }
 
-    public Task<IReadOnlyList<Envelope>> TryPopDurablyAsync(int count, DurabilitySettings settings,
+    public async Task<IReadOnlyList<Envelope>> TryPopDurablyAsync(int count, DurabilitySettings settings,
         ILogger logger, CancellationToken cancellationToken)
     {
-        return tryPopDurablyAsync(count, settings, logger, null, cancellationToken);
+        return (await tryPopDurablyAsync(count, settings, logger, null, cancellationToken)).Envelopes;
     }
 
-    private async Task<IReadOnlyList<Envelope>> tryPopDurablyAsync(int count, DurabilitySettings settings,
+    private async Task<PoppedBatch> tryPopDurablyAsync(int count, DurabilitySettings settings,
         ILogger logger, NpgsqlConnection? fencedConnection, CancellationToken cancellationToken)
     {
         var builder = new BatchBuilder();
-
-        // GH-4316: rows this anti-duplicate delete can legitimately hit were put in the inbox by
-        // this queue's own earlier pop (a crash between the inbox INSERT below and the queue
-        // DELETE), and that INSERT always stamps received_at with this listener's address — so
-        // scope the probe instead of correlating against the entire inbox.
-        builder.Append($"delete FROM {_queueTableName} where id in (select id from {_quotedSchemaName}.{DatabaseConstants.IncomingTable} where {DatabaseConstants.ReceivedAt} = '{Address}')");
-        builder.StartNewCommand();
 
         // GH-4334: one CTE instead of create-temp-table / delete / insert / select. The old shape
         // created and dropped `temp_pop_{queue}` on EVERY poll of every queue -- a pg_class and
@@ -450,6 +477,8 @@ SELECT count(*) FROM moved");
         // for as long as the earlier row lived. The probe matches the inbox's identity (the received_at joins
         // it only under IdAndDestination) and also catches a Handled row of a partitioned inbox, whose key
         // includes the status. ON CONFLICT covers a concurrent insert the probe's snapshot cannot see.
+        // This probe looks up the batch's own ids only. It replaced a separate delete of every queue row the inbox
+        // already held, which joined the whole queue to the whole inbox on each poll.
         var parameters = builder.AppendWithParameters($@"
 WITH popped AS (
     DELETE FROM {_queueTableName}
@@ -480,6 +509,7 @@ ORDER BY popped.timestamp{queueOrderInResultOrderBy}");
 
         var batchIds = new List<Guid>();
         var list = new List<Envelope>();
+        var rowCount = 0;
         Exception? commitFailure = null;
 
         // GH-6331: a fenced pop runs on the lock's connection, which outlives the pop
@@ -499,6 +529,7 @@ ORDER BY popped.timestamp{queueOrderInResultOrderBy}");
             {
                 while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 {
+                    rowCount++;
                     var id = await reader.GetFieldValueAsync<Guid>(0, cancellationToken);
 
                     // GH-5411: the inbox already holds this envelope, say from an earlier delivery received at
@@ -580,7 +611,7 @@ ORDER BY popped.timestamp{queueOrderInResultOrderBy}");
             ExceptionDispatchInfo.Capture(commitFailure).Throw();
         }
 
-        return list;
+        return new PoppedBatch(list, rowCount);
     }
 
     /// <summary>
@@ -653,13 +684,13 @@ WHERE {DatabaseConstants.Id} = ANY(?)
 
     internal bool HasUnconfirmedPop => _unconfirmedPop != null;
 
-    public Task<IReadOnlyList<Envelope>> TryPopAsync(int count, ILogger logger,
+    public async Task<IReadOnlyList<Envelope>> TryPopAsync(int count, ILogger logger,
         CancellationToken cancellationToken)
     {
-        return tryPopAsync(count, logger, null, cancellationToken);
+        return (await tryPopAsync(count, logger, null, cancellationToken)).Envelopes;
     }
 
-    private async Task<IReadOnlyList<Envelope>> tryPopAsync(int count, ILogger logger,
+    private async Task<PoppedBatch> tryPopAsync(int count, ILogger logger,
         NpgsqlConnection? fencedConnection, CancellationToken cancellationToken)
     {
         // GH-6331: a fenced pop runs on the lock's connection, which outlives the pop
@@ -667,7 +698,7 @@ WHERE {DatabaseConstants.Id} = ANY(?)
 
         try
         {
-            return await conn.CreateCommand(_tryPopMessagesDirectlySql)
+            var envelopes = await conn.CreateCommand(_tryPopMessagesDirectlySql)
                 .With("count", count)
                 .FetchListAsync<Envelope>(async reader =>
                 {
@@ -682,6 +713,8 @@ WHERE {DatabaseConstants.Id} = ANY(?)
                         return Envelope.ForPing(Address); // just a stand in
                     }
                 }, cancellation: cancellationToken);
+
+            return new PoppedBatch(envelopes, envelopes.Count);
         }
         finally
         {
