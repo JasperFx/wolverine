@@ -7,18 +7,14 @@ using Weasel.Core;
 using Weasel.Postgresql;
 using Wolverine.Configuration;
 using Wolverine.RDBMS;
+using Wolverine.RDBMS.Transport;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Serialization;
-using Wolverine.Runtime.WorkerQueues;
 using Wolverine.Transports;
 
 namespace Wolverine.Postgresql.Transport;
 
 internal record UnconfirmedPop(Guid[] Ids, int NodeNumber);
-
-/// <param name="Envelopes">The envelopes to process</param>
-/// <param name="RowCount">The rows that left the queue, which also counts the duplicates that were discarded</param>
-internal record PoppedBatch(IReadOnlyList<Envelope> Envelopes, int RowCount);
 
 internal class PostgresqlQueueListener : IListener, IReportReceiveLoopHealth, IFencedListener
 {
@@ -373,8 +369,9 @@ SELECT count(*) FROM moved");
 
         if (popped.RowCount >= _queue.MaximumMessagesToReceive)
         {
-            // GH-5413: a full batch means more is probably waiting, so poll again without the polling interval
-            await waitForRoomAsync(token);
+            // GH-5413: a full batch means more is probably waiting, so poll again without the polling interval.
+            // GH-6766/GH-6777: at once while the handlers keep up, otherwise once they catch up or 250ms passes
+            await _loop!.PaceAfterFullBatchAsync(_receiver, _queue.BufferingLimits, token);
         }
         else
         {
@@ -383,28 +380,6 @@ SELECT count(*) FROM moved");
         }
 
         return true;
-    }
-
-    private static readonly TimeSpan FullBatchPause = 250.Milliseconds();
-    private static readonly TimeSpan RoomCheckInterval = 10.Milliseconds();
-
-    /// <summary>
-    /// The pause between two full batches. It used to be a flat 250ms, which capped a listener at four batches a
-    /// second however fast its handlers were. Now the next poll starts at once while the receiver holds no more than
-    /// <see cref="BufferingLimits.Restart" /> messages. With more than that the handlers are behind, so the listener
-    /// leaves the rows in the queue for other nodes until they catch up, for at most the same 250ms as before.
-    /// </summary>
-    private async Task waitForRoomAsync(CancellationToken token)
-    {
-        if (_receiver is not IHasQueueDepth receiver) return;
-
-        var started = TimeProvider.System.GetTimestamp();
-        while (receiver.QueueCount > _queue.BufferingLimits.Restart &&
-               TimeProvider.System.GetElapsedTime(started) < FullBatchPause)
-        {
-            // A queue notification still starts the next poll immediately
-            if (await _loop!.WaitForWakeupOrTimeoutAsync(RoomCheckInterval, token)) return;
-        }
     }
 
     private async Task<PoppedBatch> popAsync(CancellationToken token)

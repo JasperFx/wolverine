@@ -111,6 +111,18 @@ public sealed class BackgroundReceiveLoop : IAsyncDisposable, IReportReceiveLoop
         return _wakeSignal.WaitAsync(delay, cancellationToken);
     }
 
+    /// <summary>
+    /// GH-6777. The pause between two full batches, through <see cref="FullBatchPacing" />: none while the receiver
+    /// holds no more than <see cref="BufferingLimits.Restart" /> messages, otherwise until the handlers catch up,
+    /// for at most <see cref="FullBatchPacing.MaximumPause" />. A wakeup ends it at once.
+    /// </summary>
+    public Task PaceAfterFullBatchAsync(IReceiver receiver, BufferingLimits limits,
+        CancellationToken cancellationToken)
+    {
+        return FullBatchPacing.PaceAfterFullBatchAsync(receiver, limits, WaitForWakeupOrTimeoutAsync,
+            cancellationToken);
+    }
+
     public ReceiveLoopStatus ReceiveLoopStatus => _status;
 
     public DateTimeOffset? LastReceiveLoopActivityAt
