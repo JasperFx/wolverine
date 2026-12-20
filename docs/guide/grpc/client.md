@@ -5,7 +5,7 @@
 replacing it:
 
 1. **Envelope-header propagation** -- `correlation-id`, `tenant-id`, `parent-id`, `conversation-id`, and
-   `message-id` are stamped on outgoing calls whenever an `IMessageContext` is resolvable from the current
+   `id` are stamped on outgoing calls whenever an `IMessageContext` is resolvable from the current
    DI scope. The wire vocabulary is the same [`EnvelopeConstants`](https://github.com/JasperFx/wolverine/blob/main/src/Wolverine/EnvelopeConstants.cs)
    every other Wolverine transport uses, so a call routed through the gRPC client preserves the same
    correlation identity a message-bus hop would.
@@ -89,7 +89,7 @@ the current DI scope and stamps the five envelope identifiers onto the outgoing 
 |--------------------|--------------------------------------------|
 | `correlation-id`   | `IMessageContext.CorrelationId`            |
 | `tenant-id`        | `IMessageContext.TenantId`                 |
-| `message-id`       | `IMessageContext.Envelope.Id`              |
+| `id`               | `IMessageContext.Envelope.Id`              |
 | `parent-id`        | `IMessageContext.Envelope.ParentId`        |
 | `conversation-id`  | `IMessageContext.Envelope.ConversationId`  |
 

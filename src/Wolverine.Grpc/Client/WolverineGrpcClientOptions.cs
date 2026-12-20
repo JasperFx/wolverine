@@ -29,7 +29,7 @@ public sealed class WolverineGrpcClientOptions
 
     /// <summary>
     ///     Whether the client should stamp Wolverine envelope headers (<c>correlation-id</c>, <c>tenant-id</c>,
-    ///     <c>parent-id</c>, <c>conversation-id</c>, <c>message-id</c>) on outgoing calls when an
+    ///     <c>parent-id</c>, <c>conversation-id</c>, <c>id</c>) on outgoing calls when an
     ///     <see cref="IMessageContext"/> is resolvable from the current DI scope. Defaults to <c>true</c>.
     /// </summary>
     /// <remarks>
