@@ -144,6 +144,60 @@ public class sending_agent_queue_depth_6779 : IAsyncDisposable
         agent.QueueDepth.ShouldBe(0);
     }
 
+    /// <summary>
+    ///     The retry block a sending agent posts to runs the first attempt inline and queues the retries of an attempt
+    ///     that throws. A SendingAgent's send never throws: it sends a failed envelope again itself, inside the call
+    ///     that handed it over and is still counting it, so nothing is ever left waiting in the retry block uncounted
+    /// </summary>
+    [Fact]
+    public async Task a_sending_agent_never_leaves_a_failed_send_waiting_uncounted_in_its_retry_block()
+    {
+        var sender = new GatedSender { FailuresToGo = 1 };
+        sender.Open();
+        var agent = agentFor(sender);
+
+        await agent.EnqueueOutgoingAsync(ObjectMother.Envelope());
+
+        // Both attempts were made before the hand-off returned
+        sender.Attempts.ShouldBe(2);
+        agent.QueueDepth.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task an_inline_agent_counts_an_envelope_waiting_in_the_retry_block_for_another_attempt()
+    {
+        var sender = new GatedSender { FailuresToGo = 1 };
+        sender.Open();
+        var agent = new InlineSendingAgent(NullLogger.Instance, sender, theEndpoint, Substitute.For<IMessageTracker>(),
+            new DurabilitySettings());
+        _disposables.Add(agent);
+
+        // The inline attempt failed, and the retry block holds the envelope for its next attempt
+        await agent.EnqueueOutgoingAsync(ObjectMother.Envelope());
+        sender.Attempts.ShouldBe(1);
+        agent.QueueDepth.ShouldBe(1);
+
+        await waitUntilAsync(() => sender.Attempts == 2);
+        await waitUntilAsync(() => agent.QueueDepth == 0);
+    }
+
+    [Fact]
+    public async Task an_inline_agent_lets_go_of_an_envelope_the_retry_block_gives_up_on()
+    {
+        var sender = new GatedSender { FailuresToGo = int.MaxValue };
+        sender.Open();
+        var agent = new InlineSendingAgent(NullLogger.Instance, sender, theEndpoint, Substitute.For<IMessageTracker>(),
+            new DurabilitySettings());
+        _disposables.Add(agent);
+
+        await agent.EnqueueOutgoingAsync(ObjectMother.Envelope());
+        agent.QueueDepth.ShouldBe(1);
+
+        // The inline attempt and the retry block's three
+        await waitUntilAsync(() => sender.Attempts == 4);
+        await waitUntilAsync(() => agent.QueueDepth == 0);
+    }
+
     [Fact]
     public async Task a_tenanted_sender_adds_up_the_senders_beneath_it_counting_each_once()
     {
@@ -163,6 +217,8 @@ public class sending_agent_queue_depth_6779 : IAsyncDisposable
         private int _inside;
 
         public int Inside => Volatile.Read(ref _inside);
+        private int _attempts;
+        public int Attempts => Volatile.Read(ref _attempts);
         public int FailuresToGo { get; set; }
         public ISendingQueueDepth? Agent { get; set; }
         public List<int> DepthOnEachAttempt { get; } = [];
@@ -187,6 +243,7 @@ public class sending_agent_queue_depth_6779 : IAsyncDisposable
                 Interlocked.Decrement(ref _inside);
             }
 
+            Interlocked.Increment(ref _attempts);
             if (FailuresToGo-- > 0) throw new InvalidOperationException("Not this time");
         }
     }

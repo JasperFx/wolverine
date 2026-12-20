@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using JasperFx.Blocks;
@@ -52,8 +53,43 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable, ISendingQueue
         }
         else
         {
-            _sending = new RetryBlock<Envelope>(_send, logger, _settings.Cancellation);
+            // GH-6779. The asynchronous retry block runs the first attempt inline and queues the retries of a failed
+            // one, so QueueDepth counts an envelope waiting there for its next attempt
+            var retryBlock = new RetryBlock<Envelope>(sendCountingRetriesAsync, logger, _settings.Cancellation);
+            _retryAttempts = retryBlock.MaximumAttempts;
+            _sending = retryBlock;
         }
+    }
+
+    // GH-6779. Envelopes waiting in the asynchronous retry block for their next attempt, with how many attempts have
+    // failed. Touched only when a send fails, or when something is waiting
+    private readonly ConcurrentDictionary<Envelope, int> _awaitingRetry = new(ReferenceEqualityComparer.Instance);
+    private int _retryingNow;
+    private readonly int _retryAttempts;
+
+    private async Task sendCountingRetriesAsync(Envelope envelope, CancellationToken token)
+    {
+        try
+        {
+            await _send(envelope, token).ConfigureAwait(false);
+        }
+        catch
+        {
+            var failures = _awaitingRetry.AddOrUpdate(envelope, 1, (_, n) => n + 1);
+            if (failures == 1) Interlocked.Increment(ref _retryingNow);
+
+            // The inline attempt plus the retry block's own attempts: after this one it gives up on the envelope
+            if (failures > _retryAttempts) forgetRetry(envelope);
+
+            throw;
+        }
+
+        if (Volatile.Read(ref _retryingNow) > 0) forgetRetry(envelope);
+    }
+
+    private void forgetRetry(Envelope envelope)
+    {
+        if (_awaitingRetry.TryRemove(envelope, out _)) Interlocked.Decrement(ref _retryingNow);
     }
 
     // GH-4955. The rejection the sending handler met for an envelope, keyed by reference because Envelope's
@@ -66,10 +102,11 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable, ISendingQueue
 
     /// <summary>
     ///     GH-6779. The sends in progress through this agent, plus whatever its sender holds when it can say. An inline
-    ///     agent waits for each send, so this is the number of callers sending at this moment. A send the retry block
-    ///     is waiting to try again is not counted. See <see cref="ISendingQueueDepth" />
+    ///     agent waits for each send, so this is the number of callers sending at this moment, plus the envelopes whose
+    ///     send failed and that the retry block is holding for another attempt. See <see cref="ISendingQueueDepth" />
     /// </summary>
-    public int QueueDepth => Volatile.Read(ref _sendingNow) + (_senderDepth?.QueueDepth ?? 0);
+    public int QueueDepth => Volatile.Read(ref _sendingNow) + Volatile.Read(ref _retryingNow) +
+                             (_senderDepth?.QueueDepth ?? 0);
 
     public async ValueTask DisposeAsync()
     {
