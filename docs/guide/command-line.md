@@ -650,14 +650,15 @@ HotelManagement sample's Book Room narrows each tag to its own events:
 
 ```cs
 public static EventTagQuery Load(BookRoom command)
-    => EventTagQuery.For(new RoomNumber(command.RoomNumber)).AndEventsOfType<RoomAdded, RoomBooked, CheckedOut>()
-        .Or(new GuestEmail(command.Email)).AndEventsOfType<Registered>();
+    => EventTagQuery
+        .For(command.RoomNumber).AndEventsOfType<RoomAdded, RoomBooked, CheckedOut>()
+        .Or(command.Email).AndEventsOfType<Registered>();
 ```
 
-Wolverine doesn't read that body. It reads the `Apply` methods of the model, `[DcbModel] BookingDecision` or
-`[DcbModel] IEventBoundary<BookingDecision>` alike, and the tags each event carries, from its `[DcbTag]` members,
-the typed tag rules (`TagWith<TEvent, TTag>`), its members of a registered tag type and a declaration's
-`TaggedBy<T>()`. So `describe-event-model` prints:
+Wolverine doesn't read that body. It reads the `Apply` methods of the model, `[DcbModel] BookRoomDecision` or
+`[DcbModel] IEventBoundary<BookRoomDecision>` alike, and the tags each event carries, from its `[DcbTag]` members,
+the typed tag rules (`TagWith<TEvent, TTag>`), a declaration's `TaggedBy<T>()`, and, for an event with no tags of
+its own, its members of a registered tag type. So `describe-event-model` prints:
 
 ```
   boundary query: roomNumber: RoomBooked, RoomAdded, CheckedOut; guestEmail: Registered, CheckedOut
@@ -680,9 +681,9 @@ A DCB read has two sides, and JasperFx 3.30 (jasperfx#1445) keeps both of them o
 
   ```cs
   model.Command<BookRoom>()
-      .Decides<BookingDecision>()
-      .ByTag<RoomNumber>().Of<RoomAdded, RoomBooked, CheckedOut>()
-      .ByTag<GuestEmail>().Of<Registered>()
+      .Decides<BookRoomDecision>()
+      .ByTag<RoomNumber>(nameof(BookRoom.RoomNumber)).Of<RoomAdded, RoomBooked, CheckedOut>()
+      .ByTag<GuestEmail>(nameof(BookRoom.Email)).Of<Registered>()
       .Emits<RoomBooked>();
   ```
 
@@ -704,15 +705,15 @@ The `boundary reads:` line prints the declared events after `reads`, or, when on
 after `folds`. A read neither side narrows prints as before:
 
 ```
-  boundary reads: BookingDecision (model) reads [RoomAdded, RoomBooked, CheckedOut] by roomNumber; BookingDecision (model) reads [Registered] by guestEmail
-  boundary reads: BookingDecision (model) folds [RoomAdded, Registered, RoomBooked, CheckedOut] by roomNumber; BookingDecision (model) folds [RoomAdded, Registered, RoomBooked, CheckedOut] by guestEmail
+  boundary reads: BookRoomDecision (model) reads [RoomAdded, RoomBooked, CheckedOut] by roomNumber from RoomNumber; BookRoomDecision (model) reads [Registered] by guestEmail from Email
+  boundary reads: BookRoomDecision (model) folds [RoomAdded, RoomBooked, CheckedOut, Registered] by roomNumber from RoomNumber; BookRoomDecision (model) folds [RoomAdded, RoomBooked, CheckedOut, Registered] by guestEmail from Email
 ```
 
 The first line is from a model that declares the narrowing, the second from the code alone. Before 7.2 both
-printed `BookingDecision (model) by roomNumber`. The sample's `BookRoom` carries plain values, so the code reads each
-tag the store binds to the model with `ForAggregate<BookingDecision>()`, with no command member, and the declaration
-says the same with `ByTag<TTag>()`. A command whose members are of the tag types is read `from` those members, and is
-declared with `ByTag<TTag>(nameof(Command.Member))`. A declared read is compared with the code's read of the same
+printed `BookRoomDecision (model) by roomNumber from RoomNumber`. The sample's `BookRoom` carries its tags as strong-typed
+members (`GuestEmail Email`, `RoomNumber RoomNumber`), so the code reads each tag `from` its member, and the declaration
+says the same with `ByTag<TTag>(nameof(BookRoom.Member))`. A command that carries plain values instead is read by each tag
+the store binds to the model with `ForAggregate<TModel>()`, with no command member, and is declared with `ByTag<TTag>()`. A declared read is compared with the code's read of the same
 model, tag and member, so declare the member the way the code reads it, or the two reads disagree as reads.
 
 When the two sides disagree, the slice gets a hotspot. The comparison takes every read of one model together: the
@@ -721,7 +722,7 @@ reads an event the declaration doesn't name, or doesn't read one it does. `descr
 slice's other hotspots, and `--hotspots-only` keeps the slice for it:
 
 ```
-  SourceDisagreement: Boundary of BookingDecision by roomNumber, guestEmail: the code reads CheckedOut, which the declaration does not name. Correct the .Of<…>() or the events the code folds
+  SourceDisagreement: Boundary of BookRoomDecision by roomNumber, guestEmail: the code reads CheckedOut, which the declaration does not name. Correct the .Of<…>() or the events the code folds
 ```
 
 Fix it on whichever side is wrong: the `.Of<...>()`, or the `Apply` methods of the model. Nothing is raised while
@@ -1483,8 +1484,8 @@ Like `[Emits]`, it's purely diagnostic. A declared model's pattern wins over the
 #### On an HTTP endpoint <Badge type="tip" text="7.0" />
 
 `[SlicePattern]` works on a Wolverine.HTTP endpoint method, or its endpoint type, too, and there it overrides the
-verb. A route says how a request arrives, not why. An endpoint standing in for a feed from outside, like the
-HotelManagement sample's weekly clock, is a `Translation`, though it's a `POST`:
+verb. A route says how a request arrives, not why. An endpoint standing in for a feed from outside, such as one that
+lets a test or a demo play the part of an outside weekly clock, is a `Translation`, though it's a `POST`:
 
 ```cs
 [WolverinePost("/api/outside/week-elapsed")]
@@ -1494,6 +1495,10 @@ public static WeekElapsed TickTheWeeklyClock(WeekElapsed tick) => tick;
 ```
 
 Without it, a `GET` is a `Query` and any other verb a `Command`. Before 7.0 the attribute was ignored on an endpoint.
+
+The [HotelManagement sample](https://github.com/JasperFx/CritterStackSamples/tree/main/HotelManagement) no longer needs one:
+its weekly clock arrives from outside over Kafka, as a raw JSON `WeekElapsed` message, and the handler that turns it into
+`BookingWindowExtended` is declared as `model.Translation("ExtendBookingWindow")`.
 
 ### Meeting a declared model
 
