@@ -19,7 +19,8 @@ public class MiddlewarePolicy : IChainPolicy
     ///     The method names found as "before" middleware, on a middleware type or on the handler or endpoint type itself.
     ///     <c>Authorize</c> / <c>AuthorizeAsync</c> (GH-6582) are only more names for the same convention, picked to say
     ///     what the method is for: discovery, arguments, return values, ordering and codegen are exactly those of
-    ///     <c>Before</c> and <c>Validate</c>.
+    ///     <c>Before</c> and <c>Validate</c>. A method that is itself an HTTP endpoint is never one of them, whatever its
+    ///     name (GH-6773).
     /// </summary>
     public static readonly string[] BeforeMethodNames =
         ["Before", "BeforeAsync", "Load", "LoadAsync", "Validate", "ValidateAsync", "Authorize", "AuthorizeAsync"];
@@ -242,9 +243,11 @@ public class MiddlewarePolicy : IChainPolicy
         string[] validNames)
         where T : ScopedMiddlewareAttribute
     {
-        // MatchesScope watches out for null chain
+        // MatchesScope watches out for null chain. GH-6773: another entry point of the class, such as an HTTP endpoint
+        // named Authorize, is never middleware, whatever its name
         return methods
             .Where(x => !x.HasAttribute<WolverineIgnoreAttribute>() && chain!.MatchesScope(x))
+            .Where(x => chain is not IHasEntryPointMethods entryPoints || !entryPoints.IsEntryPoint(x))
             .Where(x => validNames.Contains(x.Name) || x.HasAttribute<T>());
     }
 

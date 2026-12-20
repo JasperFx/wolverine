@@ -19,6 +19,10 @@ these methods, put each endpoint in its own class. When one doesn't fit, code ge
 `HandlerClassMiddlewareMismatchException` <Badge type="tip" text="7.2" /> naming the middleware method and the endpoint it
 doesn't fit. `[WolverineBefore(MiddlewareScoping.HttpEndpoints)]` only separates HTTP endpoints from message handlers, not
 one endpoint from another.
+
+A method that is itself an endpoint (it has `[WolverinePost]` or another HTTP method attribute) is never one of these
+middleware methods, whatever its name <Badge type="tip" text="7.3" />: a `[WolverinePost] Authorize(...)` endpoint beside a
+`GET` is only an endpoint.
 :::
 
 ## Before, Validate and Authorize <Badge type="tip" text="7.2" /> {#before-validate-and-authorize}

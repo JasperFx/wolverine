@@ -33,6 +33,17 @@ internal static class ChainExtensions
     }
 }
 
+/// <summary>
+///     GH-6773. A chain that knows which methods of its handler or endpoint class are entry points, its own included.
+///     Those are never middleware of the class, whatever their name. Wolverine.Http's <c>HttpChain</c> is the one
+///     implementation: an endpoint method named <c>Authorize</c>, <c>Validate</c>, <c>Load</c> or <c>Before</c> is only
+///     an endpoint.
+/// </summary>
+internal interface IHasEntryPointMethods
+{
+    bool IsEntryPoint(MethodInfo method);
+}
+
 public static class ChainMiddlewareExtensions
 {
     /// <summary>
