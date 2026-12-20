@@ -1044,6 +1044,122 @@ a tenant re-added only through Marten's or Polecat's own tenancy is not picked u
 
 See the details on [Lightweight Saga Storage](/guide/durability/sagas.html#lightweight-saga-storage) for more information.
 
+## Plain SQL Handlers in One Transaction {#plain-sql-handlers}
+
+Marten and the [EF Core transactional middleware](/guide/durability/efcore/transactional-middleware) commit a handler's
+work, the "handled" mark in the inbox and the outgoing messages together. A handler that opens its own connection does
+not get that by itself: its work commits first and the mark follows in another statement, so a process that dies between
+the two handles the message again after it restarts.
+
+::: tip
+If you already use Marten, you do not need any of this. Queue the SQL on the session with
+[`QueueSqlCommand`](/guide/durability/marten/operations) and it joins Marten's own transaction.
+:::
+
+Without Marten or EF Core, a small [conventional middleware](/guide/handlers/middleware) in your own application can do
+the same with a plain Npgsql transaction:
+
+<!-- snippet: sample_plain_sql_transaction_middleware -->
+<a id='snippet-sample_plain_sql_transaction_middleware'></a>
+```cs
+public static class PlainSqlTransaction
+{
+    // Wolverine passes both return values on to the handler and to the methods below
+    public static async Task<(NpgsqlConnection, NpgsqlTransaction)> BeforeAsync(MessageContext context,
+        CancellationToken cancellation)
+    {
+        var database = (IMessageDatabase)context.Storage;
+        var connection = (NpgsqlConnection)await database.DataSource.OpenConnectionAsync(cancellation);
+
+        try
+        {
+            var transaction = await connection.BeginTransactionAsync(cancellation);
+
+            // From here on, the messages this handler sends are stored through the same transaction
+            await context.EnlistInOutboxAsync(new DatabaseEnvelopeTransaction(database, transaction));
+
+            return (connection, transaction);
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
+
+    // Only runs if the handler succeeded
+    public static async Task AfterAsync(MessageContext context, NpgsqlConnection connection,
+        NpgsqlTransaction transaction, Envelope envelope, IWolverineRuntime runtime, CancellationToken cancellation)
+    {
+        // False when the message did not come through the durable inbox
+        var inInbox = envelope.WasPersistedInInbox;
+
+        if (inInbox)
+        {
+            var database = (IMessageDatabase)context.Storage;
+            var keepUntil = DateTimeOffset.UtcNow.Add(runtime.Options.Durability.KeepAfterMessageHandling);
+
+            await database.MarkIncomingEnvelopeAsHandledInTransactionAsync(connection, transaction, envelope,
+                keepUntil, cancellation);
+        }
+
+        await transaction.CommitAsync(cancellation);
+
+        // Tells Wolverine that the message is already marked. It sends the stored messages next
+        if (inInbox) envelope.Status = EnvelopeStatus.Handled;
+    }
+
+    // Closing the connection rolls back a transaction that was not committed
+    public static ValueTask FinallyAsync(NpgsqlConnection connection) => connection.DisposeAsync();
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/plain_sql_handler_in_one_transaction.cs#L172-L225' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_plain_sql_transaction_middleware' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Apply it to the handlers that take an `NpgsqlTransaction`:
+
+<!-- snippet: sample_applying_plain_sql_transaction_middleware -->
+<a id='snippet-sample_applying_plain_sql_transaction_middleware'></a>
+```cs
+// Only the handlers that ask for an NpgsqlTransaction
+opts.Policies.AddMiddleware(typeof(PlainSqlTransaction), chain => chain.HandlerCalls()
+    .Any(call => call.Method.GetParameters().Any(p => p.ParameterType == typeof(NpgsqlTransaction))));
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/plain_sql_handler_in_one_transaction.cs#L51-L57' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_applying_plain_sql_transaction_middleware' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Those handlers then run their SQL on the connection and transaction they are given, and return or publish messages as
+usual. They must not commit the transaction themselves:
+
+<!-- snippet: sample_plain_sql_handler -->
+<a id='snippet-sample_plain_sql_handler'></a>
+```cs
+public static class RecordPaymentHandler
+{
+    public static async Task<PaymentRecorded> Handle(RecordPayment command, NpgsqlConnection connection,
+        NpgsqlTransaction transaction)
+    {
+        await using var insert = new NpgsqlCommand(
+            "insert into plain_sql.payments (id, amount) values ($1, $2)", connection, transaction);
+        insert.Parameters.AddWithValue(command.Id);
+        insert.Parameters.AddWithValue(command.Amount);
+        await insert.ExecuteNonQueryAsync();
+
+        // Stored in the same transaction, and sent after the commit
+        return new PaymentRecorded(command.Id);
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PostgresqlTests/plain_sql_handler_in_one_transaction.cs#L231-L249' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_plain_sql_handler' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+A few things to know:
+
+* The "handled" mark only applies to messages that came through the [durable inbox](/guide/durability/#using-the-inbox-for-incoming-messages),
+  and outgoing messages are only stored for durable destinations.
+* Your tables have to be in the same database as Wolverine's message storage.
+* The transaction only covers the database. A call to another service can still happen twice, so give it an idempotency key.
+
 ## Integration with Marten
 
 The PostgreSQL message persistence and transport is automatically included with the `AddMarten().IntegrateWithWolverine()`
