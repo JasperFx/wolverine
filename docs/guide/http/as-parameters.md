@@ -257,6 +257,7 @@ Only a *present but unparseable* value triggers the `400`; a *missing* query str
 member's default / initializer in both modes. The flag applies to query string binding for
 `[AsParameters]` members and for endpoint method arguments bound from the query string alike.
 Route argument binding is unaffected (an unparseable route value already returns `404`).
+The ProblemDetails carries the parameter's name in its `parameter` extension and the raw value in `value`.
 
 ### Collections <Badge type="tip" text="6.18" />
 

@@ -152,6 +152,8 @@ public class deduplicated_with_response : IAsyncLifetime
         var different = await postAsync(new DeduplicatedOrder("changed"), key, 422);
 
         different.Context.Response.Headers.ContainsKey("Idempotent-Replayed").ShouldBeFalse();
+        (await different.ReadAsJsonAsync<ProblemDetails>()).ShouldNotBeNull().Detail
+            .ShouldBe(string.Format(ProblemDetailsConstants.IdempotencyKeyReusedDetail, "Idempotency-Key"));
 
         DeduplicatedResponseEndpoints.Runs("changed").ShouldBe(0);
     }
@@ -282,6 +284,8 @@ public class deduplicated_with_response : IAsyncLifetime
         {
             var refused = await postAsync(request, key, 409);
             refused.Context.Response.Headers.ContainsKey("Idempotent-Replayed").ShouldBeFalse();
+            (await refused.ReadAsJsonAsync<ProblemDetails>()).ShouldNotBeNull().Detail
+                .ShouldBe(string.Format(ProblemDetailsConstants.IdempotencyKeyInProgressDetail, "Idempotency-Key"));
         }
         finally
         {
