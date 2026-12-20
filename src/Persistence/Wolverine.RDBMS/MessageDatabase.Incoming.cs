@@ -454,9 +454,9 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
     {
         // One statement at a time, so the UPDATE's own row count is known (under inbox partitioning a DELETE comes
         // first). Named placeholders: the arguments the command carries are for the positional callers
-        var mark = BuildMarkIncomingAsHandled(envelope, keepUntil, "@id", "@uri", "@keepUntil");
+        _markInTransaction ??= buildMarkAsHandled("@id", "@uri", "@keepUntil", null, default);
         var updated = 0;
-        foreach (var statement in mark.Statements)
+        foreach (var statement in _markInTransaction.Statements)
         {
             await using var cmd = conn.CreateCommand(statement.Sql)
                 .With("id", envelope.Id)
@@ -477,6 +477,9 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
             throw new DuplicateIncomingEnvelopeException(envelope);
         }
     }
+
+    // The same text for every message. Built on first use, not in the constructor (GH-4216)
+    private MarkAsHandledCommand? _markInTransaction;
 
     private async Task<bool> handledRowExistsAsync(DbConnection conn, DbTransaction? tx, Envelope envelope,
         CancellationToken cancellation)
@@ -531,8 +534,16 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
 
         // GH-6142. Each statement in the batch commits on its own, so after a deadlock the ones that ran are
         // Handled already and the rerun leaves them alone. Built again for each attempt
-        await retryDeadlockedMarkAsync(envelopes.Count,
-            () => executeCommandBatch(buildMarkIncomingAsHandledBatch(envelopes, keepUntil), _cancellation));
+        await retryDeadlockedMarkAsync(envelopes.Count, () => markIncomingAsHandledAsync(envelopes, keepUntil));
+    }
+
+    /// <summary>
+    /// Marks a batch of envelopes as handled, on a connection of its own. Virtual because one statement for each
+    /// envelope is the only shape every database accepts, and some can do the whole batch in a single one.
+    /// </summary>
+    protected virtual Task markIncomingAsHandledAsync(IReadOnlyList<Envelope> envelopes, DateTimeOffset keepUntil)
+    {
+        return executeCommandBatch(buildMarkIncomingAsHandledBatch(envelopes, keepUntil), _cancellation);
     }
 
     private DbCommandBuilder buildMarkIncomingAsHandledBatch(IReadOnlyList<Envelope> envelopes,
