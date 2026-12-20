@@ -111,6 +111,22 @@ public class PubsubConfiguration : BrokerExpression<
     }
 
     /// <summary>
+    ///     GH-6798. Give each node a response topic that names its application, <c>wlvrn.responses.{service}.{node}</c>,
+    ///     with the <see cref="BrokerTransport{TEndpoint}.IdentifierPrefix" /> applied to the topic too, and turn on the
+    ///     system endpoints as <see cref="EnableSystemEndpoints" /> does. Without it, node 1 of every application in a
+    ///     project uses the same <c>wlvrn.responses.1</c> topic and subscription in <c>Balanced</c> mode, and the
+    ///     applications compete for each other's replies. Opt-in because it renames the response topic
+    /// </summary>
+    /// <returns></returns>
+    public PubsubConfiguration ScopeResponseTopicToApplication()
+    {
+        Transport.SystemEndpointsEnabled = true;
+        Transport.ResponseTopicIsScopedToApplication = true;
+
+        return this;
+    }
+
+    /// <summary>
     ///     Enable dead lettering with Google Cloud Platform Pub/Sub within this entire
     ///     application
     /// </summary>
