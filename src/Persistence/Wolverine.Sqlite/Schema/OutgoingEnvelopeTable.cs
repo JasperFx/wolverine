@@ -35,5 +35,27 @@ internal class OutgoingEnvelopeTable : Table
                 });
             }
         }
+
+        // GH-6785: the orphan sweep's `owner_id in (...)` and outbox recovery's `owner_id = 0 and destination = @d`,
+        // the second partial as on PostgreSQL and SQL Server
+        // Partial, or SQLite reads recovery's `owner_id = 0` through it: every handled row. SQLite only uses a partial
+        // index when the query repeats its predicate, so the statements that look rows up by owner say `owner_id <> 0`
+        Indexes.Add(new IndexDefinition($"idx_{Identifier.Name}_owner")
+        {
+            Columns = [DatabaseConstants.OwnerId],
+            Predicate = $"{DatabaseConstants.OwnerId} <> 0"
+        });
+
+        Indexes.Add(new IndexDefinition($"idx_{Identifier.Name}_recover")
+        {
+            Columns = [DatabaseConstants.Destination],
+            Predicate = $"{DatabaseConstants.OwnerId} = 0"
+        });
+
+        // GH-6784: the outbox is deleted from by lower(id) after every send; see the inbox's index
+        Indexes.Add(new IndexDefinition($"idx_{Identifier.Name}_lower_id")
+        {
+            Expression = $"lower({DatabaseConstants.Id})"
+        });
     }
 }

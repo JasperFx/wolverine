@@ -83,6 +83,13 @@ public class exclusive_queue_fence_6340 : IAsyncLifetime
                 opts.Durability.ScheduledJobFirstExecution = 100.Milliseconds();
                 opts.Durability.ScheduledJobPollingTime = 250.Milliseconds();
 
+                // GH-6805. The hung owner never heartbeats again in these tests, so to the cluster it stays a dead
+                // node while it resumes and works through what it pops. Every few seconds the orphan sweep released
+                // the inbox rows it had just popped, and its own inbox recovery claimed them and queued each message
+                // a second time: every step handled twice by the owner, under load. That is the general
+                // "a node declared dead keeps working" case, not the queue fence, so the sweep stays out of the way.
+                opts.Durability.OrphanedMessageSweepPollingTime = 1.Hours();
+
                 opts.UseMySqlPersistenceAndTransport(Servers.MySqlConnectionString, schema: Schema,
                         transportSchema: Schema)
                     .AutoProvision();
@@ -287,7 +294,8 @@ public class exclusive_queue_fence_6340 : IAsyncLifetime
 
         // A moment longer for any second reader to show itself
         await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        MySqlFencedStepHandler.Handled.Count.ShouldBe(10);
+        MySqlFencedStepHandler.Handled.Count.ShouldBe(10,
+            $"owner {ownerName}; handled: {string.Join(", ", MySqlFencedStepHandler.Handled.Select(x => $"{x.Node}#{x.Sequence}"))}");
         MySqlFencedStepHandler.Handled.ShouldAllBe(x => x.Node == ownerName);
         MySqlFencedStepHandler.Handled.Select(x => x.Sequence).ShouldBe(Enumerable.Range(1, 10));
         fenceOf(spare).ShouldBe(ListenerFenceStatus.Waiting);
