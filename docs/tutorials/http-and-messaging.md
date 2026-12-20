@@ -312,14 +312,30 @@ app.MapWolverineEndpoints(opts =>
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/HybridHandlers/Program.cs#L68-L80' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_hybrid_middleware_policies' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-To use it in both places, register it in both.
+To use it in both places, register it in both. <Badge type="tip" text="7.3" /> Since Wolverine 7.3, a class registered this way
+gets the same treatment as one applied with `[Middleware]`: each side only gets the methods scoped to it, so one class like
+`OriginLoggingMiddleware` above can be registered on both sides. Before 7.3, every method of a class registered through a policy was
+applied to both sides, whatever its `MiddlewareScoping`.
 
-::: warning
-When you register middleware this way, Wolverine ignores any `MiddlewareScoping` on the methods of the middleware class, and applies all of
-them. Use a separate class for each side, as shown above.
+`[Middleware]` also has a `Scoping` property of its own, which restricts the whole middleware class to one side. It had no effect
+before 7.3:
 
-`[Middleware]` has a `Scoping` property of its own, but it doesn't have any effect either. Put the scoping on the methods instead.
-:::
+<!-- snippet: sample_middleware_attribute_with_scoping -->
+<a id='snippet-sample_middleware_attribute_with_scoping'></a>
+```cs
+public static class AttributeScoped6749Endpoint
+{
+    [WolverinePost("/gh-6749/http-only")]
+    [Middleware(typeof(HttpOnlyMiddleware6749), Scoping = MiddlewareScoping.HttpEndpoints)]
+    public static void Handle(AttributeScoped6749Command command) => ScopedMiddleware6750.Record("handled:6749");
+
+    [WolverinePost("/gh-6749/message-only")]
+    [Middleware(typeof(MessageOnlyMiddleware6749), Scoping = MiddlewareScoping.MessageHandlers)]
+    public static void Handle(AttributeScoped6749OtherCommand command) => ScopedMiddleware6750.Record("handled:6749-other");
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/middleware_scoping_6749_6750.cs#L229-L242' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_middleware_attribute_with_scoping' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 ## Errors and Retries
 
