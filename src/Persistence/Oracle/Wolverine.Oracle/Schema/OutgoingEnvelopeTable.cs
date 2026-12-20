@@ -45,5 +45,11 @@ internal class OutgoingEnvelopeTable : Table
             Columns = [DatabaseConstants.OwnerId]
         });
 
+        // GH-6785: outbox recovery reads `owner_id = 0 and destination = @destination`
+        Indexes.Add(new IndexDefinition($"idx_{DatabaseConstants.OutgoingTable}_recover")
+        {
+            Columns = [DatabaseConstants.OwnerId, DatabaseConstants.Destination]
+        });
+
     }
 }
