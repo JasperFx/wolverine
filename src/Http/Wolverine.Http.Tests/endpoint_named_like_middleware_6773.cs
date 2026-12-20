@@ -1,4 +1,6 @@
 using Alba;
+using JasperFx;
+using JasperFx.CodeGeneration.Frames;
 using Microsoft.AspNetCore.Builder;
 using Shouldly;
 using Wolverine.Attributes;
@@ -66,6 +68,20 @@ public class endpoint_named_like_middleware_6773
 
         (await result.ReadAsJsonAsync<Gh6773Grant>())!.Id.ShouldBe(id);
     }
+
+    [Fact]
+    public void an_explicitly_routed_authorize_endpoint_is_not_its_own_middleware()
+    {
+        // HttpGraph.Add routes a method with no HTTP method attribute. This one is read off the base class that declares
+        // it, so its ReflectedType is not the endpoint type the chain reads its middleware methods from
+        var authorize = typeof(Gh6773AuthorizeEndpointBase).GetMethod(nameof(Gh6773AuthorizeEndpointBase.Authorize))!;
+        var graph = new HttpGraph(new WolverineOptions(), ServiceContainer.Empty());
+
+        var chain = graph.Add(new MethodCall(typeof(ExplicitlyRoutedGh6773Endpoint), authorize), HttpMethod.Post,
+            "/gh-6773/explicit/authorize");
+
+        chain.Middleware.OfType<MethodCall>().ShouldNotContain(x => x.Method.Name == "Authorize");
+    }
 }
 
 public class AuthorizeGh6773Grant
@@ -107,3 +123,12 @@ public static class RequiredGrantGh6773Endpoints
     [WolverineGet("/gh-6773/required-grants/{id}")]
     public static Gh6773Grant Get(Guid id) => new(id);
 }
+
+public class Gh6773AuthorizeEndpointBase
+{
+    public Gh6773Grant Authorize(AuthorizeGh6773Grant command) => new(command.Id);
+}
+
+// Routed only by HttpGraph.Add in the test above
+[WolverineIgnore]
+public class ExplicitlyRoutedGh6773Endpoint : Gh6773AuthorizeEndpointBase;

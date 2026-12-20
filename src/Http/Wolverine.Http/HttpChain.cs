@@ -1512,8 +1512,11 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         return variable;
     }
 
-    // GH-6773. Another endpoint of the class is never its middleware, whatever its name
-    bool IHasEntryPointMethods.IsEntryPoint(MethodInfo method) => method.HasAttribute<WolverineHttpMethodAttribute>();
+    // GH-6773. Another endpoint of the class is never its middleware, whatever its name, and neither is this chain's own
+    // method, which has no HTTP method attribute when HttpGraph.Add routed it. Compared by metadata definition: the two
+    // MethodInfos can be reflected off different types, the base class that declares the method and the endpoint type
+    bool IHasEntryPointMethods.IsEntryPoint(MethodInfo method) =>
+        method.HasAttribute<WolverineHttpMethodAttribute>() || method.HasSameMetadataDefinitionAs(Method.Method);
 
     private readonly Dictionary<string, Type> _declaredRouteParameterTypes = new(StringComparer.OrdinalIgnoreCase);
 
