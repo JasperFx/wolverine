@@ -436,6 +436,30 @@ opts.ListenToSqlServerQueue("inbound").PollingInterval(2.Seconds());
 
 When not set, the queue falls back to the global `DurabilitySettings.ScheduledJobPollingTime`.
 
+#### Draining a Backlog <Badge type="tip" text="7.3" />
+
+A SQL Server queue listener polls again as soon as a poll takes any rows from the queue, full batch or not, and waits
+out the polling interval only when the queue is empty, so a backlog drains as fast as the polls and your handlers
+allow. A poll whose rows were all envelopes the inbox already held, and which it discarded rather than handling them
+twice, still counts as rows taken. Before 7.3 a batch like that made the listener wait a whole polling interval with a
+backlog still in the queue. 7.3 also dropped a statement from every durable poll that looked through the whole inbox
+for such duplicates, including the `Handled` rows kept for `KeepAfterMessageHandling`. Each poll now checks only the ids
+in its own batch.
+
+Unlike the PostgreSQL, MySQL and Oracle listeners, the SQL Server listener does not look at how many messages it
+already holds in memory before its next poll. The durable inbox's back pressure stops it once it holds more than
+`BufferingLimits.Maximum`, and starts it again at `BufferingLimits.Restart`:
+
+```cs
+opts.ListenToSqlServerQueue("inbound")
+    .UseDurableInbox(new BufferingLimits(200, 100))
+    .MaximumMessagesToReceive(50);
+```
+
+Lower limits spread a backlog across more of your nodes, and leave less behind when a node dies. A node that is killed
+can leave about `BufferingLimits.Maximum` messages, 1,000 with the default limits, that it had already moved into the
+inbox. Those are not lost, but they wait for inbox recovery instead of going back to the queue.
+
 #### Scheduled Message Polling <Badge type="tip" text="7.0" />
 
 Each queue listener also runs a second loop that moves due scheduled messages into the queue and deletes expired

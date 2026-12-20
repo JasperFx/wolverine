@@ -5,6 +5,7 @@ using Weasel.Core;
 using Weasel.SqlServer;
 using Wolverine.Configuration;
 using Wolverine.RDBMS;
+using Wolverine.RDBMS.Transport;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Serialization;
 using Wolverine.Transports;
@@ -300,32 +301,39 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
         // GH-5015: a pop whose COMMIT outcome was unknown, and whose envelopes could not be released then
         await _durablePop.ReleaseUnconfirmedPopAsync(token);
 
-        var messages = await popAsync(token);
+        var popped = await popAsync(token);
 
-        if (!messages.Any())
+        // GH-6777: a batch of nothing but discarded duplicates is not an idle queue, so it does not wait the
+        // polling interval
+        if (popped.RowCount == 0)
         {
             return false;
         }
 
-        await _receiver.ReceivedAsync(this, messages.ToArray());
+        if (popped.Envelopes.Count > 0)
+        {
+            await _receiver.ReceivedAsync(this, popped.Envelopes.ToArray());
+        }
+
         return true;
     }
 
-    private async Task<IReadOnlyList<Envelope>> popAsync(CancellationToken token)
+    private async Task<PoppedBatch> popAsync(CancellationToken token)
     {
         if (_fence == null)
         {
             if (BeforePollForTesting != null) await BeforePollForTesting(token);
 
             return _queue.Mode == EndpointMode.Durable
-                ? await TryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, token)
-                : await TryPopAsync(_queue.MaximumMessagesToReceive, _logger, token);
+                ? await _durablePop.PopAsync(_queue.MaximumMessagesToReceive, _settings.AssignedNodeNumber,
+                    _settings.MessageIdentity, _logger, null, token)
+                : PoppedBatch.Of(await TryPopAsync(_queue.MaximumMessagesToReceive, _logger, token));
         }
 
         // GH-6331. No lock, no poll: another session holds it, most likely the node that owned this listener
         // before, and it may still be reading the queue. The loop's idle delay paces the next attempt.
         var connection = await _fence.EnterAsync(token);
-        if (connection == null) return Array.Empty<Envelope>();
+        if (connection == null) return PoppedBatch.Empty;
 
         Exception? failure = null;
         try
@@ -335,9 +343,9 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
             // Through the lock's own session: if that session has died, its lock has gone with it, and so has
             // any chance of this pop running
             return _queue.Mode == EndpointMode.Durable
-                ? await _durablePop.TryPopAsync(_queue.MaximumMessagesToReceive, _settings.AssignedNodeNumber,
+                ? await _durablePop.PopAsync(_queue.MaximumMessagesToReceive, _settings.AssignedNodeNumber,
                     _settings.MessageIdentity, _logger, connection, token)
-                : await tryPopAsync(_queue.MaximumMessagesToReceive, _logger, connection, token);
+                : PoppedBatch.Of(await tryPopAsync(_queue.MaximumMessagesToReceive, _logger, connection, token));
         }
         catch (Exception e)
         {
