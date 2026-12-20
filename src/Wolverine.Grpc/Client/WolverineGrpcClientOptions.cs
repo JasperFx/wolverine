@@ -34,9 +34,8 @@ public sealed class WolverineGrpcClientOptions
     /// </summary>
     /// <remarks>
     ///     The interceptor never overwrites a header the caller already set via
-    ///     <see cref="Metadata"/>. It also silently no-ops when no <see cref="IMessageContext"/> is in
-    ///     scope (e.g. a bare <c>Program.cs</c> caller) — turning this off is only needed when a
-    ///     <see cref="IMessageContext"/> is resolvable but propagation is not wanted.
+    ///     <see cref="Metadata"/>. Outside a handler it still stamps <c>correlation-id</c> and
+    ///     <c>tenant-id</c>; it no-ops only when Wolverine is not registered. Turn this off to send none.
     /// </remarks>
     public bool PropagateEnvelopeHeaders { get; set; } = true;
 

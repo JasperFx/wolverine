@@ -86,7 +86,7 @@ public class propagation_interceptor_tests
     [Fact]
     public async Task silently_no_ops_when_no_message_context_is_in_scope()
     {
-        // Bare Program.cs scenario — there is no IMessageContext registered. The interceptor must
+        // No Wolverine registration — there is no IMessageContext registered. The interceptor must
         // not throw; the call goes through without Wolverine headers. Plan §5.1 design note.
         await using var provider = BuildContainer(ctx: null);
         using var scope = provider.CreateScope();
