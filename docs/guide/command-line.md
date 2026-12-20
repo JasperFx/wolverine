@@ -689,7 +689,13 @@ A DCB read has two sides, and JasperFx 3.30 (jasperfx#1445) keeps both of them o
 * **What the code reads.** Wolverine still doesn't read `Load()`. It takes the events the `[DcbModel]` model folds,
   and puts them on every read of that model as `DerivedEventTypes`: the event parameter types of the model's public
   `Apply`, `Create`, `Evolve` and `ShouldDelete` methods (and their `Async` forms), instance or static, declared or
-  inherited, with `IEvent<T>` read as `T`. The tags still come from the command's members. When the events can't be
+  inherited, with `IEvent<T>` read as `T`. The tags still come from the command's members, but <Badge type="tip" text="7.3" />
+  when the command carries more than one tag, only the ones an event the model folds is tagged with count. A command often
+  carries a tag it doesn't query by (`CheckOut(BookingId, GuestEmail)` checks the email against the booking), and the
+  `Load()` that leaves it out can't be read, so a tag nothing folded carries is left out rather than reported as a
+  disagreement with a declaration that leaves it out too. An event's own tags follow the store: an event with a
+  `[DcbTag]` member (or a typed tag rule) is tagged with those alone, and the tag the store would infer from another
+  property of a registered tag type applies only to an event with no tags of its own. When the events can't be
   listed, the read is marked `DerivedEventTypesUnknown` instead: an `Evolve(object)` or `Evolve(IEvent)`, a fold
   over a batch of events, an `Apply` that takes an interface or abstract type, or a model with none of those methods
   because a registered projection folds it.
@@ -1561,6 +1567,25 @@ the command's handler as its `handled by:` and the event handlers as its additio
 `describe-event-model` shows straight after `scaffold` writes the two handlers. A command that two automations issue, or
 that a `Command<C>()` slice declared beside the automation handles, is left to the other joins: the scaffold writes its
 handler for that slice, not for the automation.
+
+An automation may also pass a message of its own between its handlers on the way to its command <Badge type="tip" text="7.3" />.
+When the automation declares that message with `Publishes<M>()`, the handler of the event that publishes `M` is claimed, and
+so is the handler of `M`, as long as it issues the command (passing on nothing but the automation's own messages, such as a
+delayed retry of `M`) or publishes nothing the code can read, and appends no events of its own:
+
+```cs
+// FolioMailerHandler.Handle(FolioSettled) returns MailFolio;
+// MailFolioHandler.Handle(MailFolio) returns RecordFolioSent, or MailFolio again 15 minutes later;
+// RecordFolioSentHandler.Handle(RecordFolioSent) decides
+model.Automation("FolioMailer")
+    .On<FolioSettled>()
+    .Command<RecordFolioSent>()
+    .Decides<FolioSentDecision>().ByTag<BookingId>(nameof(RecordFolioSent.BookingId))
+    .Emits<FolioSent>().TaggedBy<BookingId>()
+    .Publishes<MailFolio>();
+```
+
+Before 7.3 both mailer handlers were left as `(no chapter)` slices.
 
 A declared `Query<T>()` over HTTP also joins the GET at its route <Badge type="tip" text="7.2" />. `Query<CartItems>()` is
 named `GetCartItems`, and the endpoint `scaffold` writes for it is a GET at `/api/cart-items/{id}`, which Wolverine.HTTP
