@@ -18,7 +18,7 @@ public class RedisTransport : BrokerTransport<RedisStreamEndpoint>, IAsyncDispos
     /// </summary>
     public string DescribeHowToEnableReplies()
     {
-        return "Redis gives each node a reply stream while SystemQueuesEnabled(true), the default, but never in the serverless modes. Or mark a Redis stream listener with UseForReplies()";
+        return "Redis gives each node a reply stream while SystemQueuesEnabled(true), the default, but never in the serverless modes (ReplyStreamPrefix() puts it under a key prefix a Redis ACL allows). Or mark a Redis stream listener with UseForReplies()";
     }
 
     public const string ProtocolName = "redis";
@@ -66,6 +66,32 @@ public class RedisTransport : BrokerTransport<RedisStreamEndpoint>, IAsyncDispos
     /// Database ID to use for the per-node reply stream endpoint. Defaults to 0.
     /// </summary>
     public int ReplyDatabaseId { get; set; } = 0;
+
+    /// <summary>
+    /// GH-6797. Prepended to the per-node reply stream's key, followed by ':' unless it already ends with one, so
+    /// the stream can match a Redis ACL key pattern such as <c>~myapp:*</c>. Null, the default, keeps the
+    /// <c>wolverine.response.{service}.{node}</c> key
+    /// </summary>
+    public string? ReplyStreamPrefix { get; set; }
+
+    /// <summary>
+    /// GH-6797. How long the per-node reply stream outlives its node. The listener refreshes this expiry while the
+    /// node runs, and a graceful shutdown deletes the stream, so a node that crashes leaves its reply stream behind
+    /// for this long at most rather than forever. 30 minutes, as Rabbit MQ's reply queue
+    /// </summary>
+    internal TimeSpan ReplyStreamExpiry { get; set; } = 30.Minutes();
+
+    /// <summary>
+    /// The per-node reply stream, when one was built
+    /// </summary>
+    internal RedisStreamEndpoint? ReplyStream { get; private set; }
+
+    internal string BuildReplyStreamKey(string baseKey)
+    {
+        if (ReplyStreamPrefix.IsEmpty()) return baseKey;
+
+        return ReplyStreamPrefix!.EndsWith(':') ? ReplyStreamPrefix + baseKey : ReplyStreamPrefix + ":" + baseKey;
+    }
 
     /// <summary>
     /// How many times the scheduled-message sweep will fail to deserialize an entry in
@@ -502,6 +528,8 @@ public class RedisTransport : BrokerTransport<RedisStreamEndpoint>, IAsyncDispos
 
     public async ValueTask DisposeAsync()
     {
+        await deleteReplyStreamAsync();
+
         try
         {
             var owned = _connections.Values.Where(x => x.IsValueCreated).Select(x => x.Value).ToList();
@@ -536,6 +564,30 @@ public class RedisTransport : BrokerTransport<RedisStreamEndpoint>, IAsyncDispos
         {
             // Log but don't throw during disposal
             Console.WriteLine($"Error during Redis connection disposal: {ex.Message}");
+        }
+    }
+
+    // GH-6797. The reply stream belongs to this node alone and nothing reads it once the node is gone, so a graceful
+    // shutdown removes it. A crash leaves it to the expiry the listener keeps refreshing
+    private async Task deleteReplyStreamAsync()
+    {
+        var reply = ReplyStream;
+        if (reply == null) return;
+
+        // Never open a connection only to clean up after a node that never connected
+        if (_externalConnection == null && !_defaultConnection.IsValueCreated) return;
+
+        try
+        {
+            var connection = GetConnection();
+            if (!connection.IsConnected) return;
+
+            var database = connection.GetDatabase(reply.DatabaseId);
+            await database.KeyDeleteAsync([reply.StreamKey, reply.ScheduledMessagesKey]);
+        }
+        catch (Exception)
+        {
+            // Best effort: the expiry removes it anyway
         }
     }
 
@@ -596,7 +648,8 @@ public class RedisTransport : BrokerTransport<RedisStreamEndpoint>, IAsyncDispos
         // cross-deliver replies — key on the always-unique UniqueNodeId instead. Balanced gets a
         // unique AssignedNodeNumber via election. See #3189.
         var replyNode = SystemReplyEndpoint.NodeIdentity(runtime);
-        var replyStreamKey = $"wolverine.response.{runtime.Options.ServiceName}.{replyNode}".ToLowerInvariant();
+        var replyStreamKey = BuildReplyStreamKey(
+            $"wolverine.response.{runtime.Options.ServiceName}.{replyNode}".ToLowerInvariant());
         var cacheKey = $"{ReplyDatabaseId}:{replyStreamKey}";
         var replyEndpoint = new RedisStreamEndpoint(
             new Uri($"{Protocol}://stream/{ReplyDatabaseId}/{replyStreamKey}?consumerGroup=wolverine-replies"),
@@ -610,5 +663,6 @@ public class RedisTransport : BrokerTransport<RedisStreamEndpoint>, IAsyncDispos
         };
 
         _streams[cacheKey] = replyEndpoint;
+        ReplyStream = replyEndpoint;
     }
 }
