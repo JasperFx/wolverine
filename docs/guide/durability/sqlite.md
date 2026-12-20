@@ -235,6 +235,19 @@ opts.ListenToSqliteQueue("inbound").PollingInterval(2.Seconds());
 
 When not set, the queue falls back to the global `DurabilitySettings.ScheduledJobPollingTime`.
 
+#### Draining a Backlog <Badge type="tip" text="7.3" />
+
+A poll that comes back with a full batch, `MaximumMessagesToReceive()` rows, means more is probably waiting, so the
+listener polls again without waiting out the polling interval, as long as it holds no more than
+`BufferingLimits.Restart` messages in memory. Above that number the handlers are behind, so the listener backs off
+for up to 250ms, checking every 10ms whether they have caught up. A poll that comes back with less than a full batch
+waits the polling interval. This is the same pacing the other database queues use.
+
+A batch counts as full by the rows that left the queue, so a batch of envelopes the inbox already held, which the
+poll discards rather than handling twice, is not taken for an idle queue. Before 7.3 the SQLite listener polled again
+after any batch with messages in it, however many it was already holding, and waited the whole polling interval after
+a batch that was nothing but such duplicates.
+
 #### Scheduled Message Polling <Badge type="tip" text="7.0" />
 
 Each queue listener also runs a second loop that moves due scheduled messages into the queue and deletes expired
