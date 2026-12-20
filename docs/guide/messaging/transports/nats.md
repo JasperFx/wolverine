@@ -1066,6 +1066,30 @@ carries its own reply subject on the wire -- the node's reply subject plus a per
 `wolverine.response.{service}.{node}.>`. A Wolverine responder answers on exactly the reply subject the request
 carried, so it keeps working when its NATS user may only publish responses (`allow_responses`).
 
+### Restricted Accounts: Prefix or Disable the Reply Subject <Badge type="tip" text="7.3" />
+
+Each node subscribes to its own reply subject, `wolverine.response.{service}.{node}`, and to
+`wolverine.response.{service}.{node}.>` for the per-request reply subjects. A NATS account whose subscribe
+permissions do not cover those subjects has the subscription refused. The server says so with a
+`Permissions Violation for Subscription` error and keeps the connection open, so nothing else stops working, but
+replies to this node's requests never arrive. Wolverine logs the refusal as an error, reports the reply listener as
+disconnected, and the NATS health check reports **Degraded** and names the refused subjects.
+
+To keep the reply subject inside a namespace the account may subscribe to, prefix it:
+
+snippet: sample_nats_reply_subject_prefix
+
+To drop the reply subject altogether:
+
+snippet: sample_disable_nats_system_reply_subject
+
+Without the reply subject, replies go to the listener marked `UseForReplies()`, or else the first NATS listener, as with
+Rabbit MQ and MQTT. Every node subscribed to that subject gets the reply, so use a subject unique to the node. With no
+NATS listener at all, `InvokeAsync()` over NATS throws at once and says why, instead of waiting out its timeout.
+
+`Serverless` and `ServerlessWithOutbox` never subscribe to the reply subject, and no longer stamp it as the reply-uri
+of outgoing messages, since nothing in those modes listens for the replies.
+
 ### Replying to Requesters That Aren't Wolverine <Badge type="tip" text="7.0" />
 
 <!-- JEREMY: draft wording, please review -->
@@ -1375,6 +1399,8 @@ The NATS transport health check reports:
   record belongs to the node: when the agent framework gives the listener to another node after the failure, this
   node stays unhealthy until it restarts, so keep this check out of a liveness probe that restarts on it.
 - **Degraded** while the transport is not connected yet.
+- **Degraded** while the NATS server refuses a subscription, with the refused subjects <Badge type="tip" text="7.3" />.
+  A refused subscription does not close the connection, so this is the only place it shows besides the error log.
 
 ## Auto-Provisioning
 

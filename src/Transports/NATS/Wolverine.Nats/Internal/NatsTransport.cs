@@ -14,8 +14,39 @@ using Wolverine.Transports;
 
 namespace Wolverine.Nats.Internal;
 
-public class NatsTransport : BrokerTransport<NatsEndpoint>, IAsyncDisposable
+public class NatsTransport : BrokerTransport<NatsEndpoint>, IAsyncDisposable, IDescribeReplyEndpointSetup
 {
+    /// <summary>
+    ///     GH-6792. What gives this transport a reply endpoint, for the error request/reply throws without one
+    /// </summary>
+    public string DescribeHowToEnableReplies()
+    {
+        return "NATS subscribes each node to a reply subject of its own unless DisableSystemRequestReplySubject() turned it off, and never in the serverless modes. Remove that call (ReplySubjectPrefix() moves the subject inside a namespace the account may subscribe to), or mark a listener on a subject only this node subscribes to with UseForReplies()";
+    }
+
+    /// <summary>
+    /// GH-6796. False after <c>DisableSystemRequestReplySubject()</c>: no reply subject is subscribed, and replies
+    /// go to the <c>UseForReplies()</c> listener or the first NATS listener instead
+    /// </summary>
+    internal bool DeclareRequestReplySystemSubject { get; set; } = true;
+
+    /// <summary>
+    /// GH-6796. Prepended to the system reply subject, so that it can live inside a subject namespace the account's
+    /// subscribe permissions allow
+    /// </summary>
+    internal string? ReplySubjectPrefix { get; set; }
+
+    private NatsEndpoint? _responseEndpoint;
+
+    // GH-6796. Subjects the server refused a SUB for, from its asynchronous '-ERR', keyed by subject
+    private readonly ConcurrentDictionary<string, string> _refusedSubscriptions = new();
+
+    /// <summary>
+    /// GH-6796. The subjects the NATS server refused this node a subscription to, with the server's error. A refused
+    /// SUB does not close the connection and is never acknowledged, so this is the only place it shows
+    /// </summary>
+    internal IReadOnlyDictionary<string, string> RefusedSubscriptions => _refusedSubscriptions;
+
     public const string ProtocolName = "nats";
 
     private readonly JasperFx.Core.LightweightCache<string, NatsEndpoint> _endpoints = new();
@@ -86,7 +117,7 @@ public class NatsTransport : BrokerTransport<NatsEndpoint>, IAsyncDisposable
     internal string WireReplySubjectFor(Envelope envelope)
     {
         var subject = ExtractSubjectFromUri(envelope.ReplyUri!);
-        return subject == ResponseSubject ? $"{subject}.{envelope.Id:N}" : subject;
+        return _responseEndpoint != null && subject == ResponseSubject ? $"{subject}.{envelope.Id:N}" : subject;
     }
 
     private static readonly TimeSpan DroppedMessageWarningInterval = TimeSpan.FromSeconds(5);
@@ -244,23 +275,22 @@ public class NatsTransport : BrokerTransport<NatsEndpoint>, IAsyncDisposable
         return _endpoints[subject];
     }
 
-    public override Endpoint ReplyEndpoint()
+    public override Endpoint? ReplyEndpoint()
     {
-        return _endpoints[ResponseSubject];
+        // GH-6796 / GH-6795. Without the system reply subject -- turned off, or a serverless mode -- replies go
+        // where they do on Rabbit MQ and MQTT: the UseForReplies() listener, or else the first NATS listener
+        return _responseEndpoint ?? base.ReplyEndpoint();
     }
 
-    public override async ValueTask ConnectAsync(IWolverineRuntime runtime)
+    private string buildResponseSubject(IWolverineRuntime runtime)
     {
-        _logger = runtime.LoggerFactory.CreateLogger<NatsTransport>();
-
         // The per-node reply subject must be unique to this running node. In Solo mode the
         // assigned node number is always 1 (#3188), so several Solo services on one broker would
         // collide on the same subject and cross-deliver each other's replies — use the always
         // unique UniqueNodeId instead. Balanced nodes get a unique AssignedNodeNumber via election,
         // so they keep the existing, more readable subject. See #3189.
-        var responseNode = runtime.Options.Durability.Mode == DurabilityMode.Solo
-            ? runtime.Options.UniqueNodeId.ToString("N")
-            : runtime.Options.Durability.AssignedNodeNumber.ToString();
+        var responseNode = SystemReplyEndpoint.NodeIdentity(runtime);
+
         // GH-4279: the service name too. AssignedNodeNumber is unique within ONE application's node
         // cluster -- the election runs against that application's own message store -- so two unrelated
         // applications sharing a NATS cluster each elect a node 1 and both subscribed to
@@ -270,10 +300,27 @@ public class NatsTransport : BrokerTransport<NatsEndpoint>, IAsyncDisposable
         // delivered to the other and never reached the caller. Azure Service Bus, SQS and Redis all put
         // the service name in this name already; NATS was the only transport with neither that nor a
         // process-unique token.
-        ResponseSubject = $"wolverine.response.{sanitizeSubjectToken(runtime.Options.ServiceName)}.{responseNode}";
-        var responseEndpoint = _endpoints[ResponseSubject];
-        responseEndpoint.IsUsedForReplies = true;
-        responseEndpoint.IsListener = true;
+        var subject = $"wolverine.response.{sanitizeSubjectToken(runtime.Options.ServiceName)}.{responseNode}";
+
+        // GH-6796
+        return ReplySubjectPrefix.IsEmpty() ? subject : $"{ReplySubjectPrefix}.{subject}";
+    }
+
+    public override async ValueTask ConnectAsync(IWolverineRuntime runtime)
+    {
+        _logger = runtime.LoggerFactory.CreateLogger<NatsTransport>();
+
+        // GH-6796 / GH-6795. No reply subject when it was turned off, nor in the serverless modes, which run no
+        // listeners: the subject would be subscribed by nobody, and every outgoing envelope would point replies
+        // and acks at it
+        if (DeclareRequestReplySystemSubject && SystemReplyEndpoint.ShouldBuild(runtime))
+        {
+            ResponseSubject = buildResponseSubject(runtime);
+            var responseEndpoint = _endpoints[ResponseSubject];
+            responseEndpoint.IsUsedForReplies = true;
+            responseEndpoint.IsListener = true;
+            _responseEndpoint = responseEndpoint;
+        }
 
         // NATS.Net logs through the host too: a permissions violation is only ever reported there, and without it
         // the caller saw nothing but the TimeoutException of the request it broke
@@ -299,6 +346,7 @@ public class NatsTransport : BrokerTransport<NatsEndpoint>, IAsyncDisposable
             natsOpts = Configuration.ConfigureNatsOpts?.Invoke(natsOpts) ?? natsOpts;
             _connection = new NatsConnection(natsOpts);
             logDroppedMessages(_connection);
+            trackRefusedSubscriptions(_connection);
             await _connection.ConnectAsync();
 
             _logger.LogInformation("Connected to NATS at {Url}", Configuration.ConnectionString);
@@ -338,6 +386,7 @@ public class NatsTransport : BrokerTransport<NatsEndpoint>, IAsyncDisposable
 
             var tenantConnection = new NatsConnection(buildTenantNatsOpts(tenant));
             logDroppedMessages(tenantConnection);
+            trackRefusedSubscriptions(tenantConnection);
             tenant.Connection = tenantConnection;
             _logger.LogInformation("Created dedicated NATS connection for tenant {TenantId}", tenant.TenantId);
         }
@@ -502,6 +551,50 @@ public class NatsTransport : BrokerTransport<NatsEndpoint>, IAsyncDisposable
     /// never redelivers them, and NATS.Net reports the loss only through these connection events and its own
     /// logger, which Wolverine does not wire up -- so without this the loss is invisible.
     /// </summary>
+    private const string SubscriptionViolation = "Permissions Violation for Subscription to";
+
+    /// <summary>
+    /// GH-6796. nats-server answers a SUB the account may not make with an asynchronous
+    /// <c>-ERR 'Permissions Violation for Subscription to "subject"'</c> and keeps the connection open. SUBs are never
+    /// acknowledged, so the listener otherwise reports itself started while deaf. Kept here so the listener can report
+    /// itself disconnected and the health check can name the subject
+    /// </summary>
+    private void trackRefusedSubscriptions(NatsConnection connection)
+    {
+        // The client sends every SUB again when it reconnects, and the server answers each refusal again, so a
+        // permission granted since then shows as cleared
+        connection.ConnectionOpened += (_, _) =>
+        {
+            _refusedSubscriptions.Clear();
+            return default;
+        };
+
+        connection.ServerError += (_, args) =>
+        {
+            var error = args.Error ?? string.Empty;
+            var index = error.IndexOf(SubscriptionViolation, StringComparison.OrdinalIgnoreCase);
+            if (index < 0) return default;
+
+            var subject = error[(index + SubscriptionViolation.Length)..].Trim().Trim('\'', '"').Trim();
+            var space = subject.IndexOfAny([' ', '"']);
+            if (space > 0) subject = subject[..space];
+
+            if (subject.Length > 0 && _refusedSubscriptions.TryAdd(subject, error))
+            {
+                _logger?.LogError(
+                    "The NATS server refused a subscription to {Subject}: {Error}. The listener on that subject receives nothing until the account may subscribe to it. For the system reply subject, use ReplySubjectPrefix() to move it inside a namespace the account may subscribe to, or DisableSystemRequestReplySubject()",
+                    subject, error);
+            }
+
+            return default;
+        };
+    }
+
+    /// <summary>
+    /// GH-6796. True when the server refused a subscription to <paramref name="subject"/>
+    /// </summary>
+    internal bool SubscriptionWasRefused(string subject) => _refusedSubscriptions.ContainsKey(subject);
+
     private void logDroppedMessages(NatsConnection connection)
     {
         connection.MessageDropped += (_, args) =>

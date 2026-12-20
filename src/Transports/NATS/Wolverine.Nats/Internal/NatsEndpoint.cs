@@ -15,6 +15,8 @@ namespace Wolverine.Nats.Internal;
 public class NatsEndpoint : Endpoint<INatsEnvelopeMapper, NatsEnvelopeMapper>, IBrokerEndpoint
 {
     private readonly NatsTransport _transport;
+
+    internal NatsTransport Transport => _transport;
     private NatsConnection? _connection;
     private ILogger<NatsEndpoint>? _logger;
     private INatsEnvelopeMapper? _mapper;

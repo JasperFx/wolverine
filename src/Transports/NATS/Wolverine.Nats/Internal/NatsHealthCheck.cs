@@ -37,6 +37,16 @@ internal class NatsHealthCheck : WolverineTransportHealthCheck
             data["HasConnection"] = false;
         }
 
+        // GH-6796. The server refused a SUB: the connection stays open and the listener reports itself started,
+        // but nothing arrives on that subject
+        var refused = _transport.RefusedSubscriptions;
+        if (refused.Count > 0)
+        {
+            status = TransportHealthStatus.Degraded;
+            message = "The NATS server refused subscriptions to " + string.Join(", ", refused.Keys);
+            data["RefusedSubscriptions"] = refused.Keys.ToArray();
+        }
+
         // A listener started after the host -- an exclusive listener, a shard -- that failed to start is down
         // without anything else saying so
         var failedListeners = _transport.FailedListenerStarts();
