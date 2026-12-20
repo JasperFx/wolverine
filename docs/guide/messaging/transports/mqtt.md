@@ -225,7 +225,24 @@ both subscribe to `wolverine/response/1`. MQTT delivers a message to every subsc
 receives the other's replies, and a reply it was not waiting for is handled as an ordinary message. To keep applications
 apart, put the service name in the reply topic:
 
-snippet: sample_mqtt_reply_topic_with_service_name
+<!-- snippet: sample_mqtt_reply_topic_with_service_name -->
+<a id='snippet-sample_mqtt_reply_topic_with_service_name'></a>
+```cs
+using var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        opts.ServiceName = "orders";
+
+        opts.UseMqtt(mqtt => mqtt.WithClientOptions(client => client.WithTcpServer("broker")))
+
+            // The reply topic becomes wolverine/response/orders/{node}, so node 1 of
+            // this application and node 1 of another application on the same broker
+            // no longer subscribe to the same reply topic
+            .ScopeReplyTopicToApplication();
+    }).StartAsync();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/MQTT/Wolverine.MQTT.Tests/mqtt_reply_topic_per_application_6793.cs#L199-L212' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mqtt_reply_topic_with_service_name' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 The reply topic becomes `wolverine/response/{service name}/{node}`, still under `ReplyTopicPrefix()` when one is set.
 The service name is lower cased, and anything but letters, digits, `-` and `_` becomes `-`, so the topic never

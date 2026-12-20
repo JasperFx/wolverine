@@ -597,7 +597,26 @@ Redis ACLs grant access by key pattern, like `~myapp:*`, and a user limited that
 reply stream's listener logs it on every poll and request/reply never gets an answer. Put the reply stream under a
 prefix the ACL allows:
 
-snippet: sample_redis_reply_stream_prefix
+<!-- snippet: sample_redis_reply_stream_prefix -->
+<a id='snippet-sample_redis_reply_stream_prefix'></a>
+```cs
+using var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        opts.ServiceName = "rr6797-acl";
+        opts.Discovery.DisableConventionalDiscovery().IncludeType(typeof(RedisReplyPingHandler));
+
+        opts.UseRedisTransport(connectionString)
+            // The reply stream becomes myapp:wolverine.response.{service}.{node},
+            // which a Redis ACL key pattern of ~myapp:* allows
+            .ReplyStreamPrefix("myapp");
+
+        opts.ListenToRedisStream(stream, "app");
+        opts.PublishMessage<RedisReplyPing>().ToRedisStream(stream);
+    }).StartAsync(TestContext.Current.CancellationToken);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/Redis/Wolverine.Redis.Tests/reply_stream_6797.cs#L233-L250' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_redis_reply_stream_prefix' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 A `:` goes between the prefix and the key unless the prefix already ends with one.
 

@@ -157,9 +157,9 @@ public class mqtt_reply_topic_per_application_6793 : IAsyncLifetime
     public async Task with_the_service_name_in_the_reply_topic_each_application_gets_only_its_own_replies()
     {
         var first = await startApplicationAsync("gh6793_first",
-            mqtt => mqtt.IncludeServiceNameInReplyTopic(), typeof(AppReplyRequest6793Handler));
+            mqtt => mqtt.ScopeReplyTopicToApplication(), typeof(AppReplyRequest6793Handler));
         var second = await startApplicationAsync("gh6793_second",
-            mqtt => mqtt.IncludeServiceNameInReplyTopic(), typeof(AppReplyResponse6793Handler));
+            mqtt => mqtt.ScopeReplyTopicToApplication(), typeof(AppReplyResponse6793Handler));
 
         var node = first.GetRuntime().DurabilitySettings.AssignedNodeNumber;
         second.GetRuntime().DurabilitySettings.AssignedNodeNumber.ShouldBe(node);
@@ -183,7 +183,7 @@ public class mqtt_reply_topic_per_application_6793 : IAsyncLifetime
     public async Task the_service_name_goes_inside_the_reply_topic_prefix()
     {
         var host = await startApplicationAsync("Orders.Api",
-            mqtt => mqtt.ReplyTopicPrefix("app/acme").IncludeServiceNameInReplyTopic(),
+            mqtt => mqtt.ReplyTopicPrefix("app/acme").ScopeReplyTopicToApplication(),
             typeof(AppReplyRequest6793Handler));
 
         var node = host.GetRuntime().DurabilitySettings.AssignedNodeNumber;
@@ -207,7 +207,7 @@ public static class mqtt_reply_topic_per_application_samples_6793
                     // The reply topic becomes wolverine/response/orders/{node}, so node 1 of
                     // this application and node 1 of another application on the same broker
                     // no longer subscribe to the same reply topic
-                    .IncludeServiceNameInReplyTopic();
+                    .ScopeReplyTopicToApplication();
             }).StartAsync();
         #endregion
     }

@@ -23,7 +23,7 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable, IDescri
     /// </summary>
     public string DescribeHowToEnableReplies()
     {
-        return "MQTT subscribes each node to a reply topic of its own unless DisableSystemRequestReplyTopicDeclaration() turned it off, and never in the serverless modes. Remove that call (ReplyTopicPrefix() moves the topic inside a namespace the broker allows, and IncludeServiceNameInReplyTopic() keeps two applications on one broker apart), or mark a listener on a topic only this node subscribes to with UseForReplies()";
+        return "MQTT subscribes each node to a reply topic of its own unless DisableSystemRequestReplyTopicDeclaration() turned it off, and never in the serverless modes. Remove that call (ReplyTopicPrefix() moves the topic inside a namespace the broker allows, and ScopeReplyTopicToApplication() keeps two applications on one broker apart), or mark a listener on a topic only this node subscribes to with UseForReplies()";
     }
 
     public const string ResponseEndpointName = "MqttResponses";

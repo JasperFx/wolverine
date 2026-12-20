@@ -435,7 +435,15 @@ an auto-delete queue that belongs to the node. A virtual host user whose `config
 application's own names, like `^myapp\..*`, is refused that declaration with a `403 ACCESS_REFUSED`. Instead of turning
 the reply queue off, you can name Wolverine's own queues under your prefix:
 
-snippet: sample_rabbitmq_system_queue_prefix
+<!-- snippet: sample_rabbitmq_system_queue_prefix -->
+<a id='snippet-sample_rabbitmq_system_queue_prefix'></a>
+```cs
+// The user's configure permission is "^myapp\..*", so Wolverine's own reply queue
+// goes under the same prefix: myapp.wolverine.response.{guid}
+rabbit.SystemQueuePrefix("myapp");
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/RabbitMQ/Wolverine.RabbitMQ.Tests/refused_reply_queue_declaration_6802.cs#L155-L159' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_rabbitmq_system_queue_prefix' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 With `SystemQueuePrefix("myapp")`, the reply queue becomes `myapp.wolverine.response.{guid}`, and the control queues of
 `EnableWolverineControlQueues()` become `myapp.wolverine.control.{node}`. Without it, the names are what they always were.

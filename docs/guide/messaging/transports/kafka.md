@@ -438,6 +438,13 @@ You can always override any consumer setting per-topic using `ConfigureConsumer(
 parent's connection settings (bootstrap servers, client id, TLS and SASL credentials), its group id, its
 `IsolationLevel` and its `MaxPollInterval` where the topic's own options leave them unset <Badge type="tip" text="7.0" />.
 
+## Request/Reply <Badge type="tip" text="7.3" />
+
+Kafka has no reply topic of its own. Replies to `InvokeAsync<T>()` go to the Kafka listener marked
+`UseForReplies()`, or else the first Kafka listener, and with no Kafka listener at all `InvokeAsync<T>()` throws at
+once. Every node of the application reads that topic in the same consumer group, so a reply can reach another node than the one waiting for it. With more than one node, listen for replies on a topic that only this node reads. See
+[Request/Reply Needs a Reply Endpoint](/guide/messaging/message-bus#request-reply-needs-a-reply-endpoint).
+
 ## Scaling Out / Concurrency
 
 The Kafka-native way to scale out message processing is to **run more nodes in the same consumer group**.

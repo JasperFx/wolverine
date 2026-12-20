@@ -212,7 +212,7 @@ var host = await Host.CreateDefaultBuilder()
         opts.ListenToPubsubTopicOnNamedBroker(new BrokerName("americas"), "colors");
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/GCP/Wolverine.Pubsub.Tests/DocumentationSamples.cs#L67-L86' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_named_pubsub_broker' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/GCP/Wolverine.Pubsub.Tests/DocumentationSamples.cs#L85-L104' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_named_pubsub_broker' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Note that the `Uri` scheme within Wolverine for any endpoint on a *named* GCP Pub/Sub broker is the broker name you supply, not `pubsub`. So in the example above you would see `Uri` values like `americas://americas-project-id/colors`.
@@ -232,7 +232,7 @@ var host = await Host.CreateDefaultBuilder()
         opts.ListenToPubsubSubscriptionOnNamedBroker(new BrokerName("americas"), "existing-subscription-name");
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/GCP/Wolverine.Pubsub.Tests/DocumentationSamples.cs#L91-L102' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_listen_to_pubsub_subscription_on_named_broker' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/GCP/Wolverine.Pubsub.Tests/DocumentationSamples.cs#L109-L120' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_listen_to_pubsub_subscription_on_named_broker' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Multi-Tenancy with a Broker Per Tenant
@@ -277,7 +277,7 @@ var host = await Host.CreateDefaultBuilder()
         opts.ListenToPubsubTopic("colors");
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/GCP/Wolverine.Pubsub.Tests/DocumentationSamples.cs#L107-L141' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pubsub_broker_per_tenant' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/GCP/Wolverine.Pubsub.Tests/DocumentationSamples.cs#L125-L159' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pubsub_broker_per_tenant' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 To route a specific message to a tenant's project, stamp the tenant id on the send:
@@ -327,7 +327,23 @@ applies the [identifier prefix](#identifier-prefixing-for-shared-environments) t
 subscription. It also turns the system endpoints on. It is opt-in because it renames the response topic; the old
 `wlvrn.responses.{node}` topic and subscription are left behind for you to delete.
 
-snippet: sample_pubsub_scope_response_topic_to_application
+<!-- snippet: sample_pubsub_scope_response_topic_to_application -->
+<a id='snippet-sample_pubsub_scope_response_topic_to_application'></a>
+```cs
+var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        opts.ServiceName = "orders";
+
+        opts.UsePubsub("your-project-id")
+            // The response topic for node 1 becomes wlvrn.responses.orders.1 instead of
+            // wlvrn.responses.1, so node 1 of another application in the same project never
+            // shares it. This turns the system endpoints on too
+            .ScopeResponseTopicToApplication();
+    }).StartAsync();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/GCP/Wolverine.Pubsub.Tests/DocumentationSamples.cs#L67-L80' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pubsub_scope_response_topic_to_application' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 The service name is lower cased, and characters a Pub/Sub name cannot hold become `-`.
 

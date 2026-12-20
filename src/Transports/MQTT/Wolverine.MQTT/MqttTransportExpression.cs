@@ -121,7 +121,7 @@ public class MqttTransportExpression
     /// broker ACL may name
     /// </summary>
     /// <returns></returns>
-    public MqttTransportExpression IncludeServiceNameInReplyTopic()
+    public MqttTransportExpression ScopeReplyTopicToApplication()
     {
         _transport.IncludeServiceNameInReplyTopic = true;
 
