@@ -241,7 +241,9 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
         // Only create resources at listener init time if AutoProvision is enabled. Provision the consumer
         // group over THIS listener's connection so a tenant listener creates its group on the tenant's own
         // server (broker-per-tenant), not the shared one. GH-3309.
-        if (_transport.AutoProvision)
+        // GH-6797. The per-node reply stream is Wolverine's own, as Rabbit MQ's auto-delete reply queue is, and
+        // nothing else would ever create it: with AutoProvision off the host refused to start over it
+        if (_transport.AutoProvision || _endpoint.IsSystemReplyStream)
         {
             await EnsureGroupExistsAsync(getDatabase());
         }
@@ -545,10 +547,34 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
         }
     }
 
+    private readonly Stopwatch _replyStreamExpiryWatch = new();
+
+    // GH-6797. Every Solo restart and serverless cold start used to leave a reply stream and consumer group behind
+    // that Redis kept forever. The stream now carries an expiry, refreshed here at a sixth of its length while the
+    // node lives, so a node that dies without a graceful shutdown leaves it behind for that long at most
+    private async Task refreshReplyStreamExpiryAsync(IDatabase db, bool force)
+    {
+        var expiry = _transport.ReplyStreamExpiry;
+        if (expiry <= TimeSpan.Zero) return;
+
+        if (!force && _replyStreamExpiryWatch.IsRunning && _replyStreamExpiryWatch.Elapsed < expiry / 6) return;
+
+        _replyStreamExpiryWatch.Restart();
+
+        try
+        {
+            await db.KeyExpireAsync(_endpoint.StreamKey, expiry);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _logger.LogWarning(e, "Could not refresh the expiry of reply stream {StreamKey}", _endpoint.StreamKey);
+        }
+    }
+
     private async Task EnsureGroupExistsAsync(IDatabase db)
     {
         if (string.IsNullOrEmpty(_endpoint.ConsumerGroup)) return;
-        if (!_transport.AutoProvision) return;
+        if (!_transport.AutoProvision && !_endpoint.IsSystemReplyStream) return;
 
         try
         {
@@ -556,6 +582,11 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
             var startPosition = _endpoint.StartFrom == StartFrom.Beginning ? "0-0" : "$";
             await db.StreamCreateConsumerGroupAsync(_endpoint.StreamKey, _endpoint.ConsumerGroup, startPosition, true);
             _logger.LogInformation("Ensured consumer group {Group} exists for stream {StreamKey}", _endpoint.ConsumerGroup, _endpoint.StreamKey);
+
+            if (_endpoint.IsSystemReplyStream)
+            {
+                await refreshReplyStreamExpiryAsync(db, force: true);
+            }
         }
         catch (RedisServerException ex) when (ex.Message.Contains("BUSYGROUP"))
         {
@@ -607,6 +638,11 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
 
         try
         {
+            if (_endpoint.IsSystemReplyStream)
+            {
+                await refreshReplyStreamExpiryAsync(database, force: false);
+            }
+
             // Determine if it's time to use AutoClaim instead of regular read
             var shouldUseAutoClaim = _endpoint.AutoClaimEnabled &&
                                      _autoClaimWatch.Elapsed >= _endpoint.AutoClaimPeriod;
@@ -657,7 +693,8 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
 
             return true;
         }
-        catch (RedisServerException ex) when (IsMissingStreamOrGroup(ex) && _transport.AutoProvision)
+        catch (RedisServerException ex) when (IsMissingStreamOrGroup(ex) &&
+                                              (_transport.AutoProvision || _endpoint.IsSystemReplyStream))
         {
             // Wolverine owns this group, so recreate it and retry on the next iteration -- unchanged, and
             // deliberately NOT routed through the loop's EntityMissing path. That path carries a flat
