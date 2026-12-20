@@ -1,6 +1,7 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using Wolverine.RDBMS;
+using Wolverine.RDBMS.Transport;
 using Wolverine.Runtime.Serialization;
 using Wolverine.SqlServer.Util;
 
@@ -48,17 +49,18 @@ internal class SqlServerDurablePop
 
     public bool HasUnconfirmedPop => _unconfirmedPop != null;
 
-    public Task<IReadOnlyList<Envelope>> TryPopAsync(int count, int nodeNumber, MessageIdentity identity,
+    public async Task<IReadOnlyList<Envelope>> TryPopAsync(int count, int nodeNumber, MessageIdentity identity,
         ILogger logger, CancellationToken cancellationToken)
     {
-        return TryPopAsync(count, nodeNumber, identity, logger, null, cancellationToken);
+        return (await PopAsync(count, nodeNumber, identity, logger, null, cancellationToken)).Envelopes;
     }
 
     /// <summary>
     ///     GH-6331. With <paramref name="fencedConnection" />, the pop runs on the connection that holds the queue's
-    ///     application lock, and leaves it open.
+    ///     application lock, and leaves it open. GH-6777: the batch also says how many rows left the queue, the
+    ///     duplicates it discarded included, so the listener does not take a batch of duplicates for an idle queue.
     /// </summary>
-    public async Task<IReadOnlyList<Envelope>> TryPopAsync(int count, int nodeNumber, MessageIdentity identity,
+    public async Task<PoppedBatch> PopAsync(int count, int nodeNumber, MessageIdentity identity,
         ILogger logger, SqlConnection? fencedConnection, CancellationToken cancellationToken)
     {
         var conn = fencedConnection;
@@ -74,6 +76,7 @@ internal class SqlServerDurablePop
 
             var ids = new List<Guid>();
             var list = new List<Envelope>();
+            var rowCount = 0;
 
             await using (var cmd = conn.CreateCommand())
             {
@@ -85,6 +88,8 @@ internal class SqlServerDurablePop
                 await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
                 while (await reader.ReadAsync(cancellationToken))
                 {
+                    rowCount++;
+
                     // GH-5411: the inbox already holds this envelope. It has left the queue and was not inserted.
                     if (reader.GetBoolean(2))
                     {
@@ -122,7 +127,7 @@ internal class SqlServerDurablePop
                 throw;
             }
 
-            return list;
+            return new PoppedBatch(list, rowCount);
         }
         finally
         {

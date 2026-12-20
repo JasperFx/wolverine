@@ -5,6 +5,7 @@ using Weasel.Oracle;
 using Wolverine.Configuration;
 using Wolverine.Oracle.Util;
 using Wolverine.RDBMS;
+using Wolverine.RDBMS.Transport;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Serialization;
 using Wolverine.Transports;
@@ -334,21 +335,21 @@ internal class OracleQueueListener : IListener, IFencedListener
         return count;
     }
 
-    private async Task<IReadOnlyList<Envelope>> popAsync(CancellationToken token)
+    private async Task<PoppedBatch> popAsync(CancellationToken token)
     {
         if (_fence == null)
         {
             if (BeforePollForTesting != null) await BeforePollForTesting(token);
 
             return _queue.Mode == EndpointMode.Durable
-                ? await TryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, token)
-                : await TryPopAsync(_queue.MaximumMessagesToReceive, _logger, token);
+                ? await tryPopDurablyAsync(_queue.MaximumMessagesToReceive, _settings, _logger, null, token)
+                : await tryPopAsync(_queue.MaximumMessagesToReceive, _logger, null, token);
         }
 
         // GH-6340. No lock, no poll: another session holds it, most likely the node that owned this listener
         // before, and it may still be reading the queue. The polling interval paces the next attempt.
         var connection = await _fence.EnterAsync(token);
-        if (connection == null) return Array.Empty<Envelope>();
+        if (connection == null) return PoppedBatch.Empty;
 
         Exception? failure = null;
         try
@@ -385,31 +386,27 @@ internal class OracleQueueListener : IListener, IFencedListener
                     await ReleaseUnconfirmedPopAsync(_cancellation.Token);
                 }
 
-                var messages = await popAsync(_cancellation.Token);
+                var popped = await popAsync(_cancellation.Token);
 
                 failedCount = 0;
 
-                TimeSpan pause;
-                if (messages.Any())
+                if (popped.Envelopes.Count > 0)
                 {
                     // GH-5087. The whole batch goes to the receiver even if a stop arrives part way through:
                     // these rows have already left the queue table. StopAsync waits for this, and the receiver
                     // is not latched until it returns, so a shutdown drain defers whatever it is still holding.
-                    await _receiver.ReceivedAsync(this, messages.ToArray());
-
-                    // GH-5413: a full batch means more is probably waiting, so poll again shortly. This was
-                    // `>`, which a pop limited to MaximumMessagesToReceive can never satisfy, so every batch
-                    // waited the whole polling interval and a backlog drained one batch per interval
-                    pause = messages.Count >= _queue.MaximumMessagesToReceive
-                        ? 250.Milliseconds()
-                        : _pollingInterval;
+                    await _receiver.ReceivedAsync(this, popped.Envelopes.ToArray());
                 }
-                else
+
+                // GH-5413: a full batch means more is probably waiting, so poll again without the polling interval.
+                // GH-6777: counted by the rows that left the queue, so a discarded duplicate does not make a full
+                // batch look like the last one, and paced by the handlers rather than a flat 250ms after each batch
+                if (popped.RowCount >= _queue.MaximumMessagesToReceive)
                 {
-                    pause = _pollingInterval;
+                    await FullBatchPacing.PaceAfterFullBatchAsync(_receiver, _queue.BufferingLimits,
+                        _cancellation.Token);
                 }
-
-                if (!await pauseAsync(pause))
+                else if (!await pauseAsync(_pollingInterval))
                 {
                     break;
                 }
@@ -434,13 +431,13 @@ internal class OracleQueueListener : IListener, IFencedListener
         }
     }
 
-    public Task<IReadOnlyList<Envelope>> TryPopDurablyAsync(int count, DurabilitySettings settings,
+    public async Task<IReadOnlyList<Envelope>> TryPopDurablyAsync(int count, DurabilitySettings settings,
         ILogger logger, CancellationToken cancellationToken)
     {
-        return tryPopDurablyAsync(count, settings, logger, null, cancellationToken);
+        return (await tryPopDurablyAsync(count, settings, logger, null, cancellationToken)).Envelopes;
     }
 
-    private async Task<IReadOnlyList<Envelope>> tryPopDurablyAsync(int count, DurabilitySettings settings,
+    private async Task<PoppedBatch> tryPopDurablyAsync(int count, DurabilitySettings settings,
         ILogger logger, OracleConnection? fencedConnection, CancellationToken cancellationToken)
     {
         // GH-6340: a fenced pop runs on the lock's connection, which outlives the pop
@@ -457,13 +454,9 @@ internal class OracleQueueListener : IListener, IFencedListener
                 return cmd;
             }
 
-            // First, delete any messages that are already in the incoming table (deduplication).
-            // GH-4316: rows this can legitimately hit were put in the inbox by this queue's own
-            // earlier pop, which always stamps received_at with this listener's address — scope
-            // the probe instead of correlating against the entire inbox.
-            await using var dedupCmd = CreateCmd($"DELETE FROM {_queueTableName} WHERE id IN (SELECT id FROM {_schemaName}.{DatabaseConstants.IncomingTable} WHERE {DatabaseConstants.ReceivedAt} = :receivedAt)");
-            dedupCmd.With("receivedAt", Address.ToString());
-            await dedupCmd.ExecuteNonQueryAsync(cancellationToken);
+            // GH-6778: there used to be a delete here of every queue row whose id the inbox already held for this
+            // address. Nothing serves received_at alone, so it scanned the whole inbox, Handled rows included, on
+            // every poll. The GH-5411 probe below finds the same rows by looking up only this batch's ids.
 
             // Select messages to process with lock. See the constructor for why this reads at most
             // `count` rows rather than using FETCH FIRST
@@ -491,7 +484,7 @@ internal class OracleQueueListener : IListener, IFencedListener
             if (ids.Count == 0)
             {
                 await transaction.RollbackAsync(cancellationToken);
-                return Array.Empty<Envelope>();
+                return PoppedBatch.Empty;
             }
 
             var list = new List<Envelope>();
@@ -571,7 +564,8 @@ internal class OracleQueueListener : IListener, IFencedListener
                 throw;
             }
 
-            return list;
+            // The rows that left the queue, duplicates included, which is what the listener paces on
+            return new PoppedBatch(list, ids.Count);
         }
         finally
         {
@@ -660,13 +654,13 @@ internal class OracleQueueListener : IListener, IFencedListener
 
     internal bool HasUnconfirmedPop => _unconfirmedPop != null;
 
-    public Task<IReadOnlyList<Envelope>> TryPopAsync(int count, ILogger logger,
+    public async Task<IReadOnlyList<Envelope>> TryPopAsync(int count, ILogger logger,
         CancellationToken cancellationToken)
     {
-        return tryPopAsync(count, logger, null, cancellationToken);
+        return (await tryPopAsync(count, logger, null, cancellationToken)).Envelopes;
     }
 
-    private async Task<IReadOnlyList<Envelope>> tryPopAsync(int count, ILogger logger,
+    private async Task<PoppedBatch> tryPopAsync(int count, ILogger logger,
         OracleConnection? fencedConnection, CancellationToken cancellationToken)
     {
         // GH-6340: a fenced pop runs on the lock's connection, which outlives the pop
@@ -721,7 +715,7 @@ internal class OracleQueueListener : IListener, IFencedListener
 
             await transaction.CommitAsync(cancellationToken);
 
-            return list;
+            return PoppedBatch.Of(list);
         }
         finally
         {
