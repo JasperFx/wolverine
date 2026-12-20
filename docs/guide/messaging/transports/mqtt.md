@@ -218,6 +218,20 @@ using var host = await Host.CreateDefaultBuilder()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/MQTT/Wolverine.MQTT.Tests/Samples.cs#L212-L223' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_mqtt_reply_topic_prefix' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+### One Reply Topic per Application <Badge type="tip" text="7.3" />
+
+In `Balanced` mode node numbers are elected per application, so node 1 of two different applications on one broker
+both subscribe to `wolverine/response/1`. MQTT delivers a message to every subscriber of a topic, so each application
+receives the other's replies, and a reply it was not waiting for is handled as an ordinary message. To keep applications
+apart, put the service name in the reply topic:
+
+snippet: sample_mqtt_reply_topic_with_service_name
+
+The reply topic becomes `wolverine/response/{service name}/{node}`, still under `ReplyTopicPrefix()` when one is set.
+The service name is lower cased, and anything but letters, digits, `-` and `_` becomes `-`, so the topic never
+contains a wildcard. This is opt in, because it moves the reply topic: check that the broker ACL allows the new topic
+before turning it on.
+
 ### Refused Subscriptions and Reconnects
 
 * A subscription the broker refuses (SUBACK reason code, e.g. `NotAuthorized`) is logged as a warning, and the MQTT
