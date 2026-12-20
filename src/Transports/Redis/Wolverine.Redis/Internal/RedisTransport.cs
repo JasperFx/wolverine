@@ -11,8 +11,16 @@ using Wolverine.Transports;
 
 namespace Wolverine.Redis.Internal;
 
-public class RedisTransport : BrokerTransport<RedisStreamEndpoint>, IAsyncDisposable
+public class RedisTransport : BrokerTransport<RedisStreamEndpoint>, IAsyncDisposable, IDescribeReplyEndpointSetup
 {
+    /// <summary>
+    ///     GH-6792. What gives this transport a reply endpoint, for the error request/reply throws without one
+    /// </summary>
+    public string DescribeHowToEnableReplies()
+    {
+        return "Redis gives each node a reply stream while SystemQueuesEnabled(true), the default, but never in the serverless modes. Or mark a Redis stream listener with UseForReplies()";
+    }
+
     public const string ProtocolName = "redis";
 
     // The URI scheme for this transport instance's endpoints. Equal to ProtocolName ("redis") for the
@@ -578,14 +586,16 @@ public class RedisTransport : BrokerTransport<RedisStreamEndpoint>, IAsyncDispos
     {
         if (!SystemQueuesEnabled) return;
 
+        // GH-6795. The serverless modes listen for nothing, so each cold start created a reply stream and consumer
+        // group nobody consumed, which Redis keeps forever, and stamped a reply-uri that pointed at it
+        if (!SystemReplyEndpoint.ShouldBuild(runtime)) return;
+
         // Create a per-node reply stream endpoint similar to other transports (using database 0).
         // In Solo mode the assigned node number is always 1 (#3188) and the service name is not
         // unique per host, so multiple Solo hosts on one Redis would share a reply stream and
         // cross-deliver replies — key on the always-unique UniqueNodeId instead. Balanced gets a
         // unique AssignedNodeNumber via election. See #3189.
-        var replyNode = runtime.Options.Durability.Mode == DurabilityMode.Solo
-            ? runtime.Options.UniqueNodeId.ToString("N")
-            : runtime.DurabilitySettings.AssignedNodeNumber.ToString();
+        var replyNode = SystemReplyEndpoint.NodeIdentity(runtime);
         var replyStreamKey = $"wolverine.response.{runtime.Options.ServiceName}.{replyNode}".ToLowerInvariant();
         var cacheKey = $"{ReplyDatabaseId}:{replyStreamKey}";
         var replyEndpoint = new RedisStreamEndpoint(

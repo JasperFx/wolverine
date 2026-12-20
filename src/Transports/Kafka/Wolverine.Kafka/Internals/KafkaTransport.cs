@@ -28,8 +28,16 @@ public enum KafkaUsage
     ConsumeOnly
 }
 
-public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable
+public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable, IDescribeReplyEndpointSetup
 {
+    /// <summary>
+    ///     GH-6792. What gives this transport a reply endpoint, for the error request/reply throws without one
+    /// </summary>
+    public string DescribeHowToEnableReplies()
+    {
+        return "Kafka has no reply topic of its own. Listen to a topic and mark it with UseForReplies(); with more than one node, use a topic or consumer group that only this node reads, or every node of the group competes for the replies";
+    }
+
     // The producers and consumers running against this cluster, which the health check reads
     private readonly ConcurrentDictionary<IKafkaClientHealthSource, byte> _clients = new();
 

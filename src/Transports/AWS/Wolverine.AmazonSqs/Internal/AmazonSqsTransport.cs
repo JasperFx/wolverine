@@ -13,8 +13,16 @@ using Wolverine.Transports;
 
 namespace Wolverine.AmazonSqs.Internal;
 
-public class AmazonSqsTransport : BrokerTransport<AmazonSqsQueue>, IAsyncDisposable
+public class AmazonSqsTransport : BrokerTransport<AmazonSqsQueue>, IAsyncDisposable, IDescribeReplyEndpointSetup
 {
+    /// <summary>
+    ///     GH-6792. What gives this transport a reply endpoint, for the error request/reply throws without one
+    /// </summary>
+    public string DescribeHowToEnableReplies()
+    {
+        return "Amazon SQS gives each node a response queue only with EnableSystemQueues() (SystemQueuePrefix() names it), and never in the serverless modes. Or mark an SQS queue listener with UseForReplies()";
+    }
+
     /// <summary>
     /// GH-5201. <see cref="WolverineOptions.V6DefaultsRestored" /> as this transport read it when it started, for
     /// the queue defaults 7.0 flipped
@@ -327,6 +335,10 @@ public class AmazonSqsTransport : BrokerTransport<AmazonSqsQueue>, IAsyncDisposa
     {
         if (!SystemQueuesEnabled) return;
 
+        // GH-6795. The serverless modes listen for nothing, so each cold start created a response queue nobody
+        // consumed, left for the orphan clean-up, and stamped a reply-uri that pointed at it
+        if (!SystemReplyEndpoint.ShouldBuild(runtime)) return;
+
         // Lowercase the name because Uri normalizes the host portion to lowercase,
         // and SQS queue names are case-sensitive. Without this, the sender creates
         // "wolverine-response-MyApp-123" but the receiver resolves the reply URI
@@ -337,9 +349,7 @@ public class AmazonSqsTransport : BrokerTransport<AmazonSqsQueue>, IAsyncDisposa
         // one broker) would share one response queue and cross-deliver each other's replies. Use the
         // always-unique UniqueNodeId in Solo; Balanced gets a unique AssignedNodeNumber via election.
         // See #3189.
-        var responseNode = runtime.Options.Durability.Mode == DurabilityMode.Solo
-            ? runtime.Options.UniqueNodeId.ToString("N")
-            : runtime.DurabilitySettings.AssignedNodeNumber.ToString();
+        var responseNode = SystemReplyEndpoint.NodeIdentity(runtime);
         var responseName = SanitizeSqsName(
             PrefixSystemQueueName($"wolverine.response.{runtime.Options.ServiceName}.{responseNode}"))
             .ToLowerInvariant();

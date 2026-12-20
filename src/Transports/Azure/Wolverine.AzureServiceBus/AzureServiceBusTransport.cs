@@ -14,8 +14,16 @@ using Wolverine.Util;
 
 namespace Wolverine.AzureServiceBus;
 
-public partial class AzureServiceBusTransport : BrokerTransport<AzureServiceBusEndpoint>, IAsyncDisposable
+public partial class AzureServiceBusTransport : BrokerTransport<AzureServiceBusEndpoint>, IAsyncDisposable, IDescribeReplyEndpointSetup
 {
+    /// <summary>
+    ///     GH-6792. What gives this transport a reply endpoint, for the error request/reply throws without one
+    /// </summary>
+    public string DescribeHowToEnableReplies()
+    {
+        return "Azure Service Bus gives each node a response queue while the system queues are enabled (SystemQueuesAreEnabled(true), the default; SystemQueuePrefix() names them), but never in the serverless modes. Or mark an Azure Service Bus queue listener with UseForReplies(); a subscription listener cannot take replies";
+    }
+
     public const string ProtocolName = "asb";
     public const string ResponseEndpointName = "AzureServiceBusResponses";
     public const string RetryEndpointName = "AzureServiceBusRetries";
@@ -404,12 +412,14 @@ public partial class AzureServiceBusTransport : BrokerTransport<AzureServiceBusE
     {
         if (!SystemQueuesEnabled) return;
 
+        // GH-6795. The serverless modes listen for nothing, so each cold start provisioned a response queue and a
+        // retry queue nobody consumed, and stamped a reply-uri that pointed at the response queue
+        if (!SystemReplyEndpoint.ShouldBuild(runtime)) return;
+
         // Resource setup can run before database registration changes AssignedNodeNumber (#5202).
         // Keep the first response identity so runtime uses the queue that setup provisioned.
         // Solo hosts use UniqueNodeId to avoid sharing a response queue (#3189).
-        _responseNode ??= runtime.Options.Durability.Mode == DurabilityMode.Solo
-            ? runtime.Options.UniqueNodeId.ToString("N")
-            : runtime.DurabilitySettings.AssignedNodeNumber.ToString();
+        _responseNode ??= SystemReplyEndpoint.NodeIdentity(runtime);
         var queueName = PrefixSystemQueueName($"wolverine.response.{runtime.Options.ServiceName}.{_responseNode}");
 
         var queue = Queues[queueName];

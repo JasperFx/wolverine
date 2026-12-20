@@ -12,8 +12,16 @@ using Wolverine.Transports.Sending;
 
 namespace Wolverine.Pulsar;
 
-public class PulsarTransport : TransportBase<PulsarEndpoint>, IAsyncDisposable
+public class PulsarTransport : TransportBase<PulsarEndpoint>, IAsyncDisposable, IDescribeReplyEndpointSetup
 {
+    /// <summary>
+    ///     GH-6792. What gives this transport a reply endpoint, for the error request/reply throws without one
+    /// </summary>
+    public string DescribeHowToEnableReplies()
+    {
+        return "Pulsar has no reply topic of its own. Listen to a topic and mark it with UseForReplies(); with more than one node, use a topic or subscription that only this node reads";
+    }
+
     public const string ProtocolName = "pulsar";
 
     /// <summary>

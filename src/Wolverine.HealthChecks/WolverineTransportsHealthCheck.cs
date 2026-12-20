@@ -17,6 +17,11 @@ namespace Wolverine.HealthChecks;
 /// <see cref="TransportHealthStatus.Degraded"/> transport degrades it. Transports without a health check
 /// (local queues, TCP...) are not reported. Before the Wolverine runtime has started, the check fails
 /// with the registration's failure status, so it belongs on a readiness probe, not a liveness probe.
+/// <para>
+/// GH-6800. A transport that reads Healthy is reported Degraded when one of its listeners is not consuming even
+/// though its connection is up: a channel the broker closed, a refused or missing reply queue, subscription or
+/// stream, or a receive loop that faulted or is not authorized.
+/// </para>
 /// </summary>
 public sealed class WolverineTransportsHealthCheck : IHealthCheck
 {
@@ -54,6 +59,16 @@ public sealed class WolverineTransportsHealthCheck : IHealthCheck
             return HealthCheckResult.Healthy("No Wolverine transport reports its health.", data);
         }
 
+        IReadOnlyList<IListeningAgent> activeListeners;
+        try
+        {
+            activeListeners = _runtime.Endpoints.ActiveListeners().ToList();
+        }
+        catch (Exception)
+        {
+            activeListeners = [];
+        }
+
         var worst = TransportHealthStatus.Healthy;
         var messages = new List<string>();
         foreach (var check in checks)
@@ -67,6 +82,23 @@ public sealed class WolverineTransportsHealthCheck : IHealthCheck
             {
                 result = new TransportHealthResult(check.TransportName, check.Protocol,
                     TransportHealthStatus.Unhealthy, e.Message, DateTimeOffset.UtcNow);
+            }
+
+            // GH-6800. Most transport checks look at a connection only. A listener of this transport whose own
+            // channel, subscription or receive loop is down degrades a transport that otherwise reads Healthy
+            if (result.Status == TransportHealthStatus.Healthy)
+            {
+                var listeners = activeListeners.Where(x => x.Uri.Scheme == result.Protocol).ToList();
+                var unreachable = UnreachableListeners.Find(_runtime, listeners);
+                if (unreachable.Count > 0)
+                {
+                    result = result with
+                    {
+                        Status = TransportHealthStatus.Degraded,
+                        Message =
+                        $"{unreachable.Count} listener(s) not consuming: {string.Join(", ", unreachable.Select(x => $"{x.Key} ({x.Value})"))}"
+                    };
+                }
             }
 
             var key = $"{result.Protocol}:{result.TransportName}";

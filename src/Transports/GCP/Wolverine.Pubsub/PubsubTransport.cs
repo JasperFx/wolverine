@@ -11,8 +11,16 @@ using Wolverine.Util;
 
 namespace Wolverine.Pubsub;
 
-public class PubsubTransport : BrokerTransport<PubsubEndpoint>, IAsyncDisposable
+public class PubsubTransport : BrokerTransport<PubsubEndpoint>, IAsyncDisposable, IDescribeReplyEndpointSetup
 {
+    /// <summary>
+    ///     GH-6792. What gives this transport a reply endpoint, for the error request/reply throws without one
+    /// </summary>
+    public string DescribeHowToEnableReplies()
+    {
+        return "Google Cloud Pub/Sub gives each node a response topic only with EnableSystemEndpoints(), and never in the serverless modes. Or mark a Pub/Sub listener with UseForReplies()";
+    }
+
     public const string ProtocolName = "pubsub";
     public const string ResponseName = "wlvrn.responses";
     public const string DeadLetterName = "wlvrn.dead-letter";
@@ -286,14 +294,19 @@ public class PubsubTransport : BrokerTransport<PubsubEndpoint>, IAsyncDisposable
             return;
         }
 
+        // GH-6795. The serverless modes listen for nothing, so each cold start created a response topic and
+        // subscription nobody consumed, and stamped a reply-uri that pointed at them
+        if (!SystemReplyEndpoint.ShouldBuild(runtime))
+        {
+            return;
+        }
+
         // The per-node response endpoint must be unique to this running node. In Solo mode the
         // assigned node number is always 1 (#3188), so several Solo services sharing a project would
         // collide on the same response subscription and cross-deliver each other's replies — use the
         // always unique UniqueNodeId instead. Balanced nodes get a unique AssignedNodeNumber via
         // election, so they keep the existing node-number name. See #3189.
-        var responseNode = runtime.Options.Durability.Mode == DurabilityMode.Solo
-            ? runtime.Options.UniqueNodeId.ToString("N")
-            : Math.Abs(runtime.DurabilitySettings.AssignedNodeNumber).ToString();
+        var responseNode = SystemReplyEndpoint.NodeIdentity(runtime, absolute: true);
         var responseName = $"{ResponseName}.{responseNode}";
         var responseTopic = new PubsubEndpoint(responseName, this, EndpointRole.System);
 

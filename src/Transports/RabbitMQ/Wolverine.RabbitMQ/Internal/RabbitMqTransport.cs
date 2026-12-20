@@ -13,8 +13,16 @@ using Wolverine.Transports.Sending;
 
 namespace Wolverine.RabbitMQ.Internal;
 
-public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsyncDisposable
+public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsyncDisposable, IDescribeReplyEndpointSetup
 {
+    /// <summary>
+    ///     GH-6792. What gives this transport a reply endpoint, for the error request/reply throws without one
+    /// </summary>
+    public string DescribeHowToEnableReplies()
+    {
+        return "Rabbit MQ declares a reply queue for each node unless DisableSystemRequestReplyQueueDeclaration() turned it off, and never in the serverless modes. Remove that call, or mark a Rabbit MQ queue that only this node consumes with UseForReplies()";
+    }
+
     public const string ProtocolName = "rabbitmq";
     public const string ResponseEndpointName = "RabbitMqResponses";
 
@@ -384,8 +392,7 @@ public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsy
         // GH-5053. The serverless modes listen for no replies, so a system reply queue would be one more queue
         // per cold start that nobody consumes, and every outgoing envelope's reply-uri would point replies and
         // acks at it. The same as DisableSystemRequestReplyQueueDeclaration(), applied automatically
-        var isServerless = runtime.Options.Durability.Mode is DurabilityMode.Serverless
-            or DurabilityMode.ServerlessWithOutbox;
+        var isServerless = !SystemReplyEndpoint.ShouldBuild(runtime);
 
         // GH-5452. Resource discovery (IHost.ResetResourceState(), the resources commands) runs this again, so the
         // reply queue is built once and kept, as AzureServiceBusTransport keeps its _responseNode. A new one on every

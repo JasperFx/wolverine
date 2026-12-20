@@ -371,11 +371,80 @@ public class MessageRoute : IMessageRoute, IMessageInvoker
                 $"Request/reply to {_endpoint.Uri} needs a listener to receive the reply, and DurabilityMode.{bus.Runtime.Options.Durability.Mode} runs no listeners. Use a transport that returns the reply in the same exchange, like Wolverine's HTTP transport, or send the message without waiting for a reply");
         }
 
+        // GH-6792: with no reply-uri the receiver has nowhere to send the reply (MessageContext only answers an
+        // envelope that carries one), so the caller would set off the remote handler and wait out the whole timeout
+        if (envelope.ReplyUri == null)
+        {
+            throw new InvalidOperationException(NoReplyEndpointMessage(bus.Runtime.Options, _endpoint.Uri));
+        }
+
+        if (!_checkedForSharedReplyEndpoint)
+        {
+            _checkedForSharedReplyEndpoint = true;
+            warnIfReplyEndpointIsShared(bus.Runtime);
+        }
+
         var waiter = _replyTracker.RegisterListener<T>(envelope, cancellation, timeout);
 
         await Sender.EnqueueOutgoingAsync(envelope);
 
         return await waiter;
+    }
+
+    private bool _checkedForSharedReplyEndpoint;
+
+    /// <summary>
+    /// GH-6799. A transport with no reply endpoint of its own answers through one of the application's ordinary
+    /// listeners. In Balanced mode every node of the application consumes that listener, so a reply reaches whichever
+    /// node takes it, usually not the one waiting, and <c>InvokeAsync&lt;T&gt;()</c> times out now and then. Said once
+    /// per route, the first time it is used for request/reply, rather than at every start-up of every application
+    /// whose transport merely could be used that way
+    /// </summary>
+    private void warnIfReplyEndpointIsShared(IWolverineRuntime runtime)
+    {
+        if (runtime.Options.Durability.Mode != DurabilityMode.Balanced) return;
+
+        try
+        {
+            var transport = runtime.Options.Transports.ForScheme(Sender.Destination.Scheme);
+            var reply = transport?.ReplyEndpoint();
+            if (!IsSharedReplyEndpoint(runtime.Options.Durability.Mode, reply, Sender.ReplyUri)) return;
+
+            runtime.Logger.LogWarning(
+                "Request/reply to {Destination} sends replies to {ReplyUri}, an application listener of the {Transport} transport that every node of this application consumes, not an endpoint for this node's replies alone. In DurabilityMode.Balanced a reply can reach another node, and the request then times out. Give the transport a reply endpoint per node, or mark a listener only this node consumes with UseForReplies()",
+                Sender.Destination, reply!.Uri, transport!.Name);
+        }
+        catch (Exception e)
+        {
+            // Only advice; never the reason a request fails
+            runtime.Logger.LogDebug(e, "Could not check the reply endpoint for {Destination}", Sender.Destination);
+        }
+    }
+
+    /// <summary>
+    /// GH-6799. True when <paramref name="reply"/>, the reply endpoint a sender stamps as <paramref name="senderReplyUri"/>,
+    /// is an ordinary application listener that every node of a Balanced application consumes
+    /// </summary>
+    internal static bool IsSharedReplyEndpoint(DurabilityMode mode, Endpoint? reply, Uri? senderReplyUri)
+    {
+        return mode == DurabilityMode.Balanced && reply is { IsUsedForReplies: false, Role: EndpointRole.Application } &&
+               reply.Uri == senderReplyUri;
+    }
+
+    /// <summary>
+    /// GH-6792. Why request/reply to <paramref name="destination"/> cannot work, and what the transport says would fix it
+    /// </summary>
+    internal static string NoReplyEndpointMessage(WolverineOptions options, Uri destination)
+    {
+        var transport = options.Transports.ForScheme(destination.Scheme);
+        var name = transport?.Name ?? destination.Scheme;
+
+        var advice = transport is IDescribeReplyEndpointSetup describer
+            ? describer.DescribeHowToEnableReplies()
+            : $"Configure a {name} listener for this node and mark it with UseForReplies()";
+
+        return
+            $"Request/reply to {destination} needs a reply endpoint on the {name} transport, and this node has none, so the receiver could never send the reply back. {advice}. Or send the message without waiting for a reply";
     }
 
     public static IEnumerable<IEnvelopeRule> RulesForMessageType(Type type)
