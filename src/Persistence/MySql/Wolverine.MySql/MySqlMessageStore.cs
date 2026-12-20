@@ -149,6 +149,97 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
     }
 
     /// <summary>
+    /// GH-6780. A page of recovered inbox rows claimed in two statements per destination, where it was one UPDATE per
+    /// envelope: lock the rows that are still globally owned and Incoming with FOR UPDATE SKIP LOCKED, then take
+    /// exactly those. GH-5073's contract holds, because only the locked rows are returned and they can no longer
+    /// change under this transaction. SKIP LOCKED never waits, so two claims cannot deadlock whatever order their
+    /// pages came in; a skipped row is the other claim's to win, or the next recovery pass's.
+    /// </summary>
+    public override async Task<IReadOnlyList<Envelope>> TryClaimIncomingAsync(int ownerId,
+        IReadOnlyList<Envelope> incoming)
+    {
+        if (incoming.Count == 0) return Array.Empty<Envelope>();
+
+        var table = QuotedTableNameFor(DatabaseConstants.IncomingTable);
+        var won = new HashSet<(Guid Id, string Destination)>();
+
+        await using var conn = await DataSource.OpenConnectionAsync(_cancellation);
+
+        // READ COMMITTED and the primary key: record locks on the candidate rows and nothing else. Under the default
+        // REPEATABLE READ a locking read through a secondary index takes next-key locks on its range, and two claims
+        // then deadlocked on the index entries each one's UPDATE moves (owner_id is in the owner and recover indexes)
+        await using var tx = await conn.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, _cancellation);
+
+        foreach (var (destination, envelopes) in claimChunks(incoming))
+        {
+            var select = ToCommandBuilder();
+            select.Append(
+                $"select {DatabaseConstants.Id} from {table} force index (primary) where {DatabaseConstants.ReceivedAt} = ");
+            select.AppendParameter(destination);
+            select.Append(
+                $" and {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} and {DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}' and {DatabaseConstants.Id} in (");
+            for (var i = 0; i < envelopes.Count; i++)
+            {
+                if (i > 0) select.Append(", ");
+                select.AppendParameter(envelopes[i].Id);
+            }
+
+            select.Append($") order by {DatabaseConstants.Id} for update skip locked");
+
+            // Kept as read back, whatever the connector's GuidFormat maps CHAR(36) to, so the UPDATE binds the
+            // same value the row holds
+            var locked = new List<object>();
+            await using (var cmd = select.Compile())
+            {
+                cmd.Connection = conn;
+                cmd.Transaction = tx;
+                await using var reader = await cmd.ExecuteReaderAsync(_cancellation);
+                while (await reader.ReadAsync(_cancellation))
+                {
+                    locked.Add(reader.GetValue(0));
+                }
+            }
+
+            if (locked.Count == 0) continue;
+
+            var update = ToCommandBuilder();
+            update.Append($"update {table} set {DatabaseConstants.OwnerId} = ");
+            update.AppendParameter(ownerId);
+            update.Append($"{restartIncomingStaleClock} where {DatabaseConstants.ReceivedAt} = ");
+            update.AppendParameter(destination);
+            update.Append($" and {DatabaseConstants.Id} in (");
+            for (var i = 0; i < locked.Count; i++)
+            {
+                if (i > 0) update.Append(", ");
+                update.AppendParameter(locked[i]);
+            }
+
+            update.Append(")");
+
+            await using (var cmd = update.Compile())
+            {
+                cmd.Connection = conn;
+                cmd.Transaction = tx;
+                await cmd.ExecuteNonQueryAsync(_cancellation);
+            }
+
+            foreach (var id in locked)
+            {
+                won.Add((id switch
+                {
+                    Guid guid => guid,
+                    string text => Guid.Parse(text),
+                    byte[] bytes => new Guid(bytes),
+                    _ => Guid.Parse(id.ToString()!)
+                }, destination));
+            }
+        }
+
+        await tx.CommitAsync(_cancellation);
+        return claimedFrom(incoming, won, ownerId);
+    }
+
+    /// <summary>
     /// GH-6142. A plain select is a consistent read in InnoDB, so it neither takes nor waits on a lock.
     /// </summary>
     protected override string ownershipKeyReadSql(string table, string columns, string predicate, int? maxRows)

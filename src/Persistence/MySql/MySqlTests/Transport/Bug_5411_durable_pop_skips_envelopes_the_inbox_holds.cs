@@ -46,16 +46,30 @@ public class Bug_5411_durable_pop_skips_envelopes_the_inbox_holds
             }).StartAsync();
     }
 
+    /// <param name="receivedHere">
+    /// GH-6778: the inbox row is at the listener's own address rather than another one
+    /// </param>
+    /// <param name="status">
+    /// Handled: a row kept for KeepAfterMessageHandling. Incoming: a row this node's own earlier pop inserted,
+    /// say before a crash between the inbox insert and the queue delete
+    /// </param>
     private static async Task<(MySqlQueue queue, MySqlQueueListener listener, Envelope duplicate, Envelope[] others)>
-        arrangeAsync(IHost host)
+        arrangeAsync(IHost host, bool receivedHere = false, EnvelopeStatus status = EnvelopeStatus.Handled)
     {
         var runtime = host.GetRuntime();
         var queue = runtime.Options.Transports.GetOrCreate<MySqlTransport>().Queues["gh5411"];
 
+        var receiver = new DurableReceiver(queue, runtime, Substitute.For<IHandlerPipeline>());
+        var listener = new MySqlQueueListener(queue, runtime, receiver, queue.DataSource, null);
+
         var handled = ObjectMother.Envelope();
-        handled.Destination = ElsewhereAddress;
+        handled.Destination = receivedHere ? listener.Address : ElsewhereAddress;
+        handled.OwnerId = runtime.DurabilitySettings.AssignedNodeNumber;
         await runtime.Storage.Inbox.StoreIncomingAsync(handled);
-        await runtime.Storage.Inbox.MarkIncomingEnvelopeAsHandledAsync(handled);
+        if (status == EnvelopeStatus.Handled)
+        {
+            await runtime.Storage.Inbox.MarkIncomingEnvelopeAsHandledAsync(handled);
+        }
 
         var duplicate = ObjectMother.Envelope();
         duplicate.Id = handled.Id;
@@ -65,9 +79,6 @@ public class Bug_5411_durable_pop_skips_envelopes_the_inbox_holds
         foreach (var other in others) await queue.SendAsync(other);
 
         (await queue.CountAsync()).ShouldBe(4);
-
-        var receiver = new DurableReceiver(queue, runtime, Substitute.For<IHandlerPipeline>());
-        var listener = new MySqlQueueListener(queue, runtime, receiver, queue.DataSource, null);
 
         return (queue, listener, duplicate, others);
     }
@@ -104,6 +115,31 @@ public class Bug_5411_durable_pop_skips_envelopes_the_inbox_holds
 
         popped.Select(x => x.Id).ShouldBe(others.Select(x => x.Id).Append(duplicate.Id), ignoreOrder: true);
         (await queue.CountAsync()).ShouldBe(0);
+    }
+
+    /// <summary>
+    /// GH-6778. The case the delete of every queue row the inbox held for this address used to cover before each
+    /// pop. That delete is gone, so the pop's own probe of the batch has to find it.
+    /// </summary>
+    [Theory]
+    [InlineData(EnvelopeStatus.Handled)]
+    [InlineData(EnvelopeStatus.Incoming)]
+    public async Task under_id_and_destination_a_copy_already_received_here_is_discarded(EnvelopeStatus status)
+    {
+        using var host = await startAsync("wolverine_gh6778_by_destination", MessageIdentity.IdAndDestination);
+        var runtime = host.GetRuntime();
+        var (queue, listener, duplicate, others) = await arrangeAsync(host, receivedHere: true, status);
+        await using var _ = listener;
+
+        var popped = await listener.TryPopDurablyAsync(10, runtime.DurabilitySettings, NullLogger.Instance,
+            CancellationToken.None);
+
+        popped.Select(x => x.Id).ShouldBe(others.Select(x => x.Id), ignoreOrder: true);
+        (await queue.CountAsync()).ShouldBe(0);
+
+        var inbox = await runtime.Storage.Admin.AllIncomingAsync();
+        inbox.Where(x => x.Id == duplicate.Id).ShouldHaveSingleItem().Status.ShouldBe(status);
+        inbox.Count(x => others.Any(o => o.Id == x.Id)).ShouldBe(3);
     }
 }
 

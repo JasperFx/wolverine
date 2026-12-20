@@ -87,6 +87,10 @@ switch (role)
         await DbQueuePopLane.RunAsync(cfg);
         break;
 
+    case "inbox-mark":
+        await InboxMarkLane.RunAsync(cfg);
+        break;
+
     case "outbox-store":
         await OutboxStoreLane.RunAsync(cfg);
         break;
