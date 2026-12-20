@@ -176,10 +176,18 @@ public class WolverineHttpOptions : Wolverine.ErrorHandling.IWithFailurePolicies
 
     /// <summary>
     ///     GH-6575. Do the application-wide <c>opts.Policies.OnException()</c> rules apply to HTTP endpoints too, after
-    ///     the HTTP ones? True by default. Only their retries and HTTP responses take effect for a request; their
-    ///     message-only actions are passed over.
+    ///     the HTTP ones? True by default, false after <c>WolverineOptions.RestoreV6Defaults()</c>, as 6.x never applied
+    ///     them to an endpoint; an explicit setting wins over both. Only their retries and HTTP responses take effect
+    ///     for a request; their message-only actions are passed over.
     /// </summary>
-    public bool ApplyGlobalErrorPolicies { get; set; } = true;
+    public bool ApplyGlobalErrorPolicies
+    {
+        get => _applyGlobalErrorPolicies ?? true;
+        set => _applyGlobalErrorPolicies = value;
+    }
+
+    // null = the 7.2 default decides, settled by ResolveVersionDefaults()
+    private bool? _applyGlobalErrorPolicies;
 
     public WolverineHttpOptions()
     {
@@ -1010,6 +1018,7 @@ public class WolverineHttpOptions : Wolverine.ErrorHandling.IWithFailurePolicies
             ? StatusCodes.Status422UnprocessableEntity
             : StatusCodes.Status400BadRequest;
         _applyCorrelationIdHeaderToAllEndpoints ??= v7;
+        _applyGlobalErrorPolicies ??= v7;
         _openApiNaming ??= v7 ? OpenApiNamingStyle.HandlerNames : OpenApiNamingStyle.GeneratedFileNames;
 
         if (_concurrencyFailureMapping == null && v7)
