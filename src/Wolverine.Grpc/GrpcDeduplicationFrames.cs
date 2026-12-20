@@ -249,10 +249,12 @@ internal static class GrpcDeduplication
         // error message would send the reader off to write a call that cannot compile.
         => (requirement.Key ?? DeduplicationRequirement.DefaultHeaderName).ToLowerInvariant();
 
+    // GH-6762: "claimed", not "handled". The key is claimed before the forward runs, so after a hard kill
+    // a key can be refused although the work behind it never happened (GH-6809 tracks a claim lease).
     private static GrpcDeduplicationStopFrame duplicateStop(Variable condition, DeduplicationRequirement requirement,
         Frame? recordDuplicate = null)
         => new(condition, StatusCode.AlreadyExists,
-            $"A call with this '{headerNameFor(requirement)}' has already been handled", recordDuplicate);
+            $"A call with this '{headerNameFor(requirement)}' has already been claimed", recordDuplicate);
 
     public static Frame[] BuildStopCondition(Variable condition, DeduplicationOutcome outcome,
         DeduplicationRequirement requirement)

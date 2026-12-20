@@ -47,6 +47,10 @@ public class grpc_deduplication_tests
 
         ex.StatusCode.ShouldBe(StatusCode.AlreadyExists);
 
+        // GH-6762: "claimed", not "handled" -- the key is claimed before the forward runs, so a refusal
+        // does not prove the work behind it was done
+        ex.Status.Detail.ShouldBe("A call with this 'idempotency-key' has already been claimed");
+
         DedupEchoHandler.Received.ShouldHaveSingleItem().ShouldBe("first");
         host.Deduplicator.Claims.ShouldBe(["order-1", "order-1"]);
     }
