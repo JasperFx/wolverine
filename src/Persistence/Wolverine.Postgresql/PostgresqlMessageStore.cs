@@ -710,6 +710,46 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
             .ExecuteNonQueryAsync(_cancellation);
     }
 
+    /// <summary>
+    /// One statement for the whole batch. The shared form sends an UPDATE for each envelope, which PostgreSQL parses,
+    /// plans and runs one after the other. A batch comes from one listener, so its envelopes share a destination; any
+    /// other batch, and a partitioned inbox, which needs its DELETE as well, take the shared form.
+    /// </summary>
+    protected override async Task markIncomingAsHandledAsync(IReadOnlyList<Envelope> envelopes,
+        DateTimeOffset keepUntil)
+    {
+        var destination = envelopes.Count > 1 ? envelopes[0].Destination : null;
+        if (destination == null || inboxPartitioned)
+        {
+            await base.markIncomingAsHandledAsync(envelopes, keepUntil);
+            return;
+        }
+
+        var ids = new Guid[envelopes.Count];
+        var uri = destination.ToString();
+        for (var i = 0; i < ids.Length; i++)
+        {
+            if (!ReferenceEquals(envelopes[i].Destination, destination) && envelopes[i].Destination?.ToString() != uri)
+            {
+                await base.markIncomingAsHandledAsync(envelopes, keepUntil);
+                return;
+            }
+
+            ids[i] = envelopes[i].Id;
+        }
+
+        _markManyAsHandledSql ??=
+            $"update {MarkAsHandledTableName} set {DatabaseConstants.Status} = '{EnvelopeStatus.Handled}', {DatabaseConstants.KeepUntil} = @keepUntil, {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} where id = ANY(@ids) and {DatabaseConstants.ReceivedAt} = @uri";
+
+        await using var cmd = NpgsqlDataSource.CreateCommand(_markManyAsHandledSql);
+        cmd.Parameters.AddWithValue("keepUntil", keepUntil);
+        cmd.Parameters.AddWithValue("ids", ids);
+        cmd.Parameters.AddWithValue("uri", uri);
+        await cmd.ExecuteNonQueryAsync(_cancellation);
+    }
+
+    private string? _markManyAsHandledSql;
+
     protected override string determineOutgoingEnvelopeSql(DurabilitySettings settings)
     {
         return

@@ -125,6 +125,42 @@ public class PostgresqlMessageStore_with_IdAndDestination_Identity : MessageStor
         // Now, let's set the keep until in the past
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task marking_a_batch_as_handled_leaves_the_same_ids_at_another_destination(bool mixedDestinations)
+    {
+        var here = new Uri("stub://here");
+        var elsewhere = new Uri("stub://elsewhere");
+
+        var batch = Enumerable.Range(0, 3).Select(_ => incomingAt(Guid.NewGuid(), here)).ToList();
+        var copies = batch.Select(x => incomingAt(x.Id, elsewhere)).ToList();
+        foreach (var envelope in batch.Concat(copies)) await thePersistence.Inbox.StoreIncomingAsync(envelope);
+
+        // A batch with two destinations cannot be one statement about one destination
+        if (mixedDestinations)
+        {
+            batch.Add(copies[0]);
+            copies.RemoveAt(0);
+        }
+
+        await thePersistence.Inbox.MarkIncomingEnvelopeAsHandledAsync(batch);
+
+        foreach (var envelope in batch)
+            (await thePersistence.Inbox.IsHandledAsync(envelope, CancellationToken.None)).ShouldBeTrue();
+        foreach (var envelope in copies)
+            (await thePersistence.Inbox.IsHandledAsync(envelope, CancellationToken.None)).ShouldBeFalse();
+    }
+
+    private static Envelope incomingAt(Guid id, Uri destination)
+    {
+        var envelope = ObjectMother.Envelope();
+        envelope.Id = id;
+        envelope.Destination = destination;
+        envelope.Status = EnvelopeStatus.Incoming;
+        return envelope;
+    }
+
     [Fact]
     public async Task move_replayable_error_messages_to_incoming()
     {
