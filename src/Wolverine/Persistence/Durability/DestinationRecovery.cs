@@ -166,13 +166,14 @@ internal static class DestinationRecovery
     /// Claim this node's share of the outbox for one destination and hand each envelope to its sending agent. A stop
     /// part way through, or a sending agent that throws, releases the envelopes it never got for any node to recover.
     /// </summary>
-    public static async Task RecoverOutgoingAsync(IMessageStore store, ISendingAgent sendingAgent, int nodeNumber,
+    /// <returns>How many envelopes it took from the outbox, or 0 when it had to stop before handing them all over</returns>
+    public static async Task<int> RecoverOutgoingAsync(IMessageStore store, ISendingAgent sendingAgent, int nodeNumber,
         ILogger logger, RecoveryLanes? lanes, CancellationToken token)
     {
         // It's possible that this could happen between the work being issued and run
         if (sendingAgent.Latched)
         {
-            return;
+            return 0;
         }
 
         var (expired, good) = lanes == null
@@ -185,7 +186,7 @@ internal static class DestinationRecovery
             if (token.IsCancellationRequested)
             {
                 await releaseOutgoingAsync(store, sendingAgent, good[i..], logger).ConfigureAwait(false);
-                return;
+                return 0;
             }
 
             var envelope = good[i];
@@ -226,13 +227,15 @@ internal static class DestinationRecovery
                     "Error trying to send recovered outgoing message {EnvelopeId} to {Destination}. Releasing the {Count} messages after it back to any node",
                     envelope.Id, sendingAgent.Destination, good.Length - i - 1);
                 await releaseOutgoingAsync(store, sendingAgent, good[(i + 1)..], logger).ConfigureAwait(false);
-                return;
+                return 0;
             }
         }
 
         logger.LogInformation(
             "Recovered {Count} messages from outbox for destination {Destination} while discarding {ExpiredCount} expired messages",
             good.Length, sendingAgent.Destination, expired.Length);
+
+        return good.Length + expired.Length;
     }
 
     private static async Task<(Envelope[] Expired, Envelope[] Good)> claimOutgoingAsync(IMessageStore store,
