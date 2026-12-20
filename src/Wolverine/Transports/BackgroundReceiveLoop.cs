@@ -41,6 +41,26 @@ public sealed class BackgroundReceiveLoop : IAsyncDisposable, IReportReceiveLoop
     public Func<Exception, bool>? IsEntityMissing { get; init; }
 
     /// <summary>
+    /// GH-6803. Optional classification of a failure as "the credentials this loop reads with are not allowed to":
+    /// an ACL or IAM refusal that no retry can fix until someone grants the permission. Such a failure moves the loop
+    /// to <see cref="ReceiveLoopStatus.NotAuthorized" />, waits from <see cref="FirstNotAuthorizedDelay" /> doubling up
+    /// to <see cref="MaximumNotAuthorizedDelay" /> between attempts (Kafka's curve, GH-6128), and is logged on the
+    /// first failure and every <see cref="NotAuthorizedLogInterval" />th after it rather than at Error once a second
+    /// for the life of the process. An <see cref="UnauthorizedAccessException" /> anywhere in the exception chain is
+    /// always classified this way; this adds a transport's own error codes.
+    /// </summary>
+    public Func<Exception, bool>? IsNotAuthorized { get; init; }
+
+    /// <summary>GH-6803. The first wait after a failure classified as not authorized</summary>
+    public static readonly TimeSpan FirstNotAuthorizedDelay = 5.Seconds();
+
+    /// <summary>GH-6803. The longest wait between attempts while the loop is not authorized</summary>
+    public static readonly TimeSpan MaximumNotAuthorizedDelay = 2.Minutes();
+
+    /// <summary>GH-6803. A not-authorized streak is logged on its first failure and on every this-many-th after it</summary>
+    public const int NotAuthorizedLogInterval = 10;
+
+    /// <summary>
     /// GH-4215. Optional re-declare step, run when <see cref="IsEntityMissing"/> classifies a failure. This is
     /// what actually heals the loop: the application already knows how to declare the entity, because
     /// AutoProvision declared it at startup -- nothing simply re-ran that after startup. Transports should wire
@@ -180,8 +200,9 @@ public sealed class BackgroundReceiveLoop : IAsyncDisposable, IReportReceiveLoop
             _consecutiveFailures = 0;
 
             // GH-4215: a successful iteration clears an EntityMissing streak, so a loop that healed
-            // reports Running again rather than staying stuck on the diagnosis that got it there.
-            if (_status == ReceiveLoopStatus.EntityMissing)
+            // reports Running again rather than staying stuck on the diagnosis that got it there. GH-6803: the same
+            // for a NotAuthorized streak, once someone granted the permission
+            if (_status is ReceiveLoopStatus.EntityMissing or ReceiveLoopStatus.NotAuthorized)
             {
                 _status = ReceiveLoopStatus.Running;
                 _logger.LogInformation("The receive loop for {Uri} is consuming again", _uri);
@@ -201,8 +222,35 @@ public sealed class BackgroundReceiveLoop : IAsyncDisposable, IReportReceiveLoop
         {
             var failures = Interlocked.Increment(ref _consecutiveFailures);
             var entityMissing = IsEntityMissing?.Invoke(e) ?? false;
+            var notAuthorized = !entityMissing && isNotAuthorized(e);
 
-            if (entityMissing)
+            if (notAuthorized)
+            {
+                if (_status != ReceiveLoopStatus.NotAuthorized)
+                {
+                    // A new streak of refusals: count its attempts from here, so the back-off starts at its floor
+                    _notAuthorizedFailures = 0;
+                }
+
+                _status = ReceiveLoopStatus.NotAuthorized;
+                var refusals = ++_notAuthorizedFailures;
+
+                // GH-6803: the first refusal of a streak at Error, then every NotAuthorizedLogInterval-th at Warning,
+                // which with the back-off below is one line every 20 minutes or so for a lasting refusal
+                if (refusals == 1)
+                {
+                    _logger.LogError(e,
+                        "The receive loop for {Uri} is not authorized to read from its broker entity or table. Retrying from {FirstDelay} up to every {MaximumDelay} until the permission is granted",
+                        _uri, FirstNotAuthorizedDelay, MaximumNotAuthorizedDelay);
+                }
+                else if (refusals % NotAuthorizedLogInterval == 0)
+                {
+                    _logger.LogWarning(e,
+                        "The receive loop for {Uri} is still not authorized to read from its broker entity or table (refused attempts: {Count})",
+                        _uri, refusals);
+                }
+            }
+            else if (entityMissing)
             {
                 _status = ReceiveLoopStatus.EntityMissing;
 
@@ -227,7 +275,11 @@ public sealed class BackgroundReceiveLoop : IAsyncDisposable, IReportReceiveLoop
 
             try
             {
-                await Task.Delay(backoffFor(failures, entityMissing), Clock, _cancellation.Token)
+                var delay = notAuthorized
+                    ? NotAuthorizedBackoff(_notAuthorizedFailures)
+                    : backoffFor(failures, entityMissing);
+
+                await Task.Delay(delay, Clock, _cancellation.Token)
                     .ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -237,6 +289,30 @@ public sealed class BackgroundReceiveLoop : IAsyncDisposable, IReportReceiveLoop
         }
 
         return true;
+    }
+
+    private int _notAuthorizedFailures;
+
+    private bool isNotAuthorized(Exception e)
+    {
+        if (IsNotAuthorized?.Invoke(e) ?? false) return true;
+
+        for (var inner = e; inner != null; inner = inner.InnerException)
+        {
+            if (inner is UnauthorizedAccessException) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// GH-6803. The wait before the next attempt after the <paramref name="refusals" />th refusal in a row: 5 seconds,
+    /// doubling, at most 2 minutes
+    /// </summary>
+    public static TimeSpan NotAuthorizedBackoff(int refusals)
+    {
+        var delay = FirstNotAuthorizedDelay * Math.Pow(2, Math.Clamp(refusals - 1, 0, 10));
+        return delay < MaximumNotAuthorizedDelay ? delay : MaximumNotAuthorizedDelay;
     }
 
     private void markFaulted(Exception e)

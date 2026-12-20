@@ -216,7 +216,10 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
         _loop = new BackgroundReceiveLoop(Address, _logger, pollOnceAsync, _cancellation.Token, _pollingInterval)
         {
             // GH-6218: a poll cancelled mid-statement at shutdown is a stop, not a failure to log
-            IsCancellation = SqlServerCancellation.IsClientCancellation
+            IsCancellation = SqlServerCancellation.IsClientCancellation,
+
+            // GH-6803: a permission refusal is not a blip worth retrying every polling interval
+            IsNotAuthorized = SqlServerAuthorization.IsNotAuthorized
         };
         _loop.Start();
         _scheduledTask = Task.Run(lookForScheduledMessagesAsync, _cancellation.Token);

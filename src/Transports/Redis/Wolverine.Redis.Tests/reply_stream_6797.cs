@@ -1,3 +1,4 @@
+using Wolverine.Transports;
 using System.Collections.Concurrent;
 using JasperFx.Core;
 using Microsoft.Extensions.Hosting;
@@ -207,6 +208,13 @@ public class reply_stream_prefix_6797
         // application listener on the same connection keeps working
         var transport = host.GetRuntime().Options.Transports.GetOrCreate<RedisTransport>();
         transport.GetConnection().IsConnected.ShouldBeTrue();
+
+        // GH-6803: the reply stream's receive loop knows it is refused, rather than reading Running while it logs
+        // an error a second, so the health checks can say so
+        var reply = host.GetRuntime().Endpoints.CollectEndpointHealth()
+            .Single(x => x.Direction == EndpointDirection.Listening && x.Uri.ToString().Contains("wolverine.response"));
+        reply.ReceiveLoopStatus.ShouldBe(ReceiveLoopStatus.NotAuthorized);
+        logs.Messages.Count(x => x.Contains("is not authorized")).ShouldBe(1);
 
         var session = await host.TrackActivity()
             .IncludeExternalTransports()

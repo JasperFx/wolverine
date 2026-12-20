@@ -293,7 +293,10 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
                 // case inline with its own fast create-and-retry, because EntityMissing carries a deliberate
                 // 5-second backoff (BackgroundReceiveLoop.backoffFor) and routing the self-healing case through
                 // it would turn a 200ms startup blip into a 5-second stall.
-                IsEntityMissing = IsMissingStreamOrGroup
+                IsEntityMissing = IsMissingStreamOrGroup,
+
+                // GH-6803: an ACL refusal (NOPERM) is not a blip worth retrying once a second
+                IsNotAuthorized = IsNotPermitted
 
                 // No RedeclareAsync: with AutoProvision off, re-creating a consumer group the application did
                 // not create is not Wolverine's call to make. The loop keeps retrying and reporting
@@ -724,6 +727,22 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
     /// Both are the same thing from the receive loop's point of view: the entity XREADGROUP needs does not
     /// exist, and no amount of retrying the read can conjure it.
     /// </summary>
+    /// <summary>
+    /// GH-6803. A Redis ACL refusal: the user may not run the command or touch the key
+    /// </summary>
+    internal static bool IsNotPermitted(Exception e)
+    {
+        for (var inner = e; inner != null; inner = inner.InnerException)
+        {
+            if (inner is RedisServerException && inner.Message.StartsWith("NOPERM", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     internal static bool IsMissingStreamOrGroup(Exception e)
     {
         return e is RedisServerException &&
