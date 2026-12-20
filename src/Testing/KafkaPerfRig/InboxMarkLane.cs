@@ -453,6 +453,20 @@ public static class InboxMarkLane
 
     private static async Task dropPostgresqlSchemaAsync(string store)
     {
+        if (store == "sqlite")
+        {
+            // A fresh file each run: an index one build created stays for the next build's run otherwise, and
+            // an older build's migration does not drop it
+            var schemaName = Environment.GetEnvironmentVariable("RIG_MARK_SCHEMA") ?? "rig_mark";
+            var file = Path.Combine(Path.GetTempPath(), $"{schemaName}.db");
+            foreach (var path in new[] { file, file + "-wal", file + "-shm" })
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+
+            return;
+        }
+
         if (store != "postgresql") return;
 
         var schema = Environment.GetEnvironmentVariable("RIG_MARK_SCHEMA") ?? "rig_mark";
