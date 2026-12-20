@@ -86,6 +86,18 @@ public class inbox_updates_do_not_overwrite_a_concurrent_mark : IAsyncLifetime
         (await statusOfAsync(envelope)).ShouldBe(EnvelopeStatus.Handled,
             "The release overwrote the Handled document, so recovery runs the message again");
     }
+
+    [Fact]
+    public async Task releasing_a_listeners_documents_does_not_resurrect_a_handled_message()
+    {
+        var envelope = await storeIncomingAsync();
+
+        await theStore.Inbox.ReleaseIncomingAsync(3, envelope.Destination!);
+
+        theInterceptor.Interfered.ShouldBeTrue();
+        (await statusOfAsync(envelope)).ShouldBe(EnvelopeStatus.Handled,
+            "The release overwrote the Handled document, so recovery runs the message again");
+    }
 }
 
 /// <summary>
