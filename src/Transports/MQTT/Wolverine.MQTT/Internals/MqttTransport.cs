@@ -23,7 +23,7 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable, IDescri
     /// </summary>
     public string DescribeHowToEnableReplies()
     {
-        return "MQTT subscribes each node to a reply topic of its own unless DisableSystemRequestReplyTopicDeclaration() turned it off, and never in the serverless modes. Remove that call (ReplyTopicPrefix() moves the topic inside a namespace the broker allows), or mark a listener on a topic only this node subscribes to with UseForReplies()";
+        return "MQTT subscribes each node to a reply topic of its own unless DisableSystemRequestReplyTopicDeclaration() turned it off, and never in the serverless modes. Remove that call (ReplyTopicPrefix() moves the topic inside a namespace the broker allows, and IncludeServiceNameInReplyTopic() keeps two applications on one broker apart), or mark a listener on a topic only this node subscribes to with UseForReplies()";
     }
 
     public const string ResponseEndpointName = "MqttResponses";
@@ -171,6 +171,12 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable, IDescri
     /// </summary>
     internal string? ReplyTopicPrefix { get; set; }
 
+    /// <summary>
+    /// #6793. Puts the service name in the system reply topic, <c>wolverine/response/{service}/{node}</c>, so that
+    /// node 1 of two applications on one broker no longer share a reply topic. Opt in, because it moves the topic
+    /// </summary>
+    internal bool IncludeServiceNameInReplyTopic { get; set; }
+
     public override async ValueTask InitializeAsync(IWolverineRuntime runtime)
     {
         // GH-5196. Read when the transport starts, never at registration
@@ -249,7 +255,10 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable, IDescri
         // the same topic and cross-deliver each other's replies — use the always unique
         // UniqueNodeId instead. Balanced nodes get a unique AssignedNodeNumber via election, so they
         // keep the existing, more readable topic. See #3189.
-        var responseNode = SystemReplyEndpoint.NodeIdentity(runtime);
+        // #6793. A Balanced node number is unique within one application only
+        var responseNode = IncludeServiceNameInReplyTopic
+            ? SystemReplyEndpoint.ApplicationNodeIdentity(runtime, "/")
+            : SystemReplyEndpoint.NodeIdentity(runtime);
 
         var topic = "wolverine/response/" + responseNode;
         return ReplyTopicPrefix.IsEmpty() ? topic : ReplyTopicPrefix + "/" + topic;
