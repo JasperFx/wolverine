@@ -627,6 +627,8 @@ Policies are declared at three levels. They are consulted in this order, so the 
 2. **Every HTTP endpoint.** Declare these in `MapWolverineEndpoints()`.
 3. **The whole application.** These are the shared `opts.Policies.OnException()` rules that message handlers use
    too. Turn them off for HTTP with `opts.ApplyGlobalErrorPolicies = false` inside `MapWolverineEndpoints()`.
+   `opts.RestoreV6Defaults()` in `UseWolverine()` turns them off too, as 6.x never applied them to an endpoint, and an
+   explicit `ApplyGlobalErrorPolicies` setting wins over both.
 
 ```csharp
 builder.Host.UseWolverine(opts =>
