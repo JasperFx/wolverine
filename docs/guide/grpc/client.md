@@ -98,9 +98,9 @@ The design notes worth knowing:
 - The interceptor **never overwrites** a header the caller stamped themselves. Per-call
   `Metadata` passed through `CallOptions` wins. This keeps explicit overrides (e.g. impersonating
   a specific tenant for a background job) idiomatic.
-- If there is **no `IMessageContext` in scope** (a bare `Program.cs` caller, a test harness without
-  the Wolverine bus, etc.) the interceptor silently no-ops. The call still goes through -- just
-  without Wolverine-specific headers.
+- Outside a handler there is no envelope, so only `correlation-id` (the current trace's root id, or
+  a new GUID) and `tenant-id`, if set, are stamped. The interceptor no-ops only when Wolverine is not
+  registered at all, e.g. a test harness without the Wolverine bus.
 - Propagation can be **disabled per client** by setting
   `WolverineGrpcClientOptions.PropagateEnvelopeHeaders = false`. Rarely needed, but occasionally
   useful when the server is a third-party service that does not understand Wolverine's metadata
