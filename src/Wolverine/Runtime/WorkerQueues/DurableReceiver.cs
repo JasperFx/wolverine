@@ -277,6 +277,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
 
                 if (heldForBatch)
                 {
+                    // wall clock: custody heartbeats keep real inbox rows alive against stale-time recovery, which compares database-clock timestamps
                     _custody.HoldForBatch(envelope, DateTimeOffset.UtcNow);
                 }
                 else
@@ -597,6 +598,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
 
         try
         {
+            // wall clock: custody heartbeats keep real inbox rows alive against stale-time recovery, which compares database-clock timestamps
             var now = DateTimeOffset.UtcNow;
             var due = _custody.FindDue(now.Subtract(_heartbeatPeriod));
             if (due.Count == 0) return;
@@ -630,6 +632,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// </summary>
     private void enterCustody(Envelope envelope)
     {
+        // wall clock: custody heartbeats keep real inbox rows alive against stale-time recovery, which compares database-clock timestamps
         _custody.Enter(envelope, DateTimeOffset.UtcNow);
         startHeartbeatIfStopped();
     }
@@ -1098,8 +1101,9 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     /// </summary>
     private async Task waitForPostsInProgressAsync()
     {
-        var deadline = DateTimeOffset.UtcNow.AddSeconds(1);
-        while (Volatile.Read(ref _posting) > 0 && DateTimeOffset.UtcNow < deadline)
+        // GH-6821: a real-time wait on in-flight posts, so monotonic system time
+        var started = TimeProvider.System.GetTimestamp();
+        while (Volatile.Read(ref _posting) > 0 && TimeProvider.System.GetElapsedTime(started) < TimeSpan.FromSeconds(1))
         {
             await Task.Delay(5).ConfigureAwait(false);
         }
@@ -1109,6 +1113,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     {
         if (!_activated) return activateThenReceiveAsync(listener, messages);
 
+        // wall clock: ReceivedAt is the real receipt time (broker lease extension, receive-dwell tracing); due and expiry read the app clock
         var now = DateTimeOffset.UtcNow;
 
         return ProcessReceivedMessagesAsync(now, listener, messages);
@@ -1117,6 +1122,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     private async ValueTask activateThenReceiveAsync(IListener listener, Envelope[] messages)
     {
         await ActivateAsync().ConfigureAwait(false);
+        // wall clock: ReceivedAt is the real receipt time (broker lease extension, receive-dwell tracing); due and expiry read the app clock
         await ProcessReceivedMessagesAsync(DateTimeOffset.UtcNow, listener, messages).ConfigureAwait(false);
     }
 
@@ -1169,6 +1175,7 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
         using var activity = _endpoint.TelemetryEnabled ? WolverineTracing.StartReceiving(envelope) : null;
         try
         {
+            // wall clock: ReceivedAt is the real receipt time (broker lease extension, receive-dwell tracing); due and expiry read the app clock
             var now = DateTimeOffset.UtcNow;
             envelope.MarkReceived(listener, now, _settings, _endpoint.WireTap);
 

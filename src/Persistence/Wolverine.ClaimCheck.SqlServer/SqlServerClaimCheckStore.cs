@@ -136,6 +136,8 @@ public class SqlServerClaimCheckStore : IClaimCheckStoreWithExpiration
         cmd.Parameters.AddWithValue("@len", (long)payload.Length);
         // created is always written explicitly as UTC so the expiration sweep's UTC cutoff is comparable
         // no matter what time zone the server is running in.
+        // wall clock: this store is built in configuration, not by the container, and has no InternalsVisibleTo
+        // into Wolverine, so it cannot see the application's TimeProvider; ClaimCheckSweeper's cutoff must match
         cmd.Parameters.Add(new SqlParameter("@created", SqlDbType.DateTime2) { Value = DateTime.UtcNow });
 
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);

@@ -28,7 +28,7 @@ public class RedisSenderProtocol : ISenderProtocolWithNativeScheduling, IDisposa
         {
             foreach (var envelope in batch.Messages)
             {
-                if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+                if (envelope.IsScheduledForLater(_endpoint.Clock.GetUtcNow()))
                 {
                     // Add to scheduled sorted set
                     var scheduledKey = _endpoint.ScheduledMessagesKey;

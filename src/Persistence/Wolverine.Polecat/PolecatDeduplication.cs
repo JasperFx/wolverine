@@ -127,7 +127,7 @@ internal class PolecatDeduplicator : IPolecatDeduplicator
     {
         // Stored rather than computed at read time, exactly as MessageDeduplicator does, so that
         // shortening the window later cannot retroactively un-claim ids recorded under the longer one.
-        var expires = DateTimeOffset.UtcNow.Add(window ?? _runtime.Options.Durability.DeduplicationWindow);
+        var expires = _runtime.Options.Durability.Clock.GetUtcNow().Add(window ?? _runtime.Options.Durability.DeduplicationWindow);
 
         session.AddTransactionParticipant(
             new ClaimDeduplicationIdParticipant(tableFor(ancillaryStoreMarker), deduplicationId, expires,

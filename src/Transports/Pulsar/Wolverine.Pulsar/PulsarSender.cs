@@ -80,6 +80,7 @@ public class PulsarSender : ISender, IAsyncDisposable
             // Seed the sequence from the clock so a fresh producer session never reuses an id from a prior
             // one (DotPulsar 5.1.2 exposes no broker LastSequenceId to resume from). Ticks dwarfs any
             // realistic per-session message count, so post-restart ids stay strictly above prior ones.
+            // wall clock: the seed must grow across process restarts, which only real time does
             _sequence = DateTimeOffset.UtcNow.Ticks;
             _sequenceIds = new ConcurrentDictionary<Guid, ulong>();
         }

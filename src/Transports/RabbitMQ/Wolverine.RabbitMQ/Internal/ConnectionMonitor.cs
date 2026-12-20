@@ -65,6 +65,7 @@ internal class ConnectionMonitor : IAsyncDisposable, IConnectionMonitor
     public async Task ConnectAsync()
     {
         // No later than the handshake, so the first credential refresh is never scheduled late
+        // wall clock: credential expiry is real time, and the credential refresher judges it on the system clock
         var authenticatedAt = DateTimeOffset.UtcNow;
         var connection = await _transport.CreateConnectionAsync();
         _connection = connection;
@@ -197,6 +198,7 @@ internal class ConnectionMonitor : IAsyncDisposable, IConnectionMonitor
         // when the connection was lost, which is no later than that handshake
         if (_connection is { } recovered)
         {
+            // wall clock: credential expiry is real time, and the credential refresher judges it on the system clock
             startCredentialRefresh(recovered, _lastShutdownAt ?? DateTimeOffset.UtcNow);
         }
 
@@ -334,7 +336,7 @@ internal class ConnectionMonitor : IAsyncDisposable, IConnectionMonitor
     private Task connectionOnConnectionShutdownAsync(object? sender, ShutdownEventArgs e)
     {
         IsConnected = false;
-        _lastShutdownAt = DateTimeOffset.UtcNow;
+        _lastShutdownAt = DateTimeOffset.UtcNow; // wall clock: schedules the credential refresh, which runs on real time
         _credentialRefresher?.Stop();
 
         // Capture the close reason for health snapshots (host-initiated shutdowns

@@ -69,6 +69,7 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable
     public bool IsDurable => false;
     public bool SupportsNativeScheduledSend => Sender.SupportsNativeScheduledSend;
 
+    // wall clock: liveness of real I/O, read by health monitoring and idle-sender cleanup on the real clock
     public DateTimeOffset LastMessageSentAt { get; private set; } = DateTimeOffset.UtcNow;
 
     public async ValueTask EnqueueOutgoingAsync(Envelope envelope)
@@ -93,6 +94,7 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable
             ExceptionDispatchInfo.Capture(rejection).Throw();
         }
 
+        // wall clock: liveness of real I/O, read by health monitoring and idle-sender cleanup on the real clock
         LastMessageSentAt = DateTimeOffset.UtcNow;
     }
 
@@ -135,6 +137,7 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable
             ExceptionDispatchInfo.Capture(rejection).Throw();
         }
 
+        // wall clock: liveness of real I/O, read by health monitoring and idle-sender cleanup on the real clock
         LastMessageSentAt = DateTimeOffset.UtcNow;
     }
 

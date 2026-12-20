@@ -26,7 +26,7 @@ public class IncomingMessage
         // deletes it once this has passed
         if (envelope.Status == EnvelopeStatus.Handled)
         {
-            KeepUntil = (envelope.KeepUntil ?? DateTimeOffset.UtcNow.Add(store.KeepAfterMessageHandling))
+            KeepUntil = (envelope.KeepUntil ?? store.Clock.GetUtcNow().Add(store.KeepAfterMessageHandling))
                 .ToUniversalTime();
         }
     }

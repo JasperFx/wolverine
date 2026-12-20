@@ -35,7 +35,7 @@ public class RavenDbEnvelopeTransaction : IEnvelopeTransaction
     public async Task<bool> TryMakeEagerIdempotencyCheckAsync(Envelope envelope, DurabilitySettings settings,
         CancellationToken cancellation)
     {
-        var copy = Envelope.ForPersistedHandled(envelope, DateTimeOffset.UtcNow, settings);
+        var copy = Envelope.ForPersistedHandled(envelope, settings.Clock.GetUtcNow(), settings);
         try
         {
             // GH-6316: StoreAsync replaces a document that is already there, so the write alone never failed for

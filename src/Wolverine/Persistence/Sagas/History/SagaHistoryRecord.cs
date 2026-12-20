@@ -87,6 +87,7 @@ public sealed record SagaHistoryRecord
     public bool CompletesSaga { get; init; }
 
     /// <summary>When the message was handled</summary>
+    // wall clock: only a record built outside Wolverine keeps this default; SagaHistory stamps the application's clock
     public DateTimeOffset RecordedAt { get; init; } = DateTimeOffset.UtcNow;
 
     /// <summary>The messages the saga sent while it handled this one, scheduled timeouts included</summary>

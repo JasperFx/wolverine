@@ -1281,6 +1281,7 @@ public partial class WolverineRuntime
             try
             {
                 var idleTimeout = Options.Durability.SendingAgentIdleTimeout;
+                // wall clock: compared with LastMessageSentAt, the sending agents' real I/O liveness stamp
                 var cutoff = DateTimeOffset.UtcNow.Subtract(idleTimeout);
 
                 foreach (var agent in _endpoints.ActiveSendingAgents().ToArray())

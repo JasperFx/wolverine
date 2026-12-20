@@ -35,7 +35,7 @@ public class CosmosDbEnvelopeTransaction : IEnvelopeTransaction
     public async Task<bool> TryMakeEagerIdempotencyCheckAsync(Envelope envelope, DurabilitySettings settings,
         CancellationToken cancellation)
     {
-        var copy = Envelope.ForPersistedHandled(envelope, DateTimeOffset.UtcNow, settings);
+        var copy = Envelope.ForPersistedHandled(envelope, settings.Clock.GetUtcNow(), settings);
         try
         {
             // GH-6316: a create, not an upsert. An upsert overwrites a document that is already there and never

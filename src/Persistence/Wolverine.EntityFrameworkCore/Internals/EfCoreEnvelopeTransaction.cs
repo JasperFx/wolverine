@@ -244,7 +244,7 @@ public class EfCoreEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTrans
             await DbContext.Database.BeginTransactionAsync(cancellation);
         }
 
-        var copy = Envelope.ForPersistedHandled(envelope, DateTimeOffset.UtcNow, settings);
+        var copy = Envelope.ForPersistedHandled(envelope, settings.Clock.GetUtcNow(), settings);
 
         // R2: Lightweight mode on a Wolverine-mapped DbContext has no transaction to write the Handled row into yet.
         // This used to commit it with a SaveChangesAsync of its own, BEFORE the handler ran, so a handler that then
@@ -318,7 +318,7 @@ public class EfCoreEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTrans
         var lifetime = window ?? _messaging.Runtime.Options.Durability.DeduplicationWindow;
         var claimed = await store.TryClaimAsync(DbContext.Database.GetDbConnection(),
             DbContext.Database.CurrentTransaction!.GetDbTransaction(), deduplicationId,
-            DateTimeOffset.UtcNow.Add(lifetime), cancellation);
+            _messaging.Runtime.Options.Durability.Clock.GetUtcNow().Add(lifetime), cancellation);
 
         if (!claimed)
         {
@@ -393,7 +393,7 @@ public class EfCoreEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTrans
                 if (_messaging.Envelope.InboxRowIsIn(_database, _messaging.Runtime.Storage))
                 {
                     var keepUntil =
-                        DateTimeOffset.UtcNow.Add(_messaging.Runtime.Options.Durability.KeepAfterMessageHandling);
+                        _messaging.Runtime.Options.Durability.Clock.GetUtcNow().Add(_messaging.Runtime.Options.Durability.KeepAfterMessageHandling);
 
                     // Route through the store rather than binding the id here: the generic Weasel path binds
                     // a Guid as DbType.Guid, which ODP.NET rejects against Oracle's RAW(16) id columns
@@ -409,7 +409,7 @@ public class EfCoreEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTrans
             // handled messages for the sake of idempotency
             else
             {
-                var envelope = Envelope.ForPersistedHandled(_messaging.Envelope, DateTimeOffset.UtcNow, _messaging.Runtime.Options.Durability);
+                var envelope = Envelope.ForPersistedHandled(_messaging.Envelope, _messaging.Runtime.Options.Durability.Clock.GetUtcNow(), _messaging.Runtime.Options.Durability);
                 await PersistIncomingAsync(envelope);
 
                 markedHandled = true;

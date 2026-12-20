@@ -25,6 +25,7 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
     // GH-6708. The timer of a pause a PauseSending rule started, so resuming early can stop it from resuming again
     // later, in the middle of whatever happens next
     private CancellationTokenSource? _pause;
+    // wall clock: liveness of real I/O, read by health monitoring and idle-sender cleanup on the real clock
     private DateTimeOffset _lastMessageSentAt = DateTimeOffset.UtcNow;
 
     private readonly IWolverineRuntime? _runtime;
@@ -190,6 +191,7 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
 
         await _sending.PostAsync(envelope);
 
+        // wall clock: liveness of real I/O, read by health monitoring and idle-sender cleanup on the real clock
         _lastMessageSentAt = DateTimeOffset.UtcNow;
         if (!pooled) _messageLogger.Sent(envelope);
     }
@@ -215,6 +217,7 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
 
         await storeAndForwardAsync(envelope);
 
+        // wall clock: liveness of real I/O, read by health monitoring and idle-sender cleanup on the real clock
         _lastMessageSentAt = DateTimeOffset.UtcNow;
         if (!pooled) _messageLogger.Sent(envelope);
     }

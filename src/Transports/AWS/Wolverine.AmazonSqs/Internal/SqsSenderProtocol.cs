@@ -410,7 +410,7 @@ internal class OutgoingSqsBatch
                     }
                 }
 
-                var delaySeconds = queue.NativeDelaySecondsFor(envelope, DateTimeOffset.UtcNow, logger);
+                var delaySeconds = queue.NativeDelaySecondsFor(envelope, queue.Clock.GetUtcNow(), logger);
                 if (delaySeconds > 0)
                 {
                     entry.DelaySeconds = delaySeconds;

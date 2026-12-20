@@ -26,6 +26,7 @@ public class WolverineNode
     /// </summary>
     public double? LoadFactor { get; set; }
     public DateTimeOffset Started { get; set; }
+    // wall clock: only a node built outside For(options) keeps this default; the stores write the application's clock
     public DateTimeOffset LastHealthCheck { get; set; } = DateTimeOffset.UtcNow;
     
     /// <summary>
@@ -54,7 +55,8 @@ public class WolverineNode
             Version = options.Version!,
             NodeId = options.UniqueNodeId,
             ControlUri = options.Transports.NodeControlEndpoint?.Uri,
-            LastHealthCheck = DateTimeOffset.UtcNow
+            // GH-6821: the application's clock, which every stale-node cutoff reads
+            LastHealthCheck = options.Durability.Clock.GetUtcNow()
         };
     }
 

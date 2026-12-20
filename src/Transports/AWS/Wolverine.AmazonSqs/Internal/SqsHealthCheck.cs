@@ -10,11 +10,14 @@ internal class SqsHealthCheck : WolverineTransportHealthCheck
 {
     private readonly AmazonSqsTransport _transport;
     private readonly ILogger _logger;
+    private readonly TimeProvider _clock;
 
-    public SqsHealthCheck(AmazonSqsTransport transport, ILogger<SqsHealthCheck>? logger = null)
+    // GH-6821. Each result is stamped on the application's clock
+    public SqsHealthCheck(AmazonSqsTransport transport, ILogger<SqsHealthCheck>? logger = null, TimeProvider? clock = null)
     {
         _transport = transport;
         _logger = logger ?? NullLogger<SqsHealthCheck>.Instance;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public override string TransportName => "Amazon SQS";
@@ -34,7 +37,7 @@ internal class SqsHealthCheck : WolverineTransportHealthCheck
         if (client == null)
         {
             return new TransportHealthResult(TransportName, Protocol, TransportHealthStatus.Degraded,
-                "SQS client not yet initialized", DateTimeOffset.UtcNow, data);
+                "SQS client not yet initialized", _clock.GetUtcNow(), data);
         }
 
         // GH-6638. Probe one of this transport's own queues with GetQueueAttributes, a permission any reader or
@@ -87,7 +90,7 @@ internal class SqsHealthCheck : WolverineTransportHealthCheck
         }
 
         return new TransportHealthResult(TransportName, Protocol, status, message,
-            DateTimeOffset.UtcNow, data);
+            _clock.GetUtcNow(), data);
     }
 
     /// <summary>

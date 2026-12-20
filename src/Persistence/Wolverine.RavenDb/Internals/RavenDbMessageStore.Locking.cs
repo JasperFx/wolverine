@@ -20,7 +20,7 @@ public partial class RavenDbMessageStore
     public Task<bool> HasLeadershipLockAsync(CancellationToken token)
     {
         if (_leaderLock == null) return Task.FromResult(false);
-        if (_leaderLock.ExpirationTime < DateTimeOffset.UtcNow) return Task.FromResult(false);
+        if (_leaderLock.ExpirationTime < _options.Durability.Clock.GetUtcNow()) return Task.FromResult(false);
         return Task.FromResult(true);
     }
 
@@ -30,7 +30,7 @@ public partial class RavenDbMessageStore
         var newLock = new DistributedLock
         {
             NodeId = _options.UniqueNodeId,
-            ExpirationTime = DateTimeOffset.UtcNow.AddMinutes(5),
+            ExpirationTime = _options.Durability.Clock.GetUtcNow().AddMinutes(5),
         };
 
         if (_leaderLock == null)
@@ -71,7 +71,7 @@ public partial class RavenDbMessageStore
         var newLock = new DistributedLock
         {
             NodeId = _options.UniqueNodeId,
-            ExpirationTime = DateTimeOffset.UtcNow.AddMinutes(5),
+            ExpirationTime = _options.Durability.Clock.GetUtcNow().AddMinutes(5),
         };
         
         if (_scheduledLock == null)
@@ -113,7 +113,7 @@ public partial class RavenDbMessageStore
     {
         var existing = await _store.Operations.SendAsync(new GetCompareExchangeValueOperation<DistributedLock>(lockId), token: token);
         if (existing?.Value == null) return false;
-        if (existing.Value.ExpirationTime > DateTimeOffset.UtcNow) return false;
+        if (existing.Value.ExpirationTime > _options.Durability.Clock.GetUtcNow()) return false;
 
         var takeover = await _store.Operations.SendAsync(new PutCompareExchangeValueOperation<DistributedLock>(lockId, newLock, existing.Index), token: token);
         if (!takeover.Successful) return false;

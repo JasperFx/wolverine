@@ -71,7 +71,8 @@ internal static class AgentWorkConfirmation
         // a pre-GH-3748 node, or one that is gone — leaves the reply's own window as the only bound,
         // exactly the pre-existing behavior.
         var answeredAtLeastOnce = false;
-        var lastProgress = DateTimeOffset.UtcNow;
+        // GH-6821: a stall bound on real replies from other nodes, so monotonic system time
+        var lastProgress = TimeProvider.System.GetTimestamp();
 
         // Null once the reply has faulted and been consumed: from then on the polls carry the wait alone,
         // bounded by the stall clock.
@@ -167,7 +168,7 @@ internal static class AgentWorkConfirmation
 
                 if (progressed)
                 {
-                    lastProgress = DateTimeOffset.UtcNow;
+                    lastProgress = TimeProvider.System.GetTimestamp();
                 }
 
                 if (confirmed.Count == universe.Count)
@@ -189,7 +190,7 @@ internal static class AgentWorkConfirmation
                 logger.LogDebug(e, "Agent presence poll went unanswered");
             }
 
-            if (answeredAtLeastOnce && DateTimeOffset.UtcNow - lastProgress >= stallTimeout)
+            if (answeredAtLeastOnce && TimeProvider.System.GetElapsedTime(lastProgress) >= stallTimeout)
             {
                 logger.LogWarning(
                     "Giving up on a batched agent command after no progress for {StallTimeout}: {ConfirmedCount} of {RequestedCount} agents confirmed",

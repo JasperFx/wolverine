@@ -86,6 +86,7 @@ internal class DatabaseControlSender : ISender, IAsyncDisposable
                 .With("messagetype", envelope.MessageType!)
                 .With("node", _endpoint.NodeId)
                 .With("body", body)
+                // wall clock: node-to-node control message TTL, deleted by DatabaseControlListener on the wall clock
                 .With("expires", DateTimeOffset.UtcNow.AddSeconds(30)).ExecuteNonQueryAsync(cancellationToken);
         }
         catch (OperationCanceledException)

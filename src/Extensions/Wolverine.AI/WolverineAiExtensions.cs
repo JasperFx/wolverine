@@ -50,7 +50,8 @@ public static class WolverineAiExtensions
         configure?.Invoke(ai);
 
         options.Services.AddSingleton(ai);
-        options.Services.AddSingleton<ILlmBudgetLedger>(new LlmBudgetLedger(ai.Budget));
+        // GH-6821. The trailing spend window runs on the application's clock
+        options.Services.AddSingleton<ILlmBudgetLedger>(sp => new LlmBudgetLedger(ai.Budget, sp.GetService<TimeProvider>()));
         options.Services.TryAddSingleton<ILlmCalloutExecutor, LlmCalloutExecutor>();
 
         // CritterWatch#1524 — which handler runs a callout depends on the code generation mode, decided once the

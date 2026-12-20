@@ -336,7 +336,7 @@ public abstract class AzureServiceBusEndpoint : Endpoint<IAzureServiceBusEnvelop
             body: new BinaryData(payload),
             contentType: contentType,
             properties: properties,
-            enqueuedTime: DateTimeOffset.UtcNow);
+            enqueuedTime: runtime.DurabilitySettings.Clock.GetUtcNow());
 
         var envelope = new Envelope();
         BuildMapper(runtime).MapIncomingToEnvelope(envelope, message);

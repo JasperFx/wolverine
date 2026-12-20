@@ -96,7 +96,7 @@ public partial class WolverineRuntime
         {
             if (envelope.SentAt != default)
             {
-                var time = DateTimeOffset.UtcNow.Subtract(envelope.SentAt.ToUniversalTime()).TotalMilliseconds;
+                var time = _runtime.DurabilitySettings.Clock.GetUtcNow().Subtract(envelope.SentAt.ToUniversalTime()).TotalMilliseconds;
                 _sink.Post(new RecordEffectiveTime(time, envelope.TenantId!));
             }
 
@@ -107,7 +107,7 @@ public partial class WolverineRuntime
         {
             if (envelope.SentAt != default)
             {
-                var time = DateTimeOffset.UtcNow.Subtract(envelope.SentAt.ToUniversalTime()).TotalMilliseconds;
+                var time = _runtime.DurabilitySettings.Clock.GetUtcNow().Subtract(envelope.SentAt.ToUniversalTime()).TotalMilliseconds;
                 _sink.Post(new RecordEffectiveTime(time, envelope.TenantId!));
             }
             // Deliberately NOT posting RecordDeadLetter here (CritterWatch GH-721):

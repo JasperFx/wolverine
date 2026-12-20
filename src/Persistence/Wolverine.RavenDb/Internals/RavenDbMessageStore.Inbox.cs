@@ -103,7 +103,7 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
     private async Task stageDeadLetterMoveAsync(IAsyncDocumentSession session, Envelope envelope, Exception? exception)
     {
         session.Delete(_identity(envelope));
-        var dlq = new DeadLetterMessage(envelope, exception, _options.Durability.DeadLetterFingerprinter)
+        var dlq = new DeadLetterMessage(envelope, exception, _options.Durability.DeadLetterFingerprinter, _options.Durability.Clock)
         {
             // GH-6153. Includes the destination under MessageIdentity.IdAndDestination
             Id = DeadLetterIdFor(envelope)
@@ -115,7 +115,7 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
         }
         else
         {
-            dlq.ExpirationTime = DateTimeOffset.UtcNow.Add(_options.Durability.DeadLetterQueueExpiration);
+            dlq.ExpirationTime = _options.Durability.Clock.GetUtcNow().Add(_options.Durability.DeadLetterQueueExpiration);
         }
 
         await session.StoreAsync(dlq);
@@ -306,7 +306,7 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
                 ["collection"] = _store.Conventions.GetCollectionName(typeof(IncomingMessage)),
                 ["handled"] = _store.Conventions.SaveEnumsAsIntegers ? (int)EnvelopeStatus.Handled : nameof(EnvelopeStatus.Handled),
                 ["owner"] = TransportConstants.AnyNode,
-                ["expires"] = DateTimeOffset.UtcNow.Add(KeepAfterMessageHandling)
+                ["expires"] = _options.Durability.Clock.GetUtcNow().Add(KeepAfterMessageHandling)
             }
         };
 

@@ -21,7 +21,8 @@ public abstract class MassTransitEnvelope
         MessageId = envelope.Id.ToString();
         CorrelationId = envelope.CorrelationId;
         ConversationId = envelope.ConversationId.ToString();
-        SentTime = DateTime.UtcNow;
+        // GH-6821: when Wolverine sent it, which the route stamps from the application's clock
+        SentTime = envelope.SentAt.UtcDateTime;
 
         var messageType = envelope.Message!.GetType();
         MessageType = [$"urn:message:{messageType.Namespace}:{messageType.NameInCode()}"];

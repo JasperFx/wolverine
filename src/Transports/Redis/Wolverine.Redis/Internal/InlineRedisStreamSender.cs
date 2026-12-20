@@ -57,7 +57,7 @@ public class InlineRedisStreamSender : ISender
             var database = getDatabase();
             
             // Check if this is a scheduled message
-            if (envelope.IsScheduledForLater(DateTimeOffset.UtcNow))
+            if (envelope.IsScheduledForLater(_runtime.DurabilitySettings.Clock.GetUtcNow()))
             {
                 await SendScheduledAsync(envelope, database);
             }
