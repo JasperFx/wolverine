@@ -24,5 +24,6 @@ using Wolverine.Attributes;
 [assembly: InternalsVisibleTo("Wolverine.SqlServer")]
 // GH-6777: the queue listeners share PoppedBatch
 [assembly: InternalsVisibleTo("Wolverine.MySql")]
+[assembly: InternalsVisibleTo("Wolverine.Sqlite")]
 // GH-6429: the EF Core saga count reads a missing saga table as no open sagas, the way the lightweight saga storage does
 [assembly: InternalsVisibleTo("Wolverine.EntityFrameworkCore")]
