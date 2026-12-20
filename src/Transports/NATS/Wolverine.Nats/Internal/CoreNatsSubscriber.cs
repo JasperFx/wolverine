@@ -33,7 +33,12 @@ internal class CoreNatsSubscriber : INatsSubscriber
 
     public bool SupportsNativeDeadLetterQueue => false;
 
-    public TransportConnectionState ConnectionState => _connection.ConnectionState.ToTransportConnectionState();
+    // GH-6796. A SUB the server refused leaves the connection open, but this listener receives nothing on it
+    public TransportConnectionState ConnectionState =>
+        _endpoint.Transport.SubscriptionWasRefused(_subscriptionPattern) ||
+        (_endpoint.IsUsedForReplies && _endpoint.Transport.SubscriptionWasRefused($"{_endpoint.Subject}.>"))
+            ? TransportConnectionState.Disconnected
+            : _connection.ConnectionState.ToTransportConnectionState();
 
     public async Task StartAsync(
         IListener listener,
