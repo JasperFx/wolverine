@@ -39,6 +39,8 @@ public class ListenerInboxRecovery
     /// </summary>
     public async Task<int> RecoverAsync(CancellationToken token = default)
     {
+        MayHaveMore = false;
+
         if (_circuit.Status != ListeningStatus.Accepting)
         {
             return 0;
@@ -82,123 +84,136 @@ public class ListenerInboxRecovery
         return total;
     }
 
+    /// <summary>
+    /// GH-6779. Whether the last <see cref="RecoverAsync"/> stopped with messages likely left for this listener,
+    /// because it ran for its time budget or waited that long for the listener to have room. The polling loop goes
+    /// straight on with the next sweep when it did, rather than waiting a whole polling interval first
+    /// </summary>
+    internal bool MayHaveMore { get; private set; }
+
     private async Task<int> recoverFromStoreAsync(IMessageStore store, CancellationToken token)
     {
-        var destination = _circuit.Endpoint.Uri;
         var total = 0;
 
-        while (!token.IsCancellationRequested)
+        // GH-6779. A drain: once the listener is full, wait (within the polling time) for it to come down to its
+        // restart limit and go on, rather than stopping until the next poll
+        var room = new ListenerRecoveryRoom(_circuit, () => DetermineSweepCapacity(_circuit) > 0);
+        var result = await RecoveryDrain.RunAsync(async t =>
+            {
+                var (recovered, page) = await sweepOnceAsync(store, t);
+                total += recovered;
+                return page;
+            }, int.MaxValue, _runtime.DurabilitySettings.ScheduledJobPollingTime, room.Check, token);
+
+        if (result.MayHaveMore) MayHaveMore = true;
+
+        return total;
+    }
+
+    // One sweep: as many envelopes as the listener has room for, loaded and claimed a page at a time, then handed to
+    // the listener together in sent order
+    private async Task<(int Recovered, RecoveryPage Page)> sweepOnceAsync(IMessageStore store, CancellationToken token)
+    {
+        var destination = _circuit.Endpoint.Uri;
+
+        // How much this sweep may hand the listener right now, within its buffering limits. NOT
+        // DeterminePageSize, which is also bounded by RecoveryBatchSize: that is the size of one page, and
+        // using it as the batch cap would hand each page over separately again.
+        var cap = DetermineSweepCapacity(_circuit);
+        if (cap <= 0)
         {
-            // How much this sweep may hand the listener right now, within its buffering limits. NOT
-            // DeterminePageSize, which is also bounded by RecoveryBatchSize: that is the size of one page, and
-            // using it as the batch cap would hand each page over separately again.
-            var cap = DetermineSweepCapacity(_circuit);
-            if (cap <= 0)
+            // Filled up since the drain found room for it
+            return (0, RecoveryPage.Halt(0, 0));
+        }
+
+        // GH-4863. Load and claim every page the cap allows BEFORE enqueueing any of them, then enqueue
+        // the whole batch in sent order. The page query carries no ORDER BY, and none would be reliable:
+        // the id generator is user-replaceable and its default (NewId's sequential guid) sorts
+        // differently on every database. Enqueueing page by page in query order therefore ran a global
+        // partition slot's backlog on its new owner in an arbitrary order -- messages sharing a group id,
+        // which the previous owner had been running strictly in sequence, interleaved on the gaining
+        // node. SentAt is stamped when the envelope is created, travels inside the body, and is the one
+        // ordering key every store and every id generator share.
+        var batch = new List<Envelope>();
+        var exhausted = false;
+        while (batch.Count < cap && !token.IsCancellationRequested)
+        {
+            var pageSize = Math.Min(_runtime.DurabilitySettings.RecoveryBatchSize, cap - batch.Count);
+            var page = await store.LoadPageOfGloballyOwnedIncomingAsync(destination, pageSize);
+            if (page.Count == 0)
             {
+                exhausted = true;
                 break;
             }
 
-            // GH-4863. Load and claim every page the cap allows BEFORE enqueueing any of them, then enqueue
-            // the whole batch in sent order. The page query carries no ORDER BY, and none would be reliable:
-            // the id generator is user-replaceable and its default (NewId's sequential guid) sorts
-            // differently on every database. Enqueueing page by page in query order therefore ran a global
-            // partition slot's backlog on its new owner in an arbitrary order -- messages sharing a group id,
-            // which the previous owner had been running strictly in sequence, interleaved on the gaining
-            // node. SentAt is stamped when the envelope is created, travels inside the body, and is the one
-            // ordering key every store and every id generator share.
-            var batch = new List<Envelope>();
-            var exhausted = false;
-            while (batch.Count < cap)
+            // Ensure each recovered envelope carries a reference to the store it was loaded from. This is
+            // critical for ancillary stores: without it the envelope's Store property is null and
+            // DelegatingMessageInbox falls back to the main store when marking the envelope as handled --
+            // leaving it stuck as "Incoming" in the ancillary store. See GH-2318.
+            foreach (var envelope in page)
             {
-                var pageSize = Math.Min(_runtime.DurabilitySettings.RecoveryBatchSize, cap - batch.Count);
-                var page = await store.LoadPageOfGloballyOwnedIncomingAsync(destination, pageSize);
-                if (page.Count == 0)
-                {
-                    exhausted = true;
-                    break;
-                }
-
-                // Ensure each recovered envelope carries a reference to the store it was loaded from. This is
-                // critical for ancillary stores: without it the envelope's Store property is null and
-                // DelegatingMessageInbox falls back to the main store when marking the envelope as handled --
-                // leaving it stuck as "Incoming" in the ancillary store. See GH-2318.
-                foreach (var envelope in page)
-                {
-                    envelope.Store ??= store;
-                }
-
-                // Claim each page before enqueueing it, so the next page query (owner 0 only) never returns
-                // the same row and no other sweep can take it in the meantime.
-                var claimed = await store.TryClaimIncomingAsync(_runtime.DurabilitySettings.AssignedNodeNumber, page);
-                if (claimed.Count == 0)
-                {
-                    // Another recovery pass claimed these candidates first. It owns the enqueue now.
-                    break;
-                }
-
-                batch.AddRange(claimed);
-
-                if (page.Count < pageSize)
-                {
-                    exhausted = true;
-                    break;
-                }
+                envelope.Store ??= store;
             }
 
-            if (batch.Count == 0)
+            // Claim each page before enqueueing it, so the next page query (owner 0 only) never returns
+            // the same row and no other sweep can take it in the meantime.
+            var claimed = await store.TryClaimIncomingAsync(_runtime.DurabilitySettings.AssignedNodeNumber, page);
+            if (claimed.Count == 0)
             {
+                // Another recovery pass claimed these candidates first. It owns the enqueue now.
                 break;
             }
 
-            var ordered = OrderForReplay(batch);
+            batch.AddRange(claimed);
 
-            // GH-3680. See the matching comment in RecoverIncomingMessagesCommand: once these rows are
-            // owned by this live node, only this node can ever give them back. A failed hand-off into the
-            // listener (e.g. the circuit tripped between the status check above and here) would otherwise
-            // strand them permanently.
-            try
+            if (page.Count < pageSize)
             {
-                await _circuit.EnqueueDirectlyAsync(ordered);
-            }
-            catch (Exception e)
-            {
-                _logger.LogError(e,
-                    "Error trying to enqueue {Count} recovered messages into single node listener {Listener}. Releasing them back to any node so that they are recovered on a later sweep",
-                    batch.Count, destination);
-
-                try
-                {
-                    await store.ReassignIncomingAsync(TransportConstants.AnyNode, batch);
-                }
-                catch (Exception releaseFailure)
-                {
-                    _logger.LogError(releaseFailure,
-                        "Error trying to release {Count} un-enqueued messages for {Listener} back to any node",
-                        batch.Count, destination);
-                }
-
-                break;
-            }
-
-            _logger.RecoveredIncoming(batch);
-            _logger.LogInformation(
-                "Recovered {Count} messages from the inbox of {Store} for single node listener {Listener}",
-                batch.Count, store.Name, destination);
-
-            total += batch.Count;
-
-            if (exhausted)
-            {
-                break;
-            }
-
-            if (_circuit.Status != ListeningStatus.Accepting)
-            {
+                exhausted = true;
                 break;
             }
         }
 
-        return total;
+        if (batch.Count == 0)
+        {
+            return (0, exhausted ? RecoveryPage.Final(0) : RecoveryPage.Halt(cap, 0));
+        }
+
+        var ordered = OrderForReplay(batch);
+
+        // GH-3680. See the matching comment in RecoverIncomingMessagesCommand: once these rows are
+        // owned by this live node, only this node can ever give them back. A failed hand-off into the
+        // listener (e.g. the circuit tripped between the status check above and here) would otherwise
+        // strand them permanently.
+        try
+        {
+            await _circuit.EnqueueDirectlyAsync(ordered);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e,
+                "Error trying to enqueue {Count} recovered messages into single node listener {Listener}. Releasing them back to any node so that they are recovered on a later sweep",
+                batch.Count, destination);
+
+            try
+            {
+                await store.ReassignIncomingAsync(TransportConstants.AnyNode, batch);
+            }
+            catch (Exception releaseFailure)
+            {
+                _logger.LogError(releaseFailure,
+                    "Error trying to release {Count} un-enqueued messages for {Listener} back to any node",
+                    batch.Count, destination);
+            }
+
+            return (0, RecoveryPage.Halt(cap, batch.Count));
+        }
+
+        _logger.RecoveredIncoming(batch);
+        _logger.LogInformation(
+            "Recovered {Count} messages from the inbox of {Store} for single node listener {Listener}",
+            batch.Count, store.Name, destination);
+
+        return (batch.Count, exhausted ? RecoveryPage.Final(batch.Count) : new RecoveryPage(batch.Count, batch.Count));
     }
 
     /// <summary>
@@ -302,6 +317,10 @@ internal class ListenerInboxRecoveryLoop : IDisposable
                 _logger.LogError(e, "Error while recovering inbox messages for single node listener {Uri}",
                     _circuit.Endpoint.Uri);
             }
+
+            // GH-6779. A sweep that ran out of time, or waited that long for room, likely left messages behind: go on
+            // with the next one now. It already spent about a polling interval
+            if (_recovery.MayHaveMore) continue;
 
             if (!await delayAsync(token)) return;
         }

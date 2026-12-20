@@ -47,7 +47,7 @@ internal class BufferedSendingAgent : SendingAgent
             var envelope = queued[i];
             if (!envelope.IsExpired())
             {
-                await _sending.PostAsync(envelope);
+                await postToSendingAsync(envelope);
             }
         }
     }
@@ -67,7 +67,7 @@ internal class BufferedSendingAgent : SendingAgent
         using var activity = Endpoint.TelemetryEnabled ? WolverineTracing.StartSending(envelope) : null;
         try
         {
-            await _sending.PostAsync(envelope);
+            await postToSendingAsync(envelope);
         }
         finally
         {

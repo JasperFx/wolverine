@@ -11,7 +11,7 @@ using Wolverine.Util;
 
 namespace Wolverine.Transports.Sending;
 
-public class InlineSendingAgent : ISendingAgent, IAsyncDisposable
+public class InlineSendingAgent : ISendingAgent, IAsyncDisposable, ISendingQueueDepth
 {
     private readonly ILogger _logger;
     private readonly IMessageTracker _messageLogger;
@@ -20,6 +20,11 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable
     private readonly IWolverineRuntime? _runtime;
     private readonly SendingFailurePolicies? _sendingFailurePolicies;
     private readonly Func<Envelope, CancellationToken, Task> _send;
+
+    // GH-6779. Sends in progress through this agent, unless its sender counts what it holds itself
+    private int _sendingNow;
+    private readonly bool _countsOwnSends;
+    private readonly ISendingQueueDepth? _senderDepth;
 
     public InlineSendingAgent(ILogger logger, ISender sender, Endpoint endpoint, IMessageTracker messageLogger,
         DurabilitySettings settings) : this(logger, sender, endpoint, messageLogger, settings, null, null)
@@ -38,6 +43,9 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable
         _sendingFailurePolicies = sendingFailurePolicies;
         _send = RetryHandlerResolver(endpoint);
 
+        _senderDepth = sender as ISendingQueueDepth;
+        _countsOwnSends = !(sender is ISenderRequiresCallback && _senderDepth != null);
+
         if (settings.UseSyncRetryBlock)
         {
             _sending = new RetryBlockSync<Envelope>(_send, logger, _settings.Cancellation);
@@ -55,6 +63,13 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable
     private readonly ConditionalWeakTable<Envelope, SendRejectedException> _rejections = new();
 
     public ISender Sender { get; }
+
+    /// <summary>
+    ///     GH-6779. The sends in progress through this agent, plus whatever its sender holds when it can say. An inline
+    ///     agent waits for each send, so this is the number of callers sending at this moment. A send the retry block
+    ///     is waiting to try again is not counted. See <see cref="ISendingQueueDepth" />
+    /// </summary>
+    public int QueueDepth => Volatile.Read(ref _sendingNow) + (_senderDepth?.QueueDepth ?? 0);
 
     public async ValueTask DisposeAsync()
     {
@@ -83,7 +98,15 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable
             return;
         }
 
-        await _sending.PostAsync(envelope);
+        if (_countsOwnSends) Interlocked.Increment(ref _sendingNow);
+        try
+        {
+            await _sending.PostAsync(envelope);
+        }
+        finally
+        {
+            if (_countsOwnSends) Interlocked.Decrement(ref _sendingNow);
+        }
 
         // GH-4955: a refusal by the destination is the caller's to know about. A retry cannot succeed, so the
         // message was not sent and will not be; SendAsync() throws rather than returning as if it had
@@ -127,7 +150,15 @@ public class InlineSendingAgent : ISendingAgent, IAsyncDisposable
             return;
         }
 
-        await _send(envelope, _settings.Cancellation).ConfigureAwait(false);
+        if (_countsOwnSends) Interlocked.Increment(ref _sendingNow);
+        try
+        {
+            await _send(envelope, _settings.Cancellation).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (_countsOwnSends) Interlocked.Decrement(ref _sendingNow);
+        }
 
         if (_rejections.TryGetValue(envelope, out var rejection))
         {

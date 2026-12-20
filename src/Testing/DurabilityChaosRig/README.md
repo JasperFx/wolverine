@@ -162,9 +162,9 @@ CHAOS_SCHEMA=bench BENCH_MODE=inbox BENCH_BACKLOG=10000 BENCH_HANDLER_MS=20 dotn
 ```
 
 The outbox destination is `bench://slow`, a broker-free transport in `RecoveryBench.cs` whose sends wait on a fixed
-rate. `BENCH_SENDER=batched` (the default) puts a `BatchedSender` in front of it, the shape of Kafka, SQS, SNS, Pub/Sub,
-Pulsar, MQTT and TCP, where a send returns once the envelope is queued for a batch. `BENCH_SENDER=inline` returns only
-once the envelope is "delivered", the shape of RabbitMQ and the database queues. The inbox destination is the durable
+rate. `BENCH_SENDER=batched` (the default) puts a `BatchedSender` in front of it, the shape of Kafka, Azure Service Bus,
+SQS, SNS, Pub/Sub, Redis Streams, MQTT, TCP and HTTP, where a send returns once the envelope is queued for a batch.
+`BENCH_SENDER=inline` returns only once the envelope is "delivered", the shape of RabbitMQ and the database queues. The inbox destination is the durable
 local queue `bench-inbox`.
 
 | Variable | Meaning | Default |

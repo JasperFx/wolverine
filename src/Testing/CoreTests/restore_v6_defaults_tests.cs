@@ -77,6 +77,10 @@ public class restore_v6_defaults_tests
             ["`DurabilitySettings.ScheduledJobMaxBatchesPerPoll`"] = (
                 o => o.Durability.ScheduledJobMaxBatchesPerPoll.ShouldBe(100),
                 o => o.Durability.ScheduledJobMaxBatchesPerPoll.ShouldBe(1)),
+            // GH-6779
+            ["`DurabilitySettings.OutboxRecoveryMaxPagesPerPass`"] = (
+                o => o.Durability.OutboxRecoveryMaxPagesPerPass.ShouldBe(100),
+                o => o.Durability.OutboxRecoveryMaxPagesPerPass.ShouldBe(1)),
             // ["`WolverineOptions.Something`"] = (
             //     o => o.Something.ShouldBe(newValue),
             //     o => o.Something.ShouldBe(oldValue)),
@@ -135,6 +139,20 @@ public class restore_v6_defaults_tests
         if (!restoreFirst) options.RestoreV6Defaults();
 
         options.Durability.ScheduledJobMaxBatchesPerPoll.ShouldBe(25);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void an_explicit_OutboxRecoveryMaxPagesPerPass_wins_over_RestoreV6Defaults(bool restoreFirst)
+    {
+        // GH-6779: whichever order the two are called in
+        var options = new WolverineOptions();
+        if (restoreFirst) options.RestoreV6Defaults();
+        options.Durability.OutboxRecoveryMaxPagesPerPass = 25;
+        if (!restoreFirst) options.RestoreV6Defaults();
+
+        options.Durability.OutboxRecoveryMaxPagesPerPass.ShouldBe(25);
     }
 
     [Fact]

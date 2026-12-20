@@ -142,7 +142,7 @@ internal class UnknownTenantSender : ISender
 /// which explicitly calls MarkSuccessfulAsync after a successful send.
 /// See https://github.com/JasperFx/wolverine/issues/2361
 /// </summary>
-public class TenantedSender : ISender, IAsyncDisposable, IConditionalNativeScheduling
+public class TenantedSender : ISender, IAsyncDisposable, IConditionalNativeScheduling, ISendingQueueDepth
 {
     public TenantedIdBehavior TenantedIdBehavior { get; }
     private readonly ISender _defaultSender = null!;
@@ -181,6 +181,33 @@ public class TenantedSender : ISender, IAsyncDisposable, IConditionalNativeSched
     }
 
     public bool SupportsNativeScheduledSend => _defaultSender.SupportsNativeScheduledSend;
+
+    /// <summary>
+    ///     GH-6779. What the senders beneath this one hold in memory, each counted once. A sender that cannot say counts
+    ///     as nothing. Read by outbox recovery between pages, never on the send path
+    /// </summary>
+    public int QueueDepth
+    {
+        get
+        {
+            var depth = (_defaultSender as ISendingQueueDepth)?.QueueDepth ?? 0;
+            List<ISender>? counted = null;
+            foreach (var entry in _senders.Enumerate())
+            {
+                var sender = entry.Value;
+                if (ReferenceEquals(sender, _defaultSender) || sender is not ISendingQueueDepth tenantDepth) continue;
+
+                // FallbackToDefault maps unknown tenants onto the default sender, and one sender may serve several ids
+                counted ??= [];
+                if (counted.Any(x => ReferenceEquals(x, sender))) continue;
+                counted.Add(sender);
+
+                depth += tenantDepth.QueueDepth;
+            }
+
+            return depth;
+        }
+    }
 
     bool IConditionalNativeScheduling.CanScheduleNatively(Envelope envelope, DateTimeOffset utcNow)
     {

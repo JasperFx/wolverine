@@ -23,7 +23,7 @@ public class durability_recovery_capacity(DatabaseFixture fixture)
     [InlineData(10, 0)] // Negative allowance
     [InlineData(6, 4)] // Exact fit is allowed, matching relational recovery
     [InlineData(7, 2)] // Oversized batches retain one slot of headroom
-    [InlineData(4, 4)] // RecoveryBatchSize remains the upper bound
+    [InlineData(4, 5)] // GH-6779: a pass goes on, a page at a time, while the listener has room
     public async Task recovery_respects_capacity_and_resumes(int depth, int expected)
     {
         var store = fixture.StartRavenStore();
@@ -35,6 +35,9 @@ public class durability_recovery_capacity(DatabaseFixture fixture)
             opts.UseRavenDbPersistence();
             opts.Durability.Mode = DurabilityMode.Solo;
             opts.Durability.RecoveryBatchSize = 4;
+
+            // GH-6779. A pass waits up to the polling time for a full listener to come down to its restart limit
+            opts.Durability.ScheduledJobPollingTime = TimeSpan.FromSeconds(1);
             opts.Durability.ScheduledJobFirstExecution = TimeSpan.FromHours(1);
             opts.Discovery.DisableConventionalDiscovery().IncludeType(typeof(RecoveryCapacityHandler));
             opts.LocalQueue("capacity-a").UseDurableInbox().Sequential();

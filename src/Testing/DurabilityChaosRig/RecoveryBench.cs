@@ -31,7 +31,7 @@ namespace DurabilityChaosRig;
 /// <remarks>
 /// <para>The outbox destination is <see cref="BenchTransport" />, a broker-free transport whose sends can be throttled
 /// to a fixed rate, so a destination slower than recovery can be had on demand. Its sender is either a
-/// <see cref="BatchedSender" /> (the shape of Kafka, SQS, SNS, Pub/Sub, Pulsar, MQTT and TCP: a send returns once the
+/// <see cref="BatchedSender" /> (the shape of Kafka, Azure Service Bus, SQS, SNS, Pub/Sub, Redis Streams, MQTT, TCP and HTTP: a send returns once the
 /// envelope is queued for a batch) or an inline sender that returns once the envelope is "delivered" (the shape of
 /// RabbitMQ and the database queues).</para>
 /// <para>Deliberately written against APIs that exist before GH-6779 too, so the same rig builds against main for a

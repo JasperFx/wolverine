@@ -53,48 +53,76 @@ internal static class DestinationRecovery
     /// while its listener has room for the next page. Each page is claimed before it is handed to the listener, one
     /// envelope at a time, and whatever the listener did not take is released for any node to recover.
     /// </summary>
-    public static async Task RecoverIncomingAsync(IMessageStore store, Uri destination, IListenerCircuit circuit,
-        int maxCount, Func<int, int> pageSizeFor, DurabilitySettings settings, ILogger logger, RecoveryLanes? lanes,
-        CancellationToken token)
+    /// <remarks>
+    /// GH-6779. This is a <see cref="RecoveryDrain" />: once the listener is full it waits, for up to
+    /// <see cref="DurabilitySettings.ScheduledJobPollingTime" /> in all, for the listener to work its queue down to its
+    /// <see cref="BufferingLimits.Restart" /> and then goes on, instead of stopping and leaving the rest for the next
+    /// recovery poll. With handlers slower than the claim loop that held recovery near one buffer's worth per poll.
+    /// </remarks>
+    public static async Task<RecoveryDrainResult> RecoverIncomingAsync(IMessageStore store, Uri destination,
+        IListenerCircuit circuit, int maxCount, Func<int, int> pageSizeFor, DurabilitySettings settings,
+        ILogger logger, RecoveryLanes? lanes, CancellationToken token)
     {
         var remaining = maxCount;
-        while (remaining > 0 && !token.IsCancellationRequested)
+
+        // GH-3590 defense in depth: a single node listener's inbox is recovered by the node hosting it
+        var room = new ListenerRecoveryRoom(circuit, () => remaining <= 0 || pageSizeFor(remaining) > 0,
+            () => circuit.Endpoint.IsSingleNodeListener);
+
+        var result = await RecoveryDrain.RunAsync(async t =>
+            {
+                // The count the poll saw is all recovered
+                if (remaining <= 0) return new RecoveryPage(0, 0);
+
+                // Checked before anything is claimed: a listener with no room gets nothing. The drain only asks for a
+                // page when there was room a moment ago, so this is a listener that filled up in between
+                var pageSize = pageSizeFor(remaining);
+                if (pageSize <= 0) return RecoveryPage.Halt(0, 0);
+
+                var (loaded, claimed) = lanes == null
+                    ? await claimIncomingAsync(store, destination, pageSize, settings).ConfigureAwait(false)
+                    : await lanes.ClaimAsync(() => claimIncomingAsync(store, destination, pageSize, settings), t)
+                        .ConfigureAwait(false);
+
+                if (loaded == 0) return new RecoveryPage(pageSize, 0);
+
+                // Another recovery pass claimed these candidates first. It owns the enqueue now
+                if (claimed.Count == 0) return RecoveryPage.Halt(pageSize, loaded);
+
+                if (!await admitAsync(store, destination, circuit, claimed, logger, t).ConfigureAwait(false))
+                {
+                    return RecoveryPage.Halt(pageSize, loaded);
+                }
+
+                logger.RecoveredIncoming(claimed);
+                logger.LogInformation("Successfully recovered {Count} messages from the inbox for listener {Listener}",
+                    claimed.Count, destination);
+
+                // P7 of the 12/20 review: what was claimed, not the page size, so a page partly lost to another node
+                // does not shorten the pass
+                remaining -= claimed.Count;
+
+                return new RecoveryPage(pageSize, loaded);
+            }, int.MaxValue, settings.ScheduledJobPollingTime, room.Check, token)
+            .ConfigureAwait(false);
+
+        if (result.StoppedBy is RecoveryDrainStop.NoRoom or RecoveryDrainStop.Closed ||
+            (result.StoppedBy == RecoveryDrainStop.Halted && result.Taken == 0))
         {
-            // Checked before anything is claimed: a listener with no room gets nothing this pass
-            var pageSize = pageSizeFor(remaining);
-            if (pageSize <= 0)
-            {
-                logger.LogInformation(
-                    "Unable to recover inbox messages to destination {Destination}. Listener has status {Status}, queued count {QueuedCount}, and BufferingLimits {BufferedLimits}",
-                    destination, circuit.Status, circuit.QueueCount, circuit.Endpoint.BufferingLimits);
-                return;
-            }
-
-            var claimed = lanes == null
-                ? await claimIncomingAsync(store, destination, pageSize, settings).ConfigureAwait(false)
-                : await lanes.ClaimAsync(() => claimIncomingAsync(store, destination, pageSize, settings), token)
-                    .ConfigureAwait(false);
-
-            if (claimed.Count == 0)
-            {
-                return;
-            }
-
-            if (!await admitAsync(store, destination, circuit, claimed, logger, token).ConfigureAwait(false))
-            {
-                return;
-            }
-
-            logger.RecoveredIncoming(claimed);
-            logger.LogInformation("Successfully recovered {Count} messages from the inbox for listener {Listener}",
-                claimed.Count, destination);
-
-            remaining -= pageSize;
+            logger.LogInformation(
+                "Unable to recover inbox messages to destination {Destination}. Listener has status {Status}, queued count {QueuedCount}, and BufferingLimits {BufferedLimits}",
+                destination, circuit.Status, circuit.QueueCount, circuit.Endpoint.BufferingLimits);
         }
+
+        logger.LogDebug(
+            "Inbox recovery for {Destination} took {Pages} page(s) and {Count} messages and stopped on {Reason}",
+            destination, result.Pages, result.Taken, result.StoppedBy);
+
+        return result;
     }
 
-    private static async Task<IReadOnlyList<Envelope>> claimIncomingAsync(IMessageStore store, Uri destination,
-        int pageSize, DurabilitySettings settings)
+    private static async Task<(int Loaded, IReadOnlyList<Envelope> Claimed)> claimIncomingAsync(IMessageStore store,
+        Uri destination, int pageSize, DurabilitySettings settings)
     {
         var candidates = await store.LoadPageOfGloballyOwnedIncomingAsync(destination, pageSize).ConfigureAwait(false);
 
@@ -108,7 +136,10 @@ internal static class DestinationRecovery
             envelope.Store ??= store;
         }
 
-        return await store.TryClaimIncomingAsync(settings.AssignedNodeNumber, candidates).ConfigureAwait(false);
+        if (candidates.Count == 0) return (0, []);
+
+        var claimed = await store.TryClaimIncomingAsync(settings.AssignedNodeNumber, candidates).ConfigureAwait(false);
+        return (candidates.Count, claimed);
     }
 
     // One envelope at a time, so that a failure or a stop part way through releases only what the listener never took.
@@ -163,19 +194,70 @@ internal static class DestinationRecovery
     }
 
     /// <summary>
-    /// Claim this node's share of the outbox for one destination and hand each envelope to its sending agent. A stop
-    /// part way through, or a sending agent that throws, releases the envelopes it never got for any node to recover.
+    /// GH-6779. Drain the outbox for one destination: claim this node's share a page of
+    /// <see cref="DurabilitySettings.RecoveryBatchSize" /> at a time and hand each envelope to the sending agent, page
+    /// after page while each comes back full, up to <see cref="DurabilitySettings.OutboxRecoveryMaxPagesPerPass" />
+    /// pages and <see cref="DurabilitySettings.ScheduledJobPollingTime" />. A page is claimed only while the sending
+    /// agent is not latched and holds fewer than <see cref="DurabilitySettings.OutboxRecoveryMaxInFlight" /> envelopes
+    /// in memory (<see cref="ISendingQueueDepth" />); while it holds more, the drain waits for it to send them, so a
+    /// destination slower than the claim loop never has more than about that plus one page of recovered envelopes in
+    /// memory.
     /// </summary>
-    public static async Task RecoverOutgoingAsync(IMessageStore store, ISendingAgent sendingAgent, int nodeNumber,
+    public static async Task<RecoveryDrainResult> DrainOutgoingAsync(IMessageStore store, ISendingAgent sendingAgent,
+        DurabilitySettings settings, ILogger logger, RecoveryLanes? lanes, CancellationToken token)
+    {
+        var result = await RecoveryDrain.RunAsync(
+                t => takeOutgoingPageAsync(store, sendingAgent, settings.AssignedNodeNumber, settings.RecoveryBatchSize,
+                    logger, lanes, t),
+                settings.OutboxRecoveryMaxPagesPerPass, settings.ScheduledJobPollingTime,
+                () => OutgoingRoom(sendingAgent, settings), token)
+            .ConfigureAwait(false);
+
+        logger.LogDebug(
+            "Outbox recovery for {Destination} took {Pages} page(s) and {Count} messages and stopped on {Reason}",
+            sendingAgent.Destination, result.Pages, result.Taken, result.StoppedBy);
+
+        return result;
+    }
+
+    /// <summary>
+    /// GH-6779. Whether outbox recovery may claim another page for this sending agent: not while it is latched, and not
+    /// while it holds <see cref="DurabilitySettings.OutboxRecoveryMaxInFlight" /> envelopes or more. An agent that
+    /// cannot say how many it holds is only checked for the latch
+    /// </summary>
+    internal static RecoveryRoom OutgoingRoom(ISendingAgent sendingAgent, DurabilitySettings settings)
+    {
+        if (sendingAgent.Latched) return RecoveryRoom.Closed;
+
+        if (sendingAgent is ISendingQueueDepth depth && depth.QueueDepth >= settings.OutboxRecoveryMaxInFlight)
+        {
+            return RecoveryRoom.Full;
+        }
+
+        return RecoveryRoom.Available;
+    }
+
+    /// <summary>
+    /// Claim one page of this node's share of the outbox for one destination and hand each envelope to its sending
+    /// agent. A stop part way through, or a sending agent that throws, releases the envelopes it never got for any node
+    /// to recover.
+    /// </summary>
+    public static Task RecoverOutgoingAsync(IMessageStore store, ISendingAgent sendingAgent, int nodeNumber,
         ILogger logger, RecoveryLanes? lanes, CancellationToken token)
+    {
+        return takeOutgoingPageAsync(store, sendingAgent, nodeNumber, 0, logger, lanes, token);
+    }
+
+    private static async Task<RecoveryPage> takeOutgoingPageAsync(IMessageStore store, ISendingAgent sendingAgent,
+        int nodeNumber, int pageSize, ILogger logger, RecoveryLanes? lanes, CancellationToken token)
     {
         // It's possible that this could happen between the work being issued and run
         if (sendingAgent.Latched)
         {
-            return;
+            return RecoveryPage.Halt(pageSize, 0);
         }
 
-        var (expired, good) = lanes == null
+        var (loaded, expired, good) = lanes == null
             ? await claimOutgoingAsync(store, sendingAgent, nodeNumber).ConfigureAwait(false)
             : await lanes.ClaimAsync(() => claimOutgoingAsync(store, sendingAgent, nodeNumber), token)
                 .ConfigureAwait(false);
@@ -185,7 +267,7 @@ internal static class DestinationRecovery
             if (token.IsCancellationRequested)
             {
                 await releaseOutgoingAsync(store, sendingAgent, good[i..], logger).ConfigureAwait(false);
-                return;
+                return RecoveryPage.Halt(pageSize, loaded);
             }
 
             var envelope = good[i];
@@ -226,19 +308,28 @@ internal static class DestinationRecovery
                     "Error trying to send recovered outgoing message {EnvelopeId} to {Destination}. Releasing the {Count} messages after it back to any node",
                     envelope.Id, sendingAgent.Destination, good.Length - i - 1);
                 await releaseOutgoingAsync(store, sendingAgent, good[(i + 1)..], logger).ConfigureAwait(false);
-                return;
+                return RecoveryPage.Halt(pageSize, loaded);
             }
         }
 
-        logger.LogInformation(
-            "Recovered {Count} messages from outbox for destination {Destination} while discarding {ExpiredCount} expired messages",
-            good.Length, sendingAgent.Destination, expired.Length);
+        if (loaded > 0)
+        {
+            logger.LogInformation(
+                "Recovered {Count} messages from outbox for destination {Destination} while discarding {ExpiredCount} expired messages",
+                good.Length, sendingAgent.Destination, expired.Length);
+        }
+
+        return new RecoveryPage(pageSize, loaded);
     }
 
-    private static async Task<(Envelope[] Expired, Envelope[] Good)> claimOutgoingAsync(IMessageStore store,
-        ISendingAgent sendingAgent, int nodeNumber)
+    private static async Task<(int Loaded, Envelope[] Expired, Envelope[] Good)> claimOutgoingAsync(
+        IMessageStore store, ISendingAgent sendingAgent, int nodeNumber)
     {
         var outgoing = await store.Outbox.LoadOutgoingAsync(sendingAgent.Destination).ConfigureAwait(false);
+
+        // GH-6779. The last page of a drain is usually empty, and there is nothing to claim
+        if (outgoing.Count == 0) return (0, [], []);
+
         var expiredList = new List<Envelope>();
         var goodList = new List<Envelope>();
         foreach (var envelope in outgoing)
@@ -267,7 +358,7 @@ internal static class DestinationRecovery
             good = claimed as Envelope[] ?? claimed.ToArray();
         }
 
-        return (expired, good);
+        return (outgoing.Count, expired, good);
     }
 
     private static async Task releaseOutgoingAsync(IMessageStore store, ISendingAgent sendingAgent,

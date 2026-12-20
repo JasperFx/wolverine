@@ -7,7 +7,7 @@ using Wolverine.Util;
 
 namespace Wolverine.Transports.Sending;
 
-public class BatchedSender : ISender, ISenderRequiresCallback, IConditionalNativeScheduling, IAsyncDisposable
+public class BatchedSender : ISender, ISenderRequiresCallback, IConditionalNativeScheduling, IAsyncDisposable, ISendingQueueDepth
 {
     private readonly CancellationToken _cancellation;
     private readonly ILogger _logger;
@@ -64,6 +64,12 @@ public class BatchedSender : ISender, ISenderRequiresCallback, IConditionalNativ
     }
 
     public int QueuedCount => _queued;
+
+    /// <summary>
+    ///     GH-6779. The envelopes accepted and not yet through the transport protocol: serializing, waiting in a batch,
+    ///     or in a batch being sent. The same as <see cref="QueuedCount" />
+    /// </summary>
+    int ISendingQueueDepth.QueueDepth => Volatile.Read(ref _queued);
 
     public bool Latched { get; private set; }
 

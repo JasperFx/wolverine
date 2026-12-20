@@ -99,10 +99,10 @@ public partial class CosmosDbDurabilityAgent
     {
         try
         {
-            // Up to RecoveryBatchSize per pass, as before GH-5587. Match relational recovery: allow an exact fit,
-            // retaining one slot of headroom only when the proposed batch exceeds the limit. This snapshot is not a
-            // reservation.
-            await DestinationRecovery.RecoverIncomingAsync(_parent, listener, circuit, _settings.RecoveryBatchSize,
+            // GH-6779. Drains the listener's share page after page while it has room, as relational recovery does.
+            // Pages match relational recovery too: an exact fit is allowed, and one slot of headroom is kept only when
+            // the proposed page exceeds the limit. That snapshot is not a reservation.
+            await DestinationRecovery.RecoverIncomingAsync(_parent, listener, circuit, int.MaxValue,
                 remaining => RecoverIncomingMessagesCommand.PageSizeFor(circuit, remaining, _settings), _settings,
                 _logger, _lanes, _combined.Token);
         }
