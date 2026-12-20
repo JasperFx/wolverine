@@ -1308,9 +1308,32 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
                 "This operation can only be performed while in the middle of handling an incoming message");
         }
 
+        // GH-6752. Under InvokeAsync<T>() the caller is the sender, and a T is its answer. It used to be sent to the
+        // stub replies endpoint, where nothing was waiting for it, and InvokeAsync<T>() returned null
+        if (Envelope.ResponseType != null && Envelope.ResponseType.IsInstanceOfType(response))
+        {
+            Envelope.Response = response;
+            return ValueTask.CompletedTask;
+        }
+
+        // GH-6752. A message invoked inline has no other sender to answer: under InvokeAsync() nobody asked for a
+        // response, and under InvokeAsync<T>() this is not the T that was asked for
+        if (_channel is InvocationCallback)
+        {
+            Runtime.Logger.LogInformation(
+                "{ResponseType} given to RespondToSender() while handling {MessageType} was discarded: the message was invoked inline, and its caller {Expectation}",
+                response.GetType().FullNameInCode(), Envelope.MessageType,
+                Envelope.ResponseType == null
+                    ? "asked for no response"
+                    : $"asked for a {Envelope.ResponseType.FullNameInCode()}");
+
+            return ValueTask.CompletedTask;
+        }
+
         if (Envelope.ReplyUri == null)
         {
-            throw new ArgumentOutOfRangeException(nameof(Envelope), $"There is no {nameof(Envelope.ReplyUri)}");
+            throw new ArgumentOutOfRangeException(nameof(Envelope),
+                $"There is no {nameof(Envelope.ReplyUri)}: the {Envelope.MessageType} message has no sender to answer with the {response.GetType().FullNameInCode()} given to RespondToSender()");
         }
 
         return EndpointFor(Envelope.ReplyUri).SendAsync(response);
