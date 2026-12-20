@@ -177,7 +177,8 @@ Wolverine doesn't own your EF Core model, so a few saga features need a line in 
   or EF Core doesn't keep the latest timeout ids and a superseded timeout is handled like any other.
 * **Parent and child sagas.** For a saga that starts [child sagas](/guide/durability/saga-children) or is started as
   one, call `map.MapSagaLinks()` <Badge type="tip" text="7.2" />, or EF Core doesn't keep `Saga.SagaLinks`: the parent
-  forgets which children it is waiting for, and a child never reports back.
+  forgets which children it is waiting for, and a child never reports back. Since 7.3, Wolverine refuses a linked saga
+  without the mapping with an `InvalidSagaException` instead.
   See [Where the links live](/guide/durability/saga-children#ef-core).
 * **Actors.** An [actor](/guide/durability/actors#actors-in-ef-core) can be an entity in your `DbContext` too, and it
   must map a concurrency token.

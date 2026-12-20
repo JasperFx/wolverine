@@ -293,6 +293,12 @@ public partial class SagaChain : HandlerChain
         CompletedSagaRetention = determineRetention(frameProvider, container);
         _options ??= container.Services.GetService(typeof(WolverineOptions)) as WolverineOptions;
 
+        // GH-6740. A linked saga whose storage drops its links stalls silently, so refuse it here
+        if (childSagas.ParentTypes.Contains(SagaType) || childSagas.ChildTypes.Contains(SagaType))
+        {
+            frameProvider.AssertSagaLinksAreStored(SagaType, container);
+        }
+
         // GH-5665
         RecordsHistory = !IsEventSourced &&
                          SagaHistory.IsRecorded(SagaType,
