@@ -315,6 +315,35 @@ var host = await Host.CreateDefaultBuilder()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/GCP/Wolverine.Pubsub.Tests/DocumentationSamples.cs#L54-L62' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_enable_system_endpoints_in_pubsub' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+### Keep Applications That Share a Project Apart <Badge type="tip" text="7.3" />
+
+The response topic is named for the node, not for the application. In `Balanced` mode each application elects its own
+node numbers, so node 1 of every application in a project uses the same `wlvrn.responses.1` topic **and** the same
+subscription. The applications then compete for each other's replies, and a request whose reply was taken by the
+other application times out. `Solo` nodes use their unique node id instead, so they are not affected.
+
+`ScopeResponseTopicToApplication()` puts the service name in the topic, `wlvrn.responses.{service name}.{node}`, and
+applies the [identifier prefix](#identifier-prefixing-for-shared-environments) to the topic as well as to its
+subscription. It also turns the system endpoints on. It is opt-in because it renames the response topic; the old
+`wlvrn.responses.{node}` topic and subscription are left behind for you to delete.
+
+snippet: sample_pubsub_scope_response_topic_to_application
+
+The service name is lower cased, and characters a Pub/Sub name cannot hold become `-`.
+
+### Without a Response Topic <Badge type="tip" text="7.3" />
+
+`Serverless` and `ServerlessWithOutbox` run no listeners, so they never build the response topic, even with
+`EnableSystemEndpoints()`. Without a response topic, replies go to a listener marked `UseForReplies()`, or else to the
+first Pub/Sub listener, which every node of the application shares. With no Pub/Sub listener at all, `InvokeAsync<T>()`
+to a Pub/Sub topic throws at once, naming these options, instead of waiting out its timeout.
+
+### Health Check <Badge type="tip" text="7.3" />
+
+The Pub/Sub transport reports its health to `AddWolverineTransports()` like the other transports. It is `Unhealthy`
+until the Pub/Sub API clients are built, and `Degraded` while a listener is retrying after a failure or once a listener
+has given up after `MaxRetryCount` failures in a row and stopped receiving.
+
 ## Identifier Prefixing for Shared Environments
 
 When sharing a single GCP project between multiple developers or development environments, you can use `PrefixIdentifiers()` to automatically prepend a prefix to every topic and subscription name created by Wolverine. This helps isolate the cloud resources for each developer or environment:
