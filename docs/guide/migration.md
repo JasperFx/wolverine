@@ -202,6 +202,7 @@ value, so `RestoreV6Defaults()` leaves it alone. If you still call `RestoreV5Def
 | `WolverineHttpOptions.RejectUnparseableHeaderValues` | `false`: an unparseable `[FromHeader]` value binds the parameter's default | `true`: it answers 400 with ProblemDetails, matching `RejectUnparseableQueryValues` | `opts.RejectUnparseableHeaderValues = false` in `MapWolverineEndpoints()` | `restore_v6_http_defaults` |
 | `WolverineHttpOptions.RejectNullRequestBodies` | `false`: a non-nullable body sent as JSON `null` binds null and the endpoint runs | `true`: it answers 400 with ProblemDetails, as an empty body does (422 from 7.2) | `opts.RejectNullRequestBodies = false` in `MapWolverineEndpoints()` | `restore_v6_http_defaults` |
 | `WolverineHttpOptions.InvalidRequestBodyStatusCode` | `400`: a malformed, empty or wrong-typed JSON body answers 400 with ProblemDetails | `422` from 7.2 (400 in 7.0 and 7.1), described in OpenAPI on every endpoint that reads a JSON body | `opts.InvalidRequestBodyStatusCode = 400` in `MapWolverineEndpoints()` | `http_status_defaults_6619` |
+| `WolverineHttpOptions.ApplyGlobalErrorPolicies` | off: the application-wide `opts.Policies.OnException()` rules never apply to an HTTP endpoint | `true` from 7.2 (GH-6575): they apply to every endpoint after the HTTP-specific ones, within its `RetryBudget`, so a global retry rule now retries a request | `opts.ApplyGlobalErrorPolicies = false` in `MapWolverineEndpoints()` | `restore_v6_global_error_policies_6772` |
 | `WolverineHttpOptions.OpenApiNaming` | `GeneratedFileNames`: the generated code file name (`POST_orders`) is the OpenAPI `operationId`, `summary` and `description` of an endpoint that names none of them, and the class's full name its default tag | `HandlerNames`: the `operationId` comes from the handler method (`Search`, `PlaceOrderEndpoint_Post`), there is no summary or description unless the endpoint supplies one, and the default tag is the class name. Only the OpenAPI document changes | `opts.OpenApiNaming = OpenApiNamingStyle.GeneratedFileNames` in `MapWolverineEndpoints()` | `restore_v6_openapi_names` |
 | FluentValidation ProblemDetails for HTTP (`WolverineFx.Http.FluentValidation`) | off unless `UseFluentValidationProblemDetailMiddleware()` is called as well as `UseFluentValidation()` | on wherever `UseFluentValidation()` is called: a failed validator answers 400 with `ValidationProblemDetails`. `UseFluentValidationProblemDetailMiddleware()` still works and is no longer needed | `opts.DoNotUseFluentValidationProblemDetailMiddleware()` in `MapWolverineEndpoints()` | `restore_v6_http_defaults` |
 | `WolverineOptions.EnableRelayOfUserName` | `false` | `true`: the authenticated HTTP user is relayed onto the message context, the outboxed Marten, Polecat or Fisher session, and **the `user-name` header of every message sent, to every transport**. `WolverineHttpOptions.UserNameClaimType` names the claim when `Identity.Name` is null | `opts.EnableRelayOfUserName = false` | `restore_v6_defaults_tests` |
@@ -308,9 +309,9 @@ It only affects code compiled at runtime, so it has nothing to do with ReadyToRu
 
 ### Wolverine.Http defaults that changed in 7.0
 
-Nine Wolverine.Http defaults flipped in 7.0 (GH-5195, GH-5520, GH-5976, GH-6291). They are the rows of the table above
-that name `WolverineHttpOptions`, `PushReceiverOptions` or FluentValidation ProblemDetails, and `RestoreV6Defaults()` puts
-back all nine. The user name relay, a core setting, is [below](#the-user-name-travels-with-every-message-by-default).
+Eleven Wolverine.Http defaults flipped in 7.x (GH-5195, GH-5520, GH-5976, GH-6291, GH-6575, GH-6619). They are the rows
+of the table above that name `WolverineHttpOptions`, `PushReceiverOptions` or FluentValidation ProblemDetails, and
+`RestoreV6Defaults()` puts back all eleven. The user name relay, a core setting, is [below](#the-user-name-travels-with-every-message-by-default).
 
 - **Strict query string binding.** A query string value that is present but cannot be parsed, such as `?page=abc` on an
   `int page` parameter, now answers 400 with a ProblemDetails naming the parameter, as MVC and minimal APIs do. In 6.x it
@@ -353,6 +354,13 @@ back all nine. The user name relay, a core setting, is [below](#the-user-name-tr
 - **Push receivers deduplicate with the inbox.** When the application has a message store, a push receiver now claims
   each message id in the durable inbox, so a redelivery is recognized instead of run again. See
   [serverless](/guide/serverless).
+- **A bad request body answers 422.** From 7.2 a malformed, empty or wrong-typed JSON body answers 422 with
+  ProblemDetails instead of 400 (GH-6619). See [exception handling](/guide/http/exception-handling).
+- **Global error policies apply to HTTP endpoints.** From 7.2 the application-wide `opts.Policies.OnException()` rules
+  apply to every HTTP endpoint too, after its HTTP-specific ones (GH-6575). In 6.x they only applied to message handlers,
+  so a global rule such as `opts.Policies.OnException<TimeoutException>().RetryTimes(3)` now retries the HTTP request as
+  well. To keep the 6.x behaviour, set `opts.ApplyGlobalErrorPolicies = false` in `MapWolverineEndpoints()`, or call
+  `RestoreV6Defaults()`. See [error policies on HTTP endpoints](/guide/http/exception-handling#error-policies-on-http-endpoints).
 
 Three more changes in Wolverine.Http are not covered by `RestoreV6Defaults()`. A `[DeduplicatedWithResponse]` endpoint on Marten that
 returns `UpdatedAggregate` or `UpdatedAggregate<T>` and claims inside its transaction, with `ClaimInTransaction = true`

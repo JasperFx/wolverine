@@ -21,8 +21,11 @@ doesn't fit. `[WolverineBefore(MiddlewareScoping.HttpEndpoints)]` only separates
 one endpoint from another.
 
 A method that is itself an endpoint (it has `[WolverinePost]` or another HTTP method attribute) is never one of these
-middleware methods, whatever its name <Badge type="tip" text="7.3" />: a `[WolverinePost] Authorize(...)` endpoint beside a
-`GET` is only an endpoint.
+middleware methods, whatever its name <Badge type="tip" text="7.3" />. That holds for every name Wolverine looks for:
+`Before`, `Load`, `Validate` and `Authorize`, `After` and `PostProcess`, `AfterCommit`, `OnCommitFailed`, `Finally` and
+`OnException`, and the `Async` form of each. A `[WolverinePost] Authorize(...)` endpoint beside a `GET` is only an
+endpoint: it runs once for its own request, never for the `GET`, and what it returns (its `ProblemDetails`, or the 400 a
+`Validate` method's messages are written as) is not described on the `GET` in the OpenAPI document.
 :::
 
 ## Before, Validate and Authorize <Badge type="tip" text="7.2" /> {#before-validate-and-authorize}
