@@ -27,10 +27,7 @@ public class RavenDbPersistenceFrameProvider : IPersistenceFrameProvider
 
             if (chain is not SagaChain)
             {
-                var saveChanges = MethodCall.For<IAsyncDocumentSession>(x => x.SaveChangesAsync(default));
-                saveChanges.CommentText = "Commit any outstanding RavenDb changes";
-                chain.Postprocessors.Add(saveChanges);
-                
+                chain.Postprocessors.Add(new SaveChangesCall());
                 chain.Postprocessors.Add(RavenDbOutboxFlushing.BuildFrame());
             }
         }
@@ -174,6 +171,15 @@ public class RavenDbPersistenceFrameProvider : IPersistenceFrameProvider
         call.Arguments[1] = action;
 
         return call;
+    }
+}
+
+internal sealed class SaveChangesCall : MethodCall, ICommitFrame
+{
+    public SaveChangesCall() : base(typeof(IAsyncDocumentSession),
+        ReflectionHelper.GetMethod<IAsyncDocumentSession>(x => x.SaveChangesAsync(default))!)
+    {
+        CommentText = "Commit any outstanding RavenDb changes";
     }
 }
 
