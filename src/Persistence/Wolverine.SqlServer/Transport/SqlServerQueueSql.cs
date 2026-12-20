@@ -92,7 +92,9 @@ DECLARE @NOCOUNT VARCHAR(3) = 'OFF';
 IF ( (512 & @@OPTIONS) = 512 ) SET @NOCOUNT = 'ON';
 SET NOCOUNT ON;
 
-delete FROM {table} WITH (UPDLOCK, READPAST, ROWLOCK) where id in (select id from {incoming} where {DatabaseConstants.ReceivedAt} = '{receivedAt}');
+-- GH-6778: a delete of every queue row whose id the inbox already held for this address used to run here. Nothing
+-- serves received_at alone, so it scanned the whole inbox, Handled rows included, on every poll. The GH-5411 probe
+-- below finds the same rows by looking up only this batch's ids.
 -- GH-4334: a declared table variable instead of SELECT ... INTO #temp_pop. The temp table was
 -- created and dropped on every poll of every queue: tempdb allocation churn plus a statement
 -- recompile each time, because a SELECT INTO builds a fresh schema the optimizer has never seen.

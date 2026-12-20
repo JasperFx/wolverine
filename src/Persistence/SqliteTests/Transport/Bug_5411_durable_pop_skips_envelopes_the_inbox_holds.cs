@@ -99,4 +99,54 @@ public class Bug_5411_durable_pop_skips_envelopes_the_inbox_holds
 
         await host.StopAsync(TestContext.Current.CancellationToken);
     }
+
+    /// <summary>
+    /// GH-6778. The SQLite pop never had the delete of every queue row the inbox held for this address that the
+    /// other stores ran before each pop; its probe of the batch has always covered this case, and still must.
+    /// </summary>
+    /// <param name="status">
+    /// Handled: a row kept for KeepAfterMessageHandling. Incoming: a row this node's own earlier pop inserted,
+    /// say before a crash between the inbox insert and the queue delete
+    /// </param>
+    [Theory]
+    [InlineData(EnvelopeStatus.Handled)]
+    [InlineData(EnvelopeStatus.Incoming)]
+    public async Task under_id_and_destination_a_copy_already_received_here_is_discarded(EnvelopeStatus status)
+    {
+        using var database = Servers.CreateDatabase(nameof(Bug_5411_durable_pop_skips_envelopes_the_inbox_holds));
+        using var host = await startAsync(database.ConnectionString, MessageIdentity.IdAndDestination);
+        var store = host.Services.GetRequiredService<IMessageStore>();
+        var queue = host.GetRuntime().Options.Transports.GetOrCreate<SqliteTransport>().Queues[QueueName];
+
+        await using var listener = new SqliteQueueListener(queue, host.GetRuntime(), Substitute.For<IReceiver>(),
+            queue.DataSource, null);
+
+        // The envelope is already in the inbox at this listener's own address
+        var held = ObjectMother.Envelope();
+        held.Destination = listener.Address;
+        held.OwnerId = host.GetRuntime().DurabilitySettings.AssignedNodeNumber;
+        await store.Inbox.StoreIncomingAsync(held);
+        if (status == EnvelopeStatus.Handled)
+        {
+            await store.Inbox.MarkIncomingEnvelopeAsHandledAsync(held);
+        }
+
+        var duplicate = ObjectMother.Envelope();
+        duplicate.Id = held.Id;
+        await queue.SendAsync(duplicate);
+
+        var others = new[] { ObjectMother.Envelope(), ObjectMother.Envelope(), ObjectMother.Envelope() };
+        foreach (var other in others) await queue.SendAsync(other);
+
+        var popped = await listener.TryPopDurablyAsync(TestContext.Current.CancellationToken);
+
+        popped.Select(x => x.Id).ShouldBe(others.Select(x => x.Id), ignoreOrder: true);
+        (await queue.CountAsync()).ShouldBe(0);
+
+        var inbox = await store.Admin.AllIncomingAsync();
+        inbox.Where(x => x.Id == duplicate.Id).ShouldHaveSingleItem().Status.ShouldBe(status);
+        inbox.Count(x => others.Any(o => o.Id == x.Id)).ShouldBe(3);
+
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
 }

@@ -272,6 +272,33 @@ opts.ListenToOracleQueue("inbound").PollingInterval(2.Seconds());
 
 When not set, the queue falls back to the global `DurabilitySettings.ScheduledJobPollingTime`.
 
+#### Draining a Backlog <Badge type="tip" text="7.3" />
+
+A poll that comes back with a full batch, `MaximumMessagesToReceive()` rows, means more is probably waiting, so the
+listener does not wait out the polling interval before the next one. While the listener holds no more than
+`BufferingLimits.Restart` messages in memory, it polls again at once, and a backlog drains as fast as your handlers
+can work through it. Above that number the handlers are behind, so the listener backs off for up to 250ms, checking
+every 10ms whether they have caught up, and leaves the rest of the backlog in the queue table for other nodes to take.
+Before 7.3 the listener always waited 250ms after a full batch, which held each listener to four batches a second
+(80 messages a second with the default batch size of 20) however fast its handlers were.
+
+A batch counts as full by the rows that left the queue, so an envelope the inbox already held, which the poll
+discards rather than handling twice, does not make a full batch look like the last one. 7.3 also dropped a statement
+from every durable poll that looked through the whole inbox for such duplicates, including the `Handled` rows kept
+for `KeepAfterMessageHandling`. Each poll now checks only the ids in its own batch.
+
+The durable inbox's `BufferingLimits` are the knob for how a backlog is shared out:
+
+```cs
+opts.ListenToOracleQueue("inbound")
+    .UseDurableInbox(new BufferingLimits(200, 100))
+    .MaximumMessagesToReceive(50);
+```
+
+Lower limits spread a backlog across more of your nodes, and leave less behind when a node dies. A node that is killed
+can leave up to about `BufferingLimits.Restart` messages, 500 with the default limits of 1,000 and 500, that it had
+already moved into the inbox. Those are not lost, but they wait for inbox recovery instead of going back to the queue.
+
 #### Scheduled Message Polling <Badge type="tip" text="7.0" />
 
 Each queue listener also runs a second loop that moves due scheduled messages into the queue and deletes expired
