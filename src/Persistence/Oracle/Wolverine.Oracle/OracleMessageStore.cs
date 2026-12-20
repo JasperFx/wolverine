@@ -421,17 +421,26 @@ internal partial class OracleMessageStore : IMessageDatabase, IMessageInbox, IMe
         return new Weasel.Oracle.CommandBuilder();
     }
 
-    // Oracle falls back to an unbounded delete for expired handled envelope cleanup
-    public string? BatchedDeleteExpiredHandledEnvelopesSql(int batchSize) => null;
+    /// <summary>
+    /// GH-6786. A bounded delete, as every other store has: ROWNUM caps each statement, and the cleanup loops until a
+    /// short batch. It was one unbounded delete of every expired handled row.
+    /// </summary>
+    public string? BatchedDeleteExpiredHandledEnvelopesSql(int batchSize)
+        => $"DELETE FROM {SchemaName}.{DatabaseConstants.IncomingTable} " +
+           $"WHERE {DatabaseConstants.Status} = '{EnvelopeStatus.Handled}' AND {DatabaseConstants.KeepUntil} <= :now AND ROWNUM <= {batchSize}";
 
     // GH-3971. OracleMessageStore implements IMessageDatabase directly rather than deriving from
     // MessageDatabase, so it restates the portable defaults here. The indexable `owner_id in (…)`
-    // predicate and the idx_wolverine_*_owner index both apply; only the bounded update does not, the
-    // same trade this store already makes for the expired-handled cleanup above.
+    // predicate and the idx_wolverine_*_owner index both apply.
     public string DistinctOwnerIdsSql(DbObjectName table)
         => $"select distinct {DatabaseConstants.OwnerId} from {table} where {DatabaseConstants.OwnerId} <> 0";
 
-    public string? BatchedReleaseOwnershipSql(DbObjectName table, string deadOwnerList, int batchSize) => null;
+    /// <summary>
+    /// GH-6786. A bounded release of a dead node's rows: ROWNUM caps each statement, and the sweep loops until a short
+    /// batch. It was one UPDATE of everything the node owned.
+    /// </summary>
+    public string? BatchedReleaseOwnershipSql(DbObjectName table, string deadOwnerList, int batchSize)
+        => $"UPDATE {table} SET {DatabaseConstants.OwnerId} = 0 WHERE {DatabaseConstants.OwnerId} IN ({deadOwnerList}) AND ROWNUM <= {batchSize}";
 
     public Task EnqueueAsync(IDatabaseOperation operation)
     {
