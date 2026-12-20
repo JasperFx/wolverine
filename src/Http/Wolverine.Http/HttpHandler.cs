@@ -1414,6 +1414,19 @@ public abstract partial class HttpHandler
     }
 
     /// <summary>
+    ///     GH-6751. Called by generated code for a <see cref="ProblemDetails" /> returned from a <c>Validate</c>,
+    ///     <c>Before</c>, <c>Load</c> or other before-type method. One without a <see cref="ProblemDetails.Status" />
+    ///     answered ASP.NET Core's default of 500, where the documentation and the OpenAPI document both said 400. It is
+    ///     written with <paramref name="defaultStatusCode" />: 400, or the one <c>ProblemDetails</c> status the method
+    ///     declares with <c>[ProducesResponseType]</c>
+    /// </summary>
+    public static Task WriteProblems(ProblemDetails details, HttpContext context, int defaultStatusCode)
+    {
+        details.Status ??= defaultStatusCode;
+        return Results.Problem(details).ExecuteAsync(context);
+    }
+
+    /// <summary>
     /// Called by generated code when <see cref="WolverineHttpOptions.RejectUnparseableQueryValues"/>
     /// is enabled and a query string value is present but cannot be parsed to the expected
     /// parameter type. Writes a 400 ProblemDetails response naming the offending query string
