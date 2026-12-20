@@ -120,6 +120,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                         {text: 'Leader Election and Agents', link: '/tutorials/leader-election'},
                         {text: 'Dealing with Concurrency', link:'/tutorials/concurrency'},
                         {text: 'Actors: One Thing at a Time', link: '/tutorials/actors'},
+                        {text: 'Event Sourcing with Dynamic Consistency Boundaries', link: 'https://jasperfx.net/news/event-sourcing-with-dynamic-consistency-boundaries'},
                         {text: 'Testing a Critter Stack Application', link: 'https://jasperfx.net/tutorials/testing/'},
                         {text: 'Wolverine with EF Core, Start to Finish', link: '/tutorials/efcore'},
                         {text: 'Building a Resilient System', link: '/tutorials/resiliency'},
@@ -304,6 +305,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                                     ]},
                                 {text: 'Amazon SNS', link: '/guide/messaging/transports/sns'},
                                 {text: 'TCP', link: '/guide/messaging/transports/tcp'},
+                                {text: 'gRPC', link: '/guide/messaging/transports/grpc'},
                                 {text: 'Google PubSub', link: '/guide/messaging/transports/gcp-pubsub/', items: [
                                         {text: 'Publishing', link:'/guide/messaging/transports/gcp-pubsub/publishing'},
                                         {text: 'Listening', link:'/guide/messaging/transports/gcp-pubsub/listening'},

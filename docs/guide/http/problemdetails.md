@@ -158,6 +158,55 @@ public static class ReserveSeatEndpoint
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/ProblemDetailsStatusEndpoints.cs#L10-L33' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_declaring_the_status_of_a_problem_details_continuation' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+### A `ProblemDetails` without a `Status` <Badge type="tip" text="7.3" />
+
+You don't have to set `Status` on a `ProblemDetails` from a `Validate`, `Before`, `Load` or other "before" method.
+Wolverine writes one without a status with the status the OpenAPI document describes: 400, or the one `ProblemDetails`
+status the method declares with `[ProducesResponseType]`:
+
+<!-- snippet: sample_problem_details_from_validate_without_a_status -->
+<a id='snippet-sample_problem_details_from_validate_without_a_status'></a>
+```cs
+public static class ProblemStatus6751ValidateEndpoint
+{
+    // No Status: Wolverine answers 400, as the OpenAPI document says
+    public static ProblemDetails Validate(ProblemStatus6751Command command)
+        => command.Closed
+            ? new ProblemDetails { Detail = "Incident is already closed" }
+            : WolverineContinue.NoProblems;
+
+    [WolverinePost("/gh-6751/validate")]
+    public static void Post(ProblemStatus6751Command command)
+    {
+    }
+}
+
+public static class ProblemStatus6751DeclaredEndpoint
+{
+    // No Status, but the method declares its problem as a 409, so that is what is written
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public static ProblemDetails Validate(ProblemStatus6751Command command)
+        => command.Closed
+            ? new ProblemDetails { Detail = "Incident is already closed" }
+            : WolverineContinue.NoProblems;
+
+    [WolverinePost("/gh-6751/declared")]
+    public static void Post(ProblemStatus6751Command command)
+    {
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/problem_details_without_a_status_6751.cs#L127-L158' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_problem_details_from_validate_without_a_status' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+A `Status` you set yourself always wins. A `ProblemDetails` without a status from an `OnException` method is still a 500,
+since that's an exception, not a validation failure.
+
+::: warning
+Before Wolverine 7.3, a `ProblemDetails` without a `Status` from a before method answered ASP.NET Core's default of 500,
+whatever the OpenAPI document said.
+:::
+
 <Badge type="tip" text="7.0" /> Wolverine also declares the problem statuses it knows an endpoint can answer, so a client generated from the OpenAPI
 document (NSwag, Kiota and the like) reads the problem body instead of throwing it away:
 

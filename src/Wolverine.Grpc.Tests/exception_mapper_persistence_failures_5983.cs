@@ -37,6 +37,14 @@ public class exception_mapper_persistence_failures_5983
             .ShouldBe(StatusCode.NotFound);
     }
 
+    // GH-6760. A saga, or an actor, that does not exist is not a server fault
+    [Fact]
+    public void an_unknown_saga_is_not_found()
+    {
+        WolverineGrpcExceptionMapper.Map(new UnknownSagaException(typeof(string), "abc"))
+            .ShouldBe(StatusCode.NotFound);
+    }
+
     [Fact]
     public void the_rpc_exception_keeps_the_message()
     {

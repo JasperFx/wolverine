@@ -66,6 +66,24 @@ internal partial class EFCorePersistenceFrameProvider : IPersistenceFrameProvide
         return SagaRetentionSupport.Supported;
     }
 
+    /// <summary>
+    ///     GH-6740. <see cref="Saga.SagaLinks" /> is [NotMapped] unless the DbContext calls <c>MapSagaLinks()</c>. Without
+    ///     it nothing failed: a reloaded child never reported to its parent, a reloaded parent forgot its children, and
+    ///     the workflow stalled with no error.
+    /// </summary>
+    public void AssertSagaLinksAreStored(Type sagaType, IServiceContainer container)
+    {
+        var dbContextType = DetermineDbContextType(sagaType, container);
+
+        using var nested = container.Services.CreateScope();
+        var context = resolveDbContext(nested, dbContextType);
+        if (context.Model.FindEntityType(sagaType)?.FindProperty(nameof(Saga.SagaLinks)) is null)
+        {
+            throw new InvalidSagaException(
+                $"Saga type {sagaType.FullNameInCode()} takes part in parent/child saga links, but {nameof(Saga.SagaLinks)} is not mapped for it in DbContext {dbContextType.FullNameInCode()}, so the links would be lost every time the saga is saved and the workflow would stall. Call {nameof(CompensatingSagaMapping.MapSagaLinks)}() on the saga's entity in {dbContextType.NameInCode()}.OnModelCreating(), and add a migration.");
+        }
+    }
+
     public const string UsingEfCoreTransaction = "uses_efcore_transaction";
     public const string TransactionModeKey = "TransactionMiddlewareMode";
     private ImHashMap<Type, Type?> _dbContextTypes = ImHashMap<Type, Type?>.Empty;

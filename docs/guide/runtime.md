@@ -134,6 +134,14 @@ to the message broker that the message is received.
 In the absence of a durable inbox/outbox, using inline endpoints is "safer" in terms of guaranteed delivery. As you might 
 think, using inline agents can bottle neck the message processing, but that can be alleviated by opting into parallel listeners.
 
+::: warning
+An inline *sender* is only safer while the receiver is up. When a send fails, Wolverine retries it three times, after
+50, 100 and 250 milliseconds, and then discards the message with an `Information` level log message. The handler that
+sent it has already returned successfully by then. A buffered sender keeps the message in memory and keeps trying until
+the destination comes back. Brokers rarely go away for half a second, but a point to point transport like the
+[gRPC transport](/guide/messaging/transports/grpc) can.
+:::
+
 ### Buffered Endpoints
 
 In the second **Buffered** option, messages are queued locally between the actual external broker and the Wolverine handlers or senders.

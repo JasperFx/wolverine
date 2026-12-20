@@ -342,6 +342,10 @@ public class LinkedSagaDbContext : DbContext
 Without `MapSagaLinks()`, EF Core doesn't keep the links. A parent forgets which children it's waiting for, and a child
 never reports back. Add the column to your migration like any other change to the mapping.
 
+<Badge type="tip" text="7.3" /> Wolverine refuses a linked saga without the mapping with an
+[`InvalidSagaException`](/errors/invalid-saga-exception) naming the saga, the `DbContext` and the fix, when it builds the
+saga's handlers, rather than letting the workflow stall with no error. Before 7.3 nothing failed.
+
 ## Event-sourced parents and children <Badge type="tip" text="7.2" />
 
 An [event-sourced saga](/guide/durability/event-sourced-sagas) can be a parent, a child, or both, with document sagas

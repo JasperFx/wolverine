@@ -328,6 +328,10 @@ The value comes from whatever `IVariableSource` is registered for the type in
 `WolverineOptions.CodeGeneration.Sources`, so HTTP endpoints and message handlers cannot drift, and a custom
 clock registered as a variable source is honored by both.
 
+<Badge type="tip" text="7.3" /> By default that is the application's registered `TimeProvider` (its `GetUtcNow()`), so a
+`FakeTimeProvider` or Bobcat's spec clock in a test controls `now`. Without a `TimeProvider` of your own, Wolverine
+registers `TimeProvider.System`, and `now` is the real clock. Before 7.3 it was always `DateTimeOffset.UtcNow`.
+
 ::: warning
 The convention is keyed on the parameter being **named** `now`, not on its type alone. That is deliberate: in
 an HTTP endpoint a `DateTimeOffset` is otherwise an ordinary [query string value](/guide/http/querystring),

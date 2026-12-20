@@ -1169,6 +1169,9 @@ scheduled message or scheduled retry waits until the test moves the clock past i
 itself still polls in real time, and stale times, expiry and other housekeeping stay on the real clock. Recurring
 schedules compute their occurrences from the registered `TimeProvider` as well, and their agents wait on it, so under a
 frozen clock the next occurrence fires once the test moves the clock past it (GH-6185).
+
+<Badge type="tip" text="7.3" /> A handler's or endpoint's built-in `DateTimeOffset now` / `DateTime now` argument reads the
+registered `TimeProvider` too (GH-6739), so it sees the frozen clock rather than the real one.
 :::
 
 <!-- Jeremy to review -->

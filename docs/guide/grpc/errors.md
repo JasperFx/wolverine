@@ -30,6 +30,7 @@ into `RpcException` with the canonical status code from the table below. See
 | `JasperFx.ConcurrencyException` (& `StreamLockedException`) | `Aborted` <Badge type="tip" text="7.0" /> |
 | `JasperFx.Events.ExistingStreamIdCollisionException` | `AlreadyExists` <Badge type="tip" text="7.0" /> |
 | `RequiredDataMissingException` (an `OnMissing.ThrowException` entity or aggregate) | `NotFound` <Badge type="tip" text="7.0" /> |
+| `UnknownSagaException` (a message for a saga or an actor that does not exist) | `NotFound` <Badge type="tip" text="7.3" /> |
 | `ArgumentException` (& subclasses) | `InvalidArgument`  |
 | `KeyNotFoundException`        | `NotFound`              |
 | `FileNotFoundException`       | `NotFound`              |
@@ -55,6 +56,31 @@ public static OrderReply Handle(GetOrder request, IOrderStore store)
 
 Throwing `RpcException` directly remains the escape hatch for status codes or trailers not in
 either table.
+
+### A call that gets no response <Badge type="tip" text="7.3" />
+
+A generated service method returns whatever `IMessageBus.InvokeAsync<TResponse>()` gives it, and that is `null` when
+the handler ran but never produced a `TResponse`. That's easy to run into with an event-sourced saga or actor, whose
+return values are events rather than the response, or with a handler that returns nothing at all. The gRPC server
+library answers a `null` with `Cancelled`, and a client that retries a cancelled call would do the work again, so the
+interceptor answers it instead:
+
+| What happened | gRPC Status Code |
+|---|---|
+| A `[Deduplicated]` handler behind the method discarded the request as a repeat | `AlreadyExists` |
+| Anything else that ended in a `null` response | `Internal`, with a message naming the request and response types |
+
+Both happen *after* the handler had its chance to do the work, so neither is a call a client should simply retry. The
+fix for the `Internal` case is in the handler: return the response type, or add it to an `OutgoingMessages` for an
+aggregate or saga handler. This applies to code-first and proto-first services alike, and to a hand-written service
+method that returns `Bus.InvokeAsync<T>()`.
+
+::: tip
+`[Deduplicated]` on the *gRPC method* claims the [idempotency key](./deduplication) before the call reaches the bus.
+`[Deduplicated]` on the *handler* behind the method only lets the caller know the request was a repeat. It cannot
+replay the first call's response, as the [idempotency docs](/guide/durability/idempotency#scope-and-limitations)
+explain.
+:::
 
 <!-- Jeremy to review -->
 The status message is the exception's message. Wolverine's own exceptions end their message with a

@@ -10,6 +10,7 @@ Wolverine found a saga type or saga handler it cannot run, and refused it while 
 - **A saga both handles a message and declares `Compensate` methods for it.**
 - **`[RetainWhenCompleted]` on a saga whose storage cannot retain completed sagas.**
 - **An event-sourced saga on storage that is not an event store**, or one whose methods return the saga itself.
+- **An EF Core saga in [parent/child links](/guide/durability/saga-children) without `MapSagaLinks()`** <Badge type="tip" text="7.3" />. The saga starts child sagas, is started as one, or both, and its entity mapping leaves `Saga.SagaLinks` unmapped, so the links would be lost every time it is saved.
 
 ## What to do
 
@@ -24,6 +25,19 @@ builder.Services.AddMarten(connectionString).IntegrateWithWolverine();
 ```
 
 An EF Core `DbContext` with a `DbSet<TSaga>` and `UseEntityFrameworkCoreTransactions()`, or RavenDB, CosmosDB or Redis persistence, works too.
+
+For an EF Core saga in parent/child links, call `MapSagaLinks()` on its entity in `OnModelCreating()` and add a migration:
+
+```cs
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.Entity<OrderFulfillment>(map =>
+    {
+        map.HasKey(x => x.Id);
+        map.MapSagaLinks();
+    });
+}
+```
 
 For the other rules, follow the message: make the method an instance method, remove the saga's own `Version` property, choose `Handle` or `Compensate`, or move the saga to storage that supports what you asked for.
 
