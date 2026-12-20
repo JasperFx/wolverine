@@ -304,6 +304,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                                     ]},
                                 {text: 'Amazon SNS', link: '/guide/messaging/transports/sns'},
                                 {text: 'TCP', link: '/guide/messaging/transports/tcp'},
+                                {text: 'gRPC', link: '/guide/messaging/transports/grpc'},
                                 {text: 'Google PubSub', link: '/guide/messaging/transports/gcp-pubsub/', items: [
                                         {text: 'Publishing', link:'/guide/messaging/transports/gcp-pubsub/publishing'},
                                         {text: 'Listening', link:'/guide/messaging/transports/gcp-pubsub/listening'},

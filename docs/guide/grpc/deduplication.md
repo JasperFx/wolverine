@@ -100,6 +100,23 @@ bus, and any transaction belongs to the handler on the other side. So the claim 
 committed by the time the forward runs, and Wolverine always issues a compensating release when the
 call throws. A retry with the same key gets through.
 
+::: warning A hard kill strands the key
+That compensating release only runs in a live process. If the service is killed outright while the call is running
+-- a pod eviction, an out of memory kill, a crash -- the release never runs, and the claim stays in the
+deduplication table until the deduplication window ends (24 hours by default). Every retry with that key in the
+meantime is refused with `AlreadyExists`, even though the work was never done. A graceful shutdown cancels the call,
+which fails, and the release runs as usual.
+
+Message handlers on a durable inbox survive this because a recovered envelope takes its own stranded claim over (see
+[When a node dies mid-handler](/guide/durability/idempotency#when-a-node-dies-mid-handler)), but a gRPC call has no
+envelope to recover. If the work behind a call must not be lost this way, put the deduplication in the handler's own
+transaction instead: use `[Deduplicated(ValueSource.InputMember, ...)]` on a Marten, Polecat, Fisher or EF Core backed
+handler behind the method, so that a crash before the commit takes the claim away with it. The cost is that a repeat
+which arrives after the work was done is then answered with `AlreadyExists` and no response, as
+[A call that gets no response](./errors#a-call-that-gets-no-response) describes, rather than refused before it reaches
+the bus.
+:::
+
 ## Metrics and tracing <Badge type="tip" text="7.0" />
 
 <!-- Jeremy to review -->

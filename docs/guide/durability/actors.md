@@ -308,6 +308,14 @@ version check fails, the stale copy is thrown away, and Wolverine retries the me
 mailbox. Send messages to actors instead.
 :::
 
+::: warning A generated gRPC service invokes
+A [Wolverine gRPC service](/guide/grpc/handlers) forwards each call with `InvokeAsync<T>()`, so a gRPC contract whose
+request type is an actor's own message bypasses the mailbox in the same way. One call at a time looks fine, but
+overlapping calls to one actor run side by side, fail the version check and come back to the callers as `Aborted`.
+Write the gRPC service by hand instead, send the actor's message from it, and return a reply that says the message was
+accepted. See [gRPC and actors](/guide/grpc/handlers#grpc-and-actors).
+:::
+
 When a slot moves to another node, the old owner stops taking messages, waits for the running messages to finish (up
 to `DurabilitySettings.DrainTimeout`), forgets every actor in that slot, and only then lets the slot go.
 

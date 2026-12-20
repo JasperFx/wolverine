@@ -35,6 +35,34 @@ Three things are worth calling out:
    exceptions and the interceptor turns them into `RpcException` with the right status code -- see
    [Error Handling](./errors).
 
+## gRPC and actors <Badge type="tip" text="7.3" />
+
+The generated shim forwards each call with `IMessageBus.InvokeAsync<T>()`, and an invoke runs the handler right away,
+in the calling request. For most handlers that's exactly what you want, but an [actor](/guide/durability/actors) only
+processes its messages one at a time when they go through its mailbox, and an invoke never does. If a code-first
+contract's request type is an actor's own message, every call runs outside the mailbox. A test that makes one call at
+a time passes. Overlapping calls to the same actor run side by side, fail the actor's version check, and most of
+them reach their callers as `Aborted` with their work undone.
+
+For an actor, write the service by hand (see [hand-written service classes](./contracts#code-first-hand-written-service-class)), *send* the actor's message, and return an acknowledgement:
+
+```csharp
+public class CabGrpcService : WolverineGrpcServiceBase, ICabService
+{
+    public CabGrpcService(IMessageBus bus) : base(bus) { }
+
+    public async Task<CabRequestAccepted> RequestCab(RequestCab request, CallContext context = default)
+    {
+        // Sent, so it goes through the actor's mailbox like any other message for that actor
+        await Bus.SendAsync(new DispatchCab(request.CabId, request.Pickup));
+        return new CabRequestAccepted { CabId = request.CabId };
+    }
+}
+```
+
+The reply then only means that the message was accepted, not that the actor has handled it. If the caller needs the
+outcome, have the actor publish it, or let the caller look it up afterwards.
+
 ## How gRPC handlers differ from HTTP and messaging handlers
 
 All three handler styles share the same core: Wolverine discovers `Handle` / `Consume` methods and

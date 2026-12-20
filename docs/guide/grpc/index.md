@@ -47,6 +47,9 @@ building:
 - [Samples](./samples) -- runnable end-to-end samples with pointers to the equivalent official
   [grpc-dotnet examples](https://github.com/grpc/grpc-dotnet/tree/master/examples) for comparison.
 
+The same package also has a small point to point [gRPC message transport](/guide/messaging/transports/grpc) for sending
+Wolverine messages between nodes. It is a different feature from the services above, and it is never durable.
+
 ## Getting Started
 
 Add the integration package and register it alongside the usual Wolverine bootstrap. `AddWolverineGrpc`
