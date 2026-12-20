@@ -550,6 +550,28 @@ group by o.name, ps.index_id, i.name";
             .FetchListAsync(r => DatabasePersistence.ReadIncomingAsync(r));
     }
 
+    /// <summary>
+    /// GH-6781. The envelopes of a batch that share a destination, marked in one statement, with the ids passed in the
+    /// <c>EnvelopeIdList</c> table type the stored procedures already take: one text at every batch size, and no
+    /// parameter limit to chunk under. Carries the GH-5423 guard of the single-envelope mark.
+    /// </summary>
+    protected override async Task markIncomingAsHandledAtOneDestinationAsync(IReadOnlyList<Envelope> envelopes,
+        string uri, DateTimeOffset keepUntil)
+    {
+        _markManyAsHandledSql ??=
+            $"update {MarkAsHandledTableName} set {DatabaseConstants.Status} = '{EnvelopeStatus.Handled}', {DatabaseConstants.KeepUntil} = @keepUntil, {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} " +
+            $"where {DatabaseConstants.ReceivedAt} = @uri and {DatabaseConstants.Status} <> '{EnvelopeStatus.Handled}' and id in (select {DatabaseConstants.Id} from @ids)";
+
+        await using var cmd = CreateCommand(_markManyAsHandledSql)
+            .WithIdList(this, envelopes, "ids")
+            .With("keepUntil", keepUntil)
+            .With("uri", uri, AddressParameterType);
+
+        await cmd.ExecuteNonQueryAsync(_cancellation);
+    }
+
+    private string? _markManyAsHandledSql;
+
     // GH-5292. received_at and destination are varchar(250)
     protected override DbType AddressParameterType => DbType.AnsiString;
 
