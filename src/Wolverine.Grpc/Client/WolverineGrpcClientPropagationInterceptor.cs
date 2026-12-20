@@ -7,7 +7,7 @@ namespace Wolverine.Grpc.Client;
 /// <summary>
 ///     Client-side gRPC <see cref="Interceptor"/> that stamps Wolverine envelope identity headers
 ///     (<c>correlation-id</c>, <c>tenant-id</c>, <c>parent-id</c>, <c>conversation-id</c>,
-///     <c>message-id</c>) onto outgoing calls when an <see cref="IMessageContext"/> is resolvable
+///     <c>id</c>) onto outgoing calls when an <see cref="IMessageContext"/> is resolvable
 ///     from the current DI scope.
 /// </summary>
 /// <remarks>
