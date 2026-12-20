@@ -376,18 +376,9 @@ internal partial class OracleMessageStore
         await conn.CloseAsync();
     }
 
-    public async Task MarkIncomingEnvelopeAsHandledAsync(Envelope envelope)
+    public Task MarkIncomingEnvelopeAsHandledAsync(Envelope envelope)
     {
-        await using var conn = await _dataSource.OpenConnectionAsync(_cancellation);
-        await using var cmd = conn.CreateCommand(
-            $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} SET " +
-            $"{DatabaseConstants.Status} = '{EnvelopeStatus.Handled}', {DatabaseConstants.KeepUntil} = :keepUntil, {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} " +
-            $"WHERE id = :id AND {DatabaseConstants.ReceivedAt} = :uri");
-        cmd.Parameters.Add(new OracleParameter("keepUntil", OracleDbType.TimeStampTZ) { Value = (object?)envelope.KeepUntil ?? DBNull.Value });
-        cmd.With("id", envelope.Id);
-        cmd.With("uri", envelope.Destination?.ToString() ?? string.Empty);
-        await cmd.ExecuteNonQueryAsync(_cancellation);
-        await conn.CloseAsync();
+        return MarkIncomingEnvelopeAsHandledAsync([envelope]);
     }
 
     /// <summary>
@@ -451,27 +442,65 @@ internal partial class OracleMessageStore
         }
     }
 
+    /// <summary>
+    /// GH-6781. One statement per destination and per 1,000 ids (Oracle's limit on an IN list), where this used to
+    /// be a round trip per envelope. Like the other stores it carries the GH-5423 guard, so a row another execution
+    /// already marked keeps its keep_until, and a mark that loses a deadlock (ORA-00060) is tried again. Each
+    /// statement commits on its own, which the guard makes safe to repeat.
+    ///
+    /// GH-6782: keep_until is now + KeepAfterMessageHandling, as on every other store. It was the envelope's own
+    /// KeepUntil, which is null for an ordinary durable receive, and the expired-handled cleanup never matches a
+    /// null keep_until, so handled rows stayed in the inbox for good.
+    /// </summary>
     public async Task MarkIncomingEnvelopeAsHandledAsync(IReadOnlyList<Envelope> envelopes)
     {
         if (envelopes.Count == 0) return;
 
-        await using var conn = await _dataSource.OpenConnectionAsync(_cancellation);
-        var tx = (OracleTransaction)await conn.BeginTransactionAsync(_cancellation);
+        var keepUntil = DateTimeOffset.UtcNow.Add(_durability.KeepAfterMessageHandling);
 
-        foreach (var envelope in envelopes)
+        await MarkAsHandledDeadlockRetry.ExecuteAsync(envelopes.Count, Name,
+            () => markIncomingAsHandledAsync(envelopes, keepUntil), isDeadlock, _logger, _cancellation);
+    }
+
+    // The most entries Oracle takes in one IN list (ORA-01795)
+    internal const int MaximumIdsPerMarkStatement = 1000;
+
+    private static bool isDeadlock(Exception exception) => exception is OracleException { Number: 60 };
+
+    private async Task markIncomingAsHandledAsync(IReadOnlyList<Envelope> envelopes, DateTimeOffset keepUntil)
+    {
+        await using var conn = await _dataSource.OpenConnectionAsync(_cancellation);
+
+        foreach (var group in envelopes.GroupBy(x => x.Destination?.ToString() ?? string.Empty))
         {
-            await using var cmd = conn.CreateCommand(
-                $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} SET " +
-                $"{DatabaseConstants.Status} = '{EnvelopeStatus.Handled}', {DatabaseConstants.KeepUntil} = :keepUntil, {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} " +
-                $"WHERE id = :id AND {DatabaseConstants.ReceivedAt} = :uri");
-            cmd.Transaction = tx;
-            cmd.Parameters.Add(new OracleParameter("keepUntil", OracleDbType.TimeStampTZ) { Value = (object?)envelope.KeepUntil ?? DBNull.Value });
-            cmd.With("id", envelope.Id);
-            cmd.With("uri", envelope.Destination?.ToString() ?? string.Empty);
-            await cmd.ExecuteNonQueryAsync(_cancellation);
+            var atDestination = group.ToList();
+            for (var start = 0; start < atDestination.Count; start += MaximumIdsPerMarkStatement)
+            {
+                var count = Math.Min(MaximumIdsPerMarkStatement, atDestination.Count - start);
+
+                var ids = new System.Text.StringBuilder();
+                for (var i = 0; i < count; i++)
+                {
+                    if (i > 0) ids.Append(", ");
+                    ids.Append(":id").Append(i);
+                }
+
+                await using var cmd = conn.CreateCommand(
+                    $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} SET " +
+                    $"{DatabaseConstants.Status} = '{EnvelopeStatus.Handled}', {DatabaseConstants.KeepUntil} = :keepUntil, {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} " +
+                    $"WHERE {DatabaseConstants.ReceivedAt} = :uri AND {DatabaseConstants.Status} <> '{EnvelopeStatus.Handled}' AND id IN ({ids})");
+                cmd.BindByName = true;
+                cmd.Parameters.Add(new OracleParameter("keepUntil", OracleDbType.TimeStampTZ) { Value = keepUntil });
+                cmd.With("uri", group.Key);
+                for (var i = 0; i < count; i++)
+                {
+                    cmd.With("id" + i, atDestination[start + i].Id);
+                }
+
+                await cmd.ExecuteNonQueryAsync(_cancellation);
+            }
         }
 
-        await tx.CommitAsync(_cancellation);
         await conn.CloseAsync();
     }
 
