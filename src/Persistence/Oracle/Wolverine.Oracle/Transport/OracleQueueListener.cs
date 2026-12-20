@@ -488,65 +488,104 @@ internal class OracleQueueListener : IListener, IFencedListener
             }
 
             var list = new List<Envelope>();
-
-            // GH-5411: matches the inbox's identity, where received_at counts only under IdAndDestination
-            var heldSql = $"SELECT COUNT(*) FROM {_schemaName}.{DatabaseConstants.IncomingTable} WHERE id = :id" +
-                          (_settings.MessageIdentity == MessageIdentity.IdAndDestination
-                              ? $" AND {DatabaseConstants.ReceivedAt} = :receivedAt"
-                              : "");
             var inserted = new List<Guid>();
 
-            for (int i = 0; i < ids.Count; i++)
+            // GH-6787: one DELETE, one probe and one INSERT ALL for the batch, where each envelope took three round
+            // trips of its own. Chunked for Oracle's 1,000-entry IN list, though a batch is MaximumMessagesToReceive
+            for (var start = 0; start < ids.Count; start += MaximumIdsPerStatement)
             {
-                // Delete from queue
-                await using var deleteCmd = CreateCmd($"DELETE FROM {_queueTableName} WHERE id = :id");
-                deleteCmd.With("id", ids[i]);
-                await deleteCmd.ExecuteNonQueryAsync(cancellationToken);
+                var chunk = Enumerable.Range(start, Math.Min(MaximumIdsPerStatement, ids.Count - start)).ToList();
+
+                await using (var deleteCmd = CreateCmd(
+                                 $"DELETE FROM {_queueTableName} WHERE id IN ({placeholders("id", chunk.Count)})"))
+                {
+                    deleteCmd.BindByName = true;
+                    for (var i = 0; i < chunk.Count; i++) deleteCmd.With("id" + i, ids[chunk[i]]);
+                    await deleteCmd.ExecuteNonQueryAsync(cancellationToken);
+                }
 
                 // GH-5411: an envelope the inbox already holds (say, handled after being received at another
-                // address) would fail the INSERT below with ORA-00001 and roll the whole batch back onto the
-                // queue on every poll. It has left the queue; skip it.
-                await using (var heldCmd = CreateCmd(heldSql))
+                // address) would fail the INSERT below with ORA-00001 and roll the whole batch back onto the queue on
+                // every poll. It has left the queue; skip it. Matches the inbox's identity, where received_at counts
+                // only under IdAndDestination
+                var held = new HashSet<Guid>();
+                await using (var heldCmd = CreateCmd(
+                                 $"SELECT id FROM {_schemaName}.{DatabaseConstants.IncomingTable} WHERE id IN ({placeholders("id", chunk.Count)})" +
+                                 (_settings.MessageIdentity == MessageIdentity.IdAndDestination
+                                     ? $" AND {DatabaseConstants.ReceivedAt} = :receivedAt"
+                                     : "")))
                 {
-                    heldCmd.With("id", ids[i]);
+                    heldCmd.BindByName = true;
+                    for (var i = 0; i < chunk.Count; i++) heldCmd.With("id" + i, ids[chunk[i]]);
                     if (_settings.MessageIdentity == MessageIdentity.IdAndDestination)
                     {
                         heldCmd.With("receivedAt", Address.ToString());
                     }
 
-                    if (Convert.ToInt64(await heldCmd.ExecuteScalarAsync(cancellationToken)) > 0)
+                    await using var reader = await heldCmd.ExecuteReaderAsync(cancellationToken);
+                    while (await reader.ReadAsync(cancellationToken))
                     {
-                        logger.LogInformation(
-                            "Discarding a duplicate delivery of envelope {EnvelopeId} at {Uri}, which the inbox already holds",
-                            ids[i], Address);
-                        continue;
+                        held.Add(await OracleEnvelopeReader.ReadGuidAsync(reader, 0, cancellationToken));
                     }
                 }
 
-                inserted.Add(ids[i]);
-
-                // Insert into incoming
-                await using var insertCmd = CreateCmd(
-                    $"INSERT INTO {_schemaName}.{DatabaseConstants.IncomingTable} (id, status, owner_id, body, message_type, received_at, keep_until) " +
-                    "VALUES (:id, 'Incoming', :ownerId, :body, :messageType, :receivedAt, :keepUntil)");
-                insertCmd.With("id", ids[i]);
-                insertCmd.With("ownerId", settings.AssignedNodeNumber);
-                insertCmd.Parameters.Add(new OracleParameter("body", OracleDbType.Blob) { Value = bodyList[i] });
-                insertCmd.With("messageType", messageTypeList[i]);
-                insertCmd.With("receivedAt", Address.ToString());
-                insertCmd.Parameters.Add(new OracleParameter("keepUntil", OracleDbType.TimeStampTZ) { Value = (object?)keepUntilList[i] ?? DBNull.Value });
-                await insertCmd.ExecuteNonQueryAsync(cancellationToken);
-
-                try
+                var fresh = new List<int>(chunk.Count);
+                foreach (var index in chunk)
                 {
-                    var e = EnvelopeSerializer.Deserialize(bodyList[i]);
-                    list.Add(e);
+                    if (held.Contains(ids[index]))
+                    {
+                        logger.LogInformation(
+                            "Discarding a duplicate delivery of envelope {EnvelopeId} at {Uri}, which the inbox already holds",
+                            ids[index], Address);
+                        continue;
+                    }
+
+                    fresh.Add(index);
                 }
-                catch (Exception e)
+
+                if (fresh.Count == 0) continue;
+
+                var insertSql = new System.Text.StringBuilder("INSERT ALL");
+                for (var i = 0; i < fresh.Count; i++)
                 {
-                    logger.LogError(e, "Error trying to deserialize Envelope data in Oracle Transport Queue {Queue}, discarding", _queueName);
-                    var ping = Envelope.ForPing(Address);
-                    list.Add(ping);
+                    insertSql.Append(
+                        $" INTO {_schemaName}.{DatabaseConstants.IncomingTable} (id, status, owner_id, body, message_type, received_at, keep_until) " +
+                        $"VALUES (:id{i}, 'Incoming', :ownerId, :body{i}, :messageType{i}, :receivedAt, :keepUntil{i})");
+                }
+
+                insertSql.Append(" SELECT 1 FROM DUAL");
+
+                await using (var insertCmd = CreateCmd(insertSql.ToString()))
+                {
+                    insertCmd.BindByName = true;
+                    insertCmd.With("ownerId", settings.AssignedNodeNumber);
+                    insertCmd.With("receivedAt", Address.ToString());
+                    for (var i = 0; i < fresh.Count; i++)
+                    {
+                        var index = fresh[i];
+                        insertCmd.With("id" + i, ids[index]);
+                        insertCmd.Parameters.Add(new OracleParameter("body" + i, OracleDbType.Blob) { Value = bodyList[index] });
+                        insertCmd.With("messageType" + i, messageTypeList[index]);
+                        insertCmd.Parameters.Add(new OracleParameter("keepUntil" + i, OracleDbType.TimeStampTZ)
+                            { Value = (object?)keepUntilList[index] ?? DBNull.Value });
+                    }
+
+                    await insertCmd.ExecuteNonQueryAsync(cancellationToken);
+                }
+
+                foreach (var index in fresh)
+                {
+                    inserted.Add(ids[index]);
+
+                    try
+                    {
+                        list.Add(EnvelopeSerializer.Deserialize(bodyList[index]));
+                    }
+                    catch (Exception e)
+                    {
+                        logger.LogError(e, "Error trying to deserialize Envelope data in Oracle Transport Queue {Queue}, discarding", _queueName);
+                        list.Add(Envelope.ForPing(Address));
+                    }
                 }
             }
 
@@ -574,6 +613,21 @@ internal class OracleQueueListener : IListener, IFencedListener
                 await conn.DisposeAsync();
             }
         }
+    }
+
+    // The most entries Oracle takes in one IN list (ORA-01795)
+    private const int MaximumIdsPerStatement = 1000;
+
+    private static string placeholders(string prefix, int count)
+    {
+        var text = new System.Text.StringBuilder();
+        for (var i = 0; i < count; i++)
+        {
+            if (i > 0) text.Append(", ");
+            text.Append(':').Append(prefix).Append(i);
+        }
+
+        return text.ToString();
     }
 
     private async Task releaseAfterFailedCommitAsync(List<Guid> ids, int nodeNumber, Exception commitFailure,
