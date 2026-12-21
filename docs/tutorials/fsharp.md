@@ -276,6 +276,9 @@ was checked by running an F# port of the C# sample on its pre-generated F# under
   class
 * **Persistence**: `[DcbModel]` on Marten, Polecat and Fisher, `IEnumerable<IMartenOp>` (and the Polecat and Fisher
   equivalents), `UnitOfWork<T>`, EF Core sagas and `[Transactional(Mode = TransactionMiddlewareMode.Lightweight)]`
+* **Event-sourced sagas**: the handlers of an `EventSourcedSaga`, its undo replies and its child saga links. The saga
+  itself is folded by a projection that overrides `Evolve` (see the table below and
+  [Writing the saga in F#](/guide/durability/event-sourced-sagas#writing-the-saga-in-f))
 * **RavenDB**: every RavenDB frame. That covers the `[Transactional]` session, enlisted in the outbox, and `IRavenDbOp`
   returns. It also covers `[Entity]`, `[All]`, `[FirstOrDefault]` and `[Queryable]` reads, and sagas. The incoming
   envelope is marked as handled in the same `SaveChangesAsync()` as the handler's work, as it is in C#

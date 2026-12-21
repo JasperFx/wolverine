@@ -8,6 +8,8 @@ sourcing** — the heaviest frame set (the document slice lives in `WolverineMar
   and an `IncrementCounter` command.
 - `Handlers.fs` — `IncrementHandler.Handle`, an `[<AggregateHandler>]` that receives the loaded
   `Counter` aggregate + the command and returns an `Incremented` event (appended to the stream).
+- `Sagas.fs` — `ReturnRequest`, an `EventSourcedSaga` written in F# (GH-6842), folded by
+  `ReturnRequestProjection`, which overrides `Evolve` and hands each event to `ApplyWolverineEvent` first.
 - `Program.fs` — `UseWolverine` + `AddMarten(...).IntegrateWithWolverine()`, seeds a Counter stream,
   then invokes the increment command.
 
@@ -38,9 +40,12 @@ compile-gate is). Start the repo's docker-compose infrastructure first:
 
 ```bash
 docker compose up -d          # Postgres on :5433
-dotnet run --project src/Samples/WolverineMartenAggregateFSharpSample --framework net10.0
+DOTNET_ENVIRONMENT=Development dotnet run --project src/Samples/WolverineMartenAggregateFSharpSample --framework net10.0
 ```
 
-Expected output: `Incremented the Counter through the F# Wolverine + Marten aggregate handler.`
+Expected output: `Incremented the Counter through the F# Wolverine + Marten aggregate handler.`, then
+`Ran the F# event-sourced ReturnRequest saga to completion.` Without a launch profile the app runs in the Production
+environment, which since Wolverine 7.0 loads pre-generated code, so set `DOTNET_ENVIRONMENT=Development` to compile at
+runtime instead.
 
 The sample uses a dedicated `wolverine_fsharp_aggregate` schema in the shared `postgres` database.

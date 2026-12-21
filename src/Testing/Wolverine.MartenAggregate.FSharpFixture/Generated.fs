@@ -416,3 +416,227 @@ type DepositBesideEveryLedgerHandler1174363187(loggerForMessage: Microsoft.Exten
 
         }
 
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type RequestReturnHandler1179933376(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let requestReturn = context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.RequestReturn
+
+            // Application-specific Open Telemetry auditing
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("Id", requestReturn.Id) |> ignore
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenAggregateFSharpSample.ReturnRequest") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenAggregateFSharpSample.ReturnRequest") |> ignore
+            let mutable sagaId = requestReturn.Id
+            if sagaId = Unchecked.defaultof<System.Guid> then
+                match System.Guid.TryParse(context.Envelope.SagaId) with
+                    | true, parsed -> sagaId <- parsed
+                    | _ -> sagaId <- requestReturn.Id
+            if sagaId = Unchecked.defaultof<System.Guid> then
+                raise (Wolverine.Persistence.Sagas.IndeterminateSagaStateIdException(context.Envelope, typeof<WolverineMartenAggregateFSharpSample.ReturnRequest>, "Id"))
+            // Loading Marten aggregate as part of the aggregate handler workflow
+            let! eventStreamOfReturnRequest = documentSession.Events.FetchForWriting<WolverineMartenAggregateFSharpSample.ReturnRequest>(sagaId, cancellation)
+            // The event-sourced saga is the aggregate of its own stream
+            let returnRequest = eventStreamOfReturnRequest.Aggregate
+            if isNull (box returnRequest) then
+                context.SetSagaId(sagaId)
+                if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                    (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", sagaId.ToString()) |> ignore
+                    (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "WolverineMartenAggregateFSharpSample.ReturnRequest") |> ignore
+                
+                // The actual message execution
+                let outgoing1 = WolverineMartenAggregateFSharpSample.ReturnRequest.Start(requestReturn)
+
+                if not (isNull (box outgoing1)) then
+                    eventStreamOfReturnRequest.AppendOne(outgoing1)
+                Wolverine.Persistence.Sagas.SagaUndo.AfterHandlingEventSourced(eventStreamOfReturnRequest, context)
+                // A saga completed with MarkCompleted() gets a SagaCompleted event
+                Wolverine.Persistence.Sagas.EventSourcedSagaSupport.AfterHandling(eventStreamOfReturnRequest, returnRequest, false)
+                try
+                    
+                    // Save all pending changes to this Marten session
+                    do! documentSession.SaveChangesAsync(cancellation)
+
+                    ()
+                with streamCollision when Wolverine.Persistence.Sagas.EventSourcedSagaSupport.IsStreamCollision(streamCollision) ->
+                    raise (Wolverine.Persistence.Sagas.EventSourcedSagaSupport.StreamCollision(typeof<WolverineMartenAggregateFSharpSample.ReturnRequest>, box sagaId, streamCollision))
+                ()
+            // A completed saga keeps its stream, and is treated like one that no longer exists
+            elif returnRequest.IsCompleted() then
+                Wolverine.SagaRetention.SkipStartOfCompletedSaga(context, typeof<WolverineMartenAggregateFSharpSample.ReturnRequest>, box sagaId)
+                return ()
+                ()
+            else
+                raise (Wolverine.Persistence.Sagas.EventSourcedSagaSupport.StartOfExistingSaga(typeof<WolverineMartenAggregateFSharpSample.ReturnRequest>, box sagaId))
+                ()
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type ReceiveReturnedItemsHandler1764389125(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let receiveReturnedItems = context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.ReceiveReturnedItems
+
+            // Application-specific Open Telemetry auditing
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("Id", receiveReturnedItems.Id) |> ignore
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenAggregateFSharpSample.ReturnRequest") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenAggregateFSharpSample.ReturnRequest") |> ignore
+            let mutable sagaId = receiveReturnedItems.Id
+            if sagaId = Unchecked.defaultof<System.Guid> then
+                match System.Guid.TryParse(context.Envelope.SagaId) with
+                    | true, parsed -> sagaId <- parsed
+                    | _ -> sagaId <- receiveReturnedItems.Id
+            if sagaId = Unchecked.defaultof<System.Guid> then
+                raise (Wolverine.Persistence.Sagas.IndeterminateSagaStateIdException(context.Envelope, typeof<WolverineMartenAggregateFSharpSample.ReturnRequest>, "Id"))
+            // Loading Marten aggregate as part of the aggregate handler workflow
+            let! eventStreamOfReturnRequest = documentSession.Events.FetchForWriting<WolverineMartenAggregateFSharpSample.ReturnRequest>(sagaId, cancellation)
+            // The event-sourced saga is the aggregate of its own stream
+            let returnRequest = eventStreamOfReturnRequest.Aggregate
+            if isNull (box returnRequest) then
+                raise (Wolverine.Persistence.Sagas.UnknownSagaException(typeof<WolverineMartenAggregateFSharpSample.ReturnRequest>, sagaId))
+                ()
+            // A completed saga keeps its stream, and is treated like one that no longer exists
+            elif returnRequest.IsCompleted() then
+                raise (Wolverine.Persistence.Sagas.UnknownSagaException(typeof<WolverineMartenAggregateFSharpSample.ReturnRequest>, sagaId))
+                ()
+            else
+                context.SetSagaId(sagaId)
+                if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                    (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", sagaId.ToString()) |> ignore
+                    (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "WolverineMartenAggregateFSharpSample.ReturnRequest") |> ignore
+                Wolverine.Persistence.Sagas.SagaUndo.BeforeHandling(returnRequest, context)
+                
+                // The actual message execution
+                let outgoing1 = returnRequest.Handle(receiveReturnedItems)
+
+                if not (isNull (box outgoing1)) then
+                    eventStreamOfReturnRequest.AppendOne(outgoing1)
+                Wolverine.Persistence.Sagas.SagaUndo.AfterHandlingEventSourced(eventStreamOfReturnRequest, context)
+                // A saga completed with MarkCompleted() gets a SagaCompleted event
+                Wolverine.Persistence.Sagas.EventSourcedSagaSupport.AfterHandling(eventStreamOfReturnRequest, returnRequest, false)
+                
+                // Save all pending changes to this Marten session
+                do! documentSession.SaveChangesAsync(cancellation)
+
+                ()
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type CloseReturnHandler1230124083(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let closeReturn = context.Envelope.Message :?> WolverineMartenAggregateFSharpSample.CloseReturn
+
+            // Application-specific Open Telemetry auditing
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("Id", closeReturn.Id) |> ignore
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenAggregateFSharpSample.ReturnRequest") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenAggregateFSharpSample.ReturnRequest") |> ignore
+            let mutable sagaId = closeReturn.Id
+            if sagaId = Unchecked.defaultof<System.Guid> then
+                match System.Guid.TryParse(context.Envelope.SagaId) with
+                    | true, parsed -> sagaId <- parsed
+                    | _ -> sagaId <- closeReturn.Id
+            if sagaId = Unchecked.defaultof<System.Guid> then
+                raise (Wolverine.Persistence.Sagas.IndeterminateSagaStateIdException(context.Envelope, typeof<WolverineMartenAggregateFSharpSample.ReturnRequest>, "Id"))
+            // Loading Marten aggregate as part of the aggregate handler workflow
+            let! eventStreamOfReturnRequest = documentSession.Events.FetchForWriting<WolverineMartenAggregateFSharpSample.ReturnRequest>(sagaId, cancellation)
+            // The event-sourced saga is the aggregate of its own stream
+            let returnRequest = eventStreamOfReturnRequest.Aggregate
+            if isNull (box returnRequest) then
+                raise (Wolverine.Persistence.Sagas.UnknownSagaException(typeof<WolverineMartenAggregateFSharpSample.ReturnRequest>, sagaId))
+                ()
+            // A completed saga keeps its stream, and is treated like one that no longer exists
+            elif returnRequest.IsCompleted() then
+                raise (Wolverine.Persistence.Sagas.UnknownSagaException(typeof<WolverineMartenAggregateFSharpSample.ReturnRequest>, sagaId))
+                ()
+            else
+                context.SetSagaId(sagaId)
+                if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                    (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", sagaId.ToString()) |> ignore
+                    (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "WolverineMartenAggregateFSharpSample.ReturnRequest") |> ignore
+                Wolverine.Persistence.Sagas.SagaUndo.BeforeHandling(returnRequest, context)
+                
+                // The actual message execution
+                returnRequest.Handle(closeReturn)
+
+                Wolverine.Persistence.Sagas.SagaUndo.AfterHandlingEventSourced(eventStreamOfReturnRequest, context)
+                // A saga completed with MarkCompleted() gets a SagaCompleted event
+                Wolverine.Persistence.Sagas.EventSourcedSagaSupport.AfterHandling(eventStreamOfReturnRequest, returnRequest, false)
+                
+                // Save all pending changes to this Marten session
+                do! documentSession.SaveChangesAsync(cancellation)
+
+                ()
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type UndoReplyHandler1296914807(outboxedSessionFactory: Wolverine.Marten.Publishing.OutboxedSessionFactory) =
+    inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _outboxedSessionFactory = outboxedSessionFactory
+
+    override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
+        task {
+            // Building the Marten session
+            use documentSession = _outboxedSessionFactory.OpenSession(context)
+            // The actual message body
+            let undoReplyOfReturnRequest = context.Envelope.Message :?> Wolverine.Persistence.Sagas.UndoReply<WolverineMartenAggregateFSharpSample.ReturnRequest>
+
+            if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenAggregateFSharpSample.ReturnRequest") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenAggregateFSharpSample.ReturnRequest") |> ignore
+            let sagaId =
+                match System.Guid.TryParse(context.Envelope.SagaId) with
+                    | true, parsed -> parsed
+                    | _ -> raise (Wolverine.Persistence.Sagas.IndeterminateSagaStateIdException(context.Envelope, typeof<WolverineMartenAggregateFSharpSample.ReturnRequest>, null))
+            // Loading Marten aggregate as part of the aggregate handler workflow
+            let! eventStreamOfReturnRequest = documentSession.Events.FetchForWriting<WolverineMartenAggregateFSharpSample.ReturnRequest>(sagaId, cancellation)
+            // The event-sourced saga is the aggregate of its own stream
+            let returnRequest = eventStreamOfReturnRequest.Aggregate
+            if isNull (box returnRequest) then
+                // The saga is gone, and this message is discarded rather than failed
+                Wolverine.Persistence.Sagas.SagaMissing.Discard(context, typeof<WolverineMartenAggregateFSharpSample.ReturnRequest>, box sagaId)
+                ()
+            // A completed saga keeps its stream, and is treated like one that no longer exists
+            elif returnRequest.IsCompleted() then
+                // The saga is gone, and this message is discarded rather than failed
+                Wolverine.Persistence.Sagas.SagaMissing.Discard(context, typeof<WolverineMartenAggregateFSharpSample.ReturnRequest>, box sagaId)
+                ()
+            else
+                context.SetSagaId(sagaId)
+                if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
+                    (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", sagaId.ToString()) |> ignore
+                    (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "WolverineMartenAggregateFSharpSample.ReturnRequest") |> ignore
+                // Carry the saga's sequential unwind on
+                do! Wolverine.Persistence.Sagas.SagaUndo.ContinueEventSourcedAsync<WolverineMartenAggregateFSharpSample.ReturnRequest>(eventStreamOfReturnRequest, undoReplyOfReturnRequest, context)
+                // A saga completed with MarkCompleted() gets a SagaCompleted event
+                Wolverine.Persistence.Sagas.EventSourcedSagaSupport.AfterHandling(eventStreamOfReturnRequest, returnRequest, false)
+                
+                // Save all pending changes to this Marten session
+                do! documentSession.SaveChangesAsync(cancellation)
+
+                ()
+        }
+

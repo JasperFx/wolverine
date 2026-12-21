@@ -26,12 +26,15 @@ let main args =
                         m.Connection(connectionString)
                         m.DatabaseSchemaName <- "wolverine_fsharp_aggregate"
                         // Inline single-stream projection so FetchForWriting can rebuild the Counter.
-                        m.Projections.Add(CounterProjection(), ProjectionLifecycle.Inline))
+                        m.Projections.Add(CounterProjection(), ProjectionLifecycle.Inline)
+                        // GH-6842: the F# event-sourced saga's own projection, which replaces Wolverine's snapshot
+                        m.Projections.Add(ReturnRequestProjection(), ProjectionLifecycle.Inline))
                     .IntegrateWithWolverine()
                 |> ignore
 
                 opts.Policies.AutoApplyTransactions() |> ignore
                 opts.Discovery.IncludeType<IncrementHandler>() |> ignore
+                opts.Discovery.IncludeType<ReturnRequest>() |> ignore
                 opts.UseRuntimeCompilation() |> ignore)
             .UseResourceSetupOnStartup()
             .Build()
@@ -49,9 +52,16 @@ let main args =
 
     // Demonstrate the F# Marten aggregate handler end-to-end (dynamic codegen): load the stream,
     // run Handle, append the returned Incremented event.
-    let bus = host.Services.GetRequiredService<IMessageBus>()
+    let bus = host.MessageBus()
     bus.InvokeAsync({ CounterId = counterId; By = 5 }).GetAwaiter().GetResult()
     printfn "Incremented the Counter through the F# Wolverine + Marten aggregate handler."
+
+    // GH-6842: start the F# event-sourced saga, move it along, and complete it
+    let returnId = Guid.NewGuid()
+    bus.InvokeAsync({ RequestReturn.Id = returnId; Amount = 42m }).GetAwaiter().GetResult()
+    bus.InvokeAsync({ ReceiveReturnedItems.Id = returnId }).GetAwaiter().GetResult()
+    bus.InvokeAsync({ CloseReturn.Id = returnId }).GetAwaiter().GetResult()
+    printfn "Ran the F# event-sourced ReturnRequest saga to completion."
 
     host.StopAsync().GetAwaiter().GetResult()
     0
