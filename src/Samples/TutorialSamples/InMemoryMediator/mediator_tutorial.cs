@@ -50,8 +50,8 @@ public class mediator_tutorial(MediatorHost fixture) : IClassFixture<MediatorHos
 {
     [Theory]
     [InlineData("/items/create", 200)]
-    [InlineData("/items/create2", 200)]
-    [InlineData("/items/create3", 200)]
+    [InlineData("/items/create-with-response", 200)]
+    [InlineData("/items/by-hand", 200)]
     [InlineData("/items", 201)]
     [InlineData("/blue/items/create", 200)]
     public async Task every_way_to_create_an_item(string url, int status)
@@ -65,7 +65,7 @@ public class mediator_tutorial(MediatorHost fixture) : IClassFixture<MediatorHos
 
         // InvokeAsync<ItemCreated>() returns the ItemCreated to the caller instead of publishing it
         var created = tracked.Executed.Envelopes().SingleOrDefault(x => x.Message is ItemCreated);
-        (created == null).ShouldBe(url == "/items/create2");
+        (created == null).ShouldBe(url == "/items/create-with-response");
         if (url.StartsWith("/blue")) created!.TenantId.ShouldBe("blue");
 
         await using var scope = fixture.Host.Services.CreateAsyncScope();

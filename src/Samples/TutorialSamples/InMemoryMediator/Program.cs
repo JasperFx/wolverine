@@ -96,6 +96,12 @@ public static class InMemoryMediatorProgram
             opts.Policies.OnException<SqlException>()
                 .RetryWithCooldown(50.Milliseconds(), 100.Milliseconds(), 250.Milliseconds());
             #endregion
+
+            #region sample_inmemorymediator_full_tracing
+            // Write the same structured log messages for InvokeAsync()
+            // as for a message from a queue or a broker
+            opts.InvokeTracing = InvokeTracingMode.Full;
+            #endregion
         });
 
         // Build the message storage and EF Core tables at startup
@@ -116,7 +122,7 @@ public static class InMemoryMediatorProgram
         #endregion
 
         #region sample_inmemorymediator_withresponsecontroller
-        app.MapPost("/items/create2", (CreateItemCommand cmd, IMessageBus bus) => bus.InvokeAsync<ItemCreated>(cmd));
+        app.MapPost("/items/create-with-response", (CreateItemCommand cmd, IMessageBus bus) => bus.InvokeAsync<ItemCreated>(cmd));
         #endregion
 
         // Wolverine as a command bus: PublishAsync() puts the command on a durable local queue and

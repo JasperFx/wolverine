@@ -15,7 +15,7 @@ namespace InMemoryMediator.Items;
 // logic all by itself
 public class DoItAllMyselfItemController : ControllerBase
 {
-    [HttpPost("/items/create3")]
+    [HttpPost("/items/by-hand")]
     public async Task Create(
         [FromBody] CreateItemCommand command,
         [FromServices] IDbContextOutbox<ItemsDbContext> outbox)
