@@ -443,7 +443,7 @@ public static class PlaceOrderEndpoint
     public static OrderConfirmation Post(PlaceOrder command) => new(command.ProductName);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/MinimalApi/Endpoints.cs#L121-L137' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_minimal_api_validate' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/MinimalApi/Endpoints.cs#L191-L207' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_minimal_api_validate' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Or use [Fluent Validation](/guide/http/fluentvalidation) with the `WolverineFx.Http.FluentValidation` package. That takes one line for Wolverine itself and one for Wolverine.HTTP:
@@ -559,7 +559,7 @@ public static class CreateOrderEndpoint
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/MinimalApi/Endpoints.cs#L139-L157' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_minimal_api_cascading_message' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/MinimalApi/Endpoints.cs#L209-L227' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_minimal_api_cascading_message' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 With [transactional middleware](/guide/durability/) the message is stored in the same database transaction as the order, and goes out after the commit. It isn't lost if
