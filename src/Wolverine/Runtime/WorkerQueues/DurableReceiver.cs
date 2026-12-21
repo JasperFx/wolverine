@@ -1001,7 +1001,9 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
             }
         }
 
-        _custody.CollectHeld(candidates, inFlight, batchMembersOnly: !executing);
+        // GH-6869. Only batch members from custody: the execution map above already answers for everything queued or
+        // running, and knows which of those a drain has handed back
+        _custody.CollectBatchMembers(candidates, inFlight);
     }
 
     /// <summary>

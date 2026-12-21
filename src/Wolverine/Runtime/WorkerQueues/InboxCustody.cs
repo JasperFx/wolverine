@@ -259,22 +259,26 @@ internal sealed class InboxCustody
     }
 
     /// <summary>
-    /// GH-6805. Add to <paramref name="inFlight" /> the id of every envelope held here whose id is among
-    /// <paramref name="candidates" />. A batch member whose batch has already cleared its InBatch flag is left out:
-    /// that batch is finished with it, so its row is no longer this receiver's to keep.
+    /// GH-6805. Add to <paramref name="inFlight" /> the id of every batch member held here, for a batch that has not
+    /// finished with it, whose id is among <paramref name="candidates" />. A member whose batch has already cleared its
+    /// InBatch flag is left out: that batch is finished with it, so its row is no longer this receiver's to keep.
     /// </summary>
-    /// <param name="batchMembersOnly">
-    /// Leave out what is only queued or running here: the receiver's execution block has faulted or finished
-    /// </param>
-    public void CollectHeld(HashSet<Guid> candidates, HashSet<Guid> inFlight, bool batchMembersOnly = false)
+    /// <remarks>
+    /// GH-6869. Only batch members. What the InboxStaleTime heartbeat holds besides them is everything queued or running
+    /// here, which the receiver's own execution map already answers for, and answers better: custody keeps holding an
+    /// envelope whose row a timed-out drain handed back until its turn in the execution block comes round, which is
+    /// after the work still running has finished. Counted as in flight, that row was claimed by recovery here and never
+    /// queued, so it did not run until the running handlers ended.
+    /// </remarks>
+    public void CollectBatchMembers(HashSet<Guid> candidates, HashSet<Guid> inFlight)
     {
         lock (_gate)
         {
-            if (_held.Count == 0) return;
+            if (_batchMemberCount == 0) return;
 
             foreach (var (envelope, holding) in _held)
             {
-                if (holding.IsBatchMember ? !envelope.InBatch : batchMembersOnly) continue;
+                if (!holding.IsBatchMember || !envelope.InBatch) continue;
                 if (candidates.Contains(envelope.Id)) inFlight.Add(envelope.Id);
             }
         }

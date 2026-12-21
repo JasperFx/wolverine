@@ -254,9 +254,20 @@ public class in_flight_envelopes_are_not_recovered_twice_6805 : IAsyncLifetime
         receiver.WaitingToStartCount.ShouldBe(0);
     }
 
-    [Fact]
-    public async Task an_envelope_a_drain_handed_back_before_it_started_is_not_in_flight()
+    [Theory]
+    [InlineData(false)]
+    // GH-6869. With the InboxStaleTime heartbeat on, custody holds the queued envelope until its turn in the execution
+    // block comes round, after the running handler. Reading custody as in flight left its released row claimed and
+    // never queued
+    [InlineData(true)]
+    public async Task an_envelope_a_drain_handed_back_before_it_started_is_not_in_flight(bool inboxHeartbeat)
     {
+        if (inboxHeartbeat)
+        {
+            theRuntime.Storage.Inbox.Returns(Substitute.For<IMessageInbox, IMessageInboxHeartbeat>());
+            theRuntime.DurabilitySettings.InboxStaleTime = 5.Minutes();
+        }
+
         var clock = new FakeTimeProvider();
         theRuntime.DurabilitySettings.Clock = clock;
         theRuntime.DurabilitySettings.DrainTimeout = 30.Seconds();
@@ -264,6 +275,7 @@ public class in_flight_envelopes_are_not_recovered_twice_6805 : IAsyncLifetime
             .Returns(Task.CompletedTask);
 
         var receiver = buildReceiver();
+        receiver.HasInboxHeartbeat.ShouldBe(inboxHeartbeat);
 
         var running = anEnvelopeWithARow();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -309,13 +321,13 @@ public class in_flight_envelopes_are_not_recovered_twice_6805 : IAsyncLifetime
         var candidates = new HashSet<Guid> { member.Id, Guid.NewGuid() };
 
         var found = new HashSet<Guid>();
-        custody.CollectHeld(candidates, found);
+        custody.CollectBatchMembers(candidates, found);
         found.ShouldBe([member.Id]);
 
         // The batch's terminal clears the flag on every member it settles
         member.InBatch = false;
         found.Clear();
-        custody.CollectHeld(candidates, found);
+        custody.CollectBatchMembers(candidates, found);
         found.ShouldBeEmpty();
 
         custody.Clear();
