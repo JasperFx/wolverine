@@ -1,3 +1,4 @@
+using System.Globalization;
 using Amazon.SQS.Model;
 using JasperFx.Blocks;
 using JasperFx.Core;
@@ -568,6 +569,66 @@ internal class SqsListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
         return queue.Mode is EndpointMode.Inline or EndpointMode.NativeAck;
     }
 
+    private enum DeadLetterCopy
+    {
+        Full,
+        WithoutExceptionDetail,
+        WithoutBody
+    }
+
+    /// <summary>
+    /// GH-6852. Header on a minimal dead-letter copy whose message body was dropped because the copy exceeded the SQS
+    /// message size limit. Its value is the size of the dropped body in bytes.
+    /// </summary>
+    internal const string BodyDroppedHeader = "dead-letter-body-dropped";
+
+    /// <summary>
+    /// GH-6852. The dead-letter copy of last resort, for a message whose copy is too large for SQS even without the
+    /// exception message and stack trace: the envelope's identity and the failure headers that say why it failed,
+    /// with no message body and none of the message's own headers. <see cref="BodyDroppedHeader" /> marks it.
+    /// </summary>
+    internal static Envelope MinimalDeadLetterCopyOf(Envelope envelope)
+    {
+        var copy = new Envelope
+        {
+            Id = envelope.Id,
+            MessageType = envelope.MessageType,
+            ContentType = envelope.ContentType,
+            CorrelationId = envelope.CorrelationId,
+            ConversationId = envelope.ConversationId,
+            ParentId = envelope.ParentId,
+            SagaId = envelope.SagaId,
+            TenantId = envelope.TenantId,
+            Source = envelope.Source,
+            SentAt = envelope.SentAt,
+            Attempts = envelope.Attempts,
+            Destination = envelope.Destination,
+
+            // A FIFO dead letter queue needs both
+            GroupId = envelope.GroupId,
+            DeduplicationId = envelope.DeduplicationId,
+
+            Data = []
+        };
+
+        foreach (var header in DeadLetterQueueConstants.DiagnosticHeaders.Append(DeadLetterQueueConstants.DeadLetterTagHeader))
+        {
+            if (header is DeadLetterQueueConstants.ExceptionMessageHeader or DeadLetterQueueConstants.ExceptionStackHeader)
+            {
+                continue;
+            }
+
+            if (envelope.Headers.TryGetValue(header, out var value) && value != null)
+            {
+                copy.Headers[header] = value;
+            }
+        }
+
+        copy.Headers[BodyDroppedHeader] = (envelope.Data?.Length ?? 0).ToString(CultureInfo.InvariantCulture);
+
+        return copy;
+    }
+
     /// <summary>
     /// GH-6852. The number of times a dead-letter copy is sent before the original is left on SQS instead
     /// </summary>
@@ -579,7 +640,8 @@ internal class SqsListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
 
     /// <summary>
     /// GH-6852. Send the dead-letter copy inline, a fixed number of times, instead of through the fire-and-forget
-    /// <c>RetryBlock</c>. When it cannot be sent -- the copy is too large for SQS, the send keeps failing, or the host
+    /// <c>RetryBlock</c>. When it cannot be sent -- even a copy without the body is too large for SQS, the send keeps
+    /// failing, or the host
     /// is stopping -- throw <see cref="DeadLetterMoveFailedException" />, so that the error policy does not delete
     /// the original. SQS delivers the original again when its visibility timeout runs out, and a redrive policy on
     /// the queue moves it to the dead letter queue in the end.
@@ -587,25 +649,28 @@ internal class SqsListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
     /// <remarks>
     /// The failure headers make the copy larger than the original, so a copy can be too large even though the
     /// original was received. Such a copy is sent once more without the exception message and stack trace, which
-    /// are the headers that can be large; the copy then keeps the exception type.
+    /// are the headers that can be large; the copy then keeps the exception type. A copy still too large after that
+    /// is replaced by a minimal copy without the message body (see <see cref="MinimalDeadLetterCopyOf" />), so the
+    /// dead letter queue still records that the message failed and why.
     /// </remarks>
     private async Task deadLetterBeforeSettlingAsync(Envelope envelope)
     {
         var deadLetterQueue = _deadLetterQueue!;
         Exception? failure = null;
-        var trimmed = false;
+        var copy = envelope;
+        var tier = DeadLetterCopy.Full;
 
         for (var attempt = 1; attempt <= DeadLetterSendAttempts; attempt++)
         {
             try
             {
-                await deadLetterQueue.SendMessageAsync(envelope, _logger);
+                await deadLetterQueue.SendMessageAsync(copy, _logger);
                 return;
             }
-            catch (SqsMessageTooLargeException e) when (!trimmed)
+            catch (SqsMessageTooLargeException e) when (tier == DeadLetterCopy.Full)
             {
                 failure = e;
-                trimmed = true;
+                tier = DeadLetterCopy.WithoutExceptionDetail;
 
                 envelope.Headers.Remove(DeadLetterQueueConstants.ExceptionMessageHeader);
                 envelope.Headers.Remove(DeadLetterQueueConstants.ExceptionStackHeader);
@@ -618,9 +683,22 @@ internal class SqsListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
                 attempt--;
                 continue;
             }
+            catch (SqsMessageTooLargeException e) when (tier == DeadLetterCopy.WithoutExceptionDetail)
+            {
+                failure = e;
+                tier = DeadLetterCopy.WithoutBody;
+                copy = MinimalDeadLetterCopyOf(envelope);
+
+                _logger.LogWarning(e,
+                    "The dead-letter copy of envelope {EnvelopeId} from {Uri} is too large for {DeadLetterQueue} even without the exception message and stack trace; sending a copy WITHOUT THE MESSAGE BODY, which is dropped. Consider Wolverine's database-backed dead letter queue for messages this large",
+                    envelope.Id, _queue.Uri, deadLetterQueue.Uri);
+
+                attempt--;
+                continue;
+            }
             catch (SqsMessageTooLargeException e)
             {
-                // Even without the large headers. No retry can change that
+                // Even without the body. No retry can change that
                 failure = e;
                 break;
             }
