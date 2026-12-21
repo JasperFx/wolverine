@@ -42,6 +42,20 @@ internal class AllFrame : AsyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>
+    /// GH-6841. The F# form. <c>ToListAsync</c> returns a <c>List&lt;T&gt;</c>, upcast to the
+    /// <c>IReadOnlyList&lt;T&gt;</c> the parameter takes
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment($"Read every {_entityType.NameInCode()} in the database");
+        writer.Write(
+            $"let! {Result.Usage}_list = {typeof(LinqExtensions).FSharpName()}.{nameof(LinqExtensions.ToListAsync)}({_session!.FSharpUsage}.Query<{_entityType.FSharpName()}>(), {_cancellation!.FSharpUsage})");
+        writer.Write($"let {Result.Usage} = {Result.Usage}_list :> {Result.VariableType.FSharpName()}");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _session = chain.FindVariable(typeof(IAsyncDocumentSession));

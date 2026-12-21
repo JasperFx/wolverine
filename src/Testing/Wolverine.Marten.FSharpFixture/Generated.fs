@@ -62,8 +62,8 @@ type RenameProductCommandHandler878548494(loggerForMessage: Microsoft.Extensions
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.RenameProductHandler") |> ignore
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.RenameProductHandler") |> ignore
             // Verify that WolverineMartenFSharpSample.Product exists
-            let! docExists5 = documentSession.CheckExistsAsync<WolverineMartenFSharpSample.Product>((context.Envelope.Message :?> WolverineMartenFSharpSample.RenameProductCommand).ProductId, cancellation)
-            if not docExists5 then
+            let! docExists1 = documentSession.CheckExistsAsync<WolverineMartenFSharpSample.Product>((context.Envelope.Message :?> WolverineMartenFSharpSample.RenameProductCommand).ProductId, cancellation)
+            if not docExists1 then
                 Microsoft.Extensions.Logging.LoggerExtensions.LogWarning((_loggerForMessage :> Microsoft.Extensions.Logging.ILogger), "Marten data requirement failure: {Message}", [| box "No Product with the specified identity exists" |])
                 raise (Wolverine.Persistence.RequiredDataMissingException("No Product with the specified identity exists"))
             
@@ -375,10 +375,10 @@ type RequireProductsBesideSuppliersHandler1403440886(loggerForMessage: Microsoft
             let martenDataRequirementIEnumerable = WolverineMartenFSharpSample.RequireProductsBesideSuppliersHandler.Before(requireProductsBesideSuppliers)
             let batchedQuery = documentSession.CreateBatchQuery()
 
-            let materializedDataReqs14 = System.Collections.Generic.List<Wolverine.Marten.Requirements.IMartenDataRequirement>()
-            for dataReq14 in martenDataRequirementIEnumerable do
-                dataReq14.RegisterInBatch(batchedQuery)
-                materializedDataReqs14.Add(dataReq14)
+            let materializedDataReqs2 = System.Collections.Generic.List<Wolverine.Marten.Requirements.IMartenDataRequirement>()
+            for dataReq2 in martenDataRequirementIEnumerable do
+                dataReq2.RegisterInBatch(batchedQuery)
+                materializedDataReqs2.Add(dataReq2)
 
             let suppliers_BatchItem = batchedQuery.Query<WolverineMartenFSharpSample.Supplier>().ToList()
 
@@ -386,8 +386,8 @@ type RequireProductsBesideSuppliersHandler1403440886(loggerForMessage: Microsoft
 
 
             // Evaluate Marten data requirement(s)
-            for dataReqCheck14 in materializedDataReqs14 do
-                do! dataReqCheck14.CheckFromBatch((_loggerForMessage :> Microsoft.Extensions.Logging.ILogger))
+            for dataReqCheck2 in materializedDataReqs2 do
+                do! dataReqCheck2.CheckFromBatch((_loggerForMessage :> Microsoft.Extensions.Logging.ILogger))
             if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("message.handler", "WolverineMartenFSharpSample.RequireProductsBesideSuppliersHandler") |> ignore
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("handler.type", "WolverineMartenFSharpSample.RequireProductsBesideSuppliersHandler") |> ignore

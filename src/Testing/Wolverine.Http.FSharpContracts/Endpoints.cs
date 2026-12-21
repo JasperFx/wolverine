@@ -256,6 +256,53 @@ public class StrictQueryCollectionEndpoints
         => $"{ids.Length} {keys.Count} {tags.Length}";
 }
 
+/// <summary>GH-6843: an [AsParameters] type mixing constructor and settable-property binding</summary>
+public class StrictThingParameters
+{
+    public StrictThingParameters([FromQuery] int page, [FromHeader(Name = "x-region")] string? region)
+    {
+        Page = page;
+        Region = region;
+    }
+
+    public int Page { get; }
+    public string? Region { get; }
+
+    [FromQuery] public int? Size { get; set; }
+    [FromQuery] public ThingColor Color { get; set; }
+    [FromHeader(Name = "x-count")] public int Count { get; set; }
+    [FromQuery] public int[] Ids { get; set; } = [];
+    [FromQuery] public List<Guid> Keys { get; set; } = [];
+}
+
+/// <summary>GH-6843: a [FromQuery] type bound through its settable properties</summary>
+public class StrictThingQuery
+{
+    public int Page { get; set; }
+    public ThingColor? Color { get; set; }
+}
+
+/// <summary>
+///     GH-6843. Scalar query string, header and route values under strict binding (the 7.0 default): nullable, enum
+///     and optional values, and the same as properties of [AsParameters] and [FromQuery] types
+/// </summary>
+public class StrictScalarEndpoints
+{
+    [WolverineGet("/fsharp/strict/scalars/{id}")]
+    public string Scalars(Guid id, int page, int? size, ThingColor color, [FromHeader(Name = "x-count")] int count,
+        [FromHeader(Name = "x-limit")] long? limit)
+        => $"{id} {page} {size} {color} {count} {limit}";
+
+    [WolverineGet("/fsharp/strict/optional/{number?}")]
+    public string Optional(int? number) => number?.ToString() ?? "";
+
+    [WolverineGet("/fsharp/strict/parameters")]
+    public string Parameters([AsParameters] StrictThingParameters parameters) => parameters.Page.ToString();
+
+    [WolverineGet("/fsharp/strict/query")]
+    public string Query([FromQuery] StrictThingQuery query) => query.Page.ToString();
+}
+
 /// <summary>
 ///     GH-6320. Query string, header and form names that are not identifiers, and one holding a quote, a backtick
 ///     and a backslash, which F# string literals have to escape the way C# ones do.

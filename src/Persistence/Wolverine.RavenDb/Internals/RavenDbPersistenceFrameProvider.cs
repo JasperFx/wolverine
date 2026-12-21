@@ -224,4 +224,11 @@ internal class DeleteDocumentFrame : SyncFrame
         writer.Write($"{_session.Usage}.Delete({_saga.Usage});");
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6841. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write($"{_session.FSharpUsage}.Delete({_saga.FSharpUsage})");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

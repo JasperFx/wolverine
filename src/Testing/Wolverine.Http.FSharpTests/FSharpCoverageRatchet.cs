@@ -32,11 +32,10 @@ public class FSharpCoverageRatchet
     /// </summary>
     private static readonly string[] _remainingBaseline =
     [
-        // These three really are in the GLOBAL namespace, not Wolverine.Http.CodeGen -- which is what
+        // This one really is in the GLOBAL namespace, not Wolverine.Http.CodeGen -- which is what
         // the_baseline_only_lists_frames_that_still_exist caught when this list was first written from
-        // the issue's summary table rather than from the tally.
-        "AsParametersBindingFrame",
-        "AssignPropertyFrame",
+        // the issue's summary table rather than from the tally. AsParametersBindingFrame and
+        // AssignPropertyFrame, its neighbours there, render F# since GH-6843.
         "FormBindingFrame",
         "Wolverine.Attributes.AlwaysPublishResponseFrame",
         "Wolverine.Http.CodeGen.FormFileCollectionPropertyFrame",
@@ -82,7 +81,10 @@ public class FSharpCoverageRatchet
         typeof(HttpChain).Assembly,
 
         // The actor frames moved to WolverineFx.Actors along with the rest of the actor runtime
-        typeof(Wolverine.Actors.ActorExecution).Assembly
+        typeof(Wolverine.Actors.ActorExecution).Assembly,
+
+        // GH-6841: every RavenDb frame renders F#
+        typeof(Wolverine.RavenDb.IRavenDbOp).Assembly
     ];
 
     [Fact]

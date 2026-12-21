@@ -113,6 +113,167 @@ public class HttpBehaviouralRunStep
         });
     }
 
+    private static async Task<IAlbaHost> hostFor(TypeLoadMode mode)
+    {
+        var builder = WebApplication.CreateBuilder([]);
+        builder.Host.UseWolverine(opts =>
+        {
+            WolverineBehaviouralFSharpHttpApp.Program.configure(opts);
+            opts.CodeGeneration.TypeLoadMode = mode;
+            if (mode == TypeLoadMode.Dynamic)
+            {
+                opts.UseRuntimeCompilation();
+            }
+        });
+        builder.Services.AddWolverineHttp();
+
+        return await AlbaHost.For(builder, app => app.MapWolverineEndpoints());
+    }
+
+    // GH-6843: the F# the parsed-value frames write under the 7.0 defaults (Static), and the C# Wolverine writes for the
+    // same F# endpoints at runtime (Dynamic), answer alike
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task parsed_query_string_header_and_route_values(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+        HttpSink.reset();
+
+        var id = Guid.NewGuid();
+        var bound = await host.Scenario(x =>
+        {
+            x.Get.Url($"/fsharp/parsed/{id}?page=2&size=5&shade=dark");
+            x.WithRequestHeader("x-count", "3");
+        });
+        (await bound.ReadAsTextAsync()).ShouldBe($"{id}|2|5|Dark|3");
+
+        // Missing values bind the default, and null for a nullable
+        var missing = await host.Scenario(x => x.Get.Url($"/fsharp/parsed/{id}"));
+        (await missing.ReadAsTextAsync()).ShouldBe($"{id}|0|none|Light|0");
+
+        HttpSink.reset();
+
+        // A present value that does not parse stops the request with a 400 naming it
+        await host.Scenario(x =>
+        {
+            x.Get.Url($"/fsharp/parsed/{id}?page=abc");
+            x.StatusCodeShouldBe(400);
+            x.ContentTypeShouldBe("application/problem+json");
+        });
+        await host.Scenario(x =>
+        {
+            x.Get.Url($"/fsharp/parsed/{id}?size=abc");
+            x.StatusCodeShouldBe(400);
+        });
+        await host.Scenario(x =>
+        {
+            x.Get.Url($"/fsharp/parsed/{id}?shade=purple");
+            x.StatusCodeShouldBe(400);
+        });
+        await host.Scenario(x =>
+        {
+            x.Get.Url($"/fsharp/parsed/{id}");
+            x.WithRequestHeader("x-count", "abc");
+            x.StatusCodeShouldBe(400);
+        });
+        await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/parsed/not-a-guid");
+            x.StatusCodeShouldBe(404);
+        });
+
+        HttpSink.all().ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task optional_nullable_route_value(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+
+        (await (await host.Scenario(x => x.Get.Url("/fsharp/optional/7"))).ReadAsTextAsync()).ShouldBe("7");
+        (await (await host.Scenario(x => x.Get.Url("/fsharp/optional"))).ReadAsTextAsync()).ShouldBe("none");
+
+        HttpSink.reset();
+        await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/optional/abc");
+            x.StatusCodeShouldBe(404);
+        });
+        HttpSink.all().ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task climutable_record_as_parameters(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+
+        var bound = await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/search?term=boots&page=3");
+            x.WithRequestHeader("x-region", "emea");
+        });
+        (await bound.ReadAsTextAsync()).ShouldBe("boots|3|emea");
+
+        HttpSink.reset();
+        await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/search?term=boots&page=three");
+            x.StatusCodeShouldBe(400);
+        });
+        HttpSink.all().ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task climutable_record_from_query(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+
+        (await (await host.Scenario(x => x.Get.Url("/fsharp/paging?page=2&size=25"))).ReadAsTextAsync())
+            .ShouldBe("2|25");
+
+        HttpSink.reset();
+        await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/paging?page=2&size=lots");
+            x.StatusCodeShouldBe(400);
+        });
+        HttpSink.all().ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(TypeLoadMode.Static)]
+    [InlineData(TypeLoadMode.Dynamic)]
+    public async Task settable_properties_of_an_as_parameters_class(TypeLoadMode mode)
+    {
+        await using var host = await hostFor(mode);
+
+        (await (await host.Scenario(x => x.Get.Url("/fsharp/filter?limit=5&ids=1&ids=2"))).ReadAsTextAsync())
+            .ShouldBe("5|1,2");
+
+        // A missing value keeps the property's initializer
+        (await (await host.Scenario(x => x.Get.Url("/fsharp/filter"))).ReadAsTextAsync()).ShouldBe("10|");
+
+        HttpSink.reset();
+        await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/filter?limit=many");
+            x.StatusCodeShouldBe(400);
+        });
+        await host.Scenario(x =>
+        {
+            x.Get.Url("/fsharp/filter?ids=1&ids=two");
+            x.StatusCodeShouldBe(400);
+        });
+        HttpSink.all().ShouldBeEmpty();
+    }
+
     /// <summary>
     ///     Generation gate: regenerate the app's Internal/Generated F# exactly as <c>codegen write --language fsharp</c>
     ///     does, then <c>dotnet build</c> the app, so the committed code cannot drift from what the frames emit.

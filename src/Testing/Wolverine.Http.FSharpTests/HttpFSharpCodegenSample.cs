@@ -148,13 +148,24 @@ public static class HttpFSharpCodegenSample
             EnableRelayOfUserName = true
         }, container)
         {
-            RejectUnparseableQueryValues = true
+            RejectUnparseableQueryValues = true,
+            RejectUnparseableHeaderValues = true
         };
 
         var strictQueryCollectionChains = new[]
         {
             HttpChain.ChainFor<StrictQueryCollectionEndpoints>(x => x.Ids(null!), strictGraph),
             HttpChain.ChainFor<StrictQueryCollectionEndpoints>(x => x.Mixed(null!, null!, null!), strictGraph)
+        };
+
+        // GH-6843: scalar query string, header and route values under strict binding -- nullable, enum and optional
+        // values, and the same as properties of [AsParameters] and [FromQuery] types, which bind nested
+        var strictScalarChains = new[]
+        {
+            HttpChain.ChainFor<StrictScalarEndpoints>(x => x.Scalars(default, 0, null, default, 0, null), strictGraph),
+            HttpChain.ChainFor<StrictScalarEndpoints>(x => x.Optional(null), strictGraph),
+            HttpChain.ChainFor<StrictScalarEndpoints>(x => x.Parameters(null!), strictGraph),
+            HttpChain.ChainFor<StrictScalarEndpoints>(x => x.Query(null!), strictGraph)
         };
 
         // GH-6320: binding names that are not identifiers, or hold characters a string literal has to escape
@@ -191,7 +202,8 @@ public static class HttpFSharpCodegenSample
             pagedChain, resultChain, deleteChain, publishChain, filterChain, uploadChain, dedupChain,
             dedupWithoutBodyChain, onceChain, onceQuietlyChain, thingIdChain, thingCodeChain, authedChain,
             routePatternChain
-        }.Concat(queryCollectionChains).Concat(strictQueryCollectionChains).Concat(bindingNameChains)
+        }.Concat(queryCollectionChains).Concat(strictQueryCollectionChains).Concat(strictScalarChains)
+            .Concat(bindingNameChains)
             .Concat(middlewareChains).ToArray();
 
         // TagHttpHandlerFrame.GenerateFSharpCode — applied to all chains via TagHttpHandlerPolicy.
@@ -224,7 +236,7 @@ public static class HttpFSharpCodegenSample
         var allEndpointTypes = new[]
         {
             typeof(ThingEndpoints), typeof(AuthedEndpoints), typeof(QueryCollectionEndpoints),
-            typeof(StrictQueryCollectionEndpoints), typeof(BindingNameEndpoints), typeof(RoutePatternEndpoints),
+            typeof(StrictQueryCollectionEndpoints), typeof(StrictScalarEndpoints), typeof(BindingNameEndpoints), typeof(RoutePatternEndpoints),
             typeof(ProblemDetailsEndpoints), typeof(SimpleValidationEndpoints), typeof(RequirementResultEndpoints),
             typeof(IResultMiddlewareEndpoints), typeof(StatusCodeEndpoints)
         };

@@ -98,6 +98,18 @@ internal class QueueInboxMarkFrame : SyncFrame
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6841. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_context != null)
+        {
+            writer.WriteComment("Mark the incoming envelope Handled in the same RavenDb save as the handler's work");
+            writer.Write(SaveChangesFrame.FSharpQueueInboxMark(_context, _session!));
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>
@@ -135,6 +147,21 @@ internal class SagaSaveChangesFrame : AsyncFrame
         SaveChangesFrame.WriteSave(writer, _session!, _context, _cancellation!);
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6841. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_context != null)
+        {
+            writer.WriteComment("Mark the incoming envelope Handled in the same RavenDb save as the saga");
+            writer.Write(SaveChangesFrame.FSharpQueueInboxMark(_context, _session!));
+        }
+
+        writer.WriteComment("Commit all pending changes");
+        SaveChangesFrame.WriteFSharpSave(method, writer, _session!, _context, _cancellation!);
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 }
 
@@ -178,5 +205,33 @@ internal sealed class SaveChangesFrame : AsyncFrame, ICommitFrame
 
         writer.Write(
             $"await {typeof(RavenDbInboxMarking).FullNameInCode()}.{nameof(RavenDbInboxMarking.SaveChangesAsync)}({session.Usage}, {context.Usage}, {cancellation.Usage}).ConfigureAwait(false);");
+    }
+
+    /// <summary>GH-6841. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Commit any outstanding RavenDb changes");
+        WriteFSharpSave(method, writer, _session!, _context, _cancellation!);
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
+    /// <summary>
+    /// GH-6841. The F# form of <see cref="WriteSave" />, through the same handled-elsewhere fence
+    /// (<see cref="RavenDbInboxMarking.SaveChangesAsync" />) when there is a message context
+    /// </summary>
+    internal static void WriteFSharpSave(GeneratedMethod method, ISourceWriter writer, Variable session,
+        Variable? context, Variable cancellation)
+    {
+        var call = context == null
+            ? $"{session.FSharpUsage}.{nameof(IAsyncDocumentSession.SaveChangesAsync)}({cancellation.FSharpUsage})"
+            : $"{typeof(RavenDbInboxMarking).FSharpName()}.{nameof(RavenDbInboxMarking.SaveChangesAsync)}({session.FSharpUsage}, {context.FSharpUsage}, {cancellation.FSharpUsage})";
+
+        writer.Write(RavenDbFSharp.Await(method, call));
+    }
+
+    internal static string FSharpQueueInboxMark(Variable context, Variable session)
+    {
+        return
+            $"{typeof(RavenDbInboxMarking).FSharpName()}.{nameof(RavenDbInboxMarking.QueueInboxMark)}({context.FSharpUsage}, {session.FSharpUsage})";
     }
 }

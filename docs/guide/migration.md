@@ -337,14 +337,14 @@ of the table above that name `WolverineHttpOptions`, `PushReceiverOptions` or Fl
 - **Strict query string binding.** A query string value that is present but cannot be parsed, such as `?page=abc` on an
   `int page` parameter, now answers 400 with a ProblemDetails naming the parameter, as MVC and minimal APIs do. In 6.x it
   bound the parameter's default value and the request went ahead. A missing value still binds the default in both
-  modes. See [query string binding](/guide/http/querystring). F# code generation does not support strict binding yet,
-  so an application that pre-generates F# code for an endpoint with a parsed query string parameter has to set
-  `RejectUnparseableQueryValues = false`.
+  modes. See [query string binding](/guide/http/querystring). Before 7.3, F# code generation did not support strict
+  binding, so an application that pre-generated F# code for an endpoint with a parsed query string parameter had to set
+  `RejectUnparseableQueryValues = false`. From 7.3 the generated F# answers 400 the same way.
 - **Strict header binding.** A `[FromHeader]` value that is present but cannot be parsed, such as `x-count: abc` on
   an `int` parameter, now answers 400 with a ProblemDetails naming the header, matching query string binding. In 6.x it
   bound the parameter's default value. A missing header still binds the default, and `string` headers are never
-  rejected. F# code generation does not support it yet, so an application that pre-generates F# code for an endpoint
-  with a parsed header parameter has to set `RejectUnparseableHeaderValues = false`. See [headers](/guide/http/headers).
+  rejected. Before 7.3, an application that pre-generated F# code for an endpoint with a parsed header parameter had to
+  set `RejectUnparseableHeaderValues = false`; from 7.3 the generated F# answers 400 too. See [headers](/guide/http/headers).
 - **A JSON `null` body is refused.** A non-nullable body parameter, or a non-nullable `[FromBody]` member of an
   `[AsParameters]` type, sent as the JSON literal `null` now answers 400 (422 from 7.2) with ProblemDetails, as an empty body already
   did and as minimal APIs and MVC do. In 6.x the endpoint ran with a null body, and the validation middleware threw on

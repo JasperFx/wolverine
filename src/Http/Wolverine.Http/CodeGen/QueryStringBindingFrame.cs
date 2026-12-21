@@ -88,12 +88,8 @@ internal class QueryStringBindingFrame : SyncFrame
     {
         Variable = new Variable(queryType, this);
 
-        var constructors = queryType.GetConstructors();
-        if (constructors.Length > 1)
-            throw new InvalidHttpBindingException(
-                $"Wolverine can only bind a query string to a type with only one public constructor. {queryType.FullNameInCode()} has multiple constructors");
-
-        _constructor = constructors.Single();
+        // GH-6843: a [<CLIMutable>] F# record binds through its record constructor
+        _constructor = BindingConstructor.For(queryType);
         foreach (var parameter in _constructor.GetParameters())
         {
             var queryStringVariable = chain.TryFindOrCreateQuerystringValue(parameter);
@@ -151,34 +147,19 @@ internal class QueryStringBindingFrame : SyncFrame
     {
         writer.WriteComment("Binding QueryString values to the argument marked with [FromQuery]");
 
-        string constructionExpr;
-        if (Variable.VariableType.IsFSharpRecord())
+        // A record expression for an F# record, a constructor call otherwise, with a type annotation because F#
+        // record type inference can pick the wrong record when field names are ambiguous across opened namespaces
+        writer.Write(BindingConstructor.FSharpConstruction(Variable, _constructor, _parameters));
+
+        // GH-6843: the settable properties bind nested, so one that answers 400 for an unparseable value writes the
+        // rest of the method in its else branch (F# has no early return)
+        var rest = FSharpInlineFrames.NextOf(this);
+        foreach (var frame in _props.OfType<Frame>().Reverse())
         {
-            // F# records cannot be constructed with positional constructor syntax from F# code.
-            // Build record expression: { Field1 = val1; Field2 = val2; ... }
-            // Constructor parameter names are camelCase; capitalize first letter for the field name.
-            var ctorParams = _constructor.GetParameters();
-            var fields = ctorParams
-                .Zip(_parameters, (p, v) => $"{char.ToUpperInvariant(p.Name![0])}{p.Name[1..]} = {v.FSharpUsage}")
-                .Join("; ");
-            constructionExpr = $"{{ {fields} }}";
-        }
-        else
-        {
-            var arguments = _parameters.Select(x => x.FSharpUsage).Join(", ");
-            constructionExpr = $"{Variable.VariableType.FSharpName()}({arguments})";
+            rest = FSharpInlineFrames.Through(frame, rest);
         }
 
-        // F# record type inference can pick the wrong record when field names are ambiguous across
-        // opened namespaces. Emit an explicit type annotation to disambiguate.
-        writer.Write($"let {Variable.Usage} : {Variable.VariableType.FSharpName()} = {constructionExpr}");
-
-        foreach (var frame in _props.OfType<Frame>())
-        {
-            frame.GenerateFSharpCode(method, writer);
-        }
-
-        Next?.GenerateFSharpCode(method, writer);
+        rest(method, writer);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)

@@ -95,11 +95,8 @@ internal class ParsedArrayQueryStringValue : SyncFrame, IReadHttpFrame
             return;
         }
 
-        if (_rejectUnparseableValue && Mode == AssignMode.WriteToProperty)
-        {
-            throw new NotSupportedException(StrictQueryBinding.FSharpStrictPropertyBindingNotSupported);
-        }
-
+        // GH-6843: a property of a [FromQuery] or [AsParameters] type binds nested inside its parent, which gives
+        // this frame a Next to write in the else branch of the strict rejection
         var list = $"{Variable.Usage}_List";
         var value = $"{Variable.Usage}Value";
         var rejected = _rejectUnparseableValue ? $"{Variable.Usage}_Unparseable" : null;

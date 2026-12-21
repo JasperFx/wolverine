@@ -154,13 +154,6 @@ internal class ReadHttpFrame : SyncFrame, IReadHttpFrame
 
     public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
     {
-        // F# emit covers binding to a method argument. Property binding (AsParameters) is deferred.
-        if (Mode != AssignMode.WriteToVariable)
-        {
-            throw new NotSupportedException(
-                "F# code generation for ReadHttpFrame supports method-argument binding only (not property/AsParameters binding) yet.");
-        }
-
         if (_rawType == typeof(string))
         {
             writeStringValueFSharp(method, writer);
@@ -171,15 +164,26 @@ internal class ReadHttpFrame : SyncFrame, IReadHttpFrame
         }
     }
 
+    // GH-6843: the bound value goes to a new local, or to the property of the [FromQuery] or [AsParameters] type
+    // that absorbed this frame
+    private string fsharpAssignment(string expression)
+    {
+        return Mode == AssignMode.WriteToVariable
+            ? $"{Variable.FSharpAssignmentUsage} = {expression}"
+            : $"{_property} <- {expression}";
+    }
+
+    private string fsharpTarget => Mode == AssignMode.WriteToVariable ? Variable.Usage : _property!;
+
     private void writeStringValueFSharp(GeneratedMethod method, ISourceWriter writer)
     {
-        writer.Write($"{Variable.FSharpAssignmentUsage} = {fsharpRawValueSource()}");
+        writer.Write(fsharpAssignment(fsharpRawValueSource()));
 
         if (_source == BindingSource.RouteValue && !_isOptional)
         {
             // A missing required route value 404s and aborts. F# has no early return, so the rest of
             // the chain renders inside the else branch.
-            writer.Write($"BLOCK:if isNull {Variable.Usage} then");
+            writer.Write($"BLOCK:if isNull ({fsharpTarget}) then");
             writeStatusAbort(method, writer);
             writer.FinishBlock();
             writer.Write("BLOCK:else");
@@ -194,28 +198,10 @@ internal class ReadHttpFrame : SyncFrame, IReadHttpFrame
 
     private void writeParsedValueFSharp(GeneratedMethod method, ISourceWriter writer)
     {
-        if (_rejectUnparseableValue)
-        {
-            throw new NotSupportedException(
-                "F# code generation does not yet support strict query string or header binding (WolverineHttpOptions.RejectUnparseableQueryValues / RejectUnparseableHeaderValues). Both are true by default from Wolverine 7.0, so set RejectUnparseableQueryValues (or RejectUnparseableHeaderValues) to false to generate F# code for an endpoint that binds a parsed query string (or header) value.");
-        }
-
-        if (_isNullable || _isOptional)
-        {
-            throw new NotSupportedException(
-                $"F# code generation does not yet support nullable/optional parsed binding ({_rawType.FullNameInCode()}).");
-        }
-
-        if (_rawType.IsEnum)
-        {
-            throw new NotSupportedException(
-                $"F# code generation does not yet support enum binding ({_rawType.FullNameInCode()}).");
-        }
-
         var raw = $"{Variable.Usage}_rawValue";
         writer.Write($"let {raw} = {fsharpRawValueSource()}");
 
-        if (_source == BindingSource.RouteValue)
+        if (_source == BindingSource.RouteValue && !_isNullable && !_isOptional && Mode == AssignMode.WriteToVariable)
         {
             // Required route value: null or parse-failure 404s + aborts; success binds the variable and
             // renders the rest of the chain in the success match arm (no F# early return).
@@ -232,14 +218,84 @@ internal class ReadHttpFrame : SyncFrame, IReadHttpFrame
             writer.FinishBlock();
             writer.FinishBlock(); // match
             writer.FinishBlock(); // else
+            return;
+        }
+
+        // GH-6843: the (bool * T) the TryParse returns, read with fst/snd rather than a tuple pattern, since a
+        // pattern identifier taken from a capitalized property name is warning FS0049
+        var parsed = $"{Variable.Usage}_parsed";
+        writer.Write($"let {parsed} = {fsharpTryParse(raw)}");
+
+        var reject = fsharpRejection(raw, parsed);
+        if (reject == null)
+        {
+            // Lenient query, form or header binding: bind the parsed value or the default, then continue
+            writeParsedAssignmentFSharp(writer, parsed);
+            Next?.GenerateFSharpCode(method, writer);
+            return;
+        }
+
+        writer.Write($"BLOCK:if {reject.Value.Condition} then");
+        reject.Value.WriteAction(method, writer);
+        writer.FinishBlock();
+        writer.Write("BLOCK:else");
+        writeParsedAssignmentFSharp(writer, parsed);
+        WriteNextOrUnit(method, writer);
+        writer.FinishBlock();
+    }
+
+    private void writeParsedAssignmentFSharp(ISourceWriter writer, string parsed)
+    {
+        var typeName = _rawType.FSharpName();
+        var value = _isNullable ? $"System.Nullable<{typeName}>(snd {parsed})" : $"snd {parsed}";
+
+        if (Mode == AssignMode.WriteToVariable)
+        {
+            var missing = _isNullable ? $"System.Nullable<{typeName}>()" : $"Unchecked.defaultof<{typeName}>";
+            writer.Write($"{Variable.FSharpAssignmentUsage} = if fst {parsed} then {value} else {missing}");
         }
         else
         {
-            // Query/form/header: bind the parsed value, or the default when parsing fails, then continue.
-            writer.Write(
-                $"{Variable.FSharpAssignmentUsage} = match {fsharpTryParse(raw)} with | true, v -> v | _ -> Unchecked.defaultof<{_rawType.FSharpName()}>");
-            Next?.GenerateFSharpCode(method, writer);
+            // As in C#, a property keeps its initializer unless the value parses
+            writer.Write($"if fst {parsed} then {_property} <- {value}");
         }
+    }
+
+    /// <summary>
+    ///     When a present value that does not parse stops the request: strict query string and header binding
+    ///     (GH-3372) answers 400 with a ProblemDetails, and an optional or nullable route value answers 404
+    /// </summary>
+    private (string Condition, Action<GeneratedMethod, ISourceWriter> WriteAction)? fsharpRejection(string raw,
+        string parsed)
+    {
+        if (_rejectUnparseableValue)
+        {
+            var writeProblem = _source == BindingSource.Header
+                ? nameof(HttpHandler.WriteHeaderValueParsingProblem)
+                : nameof(HttpHandler.WriteQueryValueParsingProblem);
+            var problem =
+                $"{typeof(HttpHandler).FSharpName()}.{writeProblem}(httpContext, {keyLiteral}, {raw}, \"{_rawType.FullNameInCode()}\")";
+
+            return ($"not (fst {parsed}) && not (System.String.IsNullOrEmpty({raw}))", (method, writer) =>
+            {
+                // Inside a task { } body the write is awaited. When the body is a bare trailing Task expression
+                // (AsyncMode.ReturnFromLastNode), every branch must itself be a Task, and this one is the write's
+                writer.Write(method.AsyncMode == AsyncMode.AsyncTask ? $"do! {problem}" : problem);
+            });
+        }
+
+        if (_source == BindingSource.RouteValue)
+        {
+            // A required route value 404s when it is missing too; an optional or nullable one only when it is
+            // present and does not parse
+            var condition = _isNullable || _isOptional
+                ? $"not (fst {parsed}) && not (System.String.IsNullOrWhiteSpace({raw}))"
+                : $"not (fst {parsed})";
+
+            return (condition, (method, writer) => writeStatusAbort(method, writer));
+        }
+
+        return null;
     }
 
     private void WriteNextOrUnit(GeneratedMethod method, ISourceWriter writer)
