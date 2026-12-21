@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Wolverine.Configuration;
 using Wolverine.Logging;
 using Wolverine.Runtime;
+using Wolverine.Runtime.WorkerQueues;
 using Wolverine.Transports;
 
 namespace Wolverine.Persistence.Durability;
@@ -159,6 +160,12 @@ public class ListenerInboxRecovery
                 envelope.Store ??= store;
             }
 
+            // GH-6805. Read BEFORE the claim. The claim only takes rows still Incoming, and an execution here marks its
+            // row handled before it stops counting as in flight, so a message that finishes between this read and the
+            // claim is not claimed at all. Read after the claim instead, it could be claimed, then finish, then be
+            // missed here and queued a second time.
+            var inFlight = InFlightEnvelopes.Find(_runtime, destination, page);
+
             // Claim each page before enqueueing it, so the next page query (owner 0 only) never returns
             // the same row and no other sweep can take it in the meantime.
             var claimed = await store.TryClaimIncomingAsync(_runtime.DurabilitySettings.AssignedNodeNumber, page);
@@ -168,7 +175,18 @@ public class ListenerInboxRecovery
                 break;
             }
 
-            batch.AddRange(claimed);
+            // GH-6805. This node was taken for dead while it kept working, and the orphan sweep handed back rows it is
+            // still running. They stay claimed by this node, as they were before the sweep, and the copy already in
+            // memory finishes them. Queueing them again would run each one twice here
+            var toEnqueue = InFlightEnvelopes.Without(claimed, inFlight, out var skipped);
+            if (skipped > 0)
+            {
+                _logger.LogDebug(
+                    "Skipped {Count} recovered messages for single node listener {Listener} that are still in flight on this node",
+                    skipped, destination);
+            }
+
+            batch.AddRange(toEnqueue);
 
             if (page.Count < pageSize)
             {

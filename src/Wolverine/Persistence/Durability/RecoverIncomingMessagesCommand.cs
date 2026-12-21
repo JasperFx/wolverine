@@ -37,12 +37,12 @@ public class RecoverIncomingMessagesCommand : IAgentCommand
         var lanes = DestinationRecovery.LanesFor(runtime);
         if (lanes == null)
         {
-            await recoverAsync(null, cancellationToken);
+            await recoverAsync(runtime, null, cancellationToken);
             return AgentCommands.Empty;
         }
 
         if (!lanes.TryStart(RecoveryDirection.Incoming, _count.Destination,
-                () => recoverAsync(lanes, _settings.Cancellation)))
+                () => recoverAsync(runtime, lanes, _settings.Cancellation)))
         {
             _logger.LogDebug(
                 "Inbox recovery for {Destination} is still running from an earlier pass, which goes on with this one when it finishes",
@@ -52,12 +52,13 @@ public class RecoverIncomingMessagesCommand : IAgentCommand
         return AgentCommands.Empty;
     }
 
-    private Task recoverAsync(RecoveryLanes? lanes, CancellationToken token)
+    private Task recoverAsync(IWolverineRuntime runtime, RecoveryLanes? lanes, CancellationToken token)
     {
+        // GH-6805. The runtime, so that envelopes still in flight on this node are claimed but not queued twice
         return DestinationRecovery.RecoverIncomingAsync(_store, _count.Destination, _circuit, _count.Count,
             _settings.InboxRecoveryMaxPagesPerPass,
             remaining => DeterminePageSize(_circuit, _count with { Count = remaining }, _settings), _settings, _logger,
-            lanes, token);
+            lanes, token, runtime);
     }
 
     public virtual int DeterminePageSize(IListenerCircuit listener, IncomingCount count,

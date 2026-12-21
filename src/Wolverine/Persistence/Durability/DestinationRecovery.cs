@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Wolverine.Logging;
 using Wolverine.Persistence.Durability.ScheduledMessageManagement;
 using Wolverine.Runtime;
+using Wolverine.Runtime.WorkerQueues;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
 
@@ -71,9 +72,13 @@ internal static class DestinationRecovery
     /// and CosmosDB
     /// </param>
     /// <param name="pageSizeFor">The size of the next page, given how many envelopes are left to recover</param>
+    /// <param name="runtime">
+    /// GH-6805. The runtime whose receivers are asked which recovered envelopes are still in flight on this node, so
+    /// they are claimed but not queued a second time. Null skips that check
+    /// </param>
     public static async Task<RecoveryDrainResult> RecoverIncomingAsync(IMessageStore store, Uri destination,
         IListenerCircuit circuit, int? maxCount, int? maxPages, Func<int, int> pageSizeFor, DurabilitySettings settings,
-        ILogger logger, RecoveryLanes? lanes, CancellationToken token)
+        ILogger logger, RecoveryLanes? lanes, CancellationToken token, IWolverineRuntime? runtime = null)
     {
         var remaining = maxCount;
 
@@ -94,9 +99,9 @@ internal static class DestinationRecovery
                 var pageSize = pageSizeFor(left());
                 if (pageSize <= 0) return RecoveryPage.Halt(0, 0);
 
-                var (loaded, claimed) = lanes == null
-                    ? await claimIncomingAsync(store, destination, pageSize, settings).ConfigureAwait(false)
-                    : await lanes.ClaimAsync(() => claimIncomingAsync(store, destination, pageSize, settings), t)
+                var (loaded, claimed, inFlight) = lanes == null
+                    ? await claimIncomingAsync(store, destination, pageSize, settings, runtime).ConfigureAwait(false)
+                    : await lanes.ClaimAsync(() => claimIncomingAsync(store, destination, pageSize, settings, runtime), t)
                         .ConfigureAwait(false);
 
                 if (loaded == 0) return new RecoveryPage(pageSize, 0);
@@ -104,14 +109,28 @@ internal static class DestinationRecovery
                 // Another recovery pass claimed these candidates first. It owns the enqueue now
                 if (claimed.Count == 0) return RecoveryPage.Halt(pageSize, loaded);
 
-                if (!await admitAsync(store, destination, circuit, claimed, logger, t).ConfigureAwait(false))
+                // GH-6805. This node was taken for dead while it kept working, and the orphan sweep handed back rows it is
+                // still running. They stay claimed by this node, as they were before the sweep, and the copy already in
+                // memory finishes them. Queueing them again would run each one twice here
+                var toEnqueue = InFlightEnvelopes.Without(claimed, inFlight, out var skipped);
+                if (skipped > 0)
+                {
+                    logger.LogDebug(
+                        "Skipped {Count} recovered messages for listener {Listener} that are still in flight on this node",
+                        skipped, destination);
+                }
+
+                if (!await admitAsync(store, destination, circuit, toEnqueue, logger, t).ConfigureAwait(false))
                 {
                     return RecoveryPage.Halt(pageSize, loaded);
                 }
 
-                logger.RecoveredIncoming(claimed);
-                logger.LogInformation("Successfully recovered {Count} messages from the inbox for listener {Listener}",
-                    claimed.Count, destination);
+                if (toEnqueue.Count > 0)
+                {
+                    logger.RecoveredIncoming(toEnqueue);
+                    logger.LogInformation("Successfully recovered {Count} messages from the inbox for listener {Listener}",
+                        toEnqueue.Count, destination);
+                }
 
                 // By the page size, as before: the count the poll saw bounds the pass, and a row lost to another node
                 // is that node's to deliver
@@ -136,8 +155,8 @@ internal static class DestinationRecovery
         return result;
     }
 
-    private static async Task<(int Loaded, IReadOnlyList<Envelope> Claimed)> claimIncomingAsync(IMessageStore store,
-        Uri destination, int pageSize, DurabilitySettings settings)
+    private static async Task<(int Loaded, IReadOnlyList<Envelope> Claimed, HashSet<Guid>? InFlight)> claimIncomingAsync(
+        IMessageStore store, Uri destination, int pageSize, DurabilitySettings settings, IWolverineRuntime? runtime)
     {
         var candidates = await store.LoadPageOfGloballyOwnedIncomingAsync(destination, pageSize).ConfigureAwait(false);
 
@@ -151,10 +170,16 @@ internal static class DestinationRecovery
             envelope.Store ??= store;
         }
 
-        if (candidates.Count == 0) return (0, []);
+        if (candidates.Count == 0) return (0, [], null);
+
+        // GH-6805. Read BEFORE the claim. The claim only takes rows still Incoming, and an execution here marks its row
+        // handled before it stops counting as in flight, so a message that finishes between this read and the claim is
+        // not claimed at all. Read after the claim instead, it could be claimed, then finish, then be missed and queued
+        // a second time
+        var inFlight = InFlightEnvelopes.Find(runtime, destination, candidates);
 
         var claimed = await store.TryClaimIncomingAsync(settings.AssignedNodeNumber, candidates).ConfigureAwait(false);
-        return (candidates.Count, claimed);
+        return (candidates.Count, claimed, inFlight);
     }
 
     // One envelope at a time, so that a failure or a stop part way through releases only what the listener never took.

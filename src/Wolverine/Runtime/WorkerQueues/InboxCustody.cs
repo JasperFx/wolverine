@@ -258,6 +258,28 @@ internal sealed class InboxCustody
         }
     }
 
+    /// <summary>
+    /// GH-6805. Add to <paramref name="inFlight" /> the id of every envelope held here whose id is among
+    /// <paramref name="candidates" />. A batch member whose batch has already cleared its InBatch flag is left out:
+    /// that batch is finished with it, so its row is no longer this receiver's to keep.
+    /// </summary>
+    /// <param name="batchMembersOnly">
+    /// Leave out what is only queued or running here: the receiver's execution block has faulted or finished
+    /// </param>
+    public void CollectHeld(HashSet<Guid> candidates, HashSet<Guid> inFlight, bool batchMembersOnly = false)
+    {
+        lock (_gate)
+        {
+            if (_held.Count == 0) return;
+
+            foreach (var (envelope, holding) in _held)
+            {
+                if (holding.IsBatchMember ? !envelope.InBatch : batchMembersOnly) continue;
+                if (candidates.Contains(envelope.Id)) inFlight.Add(envelope.Id);
+            }
+        }
+    }
+
     public int Count
     {
         get
