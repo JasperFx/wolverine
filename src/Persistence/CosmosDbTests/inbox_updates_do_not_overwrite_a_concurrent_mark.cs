@@ -52,7 +52,7 @@ public class inbox_updates_do_not_overwrite_a_concurrent_mark : IAsyncLifetime
         envelope.OwnerId = 3;
         await _fixture.BuildMessageStore().Inbox.StoreIncomingAsync(envelope);
 
-        theInterceptor.Watch(envelope, theStore.IncomingPartitionKeyFor(envelope));
+        theInterceptor.Watch(theStore.IdentityFor(envelope), theStore.IncomingPartitionKeyFor(envelope));
         return envelope;
     }
 
@@ -111,16 +111,16 @@ internal class MarkHandledBeforeTheFirstReplace(AppFixture fixture) : RequestHan
 
     public bool Interfered { get; private set; }
 
-    public void Watch(Envelope envelope, string partitionKey)
+    public void Watch(string id, string partitionKey)
     {
-        _id = envelope.Id.ToString();
+        _id = id;
         _partitionKey = partitionKey;
     }
 
     public override async Task<ResponseMessage> SendAsync(RequestMessage request, CancellationToken cancellationToken)
     {
         if (!Interfered && _id != null && request.Method == HttpMethod.Put &&
-            request.RequestUri.OriginalString.EndsWith("/docs/" + _id, StringComparison.Ordinal))
+            request.RequestUri?.OriginalString.EndsWith("/docs/" + Uri.EscapeDataString(_id), StringComparison.Ordinal) == true)
         {
             Interfered = true;
 
