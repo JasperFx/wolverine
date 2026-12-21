@@ -13,6 +13,8 @@
         <ProjectReference Include="..\Http\Wolverine.Http\Wolverine.Http.csproj"/>
         <ProjectReference Include="..\Http\Wolverine.Http.FluentValidation\Wolverine.Http.FluentValidation.csproj"/>
         <ProjectReference Include="..\Testing\Wolverine.ComplianceTests\Wolverine.ComplianceTests.csproj"/>
+        <!-- GH-6809: the leased claim against a real deduplication store, on a file that needs no container -->
+        <ProjectReference Include="..\Persistence\Wolverine.Sqlite\Wolverine.Sqlite.csproj"/>
         <ProjectReference Include="..\Extensions\Wolverine.FluentValidation\Wolverine.FluentValidation.csproj"/>
         <ProjectReference Include="..\Extensions\Wolverine.FluentValidation.Grpc\Wolverine.FluentValidation.Grpc.csproj"/>
     </ItemGroup>
@@ -44,6 +46,7 @@
             <PrivateAssets>all</PrivateAssets>
         </PackageReference>
         <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing"/>
+        <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing"/>
         <PackageReference Include="Microsoft.NET.Test.Sdk"/>
         <PackageReference Include="protobuf-net.Grpc"/>
         <PackageReference Include="protobuf-net.Grpc.AspNetCore"/>
@@ -71,6 +74,7 @@
         <Protobuf Include="GrpcClientStreaming\Protos\grpc_client_stream_test.proto" GrpcServices="Both"/>
         <Protobuf Include="GrpcMiddlewareScoping\Protos\middleware_scoping_test.proto" GrpcServices="Both"/>
         <Protobuf Include="GrpcValidateConvention\Protos\grpc_validate_test.proto" GrpcServices="Both"/>
+        <Protobuf Include="GrpcEntryPoints\Protos\grpc_entry_points_test.proto" GrpcServices="Both"/>
         <Protobuf Include="ParameterAttributes\Protos\grpc_parameter_attributes_test.proto" GrpcServices="Both"/>
     </ItemGroup>
 

@@ -72,6 +72,10 @@ public class IncomingMessage
         envelope.Status = Status;
         envelope.Attempts = Attempts;
         envelope.ScheduledTime = ExecutionTime;
+
+        // GH-6754 / GH-6755: how long a Handled document is kept, which the admin reads reported as null
+        if (KeepUntil.HasValue) envelope.KeepUntil = KeepUntil;
+
         return envelope;
     }
 }

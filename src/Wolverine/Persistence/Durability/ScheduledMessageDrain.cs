@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Wolverine.Runtime;
 using Wolverine.Transports;
@@ -31,51 +30,48 @@ internal readonly record struct ScheduledBatch(int Fetched, IReadOnlyList<Envelo
 ///         <item>cancellation</item>
 ///     </list>
 ///     Each batch takes the scheduled job lock in its own short transaction, so no lock or transaction is held across
-///     batches (GH-3664)
+///     batches (GH-3664). GH-6779: the loop is the shared <see cref="RecoveryDrain" /> that outbox and inbox recovery
+///     use too, told not to wait for room
 /// </summary>
 internal static class ScheduledMessageDrain
 {
     public static async Task DrainAsync(IWolverineRuntime runtime, DurabilitySettings settings, int batchSize,
         ILogger logger, Func<CancellationToken, Task<ScheduledBatch>> pollOneBatchAsync, CancellationToken token)
     {
-        var maxBatches = Math.Max(1, settings.ScheduledJobMaxBatchesPerPoll);
-        var budget = settings.ScheduledJobPollingTime;
-        var started = Stopwatch.GetTimestamp();
+        // GH-6779. The shared recovery drain, without waiting for room: a full local queue ends the poll at once
         var promoted = 0;
+        IReadOnlyList<Envelope> lastPromoted = [];
+        Uri? full = null;
 
-        for (var i = 1; i <= maxBatches; i++)
-        {
-            if (token.IsCancellationRequested) return;
-
-            var batch = await pollOneBatchAsync(token).ConfigureAwait(false);
-            promoted += batch.Promoted.Count;
-
-            // A short batch means nothing due is left
-            if (batch.Fetched < batchSize || batch.Fetched == 0) return;
-
-            if (i == maxBatches)
+        var result = await RecoveryDrain.RunAsync(async t =>
             {
+                var batch = await pollOneBatchAsync(t).ConfigureAwait(false);
+                promoted += batch.Promoted.Count;
+                lastPromoted = batch.Promoted;
+                return new RecoveryPage(batchSize, batch.Fetched);
+            }, settings.ScheduledJobMaxBatchesPerPoll, settings.ScheduledJobPollingTime,
+            () => localQueuesHaveRoom(runtime, lastPromoted, out full) ? RecoveryRoom.Available : RecoveryRoom.Full,
+            false, TimeProvider.System, null, token).ConfigureAwait(false);
+
+        switch (result.StoppedBy)
+        {
+            case RecoveryDrainStop.PageCap:
                 logger.LogDebug(
                     "Scheduled job poll stopped after {Batches} batches and {Promoted} promoted messages, the most one poll takes (DurabilitySettings.ScheduledJobMaxBatchesPerPoll). The rest is left for the next poll",
-                    i, promoted);
-                return;
-            }
+                    result.Pages, promoted);
+                break;
 
-            if (Stopwatch.GetElapsedTime(started) >= budget)
-            {
+            case RecoveryDrainStop.Budget:
                 logger.LogDebug(
                     "Scheduled job poll stopped after {Batches} batches and {Promoted} promoted messages because it ran for the scheduled job polling time. The rest is left for the next poll",
-                    i, promoted);
-                return;
-            }
+                    result.Pages, promoted);
+                break;
 
-            if (!localQueuesHaveRoom(runtime, batch.Promoted, out var full))
-            {
+            case RecoveryDrainStop.NoRoom:
                 logger.LogDebug(
                     "Scheduled job poll stopped after {Batches} batches and {Promoted} promoted messages because the listener at {Destination} is full or not accepting messages. The rest is left for the next poll",
-                    i, promoted, full);
-                return;
-            }
+                    result.Pages, promoted, full);
+                break;
         }
     }
 

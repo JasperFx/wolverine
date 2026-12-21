@@ -57,10 +57,20 @@ namespace Wolverine.RDBMS.Deduplication;
 /// its original SQL, and one warning is logged. The answer is cached for the life of the process: after a manual
 /// migration, a restart picks the column up.
 /// </para>
+///
+/// <para>
+/// GH-6809. <b>A leased claim can be taken over once it expires.</b> Through <see cref="ILeasedDeduplicationStore" />,
+/// a gRPC call claims its key with a short expiry and extends it to the window on success. A claim that is already
+/// there is taken over only by a conditional UPDATE keyed on the id AND on its expiry having passed, so two callers
+/// racing for an expired claim cannot both win. Uses only the existing columns, so it needs no migration.
+/// </para>
 /// </summary>
 internal sealed class RdbmsDeduplicationStore : IDeduplicationStore, ITransactionalDeduplicationStore,
-    IEnvelopeAwareDeduplicationStore, IDeduplicationClaimLookup
+    IEnvelopeAwareDeduplicationStore, IDeduplicationClaimLookup, ILeasedDeduplicationStore
 {
+    private readonly string _takeOverExpiredSql;
+    private readonly string _extendSql;
+
     private readonly DbDataSource _dataSource;
     private readonly Func<Exception, bool> _isUniqueConstraintViolation;
     private readonly string _insertSql;
@@ -154,6 +164,14 @@ internal sealed class RdbmsDeduplicationStore : IDeduplicationStore, ITransactio
         }
 
         _deleteExpiredSql = $"delete from {table} where {DatabaseConstants.Expires} <= @now";
+
+        // GH-6809. Keyed by the same column the claim is, so a lease and its extension land on the same row
+        var key = _compareByHash
+            ? $"{DatabaseConstants.DeduplicationHash} = @hash"
+            : $"{DatabaseConstants.DeduplicationId} = @id";
+        _takeOverExpiredSql =
+            $"update {table} set {DatabaseConstants.Expires} = @expires where {key} and {DatabaseConstants.Expires} <= @now";
+        _extendSql = $"update {table} set {DatabaseConstants.Expires} = @expires where {key}";
 
         _insertInTransactionReportsConflicts = conflictClause.IsNotEmpty();
         _insertInTransactionSql = _insertInTransactionReportsConflicts ? $"{_insertSql} {conflictClause}" : _insertSql;
@@ -309,6 +327,41 @@ internal sealed class RdbmsDeduplicationStore : IDeduplicationStore, ITransactio
             : _dataSource.CreateCommand(_existsSql).With("id", deduplicationId);
 
         return Convert.ToInt64(await cmd.ExecuteScalarAsync(cancellation).ConfigureAwait(false)) > 0;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> TryClaimWithLeaseAsync(string deduplicationId, DateTimeOffset leaseExpires,
+        DateTimeOffset utcNow, CancellationToken cancellation = default)
+    {
+        // A fresh claim is the plain INSERT, arbitrated by the primary key
+        if (await TryClaimAsync(deduplicationId, leaseExpires, cancellation).ConfigureAwait(false)) return true;
+
+        // Held already. Ours only if that claim has expired: a lease whose call died, or a window the reaper has not
+        // got to yet. One conditional UPDATE, so of two callers racing for the same expired claim only one matches
+        await using var takeOver = withKey(_dataSource.CreateCommand(_takeOverExpiredSql), deduplicationId)
+            .With("expires", leaseExpires)
+            .With("now", utcNow);
+
+        return await takeOver.ExecuteNonQueryAsync(cancellation).ConfigureAwait(false) > 0;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> ExtendClaimAsync(string deduplicationId, DateTimeOffset expires,
+        CancellationToken cancellation = default)
+    {
+        if (deduplicationId.IsEmpty()) throw new ArgumentNullException(nameof(deduplicationId));
+
+        await using var extend = withKey(_dataSource.CreateCommand(_extendSql), deduplicationId)
+            .With("expires", expires);
+
+        return await extend.ExecuteNonQueryAsync(cancellation).ConfigureAwait(false) > 0;
+    }
+
+    private DbCommand withKey(DbCommand command, string deduplicationId)
+    {
+        return _compareByHash
+            ? command.With("hash", DeduplicationHash.For(deduplicationId), DbType.Binary)
+            : command.With("id", deduplicationId);
     }
 
     public async Task ReleaseAsync(string deduplicationId, CancellationToken cancellation = default)

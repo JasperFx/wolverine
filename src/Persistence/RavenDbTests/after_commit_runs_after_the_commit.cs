@@ -88,7 +88,7 @@ public class after_commit_runs_after_the_commit
             position(".Handle("),
             position(".PostProcess("),
             position("try"),
-            position(".SaveChangesAsync(cancellation)"),
+            position("RavenDbInboxMarking.SaveChangesAsync("),
             position("catch (Raven.Client.Exceptions.ConcurrencyException "),
             position(".OnCommitFailedAsync("),
             position(".FlushOutgoingMessagesAsync("),
