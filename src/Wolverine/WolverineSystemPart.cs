@@ -288,7 +288,8 @@ internal class WolverineSystemPart : SystemPartBase
             Title = new TableTitle("Recurring Messages") { Style = new Style(decoration: Decoration.Bold) }
         }.AddColumns("Schedule", "Cron", "Time Zone", "Message Type", "Execution", "Next Occurrence (UTC)");
 
-        var now = DateTimeOffset.UtcNow;
+        // GH-6821: the clock the recurring agents fire on
+        var now = _runtime.Options.Durability.Clock.GetUtcNow();
         foreach (var schedule in schedules.OrderBy(x => x.Name, StringComparer.Ordinal))
         {
             var next = schedule.Schedule.NextOccurrence(now);

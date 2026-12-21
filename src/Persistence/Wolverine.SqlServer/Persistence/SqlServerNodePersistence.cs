@@ -82,8 +82,9 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
         // percent-encoded), so it is a safe delimiter.
         var strings = node.Capabilities.Select(x => x.ToString()).Join("\n");
 
-        await using var cmd = conn.CreateCommand($"insert into {_nodeTable} (id, uri, capabilities, description, version) OUTPUT Inserted.node_number values (@id, @uri, @capabilities, @description, @version) ")
+        await using var cmd = conn.CreateCommand($"insert into {_nodeTable} (id, uri, capabilities, description, version, health_check) OUTPUT Inserted.node_number values (@id, @uri, @capabilities, @description, @version, @now) ")
             .With("id", node.NodeId)
+            .With("now", _durability.Clock.GetUtcNow())
             .With("uri", (node.ControlUri ?? TransportConstants.LocalUri).ToString()).With("description", node.Description)
             .With("capabilities", strings)
             .With("version", node.Version.ToString());
@@ -279,9 +280,10 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
         // GH-4593: the load advertisement rides the same single-statement heartbeat write, so the leader
         // never places agents against a reading older than one HealthCheckPollingTime.
         var cmd = conn.CreateCommand(advertisesLoad
-                ? $"update {_nodeTable} set health_check = GETUTCDATE(), {LoadFactor} = @load where id = @id"
-                : $"update {_nodeTable} set health_check = GETUTCDATE() where id = @id")
-            .With("id", node.NodeId);
+                ? $"update {_nodeTable} set health_check = @now, {LoadFactor} = @load where id = @id"
+                : $"update {_nodeTable} set health_check = @now where id = @id")
+            .With("id", node.NodeId)
+            .With("now", _durability.Clock.GetUtcNow());
 
         if (advertisesLoad)
         {
@@ -313,8 +315,9 @@ internal class SqlServerNodePersistence : DatabaseConstants, INodeAgentPersisten
         var loadValue = advertisesLoad ? ", @load" : string.Empty;
 
         var cmd = conn.CreateCommand(
-                $"SET IDENTITY_INSERT {_nodeTable} ON; delete from {_nodeTable} where id = @id; insert into {_nodeTable} (id, node_number, uri, capabilities, description, version, health_check{loadColumn}) values (@id, @number, @uri, @capabilities, @description, @version, GETUTCDATE(){loadValue}); SET IDENTITY_INSERT {_nodeTable} OFF;")
+                $"SET IDENTITY_INSERT {_nodeTable} ON; delete from {_nodeTable} where id = @id; insert into {_nodeTable} (id, node_number, uri, capabilities, description, version, health_check{loadColumn}) values (@id, @number, @uri, @capabilities, @description, @version, @now{loadValue}); SET IDENTITY_INSERT {_nodeTable} OFF;")
             .With("id", node.NodeId)
+            .With("now", _durability.Clock.GetUtcNow())
             .With("number", node.AssignedNodeNumber)
             .With("uri", (node.ControlUri ?? TransportConstants.LocalUri).ToString())
             .With("capabilities", strings)

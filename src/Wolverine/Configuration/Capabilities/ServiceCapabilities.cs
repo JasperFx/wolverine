@@ -61,6 +61,7 @@ public class ServiceCapabilities : OptionsDescription
         AddValue(nameof(options.Tracking.OutboxDiagnosticsEnabled), options.Tracking.OutboxDiagnosticsEnabled);
     }
 
+    // wall clock: only a snapshot built outside ReadFrom keeps this default; ReadFrom stamps the application's clock
     public DateTimeOffset Evaluated { get; set; } = DateTimeOffset.UtcNow;
 
     public string Version { get; set; } = null!;
@@ -197,7 +198,9 @@ public class ServiceCapabilities : OptionsDescription
     {
         var capabilities = new ServiceCapabilities(runtime.Options)
         {
-            SystemControlUri = systemControlUri
+            SystemControlUri = systemControlUri,
+            // GH-6821: the application's clock
+            Evaluated = runtime.Options.Durability.Clock.GetUtcNow()
         };
 
         // GH-3740: every section below is a purely *diagnostic* read of the application's own configuration,
@@ -694,7 +697,8 @@ public class ServiceCapabilities : OptionsDescription
             }
         }
 
-        var now = DateTimeOffset.UtcNow;
+        // GH-6821: next occurrences as the application's clock sees them, the clock the recurring agents fire on
+        var now = runtime.Options.Durability.Clock.GetUtcNow();
         foreach (var schedule in schedules.OrderBy(x => x.Name, StringComparer.Ordinal))
         {
             var row = rows.GetValueOrDefault(schedule.Name);

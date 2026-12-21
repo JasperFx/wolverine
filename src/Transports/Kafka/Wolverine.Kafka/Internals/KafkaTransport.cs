@@ -552,7 +552,7 @@ public class KafkaTransport : BrokerTransport<KafkaTopic>, IAsyncDisposable, IDe
 
     public override WolverineTransportHealthCheck BuildHealthCheck(IWolverineRuntime runtime)
     {
-        return new KafkaHealthCheck(this);
+        return new KafkaHealthCheck(this, runtime.DurabilitySettings.Clock);
     }
 
     public override IEnumerable<PropertyColumn> DiagnosticColumns()

@@ -335,11 +335,11 @@ internal partial class OracleMessageStore
             { Value = (object?)DatabasePersistence.DeadLetterSagaId(envelope) ?? DBNull.Value });
         insertCmd.Parameters.Add(new OracleParameter("tag", OracleDbType.Varchar2)
             { Value = (object?)DeadLetterQueueConstants.DeadLetterTagOf(envelope) ?? DBNull.Value });
-        insertCmd.Parameters.Add(new OracleParameter("failedAt", OracleDbType.TimeStampTZ) { Value = DateTimeOffset.UtcNow });
+        insertCmd.Parameters.Add(new OracleParameter("failedAt", OracleDbType.TimeStampTZ) { Value = _durability.Clock.GetUtcNow() });
 
         if (_durability.DeadLetterQueueExpirationEnabled)
         {
-            var expiration = envelope.DeliverBy ?? DateTimeOffset.UtcNow.Add(_durability.DeadLetterQueueExpiration);
+            var expiration = envelope.DeliverBy ?? _durability.Clock.GetUtcNow().Add(_durability.DeadLetterQueueExpiration);
             insertCmd.Parameters.Add(new OracleParameter("expires", OracleDbType.TimeStampTZ) { Value = expiration });
         }
 
@@ -456,7 +456,7 @@ internal partial class OracleMessageStore
     {
         if (envelopes.Count == 0) return;
 
-        var keepUntil = DateTimeOffset.UtcNow.Add(_durability.KeepAfterMessageHandling);
+        var keepUntil = _durability.Clock.GetUtcNow().Add(_durability.KeepAfterMessageHandling);
 
         await MarkAsHandledDeadlockRetry.ExecuteAsync(envelopes.Count, Name,
             () => markIncomingAsHandledAsync(envelopes, keepUntil), isDeadlock, _logger, _cancellation);

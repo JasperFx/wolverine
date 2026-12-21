@@ -43,7 +43,7 @@ public partial class NodeAgentController
     ///     The clock the pending-assignment ledger stamps and ages its entries with. A simulation drives it in
     ///     evaluation-sized steps so the TTL backstop means "two evaluations" there exactly as it does here.
     /// </summary>
-    internal Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.UtcNow;
+    internal Func<DateTimeOffset> Clock { get; set; }
 
     /// <summary>
     ///     GH-4897. The agents the stale nodes filtered out of this tick's snapshot were running. A dead
@@ -368,7 +368,7 @@ public partial class NodeAgentController
         await _observer.AssignmentsChanged(grid, commands);
 
         LastAssignments = grid;
-        LastAssignments.EvaluationTime = DateTimeOffset.UtcNow;
+        LastAssignments.EvaluationTime = TimeProvider.GetUtcNow();
 
         if (commands.Any())
         {

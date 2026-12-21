@@ -10,11 +10,14 @@ internal class AzureServiceBusHealthCheck : WolverineTransportHealthCheck
 {
     private readonly AzureServiceBusTransport _transport;
     private readonly ILogger _logger;
+    private readonly TimeProvider _clock;
 
-    public AzureServiceBusHealthCheck(AzureServiceBusTransport transport, ILogger<AzureServiceBusHealthCheck>? logger = null)
+    // GH-6821. Each result is stamped on the application's clock
+    public AzureServiceBusHealthCheck(AzureServiceBusTransport transport, ILogger<AzureServiceBusHealthCheck>? logger = null, TimeProvider? clock = null)
     {
         _transport = transport;
         _logger = logger ?? NullLogger<AzureServiceBusHealthCheck>.Instance;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public override string TransportName => "Azure Service Bus";
@@ -75,15 +78,15 @@ internal class AzureServiceBusHealthCheck : WolverineTransportHealthCheck
                 case ProbeOutcome.Unreachable:
                     return new TransportHealthResult(TransportName, Protocol, TransportHealthStatus.Unhealthy,
                         $"Azure Service Bus connectivity check failed on {target.Description}: {_lastFailure?.Message}",
-                        DateTimeOffset.UtcNow, data);
+                        _clock.GetUtcNow(), data);
             }
         }
 
         return problems.Count == 0
             ? new TransportHealthResult(TransportName, Protocol, TransportHealthStatus.Healthy, null,
-                DateTimeOffset.UtcNow, data)
+                _clock.GetUtcNow(), data)
             : new TransportHealthResult(TransportName, Protocol, TransportHealthStatus.Degraded,
-                string.Join("; ", problems), DateTimeOffset.UtcNow, data);
+                string.Join("; ", problems), _clock.GetUtcNow(), data);
     }
 
     private Exception? _lastFailure;
@@ -97,7 +100,7 @@ internal class AzureServiceBusHealthCheck : WolverineTransportHealthCheck
             data["Namespace"] = nsProperties?.Value?.Name ?? "unknown";
 
             return new TransportHealthResult(TransportName, Protocol, TransportHealthStatus.Healthy, null,
-                DateTimeOffset.UtcNow, data);
+                _clock.GetUtcNow(), data);
         }
         catch (UnauthorizedAccessException)
         {
@@ -105,12 +108,12 @@ internal class AzureServiceBusHealthCheck : WolverineTransportHealthCheck
             // refused still says it is up
             return new TransportHealthResult(TransportName, Protocol, TransportHealthStatus.Degraded,
                 "Azure Service Bus has no queue, topic or subscription configured to probe, and reading the namespace properties needs Manage rights this identity does not have",
-                DateTimeOffset.UtcNow, data);
+                _clock.GetUtcNow(), data);
         }
         catch (Exception ex)
         {
             return new TransportHealthResult(TransportName, Protocol, TransportHealthStatus.Unhealthy,
-                $"Azure Service Bus connectivity check failed: {ex.Message}", DateTimeOffset.UtcNow, data);
+                $"Azure Service Bus connectivity check failed: {ex.Message}", _clock.GetUtcNow(), data);
         }
     }
 

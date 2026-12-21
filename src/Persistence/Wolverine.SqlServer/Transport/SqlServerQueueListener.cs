@@ -82,7 +82,7 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
         buildSql(queue.ConfiguredLayout);
 
         _deleteExpiredSql =
-            $"delete from {queueTableIdentifier} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= SYSDATETIMEOFFSET();delete from {scheduledTableIdentifier} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= SYSDATETIMEOFFSET()";
+            $"delete from {queueTableIdentifier} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= @now;delete from {scheduledTableIdentifier} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= @now";
 
         if (_settings.FenceExclusiveDatabaseQueueListeners && queue.ListenerScope != ListenerScope.CompetingConsumers)
         {
@@ -291,6 +291,10 @@ internal class SqlServerQueueListener : IListener, IReportReceiveLoopHealth, IFe
         await using var conn = _database.CreateSqlConnection();
         await conn.OpenAsync(cancellationToken);
         await using var cmd = conn.CreateCommand(_deleteExpiredSql);
+
+        // GH-6821: keep_until is computed from the application's clock (envelope.DeliverBy), so it expires as that
+        // clock reads it rather than as SYSDATETIMEOFFSET() does
+        cmd.With("now", _settings.Clock.GetUtcNow());
         await cmd.ExecuteNonQueryAsync(cancellationToken);
         await conn.CloseAsync();
     }

@@ -254,12 +254,15 @@ internal sealed class FaultPublisher : IFaultPublisher
 
         public object Create(object message, ExceptionInfo info, Envelope envelope)
         {
+            // GH-6821: the application's clock, which the runtime set on the failed envelope.
+            // wall clock: only for an envelope the runtime never touched
+            var failedAt = envelope.Clock?.GetUtcNow() ?? DateTimeOffset.UtcNow;
             var arguments = new object?[]
             {
                 message,
                 info,
                 envelope.Attempts,
-                DateTimeOffset.UtcNow,
+                failedAt,
                 envelope.CorrelationId, // string?
                 envelope.ConversationId, // Guid
                 envelope.TenantId, // string?

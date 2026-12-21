@@ -117,17 +117,20 @@ public partial class WolverineScenario
         IReadOnlyList<StubbedSendAttempt> read() => sends.Attempts()
             .Where(x => x.Sequence > mark && StubbedSendExtensions.SameDestination(x.Destination, destination)).ToList();
 
-        var deadline = DateTimeOffset.UtcNow + EventuallyTimeout;
+        // GH-6821. Monotonic, not the application clock: a real-time polling budget and quiet spell, which a frozen
+        // clock would never end
+        var started = TimeProvider.System.GetTimestamp();
         var attempts = read();
-        var changedAt = DateTimeOffset.UtcNow;
+        var changedAt = started;
 
         while (true)
         {
-            var now = DateTimeOffset.UtcNow;
-            if (attempts.Count > count || now >= deadline) return attempts;
+            var now = TimeProvider.System.GetTimestamp();
+            if (attempts.Count > count || TimeProvider.System.GetElapsedTime(started, now) >= EventuallyTimeout) return attempts;
 
             // Settled: every envelope's last attempt was accepted, so nothing retries. Otherwise a quiet spell
-            if (attempts.Count == count && (lastAttemptsAccepted(attempts) || now - changedAt >= SendAttemptsQuietPeriod))
+            if (attempts.Count == count && (lastAttemptsAccepted(attempts) ||
+                                            TimeProvider.System.GetElapsedTime(changedAt, now) >= SendAttemptsQuietPeriod))
             {
                 return attempts;
             }
@@ -135,7 +138,7 @@ public partial class WolverineScenario
             await Task.Delay(50);
 
             var next = read();
-            if (next.Count != attempts.Count) changedAt = DateTimeOffset.UtcNow;
+            if (next.Count != attempts.Count) changedAt = TimeProvider.System.GetTimestamp();
             attempts = next;
         }
     }
@@ -256,9 +259,10 @@ public partial class WolverineScenario
             return outgoing;
         }
 
-        var deadline = DateTimeOffset.UtcNow + EventuallyTimeout;
+        // GH-6821. Monotonic, not the application clock: a real-time polling budget, which a frozen clock would never end
+        var started = TimeProvider.System.GetTimestamp();
         var waiting = await read();
-        while (waiting.Count > 0 && DateTimeOffset.UtcNow < deadline)
+        while (waiting.Count > 0 && TimeProvider.System.GetElapsedTime(started) < EventuallyTimeout)
         {
             await Task.Delay(100);
             waiting = await read();
@@ -377,7 +381,7 @@ public partial class WolverineScenario
             {
                 // Received now, under the act's correlation id, at the listener's address
                 envelope.CorrelationId = ActCorrelationId;
-                envelope.SentAt = DateTimeOffset.UtcNow;
+                envelope.SentAt = runtime.DurabilitySettings.Clock.GetUtcNow();
                 envelope.Destination ??= endpoint.Uri;
 
                 var pipeline = new HandlerPipeline(runtime, runtime, endpoint) { TelemetryEnabled = endpoint.TelemetryEnabled };

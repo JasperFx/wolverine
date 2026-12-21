@@ -192,7 +192,7 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
                 new(DeadLetterQueueConstants.ExceptionTypeHeader, exception.GetType().FullName ?? "Unknown"),
                 new(DeadLetterQueueConstants.ExceptionMessageHeader, exception.Message ?? ""),
                 new(DeadLetterQueueConstants.ExceptionStackHeader, DeadLetterQueueConstants.TruncateStackTrace(exception.StackTrace)),
-                new(DeadLetterQueueConstants.FailedAtHeader, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString()),
+                new(DeadLetterQueueConstants.FailedAtHeader, _settings.Clock.GetUtcNow().ToUnixTimeMilliseconds().ToString()),
                 new("message-type", envelope.MessageType ?? "Unknown"),
                 new("envelope-id", envelope.Id.ToString()),
                 new("attempts", envelope.Attempts.ToString())
@@ -893,7 +893,8 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
 
         try
         {
-            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            // GH-6821. Due on the application's clock, the one the scheduled time was computed on
+            var now = _settings.Clock.GetUtcNow().ToUnixTimeMilliseconds();
 
             // Query only entries whose score <= now (ready to execute), without
             // removing entries that aren't ready yet. This avoids the race condition
@@ -1055,7 +1056,7 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
             new(DeadLetterQueueConstants.ExceptionStackHeader,
                 DeadLetterQueueConstants.TruncateStackTrace(failure.StackTrace)),
             new(DeadLetterQueueConstants.FailedAtHeader,
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString()),
+                _settings.Clock.GetUtcNow().ToUnixTimeMilliseconds().ToString()),
             new(DeadLetterQueueConstants.OriginalDestinationHeader, _endpoint.Uri.ToString()),
             new("message-type", "Unknown"),
             new("unreadable-scheduled-message", "true"),
@@ -1097,7 +1098,7 @@ public class RedisStreamListener : IListener, ISupportDeadLetterQueue, IReportCo
                 return;
             }
 
-            var now = DateTimeOffset.UtcNow;
+            var now = _settings.Clock.GetUtcNow();
             var expiredCount = 0;
 
             foreach (var serializedEnvelope in allMessages)

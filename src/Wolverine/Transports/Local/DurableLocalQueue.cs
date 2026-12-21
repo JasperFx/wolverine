@@ -89,7 +89,8 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
 
         if (endpoint.CircuitBreakerOptions != null)
         {
-            CircuitBreaker = new CircuitBreaker(endpoint.CircuitBreakerOptions, this, runtime.Observer);
+            CircuitBreaker = new CircuitBreaker(endpoint.CircuitBreakerOptions, this, runtime.Observer,
+                runtime.DurabilitySettings.Clock);
             Pipeline = new HandlerPipeline(runtime, new CircuitBreakerTrackedExecutorFactory(CircuitBreaker, runtime),
                 endpoint)
             {
@@ -656,6 +657,7 @@ internal class DurableLocalQueue : ISendingAgent, IListenerCircuit, ILocalQueue,
 
     public bool SupportsNativeScheduledSend => true;
 
+    // wall clock: liveness of real I/O, read by health monitoring and idle-sender cleanup on the real clock
     public DateTimeOffset LastMessageSentAt => DateTimeOffset.UtcNow;
 
     /// <summary>

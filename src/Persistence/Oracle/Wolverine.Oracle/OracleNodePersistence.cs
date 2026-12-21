@@ -65,12 +65,13 @@ internal class OracleNodePersistence : DatabaseConstants, INodeAgentPersistence
         var capabilities = string.Join(",", node.Capabilities.Select(x => x.ToString()));
 
         await using var insertCmd = conn.CreateCommand(
-            $"INSERT INTO {_nodeTable} (id, uri, capabilities, description, version) VALUES (:id, :uri, :capabilities, :description, :version)");
+            $"INSERT INTO {_nodeTable} (id, uri, capabilities, description, version, health_check) VALUES (:id, :uri, :capabilities, :description, :version, :now)");
         insertCmd.With("id", node.NodeId);
         insertCmd.With("uri", (node.ControlUri ?? TransportConstants.LocalUri).ToString());
         insertCmd.With("capabilities", capabilities);
         insertCmd.With("description", node.Description);
         insertCmd.With("version", node.Version.ToString());
+        insertCmd.With("now", _durability.Clock.GetUtcNow());
 
         await insertCmd.ExecuteNonQueryAsync(cancellationToken);
 
@@ -349,8 +350,9 @@ internal class OracleNodePersistence : DatabaseConstants, INodeAgentPersistence
         // GH-4593: the load advertisement rides the same single-statement heartbeat write, so the leader
         // never places agents against a reading older than one HealthCheckPollingTime.
         await using var cmd = conn.CreateCommand(advertisesLoad
-            ? $"UPDATE {_nodeTable} SET health_check = SYSTIMESTAMP AT TIME ZONE 'UTC', {LoadFactor} = :load WHERE id = :id"
-            : $"UPDATE {_nodeTable} SET health_check = SYSTIMESTAMP AT TIME ZONE 'UTC' WHERE id = :id");
+            ? $"UPDATE {_nodeTable} SET health_check = :now, {LoadFactor} = :load WHERE id = :id"
+            : $"UPDATE {_nodeTable} SET health_check = :now WHERE id = :id");
+        cmd.With("now", _durability.Clock.GetUtcNow());
         cmd.With("id", node.NodeId);
 
         if (advertisesLoad)
@@ -386,13 +388,14 @@ internal class OracleNodePersistence : DatabaseConstants, INodeAgentPersistence
         var loadValue = advertisesLoad ? ", :load" : string.Empty;
 
         await using var insertCmd = conn.CreateCommand(
-            $"INSERT INTO {_nodeTable} (id, node_number, uri, capabilities, description, version, health_check{loadColumn}) VALUES (:id, :nodenum, :uri, :capabilities, :description, :version, SYSTIMESTAMP AT TIME ZONE 'UTC'{loadValue})");
+            $"INSERT INTO {_nodeTable} (id, node_number, uri, capabilities, description, version, health_check{loadColumn}) VALUES (:id, :nodenum, :uri, :capabilities, :description, :version, :now{loadValue})");
         insertCmd.With("id", node.NodeId);
         insertCmd.With("nodenum", node.AssignedNodeNumber);
         insertCmd.With("uri", (node.ControlUri ?? TransportConstants.LocalUri).ToString());
         insertCmd.With("capabilities", capabilities);
         insertCmd.With("description", node.Description);
         insertCmd.With("version", node.Version.ToString());
+        insertCmd.With("now", _durability.Clock.GetUtcNow());
 
         if (advertisesLoad)
         {

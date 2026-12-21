@@ -302,7 +302,11 @@ internal class SqliteQueueListener : IListener
     {
         await using var conn = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
-        await conn.CreateCommand($"delete from {_queueTableName} where keep_until is not null and julianday(keep_until) < julianday('now')")
+        // GH-6821: keep_until is computed from the application's clock (envelope.DeliverBy), so it expires as that
+        // clock reads it rather than as julianday('now') does
+        await conn.CreateCommand($"delete from {_queueTableName} where keep_until is not null and julianday(keep_until) < julianday(@now)")
+            .With("now", _settings.Clock.GetUtcNow().UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss.fffffff",
+                CultureInfo.InvariantCulture))
             .ExecuteNonQueryAsync(cancellationToken);
     }
 

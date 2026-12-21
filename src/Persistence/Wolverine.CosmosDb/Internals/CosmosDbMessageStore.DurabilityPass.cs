@@ -29,6 +29,9 @@ public partial class CosmosDbMessageStore : IMessageStoreWithDurabilityPass, ISt
 
     internal TimeSpan KeepAfterMessageHandling => _options.Durability.KeepAfterMessageHandling;
 
+    // GH-6821. The application's clock, read at call time
+    internal TimeProvider Clock => _options.Durability.Clock;
+
     private static string staleOutgoingFilter(DateTimeOffset? staleBefore)
     {
         var filter = "c.docType = @docType AND c.ownerId = @owner";
@@ -62,7 +65,7 @@ public partial class CosmosDbMessageStore : IMessageStoreWithDurabilityPass, ISt
         {
             var existing = await _container.ReadItemAsync<CosmosDistributedLock>(lockId, partition,
                 cancellationToken: token);
-            if (existing.Resource.ExpirationTime >= DateTimeOffset.UtcNow) return null;
+            if (existing.Resource.ExpirationTime >= _options.Durability.Clock.GetUtcNow()) return null;
 
             var replaced = await _container.ReplaceItemAsync(newLock, lockId, partition,
                 new ItemRequestOptions { IfMatchEtag = existing.ETag }, token);
@@ -81,7 +84,7 @@ public partial class CosmosDbMessageStore : IMessageStoreWithDurabilityPass, ISt
         {
             Id = DurabilityPassLockId,
             NodeId = _options.UniqueNodeId.ToString(),
-            ExpirationTime = DateTimeOffset.UtcNow.Add(DurabilityPassLockTtl)
+            ExpirationTime = _options.Durability.Clock.GetUtcNow().Add(DurabilityPassLockTtl)
         };
     }
 
@@ -150,7 +153,8 @@ public partial class CosmosDbMessageStore : IMessageStoreWithDurabilityPass, ISt
     {
         if (HasDisposed || envelopes.Count == 0) return;
 
-        // The application's clock, the same one OutgoingMessage stamps a new document with
+        // wall clock: the same one OutgoingMessage stamps a new document with, which the stale cutoff
+        // (DurabilityPassContext.Now) is compared against
         var now = DateTimeOffset.UtcNow;
         var options = new PatchItemRequestOptions { EnableContentResponseOnWrite = false };
 

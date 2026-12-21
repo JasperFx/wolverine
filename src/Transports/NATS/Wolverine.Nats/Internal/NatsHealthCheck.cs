@@ -5,8 +5,14 @@ namespace Wolverine.Nats.Internal;
 internal class NatsHealthCheck : WolverineTransportHealthCheck
 {
     private readonly NatsTransport _transport;
+    private readonly TimeProvider _clock;
 
-    public NatsHealthCheck(NatsTransport transport) => _transport = transport;
+    // GH-6821. Each result is stamped on the application's clock
+    public NatsHealthCheck(NatsTransport transport, TimeProvider? clock = null)
+    {
+        _transport = transport;
+        _clock = clock ?? TimeProvider.System;
+    }
 
     public override string TransportName => "NATS";
     public override string Protocol => _transport.Protocol;
@@ -59,6 +65,6 @@ internal class NatsHealthCheck : WolverineTransportHealthCheck
         }
 
         return Task.FromResult(new TransportHealthResult(TransportName, Protocol, status, message,
-            DateTimeOffset.UtcNow, data));
+            _clock.GetUtcNow(), data));
     }
 }

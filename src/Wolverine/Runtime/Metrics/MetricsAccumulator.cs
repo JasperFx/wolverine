@@ -41,6 +41,8 @@ public class MetricsAccumulator : IAsyncDisposable
     public MetricsAccumulator(IWolverineRuntime runtime)
     {
         _runtime = runtime;
+        // GH-6821: the application's clock, which every metrics window reads
+        From = runtime.Options.Durability.Clock.GetUtcNow();
     }
 
     /// <summary>
@@ -79,7 +81,7 @@ public class MetricsAccumulator : IAsyncDisposable
                 return accumulator;
             }
 
-            accumulator = new MessageTypeMetricsAccumulator(messageTypeName, endpointUri);
+            accumulator = new MessageTypeMetricsAccumulator(messageTypeName, endpointUri, _runtime.Options.Durability.Clock);
             _accumulators = _accumulators.Add(accumulator);
 
             byUri ??= ImHashMap<Uri, MessageTypeMetricsAccumulator>.Empty;
@@ -102,7 +104,7 @@ public class MetricsAccumulator : IAsyncDisposable
     /// <summary>
     /// The start time of the overall metrics collection. Set when the accumulator is created.
     /// </summary>
-    public DateTimeOffset From { get; private set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset From { get; private set; }
 
     /// <summary>
     /// Starts the background export loop. On each <c>SamplingPeriod</c> tick, iterates all

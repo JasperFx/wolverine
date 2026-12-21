@@ -63,6 +63,7 @@ internal sealed class TrackedClock
             return new TrackedClock(registered, true, advance);
         }
 
+        // wall clock: the application has no clock the session can move, so the session's own clock starts at real now
         var own = new SessionClock(TimeProvider.System.GetUtcNow());
         return new TrackedClock(own, false, own.Advance);
     }

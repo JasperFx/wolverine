@@ -1,6 +1,7 @@
 using JasperFx.Core;
 using Microsoft.Extensions.Logging;
 using MySqlConnector;
+using Weasel.Core;
 using Weasel.MySql;
 using Wolverine.Configuration;
 using Wolverine.RDBMS;
@@ -748,16 +749,22 @@ FROM {_tempPopTable}");
 
         try
         {
+            // GH-6821: keep_until is computed from the application's clock (envelope.DeliverBy), so it expires as
+            // that clock reads it rather than as UTC_TIMESTAMP(6) does
+            var now = _settings.Clock.GetUtcNow();
+
             await conn.CreateCommand($@"
 DELETE FROM {_queueTableName}
 WHERE {DatabaseConstants.KeepUntil} IS NOT NULL
-AND {DatabaseConstants.KeepUntil} <= UTC_TIMESTAMP(6)")
+AND {DatabaseConstants.KeepUntil} <= @now")
+                .With("now", now)
                 .ExecuteNonQueryAsync(cancellationToken);
 
             await conn.CreateCommand($@"
 DELETE FROM {_scheduledTableName}
 WHERE {DatabaseConstants.KeepUntil} IS NOT NULL
-AND {DatabaseConstants.KeepUntil} <= UTC_TIMESTAMP(6)")
+AND {DatabaseConstants.KeepUntil} <= @now")
+                .With("now", now)
                 .ExecuteNonQueryAsync(cancellationToken);
         }
         finally

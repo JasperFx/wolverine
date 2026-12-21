@@ -587,7 +587,8 @@ public partial class AzureServiceBusTransport : BrokerTransport<AzureServiceBusE
 
     public override WolverineTransportHealthCheck BuildHealthCheck(IWolverineRuntime runtime)
     {
-        return new AzureServiceBusHealthCheck(this, runtime.LoggerFactory.CreateLogger<AzureServiceBusHealthCheck>());
+        return new AzureServiceBusHealthCheck(this, runtime.LoggerFactory.CreateLogger<AzureServiceBusHealthCheck>(),
+            runtime.DurabilitySettings.Clock);
     }
 
     public override IEnumerable<PropertyColumn> DiagnosticColumns()

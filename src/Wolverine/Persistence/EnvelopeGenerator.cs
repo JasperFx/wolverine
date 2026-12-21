@@ -58,6 +58,7 @@ public class EnvelopeGenerator
         
         if (Random.Shared.Next(0, 10) < 2)
         {
+            // wall clock: test-data generator only
             envelope.DeliverBy = new DateTimeOffset(DateTime.Today.AddHours(1));
         }
         

@@ -640,7 +640,7 @@ public class NatsTransport : BrokerTransport<NatsEndpoint>, IAsyncDisposable, ID
 
     public override WolverineTransportHealthCheck BuildHealthCheck(IWolverineRuntime runtime)
     {
-        return new NatsHealthCheck(this);
+        return new NatsHealthCheck(this, runtime.DurabilitySettings.Clock);
     }
 
     public override IEnumerable<PropertyColumn> DiagnosticColumns()

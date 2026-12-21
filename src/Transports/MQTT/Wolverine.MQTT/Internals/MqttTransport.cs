@@ -370,7 +370,7 @@ public class MqttTransport : TransportBase<MqttTopic>, IAsyncDisposable, IDescri
 
     public override WolverineTransportHealthCheck BuildHealthCheck(IWolverineRuntime runtime)
     {
-        return new MqttHealthCheck(this);
+        return new MqttHealthCheck(this, runtime.DurabilitySettings.Clock);
     }
 
     /// <summary>

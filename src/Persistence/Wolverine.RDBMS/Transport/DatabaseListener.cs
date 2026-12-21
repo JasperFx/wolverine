@@ -98,7 +98,8 @@ public abstract class DatabaseListener : IListener
     protected async ValueTask reinsertWithRetriesAsync(Envelope envelope, Func<int, Task> reinsert,
         TimeSpan budget, CancellationToken cancellation)
     {
-        var started = DateTimeOffset.UtcNow;
+        // System, not the app clock: this budget bounds real retries of real I/O
+        var started = TimeProvider.System.GetTimestamp();
         var attempt = 0;
 
         while (true)
@@ -112,7 +113,7 @@ public abstract class DatabaseListener : IListener
             catch (Exception e)
             {
                 var delay = ReinsertBackoff[Math.Min(attempt - 1, ReinsertBackoff.Length - 1)];
-                var outOfTime = DateTimeOffset.UtcNow - started + delay > budget;
+                var outOfTime = TimeProvider.System.GetElapsedTime(started) + delay > budget;
 
                 if (outOfTime || cancellation.IsCancellationRequested)
                 {

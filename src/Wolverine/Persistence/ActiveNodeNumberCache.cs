@@ -42,7 +42,8 @@ public class ActiveNodeNumberCache
     private readonly IWolverineRuntime _runtime;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private IReadOnlyList<int>? _numbers;
-    private DateTimeOffset _staleAt = DateTimeOffset.MinValue;
+    // GH-6821: a cache of a database read, refreshed on real (monotonic) time, not the application's clock
+    private long _staleAt = long.MinValue;
     private int _highWaterMark;
 
     internal ActiveNodeNumberCache(IWolverineRuntime runtime)
@@ -108,7 +109,8 @@ public class ActiveNodeNumberCache
                 if (number > _highWaterMark) _highWaterMark = number;
             }
 
-            _staleAt = DateTimeOffset.UtcNow.Add(_runtime.DurabilitySettings.ScheduledJobPollingTime);
+            _staleAt = TimeProvider.System.GetTimestamp() + (long)(_runtime.DurabilitySettings.ScheduledJobPollingTime.Ticks *
+                ((double)TimeProvider.System.TimestampFrequency / TimeSpan.TicksPerSecond));
 
             return numbers;
         }
@@ -121,7 +123,7 @@ public class ActiveNodeNumberCache
     private bool fresh(out IReadOnlyList<int> numbers)
     {
         var current = _numbers;
-        if (current != null && DateTimeOffset.UtcNow < _staleAt)
+        if (current != null && TimeProvider.System.GetTimestamp() < _staleAt)
         {
             numbers = current;
             return true;

@@ -28,6 +28,9 @@ public sealed class WolverineTransportsHealthCheck : IHealthCheck
     private readonly IWolverineRuntime _runtime;
     private IReadOnlyList<WolverineTransportHealthCheck>? _checks;
 
+    // GH-6821. The application's clock: Wolverine always registers a TimeProvider, the system clock by default
+    private TimeProvider? _clock;
+
     public WolverineTransportsHealthCheck(IWolverineRuntime runtime)
     {
         _runtime = runtime;
@@ -81,7 +84,7 @@ public sealed class WolverineTransportsHealthCheck : IHealthCheck
             catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 result = new TransportHealthResult(check.TransportName, check.Protocol,
-                    TransportHealthStatus.Unhealthy, e.Message, DateTimeOffset.UtcNow);
+                    TransportHealthStatus.Unhealthy, e.Message, applicationClock().GetUtcNow());
             }
 
             // GH-6800. Most transport checks look at a connection only. A listener of this transport whose own
@@ -117,4 +120,7 @@ public sealed class WolverineTransportsHealthCheck : IHealthCheck
             _ => new HealthCheckResult(context.Registration.FailureStatus, string.Join("; ", messages), data: data)
         };
     }
+
+    private TimeProvider applicationClock()
+        => _clock ??= _runtime.Services.GetService(typeof(TimeProvider)) as TimeProvider ?? TimeProvider.System;
 }

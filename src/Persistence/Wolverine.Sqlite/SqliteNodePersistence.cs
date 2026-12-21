@@ -62,6 +62,11 @@ internal class SqliteNodePersistence : DatabaseConstants, INodeAgentPersistence
     // constructed before the flag is reliably set.
     private bool advertisesLoad => _durability.CapacityAwareAssignment;
 
+    // GH-6821: health_check is written from the application's clock, in the same UTC text shape as datetime('now'),
+    // because every comparison of it (stale nodes) is made in C# against that clock. parseUtc reads it back
+    private string healthCheckNow() => _durability.Clock.GetUtcNow().UtcDateTime
+        .ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+
     private string nodeColumns => advertisesLoad ? $"{NodeColumns}, {LoadFactor}" : NodeColumns;
 
     public bool AdvertisesNodeLoad => true;
@@ -104,13 +109,14 @@ internal class SqliteNodePersistence : DatabaseConstants, INodeAgentPersistence
         // forward, like a sequence. The upper bound skips records from before GH-3698, which could carry a
         // random hash
         await using var cmd = conn.CreateCommand(
-                $"insert into {_nodeTable} (id, uri, capabilities, description, version, node_number) select @id, @uri, @capabilities, @description, @version, " +
+                $"insert into {_nodeTable} (id, uri, capabilities, description, version, health_check, node_number) select @id, @uri, @capabilities, @description, @version, @now, " +
                 $"coalesce((select max(n) from (select max(node_number) as n from {_nodeTable} union all select max(node_number) from {_nodeRecordTable} where node_number < 1000000)), 0) + 1")
             .With("id", node.NodeId.ToString())
             .With("uri", (node.ControlUri ?? TransportConstants.LocalUri).ToString())
             .With("description", node.Description)
             .With("version", node.Version.ToString())
-            .With("capabilities", capabilitiesJson);
+            .With("capabilities", capabilitiesJson)
+            .With("now", healthCheckNow());
 
         await cmd.ExecuteNonQueryAsync(cancellationToken);
 
@@ -383,9 +389,10 @@ internal class SqliteNodePersistence : DatabaseConstants, INodeAgentPersistence
         // GH-4593: the load advertisement rides the same single-statement heartbeat write, so the leader
         // never places agents against a reading older than one HealthCheckPollingTime.
         var cmd = conn.CreateCommand(advertisesLoad
-                ? $"update {_nodeTable} set health_check = datetime('now'), {LoadFactor} = @load where id = @id"
-                : $"update {_nodeTable} set health_check = datetime('now') where id = @id")
-            .With("id", node.NodeId.ToString());
+                ? $"update {_nodeTable} set health_check = @now, {LoadFactor} = @load where id = @id"
+                : $"update {_nodeTable} set health_check = @now where id = @id")
+            .With("id", node.NodeId.ToString())
+            .With("now", healthCheckNow());
 
         if (advertisesLoad)
         {
@@ -417,8 +424,9 @@ internal class SqliteNodePersistence : DatabaseConstants, INodeAgentPersistence
         var loadUpdate = advertisesLoad ? $", {LoadFactor} = @load" : string.Empty;
 
         var cmd = conn.CreateCommand(
-                $"insert into {_nodeTable} (id, uri, capabilities, description, version, node_number, health_check{loadColumn}) values (@id, @uri, @capabilities, @description, @version, @node_number, datetime('now'){loadValue}) on conflict(id) do update set uri = @uri, capabilities = @capabilities, description = @description, version = @version, node_number = @node_number, health_check = datetime('now'){loadUpdate}")
+                $"insert into {_nodeTable} (id, uri, capabilities, description, version, node_number, health_check{loadColumn}) values (@id, @uri, @capabilities, @description, @version, @node_number, @now{loadValue}) on conflict(id) do update set uri = @uri, capabilities = @capabilities, description = @description, version = @version, node_number = @node_number, health_check = @now{loadUpdate}")
             .With("id", node.NodeId.ToString())
+            .With("now", healthCheckNow())
             .With("uri", (node.ControlUri ?? TransportConstants.LocalUri).ToString())
             .With("description", node.Description)
             .With("version", node.Version.ToString())

@@ -706,10 +706,17 @@ WHERE {DatabaseConstants.Id} = ANY(?)
 
         try
         {
+            // GH-6821: keep_until is computed from the application's clock (envelope.DeliverBy), so it expires as
+            // that clock reads it rather than as the database's now()
+            var now = _settings.Clock.GetUtcNow();
             var builder = new BatchBuilder();
-            builder.Append($"delete from {_queueTableName} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= now()");
+            var queueParameters = builder.AppendWithParameters($"delete from {_queueTableName} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= ?");
+            queueParameters[0].Value = now;
+            queueParameters[0].NpgsqlDbType = NpgsqlDbType.TimestampTz;
             builder.StartNewCommand();
-            builder.Append($"delete from {_queue.ScheduledTable.Identifier} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= now()");
+            var scheduledParameters = builder.AppendWithParameters($"delete from {_queue.ScheduledTable.Identifier} where {DatabaseConstants.KeepUntil} IS NOT NULL and {DatabaseConstants.KeepUntil} <= ?");
+            scheduledParameters[0].Value = now;
+            scheduledParameters[0].NpgsqlDbType = NpgsqlDbType.TimestampTz;
             await using var batch = builder.Compile();
 
             batch.Connection = conn;

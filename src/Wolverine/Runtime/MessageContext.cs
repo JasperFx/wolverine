@@ -195,7 +195,7 @@ public class MessageContext : MessageBus, IMessageContext, IHasTenantId, IEnvelo
         // - a durable endpoint stored the envelope when it arrived and marks it handled itself when it completes.
         if (_eagerIdempotencyStamped || Envelope!.WasPersistedInInbox) return;
 
-        var handled = Envelope.ForPersistedHandled(Envelope!, DateTimeOffset.UtcNow, Runtime.Options.Durability);
+        var handled = Envelope.ForPersistedHandled(Envelope!, Runtime.Options.Durability.Clock.GetUtcNow(), Runtime.Options.Durability);
         try
         {
             await Runtime.Storage.Inbox.StoreIncomingAsync(handled).ConfigureAwait(false);

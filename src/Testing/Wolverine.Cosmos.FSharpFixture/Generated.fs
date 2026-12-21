@@ -11,9 +11,10 @@ open Wolverine.Runtime
 open Wolverine.Runtime.Handlers
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type AddToTallyHandler1951210819(container: Microsoft.Azure.Cosmos.Container) =
+type AddToTallyHandler1951210819(container: Microsoft.Azure.Cosmos.Container, timeProvider: System.TimeProvider) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
     let _container = container
+    let _timeProvider = timeProvider
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
         task {
@@ -59,7 +60,7 @@ type AddToTallyHandler1951210819(container: Microsoft.Azure.Cosmos.Container) =
                 do! context.EnqueueCascadingAsync(outgoing1)
 
                 if not (tallySaga.IsCompleted()) then
-                    (tallySaga :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                    (tallySaga :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
                     try
                         let! _ = _container.CreateItemAsync(tallySaga)
                         ()
@@ -92,7 +93,7 @@ type AddToTallyHandler1951210819(container: Microsoft.Azure.Cosmos.Container) =
                         // The saga document was changed by another message since it was read
                         raise (Wolverine.SagaConcurrencyException(sprintf "Saga of type WolverineCosmosFSharpSample.TallySaga and id %O cannot be updated because of optimistic concurrency violations" sagaId, e))
                 else
-                    (tallySaga :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                    (tallySaga :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
                     try
                         let! _ = _container.UpsertItemAsync(tallySaga, requestOptions = Microsoft.Azure.Cosmos.ItemRequestOptions(IfMatchEtag = tallySaga_Etag))
                         ()
@@ -106,9 +107,10 @@ type AddToTallyHandler1951210819(container: Microsoft.Azure.Cosmos.Container) =
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type ContinueThingHandler603355368(container: Microsoft.Azure.Cosmos.Container) =
+type ContinueThingHandler603355368(container: Microsoft.Azure.Cosmos.Container, timeProvider: System.TimeProvider) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
     let _container = container
+    let _timeProvider = timeProvider
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
         task {
@@ -158,7 +160,7 @@ type ContinueThingHandler603355368(container: Microsoft.Azure.Cosmos.Container) 
                         // The saga document was changed by another message since it was read
                         raise (Wolverine.SagaConcurrencyException(sprintf "Saga of type WolverineCosmosFSharpSample.ThingSaga and id %O cannot be updated because of optimistic concurrency violations" sagaId, e))
                 else
-                    (thingSaga :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                    (thingSaga :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
                     try
                         let! _ = _container.UpsertItemAsync(thingSaga, requestOptions = Microsoft.Azure.Cosmos.ItemRequestOptions(IfMatchEtag = thingSaga_Etag))
                         ()
@@ -206,9 +208,10 @@ type CreateThingHandler2004325667(container: Microsoft.Azure.Cosmos.Container, f
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type StartThingSagaHandler963364493(container: Microsoft.Azure.Cosmos.Container) =
+type StartThingSagaHandler963364493(container: Microsoft.Azure.Cosmos.Container, timeProvider: System.TimeProvider) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
     let _container = container
+    let _timeProvider = timeProvider
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
         task {
@@ -233,7 +236,7 @@ type StartThingSagaHandler963364493(container: Microsoft.Azure.Cosmos.Container)
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", startThingSaga.Id.ToString()) |> ignore
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "WolverineCosmosFSharpSample.ThingSaga") |> ignore
             if not (outgoing1.IsCompleted()) then
-                (outgoing1 :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                (outgoing1 :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
                 try
                     let! _ = _container.CreateItemAsync(outgoing1)
                     ()

@@ -30,7 +30,9 @@ public static class DeadLetterQueueConstants
         envelope.Headers[ExceptionTypeHeader] = exception.GetType().FullName ?? "Unknown";
         envelope.Headers[ExceptionMessageHeader] = exception.Message;
         envelope.Headers[ExceptionStackHeader] = TruncateStackTrace(exception.StackTrace);
-        envelope.Headers[FailedAtHeader] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        // GH-6821: the application's clock, which the runtime sets on every envelope it handles.
+        // wall clock: only an envelope the runtime never touched has no Clock
+        envelope.Headers[FailedAtHeader] = (envelope.Clock?.GetUtcNow() ?? DateTimeOffset.UtcNow).ToUnixTimeMilliseconds()
             .ToString(CultureInfo.InvariantCulture);
 
         if (envelope.Destination != null)

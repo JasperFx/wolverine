@@ -509,6 +509,10 @@ public class AmazonSqsQueue : Endpoint, IBrokerQueue, IMassTransitInteropEndpoin
     ///     "send immediately". Only applies to standard queues; SQS rejects per-message delays on
     ///     FIFO queues
     /// </summary>
+    // GH-6821. The application's clock, once the queue is compiled against a runtime. A native delay is the scheduled
+    // time, set on that clock, less now on the same clock
+    internal TimeProvider Clock => Runtime?.DurabilitySettings.Clock ?? TimeProvider.System;
+
     internal int NativeDelaySecondsFor(Envelope envelope, DateTimeOffset utcNow, ILogger logger)
     {
         if (IsFifoQueue || envelope.ScheduledTime is not { } scheduledTime)
@@ -641,7 +645,7 @@ public class AmazonSqsQueue : Endpoint, IBrokerQueue, IMassTransitInteropEndpoin
             }
         }
 
-        var delaySeconds = NativeDelaySecondsFor(envelope, DateTimeOffset.UtcNow, logger);
+        var delaySeconds = NativeDelaySecondsFor(envelope, Clock.GetUtcNow(), logger);
         if (delaySeconds > 0)
         {
             request.DelaySeconds = delaySeconds;
@@ -732,6 +736,7 @@ public class AmazonSqsQueue : Endpoint, IBrokerQueue, IMassTransitInteropEndpoin
                     QueueUrl = QueueUrl,
                     Tags = new Dictionary<string, string>
                     {
+                        // wall clock: other processes' orphan sweeps read this tag against their own real clocks
                         ["wolverine:last-active"] = DateTime.UtcNow.ToString("o")
                     }
                 });

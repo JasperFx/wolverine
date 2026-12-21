@@ -330,12 +330,14 @@ public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsy
 
     public override WolverineTransportHealthCheck BuildHealthCheck(IWolverineRuntime runtime)
     {
-        return new RabbitMqHealthCheck(this, runtime.LoggerFactory.CreateLogger<RabbitMqHealthCheck>());
+        return new RabbitMqHealthCheck(this, runtime.LoggerFactory.CreateLogger<RabbitMqHealthCheck>(),
+            runtime.DurabilitySettings.Clock);
     }
 
     public override async ValueTask ConnectAsync(IWolverineRuntime runtime)
     {
         Logger = runtime.LoggerFactory.CreateLogger<RabbitMqTransport>();
+        Clock = runtime.DurabilitySettings.Clock;
         RequirePublisherConfirms = runtime.Options.Durability.Mode == DurabilityMode.ServerlessWithOutbox;
         Callback = new RabbitMqChannelCallback(Logger, runtime.DurabilitySettings.Cancellation,
             runtime.DurabilitySettings.MaximumAckAttempts);
