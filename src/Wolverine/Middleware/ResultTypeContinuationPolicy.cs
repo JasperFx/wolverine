@@ -117,10 +117,12 @@ public class ResultTypeContinuationPolicy : IRulesAwareContinuationStrategy
 /// emitted code identical regardless of the user's Result library, so the same frame works for
 /// every registered type.
 /// </summary>
-internal class ResultTypeHandlerFrame : SyncFrame
+internal class ResultTypeHandlerFrame : SyncFrame, IMiddlewareStopFrame
 {
     private readonly int _index;
     private readonly Variable _variable;
+
+    Variable IMiddlewareStopFrame.StopVariable => _variable;
     private Variable? _logger;
     private Variable? _registry;
 

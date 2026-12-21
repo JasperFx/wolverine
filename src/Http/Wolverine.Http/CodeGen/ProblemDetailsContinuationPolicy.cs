@@ -98,8 +98,10 @@ internal interface IMaybeEndWithProblemDetails
 /// Used to potentially stop the execution of an Http request
 /// based on whether the IResult is a WolverineContinue or something else
 /// </summary>
-internal class MaybeEndWithProblemDetailsFrame : AsyncFrame, IMaybeEndWithProblemDetails
+internal class MaybeEndWithProblemDetailsFrame : AsyncFrame, IMaybeEndWithProblemDetails, IMiddlewareStopFrame
 {
+    Variable IMiddlewareStopFrame.StopVariable => Details;
+
     private Variable? _context;
 
     public MaybeEndWithProblemDetailsFrame(Variable details)
@@ -158,8 +160,10 @@ internal static class ProblemDetailsFSharp
 /// Used to potentially stop the execution of an Http request
 /// based on whether the IResult is a WolverineContinue or something else
 /// </summary>
-public class MaybeEndHandlerWithProblemDetailsFrame : AsyncFrame, IMaybeEndWithProblemDetails
+public class MaybeEndHandlerWithProblemDetailsFrame : AsyncFrame, IMaybeEndWithProblemDetails, IMiddlewareStopFrame
 {
+    Variable IMiddlewareStopFrame.StopVariable => Details;
+
     private Variable? _logger;
 
     public MaybeEndHandlerWithProblemDetailsFrame(Variable details)

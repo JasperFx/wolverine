@@ -36,8 +36,10 @@ internal class ResultContinuationPolicy : IContinuationStrategy
 /// Used to potentially stop the execution of an Http request
 /// based on whether the IResult is a WolverineContinue or something else
 /// </summary>
-public class MaybeEndWithResultFrame : AsyncFrame
+public class MaybeEndWithResultFrame : AsyncFrame, IMiddlewareStopFrame
 {
+    Variable IMiddlewareStopFrame.StopVariable => Result;
+
     private Variable? _context;
 
     public MaybeEndWithResultFrame(Variable result)
