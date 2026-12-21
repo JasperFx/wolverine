@@ -645,6 +645,11 @@ public partial class NodeAgentController
             }
 
             await _persistence.DeleteAsync(staleNode.NodeId, staleNode.AssignedNodeNumber);
+
+            // GH-6864: and in every ancillary store (with its tenant databases), so those rows come back at
+            // ejection like the main database's do instead of waiting on each database's orphan sweep. Best-effort.
+            await releaseEjectedNodeElsewhereAsync(staleNode.AssignedNodeNumber);
+
             _staleObservations.Remove(staleNode.NodeId);
             ejected.Add(staleNode);
 
@@ -664,6 +669,25 @@ public partial class NodeAgentController
         if (ejected.Count != 0)
         {
             await _observer.StaleNodes(ejected);
+        }
+    }
+
+    private async Task releaseEjectedNodeElsewhereAsync(int nodeNumber)
+    {
+        try
+        {
+            // Null for a substituted runtime in unit tests
+            var stores = _runtime.Stores;
+            if (stores == null) return;
+
+            await stores.ReleaseOwnershipOfEjectedNodeAsync(nodeNumber, _logger);
+        }
+        catch (Exception e)
+        {
+            // Never expected (the release is best-effort per database), but it must not cost the health check
+            _logger.LogWarning(e,
+                "Error releasing the envelopes of ejected node number {NodeNumber} outside the main database; the orphaned message sweeps will release them",
+                nodeNumber);
         }
     }
 

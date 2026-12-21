@@ -49,6 +49,14 @@ recovery, and its agents are reassigned to the surviving nodes. Peers log
 `Ejected stale node ... after 2 consecutive missed health checks` when that happens
 ([GH-4852](https://github.com/JasperFx/wolverine/issues/4852)).
 
+<!-- Jeremy to review -->
+<Badge type="tip" text="7.3" /> The ejection releases those envelopes in every message database the node could have
+written to: the main database, every tenant database of a multi-tenanted store, and every ancillary store. Before 7.3,
+the ancillary stores waited for their own orphaned-message sweep. A database that can't be reached at the moment of the
+ejection doesn't hold the ejection up. Wolverine logs a warning naming it, and that database's orphaned-message sweep
+releases the envelopes once it can reach it again
+([#6864](https://github.com/JasperFx/wolverine/issues/6864)).
+
 Long story short, with the defaults a node that stops writing health checks is ejected after a little over a minute.
 That's exactly what you want for a node that crashed. It's not what you want for a node that's still alive but was
 **paused**, because Wolverine then recovers work that node is still holding in memory. If the node really was alive,

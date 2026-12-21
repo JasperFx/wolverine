@@ -1216,8 +1216,13 @@ public partial class MultiTenantedMessageStore : IMessageStore, IMessageInbox, I
 
     async Task INodeAgentPersistence.DeleteAsync(Guid nodeId, int assignedNodeNumber)
     {
+        // The main database releases the node's rows in the same command that deletes its row
         await Main.Nodes.DeleteAsync(nodeId, assignedNodeNumber);
-        await executeOnAllAsync(async store => { await store.Admin.ReleaseAllOwnershipAsync(assignedNodeNumber); });
+
+        // GH-1616, GH-6864: and every tenant database, best-effort and in parallel. One that cannot be reached is
+        // logged and left to its orphan sweep rather than failing the ejection of the node
+        await EjectedNodeRelease.ReleaseAsync(Source.AllActive().Where(x => !ReferenceEquals(x, Main)),
+            assignedNodeNumber, _logger);
     }
 
     Task<IReadOnlyList<WolverineNode>> INodeAgentPersistence.LoadAllNodesAsync(CancellationToken cancellationToken)

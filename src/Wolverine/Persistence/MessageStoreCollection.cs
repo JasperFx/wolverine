@@ -711,6 +711,41 @@ public class MessageStoreCollection : IAgentFamily, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    ///     GH-6864. The rest of a stale node's ejection: release the rows it owned in every message database that the
+    ///     node persistence's own <c>DeleteAsync</c> did not reach. That is every ancillary store, and every tenant
+    ///     database of a multi-tenanted ancillary store. The main store already released the node's rows in its own
+    ///     database and, for a multi-tenanted main store, in its tenant databases. Best-effort and in parallel; a
+    ///     database that cannot be reached is logged and left to its own orphan sweep. Never throws.
+    /// </summary>
+    internal async Task ReleaseOwnershipOfEjectedNodeAsync(int nodeNumber, ILogger logger)
+    {
+        IReadOnlyList<IMessageStore> all;
+        try
+        {
+            // Refreshes the tenant database lists of dynamic tenancy, throttled
+            all = await FindAllAsync();
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e,
+                "Could not refresh the tenant database lists while ejecting node number {NodeNumber}; releasing its envelopes in the databases already known",
+                nodeNumber);
+            all = _services.Enumerate().Select(x => x.Value).ToArray();
+        }
+
+        var releasedByDelete = new HashSet<IMessageStore>(ReferenceEqualityComparer.Instance) { Main };
+        if (Main is MultiTenantedMessageStore tenanted)
+        {
+            foreach (var database in tenanted.ActiveDatabases()) releasedByDelete.Add(database);
+        }
+
+        var others = all.Where(x => !releasedByDelete.Contains(x) && x is not NullMessageStore).ToArray();
+        if (others.Length == 0) return;
+
+        await EjectedNodeRelease.ReleaseAsync(others, nodeNumber, logger);
+    }
+
     public async Task ReleaseAllOwnershipAsync(int nodeNumber)
     {
         // Best-effort, per store. This runs during teardown — including after a FAILED or partial
