@@ -1,3 +1,4 @@
+using CoreTests.Acceptance.EventModel4832;
 using CoreTests.Acceptance.EventModel6714;
 using JasperFx.Descriptors;
 using JasperFx.Events.EventModeling;
