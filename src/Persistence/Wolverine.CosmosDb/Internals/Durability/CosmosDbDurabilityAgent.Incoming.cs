@@ -108,7 +108,7 @@ public partial class CosmosDbDurabilityAgent
             await DestinationRecovery.RecoverIncomingAsync(_parent, listener, circuit, maxCount: null,
                 maxPages: _settings.DocumentStoreInboxRecoveryMaxPagesPerPass,
                 remaining => RecoverIncomingMessagesCommand.PageSizeFor(circuit, remaining, _settings), _settings,
-                _logger, _lanes, _combined.Token);
+                _logger, _lanes, _combined.Token, _runtime);
         }
         catch (Exception e)
         {

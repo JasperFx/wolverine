@@ -971,7 +971,37 @@ public class DurableReceiver : ILocalQueue, IChannelCallback, ISupportNativeSche
     private void waitToStart(Envelope envelope)
     {
         // TryAdd, never an overwrite: an envelope whose row a drain has already handed back stays that way
-        _executions.TryAdd(envelope, WaitingToStart);
+        if (_executions.TryAdd(envelope, WaitingToStart)) return;
+
+        // GH-6805. Posted again by its own execution, which is still running: a Requeue through DeferAsync. It waits to
+        // start again, so the execution that posted it must not take its entry away when it ends. This is the same
+        // hand-over the execution's own requeue after an exception makes, and it keeps the envelope in flight here for
+        // inbox recovery (see CollectInFlight)
+        _executions.TryUpdate(envelope, WaitingToStart, Running);
+    }
+
+    /// <summary>
+    /// GH-6805. Add to <paramref name="inFlight" /> the id of every envelope this receiver is still working on whose id
+    /// is among <paramref name="candidates" />: posted to the execution block and not finished there, or held as a
+    /// member of a batch that has not finished with it. Inbox recovery on this node leaves those alone, because their
+    /// rows are only back in the inbox's pool because this node was taken for dead while it kept working. Once the
+    /// execution block has faulted or finished, nothing there will run again, so only its batch members still count.
+    /// </summary>
+    internal void CollectInFlight(HashSet<Guid> candidates, HashSet<Guid> inFlight)
+    {
+        var executing = !HasFaulted && !_executionFinished;
+
+        if (executing && !_executions.IsEmpty)
+        {
+            foreach (var pair in _executions)
+            {
+                // Handed back by a drain and never going to run here
+                if (pair.Value == ReleasedBeforeStart) continue;
+                if (candidates.Contains(pair.Key.Id)) inFlight.Add(pair.Key.Id);
+            }
+        }
+
+        _custody.CollectHeld(candidates, inFlight, batchMembersOnly: !executing);
     }
 
     /// <summary>

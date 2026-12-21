@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Shouldly;
 using Wolverine;
+using Wolverine.ComplianceTests.ExclusiveListeners;
 using Wolverine.Postgresql;
 using Wolverine.Postgresql.Transport;
 using Wolverine.Runtime;
@@ -66,9 +67,11 @@ public class exclusive_queue_fence_6331 : IAsyncLifetime
         FencedStepHandler.Reset();
     }
 
-    private async Task<IHost> startHostAsync(string name, DurabilityMode mode, bool listens, bool fence = true)
+    private async Task<IHost> startHostAsync(string name, DurabilityMode mode, bool listens, bool fence = true,
+        SingleNodeInboxRecoveryLog? recoveryLog = null)
     {
         var host = await Host.CreateDefaultBuilder()
+            .ConfigureLogging(logging => recoveryLog?.AddTo(logging))
             .UseWolverine(opts =>
             {
                 opts.Durability.Mode = mode;
@@ -87,8 +90,10 @@ public class exclusive_queue_fence_6331 : IAsyncLifetime
                 // node while it resumes and works through what it pops. Every few seconds the orphan sweep released
                 // the inbox rows it had just popped, and its own inbox recovery claimed them and queued each message
                 // a second time: every step handled twice by the owner, under load. That is the general
-                // "a node declared dead keeps working" case, not the queue fence, so the sweep stays out of the way.
-                opts.Durability.OrphanedMessageSweepPollingTime = 1.Hours();
+                // "a node declared dead keeps working" case, not the queue fence, so the sweep stays out of the way
+                // here. The GH-6805 test, which watches inbox recovery, runs it as usual (faster than the default even)
+                // and checks that the owner leaves what it still has in flight alone.
+                opts.Durability.OrphanedMessageSweepPollingTime = recoveryLog == null ? 1.Hours() : 1.Seconds();
 
                 opts.UsePostgresqlPersistenceAndTransport(Servers.PostgresConnectionString, Schema,
                         transportSchema: $"{Schema}_queues")
@@ -330,6 +335,70 @@ public class exclusive_queue_fence_6331 : IAsyncLifetime
         FencedStepHandler.Handled.Select(x => x.Sequence).ShouldBe(Enumerable.Range(1, 15));
         FencedStepHandler.Handled.Skip(10).ShouldAllBe(x => x.Node != ownerName);
     }
+
+    [Fact]
+    public async Task a_hung_owner_taken_for_dead_does_not_handle_what_it_still_has_in_flight_twice_6805()
+    {
+        // GH-6805. The orphan sweep runs as usual here, every second. The owner is declared dead while it keeps
+        // working, so the sweep hands its popped inbox rows back to any node while they are still queued or running
+        // on it, and its own inbox recovery claims them back.
+        var recoveryLog = new SingleNodeInboxRecoveryLog();
+
+        var leader = await startHostAsync("leader", DurabilityMode.Balanced, listens: false, recoveryLog: recoveryLog);
+        await waitForAsync(() => leader.GetRuntime().IsLeader(), 15.Seconds(), () => "no leader");
+
+        var first = await startHostAsync("first", DurabilityMode.Balanced, listens: true, recoveryLog: recoveryLog);
+        await waitForAsync(() => isAccepting(first) && fenceOf(first) == ListenerFenceStatus.Held, 20.Seconds(),
+            () => $"the first node never owned the listener, fence is {fenceOf(first)}");
+
+        var second = await startHostAsync("second", DurabilityMode.Balanced, listens: true, recoveryLog: recoveryLog);
+
+        await Task.Delay(3.Seconds(), TestContext.Current.CancellationToken);
+        IHost[] listeners = [first, second];
+        await waitForAsync(() => listeners.Count(isAccepting) == 1, 20.Seconds(),
+            () => $"first accepting={isAccepting(first)}, second accepting={isAccepting(second)}");
+
+        var owner = listeners.Single(isAccepting);
+        var spare = listeners.Single(x => x != owner);
+        var ownerName = owner.Services.GetRequiredService<FencedNode>().Name;
+        await waitForAsync(() => fenceOf(owner) == ListenerFenceStatus.Held, 10.Seconds(),
+            () => $"the owner does not hold the lock, it is {fenceOf(owner)}");
+
+        // Hang the owner, as above, until the leader has handed the listener to the spare
+        var resume = await freezeNextPollAsync(listenerOf(owner)!);
+        owner.GetRuntime().Agents.DisableHealthChecks();
+        await waitForAsync(() => isAccepting(spare) && fenceOf(spare) == ListenerFenceStatus.Waiting, 30.Seconds(),
+            () => $"the listener was not reassigned: spare accepting={isAccepting(spare)}, spare fence={fenceOf(spare)}");
+
+        // Every step waits before it is handled, so whatever the owner pops stays in flight there
+        FencedStepHandler.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await sendStepsAsync(leader, 1, 10);
+
+        resume.SetResult();
+        await FencedStepHandler.Entered.Task.WaitAsync(20.Seconds(), TestContext.Current.CancellationToken);
+
+        // The sweep hands the owner's rows back, and the owner's recovery goes over them while all ten are still in
+        // flight there. It used to queue each one a second time (Recovered); now it leaves them to the copies it has
+        // (Skipped)
+        await waitForAsync(() => recoveryLog.Recovered + recoveryLog.Skipped >= 10, 30.Seconds(),
+            () => $"the owner's inbox recovery never went over its swept rows: recovered {recoveryLog.Recovered}, skipped {recoveryLog.Skipped}");
+
+        FencedStepHandler.Gate.SetResult();
+
+        await waitForAsync(() => FencedStepHandler.Handled.Count >= 10, 20.Seconds(),
+            () => $"handled {FencedStepHandler.Handled.Count} of 10");
+
+        // Long enough for a second copy queued behind the first ten to run, and for another sweep and recovery
+        await waitForAsync(() => listeningAgentOf(owner)!.QueueCount == 0, 20.Seconds(),
+            () => "the owner never worked through its queue");
+        await Task.Delay(2.Seconds(), TestContext.Current.CancellationToken);
+
+        FencedStepHandler.Handled.Count.ShouldBe(10,
+            $"owner {ownerName}; recovered {recoveryLog.Recovered}, skipped {recoveryLog.Skipped}; handled: {string.Join(", ", FencedStepHandler.Handled.Select(x => $"{x.Node}#{x.Sequence}"))}");
+        FencedStepHandler.Handled.ShouldAllBe(x => x.Node == ownerName);
+        FencedStepHandler.Handled.Select(x => x.Sequence).ShouldBe(Enumerable.Range(1, 10));
+        recoveryLog.Recovered.ShouldBe(0);
+    }
 }
 
 public record FencedStep(int Sequence);
@@ -340,10 +409,32 @@ public static class FencedStepHandler
 {
     public static readonly ConcurrentQueue<(string Node, int Sequence)> Handled = new();
 
-    public static void Reset() => Handled.Clear();
+    /// <summary>
+    /// GH-6805. While set, every step waits for it before it is handled, so what a node has popped stays in flight
+    /// </summary>
+    public static TaskCompletionSource? Gate;
 
-    public static void Handle(FencedStep step, FencedNode node)
+    /// <summary>
+    /// Set once a step is waiting at <see cref="Gate" />
+    /// </summary>
+    public static TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public static void Reset()
     {
+        Handled.Clear();
+        Gate?.TrySetResult();
+        Gate = null;
+        Entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    public static async Task Handle(FencedStep step, FencedNode node)
+    {
+        if (Gate is { } gate)
+        {
+            Entered.TrySetResult();
+            await gate.Task;
+        }
+
         Handled.Enqueue((node.Name, step.Sequence));
     }
 }

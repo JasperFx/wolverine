@@ -110,6 +110,32 @@ Set `StaleNodeTimeout` comfortably above the longest pause you've seen, and the 
 The trade-off is failover time: a node that really did crash keeps its agents and envelopes until the longer timeout
 runs out.
 
+### Messages a paused node was still working on <Badge type="tip" text="7.3" />
+
+<!-- Jeremy to review -->
+When a node is ejected, the inbox messages it hadn't finished are released for recovery, and that's the right call
+for a node that crashed. A node that was only paused -- a long garbage collection, a frozen VM -- comes back still
+holding some of those same messages in memory, and keeps working on them. In that case the durable inbox gives you
+**at-least-once** delivery, not exactly-once: a released message can be recovered and handled somewhere else while the
+paused node finishes its own copy.
+
+Within a single node, Wolverine now takes care of this for you. If the node's own inbox recovery claims a message
+that the node is still running or still has queued, Wolverine keeps the claim but doesn't queue the message a second
+time, and the copy that's already in memory finishes the job and marks it handled as usual. That covers the ordinary
+inbox recovery as well as the recovery of listeners that only run on one node, like `ListenerScope.Exclusive` listeners
+([#6805](https://github.com/JasperFx/wolverine/issues/6805)).
+
+Across nodes, it depends on how your handler commits its work:
+
+* Handlers that commit through Marten, through EF Core, or through RavenDB mark the inbox message as handled inside
+  the same transaction as your work. If another node already handled that message, the transaction fails rather than
+  committing the work a second time, and the duplicate is discarded.
+* Every other handler should be idempotent. See [Idempotent Message Delivery](/guide/durability/idempotency) for the
+  tools Wolverine gives you for that.
+
+The best defense is still the one in the section above: set `StaleNodeTimeout` above the longest pause you expect,
+so a paused node isn't ejected in the first place.
+
 ## Solo Mode
 
 Let's say that you're working on an individual development machine and frequently stopping and starting the application.
