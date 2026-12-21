@@ -24,7 +24,7 @@ public static class CloseIncidentEndpoint
     [WolverinePost("/api/incidents/{incidentId:guid}/close")]
     public static (UpdatedAggregate, Events, OutgoingMessages) Post(
         CloseIncident command,
-        [Aggregate("incidentId")] Incident incident)
+        [WriteAggregate("incidentId")] Incident incident)
     {
         // Closing a closed incident is not an error, it just doesn't do anything
         if (incident.Status == IncidentStatus.Closed)

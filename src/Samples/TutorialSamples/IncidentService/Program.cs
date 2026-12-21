@@ -24,6 +24,7 @@ public static class IncidentServiceProgram
     {
         var builder = WebApplication.CreateBuilder(args);
 
+        #region sample_incident_service_marten
         var connectionString = builder.Configuration.GetConnectionString("postgres")
                                ?? throw new InvalidOperationException("No ConnectionStrings:postgres configured");
 
@@ -44,13 +45,7 @@ public static class IncidentServiceProgram
 
                 // An archived incident stream moves to its own PostgreSQL partition
                 opts.Events.UseArchivedStreamPartitioning = true;
-
-                // An optimization you'd want with FetchForWriting(), which the aggregate handler workflow uses
-                opts.Projections.UseIdentityMapForAggregates = true;
             })
-
-            // Another performance optimization if you're starting from scratch
-            .UseLightweightSessions()
 
             // This adds configuration with Wolverine's transactional outbox and
             // Marten middleware support to Wolverine
@@ -58,7 +53,9 @@ public static class IncidentServiceProgram
 
             // Build Marten's and Wolverine's tables when the application starts
             .ApplyAllDatabaseChangesOnStartup();
+        #endregion
 
+        #region sample_incident_service_wolverine
         builder.Host.UseWolverine(opts =>
         {
             // This is almost an automatic default to have
@@ -73,14 +70,19 @@ public static class IncidentServiceProgram
         // Wolverine.HTTP uses ASP.NET Core's JSON options. Enums as names, so a client
         // can send "Email" and "Database"
         builder.Services.ConfigureHttpJsonOptions(x => x.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+        #endregion
 
         var app = builder.Build();
 
+        #region sample_incident_service_endpoints
         app.MapWolverineEndpoints();
+        #endregion
 
+        #region sample_incident_service_run
         // Using the expanded command line options for the Critter Stack
         // that are helpful for code generation, database migrations, and diagnostics
         return await app.RunJasperFxCommands(args);
+        #endregion
     }
 }
 

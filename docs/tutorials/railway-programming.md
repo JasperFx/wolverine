@@ -154,7 +154,7 @@ public static class CategoriseIncidentEndpoint
 
         // Wolverine is generating code to look up the Incident aggregate
         // data for the event stream with this id
-        [Aggregate("incidentId")] Incident incident)
+        [WriteAggregate("incidentId")] Incident incident)
     {
         // This is a simple case where we're just appending a single event to
         // the stream.
@@ -162,7 +162,7 @@ public static class CategoriseIncidentEndpoint
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/IncidentService/CategoriseIncident.cs#L14-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_categoriseincident' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/IncidentService/CategoriseIncident.cs#L15-L55' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_categoriseincident' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The full sample is [IncidentService](https://github.com/JasperFx/CritterStackSamples/tree/main/IncidentService) in the CritterStackSamples repository.

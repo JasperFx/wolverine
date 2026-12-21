@@ -4,6 +4,10 @@ using Microsoft.Extensions.Hosting;
 using Shouldly;
 using Xunit;
 using Alba;
+using JasperFx.Core;
+using JasperFx.Events;
+using Wolverine;
+using Wolverine.Tracking;
 using Marten;
 using Wolverine.Http;
 using TutorialSamples;
@@ -23,7 +27,6 @@ public class IncidentHost : IAsyncLifetime
             {
                 opts.Projections.Snapshot<Incident>(SnapshotLifecycle.Inline);
                 opts.Events.UseArchivedStreamPartitioning = true;
-                opts.Projections.UseIdentityMapForAggregates = true;
             }));
     }
 
@@ -151,5 +154,65 @@ public class when_logging_an_incident(IncidentHost fixture) : IClassFixture<Inci
             x.Post.Json(new CategoriseIncident(IncidentCategory.Network, Guid.NewGuid(), 2)).ToUrl($"/api/incidents/{id}/category");
             x.StatusCodeShouldBe(400);
         });
+    }
+
+    #region sample_unit_test_close_incident
+    [Fact]
+    public void closing_an_incident()
+    {
+        var incident = new Incident { Id = Guid.NewGuid() };
+        var command = new CloseIncident(Guid.NewGuid(), 1);
+
+        var (_, events, messages) = CloseIncidentEndpoint.Post(command, incident);
+
+        // One event for the stream
+        events.Single().ShouldBe(new IncidentClosed(command.ClosedBy));
+
+        // And one message, scheduled for three days from now
+        var archive = messages.Single().ShouldBeOfType<DeliveryMessage<ArchiveIncident>>();
+        archive.Message.IncidentId.ShouldBe(incident.Id);
+        archive.Options.ScheduleDelay.ShouldBe(3.Days());
+    }
+
+    [Fact]
+    public void closing_an_incident_that_is_already_closed()
+    {
+        var incident = new Incident { Id = Guid.NewGuid(), Status = IncidentStatus.Closed };
+
+        var (_, events, messages) = CloseIncidentEndpoint.Post(new CloseIncident(Guid.NewGuid(), 1), incident);
+
+        events.ShouldBeEmpty();
+        messages.ShouldBeEmpty();
+    }
+    #endregion
+
+    [Fact]
+    public async Task close_an_incident_end_to_end()
+    {
+        var id = await logIncident();
+
+        IScenarioResult result = null!;
+        var tracked = await Host.ExecuteAndWaitAsync(async () =>
+        {
+            result = await Scenario(x =>
+            {
+                x.Post.Json(new CloseIncident(Guid.NewGuid(), 1)).ToUrl($"/api/incidents/{id}/close");
+                x.StatusCodeShouldBe(200);
+            });
+        });
+
+        // UpdatedAggregate: the response body is the Incident after the event was applied
+        var closed = await result.ReadAsJsonAsync<Incident>();
+        closed!.Status.ShouldBe(IncidentStatus.Closed);
+        closed.Version.ShouldBe(2);
+
+        // The event is in the stream
+        await using var session = Store.LightweightSession();
+        var events = await session.Events.FetchStreamAsync(id, token: TestContext.Current.CancellationToken);
+        events.Select(x => x.Data.GetType()).ShouldBe([typeof(IncidentLogged), typeof(IncidentClosed)]);
+
+        // And the archiving is scheduled, not done
+        tracked.Scheduled.SingleMessage<ArchiveIncident>().IncidentId.ShouldBe(id);
+        (await Host.LoadAsync<Incident>(id)).ShouldNotBeNull();
     }
 }

@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 using Wolverine.Http.Marten;
+using Wolverine.Marten;
 
 namespace IncidentService;
 
@@ -43,7 +44,7 @@ public static class CategoriseIncidentEndpoint
 
         // Wolverine is generating code to look up the Incident aggregate
         // data for the event stream with this id
-        [Aggregate("incidentId")] Incident incident)
+        [WriteAggregate("incidentId")] Incident incident)
     {
         // This is a simple case where we're just appending a single event to
         // the stream.
