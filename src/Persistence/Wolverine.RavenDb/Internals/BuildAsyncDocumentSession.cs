@@ -77,4 +77,22 @@ internal class BuildAsyncDocumentSession : MethodCall
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>
+    /// GH-6841. The F# form, which also opens a session that is not enlisted with <c>use</c> so it is disposed as the
+    /// C# <c>using var</c> disposes it
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var enlist = _enlistInOutbox && _context != null;
+
+        writer.BlankLine();
+        writer.WriteComment(enlist
+            ? "Open a new document session, enlisted in the message context to support the outbox functionality"
+            : "Open a new document session");
+        RavenDbFSharp.WriteOpenSession(method, writer, ReturnVariable!, Target!, enlist ? _context : null,
+            enlist && _useOptimisticConcurrency);
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

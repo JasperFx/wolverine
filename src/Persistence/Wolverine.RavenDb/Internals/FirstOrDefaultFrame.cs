@@ -40,6 +40,16 @@ internal class FirstOrDefaultFrame : AsyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>GH-6841. The F# form: <c>let! first = LinqExtensions.FirstOrDefaultAsync(session.Query&lt;T&gt;(), token)</c></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment($"Read the first {_entityType.NameInCode()} in the database, if any");
+        writer.Write(
+            $"let! {Result.Usage} = {typeof(LinqExtensions).FSharpName()}.{nameof(LinqExtensions.FirstOrDefaultAsync)}({_session!.FSharpUsage}.Query<{_entityType.FSharpName()}>(), {_cancellation!.FSharpUsage})");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _session = chain.FindVariable(typeof(IAsyncDocumentSession));

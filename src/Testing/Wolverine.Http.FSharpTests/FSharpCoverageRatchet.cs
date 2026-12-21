@@ -82,7 +82,10 @@ public class FSharpCoverageRatchet
         typeof(HttpChain).Assembly,
 
         // The actor frames moved to WolverineFx.Actors along with the rest of the actor runtime
-        typeof(Wolverine.Actors.ActorExecution).Assembly
+        typeof(Wolverine.Actors.ActorExecution).Assembly,
+
+        // GH-6841: every RavenDb frame renders F#
+        typeof(Wolverine.RavenDb.IRavenDbOp).Assembly
     ];
 
     [Fact]

@@ -47,4 +47,15 @@ internal class LoadDocumentFrame : AsyncFrame
         
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6841. The F# form: <c>let! saga = session.LoadAsync&lt;T&gt;(id, token)</c></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteLine("");
+        writer.WriteComment(loadComment);
+        writer.Write(
+            $"let! {Saga.Usage} = {_session!.FSharpUsage}.LoadAsync<{Saga.VariableType.FSharpName()}>({_sagaId.FSharpUsage}, {_cancellation!.FSharpUsage})");
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }

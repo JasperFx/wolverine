@@ -28,6 +28,9 @@
     <Project Path="src/Samples/WolverineCosmosFSharpSample/WolverineCosmosFSharpSample.fsproj" />
     <Project Path="src/Testing/Wolverine.Cosmos.FSharpFixture/Wolverine.Cosmos.FSharpFixture.fsproj" />
     <Project Path="src/Testing/Wolverine.Cosmos.FSharpTests/Wolverine.Cosmos.FSharpTests.csproj" />
+    <Project Path="src/Testing/Wolverine.RavenDb.FSharpContracts/Wolverine.RavenDb.FSharpContracts.fsproj" />
+    <Project Path="src/Testing/Wolverine.RavenDb.FSharpFixture/Wolverine.RavenDb.FSharpFixture.fsproj" />
+    <Project Path="src/Testing/Wolverine.RavenDb.FSharpTests/Wolverine.RavenDb.FSharpTests.csproj" />
     <Project Path="src/Testing/Wolverine.Behavioural.FSharpApp/Wolverine.Behavioural.FSharpApp.fsproj" />
     <Project Path="src/Testing/Wolverine.Behavioural.FSharpHttpApp/Wolverine.Behavioural.FSharpHttpApp.fsproj" />
     <Project Path="src/Testing/Wolverine.Behavioural.FSharpTests/Wolverine.Behavioural.FSharpTests.csproj" />
@@ -39,6 +42,7 @@
     <Project Path="src/Persistence/Wolverine.EntityFrameworkCore/Wolverine.EntityFrameworkCore.csproj" />
     <Project Path="src/Persistence/Wolverine.Marten/Wolverine.Marten.csproj" />
     <Project Path="src/Persistence/Wolverine.CosmosDb/Wolverine.CosmosDb.csproj" />
+    <Project Path="src/Persistence/Wolverine.RavenDb/Wolverine.RavenDb.csproj" />
     <Project Path="src/Extensions/Wolverine.FluentValidation/Wolverine.FluentValidation.csproj" />
   </Folder>
 </Solution>

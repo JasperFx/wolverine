@@ -266,6 +266,7 @@
     <Project Path="src/Testing/Wolverine.Http.FSharpTests/Wolverine.Http.FSharpTests.csproj" />
     <Project Path="src/Testing/Wolverine.Marten.FSharpTests/Wolverine.Marten.FSharpTests.csproj" />
     <Project Path="src/Testing/Wolverine.MartenAggregate.FSharpTests/Wolverine.MartenAggregate.FSharpTests.csproj" />
+    <Project Path="src/Testing/Wolverine.RavenDb.FSharpTests/Wolverine.RavenDb.FSharpTests.csproj" />
   </Folder>
   <Folder Name="/Testing/GrpcTestApps/GreeterCodeFirstGrpc/">
     <!-- GH-6188: the gRPC sample projects Wolverine.Grpc.Tests uses, kept when the samples moved to CritterStackSamples -->

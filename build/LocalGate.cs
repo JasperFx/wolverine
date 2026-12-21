@@ -462,6 +462,8 @@ partial class Build
             { Watches = ["src/Testing/Wolverine.MartenAggregate.FSharp"] },
         new("src/Testing/Wolverine.Cosmos.FSharpTests/Wolverine.Cosmos.FSharpTests.csproj", "fsharp.yml")
             { Watches = ["src/Testing/Wolverine.Cosmos.FSharp"] },
+        new("src/Testing/Wolverine.RavenDb.FSharpTests/Wolverine.RavenDb.FSharpTests.csproj", "fsharp.yml")
+            { Watches = ["src/Testing/Wolverine.RavenDb.FSharp"] },
         new("src/Testing/Wolverine.Behavioural.FSharpTests/Wolverine.Behavioural.FSharpTests.csproj", "fsharp.yml")
             { Watches = ["src/Testing/Wolverine.Behavioural.FSharp"] },
     ];

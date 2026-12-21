@@ -27,6 +27,7 @@ on:
       - 'src/Testing/Wolverine.Marten.FSharp*/**'
       - 'src/Testing/Wolverine.MartenAggregate.FSharp*/**'
       - 'src/Testing/Wolverine.Cosmos.FSharp*/**'
+      - 'src/Testing/Wolverine.RavenDb.FSharp*/**'
       - 'src/Testing/Wolverine.Behavioural.FSharp*/**'
       - 'src/Samples/WolverineFSharpSample/**'
       - 'src/Samples/WolverineMartenFSharpSample/**'
@@ -85,6 +86,9 @@ jobs:
 
       - name: Compile-gate (FluentValidation + CosmosDB surface)
         run: dotnet test --project src/Testing/Wolverine.Cosmos.FSharpTests/Wolverine.Cosmos.FSharpTests.csproj -c "$config"
+
+      - name: Compile-gate (RavenDB surface)
+        run: dotnet test --project src/Testing/Wolverine.RavenDb.FSharpTests/Wolverine.RavenDb.FSharpTests.csproj -c "$config"
 
       # Run-verified: boots a host in TypeLoadMode.Static against the pre-generated F# adapter and
       # asserts the handler actually executes (not just compiles). Also exercises the
