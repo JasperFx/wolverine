@@ -1,6 +1,5 @@
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
-using JasperFx.CodeGeneration.Model;
 
 namespace Wolverine.Persistence.Sagas;
 
@@ -16,9 +15,9 @@ internal class EarlyReturnFrame : SyncFrame
 
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
-        writer.Write(method.AsyncMode is AsyncMode.AsyncTask or AsyncMode.None
-            ? "return;"
-            : $"return {typeof(Task).FullName}.{nameof(Task.CompletedTask)};");
+        // A synchronous method returning Task (AsyncMode None or ReturnCompletedTask) exits with Task.CompletedTask,
+        // the same way GeneratedMethod ends one
+        writer.Write(method.ReturnType == typeof(Task) ? method.ToExitStatement() : "return;");
     }
 
     public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
