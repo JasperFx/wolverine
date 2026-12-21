@@ -5,6 +5,7 @@ using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Configuration;
+using Wolverine.Middleware;
 
 namespace Wolverine.Http.CodeGen;
 
@@ -55,11 +56,13 @@ public static class SimpleValidationHttpFrameHelpers
 /// Frame that generates validation code for HTTP endpoints.
 /// Creates a ProblemDetails with status 400 and writes it to the response if validation messages exist.
 /// </summary>
-internal class SimpleValidationHttpFrame : AsyncFrame
+internal class SimpleValidationHttpFrame : AsyncFrame, IMiddlewareStopFrame
 {
     private readonly int _index;
     private readonly Variable _variable;
     private Variable? _context;
+
+    Variable IMiddlewareStopFrame.StopVariable => _variable;
 
     // GH-4714: numbered per CHAIN rather than from a process-wide static, so this chain's generated code
     // depends only on this chain. Index 0 keeps the bare name.

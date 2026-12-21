@@ -6,9 +6,11 @@ using Wolverine.Configuration;
 
 namespace Wolverine.Middleware;
 
-internal class HandlerContinuationFrame : SyncFrame
+internal class HandlerContinuationFrame : SyncFrame, IMiddlewareStopFrame
 {
     private readonly Variable _variable;
+
+    Variable IMiddlewareStopFrame.StopVariable => _variable;
 
     /// <summary>
     /// GH-4877. <paramref name="index"/> is the frame's position among the continuation-carrying frames of

@@ -75,11 +75,13 @@ public class RequirementResultContinuationPolicy : IContinuationStrategy
 /// Frame that generates validation code for message handlers using RequirementResult.
 /// Logs validation messages and returns if Branch == Stop.
 /// </summary>
-internal class RequirementResultHandlerFrame : SyncFrame
+internal class RequirementResultHandlerFrame : SyncFrame, IMiddlewareStopFrame
 {
     private readonly int _index;
     private readonly Variable _variable;
     private Variable? _logger;
+
+    Variable IMiddlewareStopFrame.StopVariable => _variable;
 
     // GH-4714: numbered per CHAIN rather than from a process-wide static, so this chain's generated code
     // depends only on this chain. Index 0 keeps the bare name.
