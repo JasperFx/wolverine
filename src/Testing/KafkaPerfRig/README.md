@@ -224,7 +224,7 @@ the wiring; `UseAzureServiceBus(amqp)` alone fails at startup with an HTTP conne
 
 ### Database queue durable pop (GH-5015 / #5020 / #5021) — measured 2026-10-14: a cost, change kept
 
-Role `db-queue-pop`, selected with `RIG_STORE` (postgresql | sqlserver | mysql). #5020 and #5021 moved the
+Role `db-queue-pop`, selected with `RIG_STORE` (postgresql | sqlserver | mysql | oracle). #5020 and #5021 moved the
 durable pop of the database queue transports into an explicit transaction that commits only after
 the batch is read -- the fix for popped envelopes stranded on a live node when the reply was lost.
 That is one more round trip per poll. Not an end-to-end cell, for the same reason as the outbox-store
@@ -293,6 +293,125 @@ both sides, `SqlTransaction` against the inline `BEGIN`, three interleaved pairs
 
 At most half a millisecond on an empty pop, with overlapping ranges, nothing on the other two cells,
 and only for the minority without MARS -- not worth a second transaction path to keep correct.
+
+### Database queue listeners: pacing and the whole-inbox delete (GH-6777 / GH-6778) — measured 2026-12-20: kept
+
+Follow-up to #6766, which fixed both problems for PostgreSQL. GH-6777: the MySQL and Oracle listeners waited a
+flat 250ms after every full batch, so one listener drained at most four batches a second. GH-6778: SQL Server,
+MySQL and Oracle ran `delete from queue where id in (select id from inbox where received_at = <address>)` before
+every durable pop, which reads the whole inbox, retained `Handled` rows included.
+
+Two knobs were added to the lane for this. `RIG_INBOX_SEED=n` writes `n` `Handled` rows at the queue's own
+address before the first round and keeps them through every reset, because an inbox emptied between rounds hides
+any cost that grows with it. `RIG_LISTENER_DRAIN=n` adds one end-to-end cell: `n` messages are queued, then a
+real durable listener (`MaximumMessagesToReceive` 20, a one-hour polling interval, a handler that only counts)
+drains them, timed from the first message handled to the last. The pop cells call the pop directly, so only this
+cell can see the pacing. The lane also gained an Oracle store.
+
+Settings: `RIG_INBOX_SEED=400000 RIG_ROUNDS=5 RIG_WARMUP_ROUNDS=2 RIG_EMPTY_POPS=50 RIG_DRAIN_MESSAGES=2000
+RIG_LISTENER_DRAIN=2000`. Before is `1f41c99c1` (main with #6766), after is the GH-6777/6778 branch; two
+independently built worktrees running the same lane file, built with `-p:InvariantGlobalization=false`, three
+interleaved pairs per store with the order flipped each pair, all databases in the local Docker containers.
+Pop cells are p50s; the listener drain is one number per run. Ranges are across the three runs.
+
+| Store | Cell | before | after |
+|---|---|---|---|
+| PostgreSQL (control) | empty pop | 0.39-0.44ms | 0.43-0.44ms |
+| | full-batch pop | 0.97-1.09ms | 1.00-1.08ms |
+| | pop drain | 20,300-22,500 msg/s | 18,600-21,100 msg/s |
+| | listener drain | 11,900-15,000 msg/s | 11,300-14,900 msg/s |
+| SQL Server | empty pop | 4.07-5.16ms | 3.69-4.04ms |
+| | full-batch pop | 7.26-8.53ms | 6.06-6.53ms |
+| | pop drain | 1,760-2,070 msg/s | **3,260-3,550 msg/s** |
+| | listener drain | 437-1,857 msg/s | 554-1,907 msg/s |
+| MySQL | empty pop | 1.89-1.97ms | 1.66-1.75ms |
+| | full-batch pop | 3.33-3.76ms | 2.97-4.46ms |
+| | pop drain | 4,080-4,300 msg/s | **5,140-6,080 msg/s** |
+| | listener drain | 79-80 msg/s | **1,362-1,440 msg/s** |
+| Oracle | empty pop | 0.84-1.07ms | 0.67-0.72ms |
+| | full-batch pop | 14.4-19.2ms | 13.8-15.5ms |
+| | pop drain | 870-1,090 msg/s | 810-1,060 msg/s |
+| | listener drain | 73-75 msg/s | **650-1,240 msg/s** |
+
+Read it this way:
+
+- **PostgreSQL is the control.** Its pop is the same code on both sides (#6766 had already removed its delete,
+  and this change only moved its pacing onto the shared helper), so the spread between its columns, up to about
+  10%, is this box's noise.
+- **The pacing (GH-6777) is the big one.** MySQL and Oracle listeners drained at 79 and 74 msg/s before, just
+  under the 80 msg/s that four batches of 20 a second allow. After, they run at about 1,400 and 650-1,240 msg/s,
+  limited by the pop and the handler pipeline instead.
+- **The delete (GH-6778) shows on the pop cells.** SQL Server's pop drain went up about 70% and MySQL's about
+  40% with 400k inbox rows; their empty pops got 10-20% cheaper. On Oracle the delete was cheap against the three
+  round trips per envelope its pop still makes (P4 in the 12/20 investigation), so its pop drain is within noise
+  and only the empty pop improved. All three stores paid far less for the delete than PostgreSQL did (115ms a poll
+  at 405k rows in #6766), but the cost grows with the inbox on all of them.
+- **SQL Server's listener drain is bimodal on both sides**, 437-1,907 msg/s before and 554-1,907 after. Its
+  listener polls again after any batch without looking at how many messages it already holds, so a fast pop can
+  run past `BufferingLimits.Maximum` and sit out a back pressure check. That is P19 in the investigation, it
+  predates this change, and the shared pacing helper is the obvious candidate if it is worth fixing.
+
+### Receive-and-mark, recovery claim and the Oracle pop (GH-6781 and the relational durability batch) — measured 2026-12-20
+
+Role `inbox-mark` (`InboxMarkLane.cs`), selected with `RIG_STORE` (postgresql | sqlserver | mysql | sqlite | oracle)
+and `RIG_MARK_CELL`:
+
+- `mark`: `MarkIncomingEnvelopeAsHandledAsync` of 100 stored envelopes at one destination, 200 rounds after 20
+  warmup, ms per batch (p50) and bytes allocated per envelope.
+- `claim`: `TryClaimIncomingAsync` of a page of 100 globally owned rows, what inbox recovery does per page.
+- `outbox-delete`: `DeleteOutgoingAsync(Envelope[])` of 10 envelopes with 50,000 other rows in the outbox.
+- `drain`: end to end. `RIG_DRAIN_MESSAGES` messages in the store's database queue, then a durable listener
+  (`MaximumMessagesToReceive(100)`, `MaximumParallelMessages(64)`) drains them with a handler that does one small
+  insert (`RIG_MARK_INSERT=0` for none); first handled to last, with bytes and CPU per message.
+- `deserialize`: `EnvelopeSerializer.Deserialize` of one realistic envelope on one thread.
+
+PostgreSQL's schema is dropped and SQLite's file deleted before each run: an index one build creates otherwise
+stays for the next build's run, and an older build's migration does not drop it (the first SQLite pass was
+contaminated that way and is not reported). Builds, each an independently built worktree: **A** `1f41c99c1` (main
+with #6766, before #6769), **B** `4e2f1c470` (#6769 merged), **M** `6ab429e7c` (main with #6810), **C** this branch.
+Three interleaved pairs or triples per cell, order flipped each pair, `MSBUILDDISABLENODEREUSE=1`. Ranges are across
+runs.
+
+**#6769 on PostgreSQL (A → B → C).**
+
+| Cell | A | B (#6769) | C (+ guard) |
+|---|---|---|---|
+| mark, ms per 100 | 2.25-2.29 | 0.644-0.652 | 0.645-0.661 |
+| mark, B per envelope | 2,055 | 54 | 57 |
+| drain, no handler work, msg/s | 27,700-29,500 | 43,600-50,900 | 39,100-50,500 |
+| drain, no handler work, B per msg | 5,830 | 3,010 | 3,020 |
+| drain, one insert per message, msg/s | 12,400-13,100 | 13,300-13,800 | 11,800-13,200 |
+| drain, one insert per message, B per msg | 8,640 | 5,830 | 5,830 |
+| deserialize, B per envelope | 3,032 | 1,744 | |
+| deserialize, ns per envelope | 519-521 | 425-433 | |
+
+#6769's +73% holds only when the handler does no database work of its own: +55-75% here. With one insert per
+message, its own benchmark's shape, the drain is bound elsewhere on this box (Docker PostgreSQL on a laptop) and
+moves 3-5%, inside the noise. The allocation claim holds and then some: the shared strings save about 1.3 KB per
+envelope read (3,032 → 1,744 B, −17% time), and the drain allocates 2.8 KB less per message. The GH-5423 guard
+(C) costs nothing measurable on the mark.
+
+**The other stores (M → C).** C also carries the set-based claim, so the drain column is everything together.
+
+| Store | mark, ms per 100 | mark, B per env | claim, ms per page of 100 | drain, msg/s (20,000, insert) |
+|---|---|---|---|---|
+| SQL Server | 29.8-30.5 → **3.7-3.8** | 1,552 → 334 | 31.9-32.0 → **4.9-5.3** | 1,330-1,750 → **3,020-3,950** |
+| MySQL | 55.6-56.8 → **3.0-3.1** | 2,645 → 460 | 19.3-19.6 → **3.4** | 890-1,400 → **3,560-5,990** |
+| SQLite | 3.06-3.17 → **0.31-0.32** | 46,840 → 692 | 0.35-0.36 → **0.28** | 2,240-2,540 → **2,800-3,320** |
+| Oracle | 16.5-17.2 → **1.3-1.5** | 5,415 → 680 | 21.8-22.1 → **1.6-1.7** | 690-1,030 → **1,890-2,650** |
+
+SQLite outbox delete of 10 with 50,000 rows queued (GH-6784, the `lower(id)` index): 4.99-5.05ms → **0.08ms**.
+MySQL's outbox delete, which matches on the primary key, did not move (0.95-1.05ms both sides), as expected.
+
+**Oracle durable pop (GH-6787)**, role `db-queue-pop` with `RIG_INBOX_SEED=400000 RIG_ROUNDS=5 RIG_WARMUP_ROUNDS=2
+RIG_EMPTY_POPS=50 RIG_DRAIN_MESSAGES=2000 RIG_LISTENER_DRAIN=2000`, M → C: full-batch pop 13.7-27.7ms → **6.0-6.1ms**,
+pop drain 750-1,130 → **2,070-2,080 msg/s**, listener drain 1,100-1,180 → 870-2,350 msg/s (one low run), empty pop
+unchanged (0.62-1.12 → 0.67-0.69ms).
+
+**P19, SQL Server listener on `FullBatchPacing`: not adopted.** Same `db-queue-pop` settings, M against M plus only
+that change, four pairs: listener drain 2,070-2,420 msg/s before and 1,170-2,210 after, pop drain 2,830-3,980 and
+3,160-3,980. The bimodal 437-1,907 the GH-6777 runs saw did not show on M, and the pacing did not help; it is left
+out. SQLite does take the shared pacing, as part of its duplicate-batch fix.
 
 Measured findings and the experiment ledgers live in the deep-dive issues (GH-3490/3492/3493/
 3494, all closed with their ledgers) and the `*-PERF-DEEP-DIVE-PLAN.md` documents at the repo

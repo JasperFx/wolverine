@@ -88,6 +88,14 @@ namespace Wolverine.Configuration.EventModeling;
 ///         command two automations issue, or one a <c>Command&lt;C&gt;()</c> slice beside the automation handles, is left to
 ///         the other joins.
 ///     </para>
+///     <para>
+///         <b>An automation claims the handlers of its own messages</b> (GH-6742). An automation may pass a message it
+///         declares with <c>Publishes&lt;M&gt;()</c> between its handlers on the way to its command (<c>FolioMailer</c>:
+///         <c>FolioSettled</c> to <c>MailFolio</c> to <c>RecordFolioSent</c>). The trigger claim then also takes a handler
+///         of <c>T</c> that publishes only the automation's own messages, and the handler of each <c>M</c> is claimed as
+///         well when it issues <c>C</c> (passing on nothing but the automation's messages) or publishes nothing the code
+///         can read, and appends no events.
+///     </para>
 /// </remarks>
 public static class EventModelSliceAlignment
 {
@@ -410,7 +418,10 @@ public static class EventModelSliceAlignment
 
     private sealed record Candidate(int Descriptor, int Slice, string Name, EventModelProvenance Rung, JoinKey Key);
 
-    private sealed record DeclaredAutomation(string Name, EventModelProvenance Rung, TypeDescriptor Trigger, TypeDescriptor Command);
+    // GH-6742. Publishes: what the declared automation publishes, the hops its own handlers may pass between them on the
+    // way to its command. ThroughPublished: Trigger is one of those hops (MailFolio), not an event it hears
+    private sealed record DeclaredAutomation(string Name, EventModelProvenance Rung, TypeDescriptor Trigger, TypeDescriptor Command,
+        IReadOnlyList<TypeDescriptor> Publishes, bool ThroughPublished = false);
 
     // GH-6608. A declared Automation(...).On<T>().Command<C>() -- each T it hears, GH-6711 -- claims the slice a higher rung derived for the handler
     // of T that publishes C -- or whose publications the code cannot read (an OutgoingMessages, an IMessageBus):
@@ -420,12 +431,23 @@ public static class EventModelSliceAlignment
     // automations hear T, or when T's handler publishes the commands of several automations.
     private static bool claimTriggerHandlers(EventModelDescriptor[] descriptors, HashSet<(int Descriptor, int Slice)> joined)
     {
-        // GH-6711: one entry per event the automation hears, On<A>().On<B>() claiming a handler of each
+        // GH-6711: one entry per event the automation hears, On<A>().On<B>() claiming a handler of each. GH-6742: and one per
+        // message the automation publishes on the way to its command (FolioMailer: FolioSettled -> MailFolio -> RecordFolioSent),
+        // whose handler is claimed only when it issues the command
         var automations = descriptors
             .SelectMany(x => x.Slices)
             .Where(issuesACommand)
-            .SelectMany(x => x.ConsumedEvents.Select(trigger =>
-                new DeclaredAutomation(x.Name, x.Provenance ?? EventModelProvenance.Declared, trigger, x.CommandType!)))
+            .SelectMany(x =>
+            {
+                var rung = x.Provenance ?? EventModelProvenance.Declared;
+                var publishes = x.PublishedMessages
+                    .Where(m => !EventModelSliceDescriptor.SameType(m, x.CommandType!))
+                    .ToList();
+
+                return x.ConsumedEvents
+                    .Select(trigger => new DeclaredAutomation(x.Name, rung, trigger, x.CommandType!, publishes))
+                    .Concat(publishes.Select(hop => new DeclaredAutomation(x.Name, rung, hop, x.CommandType!, publishes, true)));
+            })
             .ToList();
         if (automations.Count == 0) return false;
 
@@ -491,7 +513,9 @@ public static class EventModelSliceAlignment
         return true;
     }
 
-    // C is published, or nothing the code can read is; and no other automation's command is published alongside it
+    // C is published, or nothing the code can read is; and no other automation's command is published alongside it.
+    // GH-6742: or only messages the automation itself publishes on the way to C. The handler of such a hop is claimed
+    // when it issues C or publishes nothing the code can read, never when it emits events of its own
     private static bool publishesOnlyTheCommandOf(EventModelSliceDescriptor handler, DeclaredAutomation automation,
         IReadOnlyList<DeclaredAutomation> automations)
     {
@@ -500,7 +524,27 @@ public static class EventModelSliceAlignment
             .Any(other => handler.PublishedMessages.Any(x => EventModelSliceDescriptor.SameType(x, other.Command)));
         if (commandsOfOthers) return false;
 
-        if (handler.PublishedMessages.Any(x => EventModelSliceDescriptor.SameType(x, automation.Command))) return true;
+        bool isHop(TypeDescriptor message) => EventModelSliceDescriptor.SameType(message, automation.Command) ||
+                                              automation.Publishes.Any(x => EventModelSliceDescriptor.SameType(x, message));
+
+        var issuesTheCommand = handler.PublishedMessages.Any(x => EventModelSliceDescriptor.SameType(x, automation.Command));
+
+        if (automation.ThroughPublished)
+        {
+            // It issues C (passing nothing else on but the automation's own hops), or what it publishes can't be read
+            // (an OutgoingMessages, as MailFolioHandler returns)
+            if (handler.EmittedEvents.Count > 0) return false;
+            return handler.PublishedMessages.Count == 0 ||
+                   (issuesTheCommand && handler.PublishedMessages.All(isHop));
+        }
+
+        if (issuesTheCommand) return true;
+
+        if (handler.PublishedMessages.Count > 0 && handler.EmittedEvents.Count == 0 &&
+            handler.PublishedMessages.All(isHop))
+        {
+            return true;
+        }
 
         return handler.PublishedMessages.Count == 0 && handler.EmittedEvents.Count == 0;
     }

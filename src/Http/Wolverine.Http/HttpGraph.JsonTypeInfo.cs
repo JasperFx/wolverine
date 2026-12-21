@@ -3,6 +3,7 @@ using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine.Configuration;
 using Wolverine.Http.CodeGen;
 using Wolverine.Http.Resources;
 using Wolverine.Middleware;
@@ -51,7 +52,7 @@ public partial class HttpGraph
                 assertion.Require(options, HttpJsonOptions, resource, $"the response body of {route}");
             }
 
-            foreach (var (type, usage) in problemShapesOfBeforeMethods(chain.Method.HandlerType))
+            foreach (var (type, usage) in problemShapesOfBeforeMethods(chain))
             {
                 assertion.Require(options, HttpJsonOptions, type, $"{usage} of {route}");
             }
@@ -92,10 +93,12 @@ public partial class HttpGraph
         yield return resource;
     }
 
-    private static IEnumerable<(Type Type, string Usage)> problemShapesOfBeforeMethods(Type handlerType)
+    private static IEnumerable<(Type Type, string Usage)> problemShapesOfBeforeMethods(HttpChain chain)
     {
-        var methods = handlerType.GetMethods()
-            .Where(x => MiddlewarePolicy.BeforeMethodNames.Contains(x.Name));
+        // GH-6773: an endpoint named like a Before method is not one, as MiddlewarePolicy.FilterMethods decides
+        IHasEntryPointMethods entryPoints = chain;
+        var methods = chain.Method.HandlerType.GetMethods()
+            .Where(x => MiddlewarePolicy.BeforeMethodNames.Contains(x.Name) && !entryPoints.IsEntryPoint(x));
 
         foreach (var method in methods)
         {

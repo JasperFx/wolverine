@@ -1,10 +1,39 @@
 # Ping/Pong Messaging with TCP
 
-To show off some of the messaging, let's just build [a very simple "Ping/Pong" example](https://github.com/JasperFx/CritterStackSamples/tree/main/PingPong) that will exchange messages between two small .NET processes.
+To show off some of the messaging, let's build [a very simple "Ping/Pong" example](https://github.com/JasperFx/CritterStackSamples/tree/main/PingPong)
+that exchanges messages between two small .NET processes. It uses Wolverine's built in [TCP transport](/guide/messaging/transports/tcp), so
+there's no message broker to install.
 
 ![Pinger and Ponger](/ping-pong.png)
 
-First off, I'm going to build out a very small shared library just to hold the messages we're going to exchange:
+## Setting Up the Projects
+
+We need a small shared library for the messages, and two applications:
+
+```bash
+dotnet new classlib -o Messages
+dotnet new worker -o Pinger
+dotnet new worker -o Ponger
+
+dotnet add Pinger reference Messages
+dotnet add Pinger package WolverineFx
+dotnet add Pinger package WolverineFx.RuntimeCompilation
+
+dotnet add Ponger reference Messages
+dotnet add Ponger package WolverineFx
+dotnet add Ponger package WolverineFx.RuntimeCompilation
+```
+
+Delete the `Worker` class from *Ponger*, because it only responds to messages.
+
+::: tip Why not a console application?
+The `worker` template adds a `launchSettings.json` file that runs the application in the `Development` environment, where Wolverine
+generates its handler code at runtime. The `console` template doesn't, so `dotnet run` would use `Production`. Since Wolverine 7.0,
+that fails with a [`MissingPreBuiltTypesException`](/errors/missing-pre-built-types-exception) unless you
+[generate the code ahead of time](/guide/codegen).
+:::
+
+The *Messages* library just holds the two messages we're going to exchange:
 
 <!-- snippet: sample_pingpongmessages -->
 <a id='snippet-sample_pingpongmessages'></a>
@@ -16,7 +45,9 @@ public record Pong(int Number);
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/Messages.cs#L10-L14' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pingpongmessages' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-And next, I'll start a small *Pinger* service with the `dotnet new worker` template. There's just three pieces of code, starting with the boostrapping code:
+## Building Pinger
+
+There are just three pieces of code in *Pinger*, starting with the bootstrapping in `Program.cs`:
 
 <!-- snippet: sample_bootstrappingpinger -->
 <a id='snippet-sample_bootstrappingpinger'></a>
@@ -25,16 +56,10 @@ var builder = Host.CreateApplicationBuilder(args);
 
 builder.UseWolverine(opts =>
 {
-    // Normally inferred. Said out loud here because the tests run the Pinger and
-    // the Ponger in one process, and the inferred assembly is shared process-wide
-    opts.ApplicationAssembly = typeof(Program).Assembly;
-
-    // Using Wolverine's built in TCP transport
-
-    // listen to incoming messages at port 5580
+    // Listen for incoming messages at port 5580
     opts.ListenAtPort(5580);
 
-    // route all Ping messages to port 5581
+    // Send all Ping messages to port 5581
     opts.PublishMessage<Ping>().ToPort(5581);
 });
 
@@ -45,10 +70,10 @@ builder.Services.AddHostedService<Worker>();
 // Wolverine's routing, handlers and listeners
 return await builder.Build().RunJasperFxCommands(args);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/PingerProgram.cs#L21-L45' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bootstrappingpinger' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/PingerProgram.cs#L21-L39' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_bootstrappingpinger' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-and the `Worker` class that's just going to publish a new `Ping` message once a second:
+Next is the `Worker` class that publishes a new `Ping` message once a second:
 
 <!-- snippet: sample_pingpong_worker -->
 <a id='snippet-sample_pingpong_worker'></a>
@@ -84,7 +109,7 @@ public class Worker(IServiceScopeFactory scopes, ILogger<Worker> logger) : Backg
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/Worker.cs#L8-L36' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pingpong_worker' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-and lastly a message handler for any `Pong` messages coming back from the `Ponger` we'll build next:
+And lastly, a message handler for the `Pong` messages coming back from *Ponger*:
 
 <!-- snippet: sample_ponghandler -->
 <a id='snippet-sample_ponghandler'></a>
@@ -105,8 +130,9 @@ public static class PongHandler
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/PongHandler.cs#L8-L21' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_ponghandler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-Okay then, next let's move on to building the `Ponger` application. This time I'll use `dotnet new console` to start the new
-project, then add references to our *Messages* library and Wolverine itself. For the bootstrapping, add this code:
+## Building Ponger
+
+*Ponger* only has to listen at the port where *Pinger* sends its messages:
 
 <!-- snippet: sample_pongerbootstrapping -->
 <a id='snippet-sample_pongerbootstrapping'></a>
@@ -115,21 +141,16 @@ var builder = Host.CreateApplicationBuilder(args);
 
 builder.UseWolverine(opts =>
 {
-    // Normally inferred. Said out loud here because the tests run the Pinger and
-    // the Ponger in one process, and the inferred assembly is shared process-wide
-    opts.ApplicationAssembly = typeof(Program).Assembly;
-
-    // Using Wolverine's built in TCP transport
+    // Listen for incoming messages at port 5581
     opts.ListenAtPort(5581);
 });
 
 return await builder.Build().RunJasperFxCommands(args);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/PongerProgram.cs#L19-L33' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pongerbootstrapping' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/PongerProgram.cs#L19-L29' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pongerbootstrapping' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-And a message handler for the `Ping` messages that will turn right around and shoot a `Pong` response right back
-to the original sender:
+Its message handler turns right around and shoots a `Pong` back to the original sender:
 
 <!-- snippet: sample_pinghandler -->
 <a id='snippet-sample_pinghandler'></a>
@@ -154,39 +175,86 @@ public static class PingHandler
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/PingHandler.cs#L8-L25' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pinghandler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-If I start up first the *Ponger* service, then the *Pinger* service, I'll see console output like this from *Pinger*:
+Notice that *Ponger* has no configuration for where to send a `Pong`. Every Wolverine message carries its sender's reply address, and
+`Respond.ToSender()` uses it.
+
+## Running It
+
+Start *Ponger* first, then *Pinger* in a second terminal:
+
+```bash
+dotnet run --project Ponger
+dotnet run --project Pinger
+```
+
+You should see output like this from *Pinger*:
 
 ```
 info: Pinger.Worker[0]
-      Sending Ping #11
-info: Pinger.PongHandler[0]
+      Sending Ping #1
+info: Messages.Pong[0]
       Received Pong #1
-info: Wolverine.Runtime.WolverineRuntime[104]
-      Successfully processed message Pong#01817277-f692-42d5-a3e4-35d9b7d119fb from tcp://localhost:5581/
-info: Pinger.PongHandler[0]
+info: Pinger.Worker[0]
+      Sending Ping #2
+info: Messages.Pong[0]
       Received Pong #2
-info: Wolverine.Runtime.WolverineRuntime[104]
-      Successfully processed message Pong#01817277-f699-4340-a59d-9616aee61cb8 from tcp://localhost:5581/
-info: Pinger.PongHandler[0]
-      Received Pong #3
-info: Wolverine.Runtime.WolverineRuntime[104]
-      Successfully processed message Pong#01817277-f699-48ea-988b-9e835bc53020 from tcp://localhost:5581/
-info: Pinger.PongHandler[0]
 ```
 
-and output like this in the *Ponger* process:
+and this from *Ponger*:
 
 ```
-info: Ponger.PingHandler[0]
+info: Messages.Ping[0]
       Got Ping #1
-info: Wolverine.Runtime.WolverineRuntime[104]
-      Successfully processed message Ping#01817277-d673-4357-84e3-834c36f3446c from tcp://localhost:5580/
-info: Ponger.PingHandler[0]
+info: Messages.Ping[0]
       Got Ping #2
-info: Wolverine.Runtime.WolverineRuntime[104]
-      Successfully processed message Ping#01817277-da61-4c9d-b381-6cda92038d41 from tcp://localhost:5580/
-info: Ponger.PingHandler[0]
-      Got Ping #3
 ```
 
+::: tip
+Wolverine also logs each message that it handles successfully, but at the `Debug` level by default. See
+[Instrumentation and Metrics](/guide/logging) to change that.
+:::
 
+To see how Wolverine is configured in either application, including its message routing and listeners, run
+`dotnet run --project Pinger -- describe`.
+
+## Switching to Rabbit MQ
+
+The TCP transport is handy for development and testing, but it has no security features. For a real system you'll usually want a message broker. Add the
+`WolverineFx.RabbitMQ` package to both applications, and replace the TCP configuration in *Pinger* with this:
+
+<!-- snippet: sample_pinger_with_rabbitmq -->
+<a id='snippet-sample_pinger_with_rabbitmq'></a>
+```cs
+// Connects to a broker at localhost by default,
+// and creates any missing queues
+opts.UseRabbitMq().AutoProvision();
+
+opts.PublishMessage<Ping>().ToRabbitQueue("pings");
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/RabbitMqVersion.cs#L11-L17' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pinger_with_rabbitmq' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+and in *Ponger* with this:
+
+<!-- snippet: sample_ponger_with_rabbitmq -->
+<a id='snippet-sample_ponger_with_rabbitmq'></a>
+```cs
+opts.UseRabbitMq().AutoProvision();
+
+opts.ListenToRabbitQueue("pings");
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/PingPong/RabbitMqVersion.cs#L22-L26' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_ponger_with_rabbitmq' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The messages, the handlers and the `Worker` class don't change at all. The `Pong` messages still find their way back too, because Wolverine
+sets up a reply queue for each running application.
+
+## Where to Go Next
+
+* **Use another broker.** See [Rabbit MQ](/guide/messaging/transports/rabbitmq/), [Azure Service Bus](/guide/messaging/transports/azureservicebus/),
+  [Amazon SQS](/guide/messaging/transports/sqs/) or [Kafka](/guide/messaging/transports/kafka).
+* **Don't lose messages.** In this example, messages that haven't been delivered yet are only held in memory, and are lost if the process stops. See
+  [Durable Messaging](/guide/durability/) for the transactional inbox and outbox.
+* **Wait for the answer.** When the sender needs the response right away, use
+  [request/reply](/guide/messaging/message-bus#request-reply) with `InvokeAsync<T>()`.
+* **Handle failures.** See [Error Handling](/guide/handlers/error-handling) for retries and error queues.

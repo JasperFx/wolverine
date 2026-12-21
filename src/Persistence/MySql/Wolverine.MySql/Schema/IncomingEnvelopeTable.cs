@@ -60,6 +60,19 @@ internal class IncomingEnvelopeTable : Table
             Columns = [DatabaseConstants.Status, DatabaseConstants.KeepUntil]
         });
 
+        // GH-6785: what recovery, the scheduled poll and the expired-handled cleanup look rows up by. PostgreSQL and
+        // SQL Server have partial indexes for these (GH-4316/GH-4318/GH-5346); with no predicate support here, the
+        // status leads instead, so each query reads only its own slice of the inbox.
+        Indexes.Add(new IndexDefinition($"idx_{DatabaseConstants.IncomingTable}_recover")
+        {
+            Columns = [DatabaseConstants.Status, DatabaseConstants.OwnerId, DatabaseConstants.ReceivedAt]
+        });
+
+        Indexes.Add(new IndexDefinition($"idx_{DatabaseConstants.IncomingTable}_scheduled")
+        {
+            Columns = [DatabaseConstants.Status, DatabaseConstants.ExecutionTime]
+        });
+
         // GH-5167: serves ScheduledMessageQuery.GroupId (query, cancel, reschedule by group). Not partial here: this provider's IndexDefinition has no predicate support.
         Indexes.Add(new IndexDefinition($"idx_{DatabaseConstants.IncomingTable}_group_id")
         {

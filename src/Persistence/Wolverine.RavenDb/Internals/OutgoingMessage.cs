@@ -18,6 +18,8 @@ public class OutgoingMessage
 
         Destination = envelope.Destination;
         DeliverBy = envelope.DeliverBy?.ToUniversalTime();
+        // wall clock: compared with the durability pass's stale cutoff (DurabilityPassContext.Now), which stays on the
+        // real clock because the relational stores' outbox timestamp is written by the database clock
         Timestamp = DateTimeOffset.UtcNow;
     }
 

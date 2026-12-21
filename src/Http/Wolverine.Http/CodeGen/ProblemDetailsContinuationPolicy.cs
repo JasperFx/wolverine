@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using JasperFx;
 using JasperFx.CodeGeneration;
@@ -7,6 +8,7 @@ using JasperFx.Core.Reflection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using Wolverine.Attributes;
 using Wolverine.Configuration;
 using Wolverine.Middleware;
 
@@ -23,7 +25,10 @@ internal class ProblemDetailsFromMiddleware : IHttpPolicy
                 foreach (var details in methodCall.Creates.Where(x => x.VariableType == typeof(ProblemDetails) && !x.Properties.ContainsKey("checked")))
                 {
                     var index = chain.Middleware.IndexOf(methodCall);
-                    chain.Middleware.Insert(index + 1, new MaybeEndWithProblemDetailsFrame(details));
+                    chain.Middleware.Insert(index + 1, new MaybeEndWithProblemDetailsFrame(details)
+                    {
+                        DefaultStatusCode = HttpChain.DefaultProblemStatusFor(methodCall.Method)
+                    });
                     details.Properties["checked"] = true;
                 }
             }
@@ -59,7 +64,11 @@ public class ProblemDetailsContinuationPolicy : IContinuationStrategy
             details.Properties["checked"] = true;
             if (chain is HttpChain)
             {
-                frame = new MaybeEndWithProblemDetailsFrame(details);
+                // GH-6751. An OnException method keeps ASP.NET Core's 500 for a ProblemDetails without a status
+                frame = new MaybeEndWithProblemDetailsFrame(details)
+                {
+                    DefaultStatusCode = isOnException(call.Method) ? null : HttpChain.DefaultProblemStatusFor(call.Method)
+                };
             }
             else
             {
@@ -71,6 +80,12 @@ public class ProblemDetailsContinuationPolicy : IContinuationStrategy
 
         frame = null;
         return false;
+    }
+
+    private static bool isOnException(MethodInfo method)
+    {
+        return MiddlewarePolicy.OnExceptionMethodNames.Contains(method.Name) ||
+               method.HasAttribute<WolverineOnExceptionAttribute>();
     }
 }
 
@@ -95,6 +110,11 @@ internal class MaybeEndWithProblemDetailsFrame : AsyncFrame, IMaybeEndWithProble
 
     public Variable Details { get; }
 
+    /// <summary>
+    ///     GH-6751. The status a ProblemDetails without one is written with. Null keeps ASP.NET Core's 500
+    /// </summary>
+    public int? DefaultStatusCode { get; init; }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _context = chain.FindVariable(typeof(HttpContext));
@@ -105,13 +125,33 @@ internal class MaybeEndWithProblemDetailsFrame : AsyncFrame, IMaybeEndWithProble
     {
         writer.WriteComment("Evaluate whether the processing should stop if there are any problems");
         writer.Write($"BLOCK:if (!(ReferenceEquals({Details.Usage}, {typeof(WolverineContinue).FullNameInCode()}.{nameof(WolverineContinue.NoProblems)})))");
-        writer.Write($"await {nameof(HttpHandler.WriteProblems)}({Details.Usage}, {_context!.Usage}).ConfigureAwait(false);");
+        writer.Write(DefaultStatusCode.HasValue
+            ? $"await {nameof(HttpHandler.WriteProblems)}({Details.Usage}, {_context!.Usage}, {DefaultStatusCode.Value}).ConfigureAwait(false);"
+            : $"await {nameof(HttpHandler.WriteProblems)}({Details.Usage}, {_context!.Usage}).ConfigureAwait(false);");
         writer.Write("return;");
         writer.FinishBlock();
         writer.BlankLine();
 
         Next?.GenerateCode(method, writer);
     }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        // GH-6753. WriteProblems is a static helper on HttpHandler, so it is qualified by type
+        writer.WriteComment("Evaluate whether the processing should stop if there are any problems");
+        var write = DefaultStatusCode.HasValue
+            ? $"do! {typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.WriteProblems)}({Details.FSharpUsage}, {_context!.FSharpUsage}, {DefaultStatusCode.Value})"
+            : $"do! {typeof(HttpHandler).FSharpName()}.{nameof(HttpHandler.WriteProblems)}({Details.FSharpUsage}, {_context!.FSharpUsage})";
+
+        FSharpEmitHelpers.WriteAbortGuardAfter(writer, method, ProblemDetailsFSharp.HasProblems(Details), [write], Next);
+    }
+}
+
+internal static class ProblemDetailsFSharp
+{
+    // WolverineContinue.NoProblems is the "keep going" sentinel, compared by reference just as the C# does
+    public static string HasProblems(Variable details) =>
+        $"not (obj.ReferenceEquals({details.FSharpUsage}, {typeof(WolverineContinue).FSharpName()}.{nameof(WolverineContinue.NoProblems)}))";
 }
 
 /// <summary>
@@ -146,5 +186,15 @@ public class MaybeEndHandlerWithProblemDetailsFrame : AsyncFrame, IMaybeEndWithP
         writer.BlankLine();
 
         Next?.GenerateCode(method, writer);
+    }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        // GH-6753. A message handler logs the problems and stops; there is no response to write
+        writer.WriteComment("Evaluate whether the processing should stop if there are any problems");
+        var log =
+            $"{typeof(ProblemDetailsContinuationPolicy).FSharpName()}.{nameof(ProblemDetailsContinuationPolicy.WriteProblems)}({_logger!.FSharpUsage}, {Details.FSharpUsage})";
+
+        FSharpEmitHelpers.WriteAbortGuardAfter(writer, method, ProblemDetailsFSharp.HasProblems(Details), [log], Next);
     }
 }

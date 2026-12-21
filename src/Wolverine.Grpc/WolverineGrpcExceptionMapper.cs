@@ -54,6 +54,9 @@ public static class WolverineGrpcExceptionMapper
             // A required entity or aggregate the handler loads was missing and its OnMissing asks for an exception
             RequiredDataMissingException => StatusCode.NotFound,
 
+            // GH-6760. A message for a saga (or an actor, which is a saga) that does not exist in storage. The caller
+            // named something that is not there, the same answer as a missing aggregate above, not a server fault
+            UnknownSagaException => StatusCode.NotFound,
 
             ArgumentException => StatusCode.InvalidArgument,
             KeyNotFoundException => StatusCode.NotFound,

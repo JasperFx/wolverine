@@ -80,6 +80,43 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
     }
 
     /// <summary>
+    /// GH-6780. For a set-based claim: the candidates whose (id, destination) the claim statement reported winning,
+    /// in the order they were handed in, with their owner set. Each identity is returned at most once.
+    /// </summary>
+    protected static IReadOnlyList<Envelope> claimedFrom(IReadOnlyList<Envelope> candidates,
+        HashSet<(Guid Id, string Destination)> won, int ownerId)
+    {
+        var result = new List<Envelope>(won.Count);
+        foreach (var envelope in candidates)
+        {
+            if (!won.Remove((envelope.Id, envelope.Destination!.ToString()))) continue;
+
+            envelope.OwnerId = ownerId;
+            result.Add(envelope);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// GH-6780. The candidates of a claim, split by destination and then into runs of at most
+    /// <see cref="MaximumIdsPerMarkStatement" />, each in <see cref="DatabasePersistence.InClaimOrder" />.
+    /// </summary>
+    protected IEnumerable<(string Destination, IReadOnlyList<Envelope> Envelopes)> claimChunks(
+        IReadOnlyList<Envelope> candidates)
+    {
+        var chunkSize = MaximumIdsPerMarkStatement;
+        foreach (var group in DatabasePersistence.InClaimOrder(candidates).GroupBy(x => x.Destination!.ToString()))
+        {
+            var all = group.ToList();
+            for (var start = 0; start < all.Count; start += chunkSize)
+            {
+                yield return (group.Key, all.GetRange(start, Math.Min(chunkSize, all.Count - start)));
+            }
+        }
+    }
+
+    /// <summary>
     /// GH-4375. Chunked for the same reason as the outgoing transactional path: this array is sized by
     /// the caller's transaction rather than by any batch-size setting, and 234 envelopes was enough to
     /// exceed SQL Server's 2,100-parameter ceiling.
@@ -265,7 +302,7 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
 
         if (Durability.DeadLetterQueueExpirationEnabled && envelope.DeliverBy == null)
         {
-            envelope.DeliverBy = DateTimeOffset.UtcNow.Add(Durability.DeadLetterQueueExpiration);
+            envelope.DeliverBy = Durability.Clock.GetUtcNow().Add(Durability.DeadLetterQueueExpiration);
         }
 
         var builder = ToCommandBuilder();
@@ -420,7 +457,7 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
     public Task MarkIncomingEnvelopeAsHandledAsync(Envelope envelope)
     {
         if (HasDisposed) return Task.CompletedTask;
-        var keepUntil = DateTimeOffset.UtcNow.Add(Durability.KeepAfterMessageHandling);
+        var keepUntil = Durability.Clock.GetUtcNow().Add(Durability.KeepAfterMessageHandling);
         _markEnvelopeAsHandledById ??= MarkAsHandledSql("@id", "@uri");
 
         return retryDeadlockedMarkAsync(1, () => CreateCommand(_markEnvelopeAsHandledById)
@@ -454,9 +491,9 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
     {
         // One statement at a time, so the UPDATE's own row count is known (under inbox partitioning a DELETE comes
         // first). Named placeholders: the arguments the command carries are for the positional callers
-        var mark = BuildMarkIncomingAsHandled(envelope, keepUntil, "@id", "@uri", "@keepUntil");
+        _markInTransaction ??= buildMarkAsHandled("@id", "@uri", "@keepUntil", null, default);
         var updated = 0;
-        foreach (var statement in mark.Statements)
+        foreach (var statement in _markInTransaction.Statements)
         {
             await using var cmd = conn.CreateCommand(statement.Sql)
                 .With("id", envelope.Id)
@@ -477,6 +514,9 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
             throw new DuplicateIncomingEnvelopeException(envelope);
         }
     }
+
+    // The same text for every message. Built on first use, not in the constructor (GH-4216)
+    private MarkAsHandledCommand? _markInTransaction;
 
     private async Task<bool> handledRowExistsAsync(DbConnection conn, DbTransaction? tx, Envelope envelope,
         CancellationToken cancellation)
@@ -527,12 +567,104 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
     public async Task MarkIncomingEnvelopeAsHandledAsync(IReadOnlyList<Envelope> envelopes)
     {
         if (HasDisposed) return;
-        var keepUntil = DateTimeOffset.UtcNow.Add(Durability.KeepAfterMessageHandling);
+        var keepUntil = Durability.Clock.GetUtcNow().Add(Durability.KeepAfterMessageHandling);
 
-        // GH-6142. Each statement in the batch commits on its own, so after a deadlock the ones that ran are
-        // Handled already and the rerun leaves them alone. Built again for each attempt
-        await retryDeadlockedMarkAsync(envelopes.Count,
-            () => executeCommandBatch(buildMarkIncomingAsHandledBatch(envelopes, keepUntil), _cancellation));
+        // GH-6142. Each statement commits on its own, so after a deadlock the ones that ran are Handled already and
+        // the rerun leaves them alone (every form carries status <> 'Handled'). Built again for each attempt
+        await retryDeadlockedMarkAsync(envelopes.Count, () => markIncomingAsHandledAsync(envelopes, keepUntil));
+    }
+
+    /// <summary>
+    /// Marks a batch of envelopes as handled, on a connection of its own. GH-6781: one set-based statement for each
+    /// destination in the batch (a batch comes from one listener, so that is normally one statement), rather than
+    /// one UPDATE per envelope. A partitioned inbox keeps the statement per envelope, because each needs its DELETE
+    /// as well (GH-4216), and so does a batch of one.
+    /// </summary>
+    protected virtual async Task markIncomingAsHandledAsync(IReadOnlyList<Envelope> envelopes,
+        DateTimeOffset keepUntil)
+    {
+        if (envelopes.Count < 2 || inboxPartitioned)
+        {
+            await executeCommandBatch(buildMarkIncomingAsHandledBatch(envelopes, keepUntil), _cancellation);
+            return;
+        }
+
+        foreach (var (uri, atDestination) in groupByDestination(envelopes))
+        {
+            await markIncomingAsHandledAtOneDestinationAsync(atDestination, uri, keepUntil);
+        }
+    }
+
+    /// <summary>
+    /// GH-6781. Marks envelopes that share one destination as handled in one statement:
+    /// <c>where id in (...) and received_at = @uri and status &lt;&gt; 'Handled'</c>, chunked under
+    /// <see cref="MaximumIdsPerMarkStatement" />. Carries the GH-5423 guard of the single-envelope mark, so a row
+    /// another execution already marked keeps the keep_until that tells the two marks apart. Overridden where the
+    /// database has a better way to pass the ids (PostgreSQL's array, SQL Server's table type).
+    /// </summary>
+    protected virtual async Task markIncomingAsHandledAtOneDestinationAsync(IReadOnlyList<Envelope> envelopes,
+        string uri, DateTimeOffset keepUntil)
+    {
+        var table = MarkAsHandledTableName;
+        var chunkSize = MaximumIdsPerMarkStatement;
+
+        for (var start = 0; start < envelopes.Count; start += chunkSize)
+        {
+            var end = Math.Min(start + chunkSize, envelopes.Count);
+
+            var builder = ToCommandBuilder();
+            builder.AddNamedParameter("keepUntil", keepUntil);
+            builder.Append(
+                $"update {table} set {DatabaseConstants.Status} = '{EnvelopeStatus.Handled}', {DatabaseConstants.KeepUntil} = @keepUntil, {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} where {DatabaseConstants.ReceivedAt} = ");
+            builder.AppendParameter(uri, AddressParameterType);
+            builder.Append($" and {DatabaseConstants.Status} <> '{EnvelopeStatus.Handled}' and id in (");
+
+            for (var i = start; i < end; i++)
+            {
+                if (i > start) builder.Append(", ");
+                builder.AppendParameter(envelopes[i].Id);
+            }
+
+            builder.Append(")");
+
+            await executeCommandBatch(builder, _cancellation);
+        }
+    }
+
+    /// <summary>
+    /// GH-6781. The most envelope ids one set-based mark-as-handled statement carries, so it stays well under every
+    /// supported database's parameter limit (SQL Server's 2,100 the lowest).
+    /// </summary>
+    protected virtual int MaximumIdsPerMarkStatement => 1000;
+
+    /// <summary>
+    /// The batch split by destination, in the order each destination first appears. Nearly always one group.
+    /// </summary>
+    private static List<(string Uri, IReadOnlyList<Envelope> Envelopes)> groupByDestination(
+        IReadOnlyList<Envelope> envelopes)
+    {
+        var first = envelopes[0].Destination!;
+        var firstUri = first.ToString();
+
+        var shared = true;
+        for (var i = 1; i < envelopes.Count; i++)
+        {
+            var destination = envelopes[i].Destination!;
+            if (ReferenceEquals(destination, first) || destination.ToString() == firstUri) continue;
+
+            shared = false;
+            break;
+        }
+
+        if (shared) return [(firstUri, envelopes)];
+
+        var groups = new List<(string Uri, IReadOnlyList<Envelope> Envelopes)>();
+        foreach (var group in envelopes.GroupBy(x => x.Destination!.ToString()))
+        {
+            groups.Add((group.Key, group.ToList()));
+        }
+
+        return groups;
     }
 
     private DbCommandBuilder buildMarkIncomingAsHandledBatch(IReadOnlyList<Envelope> envelopes,
@@ -579,10 +711,9 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
             builder.Append( " = ");
             builder.AppendParameter(uri, AddressParameterType);
 
-            if (partitioned)
-            {
-                builder.Append($" and {DatabaseConstants.Status} <> '{EnvelopeStatus.Handled}'");
-            }
+            // GH-5423, as the single-envelope mark: a row another execution already marked Handled keeps its
+            // keep_until. This form now runs only for a batch of one and the partitioned inbox (GH-6781)
+            builder.Append($" and {DatabaseConstants.Status} <> '{EnvelopeStatus.Handled}'");
 
             builder.Append(";");
         }

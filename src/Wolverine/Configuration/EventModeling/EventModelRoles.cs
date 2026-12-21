@@ -368,7 +368,10 @@ public static class EventModelRoles
         // with what message is in the method body, and the derived rung never reads one.
         var handlerType = seed.HandlerType ?? chain.HandlerCalls().FirstOrDefault()?.HandlerType;
         var loadsByTags = handlerType is not null && hasTagQueryLoad(handlerType);
-        var reads = readsOf(seed, roles, derivation, loadsByTags);
+        // GH-6808. [ReadsBoundaryBy] states the tags Load() builds its query from, which the derived rung can't read
+        var statedTags = loadsByTags ? readsBoundaryByOf(handlerType!, seed.HandlerMethod) : null;
+        var reads = readsOf(seed, roles, derivation, loadsByTags, statedTags);
+        var statedTagHotspots = statedTagHotspotsOf(seed, roles, derivation, statedTags);
         var eventTags = eventTagsOf(roles, derivation, loadsByTags);
         var (description, elementDescriptions) = descriptionsOf(seed, roles, derivation);
 
@@ -402,6 +405,11 @@ public static class EventModelRoles
             ElementDescriptions = elementDescriptions,
         };
 
+        if (statedTagHotspots.Count > 0)
+        {
+            slice = slice with { Hotspots = slice.Hotspots.Concat(statedTagHotspots).ToList() };
+        }
+
         return (slice, roles);
     }
 
@@ -429,22 +437,16 @@ public static class EventModelRoles
     ///     that the command does not carry. The boundary query is computed from these upstream.
     /// </summary>
     private static IReadOnlyList<BoundaryReadDescriptor> readsOf(EventModelSliceSeed seed, RoleSet roles,
-        EventModelDerivation derivation, bool loadsByTags)
+        EventModelDerivation derivation, bool loadsByTags, IReadOnlyList<Type>? statedTags)
     {
         if (seed.CommandType is null || !loadsByTags) return Array.Empty<BoundaryReadDescriptor>();
 
-        var models = roles.AggregateKinds.Where(x => x.Value == AggregateKind.BoundaryModel).Select(x => x.Key).ToList();
-        if (models.Count == 0)
-        {
-            models = roles.AggregateKinds
-                .Where(x => x.Value is AggregateKind.WriteAggregate or AggregateKind.ConsistentAggregate)
-                .Select(x => x.Key)
-                .ToList();
-        }
-
+        var models = boundaryModelsOf(roles);
         if (models.Count == 0) return Array.Empty<BoundaryReadDescriptor>();
 
-        var members = EventModelTags.TagMembersOf(seed.CommandType, derivation);
+        if (statedTags is not null) return statedReadsOf(seed.CommandType, models, derivation, statedTags);
+
+        var commandMembers = EventModelTags.TagMembersOf(seed.CommandType, derivation);
         var reads = new List<BoundaryReadDescriptor>();
 
         foreach (var model in models)
@@ -458,6 +460,7 @@ public static class EventModelRoles
                 ? read with { DerivedEventTypesUnknown = true }
                 : read with { DerivedEventTypes = fold.EventTypes };
 
+            var members = boundaryTagMembersOf(commandMembers, model, fold.Unknown, derivation);
             foreach (var (member, _, tag) in members)
             {
                 reads.Add(withFold(new BoundaryReadDescriptor(BoundaryReadKind.Model, type, tag, member)));
@@ -471,6 +474,141 @@ public static class EventModelRoles
         }
 
         return reads;
+    }
+
+    // The boundary models a tag-loading handler reads: its [DcbModel] models, else the write aggregates it folds
+    private static List<Type> boundaryModelsOf(RoleSet roles)
+    {
+        var models = roles.AggregateKinds.Where(x => x.Value == AggregateKind.BoundaryModel).Select(x => x.Key).ToList();
+        if (models.Count == 0)
+        {
+            models = roles.AggregateKinds
+                .Where(x => x.Value is AggregateKind.WriteAggregate or AggregateKind.ConsistentAggregate)
+                .Select(x => x.Key)
+                .ToList();
+        }
+
+        return models;
+    }
+
+    /// <summary>
+    ///     GH-6808. The <see cref="ReadsBoundaryByAttribute" /> on the handler's <c>Load()</c> / <c>Before()</c> method
+    ///     returning the <see cref="EventTagQuery" />, else on the handler method, else on the handler class. Null when
+    ///     there is none, which leaves the derived reads as they were.
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Handler types come from handler discovery, which already roots them. Diagnostic surface only.")]
+    private static IReadOnlyList<Type>? readsBoundaryByOf(Type handlerType, MethodInfo? handlerMethod)
+    {
+        var onLoad = handlerType.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance)
+            .Where(m => _tagQueryLoadMethodNames.Contains(m.Name))
+            .Select(m => m.GetCustomAttribute<ReadsBoundaryByAttribute>())
+            .FirstOrDefault(x => x is not null);
+
+        var attribute = onLoad ?? handlerMethod?.GetCustomAttribute<ReadsBoundaryByAttribute>() ??
+                        handlerType.GetCustomAttribute<ReadsBoundaryByAttribute>();
+
+        return attribute?.TagTypes.Distinct().ToList();
+    }
+
+    /// <summary>
+    ///     GH-6808. The reads of a handler whose <see cref="ReadsBoundaryByAttribute" /> states the tags: each boundary
+    ///     model read by exactly those tags, from the command member of that tag type when it has one, and with no
+    ///     member when it doesn't (a command carrying the plain value the tag wraps). Nothing is added from the command's
+    ///     other tag members or from the registry, because the attribute says what the query is built from.
+    /// </summary>
+    private static IReadOnlyList<BoundaryReadDescriptor> statedReadsOf(Type commandType, IReadOnlyList<Type> models,
+        EventModelDerivation derivation, IReadOnlyList<Type> statedTags)
+    {
+        var commandMembers = EventModelTags.TagMembersOf(commandType, derivation);
+        var reads = new List<BoundaryReadDescriptor>();
+
+        foreach (var model in models)
+        {
+            var type = TypeDescriptor.For(model);
+            var fold = BoundaryFoldOf(model);
+            BoundaryReadDescriptor withFold(BoundaryReadDescriptor read) => fold.Unknown
+                ? read with { DerivedEventTypesUnknown = true }
+                : read with { DerivedEventTypes = fold.EventTypes };
+
+            foreach (var tagType in statedTags)
+            {
+                var tag = EventTagDescriptor.NameFor(tagType);
+                var members = commandMembers.Where(x => x.TagType == tagType).ToList();
+                if (members.Count == 0)
+                {
+                    reads.Add(withFold(new BoundaryReadDescriptor(BoundaryReadKind.Model, type, tag)));
+                    continue;
+                }
+
+                foreach (var (member, _, _) in members)
+                {
+                    reads.Add(withFold(new BoundaryReadDescriptor(BoundaryReadKind.Model, type, tag, member)));
+                }
+            }
+        }
+
+        return reads;
+    }
+
+    /// <summary>
+    ///     GH-6808. A tag <see cref="ReadsBoundaryByAttribute" /> names that no event a boundary model folds carries
+    ///     disagrees with the code's own fold: the query would select events the model never applies. Raised only when
+    ///     every folded event's tags can be read, as <see cref="boundaryTagMembersOf" /> decides.
+    /// </summary>
+    private static IReadOnlyList<HotspotDescriptor> statedTagHotspotsOf(EventModelSliceSeed seed, RoleSet roles,
+        EventModelDerivation derivation, IReadOnlyList<Type>? statedTags)
+    {
+        if (statedTags is null || seed.CommandType is null) return Array.Empty<HotspotDescriptor>();
+
+        var hotspots = new List<HotspotDescriptor>();
+        foreach (var model in boundaryModelsOf(roles))
+        {
+            var folded = boundaryFoldTypesOf(model);
+            if (folded.Count == 0) continue;
+
+            var tagsOfFoldedEvents = folded.Select(x => EventModelTags.TagsOf(x, derivation)).ToList();
+            if (tagsOfFoldedEvents.Any(x => x.Count == 0)) continue;
+
+            var carried = tagsOfFoldedEvents.SelectMany(x => x).ToHashSet(StringComparer.Ordinal);
+            foreach (var tag in statedTags.Select(EventTagDescriptor.NameFor).Where(x => !carried.Contains(x)))
+            {
+                hotspots.Add(new HotspotDescriptor(HotspotOrigin.SourceDisagreement,
+                    $"Boundary of {model.Name} by {tag}: [ReadsBoundaryBy] says Load() reads the boundary by {tag}, but no event {model.Name} folds carries that tag. Correct the attribute or the events the model folds"));
+            }
+        }
+
+        return hotspots;
+    }
+
+    /// <summary>
+    ///     GH-6741. Which of the command's tag members the boundary is read by. A command carries every tag-typed member
+    ///     it needs for its own purposes (<c>CheckOut(BookingId, GuestEmail)</c> checks the email against the booking),
+    ///     and its <c>Load()</c> may build the query from only some of them, which the derived rung cannot read. So when
+    ///     the command has more than one tag member, only those the boundary model can be read by count: a tag carried by
+    ///     an event the model folds (a <c>[DcbTag]</c> member, a typed tag rule, or the tag the store infers for an
+    ///     event with no tags of its own). A member no folded event carries is left out as unknown rather than claimed,
+    ///     as GH-6728 leaves an unknown fold. With one tag member, a fold that cannot be listed, a folded event whose tags
+    ///     the model cannot read (an untyped tag rule could tag it with anything), or no member that can be told apart,
+    ///     the members are read as before.
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2072",
+        Justification = "Boundary model types come from handler discovery, which already roots them. Diagnostic surface only.")]
+    private static IReadOnlyList<(string Member, Type TagType, string Tag)> boundaryTagMembersOf(
+        IReadOnlyList<(string Member, Type TagType, string Tag)> members, Type model, bool foldUnknown,
+        EventModelDerivation derivation)
+    {
+        if (members.Count <= 1 || foldUnknown) return members;
+
+        var tagsOfFoldedEvents = boundaryFoldTypesOf(model).Select(x => EventModelTags.TagsOf(x, derivation)).ToList();
+
+        // A folded event with no tags the model can read may be tagged by an untyped rule, by anything
+        if (tagsOfFoldedEvents.Any(x => x.Count == 0)) return members;
+
+        var carried = tagsOfFoldedEvents.SelectMany(x => x).ToHashSet(StringComparer.Ordinal);
+
+        var evidenced = members.Where(x => carried.Contains(x.Tag)).ToList();
+        return evidenced.Count == 0 ? members : evidenced;
     }
 
     private static readonly string[] _boundaryFoldMethodNames =
@@ -497,6 +635,24 @@ public static class EventModelRoles
     {
         ArgumentNullException.ThrowIfNull(modelType);
 
+        var (types, unknown) = boundaryFold(modelType);
+        return unknown ? (Array.Empty<TypeDescriptor>(), true) : (types.Select(TypeDescriptor.For).ToList(), false);
+    }
+
+    // GH-6741. The folded event types themselves, empty when they cannot be listed
+    private static IReadOnlyList<Type> boundaryFoldTypesOf(Type modelType)
+    {
+        var (types, unknown) = boundaryFold(modelType);
+        return unknown ? Array.Empty<Type>() : types;
+    }
+
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Boundary model types come from handler discovery, which already roots them. Diagnostic surface only.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2072",
+        Justification = "Boundary model types come from handler discovery, which already roots them; Closes() only reads interfaces. Diagnostic surface only.")]
+    private static (IReadOnlyList<Type> EventTypes, bool Unknown) boundaryFold(Type modelType)
+    {
+
         var types = new List<Type>();
         var folds = 0;
 
@@ -520,15 +676,13 @@ public static class EventModelRoles
                 (eventType != typeof(string) && typeof(System.Collections.IEnumerable).IsAssignableFrom(eventType)) ||
                 eventType.IsInterface || eventType.IsAbstract)
             {
-                return (Array.Empty<TypeDescriptor>(), true);
+                return (Array.Empty<Type>(), true);
             }
 
             if (!types.Contains(eventType)) types.Add(eventType);
         }
 
-        return folds == 0
-            ? (Array.Empty<TypeDescriptor>(), true)
-            : (types.Select(TypeDescriptor.For).ToList(), false);
+        return folds == 0 ? (Array.Empty<Type>(), true) : (types, false);
     }
 
     /// <summary>

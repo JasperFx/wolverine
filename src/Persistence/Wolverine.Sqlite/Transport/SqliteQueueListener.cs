@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Weasel.Core;
 using Wolverine.Configuration;
 using Wolverine.RDBMS;
+using Wolverine.RDBMS.Transport;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Serialization;
 using Wolverine.Transports;
@@ -301,7 +302,11 @@ internal class SqliteQueueListener : IListener
     {
         await using var conn = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
-        await conn.CreateCommand($"delete from {_queueTableName} where keep_until is not null and julianday(keep_until) < julianday('now')")
+        // GH-6821: keep_until is computed from the application's clock (envelope.DeliverBy), so it expires as that
+        // clock reads it rather than as julianday('now') does
+        await conn.CreateCommand($"delete from {_queueTableName} where keep_until is not null and julianday(keep_until) < julianday(@now)")
+            .With("now", _settings.Clock.GetUtcNow().UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss.fffffff",
+                CultureInfo.InvariantCulture))
             .ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -329,25 +334,40 @@ internal class SqliteQueueListener : IListener
                 // GH-4758: a durable listener must not expose an envelope to the receiver until the inbox
                 // row for it is committed. The buffered path keeps the destructive dequeue it has always
                 // had -- it asked for no durability and must not pay for any.
-                var envelopes = _queue.Mode == EndpointMode.Durable
-                    ? await TryPopDurablyAsync(_cancellation.Token)
-                    : await TryPopAsync(_cancellation.Token);
+                var popped = _queue.Mode == EndpointMode.Durable
+                    ? await popDurablyAsync(_cancellation.Token)
+                    : PoppedBatch.Of(await TryPopAsync(_cancellation.Token));
 
-                if (envelopes.Count > 0)
+                if (popped.Envelopes.Count > 0)
                 {
                     // GH-5087. The whole batch goes to the receiver even if a stop arrives part way through:
                     // these rows have already left the queue table. StopAsync waits for this, and the receiver
                     // is not latched until it returns, so a shutdown drain defers whatever it is still holding.
-                    foreach (var envelope in envelopes)
+                    foreach (var envelope in popped.Envelopes)
                     {
                         await _receiver.ReceivedAsync(this, envelope);
                     }
                 }
+
+                // GH-6777, as the other database queues: a full batch means more is probably waiting, so the next
+                // poll starts as soon as the handlers have room (FullBatchPacing), counted by the rows that left
+                // the queue. A batch that was nothing but duplicates the inbox already held handed the receiver
+                // nothing and was taken for an idle queue, a whole polling interval with a backlog still queued.
+                // And a non-empty batch no longer polls again whatever the receiver is holding, which could run a
+                // fast pop past BufferingLimits.Maximum (P19).
+                if (popped.RowCount >= _queue.MaximumMessagesToReceive)
+                {
+                    await FullBatchPacing.PaceAfterFullBatchAsync(_receiver, _queue.BufferingLimits,
+                        _cancellation.Token);
+                }
                 else
                 {
-                    // Opportunistically promote due scheduled messages when the ready queue is empty.
-                    // This keeps delayed delivery responsive even if the background scheduler is delayed.
-                    await MoveScheduledToReadyQueueAsync(_cancellation.Token);
+                    if (popped.RowCount == 0)
+                    {
+                        // Opportunistically promote due scheduled messages when the ready queue is empty.
+                        // This keeps delayed delivery responsive even if the background scheduler is delayed.
+                        await MoveScheduledToReadyQueueAsync(_cancellation.Token);
+                    }
 
                     await Task.Delay(_pollingInterval, _cancellation.Token);
                 }
@@ -431,6 +451,14 @@ internal class SqliteQueueListener : IListener
     /// </remarks>
     public async Task<IReadOnlyList<Envelope>> TryPopDurablyAsync(CancellationToken token)
     {
+        return (await popDurablyAsync(token)).Envelopes;
+    }
+
+    /// <summary>
+    /// The durable pop, with the number of rows that left the queue: the duplicates it dropped count too (GH-6777)
+    /// </summary>
+    internal async Task<PoppedBatch> popDurablyAsync(CancellationToken token)
+    {
         if (_store == null)
         {
             throw new InvalidOperationException(
@@ -447,7 +475,7 @@ internal class SqliteQueueListener : IListener
             if (rows.Count == 0)
             {
                 await tx.RollbackAsync(token);
-                return [];
+                return PoppedBatch.Empty;
             }
 
             // Delete by the raw id text read back from the row rather than by the deserialized envelope's
@@ -492,7 +520,7 @@ internal class SqliteQueueListener : IListener
 
             await tx.CommitAsync(token);
 
-            return envelopes;
+            return new PoppedBatch(envelopes, rows.Count);
         }
         finally
         {

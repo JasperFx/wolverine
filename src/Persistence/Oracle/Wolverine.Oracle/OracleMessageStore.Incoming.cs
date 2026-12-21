@@ -335,11 +335,11 @@ internal partial class OracleMessageStore
             { Value = (object?)DatabasePersistence.DeadLetterSagaId(envelope) ?? DBNull.Value });
         insertCmd.Parameters.Add(new OracleParameter("tag", OracleDbType.Varchar2)
             { Value = (object?)DeadLetterQueueConstants.DeadLetterTagOf(envelope) ?? DBNull.Value });
-        insertCmd.Parameters.Add(new OracleParameter("failedAt", OracleDbType.TimeStampTZ) { Value = DateTimeOffset.UtcNow });
+        insertCmd.Parameters.Add(new OracleParameter("failedAt", OracleDbType.TimeStampTZ) { Value = _durability.Clock.GetUtcNow() });
 
         if (_durability.DeadLetterQueueExpirationEnabled)
         {
-            var expiration = envelope.DeliverBy ?? DateTimeOffset.UtcNow.Add(_durability.DeadLetterQueueExpiration);
+            var expiration = envelope.DeliverBy ?? _durability.Clock.GetUtcNow().Add(_durability.DeadLetterQueueExpiration);
             insertCmd.Parameters.Add(new OracleParameter("expires", OracleDbType.TimeStampTZ) { Value = expiration });
         }
 
@@ -376,18 +376,9 @@ internal partial class OracleMessageStore
         await conn.CloseAsync();
     }
 
-    public async Task MarkIncomingEnvelopeAsHandledAsync(Envelope envelope)
+    public Task MarkIncomingEnvelopeAsHandledAsync(Envelope envelope)
     {
-        await using var conn = await _dataSource.OpenConnectionAsync(_cancellation);
-        await using var cmd = conn.CreateCommand(
-            $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} SET " +
-            $"{DatabaseConstants.Status} = '{EnvelopeStatus.Handled}', {DatabaseConstants.KeepUntil} = :keepUntil, {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} " +
-            $"WHERE id = :id AND {DatabaseConstants.ReceivedAt} = :uri");
-        cmd.Parameters.Add(new OracleParameter("keepUntil", OracleDbType.TimeStampTZ) { Value = (object?)envelope.KeepUntil ?? DBNull.Value });
-        cmd.With("id", envelope.Id);
-        cmd.With("uri", envelope.Destination?.ToString() ?? string.Empty);
-        await cmd.ExecuteNonQueryAsync(_cancellation);
-        await conn.CloseAsync();
+        return MarkIncomingEnvelopeAsHandledAsync([envelope]);
     }
 
     /// <summary>
@@ -451,27 +442,60 @@ internal partial class OracleMessageStore
         }
     }
 
+    /// <summary>
+    /// GH-6781. One statement per destination and per 1,000 ids (Oracle's limit on an IN list), where this used to
+    /// be a round trip per envelope. Like the other stores it carries the GH-5423 guard, so a row another execution
+    /// already marked keeps its keep_until, and a mark that loses a deadlock (ORA-00060) is tried again. Each
+    /// statement commits on its own, which the guard makes safe to repeat.
+    ///
+    /// GH-6782: keep_until is now + KeepAfterMessageHandling, as on every other store. It was the envelope's own
+    /// KeepUntil, which is null for an ordinary durable receive, and the expired-handled cleanup never matches a
+    /// null keep_until, so handled rows stayed in the inbox for good.
+    /// </summary>
     public async Task MarkIncomingEnvelopeAsHandledAsync(IReadOnlyList<Envelope> envelopes)
     {
         if (envelopes.Count == 0) return;
 
-        await using var conn = await _dataSource.OpenConnectionAsync(_cancellation);
-        var tx = (OracleTransaction)await conn.BeginTransactionAsync(_cancellation);
+        var keepUntil = _durability.Clock.GetUtcNow().Add(_durability.KeepAfterMessageHandling);
 
-        foreach (var envelope in envelopes)
+        await MarkAsHandledDeadlockRetry.ExecuteAsync(envelopes.Count, Name,
+            () => markIncomingAsHandledAsync(envelopes, keepUntil), isDeadlock, _logger, _cancellation);
+    }
+
+    // The most entries Oracle takes in one IN list (ORA-01795)
+    internal const int MaximumIdsPerMarkStatement = 1000;
+
+    private static bool isDeadlock(Exception exception) => exception is OracleException { Number: 60 };
+
+    private async Task markIncomingAsHandledAsync(IReadOnlyList<Envelope> envelopes, DateTimeOffset keepUntil)
+    {
+        await using var conn = await _dataSource.OpenConnectionAsync(_cancellation);
+
+        foreach (var group in envelopes.GroupBy(x => x.Destination?.ToString() ?? string.Empty))
         {
-            await using var cmd = conn.CreateCommand(
-                $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} SET " +
-                $"{DatabaseConstants.Status} = '{EnvelopeStatus.Handled}', {DatabaseConstants.KeepUntil} = :keepUntil, {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} " +
-                $"WHERE id = :id AND {DatabaseConstants.ReceivedAt} = :uri");
-            cmd.Transaction = tx;
-            cmd.Parameters.Add(new OracleParameter("keepUntil", OracleDbType.TimeStampTZ) { Value = (object?)envelope.KeepUntil ?? DBNull.Value });
-            cmd.With("id", envelope.Id);
-            cmd.With("uri", envelope.Destination?.ToString() ?? string.Empty);
-            await cmd.ExecuteNonQueryAsync(_cancellation);
+            var atDestination = group.ToList();
+            for (var start = 0; start < atDestination.Count; start += MaximumIdsPerMarkStatement)
+            {
+                var count = Math.Min(MaximumIdsPerMarkStatement, atDestination.Count - start);
+
+                var ids = idPlaceholders(count);
+
+                await using var cmd = conn.CreateCommand(
+                    $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} SET " +
+                    $"{DatabaseConstants.Status} = '{EnvelopeStatus.Handled}', {DatabaseConstants.KeepUntil} = :keepUntil, {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} " +
+                    $"WHERE {DatabaseConstants.ReceivedAt} = :uri AND {DatabaseConstants.Status} <> '{EnvelopeStatus.Handled}' AND id IN ({ids})");
+                cmd.BindByName = true;
+                cmd.Parameters.Add(new OracleParameter("keepUntil", OracleDbType.TimeStampTZ) { Value = keepUntil });
+                cmd.With("uri", group.Key);
+                for (var i = 0; i < count; i++)
+                {
+                    cmd.With("id" + i, atDestination[start + i].Id);
+                }
+
+                await cmd.ExecuteNonQueryAsync(_cancellation);
+            }
         }
 
-        await tx.CommitAsync(_cancellation);
         await conn.CloseAsync();
     }
 
@@ -518,12 +542,17 @@ internal partial class OracleMessageStore
 
         foreach (var envelope in incoming)
         {
+            // GH-6783: the whole inbox identity, as every other inbox statement here and the shared
+            // MessageDatabase form. Matching on the id alone, under IdAndDestination, released another
+            // destination's copy of a fanned-out message that a node was running, and recovery ran it again
             await using var cmd = conn.CreateCommand(
                 $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} SET {DatabaseConstants.OwnerId} = :owner{restartClock} " +
-                "WHERE id = :id");
+                $"WHERE id = :id AND {DatabaseConstants.ReceivedAt} = :uri");
+            cmd.BindByName = true;
             cmd.Transaction = tx;
             cmd.With("owner", ownerId);
             cmd.With("id", envelope.Id);
+            cmd.With("uri", envelope.Destination?.ToString() ?? string.Empty);
             await cmd.ExecuteNonQueryAsync(_cancellation);
         }
 
@@ -531,37 +560,90 @@ internal partial class OracleMessageStore
         await conn.CloseAsync();
     }
 
+    /// <summary>
+    /// GH-6780. A page of recovered inbox rows claimed in two statements per destination and per 1,000 ids, where it
+    /// was one UPDATE per envelope: lock the rows that are still globally owned and Incoming with FOR UPDATE SKIP
+    /// LOCKED, then take exactly those. GH-5073's contract holds, because only the locked rows are returned and they
+    /// can no longer change under this transaction; SKIP LOCKED never waits, so two claims cannot deadlock.
+    /// </summary>
     public async Task<IReadOnlyList<Envelope>> TryClaimIncomingAsync(int ownerId, IReadOnlyList<Envelope> incoming)
     {
         if (incoming.Count == 0) return Array.Empty<Envelope>();
 
-        var claimed = new List<Envelope>(incoming.Count);
+        var won = new HashSet<(Guid Id, string Destination)>();
         await using var conn = await _dataSource.OpenConnectionAsync(_cancellation);
         await using var tx = (OracleTransaction)await conn.BeginTransactionAsync(_cancellation);
 
-        // GH-5073: one total claim order, or two competing claims can deadlock on each other's row locks
-        foreach (var envelope in DatabasePersistence.InClaimOrder(incoming))
+        // GH-5073: one total claim order
+        foreach (var group in DatabasePersistence.InClaimOrder(incoming).GroupBy(x => x.Destination!.ToString()))
         {
-            await using var cmd = conn.CreateCommand(
-                $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} " +
-                $"SET {DatabaseConstants.OwnerId} = :owner{restartIncomingStaleClock} " +
-                $"WHERE id = :id AND {DatabaseConstants.ReceivedAt} = :destination " +
-                $"AND {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} " +
-                $"AND {DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}'");
-            cmd.Transaction = tx;
-            cmd.With("owner", ownerId)
-                .With("id", envelope.Id)
-                .With("destination", envelope.Destination!.ToString());
-
-            if (await cmd.ExecuteNonQueryAsync(_cancellation) > 0)
+            var atDestination = group.ToList();
+            for (var start = 0; start < atDestination.Count; start += MaximumIdsPerMarkStatement)
             {
-                envelope.OwnerId = ownerId;
-                claimed.Add(envelope);
+                var count = Math.Min(MaximumIdsPerMarkStatement, atDestination.Count - start);
+
+                var locked = new List<Guid>(count);
+                await using (var select = conn.CreateCommand(
+                                 $"SELECT id FROM {SchemaName}.{DatabaseConstants.IncomingTable} " +
+                                 $"WHERE {DatabaseConstants.ReceivedAt} = :destination " +
+                                 $"AND {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} " +
+                                 $"AND {DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}' " +
+                                 $"AND id IN ({idPlaceholders(count)}) FOR UPDATE SKIP LOCKED"))
+                {
+                    select.BindByName = true;
+                    select.Transaction = tx;
+                    select.With("destination", group.Key);
+                    for (var i = 0; i < count; i++) select.With("id" + i, atDestination[start + i].Id);
+
+                    await using var reader = await select.ExecuteReaderAsync(_cancellation);
+                    while (await reader.ReadAsync(_cancellation))
+                    {
+                        locked.Add(OracleEnvelopeReader.ReadGuid(reader, 0));
+                    }
+                }
+
+                if (locked.Count == 0) continue;
+
+                await using (var update = conn.CreateCommand(
+                                 $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} " +
+                                 $"SET {DatabaseConstants.OwnerId} = :owner{restartIncomingStaleClock} " +
+                                 $"WHERE {DatabaseConstants.ReceivedAt} = :destination AND id IN ({idPlaceholders(locked.Count)})"))
+                {
+                    update.BindByName = true;
+                    update.Transaction = tx;
+                    update.With("owner", ownerId);
+                    update.With("destination", group.Key);
+                    for (var i = 0; i < locked.Count; i++) update.With("id" + i, locked[i]);
+                    await update.ExecuteNonQueryAsync(_cancellation);
+                }
+
+                foreach (var id in locked) won.Add((id, group.Key));
             }
         }
 
         await tx.CommitAsync(_cancellation);
+
+        var claimed = new List<Envelope>(won.Count);
+        foreach (var envelope in incoming)
+        {
+            if (!won.Remove((envelope.Id, envelope.Destination!.ToString()))) continue;
+            envelope.OwnerId = ownerId;
+            claimed.Add(envelope);
+        }
+
         return claimed;
+    }
+
+    private static string idPlaceholders(int count)
+    {
+        var ids = new System.Text.StringBuilder();
+        for (var i = 0; i < count; i++)
+        {
+            if (i > 0) ids.Append(", ");
+            ids.Append(":id").Append(i);
+        }
+
+        return ids.ToString();
     }
 
     // IMessageDatabase

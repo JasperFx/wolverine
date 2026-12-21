@@ -22,6 +22,12 @@ public partial class RabbitMqTransport : IBrokerHealthProbe
 
     private int _reconnectAttempts;
     private DateTimeOffset _lastSuccessfulAt;
+
+    /// <summary>
+    /// GH-6821. The application's clock, set when the transport connects. The connection timestamps and the
+    /// recent-reconnect window are judged on it
+    /// </summary>
+    internal TimeProvider Clock { get; private set; } = TimeProvider.System;
     private string? _lastShutdownDescription;
 
     /// <summary>
@@ -39,13 +45,13 @@ public partial class RabbitMqTransport : IBrokerHealthProbe
 
     internal void RecordInitialConnection()
     {
-        _lastSuccessfulAt = DateTimeOffset.UtcNow;
+        _lastSuccessfulAt = Clock.GetUtcNow();
     }
 
     internal void RecordReconnection()
     {
         Interlocked.Increment(ref _reconnectAttempts);
-        _lastSuccessfulAt = DateTimeOffset.UtcNow;
+        _lastSuccessfulAt = Clock.GetUtcNow();
     }
 
     internal void RecordShutdown(ShutdownEventArgs e)
@@ -88,7 +94,7 @@ public partial class RabbitMqTransport : IBrokerHealthProbe
                 ?? "RabbitMQ connection is not open";
         }
         else if (_reconnectAttempts > 0
-                 && (DateTimeOffset.UtcNow - _lastSuccessfulAt) <= RecentReconnectWindow)
+                 && (Clock.GetUtcNow() - _lastSuccessfulAt) <= RecentReconnectWindow)
         {
             // We've reconnected at least once and it was recent -- mark as Degraded
             // so that monitoring layers can flag flapping connections.

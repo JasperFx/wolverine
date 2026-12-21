@@ -296,7 +296,7 @@ internal class DurableSendingAgent : SendingAgent
             _queueLock.Release();
         }
 
-        foreach (var envelope in toRetry) await _sending.PostAsync(envelope);
+        foreach (var envelope in toRetry) await postToSendingAsync(envelope);
     }
 
     public override Task MarkSuccessfulAsync(OutgoingMessageBatch outgoing)
@@ -360,11 +360,11 @@ internal class DurableSendingAgent : SendingAgent
         if (_settings.Mode == DurabilityMode.ServerlessWithOutbox && !Latched &&
             !envelope.IsScheduledForLater(_settings.Clock.GetUtcNow()))
         {
-            await sendInlineAsync(envelope);
+            await countWhileSendingAsync(() => sendInlineAsync(envelope));
         }
         else
         {
-            await _sending.PostAsync(envelope);
+            await postToSendingAsync(envelope);
         }
 
         activity?.Stop();

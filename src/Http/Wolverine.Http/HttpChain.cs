@@ -34,7 +34,7 @@ using ServiceContainer = JasperFx.ServiceContainer;
 
 namespace Wolverine.Http;
 
-public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICodeFile, IEndpointNameMetadata, IEndpointSummaryMetadata, IEndpointDescriptionMetadata, IDescribeMyself, IRoutedChain
+public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICodeFile, IEndpointNameMetadata, IEndpointSummaryMetadata, IEndpointDescriptionMetadata, IDescribeMyself, IRoutedChain, IHasEntryPointMethods
 {
     /// <summary>
     ///     Can a value of this type be written out as an HTTP endpoint's response body? False for Wolverine's
@@ -1511,6 +1511,19 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
 
         return variable;
     }
+
+    // GH-6773. Another endpoint of the class is never its middleware, whatever its name, and neither is this chain's own
+    // method, which has no HTTP method attribute when HttpGraph.Add routed it. Compared by metadata definition: the two
+    // MethodInfos can be reflected off different types, the base class that declares the method and the endpoint type
+    //
+    // GH-6790. A sibling routed only through HttpGraph.Add has no attribute either, so any method another chain of the
+    // graph already routes for this endpoint type is an entry point too. WolverineHttpOptions.PublishMessage(),
+    // SendMessage() and an HttpGraph.Add() call in MapWolverineEndpoints(opts => ...) all run before discovery builds
+    // the attributed endpoints, so those chains are in the graph by the time their siblings ask
+    bool IHasEntryPointMethods.IsEntryPoint(MethodInfo method) =>
+        method.HasAttribute<WolverineHttpMethodAttribute>() || method.HasSameMetadataDefinitionAs(Method.Method) ||
+        _parent.Chains.Any(x => x != this && x.Method.HandlerType == Method.HandlerType &&
+                                x.Method.Method.HasSameMetadataDefinitionAs(method));
 
     private readonly Dictionary<string, Type> _declaredRouteParameterTypes = new(StringComparer.OrdinalIgnoreCase);
 

@@ -10,6 +10,7 @@ public class RavenDbEnvelopeTransaction : IEnvelopeTransaction
 {
     private readonly int _nodeId;
     private readonly RavenDbMessageStore _store;
+    private readonly MessageContext _context;
 
     // GH-5016: owned by any node (0) under ServerlessWithOutbox, which has no node record to own them. GH-5038:
     // otherwise this node, like every other store, rather than whatever the envelope was stamped with
@@ -29,13 +30,61 @@ public class RavenDbEnvelopeTransaction : IEnvelopeTransaction
                 "This Wolverine application is not using RavenDb as the backing message persistence");
         }
 
+        _context = context;
         Session = session;
+    }
+
+    /// <summary>
+    /// GH-6824. True once the incoming envelope's mark as Handled was put into <see cref="Session" />
+    /// </summary>
+    internal bool InboxMarkQueued { get; private set; }
+
+    /// <summary>
+    /// GH-6824. Put the mark of the incoming envelope as Handled into <see cref="Session" />, so the next
+    /// <c>SaveChangesAsync()</c> commits it in the same batch as the handler's own work, as PostgreSQL commits it in the
+    /// handler's transaction. Saved on its own afterwards, a process that died in between left the work committed and
+    /// the envelope Incoming, and recovery ran the handler again. The same rules as the relational stores decide when
+    /// the handler's commit carries the mark
+    /// </summary>
+    internal void QueueInboxMark()
+    {
+        if (InboxMarkQueued) return;
+
+        var envelope = _context.Envelope;
+
+        // No envelope is an HTTP request, and no destination is nothing a listener received
+        if (envelope?.Destination == null) return;
+
+        // Only a durable endpoint has an inbox document to mark
+        if (!envelope.WasPersistedInInbox) return;
+
+        // The eager idempotency check stored this execution's document already Handled, in this session
+        if (envelope.Status == EnvelopeStatus.Handled) return;
+
+        // F13: a handler that rescheduled its envelope handed the document back as Scheduled
+        if (_context.HasRescheduledEnvelope) return;
+
+        // GH-5045: only when this store holds the document
+        if (!envelope.InboxRowIsIn(_store, _context.Runtime.Storage)) return;
+
+        Session.Advanced.Defer(_store.BuildMarkAsHandledCommand(envelope));
+        InboxMarkQueued = true;
+    }
+
+    /// <summary>
+    /// GH-6824. Called once the session that carried the mark is saved: the envelope is Handled, so
+    /// DurableReceiver does not mark it a second time
+    /// </summary>
+    internal void AfterCommit()
+    {
+        if (!InboxMarkQueued || _context.Envelope == null) return;
+        _context.Envelope.Status = EnvelopeStatus.Handled;
     }
     
     public async Task<bool> TryMakeEagerIdempotencyCheckAsync(Envelope envelope, DurabilitySettings settings,
         CancellationToken cancellation)
     {
-        var copy = Envelope.ForPersistedHandled(envelope, DateTimeOffset.UtcNow, settings);
+        var copy = Envelope.ForPersistedHandled(envelope, settings.Clock.GetUtcNow(), settings);
         try
         {
             // GH-6316: StoreAsync replaces a document that is already there, so the write alone never failed for

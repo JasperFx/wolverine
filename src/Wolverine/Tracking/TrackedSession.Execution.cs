@@ -50,7 +50,8 @@ internal partial class TrackedSession
     {
         // GH-6555. Before anything can be recorded: an envelope sent before now is from before the session. A stage
         // keeps the start of the session it belongs to
-        if (_startedAt == DateTimeOffset.MinValue) _startedAt = DateTimeOffset.UtcNow;
+        // GH-6821: on the application's clock, which stamps every envelope's SentAt
+        if (_startedAt == DateTimeOffset.MinValue) _startedAt = _primaryLogger.DurabilitySettings.Clock.GetUtcNow();
         setActiveSession(this);
 
         // GH-5664. Fix the session's clock before anything is recorded against it

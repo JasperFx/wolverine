@@ -187,6 +187,41 @@ public class Samples
 
         #endregion
     }
+
+    public static async Task disable_system_reply_topic()
+    {
+        #region sample_disable_mqtt_system_reply_topic
+        using var host = await Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                opts.UseMqtt(mqtt => mqtt.WithClientOptions(client => client.WithTcpServer("broker")))
+
+                    // Stop Wolverine from subscribing to a reply topic
+                    // for this node if your MQTT user does not have permission
+                    // to subscribe to it on your broker
+                    .DisableSystemRequestReplyTopicDeclaration();
+
+                opts.ListenToMqttTopic("app/acme/incoming");
+            }).StartAsync();
+
+        #endregion
+    }
+
+    public static async Task prefix_the_reply_topic()
+    {
+        #region sample_mqtt_reply_topic_prefix
+        using var host = await Host.CreateDefaultBuilder()
+            .UseWolverine(opts =>
+            {
+                opts.UseMqtt(mqtt => mqtt.WithClientOptions(client => client.WithTcpServer("broker")))
+
+                    // The reply topic becomes app/acme/wolverine/response/{node},
+                    // so a broker ACL that allows app/acme/# covers it
+                    .ReplyTopicPrefix("app/acme");
+            }).StartAsync();
+
+        #endregion
+    }
 }
 
 #region sample_mqtt_itenantmessage

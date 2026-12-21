@@ -105,18 +105,37 @@ public class DeduplicatedAttribute : ModifyChainAttribute
     /// <summary>Claim lifetime in seconds; 0 uses <see cref="DurabilitySettings.DeduplicationWindow" />.</summary>
     public int WindowInSeconds { get; set; }
 
+    /// <summary>
+    /// GH-6809. The <see cref="LeaseInSeconds" /> that turns the lease off for this method, even when
+    /// <see cref="DurabilitySettings.DeduplicationLease" /> is set.
+    /// </summary>
+    public const int NoLease = -1;
+
+    /// <summary>
+    /// GH-6809. gRPC methods only. Claim the key with a lease of this many seconds while the call runs, and extend the
+    /// claim to the deduplication window once the call succeeds, so that a process killed mid-call strands the key
+    /// only until the lease runs out rather than for the whole window. 0, the default, uses
+    /// <see cref="DurabilitySettings.DeduplicationLease" />, which is off unless set; <see cref="NoLease" /> turns the
+    /// lease off for this method. See <see cref="DurabilitySettings.DeduplicationLease" /> for how to size it.
+    /// Message handlers and HTTP endpoints ignore it.
+    /// </summary>
+    public int LeaseInSeconds { get; set; }
+
     public override void Modify(IChain chain, GenerationRules rules, IServiceContainer container)
     {
         // Records the intent only. The frames are woven later, from ApplyDeduplication(), because the
         // shape of what gets woven depends on IChain.IsTransactional -- and that is not settled until
         // the persistence providers' policies have run, well after attributes are applied.
+        var (lease, leaseDisabled) = LeaseFor(chain.Description);
         chain.Deduplication = new DeduplicationRequirement
         {
             Source = Source,
             Key = Key,
             Required = Required,
             ExplicitDuplicateStatusCode = _duplicateStatusCode,
-            Window = WindowFor(chain.Description)
+            Window = WindowFor(chain.Description),
+            Lease = lease,
+            LeaseDisabled = leaseDisabled
         };
     }
 
@@ -133,5 +152,22 @@ public class DeduplicatedAttribute : ModifyChainAttribute
         }
 
         return WindowInSeconds == 0 ? null : TimeSpan.FromSeconds(WindowInSeconds);
+    }
+
+    /// <summary>
+    /// GH-6809. <see cref="LeaseInSeconds" /> as the requirement carries it: the lease, or null for the host-wide
+    /// <see cref="DurabilitySettings.DeduplicationLease" />, and whether this method turned the lease off. Read by
+    /// Wolverine.Grpc per RPC method.
+    /// </summary>
+    internal (TimeSpan? Lease, bool LeaseDisabled) LeaseFor(string chainDescription)
+    {
+        return LeaseInSeconds switch
+        {
+            0 => (null, false),
+            NoLease => (null, true),
+            > 0 => (TimeSpan.FromSeconds(LeaseInSeconds), false),
+            _ => throw new InvalidOperationException(
+                $"[Deduplicated(LeaseInSeconds = {LeaseInSeconds})] on {chainDescription} must be zero (the host-wide lease), positive, or DeduplicatedAttribute.NoLease")
+        };
     }
 }

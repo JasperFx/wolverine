@@ -6,8 +6,14 @@ namespace Wolverine.Kafka.Internals;
 internal class KafkaHealthCheck : WolverineTransportHealthCheck
 {
     private readonly KafkaTransport _transport;
+    private readonly TimeProvider _clock;
 
-    public KafkaHealthCheck(KafkaTransport transport) => _transport = transport;
+    // GH-6821. Each result is stamped on the application's clock
+    public KafkaHealthCheck(KafkaTransport transport, TimeProvider? clock = null)
+    {
+        _transport = transport;
+        _clock = clock ?? TimeProvider.System;
+    }
 
     public override string TransportName => "Kafka";
     public override string Protocol => "kafka";
@@ -106,7 +112,7 @@ internal class KafkaHealthCheck : WolverineTransportHealthCheck
         }
 
         return Task.FromResult(new TransportHealthResult(TransportName, Protocol, health, message,
-            DateTimeOffset.UtcNow, data));
+            _clock.GetUtcNow(), data));
     }
 
     public override Task<long?> GetBrokerQueueDepthAsync(Uri endpointUri,
@@ -157,6 +163,6 @@ internal class KafkaHealthCheck : WolverineTransportHealthCheck
         }
 
         return new TransportHealthResult(TransportName, Protocol, status, message,
-            DateTimeOffset.UtcNow, data);
+            _clock.GetUtcNow(), data);
     }
 }

@@ -19,7 +19,8 @@ public class MiddlewarePolicy : IChainPolicy
     ///     The method names found as "before" middleware, on a middleware type or on the handler or endpoint type itself.
     ///     <c>Authorize</c> / <c>AuthorizeAsync</c> (GH-6582) are only more names for the same convention, picked to say
     ///     what the method is for: discovery, arguments, return values, ordering and codegen are exactly those of
-    ///     <c>Before</c> and <c>Validate</c>.
+    ///     <c>Before</c> and <c>Validate</c>. A method that is itself an HTTP endpoint is never one of them, whatever its
+    ///     name (GH-6773).
     /// </summary>
     public static readonly string[] BeforeMethodNames =
         ["Before", "BeforeAsync", "Load", "LoadAsync", "Validate", "ValidateAsync", "Authorize", "AuthorizeAsync"];
@@ -242,10 +243,14 @@ public class MiddlewarePolicy : IChainPolicy
         string[] validNames)
         where T : ScopedMiddlewareAttribute
     {
-        // MatchesScope watches out for null chain
+        // MatchesScope watches out for null chain. GH-6773: another entry point of the class, such as an HTTP endpoint
+        // named Authorize, is never middleware, whatever its name. GH-6776 / GH-6790: gRPC RPC methods, message
+        // handlers and endpoints routed only through HttpGraph.Add are entry points too. That question is asked last,
+        // so only a method that would otherwise be middleware pays for it
         return methods
             .Where(x => !x.HasAttribute<WolverineIgnoreAttribute>() && chain!.MatchesScope(x))
-            .Where(x => validNames.Contains(x.Name) || x.HasAttribute<T>());
+            .Where(x => validNames.Contains(x.Name) || x.HasAttribute<T>())
+            .Where(x => chain is not IHasEntryPointMethods entryPoints || !entryPoints.IsEntryPoint(x));
     }
 
     public class Application
@@ -275,7 +280,10 @@ public class MiddlewarePolicy : IChainPolicy
 
             _chain = chain;
 
-            if (!middlewareType.IsStatic())
+            // GH-6753. F#'s `type Middleware = static member Before(...)` is a class with no constructor at all, not a C#
+            // static class (abstract sealed). With nothing to construct and nothing but static methods, it is used the
+            // way a static class is
+            if (!middlewareType.IsStatic() && !hasOnlyStaticMethodsAndNoConstructor(middlewareType))
             {
                 var constructors = middlewareType.GetConstructors();
                 if (constructors.Length != 1)
@@ -291,12 +299,16 @@ public class MiddlewarePolicy : IChainPolicy
 
             var methods = middlewareType.GetMethods().Where(x => x.DeclaringType != typeof(object)).ToArray();
 
-            _befores = FilterMethods<WolverineBeforeAttribute>(chain, methods, BeforeMethodNames).ToArray();
-            _afters = FilterMethods<WolverineAfterAttribute>(chain, methods, AfterMethodNames).ToArray();
-            _afterCommits = FilterMethods<WolverineAfterCommitAttribute>(chain, methods, AfterCommitMethodNames).ToArray();
-            _finals = FilterMethods<WolverineFinallyAttribute>(chain, methods, FinallyMethodNames).ToArray();
-            _onExceptions = FilterMethods<WolverineOnExceptionAttribute>(chain, methods, OnExceptionMethodNames).ToArray();
-            _onCommitFaileds = FilterMethods<WolverineOnCommitFailedAttribute>(chain, methods, OnCommitFailedMethodNames).ToArray();
+            // GH-6750. The methods are found here without regard to their MiddlewareScoping, and filtered by the scope
+            // of each chain the middleware is applied to (scopedTo() below). A policy builds its Application once,
+            // with no chain, so filtering here applied every scoped method to every kind of chain. A middleware type
+            // whose methods are all scoped to other kinds of chain is still valid: it just adds nothing to this one
+            _befores = FilterMethods<WolverineBeforeAttribute>(null, methods, BeforeMethodNames).ToArray();
+            _afters = FilterMethods<WolverineAfterAttribute>(null, methods, AfterMethodNames).ToArray();
+            _afterCommits = FilterMethods<WolverineAfterCommitAttribute>(null, methods, AfterCommitMethodNames).ToArray();
+            _finals = FilterMethods<WolverineFinallyAttribute>(null, methods, FinallyMethodNames).ToArray();
+            _onExceptions = FilterMethods<WolverineOnExceptionAttribute>(null, methods, OnExceptionMethodNames).ToArray();
+            _onCommitFaileds = FilterMethods<WolverineOnCommitFailedAttribute>(null, methods, OnCommitFailedMethodNames).ToArray();
             _onExceptionFilters = methods
                 .Where(x => x.IsStatic && x.Name == OnExceptionFilterMethodName && x.ReturnType == typeof(bool) &&
                             x.GetParameters().Length == 1)
@@ -316,12 +328,26 @@ public class MiddlewarePolicy : IChainPolicy
         public Type MiddlewareType { get; }
         public Func<IChain, bool> Filter { get; }
 
+        private static bool hasOnlyStaticMethodsAndNoConstructor(
+            [DynamicallyAccessedMembers(MiddlewareMembers)] Type middlewareType)
+        {
+            return middlewareType.GetConstructors().Length == 0 &&
+                   middlewareType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                       .All(x => x.DeclaringType == typeof(object));
+        }
+
+        // GH-6750. Only the methods whose MiddlewareScoping matches this chain
+        private static MethodInfo[] scopedTo(IChain chain, MethodInfo[] methods)
+        {
+            return methods.All(chain.MatchesScope) ? methods : methods.Where(chain.MatchesScope).ToArray();
+        }
+
         public bool MatchByMessageType { get; set; }
 
         public IEnumerable<Frame> BuildBeforeCalls(IChain chain, GenerationRules rules)
         {
             var frames = buildBefores(chain, rules).ToArray();
-            if (frames.Length != 0 && !MiddlewareType.IsStatic())
+            if (frames.Length != 0 && _constructor != null)
             {
                 var constructorFrame = new ConstructorFrame(MiddlewareType, _constructor!);
                 if (MiddlewareType.CanBeCastTo<IDisposable>() || MiddlewareType.CanBeCastTo<IAsyncDisposable>())
@@ -335,9 +361,14 @@ public class MiddlewarePolicy : IChainPolicy
             foreach (var frame in frames) yield return frame;
         }
 
-        private IEnumerable<Frame> wrapBeforeFrame(IChain chain, MethodCall call, GenerationRules rules)
+        private IEnumerable<Frame> wrapBeforeFrame(IChain chain, MethodCall call, GenerationRules rules,
+            bool wrapWithFinals)
         {
-            if (_finals.Length == 0)
+            // GH-6791. Only the first before method of this middleware type is wrapped: its try block holds the rest
+            // of the chain, the middleware type's other before methods included, so wrapping each one ran every
+            // Finally method once per before method
+            var scopedFinals = wrapWithFinals ? scopedTo(chain, _finals) : Array.Empty<MethodInfo>();
+            if (scopedFinals.Length == 0)
             {
                 yield return call;
                 if (rules.TryFindContinuationHandler(chain, call, out var frame))
@@ -354,7 +385,7 @@ public class MiddlewarePolicy : IChainPolicy
                 // when the middleware short-circuited.
                 rules.TryFindContinuationHandler(chain, call, out var continuation);
 
-                var finals = _finals.Select(x => new MethodCall(MiddlewareType, x)).OfType<Frame>().ToArray();
+                var finals = scopedFinals.Select(x => new MethodCall(MiddlewareType, x)).OfType<Frame>().ToArray();
 
                 yield return new TryFinallyWrapperFrame(call, continuation, finals);
             }
@@ -387,16 +418,20 @@ public class MiddlewarePolicy : IChainPolicy
                 yield break;
             }
 
-            if (_befores.Length == 0 &&
-                _finals.Length != 0)
+            var befores = scopedTo(chain, _befores);
+            if (befores.Length == 0)
             {
                 var finals = buildFinals(chain).ToArray();
+                if (finals.Length != 0)
+                {
+                    yield return new TryFinallyWrapperFrame(new CommentFrame("Wrapped by middleware"), finals);
+                }
 
-                yield return new TryFinallyWrapperFrame(new CommentFrame("Wrapped by middleware"), finals);
                 yield break;
             }
 
-            foreach (var before in _befores)
+            var wrapped = false;
+            foreach (var before in befores)
             {
                 var call = buildCallForBefore(chain, before);
                 if (call != null)
@@ -405,14 +440,15 @@ public class MiddlewarePolicy : IChainPolicy
 
                     chain.ApplyParameterMatching(call);
 
-                    foreach (var frame in wrapBeforeFrame(chain, call, rules)) yield return frame;
+                    foreach (var frame in wrapBeforeFrame(chain, call, rules, !wrapped)) yield return frame;
+                    wrapped = true;
                 }
             }
         }
 
         private IEnumerable<Frame> buildFinals(IChain chain)
         {
-            foreach (var final in _finals)
+            foreach (var final in scopedTo(chain, _finals))
             {
                 if (MatchByMessageType)
                 {
@@ -433,7 +469,7 @@ public class MiddlewarePolicy : IChainPolicy
         {
             var afters = buildAfters(chain).ToArray();
 
-            if (afters.Length != 0 && !MiddlewareType.IsStatic())
+            if (afters.Length != 0 && _constructor != null)
             {
                 if (chain.Middleware.OfType<ConstructorFrame>().All(x => x.Variable.VariableType != MiddlewareType))
                 {
@@ -452,7 +488,7 @@ public class MiddlewarePolicy : IChainPolicy
         {
             var afterCommits = buildAfterCommits(chain).ToArray();
 
-            if (afterCommits.Length != 0 && !MiddlewareType.IsStatic())
+            if (afterCommits.Length != 0 && _constructor != null)
             {
                 if (chain.Middleware.OfType<ConstructorFrame>().All(x => x.Variable.VariableType != MiddlewareType))
                 {
@@ -470,7 +506,7 @@ public class MiddlewarePolicy : IChainPolicy
                 yield break;
             }
 
-            foreach (var afterCommit in _afterCommits)
+            foreach (var afterCommit in scopedTo(chain, _afterCommits))
             {
                 if (MatchByMessageType)
                 {
@@ -493,7 +529,7 @@ public class MiddlewarePolicy : IChainPolicy
         {
             if (!Filter(chain)) yield break;
 
-            foreach (var method in _onExceptions)
+            foreach (var method in scopedTo(chain, _onExceptions))
             {
                 var parameters = method.GetParameters();
                 if (parameters.Length == 0 || !typeof(Exception).IsAssignableFrom(parameters[0].ParameterType))
@@ -520,7 +556,7 @@ public class MiddlewarePolicy : IChainPolicy
         {
             if (!Filter(chain)) yield break;
 
-            foreach (var method in _onCommitFaileds)
+            foreach (var method in scopedTo(chain, _onCommitFaileds))
             {
                 yield return CommitFailureHandler.For(chain, MiddlewareType, method, fromMiddleware: true);
             }
@@ -534,7 +570,7 @@ public class MiddlewarePolicy : IChainPolicy
                 yield break;
             }
 
-            foreach (var after in _afters)
+            foreach (var after in scopedTo(chain, _afters))
             {
                 if (MatchByMessageType)
                 {

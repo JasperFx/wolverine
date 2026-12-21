@@ -23,7 +23,7 @@ namespace Wolverine.Grpc.Client;
 ///             <item>
 ///                 <see cref="WolverineGrpcClientPropagationInterceptor"/> — stamps
 ///                 <c>correlation-id</c>, <c>tenant-id</c>, <c>parent-id</c>, <c>conversation-id</c>
-///                 and <c>message-id</c> headers on outgoing calls when an <see cref="IMessageContext"/>
+///                 and <c>id</c> headers on outgoing calls when an <see cref="IMessageContext"/>
 ///                 is resolvable from the current DI scope. The wire vocabulary matches every other
 ///                 Wolverine transport via <see cref="EnvelopeConstants"/>.
 ///             </item>

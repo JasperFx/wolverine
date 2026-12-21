@@ -79,6 +79,40 @@ public class MqttTransportExpression
     }
 
     /// <summary>
+    /// Disable Wolverine's automatic Request/Reply topic (<c>wolverine/response/{node}</c>) subscription for a specific node
+    /// </summary>
+    /// <returns></returns>
+    public MqttTransportExpression DisableSystemRequestReplyTopicDeclaration()
+    {
+        _transport.DeclareRequestReplySystemTopic = false;
+
+        return this;
+    }
+
+    /// <summary>
+    /// Put the per-node system reply topic inside a topic namespace of your own: <c>ReplyTopicPrefix("app/acme")</c>
+    /// makes it <c>app/acme/wolverine/response/{node}</c>, so that a broker ACL that allows <c>app/acme/#</c> covers it.
+    /// This moves the reply topic; to drop it, use <see cref="DisableSystemRequestReplyTopicDeclaration"/>
+    /// </summary>
+    /// <param name="prefix">One or more topic levels, without wildcards</param>
+    /// <returns></returns>
+    public MqttTransportExpression ReplyTopicPrefix(string prefix)
+    {
+        ArgumentNullException.ThrowIfNull(prefix);
+
+        var trimmed = prefix.Trim().Trim('/');
+        if (trimmed.Length == 0 || trimmed.IndexOfAny(['+', '#']) >= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(prefix),
+                $"'{prefix}' is not a valid MQTT reply topic prefix. Use one or more topic levels without the '+' or '#' wildcards, like 'app/acme'");
+        }
+
+        _transport.ReplyTopicPrefix = trimmed;
+
+        return this;
+    }
+
+    /// <summary>
     /// Override the routing behavior for unknown or missing tenant ids when using broker-per-tenant MQTT
     /// multi-tenancy (GH-3307). See <see cref="TenantedIdBehavior"/>. Default is
     /// <see cref="Wolverine.Transports.Sending.TenantedIdBehavior.DeadLetterUnknownTenants"/> since Wolverine 7.0 (GH-5196):

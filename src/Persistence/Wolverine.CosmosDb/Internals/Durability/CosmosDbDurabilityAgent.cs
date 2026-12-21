@@ -92,7 +92,7 @@ public partial class CosmosDbDurabilityAgent : IAgent
 
                     // GH-4509: handled inbox documents were never deleted on this provider -- keepUntil was
                     // stamped and nothing read it back, so they accumulated forever, bodies included.
-                    var handledCleanupAt = DateTimeOffset.UtcNow;
+                    var handledCleanupAt = _settings.Clock.GetUtcNow();
                     if (handledCleanupAt > lastHandledCleanup.Add(_settings.HandledMessageCleanupPollingTime))
                     {
                         await tryDeleteExpiredHandledEnvelopes();
@@ -102,7 +102,7 @@ public partial class CosmosDbDurabilityAgent : IAgent
                     if (_settings.DeadLetterQueueExpirationEnabled)
                     {
                         // Crudely just doing this every hour
-                        var now = DateTimeOffset.UtcNow;
+                        var now = _settings.Clock.GetUtcNow();
                         if (now > lastExpiredTime.AddHours(1))
                         {
                             await tryDeleteExpiredDeadLetters();
@@ -161,7 +161,7 @@ public partial class CosmosDbDurabilityAgent : IAgent
             }
         }
 
-        return _health.Evaluate(Status, Uri, counts, DateTimeOffset.UtcNow);
+        return _health.Evaluate(Status, Uri, counts, _settings.Clock.GetUtcNow());
     }
 
     /// <summary>
@@ -193,7 +193,7 @@ public partial class CosmosDbDurabilityAgent : IAgent
         // is meaningless the moment the two offsets differ. It deleted a document half an hour short of its
         // expiry in test. DateTimeToTimestamp normalises both sides to epoch milliseconds, and it reads the
         // offset, so it is also correct for documents already written by an older version.
-        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var now = _settings.Clock.GetUtcNow().ToUnixTimeMilliseconds();
         var query = new QueryDefinition(
                 "SELECT c.id, c.partitionKey FROM c WHERE c.docType = @docType AND c.status = @status " +
                 "AND DateTimeToTimestamp(c.keepUntil) < @now")
@@ -256,7 +256,7 @@ public partial class CosmosDbDurabilityAgent : IAgent
 
     private async Task tryDeleteExpiredDeadLetters()
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = _settings.Clock.GetUtcNow();
         var queryText =
             "SELECT c.id, c.partitionKey FROM c WHERE c.docType = @docType AND c.expirationTime < @now";
         var query = new QueryDefinition(queryText)

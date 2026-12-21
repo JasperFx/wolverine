@@ -710,6 +710,30 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
             .ExecuteNonQueryAsync(_cancellation);
     }
 
+    /// <summary>
+    /// One statement for the envelopes of a batch that share a destination, with the ids as one array parameter, so
+    /// the text is the same at every batch size. The shared form takes a batch of one, a partitioned inbox, which
+    /// needs its DELETE as well, and splits a batch with several destinations before it gets here. GH-5423: a row
+    /// another execution already marked Handled keeps its keep_until, as with the single-envelope mark (GH-6781).
+    /// </summary>
+    protected override async Task markIncomingAsHandledAtOneDestinationAsync(IReadOnlyList<Envelope> envelopes,
+        string uri, DateTimeOffset keepUntil)
+    {
+        var ids = new Guid[envelopes.Count];
+        for (var i = 0; i < ids.Length; i++) ids[i] = envelopes[i].Id;
+
+        _markManyAsHandledSql ??=
+            $"update {MarkAsHandledTableName} set {DatabaseConstants.Status} = '{EnvelopeStatus.Handled}', {DatabaseConstants.KeepUntil} = @keepUntil, {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} where id = ANY(@ids) and {DatabaseConstants.ReceivedAt} = @uri and {DatabaseConstants.Status} <> '{EnvelopeStatus.Handled}'";
+
+        await using var cmd = NpgsqlDataSource.CreateCommand(_markManyAsHandledSql);
+        cmd.Parameters.AddWithValue("keepUntil", keepUntil);
+        cmd.Parameters.AddWithValue("ids", ids);
+        cmd.Parameters.AddWithValue("uri", uri);
+        await cmd.ExecuteNonQueryAsync(_cancellation);
+    }
+
+    private string? _markManyAsHandledSql;
+
     protected override string determineOutgoingEnvelopeSql(DurabilitySettings settings)
     {
         return

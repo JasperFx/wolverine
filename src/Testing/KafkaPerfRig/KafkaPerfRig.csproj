@@ -33,6 +33,8 @@
         <ProjectReference Include="..\..\Persistence\MySql\Wolverine.MySql\Wolverine.MySql.csproj" />
         <ProjectReference Include="..\..\Persistence\Oracle\Wolverine.Oracle\Wolverine.Oracle.csproj" />
         <ProjectReference Include="..\..\Persistence\Wolverine.RavenDb\Wolverine.RavenDb.csproj" />
+        <!-- GH-6781: the inbox-mark lane covers every relational store -->
+        <ProjectReference Include="..\..\Persistence\Wolverine.Sqlite\Wolverine.Sqlite.csproj" />
         <ProjectReference Include="..\..\Wolverine.RuntimeCompilation\Wolverine.RuntimeCompilation.csproj" />
     </ItemGroup>
 

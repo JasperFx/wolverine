@@ -209,8 +209,10 @@ dotnet run -- storage replay
 You can narrow the replay to a single exception type with the `--exception-type` (`-t`) flag:
 
 ```bash
-dotnet run -- storage replay --exception-type InvalidPaymentException
+dotnet run -- storage replay --exception-type MyApp.Orders.InvalidPaymentException
 ```
+
+Use the full type name of the exception, including its namespace, because that's what is stored.
 
 Replaying doesn't reprocess the messages on the spot -- it marks them `replayable` in the table. Wolverine's
 durability agent then moves them back into the incoming table on its next polling cycle, so recovery is
@@ -221,7 +223,7 @@ near-real-time rather than instantaneous.
 Under the hood, replaying simply flips a flag. You can do exactly the same thing by hand:
 
 ```sql
-update wolverine_dead_letters set replayable = true where exception_type = 'InvalidPaymentException';
+update wolverine_dead_letters set replayable = true where exception_type = 'MyApp.Orders.InvalidPaymentException';
 ```
 
 The durability agent picks these rows up and moves them back into active incoming message handling.
@@ -229,7 +231,7 @@ The durability agent picks these rows up and moves them back into active incomin
 ### From the REST API
 
 Wolverine ships an HTTP API for dead letter management in the `WolverineFx.Http` package. Register it in your
-application startup:
+application startup. These endpoints can show and change message data, so always require authorization for them:
 
 <!-- snippet: sample_register_dead_letter_endpoints -->
 <a id='snippet-sample_register_dead_letter_endpoints'></a>
@@ -262,14 +264,13 @@ The same operations are available in code through the `IDeadLetters` service han
 var store = host.Services.GetRequiredService<IMessageStore>();
 
 // Mark everything that failed with a particular exception type as replayable
-await store.DeadLetters.MarkDeadLetterEnvelopesAsReplayableAsync("InvalidPaymentException");
+await store.DeadLetters.MarkDeadLetterEnvelopesAsReplayableAsync(typeof(InvalidPaymentException).FullName!);
 ```
 
 `IDeadLetters` also exposes `QueryAsync`, `SummarizeAllAsync`, `ReplayAsync`, `DiscardAsync`, and
 `EditAndReplayAsync` (which lets you fix up a message body before replaying it) for more fine-grained control.
 
-`DeadLetterEnvelopeQuery` filters by message type, exception type, exception message, time range, and -- as of
-6.22 -- the `Replayable` flag. The filter is applied in the database, so `TotalCount` and paging stay coherent
+`DeadLetterEnvelopeQuery` filters by message type, exception type, exception message, time range, and the `Replayable` flag. The filter is applied in the database, so `TotalCount` and paging stay coherent
 for the subset (unlike filtering a page in memory after it comes back):
 
 ```cs
@@ -300,6 +301,14 @@ Headers are stored inside the serialized envelope rather than in their own colum
 after the other criteria by reading every candidate dead letter. `TotalCount` and paging are still computed over
 the header matches. Narrow the query with a message type or time range where you can.
 
+There's more in [Dead Letter Storage](/guide/durability/dead-letter-storage), like grouping dead letters by the kind of failure, scrubbing sensitive
+data before it's stored, and archiving.
+
+### With CritterWatch
+
+[CritterWatch](https://jasperfx.net/our-products/critterwatch/) is the management console for Wolverine. It shows the dead letters of all your applications, and lets you look
+at the messages and exceptions, then replay, edit, or discard them.
+
 ## Keeping the dead letter table from growing forever
 
 A busy system can accumulate a lot of dead letters, and an oversized table will eventually drag on performance.
@@ -312,16 +321,15 @@ after 10 days. Turn it off with `opts.Durability.DeadLetterQueueExpirationEnable
 using var host = await Host.CreateDefaultBuilder()
     .UseWolverine(opts =>
     {
-
-        // This is required
-        opts.Durability.DeadLetterQueueExpirationEnabled = true;
-
-        // Default is 10 days. This is the retention period
+        // This is the retention period. The default is 10 days
         opts.Durability.DeadLetterQueueExpiration = 3.Days();
+
+        // Already true by default since Wolverine 7.0
+        opts.Durability.DeadLetterQueueExpirationEnabled = true;
 
     }).StartAsync();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/BootstrappingSamples.cs#L40-L53' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_enabling_dead_letter_queue_expiration' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/BootstrappingSamples.cs#L40-L52' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_enabling_dead_letter_queue_expiration' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Wolverine uses the message's `DeliverBy` value as the expiration if it has one; otherwise it adds the configured

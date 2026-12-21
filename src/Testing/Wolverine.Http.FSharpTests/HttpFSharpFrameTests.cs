@@ -216,4 +216,75 @@ public class HttpFSharpFrameTests
         Code.ShouldContain("Wolverine.Http.FSharpContracts.Labeled<int>.TryParse(");
         Code.ShouldNotContain("Labeled`1");
     }
+
+    // GH-6753. F# has no early return: a `return ()` inside task { } does not leave it, and everything after it --
+    // the endpoint itself included -- still runs. Every frame that stops a request has to put the rest of the chain
+    // in an else branch instead.
+    [Fact]
+    public void no_frame_stops_a_request_with_a_return_inside_the_task()
+    {
+        Code.ShouldNotContain("return ()");
+        HttpFSharpCodegenSample.GenerateReadYourWritesCode().ShouldNotContain("return ()");
+    }
+
+    [Fact]
+    public void an_iresult_from_before_runs_the_endpoint_only_in_the_else_branch()
+    {
+        var gated = chainCode("IResultMiddlewareEndpoints");
+        gated.ShouldMatch(@"do! result\d*\.ExecuteAsync\(httpContext\)");
+        gated.IndexOf("else", StringComparison.Ordinal)
+            .ShouldBeLessThan(gated.IndexOf("IResultMiddlewareEndpoints.Post(", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void problem_details_from_validate_writes_the_problems_and_stops()
+    {
+        var problems = chainCode("ProblemDetailsEndpoints");
+        problems.ShouldMatch(@"not \(obj\.ReferenceEquals\(problemDetails\d*, Wolverine\.Http\.WolverineContinue\.NoProblems\)\)");
+        problems.ShouldMatch(@"do! Wolverine\.Http\.HttpHandler\.WriteProblems\(problemDetails\d*, httpContext, 400\)");
+        problems.IndexOf("else", StringComparison.Ordinal)
+            .ShouldBeLessThan(problems.IndexOf("ProblemDetailsEndpoints.Post(", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void simple_validation_messages_write_problems_and_stop()
+    {
+        var validated = chainCode("SimpleValidationEndpoints");
+        validated.ShouldContain("Wolverine.Http.CodeGen.SimpleValidationHttpFrameHelpers.HasErrors(");
+        validated.ShouldContain("do! Wolverine.Http.HttpHandler.WriteProblems(problemDetails0, httpContext)");
+    }
+
+    [Fact]
+    public void a_requirement_result_writes_problems_and_stops()
+    {
+        var required = chainCode("RequirementResultEndpoints");
+        required.ShouldContain(".Branch = Wolverine.HandlerContinuation.Stop then");
+        required.ShouldContain("do! Wolverine.Http.HttpHandler.WriteProblems(problemDetails0, httpContext)");
+    }
+
+    [Fact]
+    public void an_int_return_is_the_status_code()
+    {
+        chainCode("StatusCodeEndpoints").ShouldContain("httpContext.Response.StatusCode <- ");
+    }
+
+    [Fact]
+    public void problem_details_from_validate_on_a_message_handler_logs_and_stops()
+    {
+        var code = HttpFSharpCodegenSample.GenerateMessageHandlerCode();
+        code.ShouldContain("Wolverine.Http.CodeGen.ProblemDetailsContinuationPolicy.WriteProblems(");
+        code.ShouldNotContain("return ()");
+        code.IndexOf("else", StringComparison.Ordinal)
+            .ShouldBeLessThan(code.IndexOf("CheckedMessageHandler.Handle(", StringComparison.Ordinal));
+    }
+
+    // The generated type for one endpoint class, up to the next generated type
+    private string chainCode(string endpointType)
+    {
+        var start = Code.IndexOf($"FSharpContracts.{endpointType}.", StringComparison.Ordinal);
+        start.ShouldBeGreaterThan(-1, $"No generated code calls {endpointType}");
+        var typeStart = Code.LastIndexOf("\ntype ", start, StringComparison.Ordinal);
+        var typeEnd = Code.IndexOf("\ntype ", start, StringComparison.Ordinal);
+        return typeEnd < 0 ? Code[typeStart..] : Code[typeStart..typeEnd];
+    }
 }

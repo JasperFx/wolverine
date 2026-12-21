@@ -8,10 +8,12 @@ namespace Wolverine.RDBMS.Durability;
 internal class MoveReplayableErrorMessagesToIncomingOperation : IDatabaseOperation, IDoNotReturnData
 {
     private readonly IMessageDatabase _database;
+    private readonly TimeProvider _clock;
 
-    public MoveReplayableErrorMessagesToIncomingOperation(IMessageDatabase database)
+    public MoveReplayableErrorMessagesToIncomingOperation(IMessageDatabase database, TimeProvider? clock = null)
     {
         _database = database;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public string Description =>
@@ -58,7 +60,7 @@ internal class MoveReplayableErrorMessagesToIncomingOperation : IDatabaseOperati
             $"select {DatabaseConstants.Id}, max(coalesce({DatabaseConstants.ReplayCount}, 0)) + 1, {builder.ParameterPrefix}replayed_at, " +
             $"min(coalesce({DatabaseConstants.FirstFailedAt}, {DatabaseConstants.FailedAt}, {DatabaseConstants.SentAt})) " +
             $"from {deadLetters} where {copied} group by {DatabaseConstants.Id};");
-        builder.AddNamedParameter("replayed_at", DateTimeOffset.UtcNow);
+        builder.AddNamedParameter("replayed_at", _clock.GetUtcNow());
 
         builder.StartNewCommand();
 

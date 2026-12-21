@@ -18,6 +18,7 @@ internal class ControlMessage
         MessageType = envelope.MessageType!;
         Body = body;
         Expires = expires;
+        // wall clock: node-to-node control message, ordered and expired with the wall clock alongside Expires
         Posted = DateTimeOffset.UtcNow;
     }
 

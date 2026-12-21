@@ -147,6 +147,21 @@ public static OutgoingMessages Handle(Incoming incoming)
 Do note that the value of `OutgoingMessages` is probably greatest when being used in a tuple response from a handler that's a mix
 of cascading messages and other side effects.
 
+### Responding to the sender of an invoked message <Badge type="tip" text="7.3" />
+
+`RespondToSender()` (and `IMessageContext.RespondToSenderAsync()`) answers whoever sent the message being handled. When
+the message was started with `IMessageBus.InvokeAsync()` instead of arriving from a queue, the caller is the sender:
+
+* Under `InvokeAsync<T>()`, a response that is a `T` becomes the answer `InvokeAsync<T>()` returns, just as if the
+  handler had returned it. That works from middleware too, such as a `Load()` method that stops the handler with
+  `HandlerContinuation.Stop` and responds with why.
+* Under `InvokeAsync()`, nobody asked for a response, so it is logged at `Information` level and discarded, and so is a
+  response that isn't the `T` an `InvokeAsync<T>()` asked for.
+
+Before Wolverine 7.3, `RespondToSender()` threw `There is no ReplyUri` under `InvokeAsync()`, and the response was silently
+lost under `InvokeAsync<T>()`. A message that arrives over a transport with no reply address still throws, now naming the
+response type.
+
 ## Scheduled, Delayed, or other Customized Message Publishing
 
 The basic cascading messages effectively do a straight up `IMessageBus.PublishAsync()` on each object returned from a handler -- but that 

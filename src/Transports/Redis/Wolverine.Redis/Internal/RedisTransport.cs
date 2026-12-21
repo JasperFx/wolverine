@@ -396,7 +396,7 @@ public class RedisTransport : BrokerTransport<RedisStreamEndpoint>, IAsyncDispos
 
     public override WolverineTransportHealthCheck BuildHealthCheck(IWolverineRuntime runtime)
     {
-        return new RedisHealthCheck(this);
+        return new RedisHealthCheck(this, runtime.DurabilitySettings.Clock);
     }
 
     public override IEnumerable<PropertyColumn> DiagnosticColumns()

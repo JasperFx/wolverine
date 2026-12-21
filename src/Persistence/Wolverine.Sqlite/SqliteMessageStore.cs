@@ -77,7 +77,7 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
         DataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
         _settings.DataSource ??= DataSource;
 
-        AdvisoryLock = new SqliteAdvisoryLock(dataSource, logger, Identifier);
+        AdvisoryLock = new SqliteAdvisoryLock(dataSource, logger, Identifier) { Durability = Durability };
 
         foreach (var sagaTableDefinition in sagaTypes)
         {
@@ -157,6 +157,16 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
             $"delete from {table} where rowid in (select rowid from {table} " +
             $"where {DatabaseConstants.Status} = '{EnvelopeStatus.Handled}' and {DatabaseConstants.KeepUntil} <= @now limit {batchSize});";
     }
+
+    /// <summary>
+    /// GH-6786. A bounded release of a dead node's rows, through the same rowid subquery as the reaps here: each
+    /// statement holds SQLite's one write lock briefly, and the sweep loops until a short batch. It was one UPDATE of
+    /// everything the node owned, which stalled every other write in the application while it ran. The redundant
+    /// <c>owner_id &lt;&gt; 0</c> lets SQLite use the partial owner index (GH-6785).
+    /// </summary>
+    public override string? BatchedReleaseOwnershipSql(DbObjectName table, string deadOwnerList, int batchSize)
+        => $"update {table} set {DatabaseConstants.OwnerId} = 0 where rowid in (select rowid from {table} " +
+           $"where {DatabaseConstants.OwnerId} in ({deadOwnerList}) and {DatabaseConstants.OwnerId} <> 0 limit {batchSize});";
 
     /// <summary>
     /// GH-4567. Bound the deduplication-claim reap. Fisher-backed applications took the unbounded path,
@@ -522,6 +532,54 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
     public override DbCommandBuilder ToCommandBuilder()
     {
         return new DbCommandBuilder(new SqliteCommand());
+    }
+
+    /// <summary>
+    /// GH-6780. A page of recovered inbox rows claimed in one UPDATE ... RETURNING per destination, where it was one
+    /// UPDATE per envelope. GH-5073's contract holds: the statement only takes rows that are still globally owned and
+    /// Incoming, and RETURNING reports exactly the rows it changed, which are the only ones returned. SQLite runs one
+    /// writer at a time, so there is no lock order to get wrong.
+    /// </summary>
+    public override async Task<IReadOnlyList<Envelope>> TryClaimIncomingAsync(int ownerId,
+        IReadOnlyList<Envelope> incoming)
+    {
+        if (incoming.Count == 0) return Array.Empty<Envelope>();
+
+        var table = QuotedTableNameFor(DatabaseConstants.IncomingTable);
+        var won = new HashSet<(Guid Id, string Destination)>();
+
+        await using var conn = await DataSource.OpenConnectionAsync(_cancellation);
+        await using var tx = await conn.BeginTransactionAsync(_cancellation);
+
+        foreach (var (destination, envelopes) in claimChunks(incoming))
+        {
+            var builder = ToCommandBuilder();
+            builder.Append($"update {table} set {DatabaseConstants.OwnerId} = ");
+            builder.AppendParameter(ownerId);
+            builder.Append($"{restartIncomingStaleClock} where {DatabaseConstants.ReceivedAt} = ");
+            builder.AppendParameter(destination);
+            builder.Append(
+                $" and {DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} and {DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}' and {DatabaseConstants.Id} in (");
+            for (var i = 0; i < envelopes.Count; i++)
+            {
+                if (i > 0) builder.Append(", ");
+                builder.AppendParameter(envelopes[i].Id);
+            }
+
+            builder.Append($") returning {DatabaseConstants.Id}");
+
+            await using var cmd = builder.Compile();
+            cmd.Connection = conn;
+            cmd.Transaction = tx;
+            await using var reader = await cmd.ExecuteReaderAsync(_cancellation);
+            while (await reader.ReadAsync(_cancellation))
+            {
+                won.Add((Guid.Parse(reader.GetString(0)), destination));
+            }
+        }
+
+        await tx.CommitAsync(_cancellation);
+        return claimedFrom(incoming, won, ownerId);
     }
 
     public override void WriteLoadScheduledEnvelopeSql(DbCommandBuilder builder, DateTimeOffset utcNow)

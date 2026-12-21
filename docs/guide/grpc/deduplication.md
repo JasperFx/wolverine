@@ -100,6 +100,79 @@ bus, and any transaction belongs to the handler on the other side. So the claim 
 committed by the time the forward runs, and Wolverine always issues a compensating release when the
 call throws. A retry with the same key gets through.
 
+::: warning A hard kill strands the key
+That compensating release only runs in a live process. If the service is killed outright while the call is running
+-- a pod eviction, an out of memory kill, a crash -- the release never runs, and the claim stays in the
+deduplication table until the deduplication window ends (24 hours by default). Every retry with that key in the
+meantime is refused with `AlreadyExists`, even though the work was never done. A graceful shutdown cancels the call,
+which fails, and the release runs as usual. [Claiming the key on a lease](#claiming-the-key-on-a-lease) shortens that
+to the lease.
+
+Message handlers on a durable inbox survive this because a recovered envelope takes its own stranded claim over (see
+[When a node dies mid-handler](/guide/durability/idempotency#when-a-node-dies-mid-handler)), but a gRPC call has no
+envelope to recover. If the work behind a call must not be lost this way, put the deduplication in the handler's own
+transaction instead: use `[Deduplicated(ValueSource.InputMember, ...)]` on a Marten, Polecat, Fisher or EF Core backed
+handler behind the method, so that a crash before the commit takes the claim away with it. The cost is that a repeat
+which arrives after the work was done is then answered with `AlreadyExists` and no response, as
+[A call that gets no response](./errors#a-call-that-gets-no-response) describes, rather than refused before it reaches
+the bus.
+:::
+
+## Claiming the key on a lease <Badge type="tip" text="7.3" />
+
+You can make a hard kill strand the key for a short lease instead of the whole window. With a lease, the call
+claims its key only for the lease while it runs. When the call succeeds, Wolverine extends the claim to the
+deduplication window, so a repeat is refused exactly as before. When the call fails, the claim is released as
+before. If the process is killed while the call runs, the claim is left behind with only the lease on it, and the
+first call with the same key after the lease has run out takes the claim over and runs.
+
+Turn it on for one method with `LeaseInSeconds`:
+
+```csharp
+[ServiceContract]
+[WolverineGrpcService]
+public interface IOrderService
+{
+    // Held for two minutes while the call runs, for the deduplication window once it succeeds
+    [Deduplicated(LeaseInSeconds = 120)]
+    Task<OrderReply> CreateOrder(CreateOrder request, CallContext context = default);
+}
+```
+
+Or for every `[Deduplicated]` gRPC method that doesn't set its own, with `Durability.DeduplicationLease`:
+
+```csharp
+builder.Host.UseWolverine(opts =>
+{
+    opts.Durability.DeduplicationLease = 5.Minutes();
+});
+```
+
+`LeaseInSeconds = DeduplicatedAttribute.NoLease` turns the application-wide lease off again for one method. The
+lease is off by default, so a method you don't change claims for the whole window from the start, as it always has.
+
+The length of the lease is a trade-off, so pick it with your slowest calls in mind:
+
+* **Too short**, and a retry of a call that's still running is taken for a retry of a call that died. The retry takes
+  the claim over and runs, so the work runs twice. Once that has happened, whichever of the two calls finishes
+  first extends or releases the claim for both of them.
+* **Too long**, and a key stranded by a hard kill is refused for that much longer.
+
+Set it comfortably above the time a call takes. Five minutes is a reasonable starting point for calls that take
+seconds. A lease as long as the deduplication window or longer does nothing, and the claim is made for the window.
+
+A few things you might want to know about this:
+
+* "Expired" is judged by the application's clock: the `TimeProvider` registered in the container, or the system
+  clock when there isn't one.
+* A claim for the whole window that has expired but that the reaper hasn't removed yet can also be taken over by a
+  leased claim, where the ordinary claim would refuse it until the reaper got to it.
+* The leased claim is supported by the PostgreSQL, SQL Server, MySQL and SQLite message stores, and so by Marten,
+  Polecat, Fisher and EF Core backed applications. It needs no schema migration. A store that doesn't support it,
+  or a custom `IMessageDeduplicator`, gets the ordinary claim for the whole window. See
+  [Claiming on a lease](/guide/durability/idempotency#claiming-on-a-lease) for the store side.
+* Services generated ahead of time with `codegen write` pick the lease up once they're generated again.
+
 ## Metrics and tracing <Badge type="tip" text="7.0" />
 
 <!-- Jeremy to review -->

@@ -603,7 +603,7 @@ comes from a registration, an attribute, a signature, a return type or an XML do
 | --- | --- |
 | The tag catalogue (`Tags`) | the event store's registered tag types -- `opts.Events.RegisterTagType<CourseId>()` -- named `courseId` for `CourseId`, with the primitive inside each |
 | The tags an event carries (`EventTags`) | the registered tag types the event has exactly one public property of, which is the rule the store applies when it writes the event |
-| What a command reads (`Reads`) and the boundary query | for a handler with a `Load()` / `Before()` method returning an `EventTagQuery`: the `[DcbModel]` model (`T` for a `[DcbModel] IEventBoundary<T>` parameter, else the aggregate a `[DeciderFunction]` folds), read by every tag the command carries as a member, plus every registry tag bound to the model with `ForAggregate<T>()`. The query is computed from the reads and the event tags; the body of `Load()` is never read. A host described without its store reads by the command's strong-typed identifiers instead. Each read also carries the events the code reads through it (`DerivedEventTypes`): the events the model folds, from its `Apply`, `Create`, `Evolve` and `ShouldDelete` methods, or "unknown" when they can't be listed <Badge type="tip" text="7.2" />. See [Which events a boundary reads](#which-events-a-boundary-reads) |
+| What a command reads (`Reads`) and the boundary query | for a handler with a `Load()` / `Before()` method returning an `EventTagQuery`: the `[DcbModel]` model (`T` for a `[DcbModel] IEventBoundary<T>` parameter, else the aggregate a `[DeciderFunction]` folds), read by every tag the command carries as a member, plus every registry tag bound to the model with `ForAggregate<T>()`. The query is computed from the reads and the event tags; the body of `Load()` is never read, but `[ReadsBoundaryBy]` can state its tags <Badge type="tip" text="7.3" /> (see [When the code could read the boundary by a tag it doesn't use](#when-the-code-could-read-the-boundary-by-a-tag-it-doesn-t-use)). A host described without its store reads by the command's strong-typed identifiers instead. Each read also carries the events the code reads through it (`DerivedEventTypes`): the events the model folds, from its `Apply`, `Create`, `Evolve` and `ShouldDelete` methods, or "unknown" when they can't be listed <Badge type="tip" text="7.2" />. See [Which events a boundary reads](#which-events-a-boundary-reads) |
 | What a query reads (`ReadsFrom`) | for an HTTP `GET`, the response type, the same as a `[ReadModel]` or `[Entity]` parameter of it. A collection of `T` reads `T`, and so does a store's streaming result: `StreamAggregate<T>`, `StreamOne<T>`, `StreamMany<T>`, `StreamPaged<T>` or `StreamPagedByCursor<T>` from Marten.AspNetCore, Polecat.AspNetCore or Fisher.AspNetCore <Badge type="tip" text="7.2" />. Before 7.2 a `StreamAggregate<T>` endpoint, which `wolverine scaffold` writes for a query, read ``StreamAggregate`1`` and disagreed with the model |
 | Rejection reasons | **never derived.** Which guard refuses with what message is in the method body; the Specified rung (Bobcat) and the declaration fill it |
 | `Schedule` | `opts.Schedules.ScheduleRecurring<T>(cron)` makes `T`'s slice a cron schedule; a slice whose command another slice returns as a `ScheduledMessage<T>` or a `TimeoutMessage` is `scheduled by` that producer |
@@ -650,14 +650,15 @@ HotelManagement sample's Book Room narrows each tag to its own events:
 
 ```cs
 public static EventTagQuery Load(BookRoom command)
-    => EventTagQuery.For(new RoomNumber(command.RoomNumber)).AndEventsOfType<RoomAdded, RoomBooked, CheckedOut>()
-        .Or(new GuestEmail(command.Email)).AndEventsOfType<Registered>();
+    => EventTagQuery
+        .For(command.RoomNumber).AndEventsOfType<RoomAdded, RoomBooked, CheckedOut>()
+        .Or(command.Email).AndEventsOfType<Registered>();
 ```
 
-Wolverine doesn't read that body. It reads the `Apply` methods of the model, `[DcbModel] BookingDecision` or
-`[DcbModel] IEventBoundary<BookingDecision>` alike, and the tags each event carries, from its `[DcbTag]` members,
-the typed tag rules (`TagWith<TEvent, TTag>`), its members of a registered tag type and a declaration's
-`TaggedBy<T>()`. So `describe-event-model` prints:
+Wolverine doesn't read that body. It reads the `Apply` methods of the model, `[DcbModel] BookRoomDecision` or
+`[DcbModel] IEventBoundary<BookRoomDecision>` alike, and the tags each event carries, from its `[DcbTag]` members,
+the typed tag rules (`TagWith<TEvent, TTag>`), a declaration's `TaggedBy<T>()`, and, for an event with no tags of
+its own, its members of a registered tag type. So `describe-event-model` prints:
 
 ```
   boundary query: roomNumber: RoomBooked, RoomAdded, CheckedOut; guestEmail: Registered, CheckedOut
@@ -680,16 +681,22 @@ A DCB read has two sides, and JasperFx 3.30 (jasperfx#1445) keeps both of them o
 
   ```cs
   model.Command<BookRoom>()
-      .Decides<BookingDecision>()
-      .ByTag<RoomNumber>().Of<RoomAdded, RoomBooked, CheckedOut>()
-      .ByTag<GuestEmail>().Of<Registered>()
+      .Decides<BookRoomDecision>()
+      .ByTag<RoomNumber>(nameof(BookRoom.RoomNumber)).Of<RoomAdded, RoomBooked, CheckedOut>()
+      .ByTag<GuestEmail>(nameof(BookRoom.Email)).Of<Registered>()
       .Emits<RoomBooked>();
   ```
 
 * **What the code reads.** Wolverine still doesn't read `Load()`. It takes the events the `[DcbModel]` model folds,
   and puts them on every read of that model as `DerivedEventTypes`: the event parameter types of the model's public
   `Apply`, `Create`, `Evolve` and `ShouldDelete` methods (and their `Async` forms), instance or static, declared or
-  inherited, with `IEvent<T>` read as `T`. The tags still come from the command's members. When the events can't be
+  inherited, with `IEvent<T>` read as `T`. The tags still come from the command's members, but <Badge type="tip" text="7.3" />
+  when the command carries more than one tag, only the ones an event the model folds is tagged with count. A command often
+  carries a tag it doesn't query by (`CheckOut(BookingId, GuestEmail)` checks the email against the booking), and the
+  `Load()` that leaves it out can't be read, so a tag nothing folded carries is left out rather than reported as a
+  disagreement with a declaration that leaves it out too. An event's own tags follow the store: an event with a
+  `[DcbTag]` member (or a typed tag rule) is tagged with those alone, and the tag the store would infer from another
+  property of a registered tag type applies only to an event with no tags of its own. When the events can't be
   listed, the read is marked `DerivedEventTypesUnknown` instead: an `Evolve(object)` or `Evolve(IEvent)`, a fold
   over a batch of events, an `Apply` that takes an interface or abstract type, or a model with none of those methods
   because a registered projection folds it.
@@ -698,15 +705,15 @@ The `boundary reads:` line prints the declared events after `reads`, or, when on
 after `folds`. A read neither side narrows prints as before:
 
 ```
-  boundary reads: BookingDecision (model) reads [RoomAdded, RoomBooked, CheckedOut] by roomNumber; BookingDecision (model) reads [Registered] by guestEmail
-  boundary reads: BookingDecision (model) folds [RoomAdded, Registered, RoomBooked, CheckedOut] by roomNumber; BookingDecision (model) folds [RoomAdded, Registered, RoomBooked, CheckedOut] by guestEmail
+  boundary reads: BookRoomDecision (model) reads [RoomAdded, RoomBooked, CheckedOut] by roomNumber from RoomNumber; BookRoomDecision (model) reads [Registered] by guestEmail from Email
+  boundary reads: BookRoomDecision (model) folds [RoomAdded, RoomBooked, CheckedOut, Registered] by roomNumber from RoomNumber; BookRoomDecision (model) folds [RoomAdded, RoomBooked, CheckedOut, Registered] by guestEmail from Email
 ```
 
 The first line is from a model that declares the narrowing, the second from the code alone. Before 7.2 both
-printed `BookingDecision (model) by roomNumber`. The sample's `BookRoom` carries plain values, so the code reads each
-tag the store binds to the model with `ForAggregate<BookingDecision>()`, with no command member, and the declaration
-says the same with `ByTag<TTag>()`. A command whose members are of the tag types is read `from` those members, and is
-declared with `ByTag<TTag>(nameof(Command.Member))`. A declared read is compared with the code's read of the same
+printed `BookRoomDecision (model) by roomNumber from RoomNumber`. The sample's `BookRoom` carries its tags as strong-typed
+members (`GuestEmail Email`, `RoomNumber RoomNumber`), so the code reads each tag `from` its member, and the declaration
+says the same with `ByTag<TTag>(nameof(BookRoom.Member))`. A command that carries plain values instead is read by each tag
+the store binds to the model with `ForAggregate<TModel>()`, with no command member, and is declared with `ByTag<TTag>()`. A declared read is compared with the code's read of the same
 model, tag and member, so declare the member the way the code reads it, or the two reads disagree as reads.
 
 When the two sides disagree, the slice gets a hotspot. The comparison takes every read of one model together: the
@@ -715,7 +722,7 @@ reads an event the declaration doesn't name, or doesn't read one it does. `descr
 slice's other hotspots, and `--hotspots-only` keeps the slice for it:
 
 ```
-  SourceDisagreement: Boundary of BookingDecision by roomNumber, guestEmail: the code reads CheckedOut, which the declaration does not name. Correct the .Of<…>() or the events the code folds
+  SourceDisagreement: Boundary of BookRoomDecision by roomNumber, guestEmail: the code reads CheckedOut, which the declaration does not name. Correct the .Of<…>() or the events the code folds
 ```
 
 Fix it on whichever side is wrong: the `.Of<...>()`, or the `Apply` methods of the model. Nothing is raised while
@@ -724,6 +731,44 @@ fold marked unknown. The JSON export (`event-model`) carries the same hotspot in
 `boundaryDisagreements` list, which is empty when nothing disagrees, and each read's `derivedEventTypes` (or
 `"derivedEventTypesUnknown": true`) beside its declared `eventTypes`. The Mermaid diagram doesn't draw boundary
 reads, so it doesn't change.
+
+#### When the code could read the boundary by a tag it doesn't use <Badge type="tip" text="7.3" />
+
+Wolverine can't see which tags `Load()` builds its query from. When a command carries more than one tag, and the
+events the model folds carry more than one of them, the code *could* read the boundary by any of them, so each one
+counts. HotelManagement's `CheckOut(BookingId, GuestEmail)` is the usual case: `CheckedOut` and `RoomBooked` carry the
+guest's email as a `[DcbTag]`, so the code reads the boundary by booking and by email, while the declaration and
+`Load()` read it by booking alone. That is reported as a `SourceDisagreement`, and there are three ways to settle it:
+
+* Declare the email read in the model too, with another `.ByTag<GuestEmail>(nameof(CheckOut.Email))`, if `Load()`
+  really reads by it.
+* Drop `[DcbTag]` from the events' `GuestEmail` members if the email isn't a boundary at all. The events are then
+  tagged by the booking alone, and the command's email no longer counts.
+* State the tags `Load()` reads by with `[ReadsBoundaryBy]`, on the `Load()` method, the handler method or the handler
+  class:
+
+<!-- snippet: sample_reads_boundary_by -->
+<a id='snippet-sample_reads_boundary_by'></a>
+```cs
+public class CheckOutByBookingHandler
+{
+    // Load() builds the query from the booking alone, though CheckOut also carries the guest's email
+    [ReadsBoundaryBy(typeof(BookingId))]
+    public static EventTagQuery Load(CheckOut command) => EventTagQuery.For(command.BookingId);
+
+    public static CheckedOut? Handle(CheckOut command, [DcbModel] CheckOutDecision? decision)
+        => decision is { CheckedOut: false } ? new CheckedOut(command.BookingId, command.Email) : null;
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Acceptance/event_model_reads_boundary_by_6808.cs#L137-L148' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_reads_boundary_by' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+With `[ReadsBoundaryBy]`, the code reads the boundary by exactly the tags it names: from the command member of that
+tag type, or with no member when the command carries the plain value the tag wraps. Nothing else is added, not even the
+tags the store binds to the model with `ForAggregate<T>()`. The declaration is compared with those reads as before, so a
+`[ReadsBoundaryBy(typeof(GuestEmail))]` against a "by booking" declaration is still a disagreement. A tag the attribute
+names that no event the model folds carries is a `SourceDisagreement` of its own. The attribute changes nothing at
+runtime: the query is still whatever `Load()` returns.
 
 #### Views and their projections <Badge type="tip" text="7.0" />
 
@@ -1477,8 +1522,8 @@ Like `[Emits]`, it's purely diagnostic. A declared model's pattern wins over the
 #### On an HTTP endpoint <Badge type="tip" text="7.0" />
 
 `[SlicePattern]` works on a Wolverine.HTTP endpoint method, or its endpoint type, too, and there it overrides the
-verb. A route says how a request arrives, not why. An endpoint standing in for a feed from outside, like the
-HotelManagement sample's weekly clock, is a `Translation`, though it's a `POST`:
+verb. A route says how a request arrives, not why. An endpoint standing in for a feed from outside, such as one that
+lets a test or a demo play the part of an outside weekly clock, is a `Translation`, though it's a `POST`:
 
 ```cs
 [WolverinePost("/api/outside/week-elapsed")]
@@ -1488,6 +1533,10 @@ public static WeekElapsed TickTheWeeklyClock(WeekElapsed tick) => tick;
 ```
 
 Without it, a `GET` is a `Query` and any other verb a `Command`. Before 7.0 the attribute was ignored on an endpoint.
+
+The [HotelManagement sample](https://github.com/JasperFx/CritterStackSamples/tree/main/HotelManagement) no longer needs one:
+its weekly clock arrives from outside over Kafka, as a raw JSON `WeekElapsed` message, and the handler that turns it into
+`BookingWindowExtended` is declared as `model.Translation("ExtendBookingWindow")`.
 
 ### Meeting a declared model
 
@@ -1561,6 +1610,25 @@ the command's handler as its `handled by:` and the event handlers as its additio
 `describe-event-model` shows straight after `scaffold` writes the two handlers. A command that two automations issue, or
 that a `Command<C>()` slice declared beside the automation handles, is left to the other joins: the scaffold writes its
 handler for that slice, not for the automation.
+
+An automation may also pass a message of its own between its handlers on the way to its command <Badge type="tip" text="7.3" />.
+When the automation declares that message with `Publishes<M>()`, the handler of the event that publishes `M` is claimed, and
+so is the handler of `M`, as long as it issues the command (passing on nothing but the automation's own messages, such as a
+delayed retry of `M`) or publishes nothing the code can read, and appends no events of its own:
+
+```cs
+// FolioMailerHandler.Handle(FolioSettled) returns MailFolio;
+// MailFolioHandler.Handle(MailFolio) returns RecordFolioSent, or MailFolio again 15 minutes later;
+// RecordFolioSentHandler.Handle(RecordFolioSent) decides
+model.Automation("FolioMailer")
+    .On<FolioSettled>()
+    .Command<RecordFolioSent>()
+    .Decides<FolioSentDecision>().ByTag<BookingId>(nameof(RecordFolioSent.BookingId))
+    .Emits<FolioSent>().TaggedBy<BookingId>()
+    .Publishes<MailFolio>();
+```
+
+Before 7.3 both mailer handlers were left as `(no chapter)` slices.
 
 A declared `Query<T>()` over HTTP also joins the GET at its route <Badge type="tip" text="7.2" />. `Query<CartItems>()` is
 named `GetCartItems`, and the endpoint `scaffold` writes for it is a GET at `/api/cart-items/{id}`, which Wolverine.HTTP
@@ -1722,7 +1790,7 @@ code runs on the in-memory prototyping store, Marten, Polecat or Fisher:
 | `model.ForAggregate<T>()` default | the same as `.Against<T>()` on every command that declares no aggregate of its own |
 | `.NoAggregate()` | a `StartStream` return built with `Storage.StartStream(id, ...)`, a stream with no aggregate type, and no warning |
 | `.DeciderModel<T>()` | a `[DcbModel] T?` parameter fetched by a `Load` method returning an `EventTagQuery` over the command's strong-typed id members (a TODO when it has none), `T` getting `Apply` methods for what the slice emits, and a notice with the `opts.Events.RegisterTagType<TTag>()` lines to add. The parameter is nullable, because Wolverine passes null until an event matches the query; run against a host, the notice leaves out the tag types its event store registers already, and otherwise says to register them if you haven't already <Badge type="tip" text="7.0" /> <!-- Jeremy to review --> |
-| `.Decides<T>().ByTag<TTag>(nameof(Command.Member))` <Badge type="tip" text="7.0" /> | the same, with `Load` written from the declared reads: `EventTagQuery.For(command.Member)` when the member is the tag, or `EventTagQuery.For(new TTag(command.Member))` when it is the plain value the tag wraps; `ByTag<TTag>()` with no member reads the member named like the tag. Over HTTP, `Load` comes first, `Validate` takes the model as `T?`, and the route attributes sit on `Post`. A `T` marked `[BoundaryAggregate]` is not advised to be registered as a live aggregation. `T` also gets `Apply` methods for the events its boundary reads <!-- Jeremy to review -->. Each tag of `Load` is narrowed with `AndEventsOfType<...>()` to the events the slice's declarations show it reads, and `T` gets `Apply` methods for those alone <Badge type="tip" text="7.2" />: what the slice appends, the events its examples arrange before the act (`GivenEvents` of `LinksToSpecification(...)` bodies), and the events a `T` that exists already applies, each only where it can carry the tag. One TODO above the query names every other event the model tags with each tag, for you to add where the decision needs it, and says how to declare them; a tag that nothing narrows reads every event carrying it, and the TODO says so. A read that names its own events is written as it says, with no TODO: `.ByTag<TTag>(...).Of<E1, E2>()` in the model (or `.Of("E1", "E2")`) narrows that tag of `Load` to exactly those events with `AndEventsOfType<E1, E2>()`, whichever tags the model says they carry <Badge type="tip" text="7.2" />. The declared narrowing wins over the rule above: when every read of `T` declares its events, `T` gets `Apply` methods for those events alone, not for what the slice appends, so the decider folds what its boundary reads and the derived model raises no boundary disagreement against it. A tag with no `.Of<...>()` beside one that has it keeps the rule above, and `T` then folds what the slice appends as well. `T` is marked `[BoundaryAggregate]` where the scaffold writes its `Apply` methods, as a new class or added to one declared ahead of it, which carries no attribute yet because an empty one is error `JFXEVT007`, so the source generator writes the evolver `[DcbModel]` fetches it with. The `register-dcb-tags` notice never advises registering `T` as a live single-stream aggregation <Badge type="tip" text="7.2" /> |
+| `.Decides<T>().ByTag<TTag>(nameof(Command.Member))` <Badge type="tip" text="7.0" /> | the same, with `Load` written from the declared reads: `EventTagQuery.For(command.Member)` when the member is the tag, or `EventTagQuery.For(new TTag(command.Member))` when it is the plain value the tag wraps; `ByTag<TTag>()` with no member reads the member named like the tag. When the declared reads leave out a strong-typed id the command carries, `Load` is marked `[ReadsBoundaryBy(typeof(TTag), ...)]` with the tags it reads by <Badge type="tip" text="7.3" />, so `describe-event-model` doesn't read the boundary by the tag left out (see [When the code could read the boundary by a tag it doesn't use](#when-the-code-could-read-the-boundary-by-a-tag-it-doesn-t-use)). Over HTTP, `Load` comes first, `Validate` takes the model as `T?`, and the route attributes sit on `Post`. A `T` marked `[BoundaryAggregate]` is not advised to be registered as a live aggregation. `T` also gets `Apply` methods for the events its boundary reads <!-- Jeremy to review -->. Each tag of `Load` is narrowed with `AndEventsOfType<...>()` to the events the slice's declarations show it reads, and `T` gets `Apply` methods for those alone <Badge type="tip" text="7.2" />: what the slice appends, the events its examples arrange before the act (`GivenEvents` of `LinksToSpecification(...)` bodies), and the events a `T` that exists already applies, each only where it can carry the tag. One TODO above the query names every other event the model tags with each tag, for you to add where the decision needs it, and says how to declare them; a tag that nothing narrows reads every event carrying it, and the TODO says so. A read that names its own events is written as it says, with no TODO: `.ByTag<TTag>(...).Of<E1, E2>()` in the model (or `.Of("E1", "E2")`) narrows that tag of `Load` to exactly those events with `AndEventsOfType<E1, E2>()`, whichever tags the model says they carry <Badge type="tip" text="7.2" />. The declared narrowing wins over the rule above: when every read of `T` declares its events, `T` gets `Apply` methods for those events alone, not for what the slice appends, so the decider folds what its boundary reads and the derived model raises no boundary disagreement against it. A tag with no `.Of<...>()` beside one that has it keeps the rule above, and `T` then folds what the slice appends as well. `T` is marked `[BoundaryAggregate]` where the scaffold writes its `Apply` methods, as a new class or added to one declared ahead of it, which carries no attribute yet because an empty one is error `JFXEVT007`, so the source generator writes the evolver `[DcbModel]` fetches it with. The `register-dcb-tags` notice never advises registering `T` as a live single-stream aggregation <Badge type="tip" text="7.2" /> |
 | `.Emits<T>()` | a `T` return when it is the slice's only event, since the command records it whenever it is accepted; `T?`, null to record nothing, only when the model has an example of the command recording nothing, a specification body with a `NothingEmitted()` outcome <Badge type="tip" text="7.2" />. Several events are an `EventsToAppend` return, built one event a line: `var events = new EventsToAppend(); events += new ItemAdded(...); return events;` <Badge type="tip" text="7.2" />. No `[Emits]`, because the source generator reads the events from the body |
 | `.Reads<T, TMessage>(x => x.Key)` or `.Reads<T>("Key")` <Badge type="tip" text="7.2" /> | an `[Entity(nameof(TMessage.Key))] T?` parameter, loaded by the member the model keys the read with (JasperFx 3.27). Nullable, so a key that finds nothing passes a null rather than stopping the handler or answering 404: `[Entity]` reads `Required` off the parameter's nullability. On an automation that issues a command of its own, a read keyed by that command, `Reads<SubmittedCartData, PublishCart>(x => x.CartId)` (or keyed by name alone, which names the command), goes on the command's handler, which needs it to decide: `PublishCartHandler.Handle(PublishCart command, [WriteModel] Cart cart, [Entity(nameof(PublishCart.CartId))] SubmittedCartData? submittedCartData)`. A stub command gets the key as a member. Every other read, keyed by the event or not keyed at all (the automation's to-do list), stays on the event's handler <Badge type="tip" text="7.2" /> |
 | `.Reads<T>()` / `.Produces<T>()` | an `[Entity] T` parameter / an `IStorageAction<T>` return. `[Entity]` is written only when the message carries a `{T}Id` (or a lone `Id`) to load it by, and a command declared by name is given one; an automation whose event identifies nothing gets a TODO to query its todo list instead, with a `read-without-identity` notice <Badge type="tip" text="7.0" /> <!-- Jeremy to review --> |

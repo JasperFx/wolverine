@@ -17,7 +17,7 @@ application modules.
 
 Software development is still a young profession, and we are still figuring out the best ways to build systems, and that means
 the pendulum swings a bit back and forth on what the software community thinks is the best way to build large systems. We saw
-some poor results from the old monolithic applications of your as we got codebases with slow
+some poor results from the old monolithic applications of yore as we got codebases with slow
 build times that made our IDE tools sluggish and were generally just hard to maintain over time. 
 
 Enter micro-services as an attempt to build software in smaller chunks where you might be able to be mostly working on smaller
@@ -47,7 +47,7 @@ upfront. Borrowing heavily from [Milan Jovanović's writing on Modular Monoliths
 * Maybe easier debugging by just having one process to deal with, but asynchronous messaging even in process is never going to be the easiest thing in the world
 * Hopefully, you have a relatively easy path to being able to separate modules into separate services later as the logical boundaries become clear. Arguably some of the worst
   outcomes of micro-services come from getting the service boundaries wrong upfront and creating very chatty interactions between different services. That can still
-  happen with a modular monolith, but hopefully it's a lot easier to correct the boundaries later. We'll talk a lot more about this in the "Severability" section.
+  happen with a modular monolith, but hopefully it's a lot easier to correct the boundaries later. See [Keeping Modules Severable](#keeping-modules-severable).
 * The ability to adjust transaction boundaries to use native database transactions as it's valuable instead of only having eventual consistency
 
 Another explicitly stated hope for modular monoliths is that you're able to better iterate between modules to find the most
@@ -55,22 +55,16 @@ effective boundaries between logical modules *before* severing modules into sepa
 
 ## Important Wolverine Settings 
 
-Wolverine was admittedly conceived of and optimized for a world where micro-service architecture was the hot topic, and 
-we've had to scramble a little bit as a community lately to make Wolverine be more suitable for how users now want to use Wolverine
-for modular monoliths. To avoid making breaking changes, we've had to put some modular monolith-friendly features behind configuration
-settings so as not to break existing users.
+Wolverine was originally optimized for micro-services, but it's been adapted to how people build modular monoliths. Two things matter the most:
 
-Specifically, Wolverine "classic" had two conceptual problems for modular monoliths with its original model:
-
-1. If you had multiple message handlers for the same message type, Wolverine combined these handlers into one logical
-   message handler and one logical transaction. **Wolverine 7.0 no longer does this**: every handler type always gets
-   its own handler chain, as described below, and there is nothing to configure.
-2. Messages in its [transactional inbox](/guide/durability/#using-the-inbox-for-incoming-messages) are identified by only the message id. That's worked great until folks start wanting to receive the same message from an external broker, but handled
-   separately by different handlers receiving the same message from different queues or subscriptions or topics depending on the external transport. This is shown below:
+1. If you have multiple message handlers for the same message type, every handler type gets its own handler chain, with its own transaction and its own
+   error handling. That's been the only behavior since Wolverine 7.0, and there is nothing to configure.
+2. Messages in the [transactional inbox](/guide/durability/#using-the-inbox-for-incoming-messages) are identified by only the message id by default. That works great until you want to receive the same message from
+   an external broker more than once, because different modules listen to different queues, subscriptions, or topics as shown below:
 
 ![Receiving Same Message 2 or More Times](/receive-message-twice.png)
 
-The second behavior can be changed in your application with the `MessageIdentity` setting shown below:
+If your modules do that with durable listeners against the same database, change the `MessageIdentity` setting so that each listener keeps its own copy of the message:
 
 <!-- snippet: sample_important_settings_for_modular_monoliths -->
 <a id='snippet-sample_important_settings_for_modular_monoliths'></a>
@@ -158,7 +152,8 @@ yet deployed to production.
 
 For handler or HTTP endpoint discovery, you can tell Wolverine to look in additional assemblies. See [Assembly Discovery](/guide/handlers/discovery.html#assembly-discovery)
 for more information. As for [pre-generated code](/guide/codegen) with Wolverine, the least friction and idiomatic approach is to just have
-all Wolverine-generated code placed in the entry assembly. That can be overridden if you have to by setting the "Application Assembly" as shown
+all Wolverine-generated code placed in the entry assembly. Wolverine expects that code to be there in `Production`, so run
+`dotnet run -- codegen write` as part of your build. That can be overridden if you have to by setting the "Application Assembly" as shown
 in the [Assembly Discovery](/guide/handlers/discovery.html#assembly-discovery) section in the documentation.
 
 ## In Process vs External Messaging
@@ -183,31 +178,63 @@ Let's start with just using local, in process queueing with Wolverine between yo
 Now, let's say that you want to publish an `OrderPlaced` event message from the successful processing of a `PlaceOrder`
 command in a message handler something like this:
 
-```csharp
-public static OrderPlaced Handle(PlaceOrder command)
+<!-- snippet: sample_modules_place_order -->
+<a id='snippet-sample_modules_place_order'></a>
+```cs
+public record PlaceOrder(string OrderId);
+
+public record OrderPlaced(string OrderId);
+
+public static class PlaceOrderHandler
 {
-    // actually do stuff to place a new order...
-    
-    // Returning this from the method will "cascade" this
-    // object as a message. Essentially just publishing
-    // this as a message to any active subscribers in the
-    // Wolverine system
-    return new OrderPlaced(command.OrderId);
+    public static OrderPlaced Handle(PlaceOrder command)
+    {
+        // actually do stuff to place a new order...
+
+        // Returning this from the method will "cascade" this
+        // object as a message. Essentially just publishing
+        // this as a message to any active subscribers in the
+        // Wolverine system
+        return new OrderPlaced(command.OrderId);
+    }
 }
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Modules/Modules.cs#L3-L21' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_modules_place_order' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
-and assuming that there's *at least one* known message handler in your application for the `OrderPlaced` event:
+and that two other modules each have a handler for the `OrderPlaced` event:
 
-```csharp
+<!-- snippet: sample_modules_shipping_handler -->
+<a id='snippet-sample_modules_shipping_handler'></a>
+```cs
+// In the Shipping module
 public static class OrderPlacedHandler
 {
-    public static void Handle(OrderPlaced @event) 
-        => Debug.WriteLine("got a new order " + @event.OrderId);
+    public static void Handle(OrderPlaced @event, ILogger logger)
+        => logger.LogInformation("Shipping got a new order {OrderId}", @event.OrderId);
 }
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Modules/Modules.cs#L29-L36' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_modules_shipping_handler' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
-then Wolverine -- by default -- will happily publish `OrderPlaced` through [a local queue](/guide/messaging/transports/local) named after the full type name
-of the `OrderPlaced` event. You can even make these local queues durable by having them effectively backed by your application's
+<!-- snippet: sample_modules_billing_handler -->
+<a id='snippet-sample_modules_billing_handler'></a>
+```cs
+// In the Billing module
+public static class OrderPlacedHandler
+{
+    public static void Handle(OrderPlaced @event, ILogger logger)
+        => logger.LogInformation("Billing got a new order {OrderId}", @event.OrderId);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Modules/Modules.cs#L44-L51' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_modules_billing_handler' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+then Wolverine -- by default -- will happily publish `OrderPlaced` to a separate [local queue](/guide/messaging/transports/local) for each handler, named after the
+handler type's full name. (With only one handler for a message type, the queue is named after the message type instead. `NameQueuesByHandlerType()`
+[makes that consistent](/guide/messaging/transports/local#naming-local-queues-by-handler-type).)
+
+You can even make these local queues durable by having them effectively backed by your application's
 Wolverine message storage (the transactional inbox to be precise), with a couple different approaches to do this shown below:
 
 <!-- snippet: sample_durable_local_queues -->
@@ -244,7 +271,7 @@ If you are using durable local queues, Wolverine is still serializing the messag
 but the actual message object is used as is when it's passed into the local queue.
 :::
 
-Alternatively, you could instead choose to do all intra-module communication through external message brokers as shown below:
+Alternatively, you could instead choose to do all inter-module communication through external message brokers as shown below:
 
 ![Communicating through external brokers](/modular-monolith-communication-external-broker.png)
 
@@ -287,11 +314,11 @@ By using external queues instead of local queues, you are:
 And of course, Wolverine has a wealth of ways to customize message routing for sequencing, grouping, and parallelization. As well
 as allowing you to mix and match local and external broker messaging or durable and non-durable messaging all within the same application.
 
-See the recently updated documentation on [Message Routing in Wolverine](/guide/messaging/subscriptions) to learn more. 
+See the documentation on [Message Routing in Wolverine](/guide/messaging/subscriptions) to learn more. 
 
 ## Eventual Consistency between Modules
 
-We (the Wolverine team) are loathe to recommend using [eventual consistency](https://en.wikipedia.org/wiki/Eventual_consistency) between modules if you don't have to. It's always
+We (the Wolverine team) are loath to recommend using [eventual consistency](https://en.wikipedia.org/wiki/Eventual_consistency) between modules if you don't have to. It's always
 going to be technically simpler to just make all the related changes in a single database transaction. It'll definitely
 be easier to test and troubleshoot problems if you don't use eventual consistency. Not to mention the challenges with 
 user interfaces getting the right updates and possibly dealing with stale data.
@@ -317,38 +344,31 @@ for information about switching to Wolverine from MediatR.
 
 ## Test Automation Support
 
-::: info
-As a community, we'll most assuredly need to add more convenient API signatures to the tracked sessions specifically
-to deal with the new usages coming out of modular monolith strategies, but we're first waiting for feedback from real projects on what
-would be helpful before doing that.  
-:::
-
 Wolverine's [Tracked Sessions](/guide/testing.html#integration-testing-with-tracked-sessions) feature is purpose built
 for test automation support when you want to write tests that might span the activity of more than one message being handled.
 Consider the case of testing the handling of a `PlaceOrder` command that in turn publishes an `OrderPlaced` event message
 that is handled by one or more other handlers within your modular monolith system. If you want to write a **reliable**
 test that spans the activities of all of these messages, you can utilize Wolverine's "tracked sessions" like this:
 
-<!-- snippet: sample_using_tracked_sessions_end_to_end -->
-<a id='snippet-sample_using_tracked_sessions_end_to_end'></a>
+<!-- snippet: sample_modules_end_to_end_test -->
+<a id='snippet-sample_modules_end_to_end_test'></a>
 ```cs
-// Personally, I prefer to reuse the IHost between tests and
-// do something to clear off any dirty state, but other folks
-// will spin up an IHost per test to maybe get better test parallelization
-public static async Task run_end_to_end(IHost host)
+[Fact]
+public async Task every_module_handles_the_event()
 {
-    var placeOrder = new PlaceOrder("111", "222", 1000);
-    
-    // This would be the "act" part of your arrange/act/assert
-    // test structure
-    var tracked = await host.InvokeMessageAndWaitAsync(placeOrder);
-    
-    // proceed to test the outcome of handling the original command *and*
-    // any subsequent domain events that are published from the original
-    // command handler
+    // Doesn't return until all the work the command caused is done
+    var tracked = await _host.InvokeMessageAndWaitAsync(new PlaceOrder("111"));
+
+    // One copy for each module's handler, on a local queue of its own
+    tracked.Executed.Envelopes().Where(x => x.Message is OrderPlaced)
+        .Select(x => x.Destination!.ToString()).Order()
+        .ShouldBe([
+            "local://tutorialsamples.modules.billing.orderplacedhandler/",
+            "local://tutorialsamples.modules.shipping.orderplacedhandler/"
+        ]);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Configuration/DocumentationSamples.cs#L10-L27' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_tracked_sessions_end_to_end' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Modules/modular_monolith_tutorial.cs#L17-L32' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_modules_end_to_end_test' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 In the code sample above, the `InvokeMessageAndWaitAsync()` method puts the Wolverine runtime into a "tracked" mode
@@ -393,21 +413,27 @@ public static async Task run_end_to_end_with_external_transports(IHost host)
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Configuration/DocumentationSamples.cs#L40-L68' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_using_external_brokers_with_tracked_sessions' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-And to test the invocation of an event message to a specific handler, we can still do that by sending the message to a specific local queue:
+And to test only one module's handler for an event, send the event to that handler's local queue:
 
-<!-- snippet: sample_test_specific_queue_end_to_end -->
-<a id='snippet-sample_test_specific_queue_end_to_end'></a>
+<!-- snippet: sample_modules_test_one_handler -->
+<a id='snippet-sample_modules_test_one_handler'></a>
 ```cs
-public static async Task test_specific_handler(IHost host)
+[Fact]
+public async Task only_the_billing_module()
 {
-    // We're not thrilled with this usage and it's possible there's
-    // syntactic sugar additions to the API soon
-    await host.ExecuteAndWaitAsync(
-        c => c.EndpointFor("local queue name").SendAsync(new OrderPlaced("111")).AsTask());
+    var billing = new Uri("local://tutorialsamples.modules.billing.orderplacedhandler");
+
+    var tracked = await _host.TrackActivity()
+        .SendMessageAndWaitAsync(billing, new OrderPlaced("111"));
+
+    tracked.Executed.SingleEnvelope<OrderPlaced>().Destination.ShouldBe(billing);
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Configuration/DocumentationSamples.cs#L29-L38' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_test_specific_queue_end_to_end' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Modules/modular_monolith_tutorial.cs#L34-L45' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_modules_test_one_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+A tracked session can do a lot more, including running against [more than one application](/guide/testing#integration-testing-with-tracked-sessions) and
+[letting time pass](/guide/testing#letting-time-pass).
 
 ## With EF Core
 
@@ -421,9 +447,7 @@ database schema, but still land in the same physical database. If a module's `Db
 enroll it with an ancillary message store -- `PersistMessagesWithSqlServer(connectionString, role: MessageStoreRole.Ancillary).Enroll<MyDbContext>()` --
 to give it its own transactional inbox/outbox. See [Ancillary Message Stores](/guide/durability/marten/ancillary-stores).
 
-To maintain "severability" of modules to separate services later, you probably want to avoid making foreign key relationships
-in your database between tables owned by different modules. And of course, by and large only use one `DbContext` type
-in the code for a single module. Or maybe more accurately, only one module should use one `DbContext`.
+Only one module should use any one `DbContext`.
 
 ## With Marten
 
@@ -501,14 +525,33 @@ opts.Durability.MessageStorageSchemaName = "wolverine";
 By setting any value for `WolverineOptions.Durability.MessageStorageSchemaName`, Wolverine will use that value for the database schema
 of the message storage tables, and be able to share the inbox/outbox processing across all the modules.
 
+## Keeping Modules Severable
+
+You may want to move a module into its own service some day. That's a lot easier when:
+
+* The message contracts that other modules use are in their own namespace or assembly, and contain nothing but data
+* Modules only talk to each other through messages. Moving a module then only changes [message routing](/guide/messaging/subscriptions), from a local queue to
+  an external broker. `InvokeAsync()` calls between modules don't move so easily
+* There are no foreign key relationships between tables owned by different modules
+* Every module has its own database schema, or its own ancillary store
+* You pin the [message type names](/guide/messages#message-type-name-or-alias) that other modules depend on, so that changing a namespace doesn't change the contract
+
 ## Observability
 
 If you're going to opt into using asynchronous message passing within your application between modules or even just really
-using any kind of asynchronous messaging within a Wolverine application, we very strongly recommending using some
+using any kind of asynchronous messaging within a Wolverine application, we very strongly recommend using some
 sort of [OpenTelemetry](https://opentelemetry.io/) (Otel) compatible monitoring tool (I would think that every monitoring tool supports Otel by now).
 Wolverine emits Otel activity spans for all message processing as well as just about any kind of relevant event within a
 Wolverine application.
 
 See [the Wolverine Otel support](/guide/logging.html#open-telemetry) for more information.
 
+To see which handlers and queues a message really goes to, use `dotnet run -- describe` and the other
+[command line diagnostics](/tutorials/command-line-diagnostics). [CritterWatch](https://jasperfx.net/our-products/critterwatch/) shows the same for the running system.
 
+## Next Steps
+
+* [Vertical Slice Architecture](/tutorials/vertical-slice-architecture) for the code inside of a module
+* [Event Modeling](/tutorials/event-modeling), where a `Domain` on each slice says which module it belongs to
+* [Dealing with Concurrency](/tutorials/concurrency)
+* [Multi-Tenancy](/tutorials/multi-tenancy)

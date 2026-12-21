@@ -146,6 +146,8 @@ jobs:
             # is the "everything else" shard. It sat at 16-19.9m of the 20 minute cap as one job (2026-10-22).
             CISqlServer
             CISqlServerTransport
+            # The sample code in docs/tutorials, with the tests that run it
+            CITutorialSamples
             CICircuitBreaking
             CIClaimCheck
             CIAotSmoke

@@ -35,7 +35,7 @@ public sealed partial class WolverineRuntime
             // pool so the only place these defaults get applied is here, in
             // one consistent location.
             pooled.Id = Envelope.IdGenerator();
-            pooled.SentAt = DateTimeOffset.UtcNow;
+            pooled.SentAt = DurabilitySettings.Clock.GetUtcNow();
             pooled.AcceptedContentTypes = Envelope.DefaultAcceptedContentTypes;
             pooled.FromPool = true;
             return pooled;
@@ -70,7 +70,7 @@ public sealed partial class WolverineRuntime
         {
             var pooled = EnvelopePool.Get();
             pooled.Id = Envelope.IdGenerator();
-            pooled.SentAt = DateTimeOffset.UtcNow;
+            pooled.SentAt = DurabilitySettings.Clock.GetUtcNow();
             pooled.AcceptedContentTypes = Envelope.DefaultAcceptedContentTypes;
             pooled.FromPool = true;
             return pooled;

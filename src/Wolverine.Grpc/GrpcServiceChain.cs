@@ -21,7 +21,8 @@ namespace Wolverine.Grpc;
 ///     <see cref="IMessageBus.StreamAsync{T}"/>, client streaming →
 ///     <see cref="IMessageBus.StreamAsync{TRequest, TResponse}"/>.
 /// </summary>
-public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServiceChainAttribute>, ICodeFile
+public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServiceChainAttribute>, ICodeFile,
+    IHasEntryPointMethods
 {
     private readonly GrpcGraph _parent;
     private GeneratedType? _generatedType;
@@ -153,6 +154,17 @@ public partial class GrpcServiceChain : Chain<GrpcServiceChain, ModifyGrpcServic
             .FilterMethods<WolverineAfterAttribute>(this, StubType.GetMethods(), MiddlewarePolicy.AfterMethodNames)
             .OrderBy(m => m.Name, StringComparer.Ordinal)
             .ToArray();
+
+    // GH-6776. An RPC method of the service is never middleware of the service, whatever its name: an RPC called
+    // Validate, Authorize or Load was woven in front of every RPC in the stub, its own included. The stub's methods
+    // are the proto base's virtual RPC methods, or the stub's overrides of them, so both are compared by their base
+    // definition
+    bool IHasEntryPointMethods.IsEntryPoint(MethodInfo method)
+    {
+        var definition = method.GetBaseDefinition();
+        return SupportedMethods.Any(x => x.Method.HasSameMetadataDefinitionAs(definition) ||
+                                         x.Method.GetBaseDefinition().HasSameMetadataDefinitionAs(definition));
+    }
 
     public override IdempotencyStyle Idempotency { get; set; } = IdempotencyStyle.None;
 

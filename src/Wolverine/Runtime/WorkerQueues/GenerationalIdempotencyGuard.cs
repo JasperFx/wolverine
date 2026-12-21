@@ -58,6 +58,7 @@ internal class GenerationalIdempotencyGuard : IIncomingIdempotencyGuard
     private readonly KeyValuePair<string, object?>[] _tags;
 
     public GenerationalIdempotencyGuard(InMemoryIdempotencySettings settings, MessageIdentity identity)
+        // wall clock: kept for direct construction; Endpoint builds the guard on the application's clock (GH-6821)
         : this(settings, identity, () => DateTimeOffset.UtcNow)
     {
     }

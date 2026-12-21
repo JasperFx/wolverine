@@ -138,7 +138,7 @@ public class InMemoryScheduledJobProcessor : IScheduledJobProcessor
             envelope.ScheduledTime = null;
 
             Envelope = envelope;
-            ReceivedAt = DateTimeOffset.UtcNow;
+            ReceivedAt = now;
 
             // Findable before its timer can fire, so a job that fires at once still leaves the index
             _parent.Index?.Add(this);

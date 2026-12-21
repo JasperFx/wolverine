@@ -4,6 +4,8 @@ using Grpc.Core.Interceptors;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using JasperFx.Core.Reflection;
+using Wolverine.Runtime;
 using Status = Google.Rpc.Status;
 
 namespace Wolverine.Grpc;
@@ -57,14 +59,20 @@ public sealed class WolverineGrpcExceptionInterceptor : Interceptor
         ServerCallContext context,
         UnaryServerMethod<TRequest, TResponse> continuation)
     {
+        // GH-6759. Observed so that a null response can say whether a [Deduplicated] handler discarded this request
+        var observation = InlineInvocationObservation.Observe(request);
+
+        TResponse response;
         try
         {
-            return await continuation(request, context);
+            response = await continuation(request, context);
         }
         catch (Exception ex) when (ex is not RpcException)
         {
             throw Translate(ex, context);
         }
+
+        return response ?? throw noResponse<TRequest, TResponse>(context, observation.DiscardedAsDuplicate);
     }
 
     public override async Task<TResponse> ClientStreamingServerHandler<TRequest, TResponse>(
@@ -72,14 +80,17 @@ public sealed class WolverineGrpcExceptionInterceptor : Interceptor
         ServerCallContext context,
         ClientStreamingServerMethod<TRequest, TResponse> continuation)
     {
+        TResponse response;
         try
         {
-            return await continuation(requestStream, context);
+            response = await continuation(requestStream, context);
         }
         catch (Exception ex) when (ex is not RpcException)
         {
             throw Translate(ex, context);
         }
+
+        return response ?? throw noResponse<TRequest, TResponse>(context, false);
     }
 
     public override async Task ServerStreamingServerHandler<TRequest, TResponse>(
@@ -96,6 +107,37 @@ public sealed class WolverineGrpcExceptionInterceptor : Interceptor
         {
             throw Translate(ex, context);
         }
+    }
+
+    /// <summary>
+    ///     GH-6759. A service method that returns null, as the generated shim does when <c>InvokeAsync&lt;T&gt;()</c>
+    ///     gets no response, used to reach the caller as grpc-dotnet's <c>Cancelled: No message returned from
+    ///     method.</c>, though the handler had run and its work was committed. A client that retries a cancelled call
+    ///     would do the work again. A discarded <c>[Deduplicated]</c> repeat answers <c>AlreadyExists</c>, as a
+    ///     <c>[Deduplicated]</c> gRPC method does; any other null is <c>Internal</c>, the contract's response was never
+    ///     produced.
+    /// </summary>
+    private RpcException noResponse<TRequest, TResponse>(ServerCallContext context, bool discardedAsDuplicate)
+    {
+        var requestType = typeof(TRequest).FullNameInCode();
+        var responseType = typeof(TResponse).FullNameInCode();
+
+        if (discardedAsDuplicate)
+        {
+            _logger.LogInformation(
+                "{Method} answered AlreadyExists: a [Deduplicated] handler discarded the {RequestType} request as a duplicate, so there is no {ResponseType} response",
+                context.Method, requestType, responseType);
+
+            return new RpcException(new global::Grpc.Core.Status(StatusCode.AlreadyExists,
+                $"This {requestType} request is a duplicate of one that was already handled, so it was discarded and there is no {responseType} response. Do not retry it."));
+        }
+
+        _logger.LogWarning(
+            "{Method} answered Internal: the handling of the {RequestType} request gave no {ResponseType} response",
+            context.Method, requestType, responseType);
+
+        return new RpcException(new global::Grpc.Core.Status(StatusCode.Internal,
+            $"The {requestType} request was handled, but no {responseType} response was returned. Its work may have been done, so do not retry it blindly. A Wolverine handler behind a gRPC method must return the response type (or add it to its OutgoingMessages)."));
     }
 
     private RpcException Translate(Exception exception, ServerCallContext context)

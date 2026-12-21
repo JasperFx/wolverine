@@ -1,71 +1,151 @@
 # Wolverine as Mediator
 
 ::: tip
-All of the code on this page is from [the InMemoryMediator sample project](https://github.com/JasperFx/CritterStackSamples/tree/main/InMemoryMediator).
+The EF Core half of this page is also a runnable application with tests, the
+[InMemoryMediator sample project](https://github.com/JasperFx/CritterStackSamples/tree/main/InMemoryMediator).
 :::
 
-Recently there's been some renewed interest in the old [Gof Mediator pattern](https://en.wikipedia.org/wiki/Mediator_pattern) as a way to isolate
-the actual functionality of web services and applications from the mechanics of HTTP request handling. In more concrete terms for .NET developers,
-a mediator tool allows you to keep MVC Core code ceremony out of your application business logic and service layer. It wasn't the original motivation of the project,
-but Wolverine can be used as a full-featured mediator tool.
+The [Mediator pattern](https://en.wikipedia.org/wiki/Mediator_pattern) keeps the mechanics of HTTP request handling away from
+your application's business logic. In .NET that usually means an MVC controller or Minimal API route that hands a message to
+a mediator tool, and a separate handler that does the work. It wasn't the original motivation of the project, but Wolverine
+can be used as a full-featured mediator tool.
 
-Before you run off and use [Wolverine for MediatR users](/introduction/from-mediatr), we think you can arrive at lower ceremony and simpler code in most cases by using [WolverineFx.Http](/guide/http/)
-for your web services. If you really just like the approach of separating message handlers underneath ASP.Net Minimal API, there is also a set
-of helpers to more efficiently pipe Minimal API routes to Wolverine message handlers that are a bit more performance optimized than the typical
-usage of pulling `IMessageBus` out of the IoC container on every request. See [Optimized Minimal API Integration](/guide/http/mediator.html#optimized-minimal-api-integration) for more information.
+## Should You Use a Mediator at All?
 
-## Mediator Only Wolverine
+For a new web service, we recommend [Wolverine.HTTP](/guide/http/) instead. The endpoint method *is* the handler, so there's no
+mediator in the middle and less code to write. You'll see [both side by side](#the-same-work-three-ways) below.
 
-::: tip
-To really get the most value out of Wolverine, you will probably want to completely embrace its integration of persistence
-tooling like EF Core or its "Critter Stack" sibling [Marten](https://martendb.io) and middleware strategies.
+A mediator is still a good fit when:
+
+* **You're converting a legacy system** with deep usage of MVC Core or Minimal API. You can move the business logic into
+  Wolverine handlers one route at a time, and leave the routes, filters and model binding alone until you're ready.
+* **The same message arrives in more than one way**, for example from an HTTP request and from a message broker. With
+  Wolverine.HTTP, you can also skip the mediator here and use
+  [one method as both the HTTP endpoint and the message handler](/tutorials/http-and-messaging).
+* **Your team just prefers** to keep handlers underneath Minimal API or MVC Core. Wolverine.HTTP has
+  [optimized Minimal API helpers](/guide/http/mediator#optimized-minimal-api-integration) for exactly that.
+
+::: tip Converting an existing application
+The [JasperFx AI Skills](https://ai-skills.jasperfx.net) are a commercial product that teaches your AI coding agent how to do
+these conversions. There are skills for moving from
+[MVC Core](https://ai-skills.jasperfx.net/skills/wolverine-converting-from-mvc-core),
+[Minimal API](https://ai-skills.jasperfx.net/skills/wolverine-converting-from-minimal-api) and
+[MediatR](https://ai-skills.jasperfx.net/skills/wolverine-converting-from-mediatr).
+
+To do it by hand, see [Migrating from MVC Controllers](/tutorials/from-mvc),
+[Migrating from Minimal APIs](/tutorials/from-minimal-api) and [Wolverine for MediatR Users](/introduction/from-mediatr).
 :::
 
-Wolverine was not originally conceived of as a "mediator" tool per se. Out of the box, Wolverine is optimized for asynchronous
-messaging that requires stateful background processing. If you are using Wolverine as "just" a mediator tool, all that background
-stuff for messaging is just unnecessary overhead, so let's tell Wolverine to turn all that stuff off so we can run more lightly:
+## A Plain Mediator
 
-<!-- snippet: sample_configuring_the_mediator_mode -->
-<a id='snippet-sample_configuring_the_mediator_mode'></a>
-```cs
-using var host = await Host.CreateDefaultBuilder()
-    .UseWolverine(opts =>
-    {
-        // Other configuration...
-        
-        // But wait! Optimize Wolverine for usage as *only*
-        // a mediator
-        opts.Durability.Mode = DurabilityMode.MediatorOnly;
-    }).StartAsync();
+Let's start with no database and no messaging. In a project made with `dotnet new webapi`, add Wolverine:
+
+```bash
+dotnet add package WolverineFx
+dotnet add package WolverineFx.RuntimeCompilation
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/DurabilityModes.cs#L38-L49' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_configuring_the_mediator_mode' title='Start of snippet'>anchor</a></sup>
+
+Next, write a message, a response, and a handler:
+
+<!-- snippet: sample_plain_mediator_handler -->
+<a id='snippet-sample_plain_mediator_handler'></a>
+```cs
+public record GetShippingQuote(string PostalCode, decimal WeightInKilograms);
+
+public record ShippingQuote(string PostalCode, decimal Price);
+
+public static class GetShippingQuoteHandler
+{
+    public static ShippingQuote Handle(GetShippingQuote query)
+    {
+        var price = 5m + query.WeightInKilograms * 1.25m;
+        return new ShippingQuote(query.PostalCode, price);
+    }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/PlainMediator.cs#L9-L22' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_plain_mediator_handler' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-::: warning
-Using the `MediatorOnly` mode completely disables all asynchronous messaging, including the local queueing as well
+As long as the handler class is public and in the main application assembly, Wolverine
+finds it by its naming conventions. There's no interface to implement and no IoC registration to add.
+
+::: tip Handlers in other assemblies
+Your handlers don't all have to live in the main application assembly. Wolverine can discover handlers in **any other assembly** too.
+Either call `opts.Discovery.IncludeAssembly()` inside of `UseWolverine()`, or mark the other assembly with the
+`[assembly: WolverineModule]` attribute. See [Message Handler Discovery](/guide/handlers/discovery#assembly-discovery) for
+the details, the naming conventions, and how to troubleshoot a handler that isn't found.
 :::
 
-The `MediatorOnly` mode sharply reduces the overhead of using Wolverine you don't care about or need if Wolverine is only
-being used as a mediator tool. 
+Now for the application itself:
 
-## Starting with Wolverine as Mediator
+<!-- snippet: sample_plain_mediator_program -->
+<a id='snippet-sample_plain_mediator_program'></a>
+```cs
+var builder = WebApplication.CreateBuilder(args);
 
-Let's jump into a sample project. Let's say that your system creates and tracks *Items* of some sort. One of the API requirements is to expose an HTTP
-endpoint that can accept an input that will create and persist a new `Item`, while also publishing an `ItemCreated` event message to any other system
-(or internal listener within the same system). For the technology stack, let's use:
+builder.Host.UseWolverine(opts =>
+{
+    // This application only calls InvokeAsync(), so turn off
+    // everything that's only there for asynchronous messaging
+    opts.Durability.Mode = DurabilityMode.MediatorOnly;
+});
 
-* [MVC Core](https://docs.microsoft.com/en-us/aspnet/core/mvc/overview) as the Web API framework, but I'm mostly
-  using the newer Minimal API feature for this
-* Wolverine as our mediator of course!
-* Sql Server as the backing database store, using [Wolverine's Sql Server message persistence](/guide/durability/sqlserver)
-* [EF Core](https://docs.microsoft.com/en-us/ef/core/) as the persistence mechanism
+var app = builder.Build();
 
-First off, let's start a new project with the `dotnet new webapi` template. Next, we'll add some configuration
-to add in Wolverine, a small EF Core `ItemDbContext` service, and wire up our new service for Wolverine's outbox and EF Core middleware:
+app.MapPost("/shipping/quote", (GetShippingQuote query, IMessageBus bus)
+    => bus.InvokeAsync<ShippingQuote>(query));
 
+// Adds Wolverine's command line tools, including "codegen write"
+return await app.RunJasperFxCommands(args);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/PlainMediator.cs#L28-L45' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_plain_mediator_program' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
-From there, we'll slightly modify the `Program` file generated by the `webapi` template to add Wolverine and opt
-into Wolverine's [extended command line support](/guide/command-line):
+`InvokeAsync<ShippingQuote>(query)` finds the handler for `GetShippingQuote`, runs it right there inside the HTTP request along
+with any [Wolverine middleware](/guide/handlers/middleware), and returns the handler's `ShippingQuote`.
+
+::: warning
+Ask for the type that the handler really returns. If the handler never returns the `T` in `InvokeAsync<T>()`, it still runs, but
+you get back `null` (or the default value) instead of an exception.
+:::
+
+### What MediatorOnly Turns Off
+
+Out of the box, Wolverine is ready for asynchronous messaging, and that needs stateful background processing.
+`DurabilityMode.MediatorOnly` turns all of that off. It also means that **your application can't publish messages**, not even
+to a local queue:
+
+* `PublishAsync()` and `SendAsync()` throw an `InvalidOperationException`
+* So does `InvokeAsync()`, if the handler returns a [cascading message](/guide/handlers/cascading) that isn't the response you
+  asked for
+
+Use this mode when every handler just does its work and returns a response. As soon as you want to publish an event, remove that line.
+
+::: warning Deploying to production
+Since Wolverine 7.0, an application running outside the `Development` environment expects its handler code to be generated ahead of
+time, and fails at startup with a [`MissingPreBuiltTypesException`](/errors/missing-pre-built-types-exception) if it wasn't.
+Run `dotnet run -- codegen write` as part of your build. See [Working with Code Generation](/guide/codegen) for the details and
+the other options.
+:::
+
+## Adding a Database and Events
+
+Let's say that your system creates and tracks *Items* of some sort. We need an HTTP endpoint that creates and persists a new `Item`,
+and also publishes an `ItemCreated` event to anyone who's interested. We'll use:
+
+* Minimal API for the HTTP routes
+* Wolverine as the mediator
+* [EF Core](/guide/durability/efcore/) for persistence
+* SQL Server as the database, including [Wolverine's message storage](/guide/durability/sqlserver)
+
+That takes two more packages:
+
+```bash
+dotnet add package WolverineFx.EntityFrameworkCore
+dotnet add package WolverineFx.SqlServer
+```
+
+This application publishes events, so there's no `MediatorOnly` in its configuration:
 
 <!-- snippet: sample_inmediatorprogram -->
 <a id='snippet-sample_inmediatorprogram'></a>
@@ -75,17 +155,12 @@ var builder = WebApplication.CreateBuilder(args);
 var connectionString = builder.Configuration.GetConnectionString("sqlserver")
                        ?? throw new InvalidOperationException("No ConnectionStrings:sqlserver configured");
 
-// Create the in_memory_mediator database itself if it isn't there yet
-await using (var connection = new SqlConnection(connectionString))
-{
-    await new SqlServerMigrator().EnsureDatabaseExistsAsync(connection);
-}
-
 builder.Host.UseWolverine(opts =>
 {
+    // Stores Wolverine's outbox in the same database as the items
     opts.PersistMessagesWithSqlServer(connectionString);
 
-    // If you're also using EF Core, you may want this as well
+    // Lets Wolverine use a DbContext inside its transactional middleware
     opts.UseEntityFrameworkCoreTransactions();
 
     // Wolverine builds the tables for the DbContexts' models at startup too
@@ -94,9 +169,6 @@ builder.Host.UseWolverine(opts =>
     // Every handler that uses a DbContext (or returns an EF Core storage action)
     // runs in a transaction with Wolverine's outbox. No [Transactional] needed
     opts.Policies.AutoApplyTransactions();
-
-    opts.Policies.UseDurableLocalQueues();
-    opts.Durability.KeepAfterMessageHandling = TimeSpan.FromHours(1);
 });
 
 // Register the EF Core DbContext
@@ -109,16 +181,10 @@ builder.Services.AddDbContext<ItemsDbContext>(
     // use this DbContext type
     optionsLifetime: ServiceLifetime.Singleton);
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/InMemoryMediator/Program.cs#L29-L68' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmediatorprogram' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/Program.cs#L39-L70' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmediatorprogram' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-Now, let's add a Wolverine message handler that will:
-
-1. Handle a new `CreateItemCommand` message
-1. Create a new `Item` entity and persist that with a new `ItemsDbContext` custom EF Core `DbContext`
-1. Create and publish a new `ItemCreated` event message reflecting the new `Item`
-
-Using idiomatic Wolverine, that handler looks like this:
+The handler for `CreateItemCommand` looks like this:
 
 <!-- snippet: sample_inmemorymediator_items -->
 <a id='snippet-sample_inmemorymediator_items'></a>
@@ -145,43 +211,76 @@ public static class ItemHandler
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/InMemoryMediator/CreateItem.cs#L16-L38' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_items' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/CreateItem.cs#L16-L38' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_items' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-**Note**, as long as this handler class is public and in the main application assembly, Wolverine is going
-to find it and wire it up inside its execution pipeline. There's no explicit code or funky IoC registration necessary.
+And here's something that listens for the event:
 
+<!-- snippet: sample_inmemorymediator_itemcreated_handler -->
+<a id='snippet-sample_inmemorymediator_itemcreated_handler'></a>
+```cs
+// Anybody who cares that a new Item was created
+public static class ItemCreatedHandler
+{
+    public static void Handle(ItemCreated @event, ILogger logger)
+        => logger.LogInformation("You created a new item with id {Id}", @event.Id);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/CreateItem.cs#L40-L47' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_itemcreated_handler' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
-Now, moving up to the API layer, we can add a new HTTP endpoint to delegate to Wolverine as a mediator with:
+Lastly, the Minimal API route only has to pass the command along:
 
 <!-- snippet: sample_inmemorymediator_usewolverineasmediatorcontroller -->
 <a id='snippet-sample_inmemorymediator_usewolverineasmediatorcontroller'></a>
 ```cs
 app.MapPost("/items/create", (CreateItemCommand cmd, IMessageBus bus) => bus.InvokeAsync(cmd));
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/InMemoryMediator/Program.cs#L95-L97' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_usewolverineasmediatorcontroller' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/Program.cs#L114-L116' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_usewolverineasmediatorcontroller' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-There isn't much to this code -- and that's the entire point! When Wolverine registers itself into
-a .NET Core application, it adds the `IMessageBus` service to the underlying system IoC container
-so it can be injected into controller classes or Minimal API endpoint as shown above.The `IMessageBus.InvokeAsync(message)`
-method takes the message passed in, finds the correct execution path for the message type, and
-executes the correct Wolverine handler(s) as well as any of the registered [Wolverine middleware](/guide/handlers/middleware).
+The new `Item` is saved before `InvokeAsync()` returns. The `ItemCreated` event is only released after that transaction commits,
+and `ItemCreatedHandler` runs in the background on a [local queue](/guide/messaging/transports/local).
 
-::: tip
-This execution happens inline, but will use the "Retry" or "Retry with Cooldown" error handling capabilities. See [Wolverine's error handling](/guide/handlers/error-handling) for more information.
+### Do the Events Have to Survive a Crash?
+
+By default, local queues only live in memory. If the process stops after the `Item` is saved but before `ItemCreatedHandler` has
+run, that event is lost. That may be perfectly fine for a log message, and probably isn't for a customer's invoice.
+
+If you can't lose the events, make the local queues durable:
+
+<!-- snippet: sample_inmemorymediator_durable_local_queues -->
+<a id='snippet-sample_inmemorymediator_durable_local_queues'></a>
+```cs
+opts.Policies.UseDurableLocalQueues();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/Program.cs#L88-L90' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_durable_local_queues' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Now `ItemCreated` is stored in SQL Server in the same transaction as the `Item`, and Wolverine recovers it after a crash. The cost
+is extra database work for every message, so decide based on what your events are for. See
+[Durable Messaging](/guide/durability/) for more.
+
+## Getting a Response
+
+The route above returns an empty `200 OK`. To send the `ItemCreated` back to the client, ask for it:
+
+<!-- snippet: sample_inmemorymediator_withresponsecontroller -->
+<a id='snippet-sample_inmemorymediator_withresponsecontroller'></a>
+```cs
+app.MapPost("/items/create2", (CreateItemCommand cmd, IMessageBus bus) => bus.InvokeAsync<ItemCreated>(cmd));
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/Program.cs#L118-L120' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_withresponsecontroller' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+::: warning
+When `ItemCreated` is the response, it is **not** also published, so `ItemCreatedHandler` doesn't run for this route. If you want both,
+put the `[AlwaysPublishResponse]` attribute on the handler method. See [Request/Reply](/guide/messaging/message-bus#request-reply).
 :::
 
-See also:
+## The Same Work, Three Ways
 
-* [Cascading messages from actions](/guide/handlers/cascading) for a better explanation of how the `ItemCreated`
-  event message is automatically published if the handler success.
-* [Messages](/guide/messages) for the details of messages themselves including versioning, serialization, and forwarding.
-* [Message handlers](/guide/handlers/) for the details of how to write Wolverine message handlers and how they
-  are discovered
-
-As a contrast, here's what the same functionality looks like if you write all the functionality out
-explicitly in a controller action:
+You've seen the mediator version. Here's the same work written out by hand in an MVC controller:
 
 <!-- snippet: sample_inmemorymediator_doitallmyselfitemcontroller -->
 <a id='snippet-sample_inmemorymediator_doitallmyselfitemcontroller'></a>
@@ -216,60 +315,156 @@ public class DoItAllMyselfItemController : ControllerBase
         // held until the ongoing transaction completes
         await outbox.SendAsync(@event);
 
-        // Commit the unit of work. This will persist
-        // both the Item entity we created above, and
-        // also a Wolverine Envelope for the outgoing
-        // ItemCreated message
+        // Commit the unit of work, then release the
+        // outgoing ItemCreated message
         await outbox.SaveChangesAndFlushMessagesAsync();
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/InMemoryMediator/DoItAllMyselfItemController.cs#L13-L51' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_doitallmyselfitemcontroller' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/DoItAllMyselfItemController.cs#L13-L49' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_doitallmyselfitemcontroller' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-So one, there's just more going on in the `/items/create` HTTP endpoint defined above because you're needing to do a little bit of
-additional work that Wolverine can do for you inside of its execution pipeline (the outbox mechanics, the cascading message getting published, transaction management).
-Also though, you're now mixing up MVC controller stuff like the `[HttpPost]` attribute to control the
-Url for the endpoint and the service application code that exercises the data and domain model layers.
+The transaction, the outbox and the event are all your problem now, and they're mixed up with MVC Core attributes and routing.
+Testing this method takes a database, or a lot of mock objects.
 
+And here's the [Wolverine.HTTP](/guide/http/) version, which needs the `WolverineFx.Http` package, `AddWolverineHttp()` and
+`MapWolverineEndpoints()`:
 
-## Getting a Response
-
-The controller methods above would both return an empty response body and the default `200 OK` status code.
-But what if you want to return some kind of response body that gave the client of the web service some
-kind of contextual information about the newly created `Item`.
-
-To that end, let's write a different controller action that will relay the body of the `ItemCreated`
-output of the message handler to the HTTP response body (and assume we'll use JSON because that makes the
-example code simpler):
-
-<!-- snippet: sample_inmemorymediator_withresponsecontroller -->
-<a id='snippet-sample_inmemorymediator_withresponsecontroller'></a>
+<!-- snippet: sample_inmemorymediator_http_endpoint -->
+<a id='snippet-sample_inmemorymediator_http_endpoint'></a>
 ```cs
-app.MapPost("/items/create2", (CreateItemCommand cmd, IMessageBus bus) => bus.InvokeAsync<ItemCreated>(cmd));
+public static class ItemEndpoints
+{
+    // The first value in the tuple is the HTTP response, a 201 with a Location header.
+    // ItemCreated is published and the Insert<Item> is saved, the same as in ItemHandler
+    [WolverinePost("/items")]
+    public static (CreationResponse<Guid>, ItemCreated, Insert<Item>) Post(CreateItemCommand command)
+    {
+        var item = new Item
+        {
+            Id = Guid.CreateVersion7(),
+            Name = command.Name
+        };
+
+        return (
+            new CreationResponse<Guid>($"/items/{item.Id}", item.Id),
+            new ItemCreated(item.Id),
+            Storage.Insert(item));
+    }
+}
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/InMemoryMediator/Program.cs#L99-L101' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_withresponsecontroller' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/ItemEndpoints.cs#L6-L26' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_http_endpoint' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-Using the `IMessageBus.Invoke<T>(message)` overload, the returned `ItemCreated` response
-of the message handler is returned from the `Invoke()` message. To be perfectly clear, this only
-works if the message handler method returns a cascading message of the exact same type of the
-designated `T` parameter.
+| | Controller | Mediator | Wolverine.HTTP |
+|---|---|---|---|
+| Code to write | One long method | A route and a handler | One short method |
+| Transaction and outbox | By hand | Wolverine | Wolverine |
+| Business logic is a pure function | No | Yes | Yes |
+| [Error handling policies](#retries) | No | Yes | Yes, since 7.2 |
+| [Tenant id detection](#multi-tenancy) | By hand | By hand | Wolverine |
+
+## Testing the Handler
+
+`ItemHandler` is a pure function, so a unit test doesn't need a database, a host or any mock objects:
+
+<!-- snippet: sample_inmemorymediator_unit_test -->
+<a id='snippet-sample_inmemorymediator_unit_test'></a>
+```cs
+[Fact]
+public void creates_the_item_and_announces_it()
+{
+    var (created, insert) = ItemHandler.Handle(new CreateItemCommand("Shoes"));
+
+    insert.Entity.Name.ShouldBe("Shoes");
+    created.Id.ShouldBe(insert.Entity.Id);
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/ItemHandlerTests.cs#L9-L18' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_unit_test' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+To test the whole request, including the database and the published event, see
+[Integration Testing](/guide/http/integration-testing).
+
+## Retries
+
+`InvokeAsync()` applies the retry rules from Wolverine's [error handling policies](/guide/handlers/error-handling) while the caller
+waits:
+
+<!-- snippet: sample_inmemorymediator_retries -->
+<a id='snippet-sample_inmemorymediator_retries'></a>
+```cs
+// Retry on transient database connectivity errors
+opts.Policies.OnException<SqlException>()
+    .RetryWithCooldown(50.Milliseconds(), 100.Milliseconds(), 250.Milliseconds());
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/Program.cs#L94-L98' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_retries' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Only the "Retry" and "Retry with Cooldown" actions are applied automatically. If the retries run out, the exception is thrown to
+whoever called `InvokeAsync()`. Keep the cooldowns short, because an HTTP client is waiting on them.
+
+::: tip
+You don't need a mediator to get retries anymore. Since Wolverine 7.2, these same rules apply to Wolverine.HTTP endpoints, where a
+retry runs the whole request again with a new transaction. You can also set rules for just your HTTP endpoints, limit the total time
+spent on retries, and choose the HTTP response for when they run out. See
+[Error Policies on HTTP Endpoints](/guide/http/exception-handling#error-policies-on-http-endpoints).
+:::
+
+## Multi-Tenancy
+
+If your system is multi-tenanted, you have to find the tenant id yourself in MVC Core or Minimal API, then pass it along with
+`InvokeForTenantAsync()`:
+
+<!-- snippet: sample_inmemorymediator_invoke_for_tenant -->
+<a id='snippet-sample_inmemorymediator_invoke_for_tenant'></a>
+```cs
+app.MapPost("/{tenant}/items/create", (string tenant, CreateItemCommand cmd, IMessageBus bus)
+    => bus.InvokeForTenantAsync(tenant, cmd));
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/TenantRoutes.cs#L14-L17' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_invoke_for_tenant' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+The handler doesn't change. Wolverine uses that tenant id for the handler's persistence and for any messages it publishes. There's also an
+`InvokeForTenantAsync<T>()` for when you want a response.
+
+Wolverine.HTTP can do that first part for you. Tell it once where to look, and it
+[detects the tenant id](/guide/http/multi-tenancy#tenant-id-detection) on every request:
+
+<!-- snippet: sample_inmemorymediator_http_tenant_detection -->
+<a id='snippet-sample_inmemorymediator_http_tenant_detection'></a>
+```cs
+app.MapWolverineEndpoints(opts =>
+{
+    // Applies to every Wolverine.HTTP endpoint with a {tenant} route argument
+    opts.TenantId.IsRouteArgumentNamed("tenant");
+});
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/InMemoryMediator/TenantRoutes.cs#L22-L28' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_inmemorymediator_http_tenant_detection' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+It can also use a claim, a header, a query string value, the sub domain name, or your own strategy. See the
+[Multi-Tenancy tutorial](/tutorials/multi-tenancy) for the whole picture.
 
 ## Full Tracing for InvokeAsync <Badge type="tip" text="5.25" />
 
-By default, `InvokeAsync()` uses lightweight tracking without emitting detailed log messages. When using
-Wolverine purely as an in-process mediator, you may want full observability for every message invocation.
-You can opt into full tracing mode to emit the same structured log messages that transport-received messages produce:
+By default, `InvokeAsync()` doesn't write the detailed log messages that you get for messages from a queue or a broker.
+To get the same structured logging for both:
 
 ```csharp
-using var host = await Host.CreateDefaultBuilder()
-    .UseWolverine(opts =>
-    {
-        // Emit the same structured log messages for InvokeAsync()
-        // as Wolverine does for transport-received messages
-        opts.InvokeTracing = InvokeTracingMode.Full;
-    }).StartAsync();
+builder.Host.UseWolverine(opts =>
+{
+    opts.InvokeTracing = InvokeTracingMode.Full;
+});
 ```
 
-See [Instrumentation and Metrics](/guide/logging) for more details on Wolverine's logging capabilities.
+See [Instrumentation and Metrics](/guide/logging#full-tracing-for-invokeasync) for exactly what gets logged.
+
+## Where to Go Next
+
+* **Validate commands** before the handler runs with [Fluent Validation](/guide/handlers/fluent-validation) or
+  [Data Annotations](/guide/handlers/dataannotations-validation).
+* **Load data and stop early** with [Railway Programming](/tutorials/railway-programming).
+* **Return a stream of results** with [`StreamAsync<T>()`](/guide/messaging/message-bus#streaming-responses).
+* **Do the work in the background** with [`PublishAsync()`](/guide/messaging/message-bus#sending-or-publishing-messages), so the
+  client doesn't have to wait for it.

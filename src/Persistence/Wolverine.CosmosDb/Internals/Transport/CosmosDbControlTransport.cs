@@ -150,6 +150,7 @@ internal class CosmosDbControlTransport : ITransport, IAsyncDisposable
             return;
         }
 
+        // wall clock: node-to-node control message TTLs, written with the wall clock by CosmosDbControlSender
         var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var partitionKey = ControlMessage.PartitionKeyFor(_options.UniqueNodeId);
 

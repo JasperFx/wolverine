@@ -52,7 +52,8 @@ public sealed class DeleteExpiredDocumentsStep : IDurabilityPassStep
     {
         if (_store.HasDisposed) return DurabilityPassStepResult.Nothing;
 
-        var now = context.Now;
+        // GH-6821: keep_until and dead letter expires are written from the application's clock, so they expire by it
+        var now = context.ScheduledNow;
 
         var handled = await _source.DeleteExpiredHandledAsync(now, context.BatchSize, token);
         var deleted = handled;

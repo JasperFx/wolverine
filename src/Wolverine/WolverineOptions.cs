@@ -351,7 +351,9 @@ public sealed partial class WolverineOptions
         // Pre-generated code is compiled by the application's own project, so its compiler settings decide there.
         CodeGeneration.UseRuntimeAsync = true;
 #endif
-        CodeGeneration.Sources.Add(new NowTimeVariableSource());
+        // GH-6739: the built-in 'now' argument reads the registered TimeProvider, where JasperFx's NowTimeVariableSource
+        // read DateTimeOffset.UtcNow
+        CodeGeneration.Sources.Add(new Runtime.Handlers.ApplicationClockVariableSource());
         CodeGeneration.Sources.Add(new TenantIdSource());
         CodeGeneration.Sources.Add(new Runtime.Batching.BatchContextVariableSource());
 
@@ -400,6 +402,9 @@ public sealed partial class WolverineOptions
         RegisteredPolicies.Add(new DeduplicationHandlerPolicy(this));
 
         this.OnException<DuplicateIncomingEnvelopeException>().Discard();
+
+        // GH-6826: a copy that finds the message claimed under a live lease is not a duplicate yet
+        this.OnException<IdempotencyLeaseHeldException>().ContinueWith(new RetryAfterIdempotencyLeaseSource());
 
         // GH-3289: a batch handler can throw ApplyItemException to isolate poison items from a batch.
         // Throwing the exception is the opt-in; this built-in rule resolves it on every attempt.

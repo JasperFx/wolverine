@@ -8,11 +8,14 @@ internal class AzureServiceBusHealthCheck : WolverineTransportHealthCheck
 {
     private readonly AzureServiceBusTransport _transport;
     private readonly ILogger _logger;
+    private readonly TimeProvider _clock;
 
-    public AzureServiceBusHealthCheck(AzureServiceBusTransport transport, ILogger<AzureServiceBusHealthCheck>? logger = null)
+    // GH-6821. Each result is stamped on the application's clock
+    public AzureServiceBusHealthCheck(AzureServiceBusTransport transport, ILogger<AzureServiceBusHealthCheck>? logger = null, TimeProvider? clock = null)
     {
         _transport = transport;
         _logger = logger ?? NullLogger<AzureServiceBusHealthCheck>.Instance;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public override string TransportName => "Azure Service Bus";
@@ -43,7 +46,7 @@ internal class AzureServiceBusHealthCheck : WolverineTransportHealthCheck
         }
 
         return new TransportHealthResult(TransportName, Protocol, status, message,
-            DateTimeOffset.UtcNow, data);
+            _clock.GetUtcNow(), data);
     }
 
     public override async Task<long?> GetBrokerQueueDepthAsync(Uri endpointUri,

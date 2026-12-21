@@ -51,13 +51,17 @@ public class eager_idempotency_detects_a_duplicate_6316 : IAsyncLifetime
         theHost.Dispose();
     }
 
-    private Task<bool> checkAsync(Envelope envelope)
+    // GH-6826: the check claims the message, and the commit turns the claim into the Handled record
+    private async Task<bool> checkAsync(Envelope envelope)
     {
         var context = new MessageContext(theHost.GetRuntime());
         context.ReadEnvelope(envelope, Substitute.For<IChannelCallback>());
         var transaction = new CosmosDbEnvelopeTransaction(_fixture.Container, context);
 
-        return transaction.TryMakeEagerIdempotencyCheckAsync(envelope, new DurabilitySettings(), Token);
+        var ok = await transaction.TryMakeEagerIdempotencyCheckAsync(envelope, new DurabilitySettings(), Token);
+        if (ok) await transaction.CommitAsync(Token);
+
+        return ok;
     }
 
     [Fact]

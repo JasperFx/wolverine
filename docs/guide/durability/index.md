@@ -61,7 +61,7 @@ public static async Task Handle(
         new DeliveryOptions { DeliverWithin = 5.Seconds() });
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L131-L163' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_debitaccounthandler_that_uses_imessagecontext' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Middleware/Account.cs#L138-L170' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_debitaccounthandler_that_uses_imessagecontext' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The handler code above is committing changes to an `Account` in the underlying database and potentially sending out additional messages based on the state of the `Account`. 
@@ -307,7 +307,11 @@ under load. Wolverine coalesces both into short micro-batches:
   tracked session finishing still means the inbox row is `Handled`. A batch that fails for any
   reason falls back to marking each message individually, with retries, so nothing is lost -- only
   the round trip is shared. A message already marked handled inside a transactional middleware's own
-  transaction is skipped.
+  transaction is skipped. Since 7.3 the batch is one set-based `UPDATE` for each destination in it
+  (`id = ANY(...)` on PostgreSQL, the `EnvelopeIdList` table type on SQL Server, an `IN` list on MySQL,
+  SQLite and Oracle), where it used to be one `UPDATE` per message; a partitioned PostgreSQL inbox keeps
+  one statement per message. A row that another execution already marked handled is left alone, so it
+  keeps its own `keep_until`.
 
 The result is that under load the inbox cost is paid per batch rather than per message on both the
 way in and the way out. `MaximumMessagesToReceive(1)` on a RabbitMQ or Kafka endpoint gives strict

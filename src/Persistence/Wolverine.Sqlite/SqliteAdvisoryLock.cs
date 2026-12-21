@@ -53,6 +53,13 @@ internal class SqliteAdvisoryLock : IWolverineAdvisoryLock
     private readonly List<int> _locks = new();
     private DbConnection? _conn;
 
+    // GH-6821. The owning store's durability settings: acquired_at is written and reaped on the application's clock
+    // (DurabilitySettings.Clock), read at call time because the store is built before the runtime sets it
+    internal DurabilitySettings? Durability { get; init; }
+
+    private string utcStamp(TimeSpan ago) => (Durability?.Clock ?? TimeProvider.System).GetUtcNow().UtcDateTime
+        .Subtract(ago).ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+
     public SqliteAdvisoryLock(DbDataSource dataSource, ILogger logger, string databaseName)
         : this(dataSource, logger, databaseName, DefaultLockTtl)
     {
@@ -300,11 +307,12 @@ internal class SqliteAdvisoryLock : IWolverineAdvisoryLock
                 await _conn.CreateCommand(
                         "DELETE FROM wolverine_locks WHERE lock_id = @lockId AND acquired_at < @cutoff")
                     .With("lockId", lockId)
-                    .With("cutoff", DateTime.UtcNow.Subtract(_lockTtl).ToString("yyyy-MM-dd HH:mm:ss"))
+                    .With("cutoff", utcStamp(_lockTtl))
                     .ExecuteNonQueryAsync(token);
 
-                var result = await _conn.CreateCommand("INSERT OR IGNORE INTO wolverine_locks (lock_id, acquired_at) VALUES (@lockId, datetime('now'))")
+                var result = await _conn.CreateCommand("INSERT OR IGNORE INTO wolverine_locks (lock_id, acquired_at) VALUES (@lockId, @now)")
                     .With("lockId", lockId)
+                    .With("now", utcStamp(TimeSpan.Zero))
                     .ExecuteNonQueryAsync(token);
 
                 if (result > 0)
@@ -337,8 +345,9 @@ internal class SqliteAdvisoryLock : IWolverineAdvisoryLock
         try
         {
             await _conn.CreateCommand(
-                    "UPDATE wolverine_locks SET acquired_at = datetime('now') WHERE lock_id = @lockId")
+                    "UPDATE wolverine_locks SET acquired_at = @now WHERE lock_id = @lockId")
                 .With("lockId", lockId)
+                .With("now", utcStamp(TimeSpan.Zero))
                 .ExecuteNonQueryAsync(token);
         }
         catch (Exception ex)

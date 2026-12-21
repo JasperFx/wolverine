@@ -8,6 +8,10 @@ See Jeremy's blog post [How Wolverine allows for easier testing](https://jeremyd
 
 Also see [Wolverine Best Practices](/introduction/best-practices) for other helpful tips.
 
+For a tutorial that uses all of this on one application, together with Alba, the Marten, Polecat and Fisher test
+helpers, and Bobcat, see [Testing a Critter Stack Application](https://jasperfx.net/tutorials/testing/) on
+jasperfx.net.
+
 ::: tip Specifications with Bobcat
 For Given/When/Then specifications of Wolverine handlers, HTTP endpoints and event-sourced slices, built on the
 tracked sessions described below, see [Specifications with Bobcat](/guide/testing-with-bobcat), the reference for
@@ -1159,10 +1163,18 @@ The durable side reads the same clock (GH-6181). The scheduled message poller of
 queue, runs a stored message once its time has passed on the registered `TimeProvider`, and the retries Wolverine
 schedules itself (`ScheduleRetry()`, a rate limit's pause) are timed from it too. So under a frozen clock a durable
 scheduled message or scheduled retry waits until the test moves the clock past it, then runs at the next poll, within
-`ScheduledJobPollingTime`. The poller itself still polls in real time, and stale times, expiry and other housekeeping
-stay on the real clock. Recurring schedules compute their occurrences from the registered `TimeProvider` as well, and
-their agents wait on it, so under a frozen clock the next occurrence fires once the test moves the clock past it
-(GH-6185).
+`ScheduledJobPollingTime`. A delay scheduled on the envelope being handled, with `Envelope.ScheduleDelayed()` or
+`Envelope.ScheduleDelay` as a custom error action does before `ReScheduleAsync()`, counts from the registered
+`TimeProvider` as well, and so does the time an inline continuation of `InvokeAsync()` is handed (GH-6758). The poller
+itself still polls in real time. <Badge type="tip" text="7.3" /> Expiry, `keep_until`, dead letter expiry, deduplication
+windows, saga stamps, node heartbeats and the rest of Wolverine's housekeeping read the registered `TimeProvider` too
+(GH-6821); [The Application Clock](/guide/durability/time-provider) lists everything that does and the few times that
+deliberately stay on the real clock. Recurring
+schedules compute their occurrences from the registered `TimeProvider` as well, and their agents wait on it, so under a
+frozen clock the next occurrence fires once the test moves the clock past it (GH-6185).
+
+<Badge type="tip" text="7.3" /> A handler's or endpoint's built-in `DateTimeOffset now` / `DateTime now` argument reads the
+registered `TimeProvider` too (GH-6739), so it sees the frozen clock rather than the real one.
 :::
 
 <!-- Jeremy to review -->
@@ -1483,7 +1495,7 @@ public static async Task Handle(
         new DeliveryOptions { DeliverWithin = 5.Seconds() });
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Account.cs#L131-L163' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_debitaccounthandler_that_uses_imessagecontext' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Middleware/Account.cs#L138-L170' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_debitaccounthandler_that_uses_imessagecontext' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 To test this handler, we can use `TestMessageContext` as a stand in to just record
@@ -1545,7 +1557,7 @@ public class when_the_account_is_overdrawn : IAsyncLifetime
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Tests/when_the_account_is_overdrawn.cs#L13-L64' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_when_the_account_is_overdrawn' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Middleware/Tests/when_the_account_is_overdrawn.cs#L13-L64' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_when_the_account_is_overdrawn' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The full sample is [Middleware](https://github.com/JasperFx/CritterStackSamples/tree/main/Middleware) in the CritterStackSamples repository.
@@ -1676,7 +1688,7 @@ Host = await AlbaHost.For<Program>(x =>
     x.ConfigureServices(services => services.DisableAllExternalWolverineTransports());
 });
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/Middleware/Tests/AppFixture.cs#L28-L37' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_disabling_the_transports_from_web_application_factory' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Middleware/Tests/AppFixture.cs#L28-L37' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_disabling_the_transports_from_web_application_factory' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 In the sample above, I'm bootstrapping the `IHost` for my production application with 

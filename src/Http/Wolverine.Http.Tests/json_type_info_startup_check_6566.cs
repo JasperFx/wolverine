@@ -1,8 +1,11 @@
 using System.Text.Json.Serialization;
 using Alba;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
+using Wolverine.Attributes;
+using Wolverine.Http.Runtime;
 using Wolverine.Runtime.Serialization;
 
 namespace Wolverine.Http.Tests;
@@ -15,7 +18,15 @@ namespace Wolverine.Http.Tests;
 /// </summary>
 public class json_type_info_startup_check_6566
 {
-    private static async Task<IAlbaHost> startAsync(bool assert = true)
+    private static async Task<IAlbaHost> startAsync(bool assert = true) =>
+        await startAsync(typeof(Gh6566Endpoint), Gh6566JsonContext.Default, wolverineContext: true, assert);
+
+    /// <param name="wolverineContext">
+    ///     False takes back out the context Wolverine.Http appends to the chain (GH-6565). It knows every ProblemDetails
+    ///     shape a Before method's result is written in, so with it there those are never missing
+    /// </param>
+    private static async Task<IAlbaHost> startAsync(Type endpointType, JsonSerializerContext context,
+        bool wolverineContext, bool assert = true)
     {
         var builder = WebApplication.CreateBuilder([]);
 
@@ -35,12 +46,22 @@ public class json_type_info_startup_check_6566
         builder.Services.ConfigureHttpJsonOptions(o =>
         {
             o.SerializerOptions.TypeInfoResolverChain.Clear();
-            o.SerializerOptions.TypeInfoResolverChain.Add(Gh6566JsonContext.Default);
+            o.SerializerOptions.TypeInfoResolverChain.Add(context);
         });
+
+        if (!wolverineContext)
+        {
+            // Registered after AddWolverineHttp(), so it runs after the post-configure step that appends it
+            builder.Services.PostConfigure<Microsoft.AspNetCore.Http.Json.JsonOptions>(o =>
+                o.SerializerOptions.TypeInfoResolverChain.Remove(WolverineHttpJsonContext.Default));
+        }
 
         return await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
             opts.CustomizeHttpEndpointDiscovery(q =>
-                q.Excludes.WithCondition("Not the GH-6566 endpoint", type => type != typeof(Gh6566Endpoint)))));
+            {
+                q.Excludes.WithCondition("Not the endpoint under test", type => type != endpointType);
+                q.Includes.WithCondition("The endpoint under test", type => type == endpointType);
+            })));
     }
 
     [Fact]
@@ -64,6 +85,25 @@ public class json_type_info_startup_check_6566
     {
         await using var host = await startAsync(assert: false);
     }
+
+    [Fact]
+    public async Task a_validate_method_returning_messages_needs_the_problem_details_they_are_written_in()
+    {
+        var ex = await Should.ThrowAsync<Exception>(() =>
+            startAsync(typeof(Gh6773ValidatedEndpoints), Gh6773JsonContext.Default, wolverineContext: false));
+
+        var missing = ex as MissingJsonTypeInfoException ?? ex.InnerException as MissingJsonTypeInfoException;
+        missing.ShouldNotBeNull(ex.ToString());
+        missing.Missing.ShouldContain(x => x.Type == typeof(ProblemDetails));
+    }
+
+    [Fact]
+    public async Task an_endpoint_named_validate_is_not_a_validate_method()
+    {
+        // GH-6773. Its string[] is its response body, written from the context like any other
+        await using var host = await startAsync(typeof(Gh6773ValidateEndpoints), Gh6773JsonContext.Default,
+            wolverineContext: false);
+    }
 }
 
 public record Gh6566PlaceOrder(string Customer);
@@ -78,3 +118,30 @@ public static class Gh6566Endpoint
 
 [JsonSerializable(typeof(Gh6566Receipt))]
 internal partial class Gh6566JsonContext : JsonSerializerContext;
+
+public record Gh6773Check(string Name);
+
+// [WolverineIgnore]d so other hosts scanning this assembly never build them; the tests above opt them back in
+[WolverineIgnore]
+public static class Gh6773ValidatedEndpoints
+{
+    public static string[] Validate(string name) => [];
+
+    [WolverineGet("/gh6773/validated/{name}")]
+    public static Gh6773Check Get(string name) => new(name);
+}
+
+[WolverineIgnore]
+public static class Gh6773ValidateEndpoints
+{
+    [WolverineGet("/gh6773/validate/{name}")]
+    public static string[] Validate(string name) => [name];
+
+    [WolverineGet("/gh6773/checks/{name}")]
+    public static Gh6773Check Get(string name) => new(name);
+}
+
+// The response types, and no ProblemDetails
+[JsonSerializable(typeof(Gh6773Check))]
+[JsonSerializable(typeof(string[]))]
+internal partial class Gh6773JsonContext : JsonSerializerContext;

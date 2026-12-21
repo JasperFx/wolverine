@@ -38,6 +38,12 @@ public class MqttTransportTests
     }
 
     [Fact]
+    public void declare_request_reply_system_topic_is_true_by_default()
+    {
+        new MqttTransport().DeclareRequestReplySystemTopic.ShouldBeTrue();
+    }
+
+    [Fact]
     public void retain_is_false_by_default()
     {
         var transport = new MqttTransport();

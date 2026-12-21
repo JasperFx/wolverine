@@ -47,6 +47,36 @@ public class WaitForProjectionAttribute<T> : ModifyChainAttribute
     }
 }
 
+/// <summary>
+///     GH-6753. The non-generic form of <see cref="WaitForProjectionAttribute{T}" />, taking the projection class or the
+///     document it writes as an argument: <c>[WaitForProjection(typeof(PointsView))]</c>. Behaves exactly like the
+///     generic attribute. Use it where a generic attribute cannot be applied, as in F#
+///     (<c>[&lt;WaitForProjection(typeof&lt;PointsView&gt;)&gt;]</c>).
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
+public class WaitForProjectionAttribute : ModifyChainAttribute
+{
+    public WaitForProjectionAttribute(Type projection)
+    {
+        Projection = projection ?? throw new ArgumentNullException(nameof(projection));
+    }
+
+    /// <summary>
+    ///     The projection class, or the document it writes
+    /// </summary>
+    public Type Projection { get; }
+
+    /// <summary>
+    ///     How long to wait, in milliseconds. The default is 5 seconds.
+    /// </summary>
+    public int TimeoutMs { get; set; } = ProjectionWaitFrames.DefaultTimeoutMs;
+
+    public override void Modify(IChain chain, GenerationRules rules, IServiceContainer container)
+    {
+        ProjectionWaitFrames.Apply(chain, rules, container, Projection, TimeoutMs);
+    }
+}
+
 internal static class ProjectionWaitFrames
 {
     public const int DefaultTimeoutMs = 5000;

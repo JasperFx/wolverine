@@ -41,12 +41,11 @@ public class BootstrappingSamples
         using var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
-
-                // This is required
-                opts.Durability.DeadLetterQueueExpirationEnabled = true;
-
-                // Default is 10 days. This is the retention period
+                // This is the retention period. The default is 10 days
                 opts.Durability.DeadLetterQueueExpiration = 3.Days();
+
+                // Already true by default since Wolverine 7.0
+                opts.Durability.DeadLetterQueueExpirationEnabled = true;
 
             }).StartAsync();
 

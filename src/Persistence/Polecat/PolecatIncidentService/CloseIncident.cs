@@ -6,6 +6,7 @@ using Wolverine.Polecat;
 
 namespace PolecatIncidentService;
 
+#region sample_polecat_closeincident
 public record CloseIncident(
     Guid ClosedBy,
     int Version
@@ -30,3 +31,5 @@ public static class CloseIncidentEndpoint
             [new ArchiveIncident(incident.Id).DelayedFor(3.Days())]);
     }
 }
+
+#endregion

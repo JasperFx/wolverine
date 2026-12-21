@@ -1,0 +1,206 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using Alba;
+using JasperFx.CodeGeneration;
+using JasperFx.CodeGeneration.Model;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using Shouldly;
+using Wolverine.Http;
+using WolverineBehaviouralFSharpHttpApp;
+using Xunit;
+
+namespace Wolverine.Behavioural.FSharpTests;
+
+/// <summary>
+///     GH-6753. The HTTP half of the F# behavioural run-step. Middleware that stops a request -- a Before returning
+///     IResult, a Validate returning ProblemDetails or IEnumerable&lt;string&gt; -- has to leave the generated F# without
+///     running the endpoint. F# has no early return: the F# these frames wrote compiled cleanly, wrote the 401 or 400,
+///     and then ran the endpoint anyway. A compile gate cannot see that, so this boots the F# app in
+///     <see cref="TypeLoadMode.Static" /> against its committed, pre-generated F# and asserts what ran.
+/// </summary>
+[Collection("BehaviouralFSharp")]
+public class HttpBehaviouralRunStep
+{
+    private readonly ITestOutputHelper _output;
+
+    public HttpBehaviouralRunStep(ITestOutputHelper output)
+    {
+        _output = output;
+    }
+
+    private static async Task<IAlbaHost> staticHost()
+    {
+        var builder = WebApplication.CreateBuilder([]);
+        builder.Host.UseWolverine(opts =>
+        {
+            WolverineBehaviouralFSharpHttpApp.Program.configure(opts);
+            opts.CodeGeneration.TypeLoadMode = TypeLoadMode.Static;
+        });
+        builder.Services.AddWolverineHttp();
+
+        return await AlbaHost.For(builder, app => app.MapWolverineEndpoints());
+    }
+
+    [Fact]
+    public async Task an_iresult_from_before_stops_the_request()
+    {
+        await using var host = await staticHost();
+        HttpSink.reset();
+
+        await host.Scenario(x =>
+        {
+            x.Post.Json(new GateRequest(false)).ToUrl("/fsharp/gate");
+            x.StatusCodeShouldBe(401);
+        });
+
+        HttpSink.all().ShouldBeEmpty();
+
+        var open = await host.Scenario(x => x.Post.Json(new GateRequest(true)).ToUrl("/fsharp/gate"));
+        (await open.ReadAsTextAsync()).ShouldBe("passed");
+    }
+
+    [Fact]
+    public async Task problem_details_from_validate_stops_the_request()
+    {
+        await using var host = await staticHost();
+        HttpSink.reset();
+
+        await host.Scenario(x =>
+        {
+            x.Post.Json(new NumberRequest(10)).ToUrl("/fsharp/problems");
+            x.StatusCodeShouldBe(400);
+            x.ContentTypeShouldBe("application/problem+json");
+        });
+
+        HttpSink.all().ShouldBeEmpty();
+
+        var accepted = await host.Scenario(x => x.Post.Json(new NumberRequest(1)).ToUrl("/fsharp/problems"));
+        (await accepted.ReadAsTextAsync()).ShouldBe("accepted");
+    }
+
+    [Fact]
+    public async Task validation_messages_stop_the_request()
+    {
+        await using var host = await staticHost();
+        HttpSink.reset();
+
+        await host.Scenario(x =>
+        {
+            x.Post.Json(new NamedRequest("")).ToUrl("/fsharp/named");
+            x.StatusCodeShouldBe(400);
+        });
+
+        HttpSink.all().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task creation_response_and_status_code_returns()
+    {
+        await using var host = await staticHost();
+
+        await host.Scenario(x =>
+        {
+            x.Post.Json(new CreateWidget("w")).ToUrl("/fsharp/widgets");
+            x.StatusCodeShouldBe(201);
+            x.Header("Location").SingleValueShouldEqual("/fsharp/widgets/w");
+        });
+
+        await host.Scenario(x =>
+        {
+            x.Post.Json(new NumberRequest(1)).ToUrl("/fsharp/status");
+            x.StatusCodeShouldBe(202);
+        });
+    }
+
+    /// <summary>
+    ///     Generation gate: regenerate the app's Internal/Generated F# exactly as <c>codegen write --language fsharp</c>
+    ///     does, then <c>dotnet build</c> the app, so the committed code cannot drift from what the frames emit.
+    /// </summary>
+    [Fact]
+    public async Task generated_fsharp_regenerates_and_compiles()
+    {
+        HttpBehaviouralCodegen.WriteGeneratedFiles(_output.WriteLine);
+
+        var (exitCode, output) = await RunDotnetAsync($"build \"{HttpBehaviouralCodegen.AppProjectPath()}\" -c Debug --nologo");
+        if (exitCode != 0 && (output.Contains("FS0193") || output.Contains("internal error")
+                                                        || output.Contains("being used by another process")
+                                                        || output.Contains("MSB3883")))
+        {
+            (exitCode, output) = await RunDotnetAsync($"build \"{HttpBehaviouralCodegen.AppProjectPath()}\" -c Debug --nologo");
+        }
+
+        _output.WriteLine(output);
+        exitCode.ShouldBe(0);
+    }
+
+    private static async Task<(int ExitCode, string Output)> RunDotnetAsync(string arguments)
+    {
+        var info = new ProcessStartInfo("dotnet", arguments)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        info.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
+        info.Environment["MSBUILDDISABLENODEREUSE"] = "1";
+
+        using var process = Process.Start(info)!;
+        var stdout = await process.StandardOutput.ReadToEndAsync();
+        var stderr = await process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+
+        return (process.ExitCode, stdout + stderr);
+    }
+}
+
+public static class HttpBehaviouralCodegen
+{
+    /// <summary>
+    ///     Writes every generated file of the F# HTTP app -- endpoints and the endpoint registry -- into its
+    ///     Internal/Generated folder, through the same <see cref="DynamicCodeBuilder" /> path as
+    ///     <c>codegen write --language fsharp</c>.
+    /// </summary>
+    public static void WriteGeneratedFiles(Action<string> log)
+    {
+        var appDir = Path.GetDirectoryName(AppProjectPath())!;
+        var output = Path.Combine(appDir, "Internal", "Generated");
+        if (Directory.Exists(output)) Directory.Delete(output, true);
+
+        DynamicCodeBuilder.WithinCodegenCommand = true;
+        try
+        {
+            var builder = WebApplication.CreateBuilder([]);
+            builder.Host.UseWolverine(opts =>
+            {
+                WolverineBehaviouralFSharpHttpApp.Program.configure(opts);
+                opts.CodeGeneration.GeneratedCodeOutputPath = output;
+            });
+            builder.Services.AddWolverineHttp();
+
+            using var app = builder.Build();
+            app.MapWolverineEndpoints();
+
+            var collections = app.Services.GetServices<ICodeFileCollection>().ToArray();
+            var codeBuilder = new DynamicCodeBuilder(app.Services, collections)
+            {
+                ServiceVariableSource = app.Services.GetService<IServiceVariableSource>(),
+                Language = CodegenLanguage.fsharp
+            };
+
+            codeBuilder.WriteGeneratedCode(log);
+        }
+        finally
+        {
+            DynamicCodeBuilder.WithinCodegenCommand = false;
+        }
+    }
+
+    public static string AppProjectPath([CallerFilePath] string thisFile = "")
+    {
+        var testProjectDir = Path.GetDirectoryName(thisFile)!;
+        var srcTestingDir = Path.GetDirectoryName(testProjectDir)!;
+        return Path.Combine(srcTestingDir, "Wolverine.Behavioural.FSharpHttpApp",
+            "Wolverine.Behavioural.FSharpHttpApp.fsproj");
+    }
+}

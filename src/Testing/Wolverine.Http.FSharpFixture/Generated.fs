@@ -571,16 +571,15 @@ type GET_fsharp_authed(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions
             let! tenantId = this.TryDetectTenantId(httpContext)
             let result1 = Wolverine.Http.FSharpContracts.AuthHelpers.CheckAuth()
             // Evaluate whether or not the execution should be stopped based on the IResult value
-            if not (isNull (result1 :> obj)) && not (result1 :? Wolverine.Http.WolverineContinue) then
+            if not (isNull (result1 :> obj)) && not ((result1 :> obj) :? Wolverine.Http.WolverineContinue) then
                 do! result1.ExecuteAsync(httpContext)
-                return ()
+            else
+                let authedEndpoints = Wolverine.Http.FSharpContracts.AuthedEndpoints()
+                
+                // The actual HTTP request handler execution
+                let result_of_Get = authedEndpoints.Get()
 
-            let authedEndpoints = Wolverine.Http.FSharpContracts.AuthedEndpoints()
-            
-            // The actual HTTP request handler execution
-            let result_of_Get = authedEndpoints.Get()
-
-            do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_Get, 404)
+                do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_Get, 404)
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
@@ -1057,8 +1056,153 @@ type GET_fsharp_names_collide(wolverineHttpOptions: Wolverine.Http.WolverineHttp
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type POST_fsharp_problems(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.ProblemDetailsEndpoints").SetTag("http.route", "/fsharp/problems").SetTag("http.request.method", "POST") |> ignore
+
+            // Tenant Id detection
+            // 1. Tenant Id is request header 'x-tenant-id'
+            let! tenantId = this.TryDetectTenantId(httpContext)
+            // Reading the request body via JSON deserialization
+            let! struct (command, jsonContinue) = this.ReadJsonAsync<Wolverine.Http.FSharpContracts.CheckedNumber>(httpContext)
+            if jsonContinue = Wolverine.HandlerContinuation.Stop then
+                ()
+            else
+                let problemDetails1 = Wolverine.Http.FSharpContracts.ProblemDetailsEndpoints.Validate(command)
+                // Evaluate whether the processing should stop if there are any problems
+                if not (obj.ReferenceEquals(problemDetails1, Wolverine.Http.WolverineContinue.NoProblems)) then
+                    do! Wolverine.Http.HttpHandler.WriteProblems(problemDetails1, httpContext, 400)
+                else
+                    
+                    // The actual HTTP request handler execution
+                    let result_of_Post = Wolverine.Http.FSharpContracts.ProblemDetailsEndpoints.Post(command)
+
+                    do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_Post, 404)
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type POST_fsharp_simple_validation(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.SimpleValidationEndpoints").SetTag("http.route", "/fsharp/simple-validation").SetTag("http.request.method", "POST") |> ignore
+
+            // Tenant Id detection
+            // 1. Tenant Id is request header 'x-tenant-id'
+            let! tenantId = this.TryDetectTenantId(httpContext)
+            // Reading the request body via JSON deserialization
+            let! struct (thing, jsonContinue) = this.ReadJsonAsync<Wolverine.Http.FSharpContracts.NamedThing>(httpContext)
+            if jsonContinue = Wolverine.HandlerContinuation.Stop then
+                ()
+            else
+                let stringValueIEnumerable = Wolverine.Http.FSharpContracts.SimpleValidationEndpoints.Validate(thing)
+                // Check for any simple validation messages and abort with ProblemDetails if any exist
+                if Wolverine.Http.CodeGen.SimpleValidationHttpFrameHelpers.HasErrors(stringValueIEnumerable) then
+                    let problemDetails0 = Wolverine.Http.CodeGen.SimpleValidationHttpFrameHelpers.CreateProblemDetails(stringValueIEnumerable)
+                    do! Wolverine.Http.HttpHandler.WriteProblems(problemDetails0, httpContext)
+                else
+                    
+                    // The actual HTTP request handler execution
+                    let result_of_Post = Wolverine.Http.FSharpContracts.SimpleValidationEndpoints.Post(thing)
+
+                    do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_Post, 404)
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type PUT_fsharp_requirement(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.RequirementResultEndpoints").SetTag("http.route", "/fsharp/requirement").SetTag("http.request.method", "PUT") |> ignore
+
+            // Tenant Id detection
+            // 1. Tenant Id is request header 'x-tenant-id'
+            let! tenantId = this.TryDetectTenantId(httpContext)
+            // Reading the request body via JSON deserialization
+            let! struct (thing, jsonContinue) = this.ReadJsonAsync<Wolverine.Http.FSharpContracts.NamedThing>(httpContext)
+            if jsonContinue = Wolverine.HandlerContinuation.Stop then
+                ()
+            else
+                let requirementResult = Wolverine.Http.FSharpContracts.RequirementResultEndpoints.Validate(thing)
+                // Check RequirementResult and abort with ProblemDetails if Branch == Stop
+                if requirementResult.Branch = Wolverine.HandlerContinuation.Stop then
+                    let problemDetails0 = Microsoft.AspNetCore.Mvc.ProblemDetails()
+                    problemDetails0.Status <- System.Nullable<int>(400)
+                    problemDetails0.Title <- "Validation failed"
+                    if requirementResult.Messages.Length > 0 then problemDetails0.Extensions.["errors"] <- box requirementResult.Messages else problemDetails0.Detail <- "Invalid Request"
+                    do! Wolverine.Http.HttpHandler.WriteProblems(problemDetails0, httpContext)
+                else
+                    
+                    // The actual HTTP request handler execution
+                    let result_of_Put = Wolverine.Http.FSharpContracts.RequirementResultEndpoints.Put(thing)
+
+                    do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_Put, 404)
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type POST_fsharp_gated(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.IResultMiddlewareEndpoints").SetTag("http.route", "/fsharp/gated").SetTag("http.request.method", "POST") |> ignore
+
+            // Tenant Id detection
+            // 1. Tenant Id is request header 'x-tenant-id'
+            let! tenantId = this.TryDetectTenantId(httpContext)
+            // Reading the request body via JSON deserialization
+            let! struct (thing, jsonContinue) = this.ReadJsonAsync<Wolverine.Http.FSharpContracts.GatedThing>(httpContext)
+            if jsonContinue = Wolverine.HandlerContinuation.Stop then
+                ()
+            else
+                let result1 = Wolverine.Http.FSharpContracts.IResultMiddlewareEndpoints.Before(thing)
+                // Evaluate whether or not the execution should be stopped based on the IResult value
+                if not (isNull (result1 :> obj)) && not ((result1 :> obj) :? Wolverine.Http.WolverineContinue) then
+                    do! result1.ExecuteAsync(httpContext)
+                else
+                    
+                    // The actual HTTP request handler execution
+                    let result_of_Post = Wolverine.Http.FSharpContracts.IResultMiddlewareEndpoints.Post(thing)
+
+                    do! Wolverine.Http.HttpHandler.WriteString(httpContext, result_of_Post, 404)
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
+type POST_fsharp_status(wolverineHttpOptions: Wolverine.Http.WolverineHttpOptions) =
+    inherit Wolverine.Http.HttpHandler(wolverineHttpOptions)
+    let _wolverineHttpOptions = wolverineHttpOptions
+
+    override this.Handle(httpContext: Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task =
+        task {
+            if not (isNull (Wolverine.Http.HttpHandler.RequestActivity(httpContext))) then (Wolverine.Http.HttpHandler.RequestActivity(httpContext)).SetTag("handler.type", "Wolverine.Http.FSharpContracts.StatusCodeEndpoints").SetTag("http.route", "/fsharp/status").SetTag("http.request.method", "POST") |> ignore
+
+            // Tenant Id detection
+            // 1. Tenant Id is request header 'x-tenant-id'
+            let! tenantId = this.TryDetectTenantId(httpContext)
+            // Reading the request body via JSON deserialization
+            let! struct (command, jsonContinue) = this.ReadJsonAsync<Wolverine.Http.FSharpContracts.CheckedNumber>(httpContext)
+            if jsonContinue = Wolverine.HandlerContinuation.Stop then
+                ()
+            else
+                
+                // The actual HTTP request handler execution
+                let result_of_Post = Wolverine.Http.FSharpContracts.StatusCodeEndpoints.Post(command)
+
+                httpContext.Response.StatusCode <- result_of_Post
+        }
+
+[<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
 type GeneratedHttpEndpointRegistry() =
     inherit Wolverine.Http.HttpEndpointRegistry()
     override this.EndpointTypes() : System.Type[] =
-        [| "Wolverine.Http.FSharpContracts.AuthedEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.BindingNameEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.QueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.RoutePatternEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StrictQueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.ThingEndpoints, Wolverine.Http.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null" |] |> Array.choose (fun n -> System.Type.GetType(n) |> Option.ofObj)
+        [| "Wolverine.Http.FSharpContracts.AuthedEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.BindingNameEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.IResultMiddlewareEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.ProblemDetailsEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.QueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.RequirementResultEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.RoutePatternEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.SimpleValidationEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StatusCodeEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.StrictQueryCollectionEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null"; "Wolverine.Http.FSharpContracts.ThingEndpoints, Wolverine.Http.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null" |] |> Array.choose (fun n -> System.Type.GetType(n) |> Option.ofObj)
 

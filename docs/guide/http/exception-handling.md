@@ -287,6 +287,7 @@ transactional, an endpoint calling a service that throws one. Every exception th
 
 - `DcbConcurrencyException` and `SagaConcurrencyException`, which are `ConcurrencyException`s
 - EF Core's `DbUpdateConcurrencyException`, recognized by name since Wolverine.Http does not reference EF Core
+- RavenDB's `Raven.Client.Exceptions.ConcurrencyException` and its subclasses, also recognized by name <Badge type="tip" text="7.3" />
 - an `AggregateException` made of nothing but these
 
 The ProblemDetails factory passed to `MapConcurrencyFailuresToConflict(toProblemDetails: ...)` shapes these 409s too.
@@ -627,6 +628,8 @@ Policies are declared at three levels. They are consulted in this order, so the 
 2. **Every HTTP endpoint.** Declare these in `MapWolverineEndpoints()`.
 3. **The whole application.** These are the shared `opts.Policies.OnException()` rules that message handlers use
    too. Turn them off for HTTP with `opts.ApplyGlobalErrorPolicies = false` inside `MapWolverineEndpoints()`.
+   `opts.RestoreV6Defaults()` in `UseWolverine()` turns them off too, as 6.x never applied them to an endpoint, and an
+   explicit `ApplyGlobalErrorPolicies` setting wins over both.
 
 ```csharp
 builder.Host.UseWolverine(opts =>
@@ -919,7 +922,7 @@ answers. On a message handler it is sent when the handler completes.
 
 ### When it runs
 
-* Only when one of the frames that **commit** the unit of work throws: Marten's, Polecat's or Fisher's
+* Only when one of the frames that **commit** the unit of work throws: Marten's, Polecat's, Fisher's or RavenDB's
   `SaveChangesAsync()`, or EF Core's `SaveChangesAsync()` and transaction commit. An exception from the endpoint
   itself, from its middleware or from writing the response is not a failed commit.
 * With [error policies](#error-policies-on-http-endpoints), **once, after the final attempt**. While a policy will

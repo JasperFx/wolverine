@@ -13,6 +13,7 @@ public class when_logging_an_incident : IntegrationContext
     {
     }
 
+    #region sample_polecat_unit_test_log_incident
     [Fact]
     public void unit_test()
     {
@@ -27,7 +28,9 @@ public class when_logging_an_incident : IntegrationContext
             new IncidentLogged(command.CustomerId, command.Contact, command.Description, command.LoggedBy)
         ]);
     }
+    #endregion
 
+    #region sample_polecat_end_to_end_on_log_incident
     [Fact]
     public async Task happy_path_end_to_end()
     {
@@ -50,4 +53,5 @@ public class when_logging_an_incident : IntegrationContext
 
         incident!.Status.ShouldBe(IncidentStatus.Pending);
     }
+    #endregion
 }

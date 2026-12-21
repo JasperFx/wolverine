@@ -520,6 +520,79 @@ using var host = await Host.CreateDefaultBuilder()
     }).StartAsync();
 ```
 
+### Draining a Recovery Backlog <Badge type="tip" text="7.3" /> {#draining-a-recovery-backlog}
+
+The same goes for the messages an interruption leaves behind in the transactional outbox and in the durable inbox.
+Before 7.3, each recovery poll sent one page of `RecoveryBatchSize` outbox messages per destination and then waited
+for the next poll, which held a backlog to about 20 messages a second per destination. 14,000 messages took about
+12 minutes to go out even after the destination was healthy again
+([#6768](https://github.com/JasperFx/wolverine/pull/6768)). Inbox recovery kept going while the listener had room,
+but stopped as soon as the listener's buffer was full and waited a whole poll, so with handlers slower than the
+recovery loop a listener got about one buffer's worth of its backlog per poll
+([GH-6779](https://github.com/JasperFx/wolverine/issues/6779)).
+
+Now one recovery pass drains a destination, a page at a time, using the same loop as the scheduled job poll above.
+Each destination drains on its own lane, so a slow destination never holds up any other. Every page is still claimed
+before it is handed over, so two nodes never send or run the same message. A pass keeps taking pages while each one
+comes back full, and stops at the first of these:
+
+* A page comes back short, so nothing is left
+* It has taken `opts.Durability.OutboxRecoveryMaxPagesPerPass` pages for an outbox destination (default: 100), or
+  `opts.Durability.InboxRecoveryMaxPagesPerPass` pages for a listener (default: 1,000; null for no limit). For a listener
+  that only runs on one node, a page is one sweep of as many messages as the listener has room for
+* Inbox only: it has recovered as many messages as the recovery poll counted for that listener
+* It has run for `ScheduledJobPollingTime`. That one setting is the time budget of the scheduled job poll, of each
+  outbox recovery pass, and of each inbox recovery pass
+* It found no room for the next page, and none came before its time was up (see below)
+* The sending agent latched, or the listener stopped accepting messages
+
+If a recovery poll comes around while a destination's pass is still running, the pass goes straight on with that
+poll's work when it finishes, rather than waiting for the poll after.
+
+#### Recovery never fills up memory
+
+Recovery checks for room before it claims each page, and while there is no room it waits, for up to
+`ScheduledJobPollingTime`, rather than claiming more:
+
+* **Inbox:** the listener has room while the next page fits under its `BufferingLimits.Maximum`. Once it's full,
+  recovery waits for the listener to work its queue down to `BufferingLimits.Restart` before it hands it more, the same
+  way back pressure restarts a listener. A listener never holds more than its `BufferingLimits` because of recovery
+* **Outbox:** every sending agent now counts the messages it holds in memory: waiting to be sent, waiting in a batch, or
+  being sent right now. Recovery claims another page only while that count is below
+  `opts.Durability.OutboxRecoveryMaxInFlight` (default: 1,000). A destination that is slower than recovery can claim
+  never has much more than that, plus one page, of recovered messages in memory; the rest stays in the outbox until the
+  destination catches up. Without that limit, a transport that batches its sends (Kafka, Azure Service Bus, Amazon SQS
+  and SNS, Google Pub/Sub, Redis Streams, MQTT, TCP and HTTP) would take a whole pass's worth of pages into memory at
+  once, and a slow destination would fall further behind with every poll
+
+Messages your own code publishes count against `OutboxRecoveryMaxInFlight` too, so recovery gives way to them. The
+limit only ever holds back recovery; it never slows down your own sends.
+
+```cs
+using var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        // The default is 100 pages of RecoveryBatchSize per pass.
+        // 1 is the pre-7.3 behavior of one page per poll
+        opts.Durability.OutboxRecoveryMaxPagesPerPass = 20;
+
+        // The default is 1,000. How many messages a sending agent may hold in
+        // memory before outbox recovery waits for it to send some of them
+        opts.Durability.OutboxRecoveryMaxInFlight = 5000;
+
+        // The default is 1,000 pages per pass for each listener's inbox
+        // recovery. null takes away the page limit altogether
+        opts.Durability.InboxRecoveryMaxPagesPerPass = 200;
+    }).StartAsync();
+```
+
+Calling `opts.RestoreV6Defaults()` brings back what 6.x did. The outbox goes back to one page per pass. The inbox gets no
+page limit on the relational stores (PostgreSQL, SQL Server, MySQL, Oracle, SQLite, and Marten, Polecat, Fisher and EF
+Core on top of them) or for listeners that only run on one node, and one page per pass on RavenDB and CosmosDB. A value
+you set yourself applies to every store. This applies to every message store:
+PostgreSQL, SQL Server, MySQL, Oracle, SQLite, Marten, Polecat, Fisher, EF Core, RavenDB and CosmosDB, and to the inbox
+recovery of listeners that only run on one node (`ListenerScope.Exclusive` and `PinnedToLeader`).
+
 ## When a Tenant's Database Refuses Writes <Badge type="tip" text="6.42" />
 
 If you're using a separate database per tenant, sooner or later one of them will be unreachable while the
