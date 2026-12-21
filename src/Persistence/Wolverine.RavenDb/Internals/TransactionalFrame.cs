@@ -1,6 +1,7 @@
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
+using JasperFx.Core.Reflection;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Session;
 using Wolverine.Configuration;
@@ -98,5 +99,71 @@ internal class TransactionalFrame : Frame
         }
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>
+    /// GH-6841. The F# form of <see cref="GenerateCode" />: the session opened with <c>use</c>, enlisted in the outbox,
+    /// and the Eager idempotency check awaited with <c>do!</c>
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_createsSession)
+        {
+            writer.BlankLine();
+            writer.WriteComment("Open a new document session, enlisted in the");
+            writer.WriteComment("message context to support the outbox functionality");
+            RavenDbFSharp.WriteOpenSession(method, writer, Session!, _store!, _context, _chain is SagaChain);
+        }
+
+        if (_chain.Idempotency != IdempotencyStyle.None && _messageContext != null)
+        {
+            writer.BlankLine();
+            writer.WriteComment("This message handler is configured for Eager idempotency checks");
+            writer.Write(RavenDbFSharp.Await(method,
+                $"{_messageContext.FSharpUsage}.{nameof(MessageContext.AssertEagerIdempotencyAsync)}({_cancellation!.FSharpUsage})"));
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+}
+
+/// <summary>
+/// GH-6841. What the RavenDb frames share when they render F#
+/// </summary>
+internal static class RavenDbFSharp
+{
+    /// <summary>
+    /// A Task-returning call awaited inside the generated <c>task { }</c>. When the method body is instead the bare
+    /// trailing Task expression (<see cref="AsyncMode.ReturnFromLastNode" />), the call itself is that expression
+    /// </summary>
+    public static string Await(GeneratedMethod method, string call)
+    {
+        return method.AsyncMode == AsyncMode.AsyncTask ? $"do! {call}" : call;
+    }
+
+    /// <summary>
+    /// Opens the session the chain saves, the F# form of <c>using var session = store.OpenAsyncSession();</c>, and
+    /// enlists it in the outbox when there is a message context to enlist it in
+    /// </summary>
+    public static void WriteOpenSession(GeneratedMethod method, ISourceWriter writer, Variable session,
+        Variable store, Variable? context, bool useOptimisticConcurrency)
+    {
+        // `use` disposes the session when the task block completes, as `using var` does in C#. Outside a task block
+        // the method returns its Task before that work runs, so the session is left for the scope to dispose
+        var binding = method.AsyncMode == AsyncMode.AsyncTask ? "use" : "let";
+        writer.Write(
+            $"{binding} {session.Usage} = {store.FSharpUsage}.{nameof(IDocumentStore.OpenAsyncSession)}()");
+
+        if (context != null)
+        {
+            writer.Write(
+                $"{context.FSharpUsage}.{nameof(MessageContext.EnlistInOutbox)}({typeof(RavenDbEnvelopeTransaction).FSharpName()}({session.FSharpUsage}, {context.FSharpUsage}))");
+        }
+
+        if (useOptimisticConcurrency)
+        {
+            writer.WriteComment("Use optimistic concurrency for sagas");
+            writer.Write($"{session.FSharpUsage}.Advanced.UseOptimisticConcurrency <- true");
+        }
     }
 }
