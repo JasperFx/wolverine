@@ -1095,6 +1095,7 @@ public static class PlainSqlTransaction
     public static async Task<(NpgsqlConnection, NpgsqlTransaction)> BeforeAsync(MessageContext context,
         CancellationToken cancellation)
     {
+        // A single message database. With database-per-tenant storage, Storage is not an IMessageDatabase
         var database = (IMessageDatabase)context.Storage;
         var connection = (NpgsqlConnection)await database.DataSource.OpenConnectionAsync(cancellation);
 
@@ -1114,9 +1115,10 @@ public static class PlainSqlTransaction
         }
     }
 
-    // Only runs if the handler succeeded
+    // Only runs if the handler succeeded. TimeProvider is the application's clock, the one Wolverine reads too
     public static async Task AfterAsync(MessageContext context, NpgsqlConnection connection,
-        NpgsqlTransaction transaction, Envelope envelope, IWolverineRuntime runtime, CancellationToken cancellation)
+        NpgsqlTransaction transaction, Envelope envelope, IWolverineRuntime runtime, TimeProvider time,
+        CancellationToken cancellation)
     {
         // False when the message did not come through the durable inbox
         var inInbox = envelope.WasPersistedInInbox;
@@ -1124,7 +1126,7 @@ public static class PlainSqlTransaction
         if (inInbox)
         {
             var database = (IMessageDatabase)context.Storage;
-            var keepUntil = DateTimeOffset.UtcNow.Add(runtime.Options.Durability.KeepAfterMessageHandling);
+            var keepUntil = time.GetUtcNow().Add(runtime.Options.Durability.KeepAfterMessageHandling);
 
             await database.MarkIncomingEnvelopeAsHandledInTransactionAsync(connection, transaction, envelope,
                 keepUntil, cancellation);
@@ -1185,6 +1187,9 @@ A few things to know:
 * The "handled" mark only applies to messages that came through the [durable inbox](/guide/durability/#using-the-inbox-for-incoming-messages),
   and outgoing messages are only stored for durable destinations.
 * Your tables have to be in the same database as Wolverine's message storage.
+* The sample works with a single message database, not with database-per-tenant message storage. There
+  `context.Storage` is the multi-tenanted store, not an `IMessageDatabase`, and the cast throws an
+  `InvalidCastException`. First-class support for this is [#6819](https://github.com/JasperFx/wolverine/issues/6819).
 * The transaction only covers the database. A call to another service can still happen twice, so give it an idempotency key.
 
 ## Integration with Marten
