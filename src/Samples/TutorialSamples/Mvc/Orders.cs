@@ -2,7 +2,13 @@ using JasperFx.Core.Reflection;
 using Marten;
 using System.ComponentModel.DataAnnotations;
 using FluentValidation;
+using JasperFx;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Wolverine.FluentValidation;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Wolverine;
@@ -168,6 +174,10 @@ public static class ReturnTypeEndpoints
         // delete it
     }
 
+    // A 202 with a Location header, for work that finishes later
+    [WolverinePost("/api/returns/{id}/refund")]
+    public static AcceptResponse Refund(Guid id) => new($"/api/returns/{id}/refund");
+
     // An int is the status code
     [WolverinePost("/api/returns/{id}/archive")]
     public static int Archive(Guid id) => 202;
@@ -219,6 +229,7 @@ public static class AuditMiddleware
 }
 
 #region sample_mvc_class_middleware
+[Authorize]
 [Middleware(typeof(AuditMiddleware))]
 public static class AdminEndpoints
 {
@@ -229,3 +240,77 @@ public static class AdminEndpoints
     public static void Purge() { }
 }
 #endregion
+
+#region sample_mvc_request_body
+public record CreateCustomer(string Name);
+
+public record Customer(Guid Id, string Name);
+
+public static class CreateCustomerEndpoint
+{
+    // Wolverine deserializes "command" from the JSON body, because
+    // the first complex type parameter is always the body
+    [WolverinePost("/api/customers")]
+    public static Customer Post(CreateCustomer command) => new(Guid.CreateVersion7(), command.Name);
+}
+#endregion
+
+// A controller that hasn't been converted yet
+[ApiController]
+[Route("api/legacy-orders")]
+public class LegacyOrdersController : ControllerBase
+{
+    [HttpGet("{id}")]
+    public ActionResult<string> Get(Guid id) => Ok($"Order {id} from a controller");
+}
+
+public static class MvcConfiguration
+{
+    public static void Wolverine(WolverineOptions opts)
+    {
+        #region sample_mvc_fluent_validation_wolverine
+        // Inside of UseWolverine(), to find and register the validators
+        opts.UseFluentValidation();
+        #endregion
+    }
+
+    public static void Http(WolverineHttpOptions opts)
+    {
+        #region sample_mvc_fluent_validation_http
+        // Inside of MapWolverineEndpoints()
+        opts.UseFluentValidationProblemDetailMiddleware();
+        #endregion
+
+        #region sample_mvc_data_annotations_http
+        // Inside of MapWolverineEndpoints()
+        opts.UseDataAnnotationsValidationProblemDetailMiddleware();
+        #endregion
+    }
+}
+
+public static class MvcProgram
+{
+    public static async Task<int> RunAsync(string[] args)
+    {
+        #region sample_mvc_registration
+        var builder = WebApplication.CreateBuilder(args);
+
+        // Your controllers keep working while you convert them
+        builder.Services.AddControllers();
+
+        builder.Host.UseWolverine();
+
+        // Required for Wolverine.HTTP
+        builder.Services.AddWolverineHttp();
+
+        var app = builder.Build();
+
+        app.MapControllers();
+
+        // Discovers endpoints by attribute scanning
+        app.MapWolverineEndpoints();
+
+        return await app.RunJasperFxCommands(args);
+        #endregion
+    }
+}

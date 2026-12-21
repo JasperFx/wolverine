@@ -28,7 +28,7 @@ generated handler source code. The result is:
 
 - **Very little overhead**: no delegate chains or middleware pipeline objects
 - **Clean stack traces**: no nested middleware layers obscuring where an error occurred
-- **No surprises at runtime**: run `dotnet run, codegen write` in your build, and a middleware parameter that Wolverine can't resolve fails there, not in production. The
+- **No surprises at runtime**: run `dotnet run -- codegen write` in your build, and a middleware parameter that Wolverine can't resolve fails there, not in production. The
   generated code also [shows you](/guide/codegen) exactly which middleware applies to an endpoint, and in what order
 
 ## Quick Reference
