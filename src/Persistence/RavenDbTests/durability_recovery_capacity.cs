@@ -19,12 +19,13 @@ namespace RavenDbTests;
 public class durability_recovery_capacity(DatabaseFixture fixture)
 {
     [Theory]
-    [InlineData(9, 0)] // One slot of headroom
-    [InlineData(10, 0)] // Negative allowance
-    [InlineData(6, 4)] // Exact fit is allowed, matching relational recovery
-    [InlineData(7, 2)] // Oversized batches retain one slot of headroom
-    [InlineData(4, 5)] // GH-6779: a pass goes on, a page at a time, while the listener has room
-    public async Task recovery_respects_capacity_and_resumes(int depth, int expected)
+    [InlineData(9, 0, 100)] // One slot of headroom
+    [InlineData(10, 0, 100)] // Negative allowance
+    [InlineData(6, 4, 100)] // Exact fit is allowed, matching relational recovery
+    [InlineData(7, 2, 100)] // Oversized batches retain one slot of headroom
+    [InlineData(4, 5, 100)] // GH-6779: a pass goes on, a page at a time, while the listener has room
+    [InlineData(4, 4, 1)] // GH-6779: InboxRecoveryMaxPagesPerPass = 1, the 6.x one page per pass
+    public async Task recovery_respects_capacity_and_resumes(int depth, int expected, int maxPagesPerPass)
     {
         var store = fixture.StartRavenStore();
         var gate = new RecoveryCapacityGate();
@@ -35,6 +36,7 @@ public class durability_recovery_capacity(DatabaseFixture fixture)
             opts.UseRavenDbPersistence();
             opts.Durability.Mode = DurabilityMode.Solo;
             opts.Durability.RecoveryBatchSize = 4;
+            opts.Durability.InboxRecoveryMaxPagesPerPass = maxPagesPerPass;
 
             // GH-6779. A pass waits up to the polling time for a full listener to come down to its restart limit
             opts.Durability.ScheduledJobPollingTime = TimeSpan.FromSeconds(1);

@@ -87,7 +87,8 @@ public class ListenerInboxRecovery
     /// <summary>
     /// GH-6779. Whether the last <see cref="RecoverAsync"/> stopped with messages likely left for this listener,
     /// because it ran for its time budget or waited that long for the listener to have room. The polling loop goes
-    /// straight on with the next sweep when it did, rather than waiting a whole polling interval first
+    /// straight on with the next sweep when it did, rather than waiting a whole polling interval first. A sweep that
+    /// stopped at <see cref="DurabilitySettings.InboxRecoveryMaxPagesPerPass"/> waits for the next poll
     /// </summary>
     internal bool MayHaveMore { get; private set; }
 
@@ -103,9 +104,12 @@ public class ListenerInboxRecovery
                 var (recovered, page) = await sweepOnceAsync(store, t);
                 total += recovered;
                 return page;
-            }, int.MaxValue, _runtime.DurabilitySettings.ScheduledJobPollingTime, room.Check, token);
+            }, _runtime.DurabilitySettings.InboxRecoveryMaxPagesPerPass,
+            _runtime.DurabilitySettings.ScheduledJobPollingTime, room.Check, token);
 
-        if (result.MayHaveMore) MayHaveMore = true;
+        // Out of time, or out of patience waiting for room. A sweep stopped by the page cap waits for the next poll,
+        // as the cap means it to
+        if (result.StoppedBy is RecoveryDrainStop.Budget or RecoveryDrainStop.NoRoom) MayHaveMore = true;
 
         return total;
     }

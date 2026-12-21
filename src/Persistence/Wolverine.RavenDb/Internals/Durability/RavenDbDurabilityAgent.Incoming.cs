@@ -85,10 +85,12 @@ public partial class RavenDbDurabilityAgent
     {
         try
         {
-            // GH-6779. Drains the listener's share page after page while it has room, as relational recovery does.
+            // GH-6779. Drains the listener's share page after page while it has room, as relational recovery does, up to
+            // DurabilitySettings.InboxRecoveryMaxPagesPerPass pages. This store's poll does not count the envelopes, so
+            // there is no count to stop at (maxCount: null).
             // Pages match relational recovery too: an exact fit is allowed, and one slot of headroom is kept only when
             // the proposed page exceeds the limit. That snapshot is not a reservation.
-            await DestinationRecovery.RecoverIncomingAsync(_parent, listener, circuit, int.MaxValue,
+            await DestinationRecovery.RecoverIncomingAsync(_parent, listener, circuit, maxCount: null,
                 remaining => RecoverIncomingMessagesCommand.PageSizeFor(circuit, remaining, _settings), _settings,
                 _logger, _lanes, _combined.Token);
         }

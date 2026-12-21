@@ -49,34 +49,44 @@ internal static class DestinationRecovery
     }
 
     /// <summary>
-    /// Recover up to <paramref name="maxCount" /> incoming envelopes for one destination, a page at a time and only
-    /// while its listener has room for the next page. Each page is claimed before it is handed to the listener, one
+    /// Recover up to <paramref name="maxCount" /> incoming envelopes for one destination (as many as there are when it is
+    /// null), a page at a time and only while its listener has room for the next page. Each page is claimed before it is handed to the listener, one
     /// envelope at a time, and whatever the listener did not take is released for any node to recover.
     /// </summary>
     /// <remarks>
     /// GH-6779. This is a <see cref="RecoveryDrain" />: once the listener is full it waits, for up to
     /// <see cref="DurabilitySettings.ScheduledJobPollingTime" /> in all, for the listener to work its queue down to its
     /// <see cref="BufferingLimits.Restart" /> and then goes on, instead of stopping and leaving the rest for the next
-    /// recovery poll. With handlers slower than the claim loop that held recovery near one buffer's worth per poll.
+    /// recovery poll. With handlers slower than the claim loop that held recovery near one buffer's worth per poll. A
+    /// pass takes at most <see cref="DurabilitySettings.InboxRecoveryMaxPagesPerPass" /> pages.
     /// </remarks>
+    /// <param name="maxCount">
+    /// How many envelopes the recovery poll counted for this destination, which bounds the pass. Null for a store whose
+    /// poll does not count them (RavenDB, CosmosDB): the pass then goes on until a page comes back short, or another
+    /// stop condition of the drain
+    /// </param>
+    /// <param name="pageSizeFor">The size of the next page, given how many envelopes are left to recover</param>
     public static async Task<RecoveryDrainResult> RecoverIncomingAsync(IMessageStore store, Uri destination,
-        IListenerCircuit circuit, int maxCount, Func<int, int> pageSizeFor, DurabilitySettings settings,
+        IListenerCircuit circuit, int? maxCount, Func<int, int> pageSizeFor, DurabilitySettings settings,
         ILogger logger, RecoveryLanes? lanes, CancellationToken token)
     {
         var remaining = maxCount;
 
+        // With no count, as many as one page may hold are left as far as the page size is concerned
+        int left() => remaining ?? settings.RecoveryBatchSize;
+
         // GH-3590 defense in depth: a single node listener's inbox is recovered by the node hosting it
-        var room = new ListenerRecoveryRoom(circuit, () => remaining <= 0 || pageSizeFor(remaining) > 0,
+        var room = new ListenerRecoveryRoom(circuit, () => left() <= 0 || pageSizeFor(left()) > 0,
             () => circuit.Endpoint.IsSingleNodeListener);
 
         var result = await RecoveryDrain.RunAsync(async t =>
             {
                 // The count the poll saw is all recovered
-                if (remaining <= 0) return new RecoveryPage(0, 0);
+                if (left() <= 0) return new RecoveryPage(0, 0);
 
                 // Checked before anything is claimed: a listener with no room gets nothing. The drain only asks for a
                 // page when there was room a moment ago, so this is a listener that filled up in between
-                var pageSize = pageSizeFor(remaining);
+                var pageSize = pageSizeFor(left());
                 if (pageSize <= 0) return RecoveryPage.Halt(0, 0);
 
                 var (loaded, claimed) = lanes == null
@@ -100,10 +110,10 @@ internal static class DestinationRecovery
 
                 // By the page size, as before: the count the poll saw bounds the pass, and a row lost to another node
                 // is that node's to deliver
-                remaining -= pageSize;
+                if (remaining.HasValue) remaining -= pageSize;
 
                 return new RecoveryPage(pageSize, loaded);
-            }, int.MaxValue, settings.ScheduledJobPollingTime, room.Check, token)
+            }, settings.InboxRecoveryMaxPagesPerPass, settings.ScheduledJobPollingTime, room.Check, token)
             .ConfigureAwait(false);
 
         if (result.StoppedBy is RecoveryDrainStop.NoRoom or RecoveryDrainStop.Closed ||

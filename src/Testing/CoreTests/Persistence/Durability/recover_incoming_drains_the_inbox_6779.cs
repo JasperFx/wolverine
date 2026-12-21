@@ -94,6 +94,51 @@ public class recover_incoming_drains_the_inbox_6779
     }
 
     [Fact]
+    public async Task a_pass_takes_no_more_than_the_inbox_page_cap()
+    {
+        store(57);
+        theListener.HandlesEverythingAtOnce = true;
+        theSettings.InboxRecoveryMaxPagesPerPass = 2;
+
+        var result = await recoverAsync(57);
+
+        result.ShouldBe(new RecoveryDrainResult(2, PageSize * 2, RecoveryDrainStop.PageCap));
+        result.MayHaveMore.ShouldBeTrue();
+        theListener.Received.Count.ShouldBe(PageSize * 2);
+        theInbox.Count.ShouldBe(57 - PageSize * 2);
+    }
+
+    [Fact]
+    public async Task restoring_the_6x_defaults_brings_back_one_page_per_pass()
+    {
+        store(57);
+        theListener.HandlesEverythingAtOnce = true;
+        theSettings.V6DefaultsRestored = true;
+        theSettings.InboxRecoveryMaxPagesPerPass.ShouldBe(1);
+
+        var result = await recoverAsync(57);
+
+        result.StoppedBy.ShouldBe(RecoveryDrainStop.PageCap);
+        theListener.Received.Count.ShouldBe(PageSize);
+    }
+
+    [Fact]
+    public async Task with_no_count_from_the_poll_a_pass_goes_on_until_a_page_comes_back_short()
+    {
+        // RavenDB and CosmosDB do not count what is waiting
+        store(57);
+        theListener.HandlesEverythingAtOnce = true;
+
+        var result = await DestinationRecovery.RecoverIncomingAsync(theStore, theDestination, theListener, null,
+            remaining => RecoverIncomingMessagesCommand.PageSizeFor(theListener, remaining, theSettings), theSettings,
+            NullLogger.Instance, null, TestContext.Current.CancellationToken);
+
+        result.ShouldBe(new RecoveryDrainResult(6, 57, RecoveryDrainStop.ShortPage));
+        theListener.Received.Count.ShouldBe(57);
+        theInbox.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task a_listener_that_stays_full_gets_what_it_has_room_for_and_the_rest_waits_in_storage()
     {
         store(100);

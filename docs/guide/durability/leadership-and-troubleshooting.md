@@ -537,7 +537,10 @@ before it is handed over, so two nodes never send or run the same message. A pas
 comes back full, and stops at the first of these:
 
 * A page comes back short, so nothing is left
-* Outbox only: it has taken `opts.Durability.OutboxRecoveryMaxPagesPerPass` pages (default: 100)
+* It has taken `opts.Durability.OutboxRecoveryMaxPagesPerPass` pages for an outbox destination, or
+  `opts.Durability.InboxRecoveryMaxPagesPerPass` pages for a listener (default: 100 each). For a listener that only runs
+  on one node, a page is one sweep of as many messages as the listener has room for
+* Inbox only: it has recovered as many messages as the recovery poll counted for that listener
 * It has run for `ScheduledJobPollingTime`. That one setting is the time budget of the scheduled job poll, of each
   outbox recovery pass, and of each inbox recovery pass
 * It found no room for the next page, and none came before its time was up (see below)
@@ -576,10 +579,13 @@ using var host = await Host.CreateDefaultBuilder()
         // The default is 1,000. How many messages a sending agent may hold in
         // memory before outbox recovery waits for it to send some of them
         opts.Durability.OutboxRecoveryMaxInFlight = 5000;
+
+        // The default is 100 pages per pass for each listener's inbox recovery
+        opts.Durability.InboxRecoveryMaxPagesPerPass = 20;
     }).StartAsync();
 ```
 
-Calling `opts.RestoreV6Defaults()` brings back one outbox page per pass. This applies to every message store:
+Calling `opts.RestoreV6Defaults()` brings back one page per pass, for the outbox and the inbox alike. This applies to every message store:
 PostgreSQL, SQL Server, MySQL, Oracle, SQLite, Marten, Polecat, Fisher, EF Core, RavenDB and CosmosDB, and to the inbox
 recovery of listeners that only run on one node (`ListenerScope.Exclusive` and `PinnedToLeader`).
 

@@ -1047,6 +1047,25 @@ public class DurabilitySettings : IDescribeMyself
     private int? _outboxRecoveryMaxPagesPerPass;
 
     /// <summary>
+    ///     GH-6779. The most pages one pass of inbox recovery claims for a listener. For a listener that may run on any
+    ///     node, a page is <see cref="RecoveryBatchSize" /> incoming envelopes; for a listener that only runs on one node
+    ///     (<c>ListenerScope.Exclusive</c> or <c>PinnedToLeader</c>), a page is one sweep of as many as the listener has
+    ///     room for. A pass keeps taking pages while each one comes back full and the listener has room, waiting within
+    ///     <see cref="ScheduledJobPollingTime" /> for a full listener to work its queue down to
+    ///     <see cref="Wolverine.Transports.BufferingLimits.Restart" />.
+    ///
+    ///     <para>Default is 100. 1 is one page per pass, which <see cref="WolverineOptions.RestoreV6Defaults" /> puts
+    ///     back. A value set explicitly always wins.</para>
+    /// </summary>
+    public int InboxRecoveryMaxPagesPerPass
+    {
+        get => _inboxRecoveryMaxPagesPerPass ?? (V6DefaultsRestored ? 1 : 100);
+        set => _inboxRecoveryMaxPagesPerPass = value;
+    }
+
+    private int? _inboxRecoveryMaxPagesPerPass;
+
+    /// <summary>
     ///     GH-6779. How many envelopes a sending agent may hold in memory (waiting, batching or being sent, see
     ///     <see cref="Wolverine.Transports.Sending.ISendingQueueDepth" />) before outbox recovery stops claiming more of
     ///     that destination's outbox and waits for it to send what it has. Recovery claims a page only while the agent
@@ -1798,6 +1817,7 @@ public class DurabilitySettings : IDescribeMyself
         desc.AddValue(nameof(ScheduledJobMaxBatchesPerPoll), ScheduledJobMaxBatchesPerPoll);
         desc.AddValue(nameof(OutboxRecoveryMaxPagesPerPass), OutboxRecoveryMaxPagesPerPass);
         desc.AddValue(nameof(OutboxRecoveryMaxInFlight), OutboxRecoveryMaxInFlight);
+        desc.AddValue(nameof(InboxRecoveryMaxPagesPerPass), InboxRecoveryMaxPagesPerPass);
         desc.AddValue(nameof(HealthCheckPollingTime), HealthCheckPollingTime);
         desc.AddValue(nameof(TransientFailureRestartMaxBackoff), TransientFailureRestartMaxBackoff);
         desc.AddValue(nameof(StaleNodeTimeout), StaleNodeTimeout);
