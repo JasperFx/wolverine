@@ -1,7 +1,8 @@
 using Shouldly;
 using Wolverine.RDBMS;
+using Xunit;
 
-namespace PersistenceTests.Durability;
+namespace PostgresqlTests;
 
 /// <summary>
 ///     GH-6818. Inbox recovery parses each distinct destination of a page once, not once per row

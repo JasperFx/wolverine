@@ -527,6 +527,10 @@ internal partial class MySqlMessageStore : MessageDatabase<MySqlConnection>, ISa
     // GH-5022: the same clock as the inbox timestamp column default
     protected override string currentTimestampSql => "UTC_TIMESTAMP(6)";
 
+    // GH-6823
+    protected override string? databaseCutoffSql(TimeSpan age) =>
+        $"DATE_SUB(UTC_TIMESTAMP(6), INTERVAL {DatabaseClock.Microseconds(age)} MICROSECOND)";
+
     private string writePromotionSql(DbCommand command, IReadOnlyList<Envelope> envelopes)
     {
         return $"UPDATE {SchemaName}.{DatabaseConstants.IncomingTable} SET owner_id = @owner, status = '{EnvelopeStatus.Incoming}'{restartIncomingStaleClock} " +

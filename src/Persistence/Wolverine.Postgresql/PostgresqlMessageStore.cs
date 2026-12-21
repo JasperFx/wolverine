@@ -96,6 +96,10 @@ internal partial class PostgresqlMessageStore : MessageDatabase<NpgsqlConnection
     // GH-5022: the same clock as the inbox timestamp column default
     protected override string currentTimestampSql => "now()";
 
+    // GH-6823
+    protected override string? databaseCutoffSql(TimeSpan age) =>
+        $"(now() - interval '{DatabaseClock.Milliseconds(age)} milliseconds')";
+
 
     public PostgresqlMessageStore(DatabaseSettings databaseSettings, DurabilitySettings settings, NpgsqlDataSource dataSource,
         ILogger<PostgresqlMessageStore> logger, bool ownsDataSource = true) : this(databaseSettings, settings, GetPrimaryNpgsqlNodeIfPossible(dataSource), logger, Array.Empty<SagaTableDefinition>(), ownsDataSource)

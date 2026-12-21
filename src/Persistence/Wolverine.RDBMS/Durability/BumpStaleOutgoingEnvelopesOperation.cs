@@ -8,15 +8,16 @@ namespace Wolverine.RDBMS.Durability;
 
 internal class BumpStaleOutgoingEnvelopesOperation : IDatabaseOperation, IDoNotReturnData
 {
+    private readonly IMessageDatabase _database;
     private readonly DbObjectName _outgoingTable;
-    private readonly DurabilitySettings _durability;
-    private readonly DateTimeOffset _timestamp;
+    private readonly TimeSpan _staleTime;
 
-    public BumpStaleOutgoingEnvelopesOperation(DbObjectName outgoingTable, DurabilitySettings durability, DateTimeOffset utcNow)
+    // GH-6823: the cutoff is computed in SQL on the database's clock, the clock the timestamp column is written on
+    public BumpStaleOutgoingEnvelopesOperation(IMessageDatabase database, DurabilitySettings durability)
     {
-        _outgoingTable = outgoingTable;
-        _durability = durability;
-        _timestamp = utcNow.Subtract(_durability.OutboxStaleTime!.Value);
+        _database = database;
+        _outgoingTable = database.DbObjectNameFor(DatabaseConstants.OutgoingTable);
+        _staleTime = durability.OutboxStaleTime!.Value;
     }
 
     public string Description => "Bump stale or stuck outbox messages to be picked up by other nodes";
@@ -25,7 +26,7 @@ internal class BumpStaleOutgoingEnvelopesOperation : IDatabaseOperation, IDoNotR
     {
         builder.Append(
             $"update {_outgoingTable} set {DatabaseConstants.OwnerId} = 0 where {DatabaseConstants.OwnerId} != 0 and {DatabaseConstants.Timestamp} <= ");
-        builder.AppendParameter(_timestamp);
+        builder.AppendCutoff(_database, _staleTime);
         builder.Append(';');
     }
 

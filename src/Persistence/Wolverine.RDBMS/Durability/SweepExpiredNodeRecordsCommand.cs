@@ -19,6 +19,17 @@ public interface ISweepExpiredNodeRecords
     /// Delete every node record older than <paramref name="cutoff"/>
     /// </summary>
     Task DeleteExpiredNodeRecordsAsync(DateTimeOffset cutoff, CancellationToken token);
+
+    /// <summary>
+    /// GH-6823. Delete every node record more than <paramref name="age"/> old by the database's own clock, the clock
+    /// <c>wolverine_node_records.timestamp</c> is written on. An implementation that does not override this falls
+    /// back to a wall-clock cutoff
+    /// </summary>
+    Task DeleteNodeRecordsOlderThanAsync(TimeSpan age, CancellationToken token)
+    {
+        // wall clock: the fallback for an implementation that cannot compute the cutoff on its database's clock
+        return DeleteExpiredNodeRecordsAsync(DateTimeOffset.UtcNow.Subtract(age), token);
+    }
 }
 
 /// <summary>
@@ -43,12 +54,12 @@ internal class SweepExpiredNodeRecordsCommand : IAgentCommand
 
     public async Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken)
     {
-        // wall clock: wolverine_node_records.timestamp is written by the database clock (the column default)
-        var cutoff = DateTimeOffset.UtcNow.Subtract(_settings.NodeEventRecordExpirationTime);
+        // GH-6823: by the database's clock, which writes wolverine_node_records.timestamp (the column default)
+        var age = _settings.NodeEventRecordExpirationTime;
 
         try
         {
-            await _sweep.DeleteExpiredNodeRecordsAsync(cutoff, cancellationToken);
+            await _sweep.DeleteNodeRecordsOlderThanAsync(age, cancellationToken);
         }
         catch (Exception e) when (_database.IsCancelledBy(e, cancellationToken))
         {
@@ -56,8 +67,8 @@ internal class SweepExpiredNodeRecordsCommand : IAgentCommand
         }
         catch (Exception e)
         {
-            _logger.LogError(e, "Error trying to delete node records older than {Cutoff} in database {Database}",
-                cutoff, _database.Name);
+            _logger.LogError(e, "Error trying to delete node records older than {Age} in database {Database}",
+                age, _database.Name);
         }
 
         return AgentCommands.Empty;

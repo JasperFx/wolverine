@@ -36,8 +36,9 @@ internal class DurabilityPassRunner
         _logger = runtime.LoggerFactory.CreateLogger<DurabilityPassRunner>();
     }
 
-    // wall clock: bounds a pass by real time (the serverless invocation's budget) and the stale-time cutoffs, which compare
-    // with inbox/outbox timestamps the databases write on their own clocks. Due and expiry checks use ScheduledNow (GH-6821)
+    // wall clock: bounds a pass by real time (the serverless invocation's budget) and the stale-time cutoffs of the stores
+    // that compare on the application's side (the relational stores compute theirs in SQL on the database's clock,
+    // GH-6823). Due and expiry checks use ScheduledNow (GH-6821)
     internal Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.UtcNow;
 
     /// <summary>

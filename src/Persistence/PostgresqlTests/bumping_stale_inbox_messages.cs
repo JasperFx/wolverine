@@ -95,8 +95,8 @@ public class bumping_stale_inbox_messages : IAsyncLifetime
         var envelopesBefore = await messageStore.Admin.AllIncomingAsync();
         envelopesBefore.Count(x => x.OwnerId == 0).ShouldBe(0);
 
-        var operation = new BumpStaleIncomingEnvelopesOperation(
-            new DbObjectName("stale_outbox", DatabaseConstants.IncomingTable), theHost.GetRuntime().Options.Durability, DateTimeOffset.UtcNow);
+        var operation = new BumpStaleIncomingEnvelopesOperation((IMessageDatabase)messageStore,
+            theHost.GetRuntime().Options.Durability);
         
         var batch = new DatabaseOperationBatch((IMessageDatabase)messageStore, [operation]);
         await theHost.InvokeAsync(batch);

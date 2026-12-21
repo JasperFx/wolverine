@@ -71,7 +71,7 @@ public class Bug_6142_owner_releases_deadlock_with_mark_as_handled : IAsyncLifet
 
     [Fact]
     public Task the_stale_inbox_sweep() => assertNoDeadlocksAsync(token =>
-        StaleInboxSweep.Build(theDatabase, theRuntime.Options.Durability, DateTimeOffset.UtcNow)
+        StaleInboxSweep.Build(theDatabase, theRuntime.Options.Durability)
             .ExecuteAsync(theRuntime, token));
 
     [Fact]

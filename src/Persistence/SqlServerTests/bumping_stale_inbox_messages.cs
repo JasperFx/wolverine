@@ -102,7 +102,7 @@ public class bumping_stale_inbox_messages : IAsyncLifetime
 
         // GH-6142: on SQL Server the sweep reads the stale rows, then releases them by key
         await theHost.InvokeAsync(StaleInboxSweep.Build((IMessageDatabase)messageStore,
-            theHost.GetRuntime().Options.Durability, DateTimeOffset.UtcNow));
+            theHost.GetRuntime().Options.Durability));
 
         var envelopesAfter = await messageStore.Admin.AllIncomingAsync();
         envelopesAfter.Count(x => x.OwnerId == 0).ShouldBe(3);

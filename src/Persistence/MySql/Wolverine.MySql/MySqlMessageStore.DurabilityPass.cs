@@ -150,7 +150,8 @@ internal partial class MySqlMessageStore : IMessageStoreWithDurabilityPass, ISta
         if (staleBefore.HasValue && Durability.OutboxStaleTime.HasValue)
         {
             builder.Append($" AND {DatabaseConstants.Timestamp} <= ");
-            builder.AppendParameter(staleBefore.Value);
+            // GH-6823: on the database's clock, which writes the timestamp column. staleBefore only says to apply the stale time
+            builder.AppendCutoff(this, Durability.OutboxStaleTime.Value);
         }
 
         writeExcluded(builder, excluded);
@@ -221,7 +222,8 @@ internal partial class MySqlMessageStore : IMessageStoreWithDurabilityPass, ISta
         {
             builder.Append(
                 $" AND ({DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} OR {DatabaseConstants.Timestamp} <= ");
-            builder.AppendParameter(staleBefore.Value);
+            // GH-6823: on the database's clock, which writes the timestamp column. staleBefore only says to apply the stale time
+            builder.AppendCutoff(this, Durability.InboxStaleTime.Value);
             builder.Append(")");
         }
         else

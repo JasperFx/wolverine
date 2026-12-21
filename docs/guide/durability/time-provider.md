@@ -55,12 +55,32 @@ these, so they stay on real time:
   either.
 * **Receipt and liveness stamps**: `Envelope.ReceivedAt` (broker lease extension and receive-dwell tracing are measured
   against it), listener and sender activity times, and the idle-sender cleanup that reads them.
-* **Stale inbox/outbox recovery**: the incoming and outgoing tables' `timestamp` columns are written by the database's
-  own clock, so the stale-time cutoffs that compare with them stay on the real clock. The node event record retention
-  sweep stays on the real clock for the same reason.
 * **Times another system reads on its own clock**: node-to-node control message TTLs, SQS queue `last-active` tags,
   RabbitMQ credential refresh, Pulsar's broker-side deliver-at for its own retry tiers, Kafka's retry-tier comparison
   with the broker's record timestamp, and claim check payload ages.
+
+## What the database's own clock decides <Badge type="tip" text="7.3" />
+
+The relational stores (PostgreSQL, SQL Server, MySQL, Oracle and SQLite) write the incoming and outgoing tables'
+`timestamp` columns on the database server's clock: the column default, and the restart of a row's stale clock when a
+node claims it or still holds it. `wolverine_node_records.timestamp` is a database default too. One clock shared by
+every node is the right reference for "has this row been stuck too long".
+
+So the cutoffs compared with those columns are computed in SQL on that same clock, and no cutoff time is sent from the
+application:
+
+| Cutoff | Setting | SQL, roughly |
+|---|---|---|
+| Stale inbox rows released by the durability agent, and recovered by a `ServerlessWithOutbox` durability pass | `InboxStaleTime` | `timestamp <= now() - InboxStaleTime` |
+| Stale outbox rows released by the durability agent, and recovered by a durability pass | `OutboxStaleTime` | `timestamp <= now() - OutboxStaleTime` |
+| Node event record retention | `NodeEventRecordExpirationTime` | `timestamp < now() - NodeEventRecordExpirationTime` |
+
+"now()" is each database's own form: `now()` on PostgreSQL, `GETUTCDATE()` on SQL Server, `UTC_TIMESTAMP(6)` on MySQL,
+`SYSTIMESTAMP AT TIME ZONE 'UTC'` on Oracle and `datetime('now')` on SQLite. An application host whose clock disagrees
+with the database server, or a test on a `FakeTimeProvider`, no longer makes a row look stale too early or too late.
+To age a row in a test, move its `timestamp` back on the database's clock rather than moving the application's clock.
+
+RavenDb and Cosmos DB write those times from the application, and still compare them on the application's side.
 
 Every read of the real clock in Wolverine's own packages carries a comment that says why. A test
 (`every_clock_read_goes_through_the_time_provider_6821`) fails the build when a new one doesn't have one.

@@ -23,15 +23,11 @@ internal static class StaleOutboxSweep
     ///     The sweep as a command of its own, whichever form the database uses. The durability agent adds the batch
     ///     form to its recovery batch instead; this is for running the sweep alone
     /// </summary>
-    public static IAgentCommand Build(IMessageDatabase database, DurabilitySettings durability, DateTimeOffset utcNow)
+    public static IAgentCommand Build(IMessageDatabase database, DurabilitySettings durability)
     {
         return RunsOnItsOwn(database)
-            ? new ReleaseStaleOutgoingEnvelopesCommand(database, durability, utcNow)
-            : new DatabaseOperationBatch(database,
-            [
-                new BumpStaleOutgoingEnvelopesOperation(database.DbObjectNameFor(DatabaseConstants.OutgoingTable),
-                    durability, utcNow)
-            ]);
+            ? new ReleaseStaleOutgoingEnvelopesCommand(database, durability)
+            : new DatabaseOperationBatch(database, [new BumpStaleOutgoingEnvelopesOperation(database, durability)]);
     }
 }
 
@@ -45,22 +41,28 @@ internal static class StaleOutboxSweep
 internal class ReleaseStaleOutgoingEnvelopesCommand : IAgentCommand
 {
     private readonly IMessageDatabase _database;
-    private readonly DateTimeOffset _timestamp;
+    private readonly TimeSpan _staleTime;
 
-    public ReleaseStaleOutgoingEnvelopesCommand(IMessageDatabase database, DurabilitySettings durability,
-        DateTimeOffset utcNow)
+    public ReleaseStaleOutgoingEnvelopesCommand(IMessageDatabase database, DurabilitySettings durability)
     {
         _database = database;
-        _timestamp = utcNow.Subtract(durability.OutboxStaleTime!.Value);
+        _staleTime = durability.OutboxStaleTime!.Value;
     }
 
     public async Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken)
     {
         // Same rows as BumpStaleOutgoingEnvelopesOperation
+        // GH-6823: on the database's clock, the clock the timestamp column is written on
+        var cutoff = DatabaseClock.CutoffSql(_database, _staleTime) ?? "@stale";
         var release = new OwnershipRelease(_database.DbObjectNameFor(DatabaseConstants.OutgoingTable).ToString(),
                 false,
-                $"{DatabaseConstants.OwnerId} != 0 and {DatabaseConstants.Timestamp} <= @stale")
-            .With("stale", _timestamp);
+                $"{DatabaseConstants.OwnerId} != 0 and {DatabaseConstants.Timestamp} <= {cutoff}");
+
+        if (cutoff == "@stale")
+        {
+            // wall clock: a store that cannot compute the cutoff on its database's clock compares with real time
+            release.With("stale", DateTimeOffset.UtcNow.Subtract(_staleTime));
+        }
 
         await ((IReleaseOwnershipByKey)_database).ReleaseOwnershipByKeyAsync(release, cancellationToken);
 

@@ -8,15 +8,16 @@ namespace Wolverine.RDBMS.Durability;
 
 internal class BumpStaleIncomingEnvelopesOperation : IDatabaseOperation, IDoNotReturnData
 {
+    private readonly IMessageDatabase _database;
     private readonly DbObjectName _incomingTable;
-    private readonly DurabilitySettings _durability;
-    private readonly DateTimeOffset _timestamp;
+    private readonly TimeSpan _staleTime;
 
-    public BumpStaleIncomingEnvelopesOperation(DbObjectName incomingTable, DurabilitySettings durability, DateTimeOffset utcNow)
+    // GH-6823: the cutoff is computed in SQL on the database's clock, the clock the timestamp column is written on
+    public BumpStaleIncomingEnvelopesOperation(IMessageDatabase database, DurabilitySettings durability)
     {
-        _incomingTable = incomingTable;
-        _durability = durability;
-        _timestamp = utcNow.Subtract(_durability.InboxStaleTime!.Value);
+        _database = database;
+        _incomingTable = database.DbObjectNameFor(DatabaseConstants.IncomingTable);
+        _staleTime = durability.InboxStaleTime!.Value;
     }
 
     public string Description => "Bump stale or stuck inbox messages to be picked up by other nodes";
@@ -27,7 +28,7 @@ internal class BumpStaleIncomingEnvelopesOperation : IDatabaseOperation, IDoNotR
         // is not due yet, and the scheduled-job poll claims it -- restarting its clock -- when it is.
         builder.Append(
             $"update {_incomingTable} set {DatabaseConstants.OwnerId} = 0 where {DatabaseConstants.OwnerId} != 0 and {DatabaseConstants.Status} = '{EnvelopeStatus.Incoming}' and {DatabaseConstants.Timestamp} <= ");
-        builder.AppendParameter(_timestamp);
+        builder.AppendCutoff(_database, _staleTime);
         builder.Append(';');
     }
 

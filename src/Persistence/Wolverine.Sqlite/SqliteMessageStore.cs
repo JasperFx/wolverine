@@ -619,6 +619,10 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
     // GH-5022: the same clock as the inbox timestamp column default
     protected override string currentTimestampSql => "datetime('now')";
 
+    // GH-6823. The same 'YYYY-MM-DD HH:MM:SS' text datetime('now') writes, so the comparison is like for like
+    protected override string? databaseCutoffSql(TimeSpan age) =>
+        $"datetime('now', '-{DatabaseClock.Seconds(age)} seconds')";
+
     private string writePromotionSql(DbCommand command, string tableName, IReadOnlyList<Envelope> envelopes)
     {
         var matchesById = Durability.MessageIdentity == MessageIdentity.IdOnly;

@@ -67,7 +67,7 @@ public class Bug_6142_owner_releases_deadlock_with_mark_as_handled : IAsyncLifet
 
     [Fact]
     public Task the_stale_inbox_sweep() => assertNoDeadlocksAsync(token =>
-        StaleInboxSweep.Build(theDatabase, theRuntime.Options.Durability, DateTimeOffset.UtcNow)
+        StaleInboxSweep.Build(theDatabase, theRuntime.Options.Durability)
             .ExecuteAsync(theRuntime, token));
 
     [Fact]
@@ -155,7 +155,7 @@ public class Bug_6142_owner_releases_deadlock_with_mark_as_handled : IAsyncLifet
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
         var deadlocks = 0;
         var releasing = releaseUntilStoppedAsync(token =>
-                StaleInboxSweep.Build(theDatabase, theRuntime.Options.Durability, DateTimeOffset.UtcNow)
+                StaleInboxSweep.Build(theDatabase, theRuntime.Options.Durability)
                     .ExecuteAsync(theRuntime, token),
             stop.Token, () => Interlocked.Increment(ref deadlocks));
 

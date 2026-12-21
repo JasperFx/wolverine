@@ -238,7 +238,8 @@ internal partial class PostgresqlMessageStore : IMessageStoreWithDurabilityPass,
         if (staleBefore.HasValue && Durability.OutboxStaleTime.HasValue)
         {
             builder.Append($" and {DatabaseConstants.Timestamp} <= ");
-            builder.AppendParameter(staleBefore.Value);
+            // GH-6823: on the database's clock, which writes the timestamp column. staleBefore only says to apply the stale time
+            builder.AppendCutoff(this, Durability.OutboxStaleTime.Value);
         }
 
         if (excluded.Length > 0)
@@ -314,7 +315,8 @@ internal partial class PostgresqlMessageStore : IMessageStoreWithDurabilityPass,
         {
             builder.Append(
                 $" and ({DatabaseConstants.OwnerId} = {TransportConstants.AnyNode} or {DatabaseConstants.Timestamp} <= ");
-            builder.AppendParameter(staleBefore.Value);
+            // GH-6823: on the database's clock, which writes the timestamp column. staleBefore only says to apply the stale time
+            builder.AppendCutoff(this, Durability.InboxStaleTime.Value);
             builder.Append(")");
         }
         else
