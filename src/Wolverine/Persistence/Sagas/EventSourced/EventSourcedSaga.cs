@@ -88,6 +88,73 @@ public abstract class EventSourcedSaga : CompensatingSaga
 
     /// <summary>GH-6731. Wolverine's own event: the saga was started as the child of another saga.</summary>
     public void Apply(SagaParentLinked e) => SagaLinkEvents.Apply(this, e);
+
+    /// <summary>
+    /// GH-6842. Apply <paramref name="e" /> to this saga if it is one of Wolverine's own events (<see cref="SagaCompleted" />,
+    /// JasperFx.Events' <see cref="Archived" />, the compensation, undo stack, timeout and child saga events), and say
+    /// whether it was.
+    /// </summary>
+    /// <remarks>
+    /// You only need this when a projection that overrides <c>Evolve</c> folds the saga, which is how an F# application
+    /// writes one: without the C# source generator, the inherited <c>Apply</c> methods above are not dispatched for you,
+    /// so the override hands every event to this method first. A C# saga with <c>Apply</c> methods or its own
+    /// <c>Evolve</c> never calls it.
+    /// </remarks>
+    /// <returns>True if the event was one of Wolverine's own and has been applied</returns>
+    public bool ApplyWolverineEvent(IEvent e)
+    {
+        switch (e)
+        {
+            case IEvent<SagaCompleted> completed:
+                Apply(completed);
+                return true;
+            case IEvent<Archived> archived:
+                Apply(archived);
+                return true;
+            case IEvent<SagaCompensating> compensating:
+                Apply(compensating);
+                return true;
+            case IEvent<SagaCompensated> compensated:
+                Apply(compensated);
+                return true;
+            case IEvent<SagaCompensationFailed> failed:
+                Apply(failed);
+                return true;
+            case IEvent<SagaUndoPushed> pushed:
+                Apply(pushed);
+                return true;
+            case IEvent<SagaUndoConfirmed> confirmed:
+                Apply(confirmed);
+                return true;
+            case IEvent<SagaUndoSent> sent:
+                Apply(sent);
+                return true;
+            case IEvent<SagaUndoCompleted> undone:
+                Apply(undone);
+                return true;
+            case IEvent<SagaUndoFailed> undoFailed:
+                Apply(undoFailed);
+                return true;
+        }
+
+        switch (e.Data)
+        {
+            case SagaTimeoutScheduled scheduled:
+                Apply(scheduled);
+                return true;
+            case SagaChildStarted childStarted:
+                Apply(childStarted);
+                return true;
+            case SagaChildFinished childFinished:
+                Apply(childFinished);
+                return true;
+            case SagaParentLinked parentLinked:
+                Apply(parentLinked);
+                return true;
+            default:
+                return false;
+        }
+    }
 }
 
 /// <summary>

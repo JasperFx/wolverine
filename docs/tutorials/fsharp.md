@@ -384,6 +384,7 @@ of these from F#, but you spell them differently:
 | `Create`, `Apply` and `ShouldDelete` methods on an aggregate or a snapshot, which the C#-only JasperFx.Events source generator dispatches | A projection class that overrides `Evolve`, registered explicitly (see [Marten event sourcing](#marten-event-sourcing)) |
 | `record OrderTimeout(Guid Id) : TimeoutMessage(1.Minutes())` | An F# record can't inherit, and `TimeoutMessage` is an abstract C# record, so a class that inherits it also implements its clone method: `override this.``<Clone>$``() = OrderTimeout(id) :> TimeoutMessage` |
 | `session.Insert(document)` or `session.Update(document)` on a Marten `IDocumentSession` | `session.Insert<Todo>([| document |])`, or `session.Store(document)`. F# binds the single-document `Insert<T>(T)` of JasperFx's store-agnostic interface, which Marten doesn't implement, so it compiles and then throws `NotSupportedException` |
+| An `EventSourcedSaga` with `Apply` methods, which the same C#-only source generator dispatches | A projection that overrides `Evolve` and hands each event to `ApplyWolverineEvent` first (7.3, JasperFx.Events 3.34.0 or later), registered `Inline` or `Live`. See [Writing the saga in F#](/guide/durability/event-sourced-sagas#writing-the-saga-in-f) |
 | A nullable annotation such as `[Entity] Todo? todo` to make a load optional | `[<Entity(Required = false)>] todo: Todo`, then check `isNull (box todo)` |
 
 A few other things to know:
@@ -425,9 +426,6 @@ type ImportProductsHandler =
 
 These still have no F# code generation, so an F# application can't use them on pre-generated code:
 
-* **Event-sourced sagas**: an F# `EventSourcedSaga` can't be folded. Without the C# source generator, Wolverine's own
-  snapshot registration for the saga fails at startup, and a projection with an `Evolve` override is refused because
-  the base type has `Apply` methods ([GH-6842](https://github.com/JasperFx/wolverine/issues/6842))
 * **`IAsyncEnumerable<T>` returns** from an aggregate handler, and **C# `union` response types**: F# has no
   `IAsyncEnumerable` builder without a library like FSharp.Control.TaskSeq, and an F# discriminated union is not a
   C# union. Neither has been tried in F#
