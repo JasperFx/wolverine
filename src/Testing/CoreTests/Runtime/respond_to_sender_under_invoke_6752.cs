@@ -16,6 +16,9 @@ public class respond_to_sender_under_invoke_6752 : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
+        // Static state: a sibling test that debits an account leaves this true
+        AccountCommand6752Handler.Debited = false;
+
         _host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
