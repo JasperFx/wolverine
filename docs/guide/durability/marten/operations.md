@@ -388,6 +388,10 @@ public void Handle(AddUser command)
 }
 ```
 
+<Badge type="tip" text="7.3" /> Each has a non-generic form that takes the document type as an argument, for F#, which
+can't apply a generic attribute: `[DocumentExists(typeof(User))]` and `[DocumentDoesNotExist(typeof(User), nameof(AddUser.UserId))]`
+in C#, or `[<DocumentExists(typeof<User>)>]` in F#. They behave exactly like the generic attributes.
+
 The identity property is resolved from the message/request type by convention:
 1. If a property name is specified explicitly in the attribute constructor, that is used
 2. Otherwise, Wolverine looks for a property named `{DocumentTypeName}Id` (e.g., `UserId` for `User`)
