@@ -225,6 +225,14 @@ using var host = await Host.CreateDefaultBuilder()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/CoreTests/Runtime/Samples/error_handling.cs#L116-L126' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_pause_when_system_is_unusable' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+::: warning
+`AndPauseProcessing()` pauses the listener the failed message came from: a listener on a message broker, or a
+**durable** local queue. A local queue that isn't durable can't pause. The message still gets the rest of its policy
+(the requeue above), but the queue keeps processing. Wolverine logs a warning at startup that names the local queues
+that won't pause. Add `UseDurableInbox()` to a local queue that should, or `opts.Policies.UseDurableLocalQueues()`
+for all of them.
+:::
+
 ### Observing the pause <Badge type="tip" text="7.0" />
 
 When `AndPauseProcessing()` (or a rate limit) pauses a listener, Wolverine tells `IWolverineObserver.ListenerPaused(endpoint, pauseTime, exception)`

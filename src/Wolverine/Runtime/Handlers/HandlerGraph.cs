@@ -1341,6 +1341,12 @@ public partial class HandlerGraph : ICodeFileCollectionWithServices, IWithFailur
         => Failures.AnyRequeuePolicies() || EveryChain().Any(x => x.Failures.AnyRequeuePolicies());
 
     /// <summary>
+    /// Does any error policy, global or on one chain, pause the listener with AndPauseProcessing()?
+    /// </summary>
+    internal bool AnyPausePolicies()
+        => Failures.AnyPausePolicies() || EveryChain().Any(x => x.Failures.AnyPausePolicies());
+
+    /// <summary>
     /// Every handler chain in the graph, one per (message type, handler type). The same list as <see cref="Chains"/>
     /// </summary>
     public IEnumerable<HandlerChain> AllChains() => Chains;

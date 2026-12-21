@@ -1163,7 +1163,8 @@ public partial class WolverineRuntime
         // GH-5133: through every chain, so a requeue policy on a Separated handler's own chain counts too.
         var requeuePoliciesConfigured = Handlers.AnyRequeuePolicies();
 
-        ListenerConfigurationValidator.AssertValid(listeners, Logger, requeuePoliciesConfigured);
+        ListenerConfigurationValidator.AssertValid(listeners, Logger, requeuePoliciesConfigured,
+            Handlers.AnyPausePolicies());
 
         // GH-5139. Needs the compiled endpoints above, because endpoint policies are what settle the durable mode.
         // A warning rather than a startup failure: the envelope ids only collide when the BROKER copies one message

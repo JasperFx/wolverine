@@ -116,6 +116,16 @@ public class FailureRule : IEnumerable<FailureSlot>
                || InfiniteSource is RequeueContinuation;
     }
 
+    /// <summary>
+    /// Does this rule pause the listener at any attempt? AndPauseProcessing() puts a
+    /// <see cref="PauseListenerContinuation" /> at the top of a slot.
+    /// </summary>
+    internal bool AnyPauseContinuations()
+    {
+        return _slots.Any(slot => slot.Sources.Any(x => x is PauseListenerContinuation))
+               || InfiniteSource is PauseListenerContinuation;
+    }
+
     public FailureSlot AddSlot(IContinuationSource source)
     {
         var attempt = _slots.Count + 1;
