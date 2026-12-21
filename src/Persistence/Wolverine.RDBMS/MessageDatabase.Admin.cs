@@ -265,6 +265,28 @@ public abstract partial class MessageDatabase<T>
             .ExecuteNonQueryAsync(_cancellation);
     }
 
+    /// <summary>
+    /// GH-6863. The outgoing half of <see cref="ReleaseAllOwnershipAsync(int)" />, for a node that was ejected while it
+    /// was still alive and has just dropped the outgoing envelopes it held in memory
+    /// </summary>
+    async Task IReleaseOutgoingOwnership.ReleaseOutgoingOwnershipAsync(int ownerId)
+    {
+        const string predicate = "owner_id = @id and owner_id <> 0";
+
+        if (releasesOwnershipByKey)
+        {
+            await ((IReleaseOwnershipByKey)this).ReleaseOwnershipByKeyAsync(
+                new OwnershipRelease(QuotedTableNameFor(DatabaseConstants.OutgoingTable), false, predicate).With("id", ownerId),
+                _cancellation);
+            return;
+        }
+
+        await CreateCommand(
+                $"update {QuotedTableNameFor(DatabaseConstants.OutgoingTable)} set owner_id = 0 where {predicate}")
+            .With("id", ownerId)
+            .ExecuteNonQueryAsync(_cancellation);
+    }
+
     public async Task CheckConnectivityAsync(CancellationToken token)
     {
         await using var conn = await DataSource.OpenConnectionAsync(token);

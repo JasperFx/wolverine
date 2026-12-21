@@ -94,11 +94,13 @@ public class SimpleValidationContinuationPolicy : IContinuationStrategy
 /// Frame that generates validation code for message handlers.
 /// Logs validation messages and returns if any are found.
 /// </summary>
-internal class SimpleValidationHandlerFrame : SyncFrame
+internal class SimpleValidationHandlerFrame : SyncFrame, IMiddlewareStopFrame
 {
     private readonly int _index;
     private readonly Variable _variable;
     private Variable? _logger;
+
+    Variable IMiddlewareStopFrame.StopVariable => _variable;
 
     // GH-4714: numbered per CHAIN rather than from a process-wide static, so this chain's generated code
     // depends only on this chain. Index 0 keeps the bare name.

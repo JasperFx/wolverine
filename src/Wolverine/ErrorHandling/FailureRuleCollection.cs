@@ -59,6 +59,11 @@ public class FailureRuleCollection : IEnumerable<FailureRule>
         return MaximumAttempts.HasValue || _rules.Any(x => x.AnyRequeueContinuations());
     }
 
+    internal bool AnyPausePolicies()
+    {
+        return _rules.Any(x => x.AnyPauseContinuations());
+    }
+
     /// <summary>
     /// GH-5556. What a chain does in place of moving the message to the error queue once its retries are used up:
     /// a saga's compensation. Set on the combined rules of one chain only, never on the global rules

@@ -8,7 +8,7 @@ using Wolverine.Persistence.Durability;
 
 namespace Wolverine.RavenDb.Internals;
 
-public partial class RavenDbMessageStore : IMessageStoreAdmin
+public partial class RavenDbMessageStore : IMessageStoreAdmin, IReleaseOutgoingOwnership
 {
     public async Task DeleteAllHandledAsync()
     {
@@ -183,6 +183,26 @@ update
             WaitForNonStaleResultsTimeout = 10.Seconds()
         }));
         await op2.WaitForCompletionAsync();
+    }
+
+    // GH-6863. The outgoing half of ReleaseAllOwnershipAsync(int), for a node that was ejected while it was still alive
+    async Task IReleaseOutgoingOwnership.ReleaseOutgoingOwnershipAsync(int ownerId)
+    {
+        var command = $@"
+from OutgoingMessages as m
+where m.OwnerId = {ownerId}
+update
+{{
+    m.OwnerId = 0
+}}";
+
+        var op = await _store.Operations.SendAsync(new PatchByQueryOperation(new IndexQuery
+        {
+            Query = command,
+            WaitForNonStaleResults = true,
+            WaitForNonStaleResultsTimeout = 10.Seconds()
+        }));
+        await op.WaitForCompletionAsync();
     }
 
     public async Task CheckConnectivityAsync(CancellationToken token)
