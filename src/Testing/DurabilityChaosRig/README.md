@@ -189,6 +189,37 @@ exit code is 0 for a clean run, 1 for duplicates, losses or rows left behind, an
 For a before/after pair, build two worktrees independently, each with this rig code, and interleave the runs:
 `recover-bench.sh` does that. It is the same in every worktree, so only the product code differs.
 
+### Ledger
+
+**2026-12-20, GH-6779 (#6812).** PostgreSQL (compose, 5433), one Solo node, default timings (`ScheduledJobPollingTime`
+5 s, `RecoveryBatchSize` 100), one M-series laptop. `main` is origin/main at f7fc72869 plus this rig; `branch` is #6812
+at 795ae4f50; `pr6768` is #6768's head plus this rig. Two independently built worktrees per comparison, interleaved,
+3 pairs per cell, medians with the range. Every completed run was clean (no duplicates, nothing lost, nothing left).
+"Timed out" runs report the rate up to the cap.
+
+| Cell | main msg/s | branch msg/s |
+|---|---|---|
+| outbox 10k, batched sender | 21.7 (timed out at 60 s) | 33,835 (32,663-39,149) |
+| outbox 100k, batched sender | 20.9 (timed out at 120 s) | 2,215 (2,214-2,215), 45 s |
+| outbox 10k, inline sender | 21.7 (timed out at 60 s) | 3,149 (1,944-3,212) |
+| outbox 20k, destination at 500 msg/s | 21.2 (timed out at 90 s) | 495 (495-495) |
+| inbox 10k, 0 ms handler | 1,902 (1,890-1,924) | 11,851 (11,684-11,879) |
+| inbox 100k, 0 ms handler | 7,098 (6,950-7,178) | 10,656 (10,254-11,520) |
+| inbox 10k, 20 ms handler, 10 parallel | 215 (215-215) | 454 (453-455) |
+| inbox 100k, 20 ms handler, 10 parallel | 204 (202-206, timed out at 300 s) | 452 (446-453), 221 s |
+
+The outbox 100k cell runs at the default page cap's ceiling: 100 pages of 100 per pass. The inbox 20 ms cells run at
+the handlers' capacity on the branch (10 × 50 msg/s = 500) and at about one buffer (1,000) per 5 s poll on main, which
+is H1 of #6789. The listener's queue never went above its `BufferingLimits.Maximum` of 1,000 on either build.
+
+Memory against a slow destination (outbox 20k, `BatchedSender` destination taking 500 msg/s):
+
+| Build | msg/s | peak envelopes held by the node (claimed, not yet sent) | peak `QueueDepth` |
+|---|---|---|---|
+| pr6768 | 493 (490-496) | 17,400 | n/a |
+| branch | 495 (493-496) | 1,000 | 1,000 |
+| main | 21.2 | 100 | n/a |
+
 ## Containers
 
 The rig connects through `src/Servers.cs`, so it uses Wolverine's own `docker compose` services.
