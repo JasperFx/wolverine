@@ -33,54 +33,34 @@ namespace Wolverine.Http.Tests;
 /// GH-4742. [DeduplicatedWithResponse] on the PostgreSQL message store, with no persistence provider. Only
 /// EnableDeduplicatedResponses is on: the feature needs nothing from [Deduplicated].
 /// </summary>
-public class deduplicated_with_response : IAsyncLifetime
+public class deduplicated_with_response : IClassFixture<DeduplicatedWithResponseHost>, IAsyncLifetime
 {
-    private const string SchemaName = "http_deduplicated_response";
+    internal const string SchemaName = "http_deduplicated_response";
 
-    private IAlbaHost theHost = null!;
+    // GH-6858. One host for the class, and the state each test used to get from a new host reset before each test
+    private readonly IAlbaHost theHost;
+
+    public deduplicated_with_response(DeduplicatedWithResponseHost fixture)
+    {
+        theHost = fixture.Host;
+    }
 
     public async ValueTask InitializeAsync()
     {
-        var builder = WebApplication.CreateBuilder([]);
-
-        builder.Host.UseWolverine(opts =>
-        {
-            opts.Durability.Mode = DurabilityMode.Solo;
-            opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, SchemaName);
-            opts.Durability.EnableDeduplicatedResponses = true;
-            opts.Durability.DeduplicationWindow = 1.Hours();
-
-            opts.Discovery.DisableConventionalDiscovery();
-
-            // The application assembly is cached process-wide; include this one explicitly.
-            opts.Discovery.IncludeAssembly(typeof(deduplicated_with_response).Assembly);
-
-            // The endpoint's cascaded DeduplicatedOrderPlaced needs a routed handler, or it is only ever
-            // recorded as NoRoutes and a_replay_does_not_re_send... could not tell a send from a no-op.
-            opts.Discovery.IncludeType<DeduplicatedOrderPlacedHandler>();
-        });
-
-        builder.Services.AddWolverineHttp();
-
-        // No tenant id detection, deliberately -- see a_tenant_scope_needs_tenant_detection.
-        theHost = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
-        {
-            opts.AddResourceWriterPolicy<CustomAnswerWriterPolicy>();
-            opts.CustomizeHttpEndpointDiscovery(q =>
-                q.Excludes.WithCondition("Not a [DeduplicatedWithResponse] test endpoint",
-                    type => type != typeof(DeduplicatedResponseEndpoints) && type != typeof(EarlyExitDeduplicatedResponseEndpoint)
-                            && type != typeof(MissingResourceDeduplicatedEndpoint)
-                            && type != typeof(UploadDeduplicatedResponseEndpoints)));
-        }));
-
         await ((IHost)theHost).ResetResourceState();
 
         DeduplicatedResponseEndpoints.Reset();
+
+        // Two tests change how a replay is marked
+        var defaults = new WolverineHttpOptions();
+        var options = theHost.Services.GetRequiredService<WolverineHttpOptions>();
+        options.DeduplicatedReplayHeaderName = defaults.DeduplicatedReplayHeaderName;
+        options.MarkDeduplicatedReplays = defaults.MarkDeduplicatedReplays;
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        await theHost.DisposeAsync();
+        return ValueTask.CompletedTask;
     }
 
     [Fact]
@@ -897,6 +877,53 @@ public class deduplicated_with_response : IAsyncLifetime
         (await reader.ReadAsync(token)).ShouldBeTrue();
 
         return await reader.GetFieldValueAsync<T>(0, token);
+    }
+}
+
+/// <summary>GH-6858. The host of <see cref="deduplicated_with_response" />, built once for the class</summary>
+public class DeduplicatedWithResponseHost : IAsyncLifetime
+{
+    public IAlbaHost Host { get; private set; } = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        var builder = WebApplication.CreateBuilder([]);
+
+        builder.Host.UseWolverine(opts =>
+        {
+            opts.Durability.Mode = DurabilityMode.Solo;
+            opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString,
+                deduplicated_with_response.SchemaName);
+            opts.Durability.EnableDeduplicatedResponses = true;
+            opts.Durability.DeduplicationWindow = 1.Hours();
+
+            opts.Discovery.DisableConventionalDiscovery();
+
+            // The application assembly is cached process-wide; include this one explicitly.
+            opts.Discovery.IncludeAssembly(typeof(deduplicated_with_response).Assembly);
+
+            // The endpoint's cascaded DeduplicatedOrderPlaced needs a routed handler, or it is only ever
+            // recorded as NoRoutes and a_replay_does_not_re_send... could not tell a send from a no-op.
+            opts.Discovery.IncludeType<DeduplicatedOrderPlacedHandler>();
+        });
+
+        builder.Services.AddWolverineHttp();
+
+        // No tenant id detection, deliberately -- see a_tenant_scope_needs_tenant_detection.
+        Host = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
+        {
+            opts.AddResourceWriterPolicy<CustomAnswerWriterPolicy>();
+            opts.CustomizeHttpEndpointDiscovery(q =>
+                q.Excludes.WithCondition("Not a [DeduplicatedWithResponse] test endpoint",
+                    type => type != typeof(DeduplicatedResponseEndpoints) && type != typeof(EarlyExitDeduplicatedResponseEndpoint)
+                            && type != typeof(MissingResourceDeduplicatedEndpoint)
+                            && type != typeof(UploadDeduplicatedResponseEndpoints)));
+        }));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await Host.DisposeAsync();
     }
 }
 

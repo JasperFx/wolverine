@@ -32,53 +32,21 @@ namespace Wolverine.Http.Tests.Marten;
 /// written inside the commit, and the fingerprint still reads a body that the audit frame or aggregate id
 /// inference read first.
 /// </summary>
-public class deduplicated_with_response_on_marten : IAsyncLifetime
+public class deduplicated_with_response_on_marten : IClassFixture<DeduplicatedWithResponseOnMartenHost>,
+    IAsyncLifetime
 {
-    private const string SchemaName = "http_deduplicated_response_marten";
+    // GH-6858. One host for the class, and the state each test used to get from a new host reset before each test
+    private readonly IAlbaHost theHost;
+    private readonly CapturingLoggerProvider theLogs;
 
-    private IAlbaHost theHost = null!;
-    private readonly CapturingLoggerProvider theLogs = new();
+    public deduplicated_with_response_on_marten(DeduplicatedWithResponseOnMartenHost fixture)
+    {
+        theHost = fixture.Host;
+        theLogs = fixture.Logs;
+    }
 
     public async ValueTask InitializeAsync()
     {
-        var builder = WebApplication.CreateBuilder([]);
-        builder.Logging.AddProvider(theLogs);
-
-        builder.Host.UseWolverine(opts =>
-        {
-            opts.Durability.Mode = DurabilityMode.Solo;
-            opts.Durability.EnableDeduplicatedResponses = true;
-            opts.Durability.DeduplicationWindow = 1.Hours();
-
-            opts.Discovery.DisableConventionalDiscovery();
-            opts.Policies.AutoApplyTransactions();
-
-            // The application assembly is cached process-wide; include this one explicitly.
-            opts.Discovery.IncludeAssembly(typeof(deduplicated_with_response_on_marten).Assembly);
-        });
-
-        builder.Services.AddMarten(m =>
-        {
-            m.Connection(Servers.PostgresConnectionString);
-            m.DatabaseSchemaName = SchemaName;
-            m.DisableNpgsqlLogging = true;
-
-            // Fails a commit after the database has committed it, for one endpoint only
-            m.Listeners.Add(new FailAfterCommitListener());
-        }).IntegrateWithWolverine().UseLightweightSessions();
-
-        builder.Services.AddWolverineHttp();
-
-        theHost = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
-        {
-            opts.TenantId.IsRequestHeaderValue("tenant");
-
-            opts.CustomizeHttpEndpointDiscovery(q =>
-                q.Excludes.WithCondition("Not a Marten [DeduplicatedWithResponse] test endpoint",
-                    type => type != typeof(MartenDeduplicatedResponseEndpoints) &&
-                            type != typeof(MartenDeduplicatedAdmissionEndpoint)));
-        }));
-
         await ((IHost)theHost).ResetResourceState();
 
         // ResetResourceState leaves documents behind, and the tests count them.
@@ -88,9 +56,9 @@ public class deduplicated_with_response_on_marten : IAsyncLifetime
             .Advanced.Clean.DeleteDocumentsByTypeAsync(typeof(DeduplicatedAccount));
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        await theHost.DisposeAsync();
+        return ValueTask.CompletedTask;
     }
 
     [Fact]
@@ -867,6 +835,61 @@ public class deduplicated_with_response_on_marten : IAsyncLifetime
             if (tenant != null) x.WithRequestHeader("tenant", tenant);
             x.StatusCodeShouldBe(status);
         });
+}
+
+/// <summary>GH-6858. The host of <see cref="deduplicated_with_response_on_marten" />, built once for the class</summary>
+public class DeduplicatedWithResponseOnMartenHost : IAsyncLifetime
+{
+    private const string SchemaName = "http_deduplicated_response_marten";
+
+    public IAlbaHost Host { get; private set; } = null!;
+    internal CapturingLoggerProvider Logs { get; } = new();
+
+    public async ValueTask InitializeAsync()
+    {
+        var builder = WebApplication.CreateBuilder([]);
+        builder.Logging.AddProvider(Logs);
+
+        builder.Host.UseWolverine(opts =>
+        {
+            opts.Durability.Mode = DurabilityMode.Solo;
+            opts.Durability.EnableDeduplicatedResponses = true;
+            opts.Durability.DeduplicationWindow = 1.Hours();
+
+            opts.Discovery.DisableConventionalDiscovery();
+            opts.Policies.AutoApplyTransactions();
+
+            // The application assembly is cached process-wide; include this one explicitly.
+            opts.Discovery.IncludeAssembly(typeof(deduplicated_with_response_on_marten).Assembly);
+        });
+
+        builder.Services.AddMarten(m =>
+        {
+            m.Connection(Servers.PostgresConnectionString);
+            m.DatabaseSchemaName = SchemaName;
+            m.DisableNpgsqlLogging = true;
+
+            // Fails a commit after the database has committed it, for one endpoint only
+            m.Listeners.Add(new FailAfterCommitListener());
+        }).IntegrateWithWolverine().UseLightweightSessions();
+
+        builder.Services.AddWolverineHttp();
+
+        Host = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
+        {
+            opts.TenantId.IsRequestHeaderValue("tenant");
+
+            opts.CustomizeHttpEndpointDiscovery(q =>
+                q.Excludes.WithCondition("Not a Marten [DeduplicatedWithResponse] test endpoint",
+                    type => type != typeof(MartenDeduplicatedResponseEndpoints) &&
+                            type != typeof(MartenDeduplicatedAdmissionEndpoint)));
+        }));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await Host.DisposeAsync();
+    }
 }
 
 public class DeduplicatedOrderDocument
