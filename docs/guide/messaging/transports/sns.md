@@ -1,7 +1,8 @@
 # Using Amazon SNS
 
-::: warning
-At this moment, Wolverine cannot support request/reply mechanics (`IMessageBus.InvokeAsync<T>()`) with SNS.
+::: tip
+SNS has no listeners, so request/reply (`IMessageBus.InvokeAsync<T>()`) over an SNS topic brings the reply back through
+the SQS transport. See [Request/Reply](#request-reply).
 :::
 
 :::tip
@@ -215,6 +216,43 @@ var host = await Host.CreateDefaultBuilder()
 ```
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/AWS/Wolverine.AmazonSns.Tests/Samples/Bootstrapping.cs#L168-L186' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_subscriber_rules_for_sns' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
+
+## Request/Reply <Badge type="tip" text="7.3" />
+
+SNS has no listeners of its own, so before 7.3 every message published to an SNS topic went out with no reply-uri,
+and `InvokeAsync<T>()` to an SNS topic always timed out. The SNS transport now uses the reply endpoint of the SQS
+transport it is paired with: the per-node response queue that `EnableSystemQueues()` turns on, or an SQS queue listener
+you marked with `UseForReplies()`. An ordinary SQS listener is never used, because every node consumes it:
+
+<!-- snippet: sample_request_reply_over_sns -->
+<a id='snippet-sample_request_reply_over_sns'></a>
+```cs
+_host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        opts.Discovery.DisableConventionalDiscovery().IncludeType(typeof(SnsPingHandler));
+
+        // SNS has no listeners of its own, so the replies to a request published to an SNS
+        // topic come back through the SQS transport's per-node response queue
+        opts.UseAmazonSqsTransportLocally()
+            .AutoProvision()
+            .EnableSystemQueues();
+
+        opts.UseAmazonSnsTransportLocally()
+            .AutoProvision();
+
+        opts.ListenToSqsQueue(theName).ReceiveSnsTopicMessage();
+
+        opts.PublishMessage<SnsPing>()
+            .ToSnsTopic(theName)
+            .SubscribeSqsQueue(theName);
+    }).StartAsync();
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Transports/AWS/Wolverine.AmazonSns.Tests/request_reply_over_sns_6794.cs#L32-L53' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_request_reply_over_sns' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+With no such SQS reply endpoint, `InvokeAsync<T>()` to an SNS topic throws at once and names `EnableSystemQueues()`.
+A named SNS broker (see below) pairs with no SQS transport of its own, so request/reply is not available through it.
 
 ## Connecting to Multiple Brokers <Badge type="tip" text="6.17" />
 

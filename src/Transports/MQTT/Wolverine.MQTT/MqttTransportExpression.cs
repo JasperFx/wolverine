@@ -113,6 +113,22 @@ public class MqttTransportExpression
     }
 
     /// <summary>
+    /// #6793. Put the service name in the per-node system reply topic: <c>wolverine/response/{service name}/{node}</c>
+    /// instead of <c>wolverine/response/{node}</c>. In <c>DurabilityMode.Balanced</c> node numbers are elected per
+    /// application, so node 1 of two applications on one broker otherwise subscribe to the same reply topic and each
+    /// receives the other's replies. The service name is lower cased, and anything but letters, digits, '-' and '_'
+    /// becomes '-'. Combines with <see cref="ReplyTopicPrefix"/>. Opt in, because it moves the reply topic, which a
+    /// broker ACL may name
+    /// </summary>
+    /// <returns></returns>
+    public MqttTransportExpression ScopeReplyTopicToApplication()
+    {
+        _transport.IncludeServiceNameInReplyTopic = true;
+
+        return this;
+    }
+
+    /// <summary>
     /// Override the routing behavior for unknown or missing tenant ids when using broker-per-tenant MQTT
     /// multi-tenancy (GH-3307). See <see cref="TenantedIdBehavior"/>. Default is
     /// <see cref="Wolverine.Transports.Sending.TenantedIdBehavior.DeadLetterUnknownTenants"/> since Wolverine 7.0 (GH-5196):

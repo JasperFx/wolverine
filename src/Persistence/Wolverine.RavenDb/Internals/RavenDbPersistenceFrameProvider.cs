@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using JasperFx;
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Expressions;
@@ -84,6 +85,11 @@ public class RavenDbPersistenceFrameProvider : IPersistenceFrameProvider
     public Type DetermineSagaIdType(Type sagaType, IServiceContainer container)
     {
         return typeof(string);
+    }
+
+    MemberInfo? IPersistenceFrameProvider.DetermineIdentityMember(Type entityType, IChain chain, IServiceContainer container)
+    {
+        return container.GetInstance<IDocumentStore>().Conventions.GetIdentityProperty(entityType);
     }
 
     public bool TryBuildAllFrame(Type entityType, IServiceContainer container,

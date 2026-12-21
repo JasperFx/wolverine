@@ -277,6 +277,7 @@ public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue
         // captured CancellationToken stays safe to inspect.
         var token = _cancellation.Token;
         var failedCount = 0;
+        var notAuthorizedCount = 0;
 
         while (!token.IsCancellationRequested)
         {
@@ -287,6 +288,7 @@ public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue
                         _endpoint.MaximumWaitTime, token);
 
                 failedCount = 0;
+                notAuthorizedCount = 0;
 
                 if (_connectionState != TransportConnectionState.Unknown)
                 {
@@ -351,13 +353,39 @@ public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue
                     Reason: ServiceBusFailureReason.MessagingEntityNotFound
                 };
 
-                var pauseTime = entityMissing
-                    ? 5.Seconds()
-                    : failedCount > 5
-                        ? 1.Seconds()
-                        : (failedCount * 100).Milliseconds();
+                // GH-6803. A Listen right the identity does not have is not a blip either: the same curve and
+                // throttled logging as BackgroundReceiveLoop's not-authorized classification
+                var notAuthorized = !entityMissing && isNotAuthorized(e);
+                notAuthorizedCount = notAuthorized ? notAuthorizedCount + 1 : 0;
 
-                if (entityMissing)
+                var pauseTime = notAuthorized
+                    ? BackgroundReceiveLoop.NotAuthorizedBackoff(notAuthorizedCount)
+                    : entityMissing
+                        ? 5.Seconds()
+                        : failedCount > 5
+                            ? 1.Seconds()
+                            : (failedCount * 100).Milliseconds();
+
+                if (notAuthorized)
+                {
+                    if (notAuthorizedCount == 1)
+                    {
+                        _logger.LogError(e,
+                            "Azure Service Bus refused to let this application receive from {Uri}. Retrying from {FirstDelay} up to every {MaximumDelay} until the Listen right is granted{SystemHint}",
+                            _endpoint.Uri, BackgroundReceiveLoop.FirstNotAuthorizedDelay,
+                            BackgroundReceiveLoop.MaximumNotAuthorizedDelay,
+                            _endpoint.Role == EndpointRole.Application
+                                ? ""
+                                : ". This is a system queue: check whether system queues should be enabled for this application");
+                    }
+                    else if (notAuthorizedCount % BackgroundReceiveLoop.NotAuthorizedLogInterval == 0)
+                    {
+                        _logger.LogWarning(e,
+                            "Azure Service Bus still refuses to let this application receive from {Uri} (refused attempts: {Count})",
+                            _endpoint.Uri, notAuthorizedCount);
+                    }
+                }
+                else if (entityMissing)
                 {
                     // First of a streak and then every 60th, rather than every iteration -- the log storm was
                     // its own outage on top of the one being reported.
@@ -385,6 +413,16 @@ public class BatchedAzureServiceBusListener : IListener, ISupportDeadLetterQueue
                 await backOffAsync(pauseTime, token);
             }
         }
+    }
+
+    private static bool isNotAuthorized(Exception e)
+    {
+        for (var inner = e; inner != null; inner = inner.InnerException)
+        {
+            if (inner is UnauthorizedAccessException) return true;
+        }
+
+        return false;
     }
 
     /// <summary>

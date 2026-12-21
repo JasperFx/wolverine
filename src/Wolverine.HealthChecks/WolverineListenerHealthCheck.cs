@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Wolverine.Configuration;
 using Wolverine.Runtime;
 using Wolverine.Transports;
 
@@ -16,7 +17,12 @@ namespace Wolverine.HealthChecks;
 /// Status mapping:
 /// <list type="bullet">
 ///   <item><description><c>Healthy</c> — every listener is <see cref="ListeningStatus.Accepting"/>.</description></item>
-///   <item><description><c>Degraded</c> — at least one listener is <see cref="ListeningStatus.TooBusy"/> or <see cref="ListeningStatus.GloballyLatched"/>.</description></item>
+///   <item><description><c>Degraded</c> — at least one listener is <see cref="ListeningStatus.TooBusy"/> or <see cref="ListeningStatus.GloballyLatched"/>,
+///   or (GH-6800) a listener that is not stopped is not actually consuming: its transport connection or channel is
+///   <see cref="TransportConnectionState.Disconnected"/> or <see cref="TransportConnectionState.Reconnecting"/>, or its
+///   receive loop is <see cref="ReceiveLoopStatus.Faulted"/>, <see cref="ReceiveLoopStatus.EntityMissing"/> or
+///   <see cref="ReceiveLoopStatus.NotAuthorized"/>. That covers a reply queue, subscription or stream the broker
+///   refused, or one that was never created. The <c>unreachable</c> data entry names each such listener.</description></item>
 ///   <item><description><c>Unhealthy</c> — every listener is <see cref="ListeningStatus.Stopped"/>, or no listeners exist when one is expected.</description></item>
 /// </list>
 ///
@@ -69,6 +75,11 @@ public sealed class WolverineListenerHealthCheck : IHealthCheck
             perListener[listener.Uri.ToString()] = listener.Status.ToString();
         }
 
+        // GH-6800. ListeningStatus is the orchestration state, and reads Accepting for a listener whose channel was
+        // refused or whose entity is missing. The connection state and the receive loop status say whether it is
+        // really consuming
+        var unreachable = UnreachableListeners.Find(_runtime, listeners);
+
         var data = new Dictionary<string, object>
         {
             ["listenerCount"] = listeners.Count,
@@ -77,7 +88,8 @@ public sealed class WolverineListenerHealthCheck : IHealthCheck
             ["stopped"] = counts[ListeningStatus.Stopped],
             ["unknown"] = counts[ListeningStatus.Unknown],
             ["globallyLatched"] = counts[ListeningStatus.GloballyLatched],
-            ["listeners"] = perListener
+            ["listeners"] = perListener,
+            ["unreachable"] = unreachable.ToDictionary(x => x.Key, x => (object)x.Value)
         };
 
         if (listeners.Count == 0)
@@ -99,6 +111,14 @@ public sealed class WolverineListenerHealthCheck : IHealthCheck
         {
             return Task.FromResult(HealthCheckResult.Degraded(
                 description: "One or more Wolverine listeners are too busy or latched.",
+                data: data));
+        }
+
+        if (unreachable.Count > 0)
+        {
+            return Task.FromResult(HealthCheckResult.Degraded(
+                description:
+                $"{unreachable.Count} Wolverine listener(s) are not consuming: {string.Join(", ", unreachable.Select(x => $"{x.Key} ({x.Value})"))}.",
                 data: data));
         }
 

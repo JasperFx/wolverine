@@ -58,7 +58,7 @@ public partial class CosmosDbDurabilityAgent : IAgent
 
     internal void StartTimers()
     {
-        _metrics = new PersistenceMetrics(_runtime, _settings, null);
+        _metrics = new PersistenceMetrics(_runtime, _settings, _parent.Name);
 
         if (_settings.DurabilityMetricsEnabled)
         {

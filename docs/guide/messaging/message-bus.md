@@ -212,6 +212,25 @@ using var host = await Host.CreateDefaultBuilder()
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/DocumentationSamples/GlobalTimeoutRequestReply.cs#L11-L20' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_global_timeout_for_remote_invocation' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+## Request/Reply Needs a Reply Endpoint <Badge type="tip" text="7.3" />
+
+A remote `InvokeAsync<T>()` sends the request with a reply-uri, the address the receiving application sends the
+response back to. Each transport has its own reply endpoint: a per-node response queue, topic, subject or stream that
+Wolverine creates (Rabbit MQ, Azure Service Bus, NATS, Redis, MQTT, and Amazon SQS or GCP Pub/Sub once their system
+endpoints are turned on), or else a listener of that transport that you marked with `UseForReplies()`.
+
+When the transport a request goes out on has no reply endpoint on this node, the receiver could never answer. Wolverine
+used to send the request anyway and wait out the whole timeout. Since 7.3, `InvokeAsync<T>()` and `InvokeAsync()` throw
+an `InvalidOperationException` straight away, before anything is sent. The message names the destination and the
+configuration that gives that transport a reply endpoint, like `EnableSystemQueues()` for Amazon SQS.
+
+A transport with no reply endpoint of its own falls back to one of the application's ordinary listeners: the one marked
+`UseForReplies()`, or else the first one. In `DurabilityMode.Balanced` every node of the application consumes that
+listener, so a reply can reach another node than the one waiting for it, and the request times out now and then. This
+is how Kafka, Pulsar and the database queue transports answer, and how the brokers above answer when their system
+endpoint is turned off. Wolverine logs a warning the first time request/reply uses such a reply endpoint in `Balanced`
+mode. Give request/reply a reply endpoint that only this node consumes instead.
+
 ## Disabling Remote Request/Reply
 
 When you call `IMessageBus.InvokeAsync()` or `IMessageBus.InvokeAsync<T>()`, depending on whether Wolverine has a local message

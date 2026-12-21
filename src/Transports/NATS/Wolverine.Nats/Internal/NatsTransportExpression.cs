@@ -78,6 +78,43 @@ public class NatsTransportExpression
     }
 
     /// <summary>
+    /// GH-6796. Stop Wolverine from subscribing this node to its system reply subject,
+    /// <c>wolverine.response.{service}.{node}</c>, for an account whose subscribe permissions do not allow it.
+    /// Replies then go to the listener marked <c>UseForReplies()</c>, or else the first NATS listener. With no NATS
+    /// listener at all, request/reply over NATS is refused up front. The serverless modes never subscribe to it
+    /// </summary>
+    /// <returns></returns>
+    public NatsTransportExpression DisableSystemRequestReplySubject()
+    {
+        Transport.DeclareRequestReplySystemSubject = false;
+        return this;
+    }
+
+    /// <summary>
+    /// GH-6796. Put the per-node system reply subject inside a subject namespace of your own:
+    /// <c>ReplySubjectPrefix("app.acme")</c> makes it <c>app.acme.wolverine.response.{service}.{node}</c>, so that an
+    /// account allowed to subscribe to <c>app.acme.&gt;</c> may subscribe to it, and to the per-request reply subjects
+    /// under it. This moves the reply subject; to drop it, use <see cref="DisableSystemRequestReplySubject"/>
+    /// </summary>
+    /// <param name="prefix">One or more subject tokens, without wildcards</param>
+    /// <returns></returns>
+    public NatsTransportExpression ReplySubjectPrefix(string prefix)
+    {
+        ArgumentNullException.ThrowIfNull(prefix);
+
+        var trimmed = prefix.Trim().Trim('.');
+        if (trimmed.Length == 0 || trimmed.IndexOfAny(['*', '>']) >= 0 || trimmed.Contains("..") ||
+            trimmed.Any(char.IsWhiteSpace))
+        {
+            throw new ArgumentOutOfRangeException(nameof(prefix),
+                $"'{prefix}' is not a valid NATS reply subject prefix. Use one or more subject tokens without the '*' or '>' wildcards or whitespace, like 'app.acme'");
+        }
+
+        Transport.ReplySubjectPrefix = trimmed;
+        return this;
+    }
+
+    /// <summary>
     /// Configure TLS settings
     /// </summary>
     public NatsTransportExpression UseTls(bool insecureSkipVerify = false)

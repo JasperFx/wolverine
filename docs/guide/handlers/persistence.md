@@ -91,8 +91,9 @@ string and the members of the message or request body, trying these names in ord
 1. `{EntityType}Id`, such as `Todo2Id`
 2. `Id`
 3. The member the store maps as the entity's identity <Badge type="tip" text="7.2" />. That's an `[Identity]` member on a
-   Marten, Polecat or Fisher document, or the configured identity on a Marten mapping, or the single primary key property
-   of an EF Core entity, such as `HasKey(x => x.BookingId)`.
+   Marten, Polecat or Fisher document, or the identity configured in Marten or RavenDB
+   (RavenDB <Badge type="tip" text="7.3" />), or the single primary key property of an EF Core entity, such as
+   `HasKey(x => x.BookingId)`.
 
 Each name counts only for a value of the entity's identity type, so a `string BookingId` on the message is passed over
 for a document keyed by a `Guid`. Name the value in the attribute, as in `[Entity("bookingId")]`, when none of these fit.

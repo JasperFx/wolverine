@@ -5,12 +5,13 @@ using JasperFx.Core;
 using JasperFx.Descriptors;
 using Spectre.Console;
 using Wolverine.AmazonSqs.Internal;
+using Wolverine.Configuration;
 using Wolverine.Runtime;
 using Wolverine.Transports;
 
 namespace Wolverine.AmazonSns.Internal;
 
-public class AmazonSnsTransport : BrokerTransport<AmazonSnsTopic>, IAsyncDisposable
+public class AmazonSnsTransport : BrokerTransport<AmazonSnsTopic>, IAsyncDisposable, IDescribeReplyEndpointSetup
 {
     public const string SnsProtocol = "sns";
 
@@ -181,6 +182,28 @@ public class AmazonSnsTransport : BrokerTransport<AmazonSnsTopic>, IAsyncDisposa
         }
 
         return Topics.FirstOrDefault(x => x.Uri.OriginalString == uri.OriginalString) ?? Topics[uri.OriginalString.Split("//")[1].TrimEnd('/')];
+    }
+
+    /// <summary>
+    /// GH-6794. SNS has no listeners, so it never had a reply endpoint of its own, and every envelope it published went
+    /// out with no reply-uri: request/reply over an SNS topic always timed out. It now uses the dedicated reply endpoint
+    /// of the SQS transport it is paired with: the per-node response queue from <c>EnableSystemQueues()</c>, or an SQS
+    /// listener marked <c>UseForReplies()</c>. Never an ordinary SQS listener, which every node consumes
+    /// </summary>
+    public override Endpoint? ReplyEndpoint()
+    {
+        if (PairedSqsIsStandalone) return null;
+
+        return SQS?.ReplyEndpoint() is { IsUsedForReplies: true } reply ? reply : null;
+    }
+
+    /// <summary>
+    ///     GH-6792. What gives this transport a reply endpoint, for the error request/reply throws without one
+    /// </summary>
+    public string DescribeHowToEnableReplies()
+    {
+        return
+            "Amazon SNS has no listeners, so replies come back through the SQS transport's reply endpoint: turn on its per-node response queue with EnableSystemQueues() on UseAmazonSqsTransport() (never in the serverless modes), or mark an SQS queue listener that only this node consumes with UseForReplies()";
     }
 
     public override ValueTask ConnectAsync(IWolverineRuntime runtime)

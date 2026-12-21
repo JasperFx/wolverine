@@ -482,6 +482,7 @@ internal class RabbitMqListener : RabbitMqChannelAgent, IListener, ISupportDeadL
 
         await channel.BasicQosAsync(0, Queue.PreFetchCount, false, _cancellation);
         await startConsumingAsync(channel);
+        _rebuilding = false;
 
         if (_transport.AutoPingListeners)
         {
@@ -582,30 +583,131 @@ internal class RabbitMqListener : RabbitMqChannelAgent, IListener, ISupportDeadL
     /// we re-declare and re-consume here. If the whole connection dropped, we let the
     /// ConnectionMonitor recovery path own the rebuild to avoid a double restart.
     /// </summary>
+    /// <remarks>
+    /// GH-6802. A rebuild whose declaration the broker refuses (403 ACCESS_REFUSED for a user without the configure
+    /// permission, 406 for a queue that exists with other arguments) closes the new channel again at once, and that
+    /// shutdown came straight back here: measured against a real broker, about 550 rebuilds and 1,600 log lines a
+    /// second, forever. The first rebuild after a channel that stayed up is still immediate; a channel that dies
+    /// again soon after its rebuild waits on <see cref="ChannelRebuildDelay"/>, and the listener reports
+    /// <see cref="TransportConnectionState.Disconnected"/> while it waits
+    /// </remarks>
     protected override void HandleUnexpectedChannelShutdown()
     {
-        if (!ConnectionIsLive)
+        if (!ConnectionIsLive || IsDisposed || _stopping)
         {
             return;
         }
+
+        // A channel that stayed up for a while was healthy, so this is a fresh failure, not the next one in a run
+        var rebuiltAt = Interlocked.Read(ref _lastRebuiltAt);
+        if (rebuiltAt > 0 && Environment.TickCount64 - rebuiltAt >= (long)StableChannelAge.TotalMilliseconds)
+        {
+            Interlocked.Exchange(ref _consecutiveChannelFailures, 0);
+        }
+
+        _rebuilding = true;
+
+        // One scheduled rebuild at a time. A rebuild the connection recovery retries on its own schedule fails into
+        // this method too, and each of those used to start one more rebuild chain of its own
+        if (Interlocked.CompareExchange(ref _rebuildPending, 1, 0) != 0) return;
+
+        var attempt = Interlocked.Increment(ref _consecutiveChannelFailures);
+        var delay = ChannelRebuildDelay(attempt);
 
 #pragma warning disable VSTHRD110
         Task.Run(async () =>
 #pragma warning restore VSTHRD110
         {
+            if (delay > TimeSpan.Zero)
+            {
+                try
+                {
+                    await Task.Delay(delay, _runtime.Cancellation);
+                }
+                catch (OperationCanceledException)
+                {
+                    Interlocked.Exchange(ref _rebuildPending, 0);
+                    return;
+                }
+            }
+
+            // Cleared before the attempt: a refusal closes the new channel while the attempt is still running, and
+            // that shutdown has to be able to schedule the next one
+            Interlocked.Exchange(ref _rebuildPending, 0);
+
+            if (IsDisposed || _stopping || !ConnectionIsLive) return;
+
             try
             {
                 await ReconnectedAsync();
+                Interlocked.Exchange(ref _lastRebuiltAt, Environment.TickCount64);
                 Logger.LogInformation(
                     "Rebuilt the Rabbit MQ listener at {Uri} after an unexpected channel shutdown", Address);
             }
             catch (Exception e)
             {
-                Logger.LogError(e,
-                    "Error trying to rebuild the Rabbit MQ listener at {Uri} after an unexpected channel shutdown",
-                    Address);
+                // The next attempt is driven by the shutdown of the channel this one opened, so only the log is here.
+                // The first two failures and every tenth after that at Error, the rest at Debug
+                var level = attempt <= 2 || attempt % 10 == 0 ? LogLevel.Error : LogLevel.Debug;
+                var next = ChannelRebuildDelay(attempt + 1);
+
+                if (isAccessRefused(e))
+                {
+                    Logger.Log(level, e,
+                        "The Rabbit MQ broker refused the listener at {Uri} access to queue '{Queue}' (403 ACCESS_REFUSED) on rebuild attempt {Attempt}; retrying in {Delay}. Grant the user the configure permission on the queue's name, or, for Wolverine's own reply and control queues, name them inside the permitted pattern with SystemQueuePrefix(), or turn the reply queue off with DisableSystemRequestReplyQueueDeclaration()",
+                        Address, Queue.QueueName, attempt, next);
+                }
+                else
+                {
+                    Logger.Log(level, e,
+                        "Error trying to rebuild the Rabbit MQ listener at {Uri} after an unexpected channel shutdown, on attempt {Attempt}; retrying in {Delay}",
+                        Address, attempt, next);
+                }
             }
         });
+    }
+
+    // GH-6802
+    private int _consecutiveChannelFailures;
+    private long _lastRebuiltAt;
+    private int _rebuildPending;
+    private volatile bool _rebuilding;
+
+    /// <summary>
+    /// GH-6802. A rebuild opens its new channel before it declares the queue and registers the consumer, so the
+    /// channel's own state read Connected for a moment on every refused attempt. A listener is connected only once it
+    /// consumes again
+    /// </summary>
+    public override TransportConnectionState ConnectionState =>
+        _rebuilding ? TransportConnectionState.Disconnected : base.ConnectionState;
+
+    /// <summary>
+    /// GH-6802. How long a rebuilt channel has to stay up before its next shutdown counts as a fresh failure, with an
+    /// immediate rebuild, instead of the next in a run of failures
+    /// </summary>
+    internal static readonly TimeSpan StableChannelAge = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// GH-6802. The wait before channel rebuild attempt <paramref name="attempt"/> (from 1) in a run of failures: none
+    /// for the first, then <see cref="ConnectionMonitor.RebuildRetryDelays"/>, then its last value for as long as the
+    /// failures go on
+    /// </summary>
+    internal static TimeSpan ChannelRebuildDelay(int attempt)
+    {
+        if (attempt <= 1) return TimeSpan.Zero;
+
+        var delays = ConnectionMonitor.RebuildRetryDelays;
+        return delays[Math.Min(attempt - 2, delays.Length - 1)];
+    }
+
+    private static bool isAccessRefused(Exception e)
+    {
+        for (var inner = e; inner != null; inner = inner.InnerException)
+        {
+            if (inner is OperationInterruptedException { ShutdownReason.ReplyCode: 403 }) return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -626,6 +728,8 @@ internal class RabbitMqListener : RabbitMqChannelAgent, IListener, ISupportDeadL
         await _reconnectLock.WaitAsync();
         try
         {
+            _rebuilding = true;
+
             try
             {
                 await StopAsync();
