@@ -4,7 +4,7 @@
 |--------------------------------------------------------------|------------------------------------------------------------------------------------------------------------|
 | [Wolverine as Mediator](/tutorials/mediator)                 | Learn how to use Wolverine as a mediator tool within an ASP.Net Core or other application                  |
 | [One Handler for HTTP and Messaging](./http-and-messaging) | Use one method as both an HTTP endpoint and a message handler, with middleware that only applies to one or the other |
-| [Ping/Pong Messaging with TCP](/tutorials/ping-pong)         | Basic tutorial on asynchronous messaging with the lightweight TCP transport                                |
+| [Ping/Pong Messaging](/tutorials/ping-pong)                  | Basic tutorial on asynchronous messaging with the lightweight TCP transport                                |
 | [Custom Middleware](./middleware) | Build your own conventional middleware to load data and stop processing early |
 | [Vertical Slice Architecture](./vertical-slice-architecture) | How Wolverine can be used for more effective vertical slice architecture style development                 |
 | [Modular Monolith Architecture](./modular-monolith)          | Learn how best to use Wolverine inside of "Modular Monolith" architectures                                 |

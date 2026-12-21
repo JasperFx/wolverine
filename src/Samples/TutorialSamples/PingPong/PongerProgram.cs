@@ -12,9 +12,9 @@ using Wolverine;
 namespace Ponger;
 
 // Converted from the top-level Program.cs of the sample in https://github.com/JasperFx/CritterStackSamples
-public class Program
+public static class PongerProgram
 {
-    public static async Task<int> Main(string[] args)
+    public static async Task<int> RunAsync(string[] args)
     {
         #region sample_pongerbootstrapping
         var builder = Host.CreateApplicationBuilder(args);
