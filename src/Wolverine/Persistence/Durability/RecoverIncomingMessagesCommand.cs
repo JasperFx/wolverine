@@ -55,6 +55,7 @@ public class RecoverIncomingMessagesCommand : IAgentCommand
     private Task recoverAsync(RecoveryLanes? lanes, CancellationToken token)
     {
         return DestinationRecovery.RecoverIncomingAsync(_store, _count.Destination, _circuit, _count.Count,
+            _settings.InboxRecoveryMaxPagesPerPass,
             remaining => DeterminePageSize(_circuit, _count with { Count = remaining }, _settings), _settings, _logger,
             lanes, token);
     }

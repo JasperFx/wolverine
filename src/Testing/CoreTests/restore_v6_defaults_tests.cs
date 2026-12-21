@@ -82,8 +82,13 @@ public class restore_v6_defaults_tests
                 o => o.Durability.OutboxRecoveryMaxPagesPerPass.ShouldBe(100),
                 o => o.Durability.OutboxRecoveryMaxPagesPerPass.ShouldBe(1)),
             ["`DurabilitySettings.InboxRecoveryMaxPagesPerPass`"] = (
-                o => o.Durability.InboxRecoveryMaxPagesPerPass.ShouldBe(100),
-                o => o.Durability.InboxRecoveryMaxPagesPerPass.ShouldBe(1)),
+                o => o.Durability.InboxRecoveryMaxPagesPerPass.ShouldBe(1000),
+                // 6.x relational inbox recovery had no page limit. RavenDB and CosmosDB took one page per pass
+                o =>
+                {
+                    o.Durability.InboxRecoveryMaxPagesPerPass.ShouldBeNull();
+                    o.Durability.DocumentStoreInboxRecoveryMaxPagesPerPass.ShouldBe(1);
+                }),
             // ["`WolverineOptions.Something`"] = (
             //     o => o.Something.ShouldBe(newValue),
             //     o => o.Something.ShouldBe(oldValue)),
@@ -170,6 +175,7 @@ public class restore_v6_defaults_tests
         if (!restoreFirst) options.RestoreV6Defaults();
 
         options.Durability.InboxRecoveryMaxPagesPerPass.ShouldBe(25);
+        options.Durability.DocumentStoreInboxRecoveryMaxPagesPerPass.ShouldBe(25);
     }
 
     [Fact]

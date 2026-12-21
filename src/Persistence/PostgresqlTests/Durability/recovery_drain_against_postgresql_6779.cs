@@ -215,7 +215,7 @@ public class inbox_recovery_drain_against_postgresql_6779 : IAsyncLifetime
 
         var settings = runtime.DurabilitySettings;
         var result = await DestinationRecovery.RecoverIncomingAsync(runtime.Storage, destination, circuit, rows,
-            remaining => RecoverIncomingMessagesCommand.PageSizeFor(circuit, remaining, settings), settings,
+            settings.InboxRecoveryMaxPagesPerPass, remaining => RecoverIncomingMessagesCommand.PageSizeFor(circuit, remaining, settings), settings,
             NullLogger.Instance, null, Token);
 
         await watching.CancelAsync();
