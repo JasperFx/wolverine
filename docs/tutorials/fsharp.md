@@ -381,9 +381,13 @@ These still have no F# code generation, so an F# application can't use them on p
 
 * **RavenDB**: none of the RavenDB frames render F# yet
   ([GH-6841](https://github.com/JasperFx/wolverine/issues/6841))
-* **Event-sourced sagas**: an F# `EventSourcedSaga` can't be folded. Without the C# source generator, Wolverine's own
-  snapshot registration for the saga fails at startup, and a projection with an `Evolve` override is refused because
-  the base type has `Apply` methods ([GH-6842](https://github.com/JasperFx/wolverine/issues/6842))
+* **Event-sourced sagas** need a JasperFx.Events release with
+  [jasperfx#1463](https://github.com/JasperFx/jasperfx/pull/1463), which isn't out yet
+  ([GH-6842](https://github.com/JasperFx/wolverine/issues/6842)). Without the C# source generator, Wolverine's own
+  snapshot registration for the saga fails at startup, so an F# saga is folded by a projection that overrides `Evolve`
+  and hands Wolverine's own events to `ApplyWolverineEvent`. Earlier JasperFx.Events versions refuse that projection
+  because the `EventSourcedSaga` base type has `Apply` methods. See
+  [Writing the saga in F#](/guide/durability/event-sourced-sagas#writing-the-saga-in-f)
 * **HTTP parameters parsed from the query string or a header** under the 7.0 default of
   `RejectUnparseableQueryValues` / `RejectUnparseableHeaderValues`, nullable or enum values parsed from either, and
   `[AsParameters]` ([GH-6843](https://github.com/JasperFx/wolverine/issues/6843)). Until then, set

@@ -260,6 +260,50 @@ See [Build Diagnostics](https://shared-libs.jasperfx.net/codegen/diagnostics) in
 `JFXEVT` diagnostics the generator reports at build time.
 :::
 
+## Writing the saga in F# <Badge type="tip" text="7.3" />
+
+The source generator that dispatches `Apply` methods, and runs the inherited ones before your `Evolve`, only reads C#.
+An F# saga is folded by a projection instead: register a `SingleStreamProjection` that overrides `Evolve`, and your
+registration replaces Wolverine's own snapshot of the saga (see [Snapshots](#snapshots)). The override applies every
+event, Wolverine's own included, so hand each event to `ApplyWolverineEvent` first. It applies `SagaCompleted`,
+`Archived` and the compensation, timeout and child saga events to the base type, and returns `false` for any other
+event:
+
+```fsharp
+type ReturnRequest() =
+    inherit EventSourcedSaga()
+    member val Id = Guid.Empty with get, set
+    member val Amount = 0m with get, set
+    member val ItemsReceived = false with get, set
+
+    static member Start(request: RequestReturn) : ReturnRequested = { Amount = request.Amount }
+    member this.Handle(received: ReceiveReturnedItems) : ReturnedItemsReceived = { At = DateTimeOffset.UtcNow }
+
+type ReturnRequestProjection() =
+    inherit SingleStreamProjection<ReturnRequest, Guid>()
+
+    override this.Evolve(snapshot, id, e) =
+        let saga = if isNull (box snapshot) then ReturnRequest(Id = id) else snapshot
+        if not (saga.ApplyWolverineEvent e) then
+            match e.Data with
+            | :? ReturnRequested as requested -> saga.Amount <- requested.Amount
+            | :? ReturnedItemsReceived -> saga.ItemsReceived <- true
+            | _ -> ()
+        saga
+```
+
+Register the projection `Inline` (or `Live`) when you configure the store:
+
+```fsharp
+opts.Services.AddMarten(fun (m: StoreOptions) ->
+    m.Connection(connectionString)
+    m.Projections.Add<ReturnRequestProjection>(ProjectionLifecycle.Inline))
+    .IntegrateWithWolverine() |> ignore
+```
+
+A C# saga never needs `ApplyWolverineEvent`: its `Apply` methods or its own `Evolve` method are dispatched by the source
+generator, which applies Wolverine's events for you.
+
 ## Snapshots
 
 Wolverine registers each event-sourced saga as an Inline snapshot in the store the saga type belongs to. If you
