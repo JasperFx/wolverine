@@ -248,7 +248,7 @@ public static Created<DeduplicatedSecret> PostSecretResult(DeduplicatedOrder req
         new DeduplicatedSecret(created.Id, Guid.NewGuid().ToString()));
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/deduplicated_with_response.cs#L1024-L1034' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_deduplicated_with_response_without_storing_the_body' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/Wolverine.Http.Tests/deduplicated_with_response.cs#L1051-L1061' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_deduplicated_with_response_without_storing_the_body' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The body is never serialized or written. The claim still stores the status and `Location`, so a repeat
