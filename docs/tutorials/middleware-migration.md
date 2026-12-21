@@ -4,6 +4,12 @@
 See our guide on [HTTP Middleware](/guide/http/middleware) for more information.
 :::
 
+::: info
+Have a lot of filters and endpoints to convert? The [JasperFx AI Skills](https://ai-skills.jasperfx.net) include skills for exactly this,
+`wolverine-converting-from-mvc-core` and `wolverine-converting-from-minimal-api`, so an AI coding agent can do most of the mechanical work for you. For the endpoints
+themselves, see [Migrating from MVC Controllers](/tutorials/from-mvc) and [Migrating from Minimal APIs](/tutorials/from-minimal-api).
+:::
+
 If you're coming from ASP.NET Core MVC or Minimal APIs, you're used to filters like `IActionFilter`,
 `IEndpointFilter`, `IResultFilter`, and friends. Wolverine.HTTP replaces all of these with a single,
 convention-based middleware system that is compile-time code generated, requires no interface ceremony,
@@ -20,9 +26,9 @@ Wolverine takes a fundamentally different approach: middleware is **compiled dir
 When Wolverine bootstraps, it detects your middleware methods by naming convention and weaves them into the
 generated handler source code. The result is:
 
-- **Very little overhead** -- no delegate chains or middleware pipeline objects
-- **Clean stack traces** -- no nested middleware layers obscuring where an error occurred
-- **No surprises at runtime** -- run `dotnet run -- codegen write` in your build, and a middleware parameter that Wolverine can't resolve fails there, not in production. The
+- **Very little overhead**: no delegate chains or middleware pipeline objects
+- **Clean stack traces**: no nested middleware layers obscuring where an error occurred
+- **No surprises at runtime**: run `dotnet run, codegen write` in your build, and a middleware parameter that Wolverine can't resolve fails there, not in production. The
   generated code also [shows you](/guide/codegen) exactly which middleware applies to an endpoint, and in what order
 
 ## Quick Reference
@@ -31,7 +37,7 @@ generated handler source code. The result is:
 |-------------------|---------------------|
 | `IActionFilter.OnActionExecuting` | `Before` / `BeforeAsync` method |
 | `IEndpointFilter` | `Before` / `BeforeAsync` method |
-| `IAuthorizationFilter` | `Before` or `Authorize` returning `IResult` (e.g. `Results.Unauthorized()`) |
+| `IAuthorizationFilter` | `Authorize` or `Before` method returning `IResult` (e.g. `Results.Unauthorized()`), or just `[Authorize]` |
 | `IResourceFilter.OnResourceExecuting` | `Before` with early `IResult` return |
 | `IActionFilter.OnActionExecuted` | `After` / `AfterAsync` method |
 | `IResultFilter` | `After` / `AfterAsync` method |
@@ -124,7 +130,7 @@ public static Order Get([Entity] Order order) => order;
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L45-L49' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_middleware_attribute' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-Or put the `Before` method directly on the endpoint class -- no separate middleware class needed:
+Or put the `Before` method directly on the endpoint class, no separate middleware class needed:
 
 <!-- snippet: sample_filters_before_on_endpoint -->
 <a id='snippet-sample_filters_before_on_endpoint'></a>
@@ -154,7 +160,7 @@ how the conventional method names behave in both HTTP endpoints and Wolverine me
 
 ## Short-Circuiting: Replacing IAuthorizationFilter and IResourceFilter
 
-A major use of filters is short-circuiting -- stopping the request before the handler runs.
+A major use of filters is short-circuiting, stopping the request before the handler runs.
 In MVC, you'd set `context.Result` in `OnActionExecuting`. In Minimal APIs, you'd return early
 from `IEndpointFilter` without calling `next()`.
 
@@ -228,9 +234,40 @@ public static class PlaceOrderEndpoint
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/MinimalApi/Endpoints.cs#L121-L137' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_minimal_api_validate' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+### Using the Authorize Method Name
+
+If the check is about who's allowed in, you can name the method `Authorize` instead. The name just says what the method is for. To Wolverine it's
+a "before" method like any other, with all the same rules:
+
+<!-- snippet: sample_filters_inline_before -->
+<a id='snippet-sample_filters_inline_before'></a>
+```cs
+public static class CancelOrderEndpoint
+{
+    // Only applies to this endpoint. "Authorize" is just another name
+    // for a "Before" method that says what this one is for
+    public static IResult Authorize(ClaimsPrincipal user)
+    {
+        return user.IsInRole("OrderAdmin")
+            ? WolverineContinue.Result()
+            : Results.StatusCode(403);
+    }
+
+    [WolverinePost("/orders/cancel")]
+    public static void Post(CancelOrder command) { }
+}
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L162-L177' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_inline_before' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+::: tip
+ASP.NET Core's own `[Authorize]` and `[AllowAnonymous]` attributes and its authorization policies work on Wolverine endpoints just as they do anywhere else, so
+a lot of authorization filters don't need a replacement at all. See [Authentication and Authorization](/guide/http/security).
+:::
+
 ### Using a Nullable Result
 
-You can also return a nullable type that implements `IResult` -- `null` means "continue":
+You can also return a nullable type that implements `IResult`, where `null` means "continue":
 
 <!-- snippet: sample_filters_nullable_result -->
 <a id='snippet-sample_filters_nullable_result'></a>
@@ -303,7 +340,7 @@ public static class UpdateOrderEndpoint
 <!-- endSnippet -->
 
 The `[Required]` attribute on a nullable parameter tells Wolverine to return a 404 if the loaded
-value is `null` -- replacing the manual null check in the MVC filter.
+value is `null`, replacing the manual null check in the MVC filter.
 
 To go farther into Wolverine, you can simplify that even more with our [persistence helpers](/guide/handlers/persistence#automatically-loading-entities-to-method-parameters)
 and not write the loading code at all:
@@ -387,8 +424,8 @@ In Wolverine, you write an `OnException` method whose first argument is the exce
 `if (context.Exception is ...)` checks, and no `ExceptionHandled` flag to remember to set. Wolverine generates a
 `catch` block for that exception type, and whatever your method returns becomes the response:
 
-<!-- snippet: sample_not_found_exception_middleware -->
-<a id='snippet-sample_not_found_exception_middleware'></a>
+<!-- snippet: sample_filters_not_found_middleware -->
+<a id='snippet-sample_filters_not_found_middleware'></a>
 ```cs
 public static class NotFoundMiddleware
 {
@@ -398,17 +435,18 @@ public static class NotFoundMiddleware
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/OnExceptionEndpoints.cs#L254-L262' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_not_found_exception_middleware' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L215-L223' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_not_found_middleware' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-Just like a global MVC filter, you can apply that to every endpoint, or just a subset of them:
+Just like a global MVC filter, you can apply that to every endpoint, or just a subset of them, inside of `app.MapWolverineEndpoints(opts => { ... })`:
 
-```csharp
-app.MapWolverineEndpoints(opts =>
-{
-    opts.AddMiddleware(typeof(NotFoundMiddleware));
-});
+<!-- snippet: sample_filters_not_found_registration -->
+<a id='snippet-sample_filters_not_found_registration'></a>
+```cs
+opts.AddMiddleware(typeof(NotFoundMiddleware));
 ```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L390-L392' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_not_found_registration' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
 
 Or put the `OnException` method right on the endpoint class itself if it only matters for that one endpoint. A few
 things worth knowing as you move over:
@@ -453,8 +491,13 @@ public class StopwatchMiddleware
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L143-L160' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_stopwatch' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-When an exception is thrown and an `OnException` method handles it, the order is the endpoint (throws), then
-`OnException`, then `Finally`.
+When an exception is thrown and an `OnException` method handles it, the order depends on where the methods are:
+
+* On the endpoint class itself, it's the endpoint (throws), then `OnException`, then `Finally`
+* In a middleware class, the `Finally` method is a `try/finally` of its own inside of the `try/catch`, so it's the endpoint (throws),
+  then `Finally`, then `OnException`
+
+As always, the [generated code](/guide/codegen) shows you exactly what happens.
 
 ## Applying Middleware Per-Endpoint
 
@@ -462,15 +505,16 @@ Wolverine provides several ways to apply middleware to specific endpoints, from 
 
 ### 1. Inline on the Endpoint Class
 
-Put `Before`/`After`/`Finally` methods directly on the endpoint class. They apply only to that endpoint:
+Put `Before`/`After`/`Finally` methods directly on the endpoint class. They apply only to that endpoint. This is the `Authorize` sample from above again:
 
 <!-- snippet: sample_filters_inline_before -->
 <a id='snippet-sample_filters_inline_before'></a>
 ```cs
 public static class CancelOrderEndpoint
 {
-    // Only applies to this endpoint
-    public static IResult Before(ClaimsPrincipal user)
+    // Only applies to this endpoint. "Authorize" is just another name
+    // for a "Before" method that says what this one is for
+    public static IResult Authorize(ClaimsPrincipal user)
     {
         return user.IsInRole("OrderAdmin")
             ? WolverineContinue.Result()
@@ -481,7 +525,7 @@ public static class CancelOrderEndpoint
     public static void Post(CancelOrder command) { }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L162-L176' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_inline_before' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L162-L177' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_inline_before' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ### 2. The `[Middleware]` Attribute
@@ -514,7 +558,7 @@ public static class AdminEndpoints
     public static void Purge() { }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L178-L201' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_attribute_placement' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L179-L202' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_attribute_placement' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 You can also apply several middleware classes at once:
@@ -526,7 +570,7 @@ You can also apply several middleware classes at once:
 [WolverinePost("/orders/import")]
 public static string Post() => "imported";
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L205-L209' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_several_middleware' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L206-L210' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_several_middleware' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ### 3. The `Configure(HttpChain)` Method
@@ -542,10 +586,13 @@ public class TimedEndpoint
     public static void Configure(HttpChain chain)
     {
         // Runs before the endpoint
-        chain.AddMiddleware<StopwatchMiddleware>(x => x.Before());
+        chain.AddMiddleware(typeof(AuditMiddleware), nameof(AuditMiddleware.Before));
 
-        // Runs after the endpoint, but not when the endpoint throws
-        chain.AddPostprocessor<StopwatchMiddleware>(x => x.Finally(null!, null!));
+        // Runs after the endpoint
+        chain.AddPostprocessor(typeof(CustomHeaderMiddleware), nameof(CustomHeaderMiddleware.After));
+
+        // For a middleware class that isn't static, point at the method with a lambda
+        chain.AddMiddleware<StopwatchMiddleware>(x => x.Before());
 
         // You can also change the OpenAPI metadata here
         chain.Metadata.Produces(503);
@@ -555,19 +602,13 @@ public class TimedEndpoint
     public static string Get() => "how long did I take?";
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L212-L230' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_configure_chain' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L283-L304' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_configure_chain' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
-Be aware that a method added with `AddPostprocessor()` is *not* in a `finally` block, whatever its name is. For that, use the whole middleware type with `[Middleware(typeof(StopwatchMiddleware))]`.
+A method added with `AddPostprocessor()` does not run when the endpoint throws. If you need a `finally` block, use the whole middleware type with `[Middleware(typeof(StopwatchMiddleware))]`.
 
-The `AddMiddleware<T>()` and `AddPostprocessor<T>()` extension methods accept a lambda pointing
-to the middleware method. You can also use the non-generic overload with a type and method name:
 
-```csharp
-chain.AddMiddleware(typeof(StopwatchMiddleware), nameof(StopwatchMiddleware.Before));
-```
-
-This gives you full control over ordering -- you can also directly manipulate `chain.Middleware`
+For full control over ordering, you can also directly manipulate `chain.Middleware`
 and `chain.Postprocessors` as lists, using `Insert()` to place middleware at specific positions.
 
 ### 4. `IHttpPolicy` for Groups of Endpoints
@@ -594,7 +635,7 @@ public class AuditReportsPolicy : IHttpPolicy
     }
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L253-L268' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_http_policy' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L327-L342' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_http_policy' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 This is the Wolverine equivalent of applying `AddEndpointFilter()` to a Minimal API route group
@@ -636,7 +677,7 @@ public static class ProfileEndpoint
     public static string Get(UserId user) => user.Id.ToString();
 }
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L270-L298' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_tuple' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L344-L372' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_tuple' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 The `UserId` value is injected into the handler method, and the `ProblemDetails` controls whether
@@ -672,7 +713,7 @@ opts.AddMiddleware(typeof(AuditMiddleware),
 // Or a policy, for more complicated rules
 opts.AddPolicy<AuditReportsPolicy>();
 ```
-<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L304-L314' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_global_middleware' title='Start of snippet'>anchor</a></sup>
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Samples/TutorialSamples/Filters/Filters.cs#L378-L388' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_filters_global_middleware' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 ## Summary: Why Wolverine's Approach is Different
@@ -680,14 +721,14 @@ opts.AddPolicy<AuditReportsPolicy>();
 | Concern | MVC / Minimal API | Wolverine |
 |---------|-------------------|-----------|
 | **Definition** | Implement interfaces (`IActionFilter`, `IEndpointFilter`) | Write methods with conventional names (`Before`, `After`, `Finally`) |
-| **DI** | Constructor injection | Method parameter injection -- no constructors needed |
+| **DI** | Constructor injection | Method parameter injection, no constructors needed |
 | **Registration** | Attributes, global config, or `AddEndpointFilter()` | Inline methods, `[Middleware]`, `Configure(HttpChain)`, or `IHttpPolicy` |
 | **Short-circuit** | Set `context.Result` or return early from `next()` | Return `IResult`, `ProblemDetails`, or nullable types |
-| **Runtime cost** | Delegate chains with allocations | Compiled directly into generated source code |
+| **Runtime cost** | Delegate chains assembled at runtime | Compiled directly into generated source code |
 | **Data passing** | `HttpContext.Items` dictionary or `context.Arguments` | Method return values automatically injected as handler parameters |
 | **Validation** | Runtime errors if filter has wrong dependencies | Build errors from `codegen write` if middleware parameters can't be resolved |
 
-The key insight is that Wolverine middleware is **just methods** -- no interfaces, no base classes,
+The key insight is that Wolverine middleware is **just methods**. No interfaces, no base classes,
 no ceremony. The framework discovers them by naming convention and compiles them directly into the
 request handling code.
 
@@ -701,9 +742,9 @@ attributes also let you say that a method is only for one or the other, with `[W
 
 ## Further Reading
 
-- [Wolverine.HTTP Middleware](/guide/http/middleware) -- full reference documentation
-- [Wolverine.HTTP Policies](/guide/http/policies) -- `IHttpPolicy` reference
-- [Handler Middleware](/guide/handlers/middleware) -- middleware for message handlers (same conventions)
-- [Railway Programming with Wolverine](/tutorials/railway-programming) -- validation and data loading patterns
-
-- [One Handler for HTTP and Messages](/tutorials/http-and-messaging) -- middleware that only applies to one of them
+- [Wolverine.HTTP Middleware](/guide/http/middleware): full reference documentation
+- [Wolverine.HTTP Policies](/guide/http/policies): `IHttpPolicy` reference
+- [Handler Middleware](/guide/handlers/middleware): middleware for message handlers (same conventions)
+- [Railway Programming with Wolverine](/tutorials/railway-programming): validation and data loading patterns
+- [One Handler for HTTP and Messaging](/tutorials/http-and-messaging): middleware that only applies to one of them
+- [Migrating from MVC Controllers](/tutorials/from-mvc) and [Migrating from Minimal APIs](/tutorials/from-minimal-api): the endpoints themselves

@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Security.Claims;
 using Alba;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Shouldly;
 
 namespace TutorialSamples.Filters;
@@ -9,14 +11,35 @@ public class FiltersHost : IAsyncLifetime
 {
     public IAlbaHost Host { get; private set; } = null!;
 
+    // Every message the application logs
+    public ConcurrentQueue<string> Logs { get; } = new();
+
     public async ValueTask InitializeAsync()
     {
         Host = await TutorialHost.StartWithMartenAsync("tutorial_filters", ["TutorialSamples.Filters"],
-            builder => builder.Services.AddSingleton<IReportService, ReportService>(),
+            builder =>
+            {
+                builder.Services.AddSingleton<IReportService, ReportService>();
+                builder.Logging.AddProvider(new RecordingLoggerProvider(Logs));
+            },
             http: FilterConfiguration.Configure);
     }
 
     public async ValueTask DisposeAsync() => await Host.DisposeAsync();
+}
+
+public class RecordingLoggerProvider(ConcurrentQueue<string> logs) : ILoggerProvider, ILogger
+{
+    public ILogger CreateLogger(string categoryName) => this;
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+        Func<TState, Exception?, string> formatter) => logs.Enqueue(formatter(state, exception));
+
+    public void Dispose()
+    {
+    }
 }
 
 public class filters_tutorial(FiltersHost fixture) : IClassFixture<FiltersHost>
@@ -119,9 +142,55 @@ public class filters_tutorial(FiltersHost fixture) : IClassFixture<FiltersHost>
     }
 
     [Fact]
+    public async Task exception_becomes_a_404()
+    {
+        await _host.StoreAsync(new Order { Id = Guid.CreateVersion7(), Name = "Scarf" });
+
+        (await _host.GetAsJson<Order>("/orders/named/Scarf"))!.Name.ShouldBe("Scarf");
+        await _host.Scenario(x => { x.Get.Url("/orders/named/Nothing"); x.StatusCodeShouldBe(404); });
+    }
+
+    [Fact]
+    public async Task finally_of_a_middleware_class_runs_before_its_on_exception()
+    {
+        RecordingMiddleware.Calls.Clear();
+
+        await _host.Scenario(x => { x.Get.Url("/throws"); x.StatusCodeShouldBe(422); });
+
+        // The Finally of a middleware class is its own try/finally inside of the try/catch
+        RecordingMiddleware.Calls.ShouldBe(["Before", "Endpoint", "Finally", "OnException"]);
+    }
+
+    [Fact]
+    public async Task on_exception_runs_before_finally_on_the_endpoint_class()
+    {
+        InlineThrowingEndpoint.Calls.Clear();
+
+        await _host.Scenario(x => { x.Get.Url("/throws/inline"); x.StatusCodeShouldBe(422); });
+
+        InlineThrowingEndpoint.Calls.ShouldBe(["Endpoint", "OnException", "Finally"]);
+    }
+
+    [Fact]
+    public async Task global_middleware_is_on_every_endpoint()
+    {
+        fixture.Logs.Clear();
+
+        await _host.Scenario(x => x.Get.Url("/custom-header"));
+
+        fixture.Logs.ShouldContain("Executing /custom-header");
+    }
+
+    [Fact]
     public async Task configure_method_and_policy()
     {
-        await _host.Scenario(x => { x.Get.Url("/timed"); x.ContentShouldBe("how long did I take?"); });
+        await _host.Scenario(x =>
+        {
+            x.Get.Url("/timed");
+            x.ContentShouldBe("how long did I take?");
+            x.Header("X-Audited").SingleValueShouldEqual("true");
+            x.Header("X-Custom").SingleValueShouldEqual("value");
+        });
         await _host.Scenario(x =>
         {
             x.Get.Url("/report");
