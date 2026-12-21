@@ -157,7 +157,7 @@
          compilations instead of re-reading every referenced PE image into native memory each time. -->
     <PackageVersion Include="JasperFx.RuntimeCompiler" Version="6.0.0" />
     <PackageVersion Include="JasperFx.SourceGenerator" Version="3.34.0" />
-    <PackageVersion Include="Lamar.Microsoft.DependencyInjection" Version="16.0.0" />
+    <PackageVersion Include="Lamar.Microsoft.DependencyInjection" Version="17.0.0" />
     <!-- Marten 10.5.0 (marten#6341, with JasperFx 3.33.0 and Weasel 10.3.0): DateOnly document identities, so an
          [Entity] keyed by a {day} route value loads a document stored under a DateOnly id (GH-6747).
          Marten 10.3.1 (marten#6325, PR #6326): under UseMandatoryStreamTypeDeclaration an append that declares its
