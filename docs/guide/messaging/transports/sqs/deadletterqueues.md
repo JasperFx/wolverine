@@ -8,6 +8,22 @@ attributes, with the delivery attempt count on the standard `attempts` header. S
 [diagnostic headers on dead letter messages](/tutorials/dead-letter-queues#diagnostic-headers-on-dead-letter-messages)
 for the full cross-transport header structure.
 
+## When the copy cannot be sent <Badge type="tip" text="7.3" />
+
+SQS has no native "move to dead letter queue", so Wolverine sends a copy of the message to the dead letter queue and
+then deletes the original. On a listener that holds the original until the message is settled -- `ProcessInline()` and
+`ProcessInParallelWithNativeAcks()` -- the copy is sent before the original is deleted, with a few quick retries. If
+the copy still cannot be sent, the original is left on its queue rather than deleted, and SQS delivers it again when
+its visibility timeout runs out (GH-6852). A redrive policy with a `maxReceiveCount` on the queue moves a message that
+keeps failing to its dead letter queue in the end.
+
+The failure headers make the copy larger than the original, so a message that fits in SQS can produce a copy that does
+not. Such a copy is sent once more without the `exception-message` and `exception-stack` headers, keeping
+`exception-type`, before Wolverine gives up on it.
+
+A buffered listener deletes the original when it receives the message, so there is no original left to keep, and its
+dead letter copies are sent in the background as before.
+
 ## Customizing the Default Dead Letter Queue Name <Badge type="tip" text="5.39" />
 
 The built-in default name `wolverine-dead-letter-queue` is fine for a single deployment, but multi-environment AWS accounts that share a region collide on it across environments. Override the default for the entire SQS transport in one call:

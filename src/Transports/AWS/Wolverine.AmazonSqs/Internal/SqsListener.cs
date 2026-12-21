@@ -20,6 +20,7 @@ internal class SqsListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
     private readonly ISqsEnvelopeMapper _mapper;
     private readonly TimeSpan _drainTimeout;
     private readonly ILogger _logger;
+    private readonly CancellationToken _cancellation;
 
     // GH-3493 (SO1): completion used to be one DeleteMessage HTTP round trip per message, so a
     // single 10-message receive was paid for with 10 sequential deletes. These coalesce into
@@ -61,6 +62,7 @@ internal class SqsListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
         _identity = new SqsMessageIdentity(broker ?? transport.Protocol, tenantId, queue.QueueName);
 
         _drainTimeout = runtime.DurabilitySettings.DrainTimeout;
+        _cancellation = runtime.Cancellation;
 
         var logger = runtime.LoggerFactory.CreateLogger<SqsListener>();
         _logger = logger;
@@ -545,7 +547,114 @@ internal class SqsListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
     public Task MoveToErrorsAsync(Envelope envelope, Exception exception)
     {
         DeadLetterQueueConstants.StampFailureMetadata(envelope, exception);
+
+        // GH-6852. MoveToErrorQueue deletes the original through CompleteAsync as soon as this returns, so on an
+        // endpoint where SQS still holds the original the copy has to be sent first
+        if (HoldsTheOriginalUntilSettled(_queue) && envelope is AmazonSqsEnvelope { WasDeleted: false })
+        {
+            return deadLetterBeforeSettlingAsync(envelope);
+        }
+
         return _deadLetterBlock!.PostAsync(envelope);
+    }
+
+    /// <summary>
+    /// GH-6852. Inline and NativeAck delete the SQS message only when the envelope is settled. Buffered deletes it on
+    /// receipt, and a Durable endpoint dead letters to its message store, so for those there is no original left
+    /// on SQS to keep.
+    /// </summary>
+    internal static bool HoldsTheOriginalUntilSettled(AmazonSqsQueue queue)
+    {
+        return queue.Mode is EndpointMode.Inline or EndpointMode.NativeAck;
+    }
+
+    /// <summary>
+    /// GH-6852. The number of times a dead-letter copy is sent before the original is left on SQS instead
+    /// </summary>
+    internal const int DeadLetterSendAttempts = 4;
+
+    /// <summary>GH-6852. The waits between those attempts, about 1.5 seconds in all.</summary>
+    internal static readonly TimeSpan[] DeadLetterRetryDelays =
+        [TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(400), TimeSpan.FromSeconds(1)];
+
+    /// <summary>
+    /// GH-6852. Send the dead-letter copy inline, a fixed number of times, instead of through the fire-and-forget
+    /// <c>RetryBlock</c>. When it cannot be sent -- the copy is too large for SQS, the send keeps failing, or the host
+    /// is stopping -- throw <see cref="DeadLetterMoveFailedException" />, so that the error policy does not delete
+    /// the original. SQS delivers the original again when its visibility timeout runs out, and a redrive policy on
+    /// the queue moves it to the dead letter queue in the end.
+    /// </summary>
+    /// <remarks>
+    /// The failure headers make the copy larger than the original, so a copy can be too large even though the
+    /// original was received. Such a copy is sent once more without the exception message and stack trace, which
+    /// are the headers that can be large; the copy then keeps the exception type.
+    /// </remarks>
+    private async Task deadLetterBeforeSettlingAsync(Envelope envelope)
+    {
+        var deadLetterQueue = _deadLetterQueue!;
+        Exception? failure = null;
+        var trimmed = false;
+
+        for (var attempt = 1; attempt <= DeadLetterSendAttempts; attempt++)
+        {
+            try
+            {
+                await deadLetterQueue.SendMessageAsync(envelope, _logger);
+                return;
+            }
+            catch (SqsMessageTooLargeException e) when (!trimmed)
+            {
+                failure = e;
+                trimmed = true;
+
+                envelope.Headers.Remove(DeadLetterQueueConstants.ExceptionMessageHeader);
+                envelope.Headers.Remove(DeadLetterQueueConstants.ExceptionStackHeader);
+
+                _logger.LogWarning(e,
+                    "The dead-letter copy of envelope {EnvelopeId} from {Uri} is too large for {DeadLetterQueue}; sending it again without the exception message and stack trace",
+                    envelope.Id, _queue.Uri, deadLetterQueue.Uri);
+
+                // Straight away: this is not a transient failure, so there is nothing to wait for
+                attempt--;
+                continue;
+            }
+            catch (SqsMessageTooLargeException e)
+            {
+                // Even without the large headers. No retry can change that
+                failure = e;
+                break;
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+
+            if (attempt == DeadLetterSendAttempts || _cancellation.IsCancellationRequested) break;
+
+            _logger.LogWarning(failure,
+                "Sending envelope {EnvelopeId} from {Uri} to the dead letter queue {DeadLetterQueue} failed (attempt {Attempt} of {MaxAttempts}); retrying",
+                envelope.Id, _queue.Uri, deadLetterQueue.Uri, attempt, DeadLetterSendAttempts);
+
+            try
+            {
+                await Task.Delay(DeadLetterRetryDelays[attempt - 1], _cancellation);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+
+        _logger.LogError(failure,
+            "Could not send envelope {EnvelopeId} from {Uri} to the dead letter queue {DeadLetterQueue}{Stopping}. The original is left on SQS, which delivers it again when its visibility timeout runs out",
+            envelope.Id, _queue.Uri, deadLetterQueue.Uri,
+            _cancellation.IsCancellationRequested ? " (the host is stopping)" : "");
+
+        // Nothing was dead lettered and the original is still on SQS, so the error policy must not complete the
+        // envelope, which would delete the only copy there is
+        throw new DeadLetterMoveFailedException(
+            $"Envelope {envelope.Id} could not be sent to the dead letter queue {deadLetterQueue.Uri}; the original is left on {_queue.Uri} so that SQS delivers it again",
+            failure);
     }
 
     public bool NativeDeadLetterQueueEnabled { get; }
