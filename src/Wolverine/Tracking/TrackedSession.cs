@@ -5,7 +5,10 @@ using JasperFx.Core;
 using JasperFx.Core.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Wolverine.Configuration;
+using Wolverine.Persistence.Durability;
+using Wolverine.Persistence.Durability.ScheduledMessageManagement;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Agents;
 using Wolverine.Runtime.RemoteInvocation;
@@ -536,6 +539,10 @@ internal partial class TrackedSession : ITrackedSession
 
             _played.Add(next.Envelope.Id);
 
+            // GH-6853. Before the clock moves: the application's clock still reads a time before the due time, so the
+            // scheduled job poll has not delivered the stored row yet
+            await removeStoredRowAsync(next.Envelope);
+
             // The handler runs at the instant its message was due
             clock.AdvanceTo(next.DueAt);
             var inline = await replayAsync(context, next.Envelope, playInline, next.Attempts);
@@ -663,7 +670,43 @@ internal partial class TrackedSession : ITrackedSession
             // GH-6347. A rescheduled retry keeps the retries it has left
             var attempts = records.LastOrDefault(x => x.IsScheduledRetry && ReferenceEquals(x.Envelope, capturedEnvelope))
                 ?.AttemptNumber ?? 0;
+            await removeStoredRowAsync(capturedEnvelope);
             await replayAsync(context, capturedEnvelope, playInline, attempts);
+        }
+    }
+
+    /// <summary>
+    /// GH-6853. When the application has a message store, a message scheduled for a local queue (or a scheduled retry)
+    /// is also stored as a row in the inbox with the status Scheduled, and the scheduled job poll delivers that row
+    /// when it is due. A replay sends the message to its queue as a new envelope, so the row is deleted first, or the
+    /// handler runs a second time. CancelAsync deletes only a row that is still Scheduled: a message sent to a broker
+    /// that schedules natively, or any message in an application without a message store, has no such row, and the
+    /// inbox is left as it was.
+    /// </summary>
+    private async Task removeStoredRowAsync(Envelope scheduled)
+    {
+        var runtime = _primaryHost.GetRuntime();
+        var store = scheduled.Store ?? runtime.Storage;
+
+        var query = new ScheduledMessageQuery
+        {
+            MessageIds = [scheduled.Id],
+            PageSize = 1,
+
+            // Routes the delete to the tenant's own database. A store with one database would filter on it instead,
+            // and the id alone already names the row
+            TenantId = store is MultiTenantedMessageStore ? scheduled.TenantId : null
+        };
+
+        try
+        {
+            await store.ScheduledMessages.CancelAsync(query, runtime.Cancellation);
+        }
+        catch (Exception e)
+        {
+            runtime.Logger.LogWarning(e,
+                "Could not delete the stored row of the scheduled envelope {EnvelopeId} before playing it; the scheduled job poll may deliver it again",
+                scheduled.Id);
         }
     }
 
