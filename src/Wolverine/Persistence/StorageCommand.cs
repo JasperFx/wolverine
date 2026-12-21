@@ -63,7 +63,7 @@ public class StorageCommand : JasperFxAsyncCommand<StorageInput>
             case StorageCommandAction.counts:
 
                 var counts = await persistence.Admin.FetchCountsAsync();
-                Console.WriteLine("Persisted Enveloper Counts");
+                Console.WriteLine("Persisted Envelope Counts");
 
                 var table = new Table();
                 table.AddColumns(new TableColumn("Category"), new TableColumn("Count").RightAligned());
