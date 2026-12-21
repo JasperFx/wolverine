@@ -53,7 +53,7 @@ internal static class StrictQueryBinding
     /// the first unparseable value and rejects with it; the F# form rejects with the same, first, value.
     /// </summary>
     public static void WriteFSharpParsedValues(ISourceWriter writer, string key, Type elementType, string listUsage,
-        string valueUsage, string? rejectedUsage)
+        string valueUsage, string? rejectedUsage, bool isoDateOnly)
     {
         writer.Write($"let {listUsage} = System.Collections.Generic.List<{elementType.FSharpName()}>()");
         if (rejectedUsage != null)
@@ -67,7 +67,7 @@ internal static class StrictQueryBinding
         writer.Write($"BLOCK:for {valueUsage} in httpContext.Request.Query.[{key.ToStringLiteral()}] do");
 
         // Enums parse case-insensitively, matching the scalar binder
-        writer.Write($"BLOCK:match {ParsingCode.FSharpTryParse(elementType, valueUsage)} with");
+        writer.Write($"BLOCK:match {ParsingCode.FSharpTryParse(elementType, valueUsage, isoDateOnly)} with");
         writer.Write($"| true, {valueUsage}Parsed -> {listUsage}.Add({valueUsage}Parsed)");
         writer.Write(rejectedUsage == null
             ? "| _ -> ()"
@@ -138,6 +138,11 @@ internal class ParsedCollectionQueryStringValue : SyncFrame, IReadHttpFrame
 
     public HttpElementVariable Variable { get; }
 
+    /// <summary>
+    ///     GH-6861. Mirrors <see cref="WolverineHttpOptions.ParseDateOnlyAsIsoOnly" />
+    /// </summary>
+    internal bool IsoDateOnly { get; set; }
+
     public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
     {
         var collectionAlias = typeof(List<>).MakeGenericType(_collectionElementType).FullNameInCode();
@@ -163,7 +168,7 @@ internal class ParsedCollectionQueryStringValue : SyncFrame, IReadHttpFrame
             writer.Write($"BLOCK:foreach (var {value} in httpContext.Request.Query[{Variable.Name.ToStringLiteral()}])");
 
             // Enums parse case-insensitively, matching the scalar binder
-            writer.Write($"BLOCK:if ({ParsingCode.TryParse(_collectionElementType!, value, $"var {value}Parsed")})");
+            writer.Write($"BLOCK:if ({ParsingCode.TryParse(_collectionElementType!, value, $"var {value}Parsed", IsoDateOnly)})");
 
             writer.Write($"{Variable.Usage}.Add({value}Parsed);");
             writer.FinishBlock(); // parsing block
@@ -201,7 +206,7 @@ internal class ParsedCollectionQueryStringValue : SyncFrame, IReadHttpFrame
         var rejected = _rejectUnparseableValue ? $"{value}_Unparseable" : null;
 
         StrictQueryBinding.WriteFSharpParsedValues(writer, Variable.Name, _collectionElementType, listUsage, value,
-            rejected);
+            rejected, IsoDateOnly);
 
         if (rejected == null)
         {

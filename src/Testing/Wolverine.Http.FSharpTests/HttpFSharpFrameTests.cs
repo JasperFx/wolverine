@@ -278,6 +278,20 @@ public class HttpFSharpFrameTests
             .ShouldBeLessThan(code.IndexOf("CheckedMessageHandler.Handle(", StringComparison.Ordinal));
     }
 
+    // GH-6861. Under WolverineHttpOptions.ParseDateOnlyAsIsoOnly every DateOnly -- route, query string, header, form,
+    // collection element, [FromQuery] member and wrapped value -- parses exactly as yyyy-MM-dd
+    [Fact]
+    public void date_only_values_read_as_iso_only_parse_exactly()
+    {
+        Code.ShouldContain(
+            "System.DateOnly.TryParseExact(day_rawValue, \"yyyy-MM-dd\", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None)");
+        Code.ShouldContain(
+            "Wolverine.Http.HttpHandler.TryParseIsoDateOnlySingleValue<Wolverine.Http.FSharpContracts.ThingDay>(");
+
+        // The only DateOnly endpoints in the sample are the ISO ones
+        Code.ShouldNotContain("System.DateOnly.TryParse(");
+    }
+
     // The generated type for one endpoint class, up to the next generated type
     private string chainCode(string endpointType)
     {

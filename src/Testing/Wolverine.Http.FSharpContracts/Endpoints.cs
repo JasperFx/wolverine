@@ -346,3 +346,44 @@ public class RoutePatternEndpoints
     [WolverineGet(@"/fsharp/tick`d/{id:regex(^\d+$)}")]
     public string Get(string id) => id;
 }
+
+// GH-6861: a single-value wrapper around a DateOnly
+public readonly record struct ThingDay(DateOnly Value);
+
+/// <summary>
+///     GH-6861. DateOnly values read as yyyy-MM-dd only (WolverineHttpOptions.ParseDateOnlyAsIsoOnly): a required and
+///     an optional route value, scalar, nullable and repeated query string values, a header, a form value, a wrapper,
+///     and the members of a [FromQuery] type, which bind nested
+/// </summary>
+public class IsoDateOnlyEndpoints
+{
+    [WolverineGet("/fsharp/iso/{day}")]
+    public string Route(DateOnly day) => day.ToString("O");
+
+    [WolverineGet("/fsharp/iso/optional/{day?}")]
+    public string Optional(DateOnly? day) => day?.ToString("O") ?? "";
+
+    [WolverineGet("/fsharp/iso/query")]
+    public string Query(DateOnly from, DateOnly? to, DateOnly[] holidays, List<DateOnly> closures, ThingDay pinned)
+        => $"{from} {to} {holidays.Length} {closures.Count} {pinned.Value}";
+
+    [WolverineGet("/fsharp/iso/header")]
+    public string Header([FromHeader(Name = "x-day")] DateOnly day, [FromHeader(Name = "x-until")] DateOnly? until)
+        => $"{day} {until}";
+
+    [WolverinePost("/fsharp/iso/form")]
+    public string Form([FromForm] DateOnly day) => day.ToString("O");
+
+    [WolverineGet("/fsharp/iso/wrapper/{day}")]
+    public string Wrapper(ThingDay day) => day.Value.ToString("O");
+
+    [WolverineGet("/fsharp/iso/range")]
+    public string Range([FromQuery] IsoDateRange range) => $"{range.From} {range.To}";
+}
+
+/// <summary>GH-6861. A [FromQuery] type whose DateOnly members bind nested</summary>
+public class IsoDateRange
+{
+    public DateOnly From { get; set; }
+    public DateOnly? To { get; set; }
+}

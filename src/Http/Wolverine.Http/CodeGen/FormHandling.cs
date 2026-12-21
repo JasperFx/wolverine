@@ -95,6 +95,11 @@ internal class ParsedCollectionFormValue : SyncFrame, IReadHttpFrame
 
     public HttpElementVariable Variable { get; }
 
+    /// <summary>
+    ///     GH-6861. Mirrors <see cref="WolverineHttpOptions.ParseDateOnlyAsIsoOnly" />
+    /// </summary>
+    internal bool IsoDateOnly { get; set; }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _form = chain.FindVariable(typeof(IFormCollection));
@@ -126,7 +131,7 @@ internal class ParsedCollectionFormValue : SyncFrame, IReadHttpFrame
             writer.Write($"BLOCK:foreach (var {value} in {_form!.Usage}[{Variable.Name.ToStringLiteral()}])");
 
             // Enums parse case-insensitively, matching the scalar binder
-            writer.Write($"BLOCK:if ({ParsingCode.TryParse(_collectionElementType!, value, $"var {value}Parsed")})");
+            writer.Write($"BLOCK:if ({ParsingCode.TryParse(_collectionElementType!, value, $"var {value}Parsed", IsoDateOnly)})");
 
             writer.Write($"{Variable.Usage}.Add({value}Parsed);");
             writer.FinishBlock(); // parsing block
@@ -194,6 +199,11 @@ internal class ParsedArrayFormValue : SyncFrame, IReadHttpFrame
 
     public HttpElementVariable Variable { get; }
 
+    /// <summary>
+    ///     GH-6861. Mirrors <see cref="WolverineHttpOptions.ParseDateOnlyAsIsoOnly" />
+    /// </summary>
+    internal bool IsoDateOnly { get; set; }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _form = chain.FindVariable(typeof(IFormCollection));
@@ -228,7 +238,7 @@ internal class ParsedArrayFormValue : SyncFrame, IReadHttpFrame
             writer.Write($"BLOCK:foreach (var {Variable.Usage}Value in {_form!.Usage}[{formName}])");
 
             // Enums parse case-insensitively, matching the scalar binder
-            writer.Write($"BLOCK:if ({ParsingCode.TryParse(elementType!, $"{Variable.Usage}Value", $"var {Variable.Usage}ValueParsed")})");
+            writer.Write($"BLOCK:if ({ParsingCode.TryParse(elementType!, $"{Variable.Usage}Value", $"var {Variable.Usage}ValueParsed", IsoDateOnly)})");
 
             writer.Write($"{Variable.Usage}_List.Add({Variable.Usage}ValueParsed);");
             writer.FinishBlock(); // parsing block

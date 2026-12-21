@@ -104,6 +104,12 @@ public partial class HttpGraph : EndpointDataSource, ICodeFileCollectionWithServ
     internal bool RejectUnparseableHeaderValues { get; set; }
 
     /// <summary>
+    /// GH-6861. Mirrors <see cref="WolverineHttpOptions.ParseDateOnlyAsIsoOnly"/>, transferred before endpoint
+    /// discovery like <see cref="RejectUnparseableQueryValues"/>
+    /// </summary>
+    internal bool ParseDateOnlyAsIsoOnly { get; set; }
+
+    /// <summary>
     /// Mirrors <see cref="WolverineHttpOptions.RejectNullRequestBodies"/>, transferred before endpoint
     /// discovery like <see cref="RejectUnparseableQueryValues"/>
     /// </summary>

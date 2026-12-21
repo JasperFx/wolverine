@@ -199,6 +199,11 @@ internal class ReadHeaderValuesFrame : AsyncFrame, IReadHttpFrame
 
     public HttpElementVariable Variable { get; }
 
+    /// <summary>
+    ///     GH-6861. Mirrors <see cref="WolverineHttpOptions.ParseDateOnlyAsIsoOnly" />
+    /// </summary>
+    internal bool IsoDateOnly { get; set; }
+
     public AssignMode Mode { get; private set; } = AssignMode.WriteToVariable;
 
     public void AssignToProperty(string usage)
@@ -256,7 +261,7 @@ internal class ReadHeaderValuesFrame : AsyncFrame, IReadHttpFrame
         {
             writer.Write($"var {list} = new System.Collections.Generic.List<{elementAlias}>();");
             writer.Write($"BLOCK:foreach (var {Variable.Usage}_value in {values})");
-            writer.Write($"BLOCK:if ({ParsingCode.TryParse(_elementType, $"{Variable.Usage}_value", $"var {Variable.Usage}_parsed")})");
+            writer.Write($"BLOCK:if ({ParsingCode.TryParse(_elementType, $"{Variable.Usage}_value", $"var {Variable.Usage}_parsed", IsoDateOnly)})");
             writer.Write($"{list}.Add({Variable.Usage}_parsed);");
             writer.FinishBlock();
 

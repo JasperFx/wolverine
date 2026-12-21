@@ -1324,6 +1324,16 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         return variable;
     }
     
+    // GH-6861: every single-value reading frame carries WolverineHttpOptions.ParseDateOnlyAsIsoOnly
+    private ReadHttpFrame readHttpFrame(BindingSource source, Type parameterType, string parameterName,
+        bool isOptional = false, bool rejectUnparseableValue = false)
+    {
+        return new ReadHttpFrame(source, parameterType, parameterName, isOptional, rejectUnparseableValue)
+        {
+            IsoDateOnly = _parent.ParseDateOnlyAsIsoOnly
+        };
+    }
+
  public HttpElementVariable? TryFindOrCreateFormValue(Type parameterType, string parameterName, string? key = null){
         key ??= parameterName;
         var variable = _formValueVariables.FirstOrDefault(x => x.Name == key);
@@ -1331,7 +1341,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         {   
             if (parameterType == typeof(string))
             {
-                variable = new ReadHttpFrame(BindingSource.Form, parameterType,key).Variable;
+                variable = readHttpFrame(BindingSource.Form, parameterType,key).Variable;
                 variable.Name = key;
                 _formValueVariables.Add(variable);
             }
@@ -1347,7 +1357,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
                 var inner = parameterType.GetInnerTypeFromNullable();
                 if (RouteParameterStrategy.CanParse(inner))
                 {
-                    variable = new ReadHttpFrame(BindingSource.Form, parameterType,key).Variable;
+                    variable = readHttpFrame(BindingSource.Form, parameterType,key).Variable;
                     variable.Name = key;
                     _formValueVariables.Add(variable);
                 }
@@ -1355,21 +1365,27 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
             
             if (parameterType.IsArray && RouteParameterStrategy.CanParse(parameterType.GetElementType()!))
             {
-                variable = new ParsedArrayFormValue(parameterType, parameterName).Variable;
+                variable = new ParsedArrayFormValue(parameterType, parameterName)
+                {
+                    IsoDateOnly = _parent.ParseDateOnlyAsIsoOnly
+                }.Variable;
                 variable.Name = key;
                 _formValueVariables.Add(variable);
             }
 
             if (ParsedCollectionQueryStringValue.CanParse(parameterType))
             {
-                variable = new ParsedCollectionFormValue(parameterType, parameterName).Variable;
+                variable = new ParsedCollectionFormValue(parameterType, parameterName)
+                {
+                    IsoDateOnly = _parent.ParseDateOnlyAsIsoOnly
+                }.Variable;
                 variable.Name = key;
                 _formValueVariables.Add(variable);
             }
 
             if (RouteParameterStrategy.CanParse(parameterType))
             {
-                variable = new ReadHttpFrame(BindingSource.Form, parameterType,key).Variable;
+                variable = readHttpFrame(BindingSource.Form, parameterType,key).Variable;
                 variable.Name = key;
                 _formValueVariables.Add(variable);
             }
@@ -1456,7 +1472,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
 
         if (parameterType == typeof(string))
         {
-            variable = new ReadHttpFrame(BindingSource.QueryString, parameterType, key).Variable;
+            variable = readHttpFrame(BindingSource.QueryString, parameterType, key).Variable;
             variable.Name = key;
 
             if (variable.Usage == "tenantId")
@@ -1478,7 +1494,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
             {
                 //variable = new ParsedNullableQueryStringValue(parameterType, parameterName).Variable;
                 _parent.WarnOnceAboutLenientQueryBinding();
-                variable = new ReadHttpFrame(BindingSource.QueryString, parameterType, key,
+                variable = readHttpFrame(BindingSource.QueryString, parameterType, key,
                     rejectUnparseableValue: _parent.RejectUnparseableQueryValues).Variable;
                 variable.Name = key;
             }
@@ -1488,7 +1504,10 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         {
             _parent.WarnOnceAboutLenientQueryBinding();
             variable = new ParsedArrayQueryStringValue(parameterType, key,
-                rejectUnparseableValue: _parent.RejectUnparseableQueryValues).Variable;
+                rejectUnparseableValue: _parent.RejectUnparseableQueryValues)
+            {
+                IsoDateOnly = _parent.ParseDateOnlyAsIsoOnly
+            }.Variable;
             variable.Name = key;
         }
 
@@ -1496,7 +1515,10 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         {
             _parent.WarnOnceAboutLenientQueryBinding();
             variable = new ParsedCollectionQueryStringValue(parameterType, key,
-                rejectUnparseableValue: _parent.RejectUnparseableQueryValues).Variable;
+                rejectUnparseableValue: _parent.RejectUnparseableQueryValues)
+            {
+                IsoDateOnly = _parent.ParseDateOnlyAsIsoOnly
+            }.Variable;
             variable.Name = key;
         }
 
@@ -1504,7 +1526,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         {
             //variable = new ParsedQueryStringValue(parameterType, parameterName).Variable;
             _parent.WarnOnceAboutLenientQueryBinding();
-            variable = new ReadHttpFrame(BindingSource.QueryString, parameterType, parameterName,
+            variable = readHttpFrame(BindingSource.QueryString, parameterType, parameterName,
                 rejectUnparseableValue: _parent.RejectUnparseableQueryValues).Variable;
             variable.Name = key;
         }
@@ -1577,7 +1599,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
             
             if (parameter.ParameterType == typeof(string))
             {
-                variable = new ReadHttpFrame(BindingSource.RouteValue, typeof(string), parameter.Name!, isOptional).Variable;
+                variable = readHttpFrame(BindingSource.RouteValue, typeof(string), parameter.Name!, isOptional).Variable;
                 UseDeclaredDefault(variable, parameter);
                 _routeVariables.Add(variable);
                 return true;
@@ -1588,7 +1610,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
                 var inner = parameter.ParameterType.GetInnerTypeFromNullable();
                 if (RouteParameterStrategy.CanParse(inner))
                 {
-                    variable = new ReadHttpFrame(BindingSource.RouteValue, parameter.ParameterType, parameter.Name!, isOptional).Variable;
+                    variable = readHttpFrame(BindingSource.RouteValue, parameter.ParameterType, parameter.Name!, isOptional).Variable;
                     UseDeclaredDefault(variable, parameter);
                     _routeVariables.Add(variable);
                     return true;
@@ -1597,7 +1619,7 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
 
             if (RouteParameterStrategy.CanParse(parameter.ParameterType))
             {
-                variable = new ReadHttpFrame(BindingSource.RouteValue, parameter.ParameterType, parameter.Name!, isOptional).Variable;
+                variable = readHttpFrame(BindingSource.RouteValue, parameter.ParameterType, parameter.Name!, isOptional).Variable;
                 UseDeclaredDefault(variable, parameter);
                 _routeVariables.Add(variable);
                 return true;
@@ -1625,7 +1647,8 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
             {
                 var frame = new ReadHttpFrame(BindingSource.RouteValue, variableType, routeOrParameterName)
                 {
-                    Key = routeOrParameterName
+                    Key = routeOrParameterName,
+                    IsoDateOnly = _parent.ParseDateOnlyAsIsoOnly
                 };
                 
                 variable = frame.Variable;
@@ -1656,7 +1679,10 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         if (ReadHeaderValuesFrame.CanRead(parameter.ParameterType))
         {
             var many = new ReadHeaderValuesFrame(parameter.ParameterType, parameter.Name!, metadata.Name ?? parameter.Name!,
-                _parent.RejectUnparseableHeaderValues);
+                _parent.RejectUnparseableHeaderValues)
+            {
+                IsoDateOnly = _parent.ParseDateOnlyAsIsoOnly
+            };
             many.Variable.BoundParameter = parameter;
             _headerVariables.Add(many.Variable);
             return many.Variable;
@@ -1665,7 +1691,8 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         var frame = new ReadHttpFrame(BindingSource.Header, parameter.ParameterType, parameter.Name!,
             rejectUnparseableValue: _parent.RejectUnparseableHeaderValues)
         {
-            Key = metadata.Name ?? parameter.Name!
+            Key = metadata.Name ?? parameter.Name!,
+            IsoDateOnly = _parent.ParseDateOnlyAsIsoOnly
         };
         
         frame.UseDeclaredDefaultOf(parameter);
@@ -1690,7 +1717,10 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         if (ReadHeaderValuesFrame.CanRead(property.PropertyType))
         {
             var many = new ReadHeaderValuesFrame(property.PropertyType, property.Name, metadata.Name ?? property.Name,
-                _parent.RejectUnparseableHeaderValues);
+                _parent.RejectUnparseableHeaderValues)
+            {
+                IsoDateOnly = _parent.ParseDateOnlyAsIsoOnly
+            };
             many.Variable.BoundParameter = new PropertyAsParameterInfo(property);
             _headerVariables.Add(many.Variable);
             return many.Variable;
@@ -1699,7 +1729,8 @@ public partial class HttpChain : Chain<HttpChain, ModifyHttpChainAttribute>, ICo
         var frame = new ReadHttpFrame(BindingSource.Header, property.PropertyType, property.Name,
             rejectUnparseableValue: _parent.RejectUnparseableHeaderValues)
         {
-            Key = metadata.Name ?? property.Name
+            Key = metadata.Name ?? property.Name,
+            IsoDateOnly = _parent.ParseDateOnlyAsIsoOnly
         };
 
         frame.Variable.BoundParameter = new PropertyAsParameterInfo(property);

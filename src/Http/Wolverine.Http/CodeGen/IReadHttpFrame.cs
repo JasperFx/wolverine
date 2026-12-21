@@ -51,6 +51,12 @@ internal class ReadHttpFrame : SyncFrame, IReadHttpFrame
 
     public HttpElementVariable Variable { get; }
 
+    /// <summary>
+    ///     GH-6861. Mirrors <see cref="WolverineHttpOptions.ParseDateOnlyAsIsoOnly" />: a <see cref="DateOnly" /> value
+    ///     (or one wrapped in a single-value type) is read as <c>yyyy-MM-dd</c> with the invariant culture only
+    /// </summary>
+    internal bool IsoDateOnly { get; set; }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         if (_source != BindingSource.Form) yield break;
@@ -123,7 +129,7 @@ internal class ReadHttpFrame : SyncFrame, IReadHttpFrame
     private string tryParseExpression(string assignedExpression)
     {
         var rawValue = $"{Variable.Usage}_rawValue";
-        var parse = ParsingCode.TryParse(_rawType, rawValue, assignedExpression);
+        var parse = ParsingCode.TryParse(_rawType, rawValue, assignedExpression, IsoDateOnly);
 
         // Enum, bool and single-value wrapper parsing all accept a null raw value
         if (_rawType.IsEnum || _rawType.IsBoolean() || SingleValueWrapper.TryFind(_rawType, out _))
@@ -317,7 +323,7 @@ internal class ReadHttpFrame : SyncFrame, IReadHttpFrame
     }
 
     // The F# tuple form of the C# out-parameter TryParse (F# auto-tuples the out arg).
-    private string fsharpTryParse(string raw) => ParsingCode.FSharpTryParse(_rawType, raw);
+    private string fsharpTryParse(string raw) => ParsingCode.FSharpTryParse(_rawType, raw, IsoDateOnly);
 
     private string fsharpRawValueSource()
     {
