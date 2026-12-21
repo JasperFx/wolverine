@@ -157,13 +157,54 @@ public class sqs_dead_letter_move_keeps_the_original_6852 : IAsyncDisposable
     }
 
     [Fact]
-    public async Task a_copy_too_large_even_without_the_exception_message_leaves_the_original_on_sqs()
+    public async Task a_copy_too_large_even_without_the_exception_message_is_sent_without_the_body()
     {
         theDeadLetterQueueAccepts();
         var listener = await buildListenerAsync(EndpointMode.NativeAck);
 
-        // Only possible with a lot of other headers in practice, but the copy can never be sent either way
+        // In practice a message right at the limit with headers of its own, but too large either way
         var envelope = receivedEnvelope(250_000);
+        envelope.CorrelationId = "correlation-1";
+        envelope.TenantId = "red";
+        envelope.Headers["application-header"] = "dropped with the body";
+
+        await listener.MoveToErrorsAsync(envelope, LongFailure);
+
+        var copy = theSentCopies.ShouldHaveSingleItem();
+        copy.QueueUrl.ShouldEndWith(DeadLetterQueue);
+
+        var deadLetter = new Envelope();
+        new DefaultSqsEnvelopeMapper().ReadEnvelopeData(deadLetter, copy.MessageBody,
+            new Dictionary<string, MessageAttributeValue>());
+
+        // Who it was and why it failed
+        deadLetter.Id.ShouldBe(envelope.Id);
+        deadLetter.MessageType.ShouldBe("ping");
+        deadLetter.CorrelationId.ShouldBe("correlation-1");
+        deadLetter.TenantId.ShouldBe("red");
+        deadLetter.Headers[DeadLetterQueueConstants.ExceptionTypeHeader]
+            .ShouldBe(typeof(InvalidOperationException).FullName);
+        deadLetter.Headers.ContainsKey(DeadLetterQueueConstants.FailedAtHeader).ShouldBeTrue();
+
+        // ... and that its body was dropped, and how large it was
+        deadLetter.Headers[SqsListener.BodyDroppedHeader].ShouldBe("250000");
+        (deadLetter.Data ?? []).ShouldBeEmpty();
+        deadLetter.Headers.ContainsKey("application-header").ShouldBeFalse();
+        deadLetter.Headers.ContainsKey(DeadLetterQueueConstants.ExceptionMessageHeader).ShouldBeFalse();
+
+        // The minimal copy is in the dead letter queue, so the error policy deletes the original as usual
+        envelope.WasDeleted.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task a_copy_too_large_even_without_the_body_leaves_the_original_on_sqs()
+    {
+        theDeadLetterQueueAccepts();
+        var listener = await buildListenerAsync(EndpointMode.NativeAck);
+
+        // Contrived: a dead letter tag is the one large header the minimal copy keeps
+        var envelope = receivedEnvelope(250_000);
+        envelope.Headers[DeadLetterQueueConstants.DeadLetterTagHeader] = new string('t', 300_000);
 
         var thrown = await Should.ThrowAsync<DeadLetterMoveFailedException>(() =>
             listener.MoveToErrorsAsync(envelope, LongFailure));

@@ -18,8 +18,44 @@ its visibility timeout runs out (GH-6852). A redrive policy with a `maxReceiveCo
 keeps failing to its dead letter queue in the end.
 
 The failure headers make the copy larger than the original, so a message that fits in SQS can produce a copy that does
-not. Such a copy is sent once more without the `exception-message` and `exception-stack` headers, keeping
-`exception-type`, before Wolverine gives up on it.
+not. Wolverine works down three tiers until one fits:
+
+1. The full copy: the message body, its headers and every failure header.
+2. The same copy without the `exception-message` and `exception-stack` headers, which are the ones that can be large.
+   `exception-type` stays.
+3. A minimal copy **without the message body**: the envelope id, message type, correlation, tenant and saga ids, and
+   the failure headers other than the exception message and stack trace. None of the message's own headers are kept.
+   The `dead-letter-body-dropped` header marks it, with the size of the dropped body in bytes as its value, and
+   Wolverine logs a warning that names the envelope id.
+
+After the minimal copy is sent the original is deleted as usual, so the body of that message is gone. Only a copy that
+cannot be sent even without its body leaves the original on its queue.
+
+::: tip Messages near the SQS size limit
+If a queue can carry messages close to the SQS limit, dead letter its failures to Wolverine's database-backed dead
+letter queue instead of a native SQS one. The database keeps the whole message, whatever its size, and you can query
+and replay it through `IDeadLetters` or CritterWatch. Turn native dead lettering off for that listener and give the
+application a message store:
+
+```csharp
+using var host = await Host.CreateDefaultBuilder()
+    .UseWolverine(opts =>
+    {
+        // Failed messages go to the wolverine_dead_letters table
+        opts.PersistMessagesWithPostgresql(connectionString);
+
+        opts.UseAmazonSqsTransport().AutoProvision();
+
+        opts.ListenToSqsQueue("large-documents")
+            .ProcessInParallelWithNativeAcks()
+
+            // No native SQS dead letter queue for this listener
+            .DisableDeadLetterQueueing();
+    }).StartAsync();
+```
+
+`DisableAllNativeDeadLetterQueues()` (below) does the same for every SQS listener.
+:::
 
 A buffered listener deletes the original when it receives the message, so there is no original left to keep, and its
 dead letter copies are sent in the background as before.
