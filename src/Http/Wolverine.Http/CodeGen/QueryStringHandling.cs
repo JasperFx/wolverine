@@ -30,9 +30,6 @@ public interface IGeneratesCode
 /// </summary>
 internal static class StrictQueryBinding
 {
-    internal const string FSharpStrictPropertyBindingNotSupported =
-        "F# code generation does not yet support strict query string binding (WolverineHttpOptions.RejectUnparseableQueryValues) of a collection bound to a property of a [FromQuery] or [AsParameters] type. Bind the collection as an endpoint argument, or set RejectUnparseableQueryValues to false.";
-
     /// <summary>
     /// Emits the "else" arm of a collection element's TryParse: a present but unparseable element
     /// rejects the entire binding. All-or-nothing is deliberate -- keeping the parseable elements
@@ -198,11 +195,8 @@ internal class ParsedCollectionQueryStringValue : SyncFrame, IReadHttpFrame
             return;
         }
 
-        if (_rejectUnparseableValue && Mode == AssignMode.WriteToProperty)
-        {
-            throw new NotSupportedException(StrictQueryBinding.FSharpStrictPropertyBindingNotSupported);
-        }
-
+        // GH-6843: a property of a [FromQuery] or [AsParameters] type binds nested inside its parent, which gives
+        // this frame a Next to write in the else branch of the strict rejection
         var value = $"{Variable.LocalNameRoot()}Value";
         var rejected = _rejectUnparseableValue ? $"{value}_Unparseable" : null;
 
@@ -217,7 +211,11 @@ internal class ParsedCollectionQueryStringValue : SyncFrame, IReadHttpFrame
         }
 
         StrictQueryBinding.WriteFSharpRejectionGuard(method, writer, Variable.Name, rejected, _collectionElementType,
-            () => StrictQueryBinding.WriteFSharpNextOrAbort(Next, method, writer));
+            () =>
+            {
+                writeFSharpPropertyAssignment(writer, listUsage);
+                StrictQueryBinding.WriteFSharpNextOrAbort(Next, method, writer);
+            });
     }
 
     private void writeFSharpPropertyAssignment(ISourceWriter writer, string listUsage)

@@ -221,6 +221,15 @@ public static class AsParameterRecordEndpoint
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Http/WolverineWebApi/Forms/FormEndpoints.cs#L216-L229' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_as_parameter_record' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+### F# Records <Badge type="tip" text="7.3" />
+
+An F# record marked `[<CLIMutable>]` has a parameterless constructor beside its own record constructor. Wolverine
+binds it through the record constructor, as it would an F# record without the attribute, rather than refusing a type
+with more than one public constructor. F# puts an attribute written on a record field onto the field's property, so
+Wolverine reads `[<FromQuery>]`, `[<FromHeader>]`, `[<FromRoute>]` and the rest from the property when the constructor
+parameter has none. The same goes for a `[<CLIMutable>]` record used as a `[FromQuery]` type. See
+[Using Wolverine with F#](/tutorials/fsharp) for an example.
+
 
 ## Strict Query String Binding <Badge type="tip" text="6.18" />
 

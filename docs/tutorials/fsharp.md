@@ -276,6 +276,16 @@ was checked by running an F# port of the C# sample on its pre-generated F# under
   class
 * **Persistence**: `[DcbModel]` on Marten, Polecat and Fisher, `IEnumerable<IMartenOp>` (and the Polecat and Fisher
   equivalents), `UnitOfWork<T>`, EF Core sagas and `[Transactional(Mode = TransactionMiddlewareMode.Lightweight)]`
+* **RavenDB**: every RavenDB frame. That covers the `[Transactional]` session, enlisted in the outbox, and `IRavenDbOp`
+  returns. It also covers `[Entity]`, `[All]`, `[FirstOrDefault]` and `[Queryable]` reads, and sagas. The incoming
+  envelope is marked as handled in the same `SaveChangesAsync()` as the handler's work, as it is in C#
+* **HTTP values parsed from the query string, a header or the route** under the 7.0 defaults: a present value that
+  doesn't parse answers 400 with a ProblemDetails (404 for a route value), as it does in C#. That includes nullable,
+  optional and enum values. Before 7.3 an F# application had to set `RejectUnparseableQueryValues` and
+  `RejectUnparseableHeaderValues` to `false`
+* **`[AsParameters]`**, and a `[<CLIMutable>]` record as an `[AsParameters]` or `[FromQuery]` type. The record binds
+  through its own record constructor, and a `[<FromQuery>]`, `[<FromHeader>]` or `[<FromRoute>]` attribute on a record
+  field counts for that field. A class with settable properties binds each property in place
 
 ::: warning Upgrade any F# endpoint that stops a request
 Before 7.3, the F# that Wolverine wrote for an endpoint whose `Before` method returned an `IResult` (and for the
@@ -322,6 +332,43 @@ type ProblemDetailsEndpoint =
 <sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Endpoints.fs#L34-L46' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_validate_returning_problem_details' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
+An endpoint that binds parsed values from the route, the query string and a header. `?page=abc` or `x-count: abc`
+answers 400, and a missing value binds the default (or null, for the nullable `size`):
+
+<!-- snippet: sample_fsharp_parsed_query_and_header_values -->
+<a id='snippet-sample_fsharp_parsed_query_and_header_values'></a>
+```fs
+type ParsedValuesEndpoint =
+    [<WolverineGet("/fsharp/parsed/{id}")>]
+    static member Get(id: Guid, [<FromQuery>] page: int, [<FromQuery>] size: Nullable<int>,
+                      [<FromQuery>] shade: Shade, [<FromHeader(Name = "x-count")>] count: int) =
+        HttpSink.record "parsed"
+        let size = if size.HasValue then string size.Value else "none"
+        $"{id}|{page}|{size}|{shade}|{count}"
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Endpoints.fs#L79-L87' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_parsed_query_and_header_values' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+And a `[<CLIMutable>]` record bound with `[AsParameters]`:
+
+<!-- snippet: sample_fsharp_climutable_as_parameters -->
+<a id='snippet-sample_fsharp_climutable_as_parameters'></a>
+```fs
+[<CLIMutable>]
+type SearchQuery =
+    { [<FromQuery>] Term: string
+      [<FromQuery>] Page: int
+      [<FromHeader(Name = "x-region")>] Region: string }
+
+type SearchEndpoint =
+    [<WolverineGet("/fsharp/search")>]
+    static member Get([<AsParameters>] query: SearchQuery) =
+        HttpSink.record "search"
+        $"{query.Term}|{query.Page}|{query.Region}"
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Testing/Wolverine.Behavioural.FSharpHttpApp/Endpoints.fs#L95-L107' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_fsharp_climutable_as_parameters' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
 ## What F# can't write, and what to write instead <Badge type="tip" text="7.3" />
 
 Some of what the C# samples show depends on C# language features or a C# source generator. Wolverine supports every one
@@ -338,7 +385,6 @@ of these from F#, but you spell them differently:
 | `record OrderTimeout(Guid Id) : TimeoutMessage(1.Minutes())` | An F# record can't inherit, and `TimeoutMessage` is an abstract C# record, so a class that inherits it also implements its clone method: `override this.``<Clone>$``() = OrderTimeout(id) :> TimeoutMessage` |
 | `session.Insert(document)` or `session.Update(document)` on a Marten `IDocumentSession` | `session.Insert<Todo>([| document |])`, or `session.Store(document)`. F# binds the single-document `Insert<T>(T)` of JasperFx's store-agnostic interface, which Marten doesn't implement, so it compiles and then throws `NotSupportedException` |
 | A nullable annotation such as `[Entity] Todo? todo` to make a load optional | `[<Entity(Required = false)>] todo: Todo`, then check `isNull (box todo)` |
-| `[AsParameters]` or a `[FromQuery]` type that is a `[<CLIMutable>]` record | A class with settable properties. A `[<CLIMutable>]` record has two public constructors, and Wolverine refuses to bind to a type with more than one |
 
 A few other things to know:
 
@@ -379,16 +425,9 @@ type ImportProductsHandler =
 
 These still have no F# code generation, so an F# application can't use them on pre-generated code:
 
-* **RavenDB**: none of the RavenDB frames render F# yet
-  ([GH-6841](https://github.com/JasperFx/wolverine/issues/6841))
 * **Event-sourced sagas**: an F# `EventSourcedSaga` can't be folded. Without the C# source generator, Wolverine's own
   snapshot registration for the saga fails at startup, and a projection with an `Evolve` override is refused because
   the base type has `Apply` methods ([GH-6842](https://github.com/JasperFx/wolverine/issues/6842))
-* **HTTP parameters parsed from the query string or a header** under the 7.0 default of
-  `RejectUnparseableQueryValues` / `RejectUnparseableHeaderValues`, nullable or enum values parsed from either, and
-  `[AsParameters]` ([GH-6843](https://github.com/JasperFx/wolverine/issues/6843)). Until then, set
-  `RejectUnparseableQueryValues` (or `RejectUnparseableHeaderValues`) to `false` for an F# application, or bind a
-  `string` and parse it yourself
 * **`IAsyncEnumerable<T>` returns** from an aggregate handler, and **C# `union` response types**: F# has no
   `IAsyncEnumerable` builder without a library like FSharp.Control.TaskSeq, and an F# discriminated union is not a
   C# union. Neither has been tried in F#

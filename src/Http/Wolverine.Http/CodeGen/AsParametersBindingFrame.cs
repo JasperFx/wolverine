@@ -83,16 +83,20 @@ internal class AsParamatersAttributeUsage : IParameterStrategy
 
         // A type with more than one public constructor is rejected by the binding frame below with a clear
         // message; don't pre-empt that here, just describe what can be described.
-        var constructors = type.GetConstructors();
-        if (constructors.Length == 1)
+        var constructor = BindingConstructor.TryFor(type);
+        var isFSharpRecord = type.IsFSharpRecord();
+        if (constructor != null)
         {
-            foreach (var parameter in constructors[0].GetParameters())
+            foreach (var parameter in constructor.GetParameters())
             {
-                if (parameter.HasAttribute<FromFormAttribute>())
+                ICustomAttributeProvider attributes =
+                    isFSharpRecord ? BindingConstructor.AttributeSourceFor(parameter) : parameter;
+
+                if (attributes.TryGetAttribute<FromFormAttribute>(out _))
                 {
                     hasForm = true;
                 }
-                else if (parameter.HasAttribute<FromBodyAttribute>())
+                else if (attributes.TryGetAttribute<FromBodyAttribute>(out _))
                 {
                     hasBody = true;
                 }
@@ -146,6 +150,12 @@ internal class AssignPropertyFrame : SyncFrame, IGeneratesCode
         writer.Write($"{_target.Usage}.{_property.Name} = {_value.Usage};");
         Next?.GenerateCode(method, writer);
     }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.Write($"{_target.FSharpUsage}.{_property.Name} <- {_value.FSharpUsage}");
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 internal class AsParametersBindingFrame : SyncFrame
@@ -155,7 +165,8 @@ internal class AsParametersBindingFrame : SyncFrame
     private readonly List<Frame> _parameterFrames = [];
     private readonly List<Variable> _parameters = [];
     private readonly List<Variable> _dependencies = [];
-    
+    private readonly bool _isFSharpRecord;
+
     private bool _hasForms = false;
     private bool _hasJsonBody = false;
     private int _jsonBodyCount = 0;
@@ -164,13 +175,9 @@ internal class AsParametersBindingFrame : SyncFrame
     {
         Variable = new Variable(queryType, this);
 
-        var constructors = queryType.GetConstructors();
-        if (constructors.Length > 1)
-            throw new InvalidHttpBindingException(
-                $"Wolverine can only bind a query string to a type with only one public constructor. {queryType.FullNameInCode()} has multiple constructors");
+        _constructor = BindingConstructor.For(queryType);
+        _isFSharpRecord = queryType.IsFSharpRecord();
 
-        _constructor = constructors.Single();
-        
         foreach (var parameter in _constructor.GetParameters())
         {
             if (tryCreateFrame(parameter, chain, container, out var variable))
@@ -186,6 +193,10 @@ internal class AsParametersBindingFrame : SyncFrame
 
         foreach (var propertyInfo in queryType.GetProperties().Where(x => x is { CanWrite: true, IsSpecialName: false }))
         {
+            // GH-6843: a [<CLIMutable>] F# record's fields are settable properties too, but the record constructor
+            // already binds every one of them
+            if (_isFSharpRecord && BindingConstructor.IsBoundByConstructor(_constructor, propertyInfo)) continue;
+
             if (tryCreateFrame(propertyInfo, chain, container, out var variable))
             {
                 if (variable?.Creator is IReadHttpFrame frame)
@@ -257,8 +268,14 @@ internal class AsParametersBindingFrame : SyncFrame
 
         var memberType = parameter.ParameterType;
         var memberName = parameter.Name;
-        
-        if (parameter.TryGetAttribute<FromFormAttribute>(out var fatt))
+
+        // GH-6843: F# puts an attribute on a record field onto the property, not the record constructor's parameter.
+        // ASP.NET Core's [AsParameters] reads the matching property for the same reason
+        ICustomAttributeProvider attributes = _isFSharpRecord
+            ? BindingConstructor.AttributeSourceFor(parameter)
+            : parameter;
+
+        if (attributes.TryGetAttribute<FromFormAttribute>(out var fatt))
         {
             _hasForms = true;
             var formName = fatt.Name ?? memberName;
@@ -273,7 +290,7 @@ internal class AsParametersBindingFrame : SyncFrame
             return true;
         }
 
-        if (parameter.TryGetAttribute<FromQueryAttribute>(out var qatt))
+        if (attributes.TryGetAttribute<FromQueryAttribute>(out var qatt))
         {
             var queryStringName = qatt.Name ?? memberName;
             var queryVariable = chain.TryFindOrCreateQuerystringValue(memberType, queryStringName!);
@@ -289,7 +306,7 @@ internal class AsParametersBindingFrame : SyncFrame
             return true;
         }
 
-        if (parameter.TryGetAttribute<FromRouteAttribute>(out var ratt))
+        if (attributes.TryGetAttribute<FromRouteAttribute>(out var ratt))
         {
             var routeArgumentName = ratt.Name ?? memberName;
             if (chain.FindRouteVariable(memberType, routeArgumentName!, out variable))
@@ -301,13 +318,13 @@ internal class AsParametersBindingFrame : SyncFrame
                 $"Unable to find a route argument '{routeArgumentName}' specified on property {Variable.VariableType.FullNameInCode()}.{memberName}");
         }
 
-        if (parameter.TryGetAttribute<FromHeaderAttribute>(out var hatt))
+        if (attributes.TryGetAttribute<FromHeaderAttribute>(out var hatt))
         {
             variable = chain.GetOrCreateHeaderVariable(hatt, parameter);
             return true;
         }
 
-        if (parameter.TryGetAttribute<FromBodyAttribute>(out var batt))
+        if (attributes.TryGetAttribute<FromBodyAttribute>(out var batt))
         {
             _hasJsonBody = true;
             _jsonBodyCount++;
@@ -322,7 +339,7 @@ internal class AsParametersBindingFrame : SyncFrame
             return true;
         }
 
-        if (parameter.TryGetAttribute<FromServicesAttribute>(out var satt))
+        if (attributes.TryGetAttribute<FromServicesAttribute>(out var satt))
         {
             variable = container.GetInstance<IServiceVariableSource>().Create(memberType);
             return true;
@@ -428,6 +445,36 @@ internal class AsParametersBindingFrame : SyncFrame
         foreach (var frame in _props) frame.GenerateCode(method, writer);
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>
+    ///     GH-6843. The absorbed frames are written nested rather than one after another: one that answers 400 or 404
+    ///     writes the rest of the method in its else branch, since F# has no early return. The constructor parameters
+    ///     bind first, then the type is built, then its settable properties bind, then the chain continues.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Binding Form & Querystring values to the argument marked with [AsParameters]");
+
+        var rest = FSharpInlineFrames.NextOf(this);
+        foreach (var frame in Enumerable.Reverse(_props))
+        {
+            rest = FSharpInlineFrames.Through(frame, rest);
+        }
+
+        var afterConstruction = rest;
+        rest = (m, w) =>
+        {
+            w.Write(BindingConstructor.FSharpConstruction(Variable, _constructor, _parameters));
+            afterConstruction(m, w);
+        };
+
+        foreach (var frame in Enumerable.Reverse(_parameterFrames))
+        {
+            rest = FSharpInlineFrames.Through(frame, rest);
+        }
+
+        rest(method, writer);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
