@@ -2847,6 +2847,24 @@ public static class SliceScaffolder
             return terms;
         }
 
+        /// <summary>
+        ///     GH-6808. The <c>[ReadsBoundaryBy(...)]</c> line above a DCB slice's <c>Load</c>, when the query is written from
+        ///     the slice's declared reads and the command carries a strong-typed id of a tag type none of them reads by.
+        ///     Null otherwise: with no declaration, or when every tag the command carries is read, the derived model
+        ///     already reads the boundary the way <c>Load</c> does.
+        /// </summary>
+        private static string? readsBoundaryByFor(IReadOnlyList<(string Expression, string Type, Type? Clr)>? declaredTerms,
+            Type? commandType, SliceFile file)
+        {
+            if (declaredTerms is not { Count: > 0 } || commandType is null || declaredTerms.Any(x => x.Clr is null)) return null;
+
+            var read = declaredTerms.Select(x => x.Clr!).Distinct().ToList();
+            if (strongTypedIdMembers(commandType).All(x => read.Contains(x.Type))) return null;
+
+            file.Namespaces.Add("Wolverine.Persistence.EventSourcing");
+            return $"[ReadsBoundaryBy({string.Join(", ", read.Select(x => $"typeof({file.Use(TypeDescriptor.For(x))})"))})]";
+        }
+
         [UnconditionalSuppressMessage("Trimming", "IL2070",
             Justification = "CLI scaffold path; never dispatch. The command and tag types are the application's own, loaded to write code against them.")]
         [UnconditionalSuppressMessage("Trimming", "IL2072",
@@ -3353,6 +3371,7 @@ public static class SliceScaffolder
 
                 // GH-4865: a DCB slice's Load body, the EventTagQuery its decision reads; null for a TODO
                 IReadOnlyList<string>? deciderLoad = null;
+                string? readsBoundaryBy = null;
 
                 // GH-6369: the decider as Validate takes it -- null when no event matched the query yet
                 string? deciderParameter = null;
@@ -3519,7 +3538,8 @@ public static class SliceScaffolder
                     // member each tag's value comes from, so the query is written from the declaration. Without
                     // one, the tags the decision reads are the command's strong-typed ids, each a tag
                     var commandType = _options.ResolveType(triggerTypeFor(slice, trigger));
-                    var tags = declaredTagTermsOf(slice, triggerTypeFor(slice, trigger), commandType, triggerArgument, file)
+                    var declaredTerms = declaredTagTermsOf(slice, triggerTypeFor(slice, trigger), commandType, triggerArgument, file);
+                    var tags = declaredTerms
                                ?? (commandType is not null
                                    ? strongTypedIdMembers(commandType).Select(x => ($"{triggerArgument}.{x.Member}", x.Type.Name, (Type?)x.Type)).ToList()
                                    // GH-4883: a stub command carries the decider model's tag as its Id, a type the
@@ -3544,6 +3564,11 @@ public static class SliceScaffolder
                     foreach (var term in boundary.Values) deciderState.Events.AddRange(term.Reads);
 
                     deciderLoad = tags.Count == 0 ? null : boundaryLoad(slice, tags, boundary, file);
+
+                    // GH-6808: a Load written from declared reads that leave out a tag the command carries says so, or the
+                    // derived model, which can't read Load(), reads the boundary by that tag too and disagrees with the
+                    // declaration it was written from
+                    readsBoundaryBy = readsBoundaryByFor(declaredTerms, commandType, file);
 
                     if (tags.Count == 0)
                     {
@@ -3684,6 +3709,7 @@ public static class SliceScaffolder
                 // endpoint AND as its own load step, and every request answered 500 with CS0128
                 if (isDecider)
                 {
+                    if (readsBoundaryBy is not null) writer.WriteLine(readsBoundaryBy);
                     writer.Write($"BLOCK:public static EventTagQuery Load({triggerName} {triggerArgument})");
                     if (deciderLoad is null)
                     {
