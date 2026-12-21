@@ -50,6 +50,7 @@ internal sealed class PulsarProducerNameGuard
 
     public ValueTask OnException(ExceptionContext context)
     {
+        // wall clock: times a run of real broker refusals, which DotPulsar retries every few seconds of real time
         if (TryFail(context.Exception, DateTimeOffset.UtcNow, out _))
         {
             context.Result = FaultAction.ThrowException;

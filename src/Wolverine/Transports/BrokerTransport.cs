@@ -130,7 +130,8 @@ public abstract class BrokerTransport<TEndpoint> : TransportBase<TEndpoint>, IBr
         // start probe, and longer than our own 20-minute CI job cap, which is what turns a readable startup
         // failure into an unreadable job cancellation with its logs discarded. See also GH-4100.
         var budget = runtime.Options.BrokerInitializationTimeout;
-        var deadline = DateTimeOffset.UtcNow + budget;
+        // GH-6821: a budget on real broker I/O, so monotonic system time; a frozen test clock must not stall startup
+        var started = TimeProvider.System.GetTimestamp();
 
         for (int i = 0; i < 20; i++)
         {
@@ -147,7 +148,7 @@ public abstract class BrokerTransport<TEndpoint> : TransportBase<TEndpoint>, IBr
                 // The attempt just above cannot be interrupted -- broker client SDKs do not take a
                 // CancellationToken on their provisioning calls -- so the budget is checked between
                 // attempts and the real worst case is the budget plus one attempt.
-                if (DateTimeOffset.UtcNow >= deadline)
+                if (TimeProvider.System.GetElapsedTime(started) >= budget)
                 {
                     runtime.Logger.LogError(
                         "Giving up on starting message broker {Broker} after {Attempts} attempt(s); the {Budget} budget in WolverineOptions.BrokerInitializationTimeout has elapsed",

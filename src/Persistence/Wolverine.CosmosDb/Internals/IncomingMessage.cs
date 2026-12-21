@@ -30,7 +30,7 @@ public class IncomingMessage
         // neither the durability agent nor a durability pass would ever delete it
         if (envelope.Status == EnvelopeStatus.Handled)
         {
-            KeepUntil = (envelope.KeepUntil ?? DateTimeOffset.UtcNow.Add(store.KeepAfterMessageHandling))
+            KeepUntil = (envelope.KeepUntil ?? store.Clock.GetUtcNow().Add(store.KeepAfterMessageHandling))
                 .ToUniversalTime();
         }
     }

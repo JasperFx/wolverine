@@ -100,8 +100,12 @@ internal class StubbedSends
     private void record(Uri destination, Envelope? envelope, StubbedSendOutcome outcome, Exception? exception)
     {
         var sequence = Interlocked.Increment(ref _sequence);
+
+        // GH-6821: the application's clock the route stamped on the envelope.
+        // wall clock: only for an attempt without an envelope
+        var at = envelope?.Clock?.GetUtcNow() ?? DateTimeOffset.UtcNow;
         _attempts.Enqueue(new StubbedSendAttempt(sequence, destination, envelope?.Id ?? Guid.Empty,
-            envelope?.MessageType, envelope?.Message?.GetType(), DateTimeOffset.UtcNow, outcome, exception));
+            envelope?.MessageType, envelope?.Message?.GetType(), at, outcome, exception));
 
         while (_attempts.Count > MaximumRecordedAttempts && _attempts.TryDequeue(out _))
         {

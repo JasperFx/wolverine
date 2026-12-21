@@ -52,11 +52,14 @@ public class RabbitMqEnvelopeMapper : EnvelopeMapper<IReadOnlyBasicProperties, I
         MapProperty(x => x.Id, readId,
             (e, props) => props.MessageId = e.Id.ToString());
 
+        // GH-6821. DeliverBy was set on the application's clock, so the time it has left is too: the clock the route
+        // stamped on the envelope, else the runtime's (a mapper may be built without a runtime)
+        var clock = runtime?.DurabilitySettings?.Clock ?? TimeProvider.System;
         MapProperty(x => x.DeliverBy!, (_, _) => { }, (e, props) =>
         {
             if (e.DeliverBy.HasValue)
             {
-                var ttl = Convert.ToInt32(e.DeliverBy.Value.Subtract(DateTimeOffset.UtcNow).TotalMilliseconds);
+                var ttl = Convert.ToInt32(e.DeliverBy.Value.Subtract((e.Clock ?? clock).GetUtcNow()).TotalMilliseconds);
                 props.Expiration = ttl.ToString();
             }
         });

@@ -81,6 +81,7 @@ internal class OracleControlSender : ISender, IAsyncDisposable
                 {
                     Value = EnvelopeSerializer.Serialize(envelope)
                 });
+                // wall clock: node-to-node control message TTL, deleted by OracleControlListener on the wall clock
                 cmd.With("expires", DateTimeOffset.UtcNow.AddSeconds(30));
 
                 await cmd.ExecuteNonQueryAsync(cancellationToken);

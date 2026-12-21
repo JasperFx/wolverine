@@ -261,7 +261,7 @@ public class PushReceiver : IHandlerPipeline
             if (succeeded) return;
 
             // Moving the message to dead letter storage deleted the claim, so record it as handled as well
-            var handled = Envelope.ForPersistedHandled(envelope, DateTimeOffset.UtcNow, _runtime.Options.Durability);
+            var handled = Envelope.ForPersistedHandled(envelope, _runtime.DurabilitySettings.Clock.GetUtcNow(), _runtime.Options.Durability);
             await inbox.StoreIncomingAsync(handled).ConfigureAwait(false);
         }
         catch (DuplicateIncomingEnvelopeException)

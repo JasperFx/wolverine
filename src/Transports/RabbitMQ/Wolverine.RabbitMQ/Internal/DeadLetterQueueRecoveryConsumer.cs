@@ -397,7 +397,7 @@ internal sealed class DeadLetterQueueRecoveryConsumer
         // Ensure SentAt is set (needed for dead letter storage)
         if (envelope.SentAt == default)
         {
-            envelope.SentAt = DateTimeOffset.UtcNow;
+            envelope.SentAt = _runtime.DurabilitySettings.Clock.GetUtcNow();
         }
 
         // Create a synthetic exception to pass to the dead letter storage

@@ -61,6 +61,7 @@ internal class RavenDbControlSender : ISender, IAsyncDisposable
             return;
         }
 
+        // wall clock: node-to-node control message TTL, also RavenDb's @expires, which the server applies on its own clock
         var expires = DateTimeOffset.UtcNow.AddSeconds(30);
         var message = new ControlMessage(envelope, _endpoint.NodeId, EnvelopeSerializer.Serialize(envelope), expires);
 

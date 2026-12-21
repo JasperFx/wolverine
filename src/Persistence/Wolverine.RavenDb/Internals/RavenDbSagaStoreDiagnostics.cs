@@ -178,13 +178,13 @@ internal sealed class RavenDbSagaStoreDiagnostics : ISagaStoreDiagnostics, ISaga
         var task = (Task<SagaTerminationOutcome>)typeof(RavenDbSagaStoreDiagnostics)
             .GetMethod(nameof(completeAsync), BindingFlags.Static | BindingFlags.NonPublic)!
             .MakeGenericMethod(sagaType)
-            .Invoke(null, [_store, identity.ToString()!, SagaTermination.IsRetained(sagaType, _runtime.Options), ct])!;
+            .Invoke(null, [_store, identity.ToString()!, SagaTermination.IsRetained(sagaType, _runtime.Options), _runtime.Options.Durability.Clock, ct])!;
 
         var outcome = await task.ConfigureAwait(false);
         return new SagaTerminationResult(sagaType.FullNameInCode(), identity, outcome);
     }
 
-    private static async Task<SagaTerminationOutcome> completeAsync<TSaga>(IDocumentStore store, string id, bool retained,
+    private static async Task<SagaTerminationOutcome> completeAsync<TSaga>(IDocumentStore store, string id, bool retained, TimeProvider clock,
         CancellationToken ct) where TSaga : global::Wolverine.Saga
     {
         using var session = store.OpenAsyncSession();
@@ -196,7 +196,7 @@ internal sealed class RavenDbSagaStoreDiagnostics : ISagaStoreDiagnostics, ISaga
 
         if (retained)
         {
-            SagaTermination.MarkRetainedCompleted(saga);
+            SagaTermination.MarkRetainedCompleted(saga, clock);
         }
         else
         {

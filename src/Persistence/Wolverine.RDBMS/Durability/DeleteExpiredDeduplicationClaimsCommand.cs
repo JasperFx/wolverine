@@ -44,7 +44,7 @@ internal class DeleteExpiredDeduplicationClaimsCommand : IAgentCommand
     {
         if (_database.HasDisposed) return AgentCommands.Empty;
 
-        var now = DateTimeOffset.UtcNow;
+        var now = runtime.Options.Durability.Clock.GetUtcNow();
 
         try
         {

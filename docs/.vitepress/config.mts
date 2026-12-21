@@ -407,6 +407,7 @@ const config: UserConfig<DefaultTheme.Config> = {
                     collapsed: true,
                     items: [
                         {text: 'Durable Inbox and Outbox Messaging', link: '/guide/durability/'},
+                        {text: 'The Application Clock (TimeProvider)', link: '/guide/durability/time-provider'},
                         {text: 'Troubleshooting and Leadership Election', link: '/guide/durability/leadership-and-troubleshooting'},
                         {text: 'Connection Budgets', link: '/guide/durability/connection-budgets'},
                         {text: 'Node Roles: HTTP, Messaging and Durability Nodes', link: '/guide/durability/node-roles'},

@@ -36,7 +36,7 @@ public partial class CosmosDbMessageStore : IMessageInbox
 
     public async Task MoveToDeadLetterStorageAsync(Envelope envelope, Exception? exception)
     {
-        var dlq = new DeadLetterMessage(envelope, exception, _options.Durability.DeadLetterFingerprinter)
+        var dlq = new DeadLetterMessage(envelope, exception, _options.Durability.DeadLetterFingerprinter, _options.Durability.Clock)
         {
             // GH-6153. Includes the destination under MessageIdentity.IdAndDestination
             Id = DeadLetterIdFor(envelope)
@@ -48,7 +48,7 @@ public partial class CosmosDbMessageStore : IMessageInbox
         }
         else
         {
-            dlq.ExpirationTime = DateTimeOffset.UtcNow.Add(_options.Durability.DeadLetterQueueExpiration);
+            dlq.ExpirationTime = _options.Durability.Clock.GetUtcNow().Add(_options.Durability.DeadLetterQueueExpiration);
         }
 
         await _container.UpsertItemAsync(dlq, new PartitionKey(DocumentTypes.DeadLetterPartition));
@@ -164,7 +164,7 @@ public partial class CosmosDbMessageStore : IMessageInbox
             // Every CosmosDb query that reads ownerId or drives recovery/cleanup is status-filtered, so
             // releasing the owner here cannot make a retained document look recoverable.
             message.OwnerId = TransportConstants.AnyNode;
-            message.KeepUntil = DateTimeOffset.UtcNow.Add(_options.Durability.KeepAfterMessageHandling);
+            message.KeepUntil = _options.Durability.Clock.GetUtcNow().Add(_options.Durability.KeepAfterMessageHandling);
             return true;
         });
     }

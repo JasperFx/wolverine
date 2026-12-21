@@ -190,6 +190,7 @@ internal class NativeAckReceiver : IReceiver, IFaultTrackingReceiver, ILatchedRe
             throw new OperationCanceledException();
         }
 
+        // wall clock: ReceivedAt is the real receipt time (broker lease extension, receive-dwell tracing); due and expiry read the app clock
         var now = DateTimeOffset.UtcNow;
         stampReceipt(now);
 
@@ -215,6 +216,7 @@ internal class NativeAckReceiver : IReceiver, IFaultTrackingReceiver, ILatchedRe
 
     public async ValueTask ReceivedAsync(IListener listener, Envelope envelope)
     {
+        // wall clock: ReceivedAt is the real receipt time (broker lease extension, receive-dwell tracing); due and expiry read the app clock
         var now = DateTimeOffset.UtcNow;
         stampReceipt(now);
 

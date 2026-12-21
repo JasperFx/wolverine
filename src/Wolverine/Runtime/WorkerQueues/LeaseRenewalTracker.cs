@@ -107,6 +107,7 @@ internal class LeaseRenewalTracker : IAsyncDisposable
     {
         if (envelope.Listener is not ISupportLeaseRenewal renewal) return;
 
+        // wall clock: broker lease renewal runs against the broker's real lease deadlines and the real ReceivedAt
         var receivedAt = envelope.ReceivedAt ?? DateTimeOffset.UtcNow;
         _inFlight.TryAdd(envelope.Id, new Tracked(envelope, renewal, receivedAt));
     }
@@ -129,6 +130,7 @@ internal class LeaseRenewalTracker : IAsyncDisposable
         if (duplicate.Listener is not ISupportLeaseRenewal renewal) return;
 
         var hasStarted = _inFlight.TryGetValue(duplicate.Id, out var existing) && existing.HasStarted;
+        // wall clock: broker lease renewal runs against the broker's real lease deadlines and the real ReceivedAt
         var replacement = new Tracked(duplicate, renewal, duplicate.ReceivedAt ?? DateTimeOffset.UtcNow)
         {
             HasStarted = hasStarted
@@ -223,6 +225,7 @@ internal class LeaseRenewalTracker : IAsyncDisposable
     /// </summary>
     internal async Task TickAsync(CancellationToken token)
     {
+        // wall clock: broker lease renewal runs against the broker's real lease deadlines and the real ReceivedAt
         var now = DateTimeOffset.UtcNow;
 
         sweepLostSet(now);
@@ -263,6 +266,7 @@ internal class LeaseRenewalTracker : IAsyncDisposable
         // per-message failure. Skipped when the transport renews for us -- there are no renewals to age.
         if (_requiresExplicitRenewal)
         {
+            // wall clock: broker lease renewal runs against the broker's real lease deadlines and the real ReceivedAt
             inferLoss(DateTimeOffset.UtcNow);
         }
     }
@@ -289,6 +293,7 @@ internal class LeaseRenewalTracker : IAsyncDisposable
         }
 
         var refusedIds = refused.Count == 0 ? null : refused.Select(x => x.Id).ToHashSet();
+        // wall clock: broker lease renewal runs against the broker's real lease deadlines and the real ReceivedAt
         var renewedAt = DateTimeOffset.UtcNow;
 
         foreach (var tracked in group)

@@ -49,6 +49,7 @@ internal class DatabaseControlListener : IListener
                 {
                     var batch = new DatabaseOperationBatch(_transport.Database,
                     [
+                        // wall clock: node-to-node control message TTLs, written with the wall clock by DatabaseControlSender
                         new DeleteExpiredMessages(_transport, DateTimeOffset.UtcNow),
                         new PollDatabaseControlQueue(_transport, _receiver, this)
                     ]);

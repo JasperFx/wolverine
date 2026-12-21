@@ -497,6 +497,7 @@ internal class BufferedReceiver : ILocalQueue, IChannelCallback, ISupportNativeS
 
     async ValueTask IReceiver.ReceivedAsync(IListener listener, Envelope[] messages)
     {
+        // wall clock: ReceivedAt is the real receipt time (broker lease extension, receive-dwell tracing); due and expiry read the app clock
         var now = DateTimeOffset.UtcNow;
 
         if (_settings.Cancellation.IsCancellationRequested)
@@ -535,6 +536,7 @@ internal class BufferedReceiver : ILocalQueue, IChannelCallback, ISupportNativeS
 
     public async ValueTask ReceivedAsync(IListener listener, Envelope envelope)
     {
+        // wall clock: ReceivedAt is the real receipt time (broker lease extension, receive-dwell tracing); due and expiry read the app clock
         var now = DateTimeOffset.UtcNow;
         envelope.MarkReceived(listener, now, _settings, _endpoint.WireTap);
 

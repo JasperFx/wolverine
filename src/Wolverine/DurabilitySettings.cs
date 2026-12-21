@@ -428,8 +428,12 @@ public class DurabilitySettings : IDescribeMyself
     /// is scheduled for later, so a time the application computed from its own clock (a test's FakeTimeProvider, say) is
     /// compared with that same clock. GH-6181: the scheduled message pollers of the message stores and database queues
     /// decide what is due from this clock as well, and the retries Wolverine schedules itself (ScheduleRetry, a rate
-    /// limit's pause, a dead letter write that failed) are timed from it. Stale-time cutoffs, expiry, leases, heartbeats
-    /// and every other housekeeping timer stay on the real clock.
+    /// limit's pause, a dead letter write that failed) are timed from it. GH-6821: so is everything else Wolverine asks
+    /// "what time is it now" about: keep_until and dead letter expiry, deduplication windows, saga LastModified,
+    /// CompletedAt and retention, node heartbeats, stale-node cutoffs and leader leases, metrics windows, circuit breaker
+    /// and rate limit windows, and the generated code's <c>now</c> arguments. What stays off it is listed in the docs
+    /// (guide/durability/time-provider): real I/O deadlines and liveness stamps, receipt times, and the stale-time
+    /// recovery cutoffs that compare timestamps the databases write on their own clocks.
     /// </summary>
     internal TimeProvider Clock { get; set; } = TimeProvider.System;
 

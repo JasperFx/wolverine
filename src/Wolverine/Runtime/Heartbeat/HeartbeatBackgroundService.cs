@@ -22,13 +22,17 @@ public class HeartbeatBackgroundService : BackgroundService
     public HeartbeatBackgroundService(IWolverineRuntime runtime)
     {
         _runtime = runtime;
-        _startedAt = DateTimeOffset.UtcNow;
+
+        // GH-6821: the application's clock, so uptime and heartbeat times agree with everything else Wolverine stamps
+        var clock = runtime.Options.Durability.Clock;
+        Now = () => clock.GetUtcNow();
+        _startedAt = Now();
     }
 
     /// <summary>
-    /// For tests: time source override, defaults to <c>DateTimeOffset.UtcNow</c>.
+    /// For tests: time source override, defaults to the application's <see cref="TimeProvider" />.
     /// </summary>
-    internal Func<DateTimeOffset> Now { get; set; } = () => DateTimeOffset.UtcNow;
+    internal Func<DateTimeOffset> Now { get; set; }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

@@ -191,7 +191,7 @@ internal sealed class ActorSlot : IActorSlot
 
     /// <summary>
     ///     GH-6410. The application's clock (<see cref="DurabilitySettings.Clock" />), set when the actor runtime is
-    ///     built. The slot's reminders come due on it
+    ///     built. The slot's reminders come due on it, and (GH-6821) its actors' last activity is stamped with it
     /// </summary>
     internal TimeProvider Clock { get; set; } = TimeProvider.System;
 
@@ -282,7 +282,7 @@ internal sealed class ActorActivation : IActorActivation
         Slot = slot;
         ActorUri = actorUri;
         Generation = slot.Generation;
-        LastActivity = DateTimeOffset.UtcNow;
+        LastActivity = Slot.Clock.GetUtcNow();
     }
 
     public ActorSlot Slot { get; }
@@ -461,7 +461,7 @@ internal sealed class ActorActivation : IActorActivation
 
             _mailbox.Enqueue((envelope, System.Diagnostics.Stopwatch.GetTimestamp()));
             Interlocked.Increment(ref _stamp);
-            LastActivity = DateTimeOffset.UtcNow;
+            LastActivity = Slot.Clock.GetUtcNow();
 
             // GH-6339. Held, in order, until the actor is resumed
             if (_running || _paused) return false;
@@ -616,7 +616,7 @@ internal sealed class ActorActivation : IActorActivation
         {
             if (_mailbox.Count > 0 && !_paused) return true;
             _running = false;
-            LastActivity = DateTimeOffset.UtcNow;
+            LastActivity = Slot.Clock.GetUtcNow();
             return false;
         }
     }
@@ -674,7 +674,7 @@ internal sealed class ActorActivation : IActorActivation
 
             _instance = saga;
             _version = version;
-            LastActivity = DateTimeOffset.UtcNow;
+            LastActivity = Slot.Clock.GetUtcNow();
             markResident();
             return true;
         }
@@ -691,7 +691,7 @@ internal sealed class ActorActivation : IActorActivation
             // nor one whose tenant was purged while this message ran
             if (_dropped || _purgedWhileRunning || Generation != Slot.Generation) return;
             _instance = saga;
-            LastActivity = DateTimeOffset.UtcNow;
+            LastActivity = Slot.Clock.GetUtcNow();
             markResident();
         }
     }

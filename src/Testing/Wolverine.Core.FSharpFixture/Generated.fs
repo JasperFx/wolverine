@@ -11,8 +11,9 @@ open Wolverine.Runtime
 open Wolverine.Runtime.Handlers
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type AddToTallyHandler652916779(inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
+type AddToTallyHandler652916779(timeProvider: System.TimeProvider, inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _timeProvider = timeProvider
     let _inMemorySagaPersistor = inMemorySagaPersistor
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -46,7 +47,7 @@ type AddToTallyHandler652916779(inMemorySagaPersistor: Wolverine.Persistence.Sag
                 do! context.EnqueueCascadingAsync(outgoing1)
 
                 if not (tallySaga.IsCompleted()) then
-                    (tallySaga :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                    (tallySaga :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
                     _inMemorySagaPersistor.Store<Wolverine.Core.FSharpContracts.TallySaga>(tallySaga)
                 // No unit of work
             else
@@ -66,7 +67,7 @@ type AddToTallyHandler652916779(inMemorySagaPersistor: Wolverine.Persistence.Sag
                 if tallySaga.IsCompleted() then
                     _inMemorySagaPersistor.Delete<Wolverine.Core.FSharpContracts.TallySaga>(sagaId)
                 else
-                    (tallySaga :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                    (tallySaga :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
                     _inMemorySagaPersistor.Store<Wolverine.Core.FSharpContracts.TallySaga>(tallySaga)
                 // No unit of work
         }
@@ -98,8 +99,9 @@ type CheckThingHandler649476295(loggerForMessage: Microsoft.Extensions.Logging.I
         System.Threading.Tasks.Task.CompletedTask
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type ContinueHistoryRecordingHandler822197679(inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
+type ContinueHistoryRecordingHandler822197679(timeProvider: System.TimeProvider, inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _timeProvider = timeProvider
     let _inMemorySagaPersistor = inMemorySagaPersistor
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -137,7 +139,7 @@ type ContinueHistoryRecordingHandler822197679(inMemorySagaPersistor: Wolverine.P
                 if historyRecordingSaga.IsCompleted() then
                     _inMemorySagaPersistor.Delete<Wolverine.Core.FSharpContracts.HistoryRecordingSaga>(sagaId)
                 else
-                    (historyRecordingSaga :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                    (historyRecordingSaga :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
                     _inMemorySagaPersistor.Store<Wolverine.Core.FSharpContracts.HistoryRecordingSaga>(historyRecordingSaga)
                 // No unit of work
         }
@@ -177,8 +179,9 @@ type CreateNameHandler1923366998(loggerForMessage: Microsoft.Extensions.Logging.
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type FaultHandler329991256(inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
+type FaultHandler329991256(timeProvider: System.TimeProvider, inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _timeProvider = timeProvider
     let _inMemorySagaPersistor = inMemorySagaPersistor
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -206,7 +209,7 @@ type FaultHandler329991256(inMemorySagaPersistor: Wolverine.Persistence.Sagas.In
                 if stockSaga.IsCompleted() then
                     _inMemorySagaPersistor.Delete<Wolverine.Core.FSharpContracts.StockSaga>(sagaId)
                 else
-                    (stockSaga :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                    (stockSaga :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
                     _inMemorySagaPersistor.Store<Wolverine.Core.FSharpContracts.StockSaga>(stockSaga)
                 // No unit of work
         }
@@ -236,8 +239,9 @@ type GateHandler1696712162() =
         System.Threading.Tasks.Task.CompletedTask
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type IncrementCountHandler540640831(inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
+type IncrementCountHandler540640831(timeProvider: System.TimeProvider, inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _timeProvider = timeProvider
     let _inMemorySagaPersistor = inMemorySagaPersistor
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -269,14 +273,15 @@ type IncrementCountHandler540640831(inMemorySagaPersistor: Wolverine.Persistence
             if countingSaga.IsCompleted() then
                 _inMemorySagaPersistor.Delete<Wolverine.Core.FSharpContracts.CountingSaga>(sagaId)
             else
-                (countingSaga :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                (countingSaga :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
                 _inMemorySagaPersistor.Store<Wolverine.Core.FSharpContracts.CountingSaga>(countingSaga)
             // No unit of work
         System.Threading.Tasks.Task.CompletedTask
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type IncrementGenericCountHandler1330455382(inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
+type IncrementGenericCountHandler1330455382(timeProvider: System.TimeProvider, inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _timeProvider = timeProvider
     let _inMemorySagaPersistor = inMemorySagaPersistor
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -299,7 +304,7 @@ type IncrementGenericCountHandler1330455382(inMemorySagaPersistor: Wolverine.Per
             context.SetSagaId(sagaId)
             if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
                 (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", sagaId.ToString()) |> ignore
-                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "Wolverine.Core.FSharpContracts.GenericCountingSaga\u00601[[Wolverine.Core.FSharpContracts.StartGenericCount, Wolverine.Core.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null]]") |> ignore
+                (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "Wolverine.Core.FSharpContracts.GenericCountingSaga\u00601[[Wolverine.Core.FSharpContracts.StartGenericCount, Wolverine.Core.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null]]") |> ignore
             
             // The actual message execution
             genericCountingSagaOfStartGenericCount.Handle(incrementGenericCount)
@@ -308,14 +313,15 @@ type IncrementGenericCountHandler1330455382(inMemorySagaPersistor: Wolverine.Per
             if genericCountingSagaOfStartGenericCount.IsCompleted() then
                 _inMemorySagaPersistor.Delete<Wolverine.Core.FSharpContracts.GenericCountingSaga<Wolverine.Core.FSharpContracts.StartGenericCount>>(sagaId)
             else
-                (genericCountingSagaOfStartGenericCount :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                (genericCountingSagaOfStartGenericCount :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
                 _inMemorySagaPersistor.Store<Wolverine.Core.FSharpContracts.GenericCountingSaga<Wolverine.Core.FSharpContracts.StartGenericCount>>(genericCountingSagaOfStartGenericCount)
             // No unit of work
         System.Threading.Tasks.Task.CompletedTask
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type ReserveStockHandler1480957991(inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
+type ReserveStockHandler1480957991(timeProvider: System.TimeProvider, inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _timeProvider = timeProvider
     let _inMemorySagaPersistor = inMemorySagaPersistor
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -347,14 +353,15 @@ type ReserveStockHandler1480957991(inMemorySagaPersistor: Wolverine.Persistence.
             if stockSaga.IsCompleted() then
                 _inMemorySagaPersistor.Delete<Wolverine.Core.FSharpContracts.StockSaga>(sagaId)
             else
-                (stockSaga :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                (stockSaga :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
                 _inMemorySagaPersistor.Store<Wolverine.Core.FSharpContracts.StockSaga>(stockSaga)
             // No unit of work
         System.Threading.Tasks.Task.CompletedTask
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type StartCountHandler1561563330(inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
+type StartCountHandler1561563330(timeProvider: System.TimeProvider, inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _timeProvider = timeProvider
     let _inMemorySagaPersistor = inMemorySagaPersistor
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -376,14 +383,15 @@ type StartCountHandler1561563330(inMemorySagaPersistor: Wolverine.Persistence.Sa
             (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", startCount.Id.ToString()) |> ignore
             (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "Wolverine.Core.FSharpContracts.CountingSaga") |> ignore
         if not (outgoing1.IsCompleted()) then
-            (outgoing1 :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+            (outgoing1 :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
             _inMemorySagaPersistor.Store<Wolverine.Core.FSharpContracts.CountingSaga>(outgoing1)
         // No unit of work
         System.Threading.Tasks.Task.CompletedTask
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type StartGenericCountHandler2015267369(inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
+type StartGenericCountHandler2015267369(timeProvider: System.TimeProvider, inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _timeProvider = timeProvider
     let _inMemorySagaPersistor = inMemorySagaPersistor
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -403,16 +411,17 @@ type StartGenericCountHandler2015267369(inMemorySagaPersistor: Wolverine.Persist
         context.SetSagaId(startGenericCount.Id)
         if not (isNull (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope))) then
             (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", startGenericCount.Id.ToString()) |> ignore
-            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "Wolverine.Core.FSharpContracts.GenericCountingSaga\u00601[[Wolverine.Core.FSharpContracts.StartGenericCount, Wolverine.Core.FSharpContracts, Version=7.0.0.0, Culture=neutral, PublicKeyToken=null]]") |> ignore
+            (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "Wolverine.Core.FSharpContracts.GenericCountingSaga\u00601[[Wolverine.Core.FSharpContracts.StartGenericCount, Wolverine.Core.FSharpContracts, Version=7.2.0.0, Culture=neutral, PublicKeyToken=null]]") |> ignore
         if not (outgoing1.IsCompleted()) then
-            (outgoing1 :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+            (outgoing1 :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
             _inMemorySagaPersistor.Store<Wolverine.Core.FSharpContracts.GenericCountingSaga<Wolverine.Core.FSharpContracts.StartGenericCount>>(outgoing1)
         // No unit of work
         System.Threading.Tasks.Task.CompletedTask
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type StartHistoryRecordingHandler549911296(inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
+type StartHistoryRecordingHandler549911296(timeProvider: System.TimeProvider, inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _timeProvider = timeProvider
     let _inMemorySagaPersistor = inMemorySagaPersistor
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -437,14 +446,15 @@ type StartHistoryRecordingHandler549911296(inMemorySagaPersistor: Wolverine.Pers
             // Record the message in the saga's history, in the saga's own transaction
             do! Wolverine.Persistence.Sagas.SagaHistory.RecordAsync(context, typeof<Wolverine.Core.FSharpContracts.HistoryRecordingSaga>, box outgoing1.Id, outgoing1, "HistoryRecordingSaga.Start", Wolverine.Persistence.Sagas.SagaHistoryStep.Start, false, cancellation)
             if not (outgoing1.IsCompleted()) then
-                (outgoing1 :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+                (outgoing1 :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
                 _inMemorySagaPersistor.Store<Wolverine.Core.FSharpContracts.HistoryRecordingSaga>(outgoing1)
             // No unit of work
         }
 
 [<System.CodeDom.Compiler.GeneratedCode("JasperFx", "1.0.0")>]
-type StartStockHandler1629062343(inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
+type StartStockHandler1629062343(timeProvider: System.TimeProvider, inMemorySagaPersistor: Wolverine.Persistence.Sagas.InMemorySagaPersistor) =
     inherit Wolverine.Runtime.Handlers.MessageHandler()
+    let _timeProvider = timeProvider
     let _inMemorySagaPersistor = inMemorySagaPersistor
 
     override this.HandleAsync(context: Wolverine.Runtime.MessageContext, _cancellation: System.Threading.CancellationToken) : System.Threading.Tasks.Task =
@@ -466,7 +476,7 @@ type StartStockHandler1629062343(inMemorySagaPersistor: Wolverine.Persistence.Sa
             (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.id", startStock.Id.ToString()) |> ignore
             (Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)).SetTag("wolverine.saga.type", "Wolverine.Core.FSharpContracts.StockSaga") |> ignore
         if not (outgoing1.IsCompleted()) then
-            (outgoing1 :> Wolverine.Saga).LastModified <- System.DateTimeOffset.UtcNow
+            (outgoing1 :> Wolverine.Saga).LastModified <- _timeProvider.GetUtcNow()
             _inMemorySagaPersistor.Store<Wolverine.Core.FSharpContracts.StockSaga>(outgoing1)
         // No unit of work
         System.Threading.Tasks.Task.CompletedTask

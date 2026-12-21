@@ -86,7 +86,8 @@ internal class SqsVisibilityHeartbeat : IAsyncDisposable
     /// </summary>
     public void Track(IEnumerable<Message> messages)
     {
-        var now = DateTimeOffset.UtcNow;
+        // GH-6821. Monotonic, not the application clock: SQS holds the message invisible, and caps it, in real time
+        var now = TimeProvider.System.GetTimestamp();
         foreach (var message in messages)
         {
             if (message.ReceiptHandle == null) continue;
@@ -157,7 +158,7 @@ internal class SqsVisibilityHeartbeat : IAsyncDisposable
     /// </summary>
     internal async Task TickAsync(CancellationToken token)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = TimeProvider.System.GetTimestamp();
         var due = new List<Message>();
 
         foreach (var pair in _inFlight)
@@ -166,13 +167,14 @@ internal class SqsVisibilityHeartbeat : IAsyncDisposable
 
             // Every extension pushes the message's invisibility out by the full visibility timeout,
             // so stop before an extension would carry it past the maximum
-            if (now - tracked.ReceivedAt + _extension > _maximum)
+            var inFlight = TimeProvider.System.GetElapsedTime(tracked.ReceivedAt, now);
+            if (inFlight + _extension > _maximum)
             {
                 if (_inFlight.TryRemove(pair.Key, out _))
                 {
                     _logger.LogWarning(
                         "Message {MessageId} at {Uri} has been in flight for {Elapsed} and will not be kept invisible past the maximum of {Maximum}; SQS may redeliver it while it is still being handled",
-                        tracked.Message.MessageId, _uri, now - tracked.ReceivedAt, _maximum);
+                        tracked.Message.MessageId, _uri, inFlight, _maximum);
                 }
 
                 continue;
@@ -207,5 +209,6 @@ internal class SqsVisibilityHeartbeat : IAsyncDisposable
         _cancellation.Dispose();
     }
 
-    private sealed record Tracked(Message Message, DateTimeOffset ReceivedAt);
+    // ReceivedAt is a TimeProvider.System timestamp
+    private sealed record Tracked(Message Message, long ReceivedAt);
 }
