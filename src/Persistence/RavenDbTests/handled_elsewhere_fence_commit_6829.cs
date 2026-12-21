@@ -68,7 +68,7 @@ public class handled_elsewhere_fence_commit_6829 : IAsyncLifetime
         var context = new MessageContext(runtime);
         context.ReadEnvelope(envelope, Substitute.For<IChannelCallback>());
         using var session = theStore.OpenAsyncSession();
-        context.EnlistInOutbox(new RavenDbEnvelopeTransaction(session, context));
+        await context.EnlistInOutboxAsync(new RavenDbEnvelopeTransaction(session, context));
 
         await session.StoreAsync(new RavenInboxMarkDoc { Id = "stale-work" }, Token);
         RavenDbInboxMarking.QueueInboxMark(context, session);
