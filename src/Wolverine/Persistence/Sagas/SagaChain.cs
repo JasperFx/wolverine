@@ -649,7 +649,7 @@ public partial class SagaChain : HandlerChain
     {
         if (MessageType.CanBeCastTo<TimeoutMessage>())
         {
-            yield return new ReturnFrame();
+            yield return new EarlyReturnFrame();
             yield break;
         }
 
@@ -680,7 +680,7 @@ public partial class SagaChain : HandlerChain
         else if (StartingCalls.Length != 0)
         {
             yield return new SkipStartOfCompletedSagaFrame(SagaType, sagaId);
-            yield return new ReturnFrame();
+            yield return new EarlyReturnFrame();
         }
         else
         {
@@ -693,7 +693,7 @@ public partial class SagaChain : HandlerChain
     {
         if (MessageType.CanBeCastTo<TimeoutMessage>())
         {
-            yield return new ReturnFrame();
+            yield return new EarlyReturnFrame();
             yield break;
         }
 
