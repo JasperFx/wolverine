@@ -30,7 +30,7 @@ internal static class PartitionedMessagingExtensions
         var groupId = rules.DetermineGroupId(envelope);
         
         // Pick one at random if we can't determine a group id, and has to be zero based
-        if (groupId == null) return Random.Shared.Next(1, numberOfSlots) - 1;
+        if (groupId == null) return Random.Shared.Next(numberOfSlots);
 
         // Deterministically choose a slot based on the GroupId, but try
         // to more or less evenly distribute groups to the different
@@ -53,7 +53,7 @@ internal static class PartitionedMessagingExtensions
         var groupId = rules.DetermineGroupId(envelope);
         
         // Pick one at random, and has to be zero based
-        if (groupId == null) return Random.Shared.Next(1, numberOfSlots) - 1;
+        if (groupId == null) return Random.Shared.Next(numberOfSlots);
 
         var slot = Math.Abs(groupId.DeterministicJavaCompliantHash() % numberOfSlots);
 
