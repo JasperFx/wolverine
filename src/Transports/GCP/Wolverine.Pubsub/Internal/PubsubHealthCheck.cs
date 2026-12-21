@@ -92,6 +92,6 @@ internal class PubsubHealthCheck : WolverineTransportHealthCheck
         Dictionary<string, object> data)
     {
         return Task.FromResult(new TransportHealthResult(TransportName, Protocol, status, message,
-            DateTimeOffset.UtcNow, data));
+            (_runtime.DurabilitySettings?.Clock ?? TimeProvider.System).GetUtcNow(), data));
     }
 }
