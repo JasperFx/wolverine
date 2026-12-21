@@ -752,6 +752,17 @@
       "tracks": []
     },
     {
+      "name": "Wolverine.RavenDb.FSharpTests",
+      "path": "src/Testing/Wolverine.RavenDb.FSharpTests/Wolverine.RavenDb.FSharpTests.csproj",
+      "ciTargets": "fsharp.yml",
+      "workers": 1,
+      "watches": [
+        "src/Testing/Wolverine.RavenDb.FSharp"
+      ],
+      "services": [],
+      "tracks": []
+    },
+    {
       "name": "Wolverine.Behavioural.FSharpTests",
       "path": "src/Testing/Wolverine.Behavioural.FSharpTests/Wolverine.Behavioural.FSharpTests.csproj",
       "ciTargets": "fsharp.yml",
