@@ -303,7 +303,7 @@ public sealed partial class WolverineRuntime : IMessageTracker
             return;
         }
 
-        var time = DateTimeOffset.UtcNow.Subtract(envelope.SentAt.ToUniversalTime()).TotalMilliseconds;
+        var time = DurabilitySettings.Clock.GetUtcNow().Subtract(envelope.SentAt.ToUniversalTime()).TotalMilliseconds;
         if (recordEffectiveTime)
         {
             _effectiveTime.Record(time, tags);
@@ -340,7 +340,7 @@ public sealed partial class WolverineRuntime : IMessageTracker
             return;
         }
 
-        var time = DateTimeOffset.UtcNow.Subtract(envelope.SentAt.ToUniversalTime()).TotalMilliseconds;
+        var time = DurabilitySettings.Clock.GetUtcNow().Subtract(envelope.SentAt.ToUniversalTime()).TotalMilliseconds;
         if (recordEffectiveTime)
         {
             _effectiveTime.Record(time, tags);
@@ -410,7 +410,7 @@ public sealed partial class WolverineRuntime : IMessageTracker
         // Same unset-SentAt guard as MessageSucceeded (CritterWatch#880's arithmetic half)
         if (envelope.SentAt != default)
         {
-            var time = DateTimeOffset.UtcNow.Subtract(envelope.SentAt.ToUniversalTime()).TotalMilliseconds;
+            var time = DurabilitySettings.Clock.GetUtcNow().Subtract(envelope.SentAt.ToUniversalTime()).TotalMilliseconds;
             if (recordEffectiveTime)
             {
                 _effectiveTime.Record(time, tags);

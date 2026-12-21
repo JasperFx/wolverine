@@ -289,7 +289,8 @@ public partial class WolverineRuntime : IAgentRuntime
             return;
         }
 
-        var deadline = DateTimeOffset.UtcNow.Add(Options.Durability.AgentRestrictionConfirmationTimeout);
+        // GH-6821: a wait on real agent I/O across the cluster, so monotonic system time, not the application's clock
+        var started = TimeProvider.System.GetTimestamp();
         while (true)
         {
             var (nodes, _) = await Storage.Nodes.LoadNodeAgentStateAsync(cancellationToken);
@@ -301,7 +302,7 @@ public partial class WolverineRuntime : IAgentRuntime
                 return;
             }
 
-            if (DateTimeOffset.UtcNow >= deadline)
+            if (TimeProvider.System.GetElapsedTime(started) >= Options.Durability.AgentRestrictionConfirmationTimeout)
             {
                 throw new AgentRestrictionsNotConfirmedException(notRunning);
             }

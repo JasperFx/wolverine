@@ -5,8 +5,14 @@ namespace Wolverine.Redis.Internal;
 internal class RedisHealthCheck : WolverineTransportHealthCheck
 {
     private readonly RedisTransport _transport;
+    private readonly TimeProvider _clock;
 
-    public RedisHealthCheck(RedisTransport transport) => _transport = transport;
+    // GH-6821. Each result is stamped on the application's clock
+    public RedisHealthCheck(RedisTransport transport, TimeProvider? clock = null)
+    {
+        _transport = transport;
+        _clock = clock ?? TimeProvider.System;
+    }
 
     public override string TransportName => "Redis";
     public override string Protocol => _transport.Protocol;
@@ -35,7 +41,7 @@ internal class RedisHealthCheck : WolverineTransportHealthCheck
         }
 
         return Task.FromResult(new TransportHealthResult(TransportName, Protocol, status, message,
-            DateTimeOffset.UtcNow, data));
+            _clock.GetUtcNow(), data));
     }
 
     public override async Task<long?> GetBrokerQueueDepthAsync(Uri endpointUri,

@@ -600,6 +600,7 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
     private bool deferUntilDue(ConsumeResult<string, byte[]> record, TimeSpan retryDelay)
     {
         var due = record.Timestamp.UtcDateTime + retryDelay;
+        // wall clock: the record's timestamp was stamped by the Kafka client or broker on its own real clock
         if (due <= DateTime.UtcNow)
         {
             return false;
@@ -667,6 +668,7 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
     {
         if (_pausedUntil.Count == 0) return;
 
+        // wall clock: each pause ends at a Kafka record timestamp plus the tier's delay, see deferUntilDue
         var now = DateTime.UtcNow;
         List<TopicPartition>? due = null;
         foreach (var (partition, until) in _pausedUntil)
@@ -685,6 +687,7 @@ public class KafkaListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
     {
         if (_pausedUntil.Count == 0) return _pollTimeout;
 
+        // wall clock: the poll wakes in real time when a pause, set from a Kafka record timestamp, ends
         var next = _pausedUntil.Values.Min() - DateTime.UtcNow;
         return next <= TimeSpan.Zero ? TimeSpan.Zero : next < _pollTimeout ? next : _pollTimeout;
     }

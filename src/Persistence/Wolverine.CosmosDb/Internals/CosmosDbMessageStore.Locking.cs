@@ -21,7 +21,7 @@ public partial class CosmosDbMessageStore
     public Task<bool> HasLeadershipLockAsync(CancellationToken token)
     {
         if (_leaderLock == null) return Task.FromResult(false);
-        if (_leaderLock.ExpirationTime < DateTimeOffset.UtcNow) return Task.FromResult(false);
+        if (_leaderLock.ExpirationTime < _options.Durability.Clock.GetUtcNow()) return Task.FromResult(false);
         return Task.FromResult(true);
     }
 
@@ -31,7 +31,7 @@ public partial class CosmosDbMessageStore
         {
             Id = _leaderLockId,
             NodeId = _options.UniqueNodeId.ToString(),
-            ExpirationTime = DateTimeOffset.UtcNow.AddMinutes(5)
+            ExpirationTime = _options.Durability.Clock.GetUtcNow().AddMinutes(5)
         };
 
         if (_leaderLock == null)
@@ -53,7 +53,7 @@ public partial class CosmosDbMessageStore
                         _leaderLockId, new PartitionKey(DocumentTypes.SystemPartition),
                         cancellationToken: token);
 
-                    if (existing.Resource.ExpirationTime < DateTimeOffset.UtcNow)
+                    if (existing.Resource.ExpirationTime < _options.Durability.Clock.GetUtcNow())
                     {
                         var replaceResponse = await _container.ReplaceItemAsync(newLock,
                             _leaderLockId, new PartitionKey(DocumentTypes.SystemPartition),
@@ -116,7 +116,7 @@ public partial class CosmosDbMessageStore
         {
             Id = _scheduledLockId,
             NodeId = _options.UniqueNodeId.ToString(),
-            ExpirationTime = DateTimeOffset.UtcNow.AddMinutes(5)
+            ExpirationTime = _options.Durability.Clock.GetUtcNow().AddMinutes(5)
         };
 
         if (_scheduledLock == null)
@@ -137,7 +137,7 @@ public partial class CosmosDbMessageStore
                         _scheduledLockId, new PartitionKey(DocumentTypes.SystemPartition),
                         cancellationToken: token);
 
-                    if (existing.Resource.ExpirationTime < DateTimeOffset.UtcNow)
+                    if (existing.Resource.ExpirationTime < _options.Durability.Clock.GetUtcNow())
                     {
                         var replaceResponse = await _container.ReplaceItemAsync(newLock,
                             _scheduledLockId, new PartitionKey(DocumentTypes.SystemPartition),

@@ -101,6 +101,8 @@ public class PostgresqlClaimCheckStore : IClaimCheckStoreWithExpiration
         cmd.Parameters.Add(new NpgsqlParameter("body", NpgsqlDbType.Bytea) { Value = payload.ToArray() });
         cmd.Parameters.AddWithValue("len", (long)payload.Length);
         cmd.Parameters.Add(new NpgsqlParameter("created", NpgsqlDbType.TimestampTz)
+            // wall clock: this store is built in configuration, not by the container, and has no InternalsVisibleTo
+            // into Wolverine, so it cannot see the application's TimeProvider; ClaimCheckSweeper's cutoff must match
             { Value = DateTime.UtcNow });
 
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);

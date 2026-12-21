@@ -63,6 +63,9 @@ public partial class RavenDbMessageStore : INodeAgentPersistence
 
                 node.AssignedNodeNumber = ++sequence.Count;
 
+                // GH-6821: the first heartbeat is the application's clock, like every later one
+                node.LastHealthCheck = _options.Durability.Clock.GetUtcNow();
+
                 await session.StoreAsync(sequence, cancellationToken);
                 await session.StoreAsync(node, cancellationToken);
                 await session.SaveChangesAsync(cancellationToken);
@@ -333,7 +336,7 @@ public partial class RavenDbMessageStore : INodeAgentPersistence
         }
 
         session.Advanced.Patch<WolverineNode, DateTimeOffset>(
-            node.NodeId.ToString(), x => x.LastHealthCheck, DateTimeOffset.UtcNow);
+            node.NodeId.ToString(), x => x.LastHealthCheck, _options.Durability.Clock.GetUtcNow());
 
         // GH-4593: LoadFactor rides every OTHER path for free, because those store the WolverineNode
         // whole -- but this one deliberately patches single properties, so without a second patch the
@@ -356,6 +359,7 @@ public partial class RavenDbMessageStore : INodeAgentPersistence
         // documents separately.
         using var session = _store.OpenAsyncSession();
         session.Advanced.UseOptimisticConcurrency = false;
+        node.LastHealthCheck = _options.Durability.Clock.GetUtcNow();
         await session.StoreAsync(node, node.NodeId.ToString(), cancellationToken);
         await session.SaveChangesAsync(cancellationToken);
     }

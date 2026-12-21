@@ -62,6 +62,7 @@ internal partial class OracleMessageStore : IMessageDatabase, IMessageInbox, IMe
         OracleDataSource dataSource, ILogger logger, IEnumerable<SagaTableDefinition> sagaTypes)
     {
         _settings = databaseSettings;
+        _settings.Durability = durability;
         _durability = durability;
         _dataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
         _logger = logger;

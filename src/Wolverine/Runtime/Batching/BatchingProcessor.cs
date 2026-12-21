@@ -21,6 +21,9 @@ public class BatchingProcessor<T> : MessageHandler, IAsyncDisposable
 
     private readonly ILogger? _logger;
 
+    // GH-6821: batch envelopes are stamped from the application's clock (read at call time: Clock is set by the runtime)
+    private readonly DurabilitySettings _settings;
+
     public BatchingProcessor(HandlerChain chain, IMessageBatcher batcher, BatchingOptions options, ILocalQueue queue,
         DurabilitySettings settings, BatchingPendingCounts? pendingCounts = null, ILogger? logger = null)
         : this(chain, batcher, options, queue, new SingleBatchExecutionQueue(queue), settings, pendingCounts, logger)
@@ -33,6 +36,7 @@ public class BatchingProcessor<T> : MessageHandler, IAsyncDisposable
     {
         _pendingCounts = pendingCounts;
         _logger = logger;
+        _settings = settings;
         Chain = chain ?? throw new ArgumentOutOfRangeException(nameof(chain));
 
         // Keyed by the batch chain's TypeName because that is what every batch envelope this processor
@@ -113,7 +117,7 @@ public class BatchingProcessor<T> : MessageHandler, IAsyncDisposable
             var carrierQueue = _queues.SelectQueue(carrier);
             carrier.Destination = carrierQueue.Uri;
             carrier.MessageType = Chain!.TypeName;
-            carrier.SentAt = DateTimeOffset.UtcNow;
+            carrier.SentAt = _settings.Clock.GetUtcNow();
             carrier.BatchPipelineCounted = _pipeline != null;
 
             await carrierQueue.EnqueueAsync(carrier);
@@ -128,7 +132,7 @@ public class BatchingProcessor<T> : MessageHandler, IAsyncDisposable
 
             grouped.Destination = queue.Uri;
             grouped.MessageType = Chain!.TypeName;
-            grouped.SentAt = DateTimeOffset.UtcNow;
+            grouped.SentAt = _settings.Clock.GetUtcNow();
             grouped.BatchPipelineCounted = _pipeline != null;
 
             // GH-3898 — whole-batch backstop for expiry that elapses while the assembled batch waits

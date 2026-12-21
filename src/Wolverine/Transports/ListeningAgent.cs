@@ -108,6 +108,7 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
     // decides who may execute from that queue. Starts and dies with the slot, exactly like _inboxRecovery does.
     private ListenerInboxRecoveryLoop? _companionInboxRecovery;
     private int _lastObservedQueueCount;
+    // wall clock: liveness of real I/O, read by health monitoring and idle-sender cleanup on the real clock
     private DateTimeOffset _lastQueueCountChangeAt = DateTimeOffset.UtcNow;
     private bool _disposed;
 
@@ -121,7 +122,8 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
 
         if (endpoint.CircuitBreakerOptions != null)
         {
-            _circuitBreaker = new CircuitBreaker(endpoint.CircuitBreakerOptions, this, runtime.Observer);
+            _circuitBreaker = new CircuitBreaker(endpoint.CircuitBreakerOptions, this, runtime.Observer,
+                runtime.DurabilitySettings.Clock);
             _pipeline = new HandlerPipeline(runtime,
                 new CircuitBreakerTrackedExecutorFactory(_circuitBreaker, runtime), endpoint)
             {
@@ -242,6 +244,7 @@ public class ListeningAgent : IAsyncDisposable, IListeningAgent, IPausesForError
         var current = QueueCount;
         if (current != _lastObservedQueueCount)
         {
+            // wall clock: liveness of real I/O, read by health monitoring and idle-sender cleanup on the real clock
             _lastQueueCountChangeAt = DateTimeOffset.UtcNow;
             _lastObservedQueueCount = current;
         }

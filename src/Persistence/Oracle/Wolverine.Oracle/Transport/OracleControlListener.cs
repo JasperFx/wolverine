@@ -118,6 +118,7 @@ internal class OracleControlListener : IListener
             await using (var deleteExpiredCmd = conn.CreateCommand(
                              $"DELETE FROM {_transport.TableName.QualifiedName} WHERE expires < :utcnow"))
             {
+                // wall clock: node-to-node control message TTLs, written with the wall clock by OracleControlSender
                 deleteExpiredCmd.With("utcnow", DateTimeOffset.UtcNow);
                 await deleteExpiredCmd.ExecuteNonQueryAsync(token);
             }

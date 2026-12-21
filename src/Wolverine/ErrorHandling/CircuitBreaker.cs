@@ -111,8 +111,13 @@ internal class CircuitBreaker : IAsyncDisposable, IMessageSuccessTracker
     // as exactly one reset, however many starts race to report it.
     private int _awaitingReset;
 
-    public CircuitBreaker(CircuitBreakerOptions options, IListenerCircuit circuit, IWolverineObserver? observer = null)
+    // GH-6821: the failure-tracking generations age on the application's clock
+    private readonly TimeProvider _clock;
+
+    public CircuitBreaker(CircuitBreakerOptions options, IListenerCircuit circuit, IWolverineObserver? observer = null,
+        TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         Options = options;
         _match = options.ToExceptionMatch();
         _circuit = circuit;
@@ -172,7 +177,7 @@ internal class CircuitBreaker : IAsyncDisposable, IMessageSuccessTracker
 
     private Task processExceptionsAsync(object[] tokens, CancellationToken _)
     {
-        return ProcessExceptionsAsync(DateTimeOffset.UtcNow, tokens).AsTask();
+        return ProcessExceptionsAsync(_clock.GetUtcNow(), tokens).AsTask();
     }
 
     public ValueTask ProcessExceptionsAsync(DateTimeOffset time, object[] tokens)

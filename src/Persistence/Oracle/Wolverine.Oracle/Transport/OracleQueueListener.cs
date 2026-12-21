@@ -797,12 +797,18 @@ internal class OracleQueueListener : IListener, IFencedListener
 
         try
         {
+            // GH-6821: keep_until is computed from the application's clock (envelope.DeliverBy), so it expires as
+            // that clock reads it rather than as SYSTIMESTAMP does
+            var now = _settings.Clock.GetUtcNow();
+
             await using var cmd1 = conn.CreateCommand(
-                $"DELETE FROM {_queueTableName} WHERE {DatabaseConstants.KeepUntil} IS NOT NULL AND {DatabaseConstants.KeepUntil} <= SYSTIMESTAMP AT TIME ZONE 'UTC'");
+                $"DELETE FROM {_queueTableName} WHERE {DatabaseConstants.KeepUntil} IS NOT NULL AND {DatabaseConstants.KeepUntil} <= :now");
+            cmd1.Parameters.Add(new OracleParameter("now", OracleDbType.TimeStampTZ) { Value = now });
             await cmd1.ExecuteNonQueryAsync(cancellationToken);
 
             await using var cmd2 = conn.CreateCommand(
-                $"DELETE FROM {_scheduledTableName} WHERE {DatabaseConstants.KeepUntil} IS NOT NULL AND {DatabaseConstants.KeepUntil} <= SYSTIMESTAMP AT TIME ZONE 'UTC'");
+                $"DELETE FROM {_scheduledTableName} WHERE {DatabaseConstants.KeepUntil} IS NOT NULL AND {DatabaseConstants.KeepUntil} <= :now");
+            cmd2.Parameters.Add(new OracleParameter("now", OracleDbType.TimeStampTZ) { Value = now });
             await cmd2.ExecuteNonQueryAsync(cancellationToken);
         }
         finally

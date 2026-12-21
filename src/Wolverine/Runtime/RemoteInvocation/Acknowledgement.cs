@@ -16,6 +16,7 @@ public class Acknowledgement : ISerializable, INotToBeRouted
     ///     The time at which the acknowledgement was sent according to the sender
     ///     of the acknowledgement
     /// </summary>
+    // wall clock: an informational stamp on a wire reply that carries no runtime; nothing compares it
     public DateTimeOffset Timestamp { get; set; } = DateTimeOffset.UtcNow;
 
     public byte[] Write()

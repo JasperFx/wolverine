@@ -30,6 +30,7 @@ internal sealed class RdbmsRecurringMessageStore : IRecurringMessageStore
     private readonly DbDataSource _dataSource;
     private readonly string _incomingTable;
     private readonly Func<Exception, bool> _isUniqueConstraintViolation;
+    private readonly DurabilitySettings? _durability;
 
     private readonly string _loadSql;
     private readonly string _loadAllSql;
@@ -56,9 +57,11 @@ internal sealed class RdbmsRecurringMessageStore : IRecurringMessageStore
         DbDataSource dataSource,
         string recurringTable,
         string incomingTable,
-        Func<Exception, bool> isUniqueConstraintViolation)
+        Func<Exception, bool> isUniqueConstraintViolation,
+        DurabilitySettings? durability = null)
     {
         _dataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
+        _durability = durability;
         _incomingTable = incomingTable ?? throw new ArgumentNullException(nameof(incomingTable));
         _isUniqueConstraintViolation = isUniqueConstraintViolation
                                        ?? throw new ArgumentNullException(nameof(isUniqueConstraintViolation));
@@ -309,7 +312,7 @@ internal sealed class RdbmsRecurringMessageStore : IRecurringMessageStore
         await using var cmd = _dataSource.CreateCommand(_resumeSql)
             .With("paused", false)
             .With("pausedat", DBNull.Value)
-            .With("updated", DateTimeOffset.UtcNow)
+            .With("updated", (_durability?.Clock ?? TimeProvider.System).GetUtcNow())
             .With("name", name);
 
         // UPDATE of a missing or already-running row affects 0 rows — resume is naturally
@@ -388,7 +391,7 @@ internal sealed class RdbmsRecurringMessageStore : IRecurringMessageStore
     {
         await using var cmd = _dataSource.CreateCommand(_clearTriggerSql)
             .With("trigger", DBNull.Value)
-            .With("updated", DateTimeOffset.UtcNow)
+            .With("updated", (_durability?.Clock ?? TimeProvider.System).GetUtcNow())
             .With("name", name);
 
         // Deliberately not predicated on the trigger still being set: clearing an already-clear

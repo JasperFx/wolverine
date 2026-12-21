@@ -518,7 +518,7 @@ public static class DatabasePersistence
         }
 
         var id = builder.AddParameter(envelope.Id);
-        var now = builder.AddParameter(DateTimeOffset.UtcNow);
+        var now = builder.AddParameter(durability.Clock.GetUtcNow());
 
         var values = new List<string>
         {
@@ -556,7 +556,7 @@ public static class DatabasePersistence
             // If there is a deliver by, use that
             var expiration = envelope.DeliverBy.HasValue 
                 ? builder.AddParameter(envelope.DeliverBy.Value)
-                : builder.AddParameter(DateTimeOffset.UtcNow.Add(durability.DeadLetterQueueExpiration));
+                : builder.AddParameter(durability.Clock.GetUtcNow().Add(durability.DeadLetterQueueExpiration));
             
             values.Add("@" + expiration.ParameterName);
             deadLetterFields += ", " + DatabaseConstants.Expires;

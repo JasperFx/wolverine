@@ -235,6 +235,10 @@ public partial class WolverineScenario : CritterStackScenario
 
     private bool _includeExternalTransports = true;
 
+    // GH-6821. The host's application clock: the one its scheduled times, sent-at stamps and saga retention are on
+    private TimeProvider applicationClock =>
+        Services.GetService<Wolverine.Runtime.IWolverineRuntime>()?.DurabilitySettings.Clock ?? TimeProvider.System;
+
     /// <summary>What the last act did.</summary>
     public new ActOutcome LastAct
     {
@@ -1150,7 +1154,8 @@ public partial class WolverineScenario : CritterStackScenario
         var severalDatabases = store.DatabaseCardinality is DatabaseCardinality.StaticMultiple or DatabaseCardinality.DynamicMultiple;
         var filterByTenant = tenantId is not null && store.HasMultipleTenants && !severalDatabases;
 
-        var deadline = DateTimeOffset.UtcNow + EventuallyTimeout;
+        // GH-6821. Monotonic, not the application clock: a real-time polling budget, which a frozen clock would never end
+        var started = TimeProvider.System.GetTimestamp();
         while (true)
         {
             try
@@ -1191,7 +1196,7 @@ public partial class WolverineScenario : CritterStackScenario
             var data = caused.Select(x => x.Data).ToArray();
             var tags = tagsOfCaused(caused);
             var run = ObjectSetVerification.Verify(data, expected, "event", SetMode.Contains, tags);
-            if (run.Succeeded || DateTimeOffset.UtcNow >= deadline)
+            if (run.Succeeded || TimeProvider.System.GetElapsedTime(started) >= EventuallyTimeout)
             {
                 if (Verdicts.Recording) run.Report();
 
@@ -1609,7 +1614,7 @@ public partial class WolverineScenario : CritterStackScenario
         if (delay is { } minimum && scheduled[0].ScheduledTime is { } due)
         {
             // measured from now, after the act: the message was due at least `minimum` after it was scheduled
-            var remaining = due - DateTimeOffset.UtcNow;
+            var remaining = due - applicationClock.GetUtcNow();
             Verdicts.Value("due", due);
             messageFact(remaining > minimum - TimeSpan.FromMinutes(1),
                 $"Expected {typeof(T).Name} to be due in about {minimum}, but it is due at {due:O}.");

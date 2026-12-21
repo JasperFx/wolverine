@@ -255,13 +255,13 @@ internal sealed class EFCoreSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
         var task = (Task<SagaTerminationOutcome>)typeof(EFCoreSagaStoreDiagnostics)
             .GetMethod(nameof(completeAsync), BindingFlags.Static | BindingFlags.NonPublic)!
             .MakeGenericMethod(pair.sagaType)
-            .Invoke(null, [dbContext, id, SagaTermination.IsRetained(pair.sagaType, _runtime.Options), ct])!;
+            .Invoke(null, [dbContext, id, SagaTermination.IsRetained(pair.sagaType, _runtime.Options), _runtime.Options.Durability.Clock, ct])!;
 
         var outcome = await task.ConfigureAwait(false);
         return new SagaTerminationResult(pair.sagaType.FullNameInCode(), identity, outcome);
     }
 
-    private static async Task<SagaTerminationOutcome> completeAsync<TSaga>(DbContext dbContext, object id, bool retained,
+    private static async Task<SagaTerminationOutcome> completeAsync<TSaga>(DbContext dbContext, object id, bool retained, TimeProvider clock,
         CancellationToken ct) where TSaga : global::Wolverine.Saga
     {
         var saga = await dbContext.Set<TSaga>().FindAsync([id], ct).ConfigureAwait(false);
@@ -270,7 +270,7 @@ internal sealed class EFCoreSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
 
         if (retained)
         {
-            SagaTermination.MarkRetainedCompleted(saga);
+            SagaTermination.MarkRetainedCompleted(saga, clock);
         }
         else
         {

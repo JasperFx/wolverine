@@ -50,7 +50,7 @@ internal partial class SqliteMessageStore : IMessageStoreWithDurabilityPass, ISt
         // this never takes the lock away from a pass that is still running. See GH-5035
         await conn.CreateCommand("DELETE FROM wolverine_locks WHERE lock_id = @lockId AND acquired_at < @cutoff")
             .With("lockId", DurabilityPassLockId)
-            .With("cutoff", DateTime.UtcNow.Subtract(DurabilityPassLockTtl).ToString(SqliteTimestampFormat))
+            .With("cutoff", Durability.Clock.GetUtcNow().UtcDateTime.Subtract(DurabilityPassLockTtl).ToString(SqliteTimestampFormat))
             .ExecuteNonQueryAsync(token);
 
         var passLock = new DurabilityPassLock(this, DurabilityPassLockId, DurabilityPassLockTtl);
@@ -301,7 +301,7 @@ internal partial class SqliteMessageStore : IMessageStoreWithDurabilityPass, ISt
 
         private string nextValue()
         {
-            return $"{DateTime.UtcNow.ToString(SqliteTimestampFormat)} {_owner}";
+            return $"{_store.Durability.Clock.GetUtcNow().UtcDateTime.ToString(SqliteTimestampFormat)} {_owner}";
         }
 
         public void StartRenewing()

@@ -84,7 +84,7 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
         DataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
         _settings.DataSource ??= DataSource;
 
-        AdvisoryLock = new SqliteAdvisoryLock(dataSource, logger, Identifier);
+        AdvisoryLock = new SqliteAdvisoryLock(dataSource, logger, Identifier) { Durability = Durability };
 
         foreach (var sagaTableDefinition in sagaTypes)
         {

@@ -105,7 +105,7 @@ internal class FisherEnvelopeTransaction : IEnvelopeTransaction, ISagaHistoryTra
         // record of completion behind, and the broker's redelivery of a message that was never handled was thrown
         // away as a duplicate of itself. Two deliveries racing past the check above meet at the row's primary key
         // when they commit, and the loser's work rolls back with it. MessageContext owns the envelope's flags
-        var copy = Envelope.ForPersistedHandled(envelope, DateTimeOffset.UtcNow, settings);
+        var copy = Envelope.ForPersistedHandled(envelope, settings.Clock.GetUtcNow(), settings);
         await PersistIncomingAsync(copy);
 
         return true;

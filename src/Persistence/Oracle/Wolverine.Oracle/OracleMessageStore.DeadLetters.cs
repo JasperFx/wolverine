@@ -293,7 +293,7 @@ internal partial class OracleMessageStore
 
     public Task<DeadLetterOperationResult> ArchiveMatchingAsync(DeadLetterEnvelopeQuery query, CancellationToken token)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = _durability.Clock.GetUtcNow();
         return executeMatchingAsync(query, DeadLetterArchiveFilter.Exclude, builder =>
         {
             builder.Append(

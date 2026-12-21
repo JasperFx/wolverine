@@ -266,8 +266,11 @@ internal sealed class ActorSlotOwnership
         {
             while (await timer.WaitForNextTickAsync(token))
             {
-                await PassivateIdleActorsAsync(DateTimeOffset.UtcNow, token);
-                await PurgeCompletedAsync(DateTimeOffset.UtcNow, token);
+                // GH-6821. Idle passivation and the completed purge judge time on the application's clock, the one
+                // that stamps LastActivity and keep_until
+                var now = actors.Clock.GetUtcNow();
+                await PassivateIdleActorsAsync(now, token);
+                await PurgeCompletedAsync(now, token);
             }
         }
         catch (OperationCanceledException)

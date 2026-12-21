@@ -14,11 +14,16 @@ public sealed class RateLimiter
         _store = store;
         _settings = options.RateLimits;
         _logger = logger;
+        _durability = options.Durability;
     }
+
+    // GH-6821: rate limit windows run on the application's clock. Read at call time, because the runtime sets
+    // DurabilitySettings.Clock after this limiter may have been built
+    private readonly DurabilitySettings _durability;
 
     public ValueTask<RateLimitCheck> CheckAsync(Envelope envelope, CancellationToken cancellationToken)
     {
-        return CheckAsync(envelope, DateTimeOffset.UtcNow, cancellationToken);
+        return CheckAsync(envelope, _durability.Clock.GetUtcNow(), cancellationToken);
     }
 
     internal async ValueTask<RateLimitCheck> CheckAsync(Envelope envelope, DateTimeOffset now,

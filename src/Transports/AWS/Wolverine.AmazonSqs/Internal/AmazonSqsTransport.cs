@@ -438,7 +438,8 @@ public class AmazonSqsTransport : BrokerTransport<AmazonSqsQueue>, IAsyncDisposa
 
     public override WolverineTransportHealthCheck BuildHealthCheck(IWolverineRuntime runtime)
     {
-        return new SqsHealthCheck(this, runtime.LoggerFactory.CreateLogger<SqsHealthCheck>());
+        return new SqsHealthCheck(this, runtime.LoggerFactory.CreateLogger<SqsHealthCheck>(),
+            runtime.DurabilitySettings.Clock);
     }
 
     internal async Task CleanupOrphanedSystemQueuesAsync(IWolverineRuntime runtime)
@@ -461,6 +462,7 @@ public class AmazonSqsTransport : BrokerTransport<AmazonSqsQueue>, IAsyncDisposa
                         if (tags.Tags.TryGetValue(LastActiveTagKey, out var lastActiveStr)
                             && DateTimeOffset.TryParse(lastActiveStr, out var lastActive))
                         {
+                            // wall clock: the tag was written by another process on its own real clock
                             if (DateTimeOffset.UtcNow - lastActive > OrphanThreshold)
                             {
                                 await Client.DeleteQueueAsync(new DeleteQueueRequest(queueUrl));
@@ -494,6 +496,7 @@ public class AmazonSqsTransport : BrokerTransport<AmazonSqsQueue>, IAsyncDisposa
             QueueUrl = queueUrl,
             Tags = new Dictionary<string, string>
             {
+                // wall clock: other processes' orphan sweeps read this tag against their own real clocks
                 [LastActiveTagKey] = DateTime.UtcNow.ToString("o")
             }
         });

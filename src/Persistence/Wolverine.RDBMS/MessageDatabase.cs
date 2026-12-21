@@ -128,6 +128,7 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
         OwnsDataSource = ownsDataSource;
         Provider = provider;
         _settings = databaseSettings;
+        _settings.Durability = settings;
         _dataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
         Logger = logger;
         _schemaName = databaseSettings.SchemaName ?? settings.MessageStorageSchemaName ?? provider.DefaultDatabaseSchemaName;
@@ -321,7 +322,7 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
         return new RdbmsRecurringMessageStore(_dataSource,
             QuotedTableNameFor(DatabaseConstants.RecurringMessagesTableName),
             QuotedTableNameFor(DatabaseConstants.IncomingTable),
-            IsUniqueConstraintViolation);
+            IsUniqueConstraintViolation, Durability);
     }
 
     /// <inheritdoc />

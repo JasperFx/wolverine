@@ -127,6 +127,7 @@ public static class TransportLoggerExtensions
     public static void ScheduledJobsQueuedForExecution(this ILogger logger, IEnumerable<Envelope> envelopes)
     {
         foreach (var envelope in envelopes)
+            // wall clock: log text only, for an envelope with no scheduled time
             _scheduledJobsQueued(logger, envelope.GetMessageTypeName(), envelope.Id, envelope.ScheduledTime ?? DateTimeOffset.UtcNow, null);
     }
 

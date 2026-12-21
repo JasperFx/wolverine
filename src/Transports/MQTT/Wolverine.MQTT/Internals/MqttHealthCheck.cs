@@ -6,8 +6,14 @@ namespace Wolverine.MQTT.Internals;
 internal class MqttHealthCheck : WolverineTransportHealthCheck
 {
     private readonly MqttTransport _transport;
+    private readonly TimeProvider _clock;
 
-    public MqttHealthCheck(MqttTransport transport) => _transport = transport;
+    // GH-6821. Each result is stamped on the application's clock
+    public MqttHealthCheck(MqttTransport transport, TimeProvider? clock = null)
+    {
+        _transport = transport;
+        _clock = clock ?? TimeProvider.System;
+    }
 
     public override string TransportName => "MQTT";
     public override string Protocol => _transport.Protocol;
@@ -44,7 +50,7 @@ internal class MqttHealthCheck : WolverineTransportHealthCheck
 
         // MQTT is pub/sub — no broker-side queue depth concept
         return Task.FromResult(new TransportHealthResult(TransportName, Protocol, status, message,
-            DateTimeOffset.UtcNow, data));
+            _clock.GetUtcNow(), data));
     }
 
     private string[] refusedSubscriptions()

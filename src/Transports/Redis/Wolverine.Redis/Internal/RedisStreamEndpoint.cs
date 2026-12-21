@@ -224,6 +224,9 @@ public class RedisStreamEndpoint : Endpoint<IRedisEnvelopeMapper, RedisEnvelopeM
         return query["consumerGroup"];
     }
 
+    // GH-6821. The application's clock, once the endpoint is compiled against a runtime
+    internal TimeProvider Clock => Runtime?.DurabilitySettings.Clock ?? TimeProvider.System;
+
     protected override RedisEnvelopeMapper buildMapper(IWolverineRuntime runtime)
     {
         return new RedisEnvelopeMapper(this);
@@ -529,7 +532,7 @@ public class RedisStreamEndpoint : Endpoint<IRedisEnvelopeMapper, RedisEnvelopeM
             
             
             // Calculate the score (execution time) for the sorted set
-            var scheduledTime = envelope.ScheduledTime ?? DateTimeOffset.UtcNow.AddSeconds(5); // Default 5 second retry delay
+            var scheduledTime = envelope.ScheduledTime ?? Clock.GetUtcNow().AddSeconds(5); // Default 5 second retry delay
             var score = scheduledTime.ToUnixTimeMilliseconds();
             
             // Add the envelope to the scheduled messages sorted set
