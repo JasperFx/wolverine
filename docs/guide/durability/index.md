@@ -307,7 +307,11 @@ under load. Wolverine coalesces both into short micro-batches:
   tracked session finishing still means the inbox row is `Handled`. A batch that fails for any
   reason falls back to marking each message individually, with retries, so nothing is lost -- only
   the round trip is shared. A message already marked handled inside a transactional middleware's own
-  transaction is skipped.
+  transaction is skipped. Since 7.3 the batch is one set-based `UPDATE` for each destination in it
+  (`id = ANY(...)` on PostgreSQL, the `EnvelopeIdList` table type on SQL Server, an `IN` list on MySQL,
+  SQLite and Oracle), where it used to be one `UPDATE` per message; a partitioned PostgreSQL inbox keeps
+  one statement per message. A row that another execution already marked handled is left alone, so it
+  keeps its own `keep_until`.
 
 The result is that under load the inbox cost is paid per batch rather than per message on both the
 way in and the way out. `MaximumMessagesToReceive(1)` on a RabbitMQ or Kafka endpoint gives strict

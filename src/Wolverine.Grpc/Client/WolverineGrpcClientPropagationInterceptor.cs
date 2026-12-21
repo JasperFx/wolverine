@@ -7,7 +7,7 @@ namespace Wolverine.Grpc.Client;
 /// <summary>
 ///     Client-side gRPC <see cref="Interceptor"/> that stamps Wolverine envelope identity headers
 ///     (<c>correlation-id</c>, <c>tenant-id</c>, <c>parent-id</c>, <c>conversation-id</c>,
-///     <c>message-id</c>) onto outgoing calls when an <see cref="IMessageContext"/> is resolvable
+///     <c>id</c>) onto outgoing calls when an <see cref="IMessageContext"/> is resolvable
 ///     from the current DI scope.
 /// </summary>
 /// <remarks>
@@ -19,10 +19,10 @@ namespace Wolverine.Grpc.Client;
 ///         (kebab-case keys from <see cref="EnvelopeConstants"/>) is identical.
 ///     </para>
 ///     <para>
-///         This interceptor silently no-ops when no <see cref="IMessageContext"/> is in scope — a
-///         bare <c>Program.cs</c> caller with no Wolverine runtime has nothing to propagate, which is
-///         the correct default. Likewise it never overwrites a header the caller has already set
-///         via the call's <see cref="Metadata"/> (per-call overrides win over propagation).
+///         Outside a handler there is no envelope, so only <c>correlation-id</c> and
+///         <c>tenant-id</c> are stamped. This interceptor no-ops only when Wolverine is not
+///         registered, so no <see cref="IMessageContext"/> resolves. It never overwrites a header
+///         the caller has already set via the call's <see cref="Metadata"/>.
 ///     </para>
 /// </remarks>
 public sealed class WolverineGrpcClientPropagationInterceptor : Interceptor

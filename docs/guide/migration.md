@@ -1,5 +1,24 @@
 # Migration Guide
 
+## Key Changes in 7.3
+
+7.3 needs no code change. Behaviour you might notice:
+
+* **New inbox and outbox indexes on MySQL, Oracle and SQLite.** The first start after the upgrade adds the indexes
+  that recovery, the scheduled-message poll, the expired-handled cleanup and the orphan sweep read, which PostgreSQL
+  and SQL Server already had. MySQL and Oracle get `idx_wolverine_incoming_envelopes_recover` (status, owner_id,
+  received_at), `..._scheduled` (status, execution_time) and `idx_wolverine_outgoing_envelopes_recover`
+  (owner_id, destination); Oracle also gets `..._keep_until` (status, keep_until). SQLite gets partial `owner`,
+  `recover`, `keep_until` and `scheduled` indexes on the inbox, `owner` and `recover` on the outbox, and a
+  `lower(id)` index on both, which the id lookups this store makes can use. Nothing else changes and no row is
+  rewritten. Building them read a one-million-row inbox in about 8 seconds on MySQL (online, writes continue),
+  2.3 seconds on Oracle (writes to the table wait) and 1.8 seconds on SQLite, on a laptop. With a much larger inbox,
+  trim the handled rows first or create the indexes ahead of the deployment.
+* **Oracle keeps handled inbox rows for `KeepAfterMessageHandling`**, as every other store does. They were written
+  with no `keep_until`, so the cleanup never removed them and the table only grew. Handled rows already in an Oracle
+  inbox keep their empty `keep_until`; delete them by hand (`status = 'Handled' and keep_until is null`) if the
+  table has grown.
+
 ## Key Changes in 7.2
 
 7.2 is a minor release and needs no code change for most applications. Behaviour you might notice:

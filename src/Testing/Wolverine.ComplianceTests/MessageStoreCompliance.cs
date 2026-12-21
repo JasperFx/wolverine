@@ -615,6 +615,250 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
     }
 
     /// <summary>
+    /// GH-6781. The batched mark is one set-based statement per destination now. Every envelope in it is Handled,
+    /// has no owner and is kept for a while, and a row at the same destination that was not in the batch is left
+    /// alone. Under PostgreSQL this is the <c>ANY(@ids)</c> statement of #6769, under SQL Server the
+    /// <c>EnvelopeIdList</c> table type, elsewhere an <c>IN</c> list.
+    /// </summary>
+    [Fact]
+    public virtual async Task marking_a_batch_as_handled_marks_each_row_and_nothing_else()
+    {
+        if (thePersistence is not IMessageDatabase) return;
+
+        var batch = Enumerable.Range(0, 5).Select(_ => ObjectMother.Envelope()).ToList();
+        var untouched = ObjectMother.Envelope();
+        await thePersistence.Inbox.StoreIncomingAsync([..batch, untouched]);
+
+        var before = DateTimeOffset.UtcNow.AddSeconds(-1);
+        await thePersistence.Inbox.MarkIncomingEnvelopeAsHandledAsync(batch);
+
+        var rows = await thePersistence.Admin.AllIncomingAsync();
+        foreach (var envelope in batch)
+        {
+            var row = rows.Single(x => x.Id == envelope.Id);
+            row.Status.ShouldBe(EnvelopeStatus.Handled);
+            row.OwnerId.ShouldBe(TransportConstants.AnyNode);
+            row.KeepUntil.ShouldNotBeNull();
+            row.KeepUntil!.Value.ShouldBeGreaterThan(before);
+        }
+
+        var other = rows.Single(x => x.Id == untouched.Id);
+        other.Status.ShouldBe(EnvelopeStatus.Incoming);
+        other.OwnerId.ShouldBe(untouched.OwnerId);
+    }
+
+    /// <summary>
+    /// GH-6782. A handled row is kept until now + <c>KeepAfterMessageHandling</c>, by the single mark and the batched
+    /// one alike. Oracle wrote the envelope's own KeepUntil, null for an ordinary durable receive, and the cleanup of
+    /// expired handled rows never matches a null keep_until.
+    /// </summary>
+    [Fact]
+    public virtual async Task marking_as_handled_always_sets_keep_until()
+    {
+        if (thePersistence is not IMessageDatabase) return;
+
+        var single = ObjectMother.Envelope();
+        var batched1 = ObjectMother.Envelope();
+        var batched2 = ObjectMother.Envelope();
+        single.KeepUntil.ShouldBeNull();
+        await thePersistence.Inbox.StoreIncomingAsync([single, batched1, batched2]);
+
+        var before = DateTimeOffset.UtcNow.AddSeconds(-1);
+        await thePersistence.Inbox.MarkIncomingEnvelopeAsHandledAsync(single);
+        await thePersistence.Inbox.MarkIncomingEnvelopeAsHandledAsync([batched1, batched2]);
+
+        var rows = await thePersistence.Admin.AllIncomingAsync();
+        foreach (var envelope in new[] { single, batched1, batched2 })
+        {
+            var row = rows.Single(x => x.Id == envelope.Id);
+            row.Status.ShouldBe(EnvelopeStatus.Handled);
+            row.KeepUntil.ShouldNotBeNull("A handled row with no keep_until is never cleaned up");
+            row.KeepUntil!.Value.ShouldBeGreaterThan(before);
+        }
+    }
+
+    /// <summary>
+    /// GH-5423 and GH-6781. A row another execution already marked Handled keeps its keep_until -- the value that
+    /// tells that execution's mark from this one's -- and its owner, in a batch of several and in a batch of one,
+    /// as it does under the single-envelope mark. The batch rewrote it unless the inbox was partitioned.
+    /// </summary>
+    [Fact]
+    public virtual async Task a_batched_mark_leaves_a_row_already_handled_alone()
+    {
+        if (thePersistence is not IMessageDatabase) return;
+
+        var first = ObjectMother.Envelope();
+        var second = ObjectMother.Envelope();
+
+        var handledElsewhere = ObjectMother.Envelope();
+        handledElsewhere.Status = EnvelopeStatus.Handled;
+        // This host's own node, which the orphan sweep leaves alone (GH-5711); a rewrite would set it to AnyNode
+        handledElsewhere.OwnerId = LiveNodeNumber();
+        handledElsewhere.KeepUntil = new DateTimeOffset(DateTime.UtcNow.Date.AddDays(3).AddHours(7), TimeSpan.Zero);
+
+        await thePersistence.Inbox.StoreIncomingAsync([first, second, handledElsewhere]);
+
+        var stored = await readRowAsync(handledElsewhere);
+        stored.Status.ShouldBe(EnvelopeStatus.Handled);
+        stored.KeepUntil.ShouldNotBeNull();
+
+        await thePersistence.Inbox.MarkIncomingEnvelopeAsHandledAsync([first, handledElsewhere, second]);
+
+        var afterBatch = await readRowAsync(handledElsewhere);
+        afterBatch.KeepUntil.ShouldBe(stored.KeepUntil, "The batch rewrote the keep_until of a row handled elsewhere");
+        afterBatch.OwnerId.ShouldBe(stored.OwnerId);
+        (await readRowAsync(first)).Status.ShouldBe(EnvelopeStatus.Handled);
+        (await readRowAsync(second)).Status.ShouldBe(EnvelopeStatus.Handled);
+
+        await thePersistence.Inbox.MarkIncomingEnvelopeAsHandledAsync([handledElsewhere]);
+
+        var afterBatchOfOne = await readRowAsync(handledElsewhere);
+        afterBatchOfOne.KeepUntil.ShouldBe(stored.KeepUntil,
+            "A batch of one rewrote the keep_until of a row handled elsewhere");
+        afterBatchOfOne.OwnerId.ShouldBe(stored.OwnerId);
+    }
+
+    /// <summary>
+    /// GH-6781. A batch whose envelopes have two destinations is split by destination, and every row in it is marked.
+    /// </summary>
+    [Fact]
+    public virtual async Task a_batch_with_two_destinations_marks_every_row()
+    {
+        if (thePersistence is not IMessageDatabase) return;
+
+        var other = new Uri("stub://other-destination");
+        var here = Enumerable.Range(0, 3).Select(_ => ObjectMother.Envelope()).ToList();
+        var there = Enumerable.Range(0, 3).Select(_ =>
+        {
+            var envelope = ObjectMother.Envelope();
+            envelope.Destination = other;
+            return envelope;
+        }).ToList();
+
+        var untouched = ObjectMother.Envelope();
+        untouched.Destination = other;
+
+        await thePersistence.Inbox.StoreIncomingAsync([..here, ..there, untouched]);
+
+        // Interleaved, so neither destination's envelopes come as one run
+        await thePersistence.Inbox.MarkIncomingEnvelopeAsHandledAsync(
+            [here[0], there[0], here[1], there[1], here[2], there[2]]);
+
+        foreach (var envelope in here.Concat(there))
+        {
+            var row = await readRowAsync(envelope);
+            row.Status.ShouldBe(EnvelopeStatus.Handled);
+            row.OwnerId.ShouldBe(TransportConstants.AnyNode);
+        }
+
+        (await readRowAsync(untouched)).Status.ShouldBe(EnvelopeStatus.Incoming);
+    }
+
+    /// <summary>
+    /// GH-6781. A batch larger than one statement takes (1,000 ids, the most Oracle takes in an IN list and well
+    /// under SQL Server's parameter limit) is marked in full.
+    /// </summary>
+    [Fact]
+    public virtual async Task a_batch_larger_than_one_statement_is_marked_in_full()
+    {
+        if (thePersistence is not IMessageDatabase) return;
+
+        var batch = Enumerable.Range(0, 1001).Select(_ => ObjectMother.Envelope()).ToList();
+        await thePersistence.Inbox.StoreIncomingAsync(batch);
+
+        await thePersistence.Inbox.MarkIncomingEnvelopeAsHandledAsync(batch);
+
+        var counts = await thePersistence.Admin.FetchCountsAsync();
+        counts.Incoming.ShouldBe(0);
+        counts.Handled.ShouldBe(1001);
+    }
+
+    /// <summary>
+    /// GH-6783. Under <see cref="MessageIdentity.IdAndDestination"/> a fanned-out message has one inbox row per
+    /// destination. Releasing one destination's copy must leave the other copy with the node that is running it, or
+    /// recovery claims that copy and runs it a second time. Oracle matched on the id alone.
+    /// </summary>
+    [Fact]
+    public virtual async Task reassigning_one_destinations_copy_leaves_the_other_copy_alone()
+    {
+        if (thePersistence is not IMessageDatabase) return;
+        if (identityStyle() != MessageIdentity.IdAndDestination) return;
+
+        // This host's own node, which the durability agent's orphan sweep leaves alone (GH-5711)
+        var running = LiveNodeNumber();
+
+        var here = ObjectMother.Envelope();
+        here.OwnerId = running;
+
+        var elsewhere = ObjectMother.Envelope();
+        elsewhere.Id = here.Id;
+        elsewhere.Destination = new Uri("stub://elsewhere");
+        elsewhere.OwnerId = running;
+
+        await thePersistence.Inbox.StoreIncomingAsync([here, elsewhere]);
+
+        await thePersistence.ReassignIncomingAsync(TransportConstants.AnyNode, [here]);
+
+        (await readRowAsync(here)).OwnerId.ShouldBe(TransportConstants.AnyNode);
+        (await readRowAsync(elsewhere)).OwnerId.ShouldBe(running,
+            "Releasing one destination's copy released the copy another node is running");
+    }
+
+    /// <summary>
+    /// GH-6780 and GH-5073. The claim is one statement per destination now, and it still returns only the rows this
+    /// node won: not a row another node owns, not a row already Handled, not an id with no row. A page with two
+    /// destinations is claimed at both.
+    /// </summary>
+    [Fact]
+    public virtual async Task a_claim_returns_only_the_rows_it_won()
+    {
+        if (thePersistence is not IMessageDatabase) return;
+
+        var destination = UnlistenedInboxDestination();
+        var other = new Uri("stub://claim-other");
+
+        Envelope incomingAt(Uri uri, int owner)
+        {
+            var envelope = ObjectMother.Envelope();
+            envelope.Destination = uri;
+            envelope.Status = EnvelopeStatus.Incoming;
+            envelope.OwnerId = owner;
+            return envelope;
+        }
+
+        var claimable = Enumerable.Range(0, 3).Select(_ => incomingAt(destination, TransportConstants.AnyNode)).ToList();
+        var atOther = incomingAt(other, TransportConstants.AnyNode);
+        // Owned already: by this host's node, which the durability agent's orphan sweep leaves alone (GH-5711)
+        var ownedElsewhere = incomingAt(destination, LiveNodeNumber());
+        var handled = incomingAt(destination, TransportConstants.AnyNode);
+        handled.Status = EnvelopeStatus.Handled;
+        var missing = incomingAt(destination, TransportConstants.AnyNode);
+
+        await thePersistence.Inbox.StoreIncomingAsync([..claimable, atOther, ownedElsewhere, handled]);
+
+        var owner = LiveNodeNumber();
+        var claimed = await thePersistence.TryClaimIncomingAsync(owner,
+            [ownedElsewhere, claimable[2], handled, atOther, missing, claimable[0], claimable[1]]);
+
+        claimed.Select(x => x.Id).OrderBy(x => x)
+            .ShouldBe(claimable.Append(atOther).Select(x => x.Id).OrderBy(x => x));
+        claimed.ShouldAllBe(x => x.OwnerId == owner);
+
+        foreach (var envelope in claimable.Append(atOther))
+        {
+            (await readRowAsync(envelope)).OwnerId.ShouldBe(owner);
+        }
+
+        (await readRowAsync(handled)).Status.ShouldBe(EnvelopeStatus.Handled);
+    }
+
+    private async Task<Envelope> readRowAsync(Envelope envelope)
+    {
+        return (await thePersistence.Admin.AllIncomingAsync())
+            .Single(x => x.Id == envelope.Id && x.Destination == envelope.Destination);
+    }
+
+    /// <summary>
     /// GH-4739. The in-transaction mark-as-handled (EF Core, and the statement Marten, Polecat and Fisher queue).
     /// This one keeps its <c>IMessageDatabase</c> guard: it takes a <c>DbConnection</c> and <c>DbTransaction</c>,
     /// so there is nothing for a document store to run.

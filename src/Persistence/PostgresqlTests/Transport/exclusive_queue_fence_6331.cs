@@ -83,6 +83,13 @@ public class exclusive_queue_fence_6331 : IAsyncLifetime
                 opts.Durability.ScheduledJobFirstExecution = 100.Milliseconds();
                 opts.Durability.ScheduledJobPollingTime = 250.Milliseconds();
 
+                // GH-6805. The hung owner never heartbeats again in these tests, so to the cluster it stays a dead
+                // node while it resumes and works through what it pops. Every few seconds the orphan sweep released
+                // the inbox rows it had just popped, and its own inbox recovery claimed them and queued each message
+                // a second time: every step handled twice by the owner, under load. That is the general
+                // "a node declared dead keeps working" case, not the queue fence, so the sweep stays out of the way.
+                opts.Durability.OrphanedMessageSweepPollingTime = 1.Hours();
+
                 opts.UsePostgresqlPersistenceAndTransport(Servers.PostgresConnectionString, Schema,
                         transportSchema: $"{Schema}_queues")
                     .AutoProvision();
@@ -301,7 +308,8 @@ public class exclusive_queue_fence_6331 : IAsyncLifetime
 
         // A moment longer for any second reader to show itself
         await Task.Delay(1.Seconds(), TestContext.Current.CancellationToken);
-        FencedStepHandler.Handled.Count.ShouldBe(10);
+        FencedStepHandler.Handled.Count.ShouldBe(10,
+            $"owner {ownerName}; handled: {string.Join(", ", FencedStepHandler.Handled.Select(x => $"{x.Node}#{x.Sequence}"))}");
         FencedStepHandler.Handled.ShouldAllBe(x => x.Node == ownerName);
         FencedStepHandler.Handled.Select(x => x.Sequence).ShouldBe(Enumerable.Range(1, 10));
         fenceOf(spare).ShouldBe(ListenerFenceStatus.Waiting);
