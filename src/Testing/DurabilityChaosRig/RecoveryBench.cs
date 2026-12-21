@@ -15,7 +15,11 @@ using Wolverine;
 using Wolverine.Configuration;
 using Wolverine.Configuration.Capabilities;
 using Wolverine.Persistence.Durability;
+using Wolverine.MySql;
+using Wolverine.Oracle;
 using Wolverine.Postgresql;
+using Wolverine.Sqlite;
+using Wolverine.SqlServer;
 using Wolverine.Runtime;
 using Wolverine.Transports;
 using Wolverine.Transports.Sending;
@@ -58,32 +62,45 @@ public static class RecoveryBench
     public static string Settings => env("BENCH_SETTINGS", "");
     public static string? ResultsFile => Environment.GetEnvironmentVariable("BENCH_RESULTS");
 
+    /// <summary>GH-6789: postgresql (default), sqlserver, mysql, oracle or sqlite</summary>
+    public static string Store => env("BENCH_STORE", "postgresql");
+
+    /// <summary>GH-6788 H3: how many measured nodes share the database, in this process. More than one runs Balanced</summary>
+    public static int Nodes => int.Parse(env("BENCH_NODES", "1"));
+
+    private static string _dir = "";
+
     public static BenchLedger Ledger { get; } = new();
 
     public static async Task<int> RunAsync()
     {
         var dir = env("CHAOS_DIR", Path.Combine(Path.GetTempPath(), "recovery-bench", DateTime.Now.ToString("yyyyMMdd-HHmmss")));
         Directory.CreateDirectory(dir);
+        _dir = dir;
 
-        await dropSchemaAsync();
+        if (Store == "postgresql") await dropSchemaAsync();
 
         // 1. A node that builds the schema and seeds the backlog, with recovery held off for an hour, then stops
         using (var seeder = buildHost(seeding: true))
         {
             await seeder.StartAsync();
+            // GH-6789: every store but PostgreSQL (whose schema was dropped above) starts from empty tables
+            if (Store != "postgresql") await seeder.Services.GetRequiredService<IMessageStore>().Admin.ClearAllAsync();
             var seedWatch = Stopwatch.StartNew();
             await seedAsync(seeder);
             Console.WriteLine($"Seeded {Backlog} {Mode} rows in {seedWatch.Elapsed.TotalSeconds:F1}s");
             await seeder.StopAsync();
         }
 
-        // 2. The measured node
-        var host = buildHost(seeding: false);
+        // 2. The measured node(s). GH-6788 H3: more than one share the database in this process, under Balanced
+        var hosts = Enumerable.Range(0, Nodes).Select(_ => buildHost(seeding: false)).ToArray();
+        var host = hosts[0];
         Ledger.Restart();
         var started = Stopwatch.StartNew();
-        await host.StartAsync();
+        await Task.WhenAll(hosts.Select(x => x.StartAsync()));
         var runtime = host.Services.GetRequiredService<IWolverineRuntime>();
         var node = runtime.Options.Durability.AssignedNodeNumber;
+        var store = host.Services.GetRequiredService<IMessageStore>();
 
         var timeline = new List<string> { "t,delivered,outbox_rows,outbox_owned,inbox_incoming,agent_depth,listener_queue,heap_mb" };
         var peakOwned = 0L;
@@ -92,16 +109,17 @@ public static class RecoveryBench
         var peakQueue = 0;
         var timedOut = false;
 
-        await using var conn = new NpgsqlConnection(Servers.PostgresConnectionString);
-        await conn.OpenAsync();
+        await using var conn = Store == "postgresql" ? new NpgsqlConnection(Servers.PostgresConnectionString) : null;
+        if (conn != null) await conn.OpenAsync();
 
         while (true)
         {
             await Task.Delay(1000);
 
-            var (outboxRows, outboxOwned, inboxIncoming) = await countsAsync(conn);
+            var (outboxRows, outboxOwned, inboxIncoming) = await countsAsync(conn, store);
             var depth = agentDepth(runtime);
-            var queue = runtime.Endpoints.FindListenerCircuit(new Uri($"local://{InboxQueue}"))?.QueueCount ?? 0;
+            var queue = hosts.Sum(x => x.Services.GetRequiredService<IWolverineRuntime>().Endpoints
+                .FindListenerCircuit(new Uri($"local://{InboxQueue}"))?.QueueCount ?? 0);
             var heap = GC.GetTotalMemory(false) / (1024 * 1024);
 
             peakOwned = Math.Max(peakOwned, outboxOwned);
@@ -124,10 +142,10 @@ public static class RecoveryBench
 
         // Anything sent twice would show up shortly after
         await Task.Delay(2000);
-        var (leftOutbox, _, leftInbox) = await countsAsync(conn);
+        var (leftOutbox, _, leftInbox) = await countsAsync(conn, store);
 
-        await host.StopAsync();
-        host.Dispose();
+        await Task.WhenAll(hosts.Select(x => x.StopAsync()));
+        foreach (var x in hosts) x.Dispose();
 
         await File.WriteAllLinesAsync(Path.Combine(dir, "timeline.csv"), timeline);
 
@@ -159,6 +177,9 @@ public static class RecoveryBench
             ["peak_heap_mb"] = peakHeap,
             ["timed_out"] = timedOut,
             ["node"] = node,
+            ["store"] = Store,
+            ["nodes"] = Nodes,
+            ["handled_by_node"] = Ledger.ByNode(),
             ["dir"] = dir
         };
 
@@ -194,8 +215,27 @@ public static class RecoveryBench
                 opts.Discovery.DisableConventionalDiscovery().IncludeType(typeof(BenchHandler));
                 opts.Services.AddSingleton(Ledger);
 
-                opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, Schema);
-                opts.Durability.Mode = DurabilityMode.Solo;
+                switch (Store)
+                {
+                    case "sqlserver":
+                        opts.PersistMessagesWithSqlServer(Servers.SqlServerConnectionString, Schema);
+                        break;
+                    case "mysql":
+                        opts.PersistMessagesWithMySql(Servers.MySqlConnectionString, Schema);
+                        break;
+                    case "oracle":
+                        opts.PersistMessagesWithOracle(Servers.OracleConnectionString, "WOLVERINE");
+                        break;
+                    case "sqlite":
+                        opts.PersistMessagesWithSqlite($"Data Source={Path.Combine(_dir, "bench.db")}");
+                        break;
+                    default:
+                        opts.PersistMessagesWithPostgresql(Servers.PostgresConnectionString, Schema);
+                        break;
+                }
+
+                // GH-6788 H3: several nodes on one database need leadership and agent assignment, so Balanced
+                opts.Durability.Mode = Nodes > 1 ? DurabilityMode.Balanced : DurabilityMode.Solo;
 
                 // Recovery starts one second after the measured node starts, and never on the seeding node
                 opts.Durability.ScheduledJobFirstExecution = seeding ? 1.Hours() : 1.Seconds();
@@ -249,8 +289,16 @@ public static class RecoveryBench
         return property == null ? -1 : (int)property.GetValue(agent)!;
     }
 
-    private static async Task<(long OutboxRows, long OutboxOwned, long InboxIncoming)> countsAsync(NpgsqlConnection conn)
+    private static async Task<(long OutboxRows, long OutboxOwned, long InboxIncoming)> countsAsync(
+        NpgsqlConnection? conn, IMessageStore store)
     {
+        if (conn == null)
+        {
+            // GH-6789: the other stores through the store's own counts. Owned outbox rows are not reported there
+            var counts = await store.Admin.FetchCountsAsync();
+            return (counts.Outgoing, -1, counts.Incoming);
+        }
+
         await using var cmd = conn.CreateCommand();
         cmd.CommandText =
             $"select (select count(*) from {Schema}.wolverine_outgoing_envelopes), " +
@@ -318,10 +366,10 @@ public record BenchMessage(Guid Id, int Seq);
 
 public static class BenchHandler
 {
-    public static async Task Handle(BenchMessage message, BenchLedger ledger)
+    public static async Task Handle(BenchMessage message, BenchLedger ledger, IWolverineRuntime runtime)
     {
         if (RecoveryBench.HandlerMs > 0) await Task.Delay(RecoveryBench.HandlerMs);
-        ledger.Record(message.Id);
+        ledger.Record(message.Id, runtime.Options.Durability.AssignedNodeNumber);
     }
 }
 
@@ -347,10 +395,23 @@ public class BenchLedger
     public void Restart()
     {
         _seen.Clear();
+        _byNode.Clear();
         _duplicates = 0;
         _firstTicks = -1;
         _lastTicks = 0;
         _clock = Stopwatch.StartNew();
+    }
+
+    // GH-6788 H3: how many messages each node handled
+    private readonly ConcurrentDictionary<int, int> _byNode = new();
+
+    public Dictionary<string, int> ByNode() =>
+        _byNode.OrderBy(x => x.Key).ToDictionary(x => x.Key.ToString(CultureInfo.InvariantCulture), x => x.Value);
+
+    public void Record(Guid id, int node)
+    {
+        _byNode.AddOrUpdate(node, 1, (_, n) => n + 1);
+        Record(id);
     }
 
     public void Record(Guid id)
