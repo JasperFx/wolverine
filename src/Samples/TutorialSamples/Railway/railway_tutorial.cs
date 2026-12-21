@@ -54,4 +54,57 @@ public class railway_tutorial : IAsyncLifetime
         await _host.Scenario(x => { x.Post.Url($"/orders/{_order.Id}/return"); x.StatusCodeShouldBe(409); });
         await _host.Scenario(x => { x.Post.Url($"/orders/{Guid.NewGuid()}/return"); x.StatusCodeShouldBe(404); });
     }
+
+    [Fact]
+    public async Task load_then_validate_in_an_endpoint()
+    {
+        var cancelled = await _host.Scenario(x => { x.Post.Json(new CancelOrder(_order.Id)).ToUrl("/orders/cancel"); x.StatusCodeShouldBe(200); });
+        (await cancelled.ReadAsJsonAsync<OrderCancelled>())!.OrderId.ShouldBe(_order.Id);
+
+        // A validation message is a 400 with ProblemDetails
+        var refused = await _host.Scenario(x =>
+        {
+            x.Post.Json(new CancelOrder(_shipped.Id)).ToUrl("/orders/cancel");
+            x.StatusCodeShouldBe(400);
+            x.ContentTypeShouldBe("application/problem+json");
+        });
+        (await refused.ReadAsTextAsync()).ShouldContain("The order has already shipped");
+
+        // And a missing order is a 404
+        await _host.Scenario(x => { x.Post.Json(new CancelOrder(Guid.NewGuid())).ToUrl("/orders/cancel"); x.StatusCodeShouldBe(404); });
+    }
+
+    #region sample_railway_unit_test
+    [Fact]
+    public void an_order_that_has_shipped_cannot_be_cancelled()
+    {
+        CancelOrderEndpoint.Validate(new Order { HasShipped = true })
+            .ShouldBe(["The order has already shipped"]);
+
+        CancelOrderEndpoint.Validate(new Order()).ShouldBeEmpty();
+    }
+    #endregion
+
+    [Fact]
+    public async Task problem_details_in_a_message_handler()
+    {
+        (await _host.InvokeMessageAndWaitAsync(new HoldOrder(_order.Id)))
+            .Executed.SingleMessage<OrderHeld>().OrderId.ShouldBe(_order.Id);
+
+        (await _host.InvokeMessageAndWaitAsync(new HoldOrder(_shipped.Id)))
+            .Executed.MessagesOf<OrderHeld>().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task problem_details_in_a_tuple()
+    {
+        await _host.Scenario(x => { x.Post.Json(new RefundOrder(_shipped.Id)).ToUrl("/orders/refund"); x.StatusCodeShouldBe(200); });
+        await _host.Scenario(x => { x.Post.Json(new RefundOrder(Guid.NewGuid())).ToUrl("/orders/refund"); x.StatusCodeShouldBe(404); });
+    }
+
+    [Fact]
+    public async Task problem_details_without_a_status_is_a_400()
+    {
+        await _host.Scenario(x => { x.Post.Json(new RefundOrder(_order.Id)).ToUrl("/orders/refund"); x.StatusCodeShouldBe(400); });
+    }
 }
