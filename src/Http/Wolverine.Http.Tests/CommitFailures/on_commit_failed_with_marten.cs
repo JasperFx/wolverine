@@ -22,16 +22,12 @@ using Xunit;
 
 namespace Wolverine.Http.Tests.CommitFailures;
 
-/// <summary>
-///     GH-6551. OnCommitFailed on Marten, for HTTP endpoints and message handlers: a real DCB or stream race makes the
-///     commit fail between the endpoint's read and its write. The method sees what Before created, compensates, and
-///     answers; nothing the failed unit of work cascaded is sent, and what OnCommitFailed cascades is.
-/// </summary>
-public class on_commit_failed_with_marten : IAsyncLifetime
+/// <summary>GH-6858. The host of <see cref="on_commit_failed_with_marten" />, built once for the class</summary>
+public class OnCommitFailedWithMartenHost : IAsyncLifetime
 {
     private const string SchemaName = "on_commit_failed";
 
-    private IAlbaHost theHost = null!;
+    public IAlbaHost Host { get; private set; } = null!;
 
     private static readonly Type[] theEndpoints =
     [
@@ -83,7 +79,7 @@ public class on_commit_failed_with_marten : IAsyncLifetime
         builder.Services.AddSwaggerGen(x =>
             x.SwaggerDoc("default", new OpenApiInfo { Title = "OnCommitFailed", Version = "default" }));
 
-        theHost = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
+        Host = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
         {
             opts.ApplyCorrelationIdHeaderToAllEndpoints = true;
 
@@ -101,13 +97,38 @@ public class on_commit_failed_with_marten : IAsyncLifetime
                 q.Excludes.WithCondition("Not an OnCommitFailed endpoint", type => !theEndpoints.Contains(type));
             });
         }));
-
-        await ((IHost)theHost).ResetResourceState();
     }
 
     public async ValueTask DisposeAsync()
     {
-        await theHost.DisposeAsync();
+        await Host.DisposeAsync();
+    }
+}
+
+/// <summary>
+///     GH-6551. OnCommitFailed on Marten, for HTTP endpoints and message handlers: a real DCB or stream race makes the
+///     commit fail between the endpoint's read and its write. The method sees what Before created, compensates, and
+///     answers; nothing the failed unit of work cascaded is sent, and what OnCommitFailed cascades is.
+/// </summary>
+public class on_commit_failed_with_marten : IClassFixture<OnCommitFailedWithMartenHost>, IAsyncLifetime
+{
+    // GH-6858. One host for the class. Every test works under a guest name and a hall of its own, so the shared
+    // FakeGateway needs no reset, and the store is reset before each test as a new host's start used to be
+    private readonly IAlbaHost theHost;
+
+    public on_commit_failed_with_marten(OnCommitFailedWithMartenHost fixture)
+    {
+        theHost = fixture.Host;
+    }
+
+    public async ValueTask InitializeAsync()
+    {
+        await ((IHost)theHost).ResetResourceState();
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        return ValueTask.CompletedTask;
     }
 
     private IDocumentStore theStore => theHost.Services.GetRequiredService<IDocumentStore>();

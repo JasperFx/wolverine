@@ -1132,6 +1132,10 @@ parallelism settings don't apply to it. To run local messages inline as Wolverin
 either overload.
 :::
 
+<Badge type="tip" text="7.3" /> When the application has a message store, a message scheduled for a local queue, and a
+scheduled retry, is also kept in the inbox until it is due. Playing the message deletes that stored copy first, so the
+scheduled job poll does not deliver it a second time and the handler runs once (GH-6853).
+
 That plays only the scheduled messages that come due within the hour, in the order they come due. A message
 scheduled *while* the window plays, such as the saga's next poll, is played too when it comes due before the hour is
 up. Everything due later stays scheduled, and calling `PlayScheduledMessagesAsync(advanceBy:)` again on the session it

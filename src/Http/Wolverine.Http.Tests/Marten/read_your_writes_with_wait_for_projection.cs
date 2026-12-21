@@ -17,19 +17,11 @@ using Xunit;
 namespace Wolverine.Http.Tests.Marten;
 
 // GH-5401: [WaitForProjection<T>] on HTTP endpoints, against Marten with the async daemon running
-public class read_your_writes_with_wait_for_projection(ITestOutputHelper output) : IAsyncLifetime
+// GH-6858. One host for the class: every test writes to new stream ids, so none needs a clean store
+public class read_your_writes_with_wait_for_projection(ITestOutputHelper output, RywSoloDaemonHost fixture)
+    : IClassFixture<RywSoloDaemonHost>
 {
-    private IAlbaHost theHost = null!;
-
-    public async ValueTask InitializeAsync()
-    {
-        theHost = await RywHosts.StartAsync("http_ryw", DaemonMode.Solo);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await theHost.DisposeAsync();
-    }
+    private readonly IAlbaHost theHost = fixture.Host;
 
     [Fact]
     public async Task the_write_waits_after_the_commit_and_before_the_response()
@@ -208,19 +200,10 @@ public class read_your_writes_with_wait_for_projection(ITestOutputHelper output)
 }
 
 // GH-5401: no daemon is running, so every wait runs out. The request still succeeds.
-public class read_your_writes_when_the_projection_does_not_catch_up : IAsyncLifetime
+public class read_your_writes_when_the_projection_does_not_catch_up(RywStalledHost fixture)
+    : IClassFixture<RywStalledHost>
 {
-    private IAlbaHost theHost = null!;
-
-    public async ValueTask InitializeAsync()
-    {
-        theHost = await RywHosts.StartAsync("http_ryw_stalled", DaemonMode.Disabled);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await theHost.DisposeAsync();
-    }
+    private readonly IAlbaHost theHost = fixture.Host;
 
     [Fact]
     public async Task the_write_succeeds_after_the_timeout_and_says_so()
@@ -276,6 +259,38 @@ public class wait_for_projection_without_an_integrated_store
 
         ex.Message.ShouldContain("[WaitForProjection]");
         ex.Message.ShouldContain("needs a document store integrated with Wolverine, and none is");
+    }
+}
+
+/// <summary>GH-6858. One host with the async daemon running, for the class</summary>
+public class RywSoloDaemonHost : IAsyncLifetime
+{
+    public IAlbaHost Host { get; private set; } = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        Host = await RywHosts.StartAsync("http_ryw", DaemonMode.Solo);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await Host.DisposeAsync();
+    }
+}
+
+/// <summary>GH-6858. One host with no daemon, for the class</summary>
+public class RywStalledHost : IAsyncLifetime
+{
+    public IAlbaHost Host { get; private set; } = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        Host = await RywHosts.StartAsync("http_ryw_stalled", DaemonMode.Disabled);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await Host.DisposeAsync();
     }
 }
 

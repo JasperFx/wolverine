@@ -39,52 +39,21 @@ namespace Wolverine.Http.Tests.Marten;
 /// endpoint in <c>WolverineWebApi</c> would change what the rest of the suite is testing.
 /// </para>
 /// </remarks>
-public class deduplication_on_a_marten_transaction : IAsyncLifetime
+public class deduplication_on_a_marten_transaction : IClassFixture<DeduplicationOnAMartenTransactionHost>,
+    IAsyncLifetime
 {
-    private const string SchemaName = "http_tx_dedup";
+    internal const string SchemaName = "http_tx_dedup";
 
-    private IAlbaHost theHost = null!;
+    // GH-6858. One host for the class, and the state each test used to get from a new host reset before each test
+    private readonly IAlbaHost theHost;
+
+    public deduplication_on_a_marten_transaction(DeduplicationOnAMartenTransactionHost fixture)
+    {
+        theHost = fixture.Host;
+    }
 
     public async ValueTask InitializeAsync()
     {
-        var builder = WebApplication.CreateBuilder([]);
-
-        builder.Host.UseWolverine(opts =>
-        {
-            opts.Durability.Mode = DurabilityMode.Solo;
-            opts.Durability.MessageDeduplicationMode = MessageDeduplicationMode.CompareByHash;
-            opts.Durability.DeduplicationWindow = 1.Hours();
-
-            opts.Discovery.DisableConventionalDiscovery();
-            opts.Policies.AutoApplyTransactions();
-
-            // Wolverine caches the detected application assembly process-wide, so a host built after the
-            // shared WolverineWebApi fixture inherits THAT application assembly and never sees the
-            // endpoints below -- every request 404s. Passes in isolation, fails in the full suite.
-            opts.Discovery.IncludeAssembly(typeof(deduplication_on_a_marten_transaction).Assembly);
-        });
-
-        builder.Services.AddMarten(m =>
-        {
-            m.Connection(Servers.PostgresConnectionString);
-            m.DatabaseSchemaName = SchemaName;
-            m.DisableNpgsqlLogging = true;
-
-            // Fails a commit after the database has committed it, for one endpoint only
-            m.Listeners.Add(new FailAfterCommitListener());
-        }).IntegrateWithWolverine().UseLightweightSessions();
-
-        builder.Services.AddWolverineHttp();
-
-        // The shared WolverineWebApi assembly is on the scan path and its endpoints need registrations this
-        // host deliberately does not have.
-        theHost = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
-            opts.CustomizeHttpEndpointDiscovery(q =>
-                q.Excludes.WithCondition("Not a transactional deduplication test endpoint",
-                    type => type != typeof(MartenDeduplicatedEndpoint) &&
-                            type != typeof(MartenDeduplicatedAggregateEndpoint) &&
-                            type != typeof(MartenDeduplicatedAdmissionDedupEndpoint)))));
-
         await ((IHost)theHost).ResetResourceState();
 
         // ResetResourceState clears Wolverine's own tables -- the deduplication table included -- but
@@ -95,9 +64,9 @@ public class deduplication_on_a_marten_transaction : IAsyncLifetime
             .Advanced.Clean.DeleteDocumentsByTypeAsync(typeof(MartenDedupDocument));
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        await theHost.DisposeAsync();
+        return ValueTask.CompletedTask;
     }
 
     [Fact]
@@ -437,6 +406,58 @@ public class deduplication_on_a_marten_transaction : IAsyncLifetime
         cmd.Parameters.AddWithValue("id", id);
 
         return (long)(await cmd.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
+    }
+}
+
+/// <summary>GH-6858. The host of <see cref="deduplication_on_a_marten_transaction" />, built once for the class</summary>
+public class DeduplicationOnAMartenTransactionHost : IAsyncLifetime
+{
+    public IAlbaHost Host { get; private set; } = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        var builder = WebApplication.CreateBuilder([]);
+
+        builder.Host.UseWolverine(opts =>
+        {
+            opts.Durability.Mode = DurabilityMode.Solo;
+            opts.Durability.MessageDeduplicationMode = MessageDeduplicationMode.CompareByHash;
+            opts.Durability.DeduplicationWindow = 1.Hours();
+
+            opts.Discovery.DisableConventionalDiscovery();
+            opts.Policies.AutoApplyTransactions();
+
+            // Wolverine caches the detected application assembly process-wide, so a host built after the
+            // shared WolverineWebApi fixture inherits THAT application assembly and never sees the
+            // endpoints below -- every request 404s. Passes in isolation, fails in the full suite.
+            opts.Discovery.IncludeAssembly(typeof(deduplication_on_a_marten_transaction).Assembly);
+        });
+
+        builder.Services.AddMarten(m =>
+        {
+            m.Connection(Servers.PostgresConnectionString);
+            m.DatabaseSchemaName = deduplication_on_a_marten_transaction.SchemaName;
+            m.DisableNpgsqlLogging = true;
+
+            // Fails a commit after the database has committed it, for one endpoint only
+            m.Listeners.Add(new FailAfterCommitListener());
+        }).IntegrateWithWolverine().UseLightweightSessions();
+
+        builder.Services.AddWolverineHttp();
+
+        // The shared WolverineWebApi assembly is on the scan path and its endpoints need registrations this
+        // host deliberately does not have.
+        Host = await AlbaHost.For(builder, app => app.MapWolverineEndpoints(opts =>
+            opts.CustomizeHttpEndpointDiscovery(q =>
+                q.Excludes.WithCondition("Not a transactional deduplication test endpoint",
+                    type => type != typeof(MartenDeduplicatedEndpoint) &&
+                            type != typeof(MartenDeduplicatedAggregateEndpoint) &&
+                            type != typeof(MartenDeduplicatedAdmissionDedupEndpoint)))));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await Host.DisposeAsync();
     }
 }
 

@@ -14,9 +14,11 @@ using Xunit;
 
 namespace Wolverine.Http.Tests.MultiTenancy;
 
-// Managed multi-tenancy plus UseEntityFrameworkCoreTransactions(). Every row is seeded only in the tenant database,
-// so reading through the main database shows up as a 404 or a missing row.
-public class entity_on_step_methods_with_managed_multi_tenancy : IAsyncLifetime
+/// <summary>
+///     GH-6858. The host of <see cref="entity_on_step_methods_with_managed_multi_tenancy" />, built once for the
+///     class
+/// </summary>
+public class StepEntityMultiTenancyHost : IAsyncLifetime
 {
     private const string TenantDatabase = "step_entity_red";
 
@@ -32,15 +34,16 @@ public class entity_on_step_methods_with_managed_multi_tenancy : IAsyncLifetime
         typeof(StepEntityScheduleEndpoint)
     ];
 
-    private IAlbaHost theHost = null!;
-    private string theTenantConnectionString = null!;
+    public IAlbaHost Host { get; private set; } = null!;
+    public string TenantConnectionString { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
-        theTenantConnectionString = new NpgsqlConnectionStringBuilder(Servers.PostgresConnectionString)
-        {
-            Database = TenantDatabase
-        }.ConnectionString;
+        var theTenantConnectionString = TenantConnectionString =
+            new NpgsqlConnectionStringBuilder(Servers.PostgresConnectionString)
+            {
+                Database = TenantDatabase
+            }.ConnectionString;
 
         await using (var conn = new NpgsqlConnection(Servers.PostgresConnectionString))
         {
@@ -91,7 +94,7 @@ public class entity_on_step_methods_with_managed_multi_tenancy : IAsyncLifetime
             opts.Services.AddResourceSetupOnStartup();
         });
 
-        theHost = await AlbaHost.For(builder, app =>
+        Host = await AlbaHost.For(builder, app =>
         {
             app.MapWolverineEndpoints(opts =>
             {
@@ -108,8 +111,42 @@ public class entity_on_step_methods_with_managed_multi_tenancy : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
-        await theHost.StopAsync();
-        theHost.Dispose();
+        await Host.StopAsync();
+        Host.Dispose();
+    }
+}
+
+// Managed multi-tenancy plus UseEntityFrameworkCoreTransactions(). Every row is seeded only in the tenant database,
+// so reading through the main database shows up as a 404 or a missing row.
+public class entity_on_step_methods_with_managed_multi_tenancy : IClassFixture<StepEntityMultiTenancyHost>,
+    IAsyncLifetime
+{
+    // GH-6858. One host for the class. The tables start empty for each test, as they did when each test dropped and
+    // created them before starting a host of its own
+    private readonly IAlbaHost theHost;
+    private readonly string theTenantConnectionString;
+
+    public entity_on_step_methods_with_managed_multi_tenancy(StepEntityMultiTenancyHost fixture)
+    {
+        theHost = fixture.Host;
+        theTenantConnectionString = fixture.TenantConnectionString;
+    }
+
+    public async ValueTask InitializeAsync()
+    {
+        foreach (var connectionString in new[] { Servers.PostgresConnectionString, theTenantConnectionString })
+        {
+            await using var conn = new NpgsqlConnection(connectionString);
+            await conn.OpenAsync();
+            await using var cmd = new NpgsqlCommand(
+                "truncate table step_entity.step_entity_items, step_entity.step_entity_tags", conn);
+            await cmd.ExecuteNonQueryAsync();
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        return ValueTask.CompletedTask;
     }
 
     private async Task<Guid> seedInTenantDatabaseAsync()

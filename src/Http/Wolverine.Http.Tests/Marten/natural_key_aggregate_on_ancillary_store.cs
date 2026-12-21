@@ -37,80 +37,16 @@ namespace Wolverine.Http.Tests.Marten;
 ///     it, so these cannot live in the sample app or in this test assembly.
 ///     </para>
 /// </remarks>
-public class natural_key_aggregate_on_ancillary_store : IAsyncLifetime
+public class natural_key_aggregate_on_ancillary_store : IClassFixture<NaturalKeyAncillaryStoreHost>
 {
-    private IAlbaHost theHost = null!;
-    private readonly WarningCapture theWarnings = new();
+    // GH-6858. One host for the class: every test seeds under keys of its own, so none needs a clean store
+    private readonly IAlbaHost theHost;
+    private readonly WarningCapture theWarnings;
 
-    public async ValueTask InitializeAsync()
+    public natural_key_aggregate_on_ancillary_store(NaturalKeyAncillaryStoreHost fixture)
     {
-        // Pinned to Production: CI sets ASPNETCORE_ENVIRONMENT=Development, and in Development ASP.NET Core
-        // adds the developer exception page, which turns an unhandled exception into a 500 instead of letting it
-        // reach the test.
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
-            { EnvironmentName = Environments.Production });
-        builder.Logging.AddProvider(theWarnings);
-
-        builder.Host.UseWolverine(opts =>
-        {
-            // The only host in the suite that opts into these endpoints.
-            opts.Discovery.IncludeAssembly(typeof(NkThingEndpoints).Assembly);
-
-            opts.Durability.Mode = DurabilityMode.Solo;
-            opts.Durability.MessageStorageSchemaName = "nk_http_wolverine";
-            opts.Policies.AutoApplyTransactions();
-        });
-
-        // The main store knows NOTHING about the aggregate -- if natural-key detection asks this store, it
-        // finds nothing and the workflow reports that it cannot determine an aggregate id.
-        builder.Services.AddMarten(opts =>
-        {
-            opts.Connection(Servers.PostgresConnectionString);
-            opts.DatabaseSchemaName = "nk_http_main";
-            opts.Events.DatabaseSchemaName = "nk_http_main";
-            opts.DisableNpgsqlLogging = true;
-        }).IntegrateWithWolverine().UseLightweightSessions();
-
-        builder.Services.AddMartenStore<INkThingStore>(opts =>
-        {
-            opts.Connection(Servers.PostgresConnectionString);
-            opts.DatabaseSchemaName = "nk_http_things";
-            opts.Events.DatabaseSchemaName = "nk_http_things";
-            opts.DisableNpgsqlLogging = true;
-            opts.Projections.Snapshot<NkThing>(SnapshotLifecycle.Inline);
-            // Every host scanning the endpoint assembly builds the NkGadget endpoints too
-            opts.Projections.Snapshot<NkGadget>(SnapshotLifecycle.Inline);
-            opts.Projections.Snapshot<NkBin>(SnapshotLifecycle.Inline);
-            opts.Projections.Snapshot<NkPart>(SnapshotLifecycle.Inline);
-            opts.Projections.Snapshot<NkGadgetView>(SnapshotLifecycle.Async);
-        }).IntegrateWithWolverine();
-
-        // The string-identity natural-key endpoints in the endpoint assembly need this store
-        builder.Services.AddMartenStore<INkStringStore>(m =>
-        {
-            m.Connection(Servers.PostgresConnectionString);
-            m.DatabaseSchemaName = "nk_http_strings";
-            m.Events.DatabaseSchemaName = "nk_http_strings";
-            m.Events.StreamIdentity = JasperFx.Events.StreamIdentity.AsString;
-            m.DisableNpgsqlLogging = true;
-            m.Projections.Snapshot<NkStringGadget>(SnapshotLifecycle.Inline);
-        }).IntegrateWithWolverine();
-
-        builder.Services.AddResourceSetupOnStartup();
-        builder.Services.AddWolverineHttp();
-
-        theHost = await AlbaHost.For(builder, app =>
-        {
-            // A second stream claiming an existing natural key is a 409. Every chain, because the default
-            // filter (IsTransactional) is evaluated before AutoApplyTransactions marks a plain session endpoint.
-            app.MapWolverineEndpoints(opts => opts.MapConcurrencyFailuresToConflict(_ => true));
-        });
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await theHost.StopAsync();
-        await theHost.DisposeAsync();
+        theHost = fixture.Host;
+        theWarnings = fixture.Warnings;
     }
 
     // The natural-key lookup table outlives the run and a natural key names exactly ONE stream, so a
@@ -773,6 +709,87 @@ public class natural_key_aggregate_on_ancillary_store : IAsyncLifetime
             s.Get.Url($"/nkstring-gadgets/{streamKey}");
             s.StatusCodeShouldBe(404);
         });
+    }
+}
+
+/// <summary>
+///     GH-6858. The host of <see cref="natural_key_aggregate_on_ancillary_store" />, built once for the class: two
+///     ancillary Marten stores make it the slowest host in the suite to start.
+/// </summary>
+public class NaturalKeyAncillaryStoreHost : IAsyncLifetime
+{
+    public IAlbaHost Host { get; private set; } = null!;
+    internal WarningCapture Warnings { get; } = new();
+
+    public async ValueTask InitializeAsync()
+    {
+        // Pinned to Production: CI sets ASPNETCORE_ENVIRONMENT=Development, and in Development ASP.NET Core
+        // adds the developer exception page, which turns an unhandled exception into a 500 instead of letting it
+        // reach the test.
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+            { EnvironmentName = Environments.Production });
+        builder.Logging.AddProvider(Warnings);
+
+        builder.Host.UseWolverine(opts =>
+        {
+            // The only host in the suite that opts into these endpoints.
+            opts.Discovery.IncludeAssembly(typeof(NkThingEndpoints).Assembly);
+
+            opts.Durability.Mode = DurabilityMode.Solo;
+            opts.Durability.MessageStorageSchemaName = "nk_http_wolverine";
+            opts.Policies.AutoApplyTransactions();
+        });
+
+        // The main store knows NOTHING about the aggregate -- if natural-key detection asks this store, it
+        // finds nothing and the workflow reports that it cannot determine an aggregate id.
+        builder.Services.AddMarten(opts =>
+        {
+            opts.Connection(Servers.PostgresConnectionString);
+            opts.DatabaseSchemaName = "nk_http_main";
+            opts.Events.DatabaseSchemaName = "nk_http_main";
+            opts.DisableNpgsqlLogging = true;
+        }).IntegrateWithWolverine().UseLightweightSessions();
+
+        builder.Services.AddMartenStore<INkThingStore>(opts =>
+        {
+            opts.Connection(Servers.PostgresConnectionString);
+            opts.DatabaseSchemaName = "nk_http_things";
+            opts.Events.DatabaseSchemaName = "nk_http_things";
+            opts.DisableNpgsqlLogging = true;
+            opts.Projections.Snapshot<NkThing>(SnapshotLifecycle.Inline);
+            // Every host scanning the endpoint assembly builds the NkGadget endpoints too
+            opts.Projections.Snapshot<NkGadget>(SnapshotLifecycle.Inline);
+            opts.Projections.Snapshot<NkBin>(SnapshotLifecycle.Inline);
+            opts.Projections.Snapshot<NkPart>(SnapshotLifecycle.Inline);
+            opts.Projections.Snapshot<NkGadgetView>(SnapshotLifecycle.Async);
+        }).IntegrateWithWolverine();
+
+        // The string-identity natural-key endpoints in the endpoint assembly need this store
+        builder.Services.AddMartenStore<INkStringStore>(m =>
+        {
+            m.Connection(Servers.PostgresConnectionString);
+            m.DatabaseSchemaName = "nk_http_strings";
+            m.Events.DatabaseSchemaName = "nk_http_strings";
+            m.Events.StreamIdentity = JasperFx.Events.StreamIdentity.AsString;
+            m.DisableNpgsqlLogging = true;
+            m.Projections.Snapshot<NkStringGadget>(SnapshotLifecycle.Inline);
+        }).IntegrateWithWolverine();
+
+        builder.Services.AddResourceSetupOnStartup();
+        builder.Services.AddWolverineHttp();
+
+        Host = await AlbaHost.For(builder, app =>
+        {
+            // A second stream claiming an existing natural key is a 409. Every chain, because the default
+            // filter (IsTransactional) is evaluated before AutoApplyTransactions marks a plain session endpoint.
+            app.MapWolverineEndpoints(opts => opts.MapConcurrencyFailuresToConflict(_ => true));
+        });
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await Host.StopAsync();
+        await Host.DisposeAsync();
     }
 }
 
