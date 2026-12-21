@@ -418,6 +418,7 @@ public class TestMessageContext : IMessageContext, IBroadcastToAllNodes
     public ValueTask<IScheduledMessage> ScheduleWithCancellationAsync<T>(T message, TimeSpan delay,
         DeliveryOptions? options = null)
     {
+        // wall clock: TestMessageContext is a standalone test double with no runtime or TimeProvider
         return ScheduleWithCancellationAsync(message, DateTimeOffset.UtcNow.Add(delay), options);
     }
 

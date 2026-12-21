@@ -427,7 +427,7 @@ public partial class WolverineScenario
 
             foreach (var sweeper in sweepers)
             {
-                await sweeper.DeleteCompletedSagasAsync(typeof(TSaga), DateTimeOffset.UtcNow.Add(later) - retention,
+                await sweeper.DeleteCompletedSagasAsync(typeof(TSaga), applicationClock.GetUtcNow().Add(later) - retention,
                     CancellationToken.None);
             }
         })));

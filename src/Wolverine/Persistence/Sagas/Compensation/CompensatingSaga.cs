@@ -244,13 +244,16 @@ public abstract class CompensatingSaga : Saga
 
     private void record(object frameworkEvent)
     {
+        // wall clock: a saga carries no runtime, and these undo-log times are informational only (nothing compares them)
         if (recordsEvents)
         {
+            // wall clock: see above
             ApplyCompensationEvent(stack, frameworkEvent, DateTimeOffset.UtcNow, state: null);
             (_unsaved ??= []).Add(frameworkEvent);
         }
         else
         {
+            // wall clock: see above
             ApplyCompensationEvent(UndoStack, frameworkEvent, DateTimeOffset.UtcNow, this);
         }
     }

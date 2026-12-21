@@ -251,14 +251,14 @@ public sealed class DatabaseSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
         var task = (Task<SagaTerminationOutcome>)typeof(DatabaseSagaStoreDiagnostics)
             .GetMethod(nameof(completeAsync), System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
             .MakeGenericMethod(idType, definition.SagaType)
-            .Invoke(null, [database, schema, id, SagaTermination.IsRetained(definition.SagaType, _runtime.Options), ct])!;
+            .Invoke(null, [database, schema, id, SagaTermination.IsRetained(definition.SagaType, _runtime.Options), _runtime.Options.Durability.Clock, ct])!;
 
         var outcome = await task.ConfigureAwait(false);
         return new SagaTerminationResult(definition.SagaType.FullNameInCode(), identity, outcome);
     }
 
     private static async Task<SagaTerminationOutcome> completeAsync<TId, TSaga>(IMessageDatabase database,
-        IDatabaseSagaSchema<TId, TSaga> schema, TId id, bool retained, CancellationToken ct) where TSaga : Saga
+        IDatabaseSagaSchema<TId, TSaga> schema, TId id, bool retained, TimeProvider clock, CancellationToken ct) where TSaga : Saga
     {
         var conn = database.DataSource.CreateConnection();
         await conn.OpenAsync(ct).ConfigureAwait(false);
@@ -270,7 +270,7 @@ public sealed class DatabaseSagaStoreDiagnostics : ISagaStoreDiagnostics, ISagaI
             if (saga is null) return SagaTerminationOutcome.NotFound;
             if (saga.IsCompleted()) return SagaTerminationOutcome.AlreadyCompleted;
 
-            if (retained) SagaTermination.MarkRetainedCompleted(saga);
+            if (retained) SagaTermination.MarkRetainedCompleted(saga, clock);
 
             // The update checks the version the saga was loaded at, so a saga a handler changed in the meantime is
             // refused with SagaConcurrencyException. A saga that is deleted is updated first for the same check, in

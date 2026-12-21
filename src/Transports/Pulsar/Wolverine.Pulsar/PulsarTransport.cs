@@ -271,7 +271,7 @@ public class PulsarTransport : TransportBase<PulsarEndpoint>, IAsyncDisposable
 
     public override WolverineTransportHealthCheck BuildHealthCheck(IWolverineRuntime runtime)
     {
-        return new PulsarHealthCheck(this);
+        return new PulsarHealthCheck(this, runtime.DurabilitySettings.Clock);
     }
 
     public PulsarEndpoint EndpointFor(string topicPath)

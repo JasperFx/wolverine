@@ -61,6 +61,7 @@ internal class InlineReceiver : IReceiver, ILatchedReceiver, IHasQueueDepth, IRu
 
     private void stampReceipt()
     {
+        // wall clock: liveness of real I/O, read by health monitoring on the real clock
         Interlocked.Exchange(ref _lastReceivedTicks, DateTimeOffset.UtcNow.UtcTicks);
     }
 
@@ -192,6 +193,7 @@ internal class InlineReceiver : IReceiver, ILatchedReceiver, IHasQueueDepth, IRu
 
         try
         {
+            // wall clock: ReceivedAt is the real receipt time (broker lease extension, receive-dwell tracing); due and expiry read the app clock
             envelope.MarkReceived(listener, DateTimeOffset.UtcNow, _settings, _endpoint.WireTap);
 
             // GH-3710. Ack-and-drop a redelivery of something already handled within the window, the

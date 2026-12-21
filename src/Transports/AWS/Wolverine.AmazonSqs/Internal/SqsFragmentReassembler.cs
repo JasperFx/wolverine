@@ -49,7 +49,7 @@ internal class SqsFragmentReassembler
 
             if (!_partials.TryGetValue(header.FragmentId, out var partial))
             {
-                partial = new PartialMessage(header.Count, DateTimeOffset.UtcNow);
+                partial = new PartialMessage(header.Count, TimeProvider.System.GetTimestamp());
                 _partials[header.FragmentId] = partial;
             }
 
@@ -88,8 +88,10 @@ internal class SqsFragmentReassembler
     {
         if (_partials.Count == 0) return;
 
-        var cutoff = DateTimeOffset.UtcNow.Subtract(_timeout);
-        var stale = _partials.Where(x => x.Value.StartedAt < cutoff).Select(x => x.Key).ToArray();
+        // GH-6821. Monotonic, not the application clock: the timeout bounds waiting on real SQS deliveries, whose
+        // redelivery runs on the queue's visibility timeout
+        var stale = _partials.Where(x => TimeProvider.System.GetElapsedTime(x.Value.StartedAt) > _timeout)
+            .Select(x => x.Key).ToArray();
 
         foreach (var id in stale)
         {
@@ -117,7 +119,7 @@ internal class SqsFragmentReassembler
 
     private class PartialMessage
     {
-        public PartialMessage(int count, DateTimeOffset startedAt)
+        public PartialMessage(int count, long startedAt)
         {
             Count = count;
             StartedAt = startedAt;
@@ -126,7 +128,8 @@ internal class SqsFragmentReassembler
         }
 
         public int Count { get; }
-        public DateTimeOffset StartedAt { get; }
+        // A TimeProvider.System timestamp
+        public long StartedAt { get; }
         public string?[] Bodies { get; }
         public Message[] Messages { get; }
     }

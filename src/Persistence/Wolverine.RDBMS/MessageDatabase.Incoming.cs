@@ -302,7 +302,7 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
 
         if (Durability.DeadLetterQueueExpirationEnabled && envelope.DeliverBy == null)
         {
-            envelope.DeliverBy = DateTimeOffset.UtcNow.Add(Durability.DeadLetterQueueExpiration);
+            envelope.DeliverBy = Durability.Clock.GetUtcNow().Add(Durability.DeadLetterQueueExpiration);
         }
 
         var builder = ToCommandBuilder();
@@ -457,7 +457,7 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
     public Task MarkIncomingEnvelopeAsHandledAsync(Envelope envelope)
     {
         if (HasDisposed) return Task.CompletedTask;
-        var keepUntil = DateTimeOffset.UtcNow.Add(Durability.KeepAfterMessageHandling);
+        var keepUntil = Durability.Clock.GetUtcNow().Add(Durability.KeepAfterMessageHandling);
         _markEnvelopeAsHandledById ??= MarkAsHandledSql("@id", "@uri");
 
         return retryDeadlockedMarkAsync(1, () => CreateCommand(_markEnvelopeAsHandledById)
@@ -567,7 +567,7 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
     public async Task MarkIncomingEnvelopeAsHandledAsync(IReadOnlyList<Envelope> envelopes)
     {
         if (HasDisposed) return;
-        var keepUntil = DateTimeOffset.UtcNow.Add(Durability.KeepAfterMessageHandling);
+        var keepUntil = Durability.Clock.GetUtcNow().Add(Durability.KeepAfterMessageHandling);
 
         // GH-6142. Each statement commits on its own, so after a deadlock the ones that ran are Handled already and
         // the rerun leaves them alone (every form carries status <> 'Handled'). Built again for each attempt

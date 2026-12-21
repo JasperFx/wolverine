@@ -17,7 +17,9 @@ public class DeliverWithinAttribute : ModifyEnvelopeAttribute
 
     public override void Modify(Envelope envelope)
     {
-        envelope.DeliverBy = DateTimeOffset.UtcNow.AddSeconds(_seconds);
+        // GH-6821: the application's clock, which MessageRoute stamps on every outgoing envelope.
+        // wall clock: only an envelope modified outside routing has no Clock
+        envelope.DeliverBy = (envelope.Clock?.GetUtcNow() ?? DateTimeOffset.UtcNow).AddSeconds(_seconds);
     }
 }
 

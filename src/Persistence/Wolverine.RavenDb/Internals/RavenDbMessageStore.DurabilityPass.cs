@@ -30,6 +30,9 @@ public partial class RavenDbMessageStore : IMessageStoreWithDurabilityPass, ISta
 
     internal TimeSpan KeepAfterMessageHandling => _options.Durability.KeepAfterMessageHandling;
 
+    // GH-6821. The application's clock, read at call time
+    internal TimeProvider Clock => _options.Durability.Clock;
+
     // GH-5038: one lock per database, not per service. The stale outbox and inbox queries are not scoped by
     // service, so two services sharing a database ran passes over the same owner 0 documents at once. The lock
     // document lives in this database, so a fixed id is per database, as the SQL stores key on their schema
@@ -63,7 +66,7 @@ public partial class RavenDbMessageStore : IMessageStoreWithDurabilityPass, ISta
         return new DistributedLock
         {
             NodeId = _options.UniqueNodeId,
-            ExpirationTime = DateTimeOffset.UtcNow.Add(DurabilityPassLockTtl)
+            ExpirationTime = _options.Durability.Clock.GetUtcNow().Add(DurabilityPassLockTtl)
         };
     }
 
@@ -113,7 +116,8 @@ public partial class RavenDbMessageStore : IMessageStoreWithDurabilityPass, ISta
     {
         if (HasDisposed || envelopes.Count == 0) return;
 
-        // The application's clock, the same one OutgoingMessage stamps a new document with
+        // wall clock: the same one OutgoingMessage stamps a new document with, which the stale cutoff
+        // (DurabilityPassContext.Now) is compared against
         var now = DateTimeOffset.UtcNow;
 
         using var session = _store.OpenAsyncSession();

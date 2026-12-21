@@ -172,6 +172,7 @@ public sealed class BackgroundReceiveLoop : IAsyncDisposable, IReportReceiveLoop
     private async Task<bool> runOnceAsync()
     {
         // Heartbeat: bump before each iteration so a hung iteration shows a stale timestamp.
+        // wall clock: liveness of real I/O, read by health monitoring and idle-sender cleanup on the real clock
         Interlocked.Exchange(ref _lastActivityTicks, DateTimeOffset.UtcNow.Ticks);
 
         try

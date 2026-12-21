@@ -398,7 +398,7 @@ public abstract partial class MessageDatabase<T>
 
     public Task<DeadLetterOperationResult> ArchiveMatchingAsync(DeadLetterEnvelopeQuery query, CancellationToken token)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = Durability.Clock.GetUtcNow();
         return executeMatchingAsync(query, DeadLetterArchiveFilter.Exclude, builder =>
         {
             builder.Append(

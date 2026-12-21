@@ -27,7 +27,7 @@ internal class DeleteExpiredHandledEnvelopesCommand : IAgentCommand
 
     public async Task<AgentCommands> ExecuteAsync(IWolverineRuntime runtime, CancellationToken cancellationToken)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = _settings.Clock.GetUtcNow();
         var batchSize = _settings.HandledMessageCleanupBatchSize;
         var sql = _database.BatchedDeleteExpiredHandledEnvelopesSql(batchSize);
 

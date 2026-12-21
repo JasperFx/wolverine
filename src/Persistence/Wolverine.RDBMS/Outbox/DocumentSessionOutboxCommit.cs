@@ -77,7 +77,7 @@ internal sealed class DocumentSessionOutboxCommit
         if (!envelope.InboxRowIsIn(_messageStore, _context.Runtime.Storage)) return null;
 
         var keepUntil = MarkAsHandledCommand.KeepUntilForMark(
-            DateTimeOffset.UtcNow.Add(_context.Runtime.Options.Durability.KeepAfterMessageHandling));
+            _context.Runtime.Options.Durability.Clock.GetUtcNow().Add(_context.Runtime.Options.Durability.KeepAfterMessageHandling));
 
         _queuedHandledUpdate = true;
         return new PendingInboxMark(statementStoreFor(envelope), envelope, keepUntil,

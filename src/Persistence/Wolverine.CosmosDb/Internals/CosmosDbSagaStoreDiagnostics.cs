@@ -324,13 +324,13 @@ internal sealed class CosmosDbSagaStoreDiagnostics : ISagaStoreDiagnostics, ISag
         var task = (Task<SagaTerminationOutcome>)typeof(CosmosDbSagaStoreDiagnostics)
             .GetMethod(nameof(completeAsync), BindingFlags.Instance | BindingFlags.NonPublic)!
             .MakeGenericMethod(sagaType)
-            .Invoke(this, [id, partitionKey, SagaTermination.IsRetained(sagaType, _runtime.Options), ct])!;
+            .Invoke(this, [id, partitionKey, SagaTermination.IsRetained(sagaType, _runtime.Options), _runtime.Options.Durability.Clock, ct])!;
 
         var outcome = await task.ConfigureAwait(false);
         return new SagaTerminationResult(sagaType.FullNameInCode(), identity, outcome);
     }
 
-    private async Task<SagaTerminationOutcome> completeAsync<TSaga>(string id, PartitionKey partitionKey, bool retained,
+    private async Task<SagaTerminationOutcome> completeAsync<TSaga>(string id, PartitionKey partitionKey, bool retained, TimeProvider clock,
         CancellationToken ct) where TSaga : Saga
     {
         ItemResponse<TSaga> read;
@@ -352,7 +352,7 @@ internal sealed class CosmosDbSagaStoreDiagnostics : ISagaStoreDiagnostics, ISag
         {
             if (retained)
             {
-                SagaTermination.MarkRetainedCompleted(saga);
+                SagaTermination.MarkRetainedCompleted(saga, clock);
                 await _container.ReplaceItemAsync(saga, id, partitionKey, options, ct).ConfigureAwait(false);
                 return SagaTerminationOutcome.Retained;
             }
@@ -397,7 +397,7 @@ internal sealed class CosmosDbSagaStoreDiagnostics : ISagaStoreDiagnostics, ISag
                 .Select(x => x!.Value)
                 .DefaultIfEmpty(TimeSpan.Zero)
                 .Max();
-            var conservative = DateTimeOffset.UtcNow.Subtract(longest);
+            var conservative = _runtime.Options.Durability.Clock.GetUtcNow().Subtract(longest);
             if (conservative < cutoff) cutoff = conservative;
         }
 

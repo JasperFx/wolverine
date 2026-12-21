@@ -83,6 +83,8 @@ public class NodeRecord : ISerializable
     public string Id { get; set; } = Guid.NewGuid().ToString();
     public int NodeNumber { get; set; }
     public NodeRecordType RecordType { get; set; }
+    // wall clock: node event records age out by retention sweeps that stay on the real clock, beside the relational
+    // stores' database-clock column default for the same timestamp
     public DateTimeOffset Timestamp { get; set; } = DateTimeOffset.UtcNow;
     public string Description { get; set; } = string.Empty;
 

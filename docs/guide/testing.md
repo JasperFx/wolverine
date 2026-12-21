@@ -1166,7 +1166,10 @@ scheduled message or scheduled retry waits until the test moves the clock past i
 `ScheduledJobPollingTime`. A delay scheduled on the envelope being handled, with `Envelope.ScheduleDelayed()` or
 `Envelope.ScheduleDelay` as a custom error action does before `ReScheduleAsync()`, counts from the registered
 `TimeProvider` as well, and so does the time an inline continuation of `InvokeAsync()` is handed (GH-6758). The poller
-itself still polls in real time, and stale times, expiry and other housekeeping stay on the real clock. Recurring
+itself still polls in real time. <Badge type="tip" text="7.3" /> Expiry, `keep_until`, dead letter expiry, deduplication
+windows, saga stamps, node heartbeats and the rest of Wolverine's housekeeping read the registered `TimeProvider` too
+(GH-6821); [The Application Clock](/guide/durability/time-provider) lists everything that does and the few times that
+deliberately stay on the real clock. Recurring
 schedules compute their occurrences from the registered `TimeProvider` as well, and their agents wait on it, so under a
 frozen clock the next occurrence fires once the test moves the clock past it (GH-6185).
 

@@ -118,7 +118,7 @@ internal class MessageDeduplicator : IMessageDeduplicator
         // Stored rather than computed at read time, so that shortening the window later cannot
         // retroactively un-claim ids that were recorded under the longer one.
         var lifetime = window ?? _runtime.Options.Durability.DeduplicationWindow;
-        var expires = DateTimeOffset.UtcNow.Add(lifetime);
+        var expires = _runtime.Options.Durability.Clock.GetUtcNow().Add(lifetime);
 
         var claimed = envelopeId.HasValue && envelopeId.Value != Guid.Empty &&
                       store is IEnvelopeAwareDeduplicationStore envelopeAware

@@ -75,7 +75,7 @@ public partial class MessageBus : IBroadcastToAllNodes
         // Node records always live in the main message store, even when this bus is using an ancillary one
         var nodes = await Runtime.Storage.Nodes.LoadAllNodesAsync(Runtime.Cancellation).ConfigureAwait(false);
 
-        var staleTime = DateTimeOffset.UtcNow.Subtract(Runtime.Options.Durability.StaleNodeTimeout);
+        var staleTime = Runtime.Options.Durability.Clock.GetUtcNow().Subtract(Runtime.Options.Durability.StaleNodeTimeout);
         return SelectPeerControlUris(nodes, Runtime.Options.UniqueNodeId, staleTime);
     }
 

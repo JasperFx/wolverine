@@ -165,7 +165,8 @@ public sealed class CachingKeyProvider : IKeyProvider
     private sealed class CacheEntry
     {
         public Task<FetchedKey> Task { get; }
-        public DateTimeOffset CreatedAt { get; }
+        // GH-6821: a cache TTL over real key-vault fetches, so monotonic system time rather than the application's clock
+        private readonly long _createdAt;
         public KeyRevocations Revocations { get; }
         private readonly long _revocationsAtStart;
         private readonly byte[]? _startedWithKey;
@@ -174,7 +175,7 @@ public sealed class CachingKeyProvider : IKeyProvider
             long revocationsAtStart)
         {
             Task = task;
-            CreatedAt = DateTimeOffset.UtcNow;
+            _createdAt = TimeProvider.System.GetTimestamp();
             Revocations = revocations;
             _revocationsAtStart = revocationsAtStart;
             _startedWithKey = startedWithKey;
@@ -194,7 +195,7 @@ public sealed class CachingKeyProvider : IKeyProvider
         // caller retries the inner provider instead of serving stale bytes for a whole TTL.
         public bool IsExpired(TimeSpan ttl)
             => Resolved is { IsLastKnown: true }
-               || DateTimeOffset.UtcNow - CreatedAt > ttl;
+               || TimeProvider.System.GetElapsedTime(_createdAt) > ttl;
 
         private FetchedKey? Resolved
         {

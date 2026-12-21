@@ -41,13 +41,14 @@ internal class DurabilityAgent : IAgent
     private Timer? _deduplicatedResponsesCleanupTimer;
 
     private readonly DurabilityHealthSignals _health;
-    private DateTime _lastHealthCheck = DateTime.UtcNow;
+    private DateTime _lastHealthCheck;
 
     public DurabilityAgent(IWolverineRuntime runtime, IMessageDatabase database)
     {
         _runtime = runtime;
         _database = database;
         _settings = runtime.DurabilitySettings;
+        _lastHealthCheck = _settings.Clock.GetUtcNow().UtcDateTime;
 
         Uri = database.Uri;
 
@@ -123,6 +124,7 @@ internal class DurabilityAgent : IAgent
             if (_runtime.Options.Durability.OutboxStaleTime.HasValue && StaleOutboxSweep.RunsOnItsOwn(_database))
             {
                 _runningBlock.Post(new ReleaseStaleOutgoingEnvelopesCommand(_database, _runtime.Options.Durability,
+                    // wall clock: the outbox timestamp column is written by the database clock (its default and the heartbeat)
                     DateTimeOffset.UtcNow));
             }
 
@@ -130,6 +132,7 @@ internal class DurabilityAgent : IAgent
             if (_runtime.Options.Durability.InboxStaleTime.HasValue && StaleInboxSweep.RunsOnItsOwn(_database))
             {
                 _runningBlock.Post(new ReleaseStaleIncomingEnvelopesCommand(_database, _runtime.Options.Durability,
+                    // wall clock: the inbox timestamp column is written by the database clock (its default and the heartbeat)
                     DateTimeOffset.UtcNow));
             }
         }, _settings, recoveryStart, _settings.ScheduledJobPollingTime);
@@ -163,7 +166,7 @@ internal class DurabilityAgent : IAgent
         {
             var operations = new IDatabaseOperation[]
             {
-                new DeleteExpiredDeadLetterMessagesOperation(_database, _logger, DateTimeOffset.UtcNow, _settings)
+                new DeleteExpiredDeadLetterMessagesOperation(_database, _logger, _settings.Clock.GetUtcNow(), _settings)
             };
 
             var batch = new DatabaseOperationBatch(_database, operations);
@@ -399,6 +402,7 @@ internal class DurabilityAgent : IAgent
     internal IDatabaseOperation[] buildOperationBatch()
     {
         var incomingTable = _database.DbObjectNameFor(DatabaseConstants.IncomingTable);
+        // wall clock: only the stale inbox/outbox sweeps read this, against timestamp columns the database clock writes
         var now = DateTimeOffset.UtcNow;
         List<IDatabaseOperation> ops =
         [
@@ -407,7 +411,7 @@ internal class DurabilityAgent : IAgent
             // Expired, handled inbox envelopes are cleaned up on a separate, slower timer
             // (see _handledCleanupTimer / DeleteExpiredHandledEnvelopesCommand) so a large
             // cleanup delete can't block recovery work in this shared transaction (issue #3116).
-            new MoveReplayableErrorMessagesToIncomingOperation(_database)
+            new MoveReplayableErrorMessagesToIncomingOperation(_database, _settings.Clock)
         ];
 
         // GH-3701: node record pruning used to live here, on the five-second recovery cadence. It now runs
@@ -445,7 +449,7 @@ internal class DurabilityAgent : IAgent
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context,
         CancellationToken cancellationToken = default)
     {
-        _lastHealthCheck = DateTime.UtcNow;
+        _lastHealthCheck = _settings.Clock.GetUtcNow().UtcDateTime;
 
         // Skip the count fetch when the agent isn't running - the status check below will
         // short-circuit anyway, and a stopped agent shouldn't spin up a fresh DB query just
@@ -463,6 +467,6 @@ internal class DurabilityAgent : IAgent
             }
         }
 
-        return _health.Evaluate(Status, Uri, counts, DateTimeOffset.UtcNow);
+        return _health.Evaluate(Status, Uri, counts, _settings.Clock.GetUtcNow());
     }
 }
