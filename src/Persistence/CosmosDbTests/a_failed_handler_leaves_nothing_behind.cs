@@ -7,6 +7,7 @@ using Wolverine;
 using Wolverine.Attributes;
 using Wolverine.CosmosDb;
 using Wolverine.ErrorHandling;
+using Wolverine.Persistence;
 using Wolverine.Persistence.Durability;
 using Wolverine.Tracking;
 
@@ -62,6 +63,18 @@ public class a_failed_handler_leaves_nothing_behind : IAsyncLifetime
     {
         await theHost.StopAsync();
         theHost.Dispose();
+    }
+
+    [Fact]
+    public async Task an_eager_transactional_handler_records_the_message_as_handled()
+    {
+        // GH-COSMOS-EAGER: the Cosmos DB transactional middleware never emitted the Eager check at all, so
+        // AutoApplyTransactions(IdempotencyStyle.Eager) and [Transactional(IdempotencyStyle.Eager)] did nothing
+        await theHost.TrackActivity().DoNotAssertOnExceptionsDetected()
+            .SendMessageAndWaitAsync(new CosmosFailsOnce(Guid.NewGuid()));
+
+        var counts = await theHost.GetRuntime().Storage.Admin.FetchCountsAsync();
+        counts.Handled.ShouldBe(1, "No Eager idempotency check ran, so a redelivery of this message would run again");
     }
 
     [Fact]
