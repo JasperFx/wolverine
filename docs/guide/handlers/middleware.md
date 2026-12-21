@@ -126,6 +126,10 @@ Alright, let's talk about what's happening in the code samples above:
 * You'll notice that I took in `ILogger` instead of any specific `ILogger<T>`. Wolverine is quietly using the `ILogger<Message Type>` for the current handler when it generates the code. 
 * Wolverine places the `Before()` method to be called in front of the actual message handler method
 * Because there is a `Finally()` method, Wolverine wraps a `try/finally` block around the code running after the `Before()` method and calls `Finally()` within that `finally` block
+* When a middleware type has more than one before method (say `Before` and `Load`), the `try/finally` block starts
+  after the first of them, and each `Finally` method runs once per message <Badge type="tip" text="7.3" />. Up to 7.2,
+  `Finally` ran once per before method. If the first before method throws, `Finally` doesn't run, which is the same
+  as for a middleware type with a single `Before`
 
 ::: tip
 Note that the method name matching is case sensitive.
@@ -139,6 +143,13 @@ Here's the conventions:
 | After the Handler(s)                                     | `After`, `AfterAsync`, `PostProcess`, `PostProcessAsync` |
 | After the transactional commit                           | `AfterCommit`, `AfterCommitAsync` |
 | In `finally` blocks after the Handlers & "After" methods | `Finally`, `FinallyAsync`   |
+
+A method that is itself a message handler is never one of these middleware methods, whatever its name
+<Badge type="tip" text="7.3" />. A `[WolverineHandler] public static void Validate(ValidateAddress command)` is the
+handler for `ValidateAddress` and nothing else: the other handlers in its class don't run it as a before method. A
+`Validate` method without `[WolverineHandler]` is middleware of its class, as it always was. HTTP endpoints follow the
+same rule (see [HTTP middleware](/guide/http/middleware)), and so do gRPC services (see
+[gRPC handlers](/guide/grpc/handlers#validate-convention)).
 
 ### `Before`, `Validate` and `Authorize` are the same thing <Badge type="tip" text="7.2" /> {#before-validate-and-authorize}
 

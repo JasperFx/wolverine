@@ -24,7 +24,7 @@ namespace Wolverine.Grpc;
 ///     an injected instance of the user's class.
 /// </summary>
 public partial class HandWrittenGrpcServiceChain : Chain<HandWrittenGrpcServiceChain, ModifyHandWrittenGrpcServiceChainAttribute>,
-    ICodeFile
+    ICodeFile, IHasEntryPointMethods
 {
     private GeneratedType? _generatedType;
     private Type? _generatedRuntimeType;
@@ -161,6 +161,19 @@ public partial class HandWrittenGrpcServiceChain : Chain<HandWrittenGrpcServiceC
                 MiddlewarePolicy.AfterMethodNames)
             .OrderBy(m => m.Name, StringComparer.Ordinal)
             .ToArray();
+
+    // GH-6776. A method of the service class that implements an RPC of its [ServiceContract] is never middleware of
+    // the service, whatever its name. Matched by name and parameter types against the contract's methods, which is
+    // what implementing the interface member requires
+    bool IHasEntryPointMethods.IsEntryPoint(MethodInfo method)
+    {
+        if (method.IsStatic) return false;
+
+        var parameterTypes = method.GetParameters().Select(x => x.ParameterType).ToArray();
+        return SupportedMethods.Any(x => x.Method.Name == method.Name &&
+                                         x.Method.GetParameters().Select(p => p.ParameterType)
+                                             .SequenceEqual(parameterTypes));
+    }
 
     // --- ICodeFile ---
 
