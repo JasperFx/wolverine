@@ -17,7 +17,26 @@ namespace Wolverine.Oracle.Util;
 /// </summary>
 internal static class OracleEnvelopeReader
 {
-    public static async Task<Envelope> ReadIncomingAsync(DbDataReader reader, CancellationToken cancellation = default)
+    public static Task<Envelope> ReadIncomingAsync(DbDataReader reader, CancellationToken cancellation = default)
+    {
+        return ReadIncomingAsync(reader, null, cancellation);
+    }
+
+    /// <summary>
+    ///     GH-6818. A reader for one page of inbox rows: every row it reads shares one <see cref="DestinationUriCache" />
+    /// </summary>
+    public static Func<DbDataReader, Task<Envelope>> IncomingPageReader(CancellationToken cancellation = default)
+    {
+        var destinations = new DestinationUriCache();
+        return reader => ReadIncomingAsync(reader, destinations, cancellation);
+    }
+
+    /// <summary>
+    ///     GH-6818. Pass one <see cref="DestinationUriCache" /> for every row of a page, so each distinct destination
+    ///     is parsed once per page rather than once per row
+    /// </summary>
+    public static async Task<Envelope> ReadIncomingAsync(DbDataReader reader, DestinationUriCache? destinations,
+        CancellationToken cancellation = default)
     {
         var body = await reader.GetFieldValueAsync<byte[]>(0, cancellation);
         var envelope = body.Length > 0 ? EnvelopeSerializer.Deserialize(body) : new Envelope { Message = new PlaceHolder() };
@@ -27,7 +46,7 @@ internal static class OracleEnvelopeReader
         envelope.MessageType = await reader.GetFieldValueAsync<string>(6, cancellation);
 
         var rawUri = await reader.GetFieldValueAsync<string>(7, cancellation);
-        envelope.Destination = new Uri(rawUri);
+        envelope.Destination = destinations == null ? new Uri(rawUri) : destinations.Resolve(rawUri);
 
         // GH-6545. The execution_time column is the authority, not the scheduled time serialized in the body. A
         // replayed dead letter is copied into the inbox body and all, with execution_time cleared, and a scheduled

@@ -21,8 +21,9 @@ public abstract partial class MessageDatabase<T>
                      DatabaseConstants.OutgoingSharedParameters))
         {
             // GH-5016: owned by any node (0) under ServerlessWithOutbox, which has no node record to own them
-            await using var cmd = DatabasePersistence.BuildOutgoingStorageCommand(chunk.ToArray(),
-                Durability.OutgoingOwnerId, this);
+            await using var cmd = BuildsMultiRowBatches
+                ? DatabasePersistence.BuildMultiRowOutgoingStorageCommand(chunk, Durability.OutgoingOwnerId, this)
+                : DatabasePersistence.BuildOutgoingStorageCommand(chunk.ToArray(), Durability.OutgoingOwnerId, this);
             cmd.Connection = tx.Connection;
             cmd.Transaction = tx;
 
@@ -147,7 +148,10 @@ public abstract partial class MessageDatabase<T>
     /// </summary>
     protected virtual DbCommand BuildBatchedOutgoingCommand(Envelope[] envelopes, int ownerId)
     {
-        return DatabasePersistence.BuildOutgoingStorageCommand(envelopes, ownerId, this);
+        // GH-6817
+        return BuildsMultiRowBatches
+            ? DatabasePersistence.BuildMultiRowOutgoingStorageCommand(envelopes, ownerId, this)
+            : DatabasePersistence.BuildOutgoingStorageCommand(envelopes, ownerId, this);
     }
 
     protected abstract string

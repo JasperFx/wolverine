@@ -233,7 +233,7 @@ internal partial class OracleMessageStore
             $"SELECT {DatabaseConstants.IncomingFields} FROM {SchemaName}.{DatabaseConstants.IncomingTable}");
 
         var list = await cmd.FetchListAsync(
-            r => OracleEnvelopeReader.ReadIncomingAsync(r), _cancellation);
+            OracleEnvelopeReader.IncomingPageReader(), _cancellation);
         await conn.CloseAsync();
         return list;
     }

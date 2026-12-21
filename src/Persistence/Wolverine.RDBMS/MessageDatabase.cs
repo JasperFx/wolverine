@@ -54,6 +54,15 @@ public abstract partial class MessageDatabase<T> : DatabaseBase<T>,
     protected virtual bool BuildsFixedArityBatches => false;
 
     /// <summary>
+    /// GH-6817. True when this provider writes a batch of inbox or outbox rows as ONE multi-row insert
+    /// (<see cref="DatabasePersistence.BuildMultiRowIncomingStorageCommand" />) instead of one insert per envelope.
+    /// SQLite sets this: Microsoft.Data.Sqlite binds every parameter of a command against every statement in it, so
+    /// the statement-per-envelope form is quadratic in the batch size. It still chunks by
+    /// <see cref="MaximumParameterCount" />.
+    /// </summary>
+    protected virtual bool BuildsMultiRowBatches => false;
+
+    /// <summary>
     /// GH-4375. Split a batch so each slice stays under <see cref="MaximumParameterCount" />.
     /// </summary>
     /// <remarks>

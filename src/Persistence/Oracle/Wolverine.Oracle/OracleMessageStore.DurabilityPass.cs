@@ -280,7 +280,7 @@ internal partial class OracleMessageStore : IMessageStoreWithDurabilityPass, ISt
 
     private async Task<IReadOnlyList<Envelope>> loadIncomingAsync(OracleCommand cmd, CancellationToken token)
     {
-        var envelopes = await cmd.FetchListAsync(r => OracleEnvelopeReader.ReadIncomingAsync(r, token), token);
+        var envelopes = await cmd.FetchListAsync(OracleEnvelopeReader.IncomingPageReader(token), token);
         foreach (var envelope in envelopes) envelope.Store = this;
 
         return envelopes;

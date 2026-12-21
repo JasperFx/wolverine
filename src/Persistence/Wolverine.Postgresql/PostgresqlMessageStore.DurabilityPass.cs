@@ -342,7 +342,7 @@ internal partial class PostgresqlMessageStore : IMessageStoreWithDurabilityPass,
         await using var cmd = builder.Compile();
         cmd.Connection = conn;
 
-        var envelopes = await cmd.FetchListAsync(r => DatabasePersistence.ReadIncomingAsync(r, token), token);
+        var envelopes = await cmd.FetchListAsync(DatabasePersistence.IncomingPageReader(token), token);
         foreach (var envelope in envelopes) envelope.Store = this;
 
         return envelopes;

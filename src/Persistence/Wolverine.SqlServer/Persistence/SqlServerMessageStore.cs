@@ -547,7 +547,7 @@ group by o.name, ps.index_id, i.name";
         return CreateCommand(_findAtLargeEnvelopesSql)
             .With("address", listenerAddress.ToString(), AddressParameterType)
             .With("limit", limit)
-            .FetchListAsync(r => DatabasePersistence.ReadIncomingAsync(r));
+            .FetchListAsync(DatabasePersistence.IncomingPageReader());
     }
 
     /// <summary>
@@ -831,8 +831,8 @@ group by o.name, ps.index_id, i.name";
                 cmd.Connection = conn;
                 cmd.Transaction = tx;
 
-                envelopes = await cmd.FetchListAsync(reader =>
-                    DatabasePersistence.ReadIncomingAsync(reader, cancellationToken), cancellation: cancellationToken);
+                envelopes = await cmd.FetchListAsync(DatabasePersistence.IncomingPageReader(cancellationToken),
+                    cancellation: cancellationToken);
 
                 if (!envelopes.Any())
                 {

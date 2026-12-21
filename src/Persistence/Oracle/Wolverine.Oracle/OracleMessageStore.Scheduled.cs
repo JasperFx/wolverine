@@ -61,7 +61,7 @@ internal partial class OracleMessageStore
                 cmd.Transaction = tx;
 
                 var envelopes = await cmd.FetchListAsync(
-                    reader => OracleEnvelopeReader.ReadIncomingAsync(reader, cancellationToken), cancellationToken);
+                    OracleEnvelopeReader.IncomingPageReader(cancellationToken), cancellationToken);
 
                 if (envelopes.Count == 0)
                 {

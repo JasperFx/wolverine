@@ -97,6 +97,24 @@ public class IncomingMaterializerBenchmarks
         return list.Count;
     }
 
+    /// <summary>
+    ///     GH-6818. The same reads as <see cref="AsyncPerColumn" />, with one destination <see cref="Uri" /> parsed
+    ///     per page instead of one per row, the way every inbox recovery read now does it
+    /// </summary>
+    [Benchmark]
+    public async Task<int> AsyncPerColumnPageReader()
+    {
+        await using var conn = await _dataSource.OpenConnectionAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = Select;
+        await using var reader = await cmd.ExecuteReaderAsync();
+
+        var read = DatabasePersistence.IncomingPageReader();
+        var list = new List<Envelope>(Rows);
+        while (await reader.ReadAsync()) list.Add(await read(reader));
+        return list.Count;
+    }
+
     [Benchmark]
     public async Task<int> SyncAfterReadAsync()
     {

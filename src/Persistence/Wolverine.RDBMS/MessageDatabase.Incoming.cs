@@ -133,7 +133,7 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
 
         foreach (var chunk in chunkByParameterLimit(envelopes, DatabaseConstants.IncomingParametersPerEnvelope))
         {
-            await using var cmd = refusesHandled
+            await using var cmd = refusesHandled || BuildsMultiRowBatches
                 ? BuildBatchedIncomingCommand(chunk)
                 : DatabasePersistence.BuildIncomingStorageCommand(chunk.ToArray(), this);
 
@@ -828,7 +828,10 @@ public abstract partial class MessageDatabase<T> : IDeadLetterFaultStorage
     /// </summary>
     protected virtual DbCommand BuildBatchedIncomingCommand(IReadOnlyList<Envelope> envelopes)
     {
-        return DatabasePersistence.BuildIncomingStorageCommand(envelopes, this);
+        // GH-6817
+        return BuildsMultiRowBatches
+            ? DatabasePersistence.BuildMultiRowIncomingStorageCommand(envelopes, this)
+            : DatabasePersistence.BuildIncomingStorageCommand(envelopes, this);
     }
 
     public async Task StoreIncomingAsync(IReadOnlyList<Envelope> envelopes)

@@ -35,6 +35,13 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
     /// </summary>
     public override int MaximumParameterCount => 32_766;
 
+    /// <summary>
+    /// GH-6817. One multi-row insert per batch of inbox or outbox rows. Microsoft.Data.Sqlite binds every parameter
+    /// of a command against every statement in it, so one statement per envelope made a durable inbox drain
+    /// allocate about 230 KB per message in batches of 100.
+    /// </summary>
+    protected override bool BuildsMultiRowBatches => true;
+
     private readonly string _deleteOutgoingEnvelopesSql;
     private readonly string _discardAndReassignOutgoingSql;
     private readonly string _findAtLargeEnvelopesSql;
@@ -526,7 +533,7 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
         return await CreateCommand(_findAtLargeEnvelopesSql)
             .With("address", listenerAddress.ToString())
             .With("limit", limit)
-            .FetchListAsync(r => DatabasePersistence.ReadIncomingAsync(r));
+            .FetchListAsync(DatabasePersistence.IncomingPageReader());
     }
 
     public override DbCommandBuilder ToCommandBuilder()
@@ -668,8 +675,8 @@ internal partial class SqliteMessageStore : MessageDatabase<SqliteConnection>, I
             cmd.Connection = conn;
             cmd.Transaction = tx;
 
-            envelopes = await cmd.FetchListAsync(reader =>
-                DatabasePersistence.ReadIncomingAsync(reader, cancellationToken), cancellation: cancellationToken);
+            envelopes = await cmd.FetchListAsync(DatabasePersistence.IncomingPageReader(cancellationToken),
+                    cancellation: cancellationToken);
 
             if (!envelopes.Any())
             {

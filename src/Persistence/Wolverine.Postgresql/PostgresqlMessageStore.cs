@@ -746,7 +746,7 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
         return await CreateCommand(_findAtLargeEnvelopesSql)
             .With("address", listenerAddress.ToString())
             .With("limit", limit)
-            .FetchListAsync(r => DatabasePersistence.ReadIncomingAsync(r));
+            .FetchListAsync(DatabasePersistence.IncomingPageReader());
     }
 
     /// <summary>
@@ -886,8 +886,8 @@ join pg_catalog.pg_namespace n on n.oid = c.relnamespace and n.nspname = '{Schem
                 cmd.Connection = conn;
                 cmd.Transaction = tx;
 
-                envelopes = await cmd.FetchListAsync(reader =>
-                    DatabasePersistence.ReadIncomingAsync(reader, cancellationToken), cancellation: cancellationToken);
+                envelopes = await cmd.FetchListAsync(DatabasePersistence.IncomingPageReader(cancellationToken),
+                    cancellation: cancellationToken);
 
                 if (!envelopes.Any())
                 {
