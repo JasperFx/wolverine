@@ -126,6 +126,13 @@ internal class ReadJsonBody : AsyncFrame
         writer.Write(
             $"let! struct ({Variable.Usage}, jsonContinue) = this.{readMethodName}<{Variable.VariableType.FSharpName()}>(httpContext{optionalArg})");
 
+        // GH-6753. Middleware that returns the request type replaces the request (`request <- Before(request)`), which
+        // needs a mutable binding, and a value bound by a tuple pattern cannot be declared mutable
+        if (Variable.Mutable)
+        {
+            writer.Write($"let mutable {Variable.Usage} = {Variable.Usage}");
+        }
+
         var condition = $"jsonContinue = {typeof(HandlerContinuation).FSharpName()}.{nameof(HandlerContinuation.Stop)}";
         FSharpEmitHelpers.WriteAbortGuard(writer, method, condition, Next);
     }

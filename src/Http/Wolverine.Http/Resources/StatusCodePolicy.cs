@@ -49,4 +49,11 @@ internal class WriteStatusCodeFrame : SyncFrame
         writer.Write(
             $"{_context!.Usage}.{nameof(HttpContext.Response)}.{nameof(HttpResponse.StatusCode)} = {_statusCode.Usage};");
     }
+
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        // GH-6753. An endpoint returning int: the value is the response's status code
+        writer.Write(
+            $"{_context!.FSharpUsage}.{nameof(HttpContext.Response)}.{nameof(HttpResponse.StatusCode)} <- {_statusCode.FSharpUsage}");
+    }
 }

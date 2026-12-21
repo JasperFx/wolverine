@@ -83,13 +83,10 @@ public class MaybeEndWithResultFrame : AsyncFrame
         }
 
         writer.WriteComment("Evaluate whether or not the execution should be stopped based on the IResult value");
-        writer.Write(
-            $"BLOCK:if not (isNull ({Result.FSharpUsage} :> obj)) && not ({Result.FSharpUsage} :? {typeof(WolverineContinue).FSharpName()}) then");
-        writer.Write($"do! {Result.FSharpUsage}.{nameof(IResult.ExecuteAsync)}({_context!.FSharpUsage})");
-        writer.Write("return ()");
-        writer.FinishBlock();
-        writer.BlankLine();
-
-        Next?.GenerateFSharpCode(method, writer);
+        // GH-6753. No early return in F#: a `return ()` inside task { } does not leave it, and the endpoint would
+        // still run after the IResult was written. The rest of the chain goes in the else branch
+        FSharpEmitHelpers.WriteAbortGuardAfter(writer, method,
+            $"not (isNull ({Result.FSharpUsage} :> obj)) && not (({Result.FSharpUsage} :> obj) :? {typeof(WolverineContinue).FSharpName()})",
+            [$"do! {Result.FSharpUsage}.{nameof(IResult.ExecuteAsync)}({_context!.FSharpUsage})"], Next);
     }
 }

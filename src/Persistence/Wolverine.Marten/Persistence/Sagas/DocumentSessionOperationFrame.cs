@@ -37,8 +37,17 @@ internal class DocumentSessionOperationFrame : SyncFrame
     {
         writer.WriteLine("");
         writer.WriteComment("Register the document operation with the current session");
-        // The explicit type argument picks Delete<T>(T entity) over Delete<T>(object id), which F# can't choose between
-        writer.WriteLine($"{_session!.FSharpUsage}.{_methodName}<{_saga.VariableType.FSharpName()}>({_saga.FSharpUsage})");
+        // The explicit type argument picks Delete<T>(T entity) over Delete<T>(object id), which F# can't choose between.
+        //
+        // GH-6753. Insert and Update go through Marten's own params T[] overloads. JasperFx's IDocumentWriteOperations
+        // declares Insert<T>(T) and Update<T>(T) as default interface members that throw unless a store implements
+        // them. C# never binds those here, because an applicable method on the derived IDocumentOperations removes the
+        // base interface's from overload resolution. F# has no such rule, so the single document form bound to the
+        // throwing default and every Insert<T>, Update<T> and saga insert failed at runtime.
+        var argument = _methodName is nameof(IDocumentSession.Insert) or nameof(IDocumentSession.Update)
+            ? $"[| {_saga.FSharpUsage} |]"
+            : _saga.FSharpUsage;
+        writer.WriteLine($"{_session!.FSharpUsage}.{_methodName}<{_saga.VariableType.FSharpName()}>({argument})");
         Next?.GenerateFSharpCode(method, writer);
     }
 }

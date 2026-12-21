@@ -14,5 +14,8 @@ type CreateProductCommand = { Name: string }
 type ProductCreated = { Id: Guid }
 
 /// The command handled by RenameProductHandler. Its ProductId names the Product that
-/// [DocumentExists<Product>] requires to exist before the handler runs.
+/// [<DocumentExists(typeof<Product>)>] requires to exist before the handler runs.
 type RenameProductCommand = { ProductId: Guid; Name: string }
+
+/// GH-6753: handled by returning a UnitOfWork<Product>
+type ImportProducts = { Names: string list }

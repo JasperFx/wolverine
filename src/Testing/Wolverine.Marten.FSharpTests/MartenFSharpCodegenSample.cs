@@ -20,9 +20,9 @@ namespace Wolverine.Marten.FSharpTests;
 ///     transactions, compiles the handler graph without starting it (no DB connection, no Roslyn), and
 ///     emits the adapter as F# via <see cref="GeneratedAssembly.GenerateFSharpCode" /> — exercising the
 ///     Marten document frames (open outbox session, SaveChanges). It also renders
-///     <see cref="RenameProductHandler" /> with <see cref="DocumentExistsAttribute{TDoc}" /> applied by a
-///     handler policy (F# cannot apply a generic attribute), which exercises the existence check's F#
-///     emitter.
+///     <see cref="RenameProductHandler" />, whose F# carries the non-generic <see cref="DocumentExistsAttribute" />
+///     (GH-6753), which exercises the existence check's F# emitter, and <see cref="ImportProductsHandler" />,
+///     which returns a <see cref="Wolverine.Persistence.UnitOfWork{T}" />.
 /// </summary>
 public static class MartenFSharpCodegenSample
 {
@@ -94,11 +94,11 @@ public static class MartenFSharpCodegenSample
                     opts.Discovery.DisableConventionalDiscovery();
                     opts.Discovery.IncludeType<CreateProductHandler>();
                     opts.Discovery.IncludeType<RenameProductHandler>();
+                    opts.Discovery.IncludeType<ImportProductsHandler>();
 
                     // GH-6411: the reads that had no F# rendering, alone and batched
                     foreach (var handlerType in ReadHandlerTypes) opts.Discovery.IncludeType(handlerType);
 
-                    opts.Policies.Add(new RequireProductToExist());
                 })
                 .Build();
 
@@ -109,7 +109,7 @@ public static class MartenFSharpCodegenSample
             var serviceVariableSource = host.Services.GetService<IServiceVariableSource>();
             var generatedAssembly = handlerGraph.StartAssembly(handlerGraph.Rules);
 
-            foreach (var messageType in new[] { typeof(CreateProductCommand), typeof(RenameProductCommand) }.Concat(ReadMessageTypes))
+            foreach (var messageType in new[] { typeof(CreateProductCommand), typeof(RenameProductCommand), typeof(ImportProducts) }.Concat(ReadMessageTypes))
             {
                 // Every chain of the message type: GH-6414's LogVisitFromEnvelope has one per handler type
                 var chains = handlerGraph.ChainsFor(messageType);
@@ -129,21 +129,6 @@ public static class MartenFSharpCodegenSample
         finally
         {
             DynamicCodeBuilder.WithinCodegenCommand = false;
-        }
-    }
-
-    /// <summary>
-    ///     Puts <c>[DocumentExists&lt;Product&gt;]</c> on the F# RenameProductHandler chain, the way the attribute
-    ///     would if F# could apply a generic attribute.
-    /// </summary>
-    private class RequireProductToExist : IHandlerPolicy
-    {
-        public void Apply(IReadOnlyList<HandlerChain> chains, GenerationRules rules, IServiceContainer container)
-        {
-            foreach (var chain in chains.Where(x => x.MessageType == typeof(RenameProductCommand)))
-            {
-                new DocumentExistsAttribute<Product>().Modify(chain, rules, container);
-            }
         }
     }
 
