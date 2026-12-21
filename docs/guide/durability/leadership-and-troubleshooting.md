@@ -49,6 +49,14 @@ recovery, and its agents are reassigned to the surviving nodes. Peers log
 `Ejected stale node ... after 2 consecutive missed health checks` when that happens
 ([GH-4852](https://github.com/JasperFx/wolverine/issues/4852)).
 
+<!-- Jeremy to review -->
+<Badge type="tip" text="7.3" /> The ejection releases those envelopes in every message database the node could have
+written to: the main database, every tenant database of a multi-tenanted store, and every ancillary store. Before 7.3,
+the ancillary stores waited for their own orphaned-message sweep. A database that can't be reached at the moment of the
+ejection doesn't hold the ejection up. Wolverine logs a warning naming it, and that database's orphaned-message sweep
+releases the envelopes once it can reach it again
+([#6864](https://github.com/JasperFx/wolverine/issues/6864)).
+
 Long story short, with the defaults a node that stops writing health checks is ejected after a little over a minute.
 That's exactly what you want for a node that crashed. It's not what you want for a node that's still alive but was
 **paused**, because Wolverine then recovers work that node is still holding in memory. If the node really was alive,
@@ -132,6 +140,15 @@ Across nodes, it depends on how your handler commits its work:
   committing the work a second time, and the duplicate is discarded.
 * Every other handler should be idempotent. See [Idempotent Message Delivery](/guide/durability/idempotency) for the
   tools Wolverine gives you for that.
+
+The durable outbox is covered too. The ejection also released the outgoing messages the paused node had committed but
+not sent yet, and another node may have recovered and sent them while it was paused. When the node comes back, the first
+health check that finds its row gone stops it from sending any outgoing message it was still holding in memory from
+before. Instead, it hands its own outbox rows back for recovery, so each of those messages is sent once by whichever
+node recovers it ([#6863](https://github.com/JasperFx/wolverine/issues/6863)). The node logs a warning saying it was
+ejected while it was still running, and then rejoins the cluster as before. A send that was already under way when the
+node resumed, before that first health check, can still reach the destination a second time, so the outbox side is
+still at-least-once.
 
 The best defense is still the one in the section above: set `StaleNodeTimeout` above the longest pause you expect,
 so a paused node isn't ejected in the first place.

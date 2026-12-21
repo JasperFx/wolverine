@@ -258,6 +258,9 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
     {
         setDefaults(envelope);
 
+        // GH-6863. A durable envelope's outbox row is already written by the time it gets here
+        StampOutboxFence(envelope);
+
         // An outbox transaction may already have written this envelope's row
         if (await tryDeadLetterUnknownTenantAsync(envelope, true)) return;
 
@@ -528,8 +531,34 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    ///     GH-6863. Record the node's current <see cref="DurabilitySettings.OutboxFence" /> on a durable envelope. Only
+    ///     ever called AFTER the envelope's outbox row is written: an envelope stamped before a raise then has a row
+    ///     written before the raise, which the node releases right after the raise, so dropping the envelope here can
+    ///     never strand its row.
+    /// </summary>
+    internal void StampOutboxFence(Envelope envelope)
+    {
+        if (IsDurable) envelope.OutboxFence = Volatile.Read(ref _settings.OutboxFence);
+    }
+
+    // GH-6863. This node was ejected while it held the envelope, which released its outbox row for recovery
+    // elsewhere. Sending it now would be a duplicate whenever that recovery already sent it; if nobody has, the row
+    // the node released after the ejection is recovered and sent instead
+    private bool droppedBehindOutboxFence(Envelope envelope)
+    {
+        if (!IsDurable || envelope.OutboxFence == Volatile.Read(ref _settings.OutboxFence)) return false;
+
+        _logger.LogDebug(
+            "Not sending outgoing message {Name}#{Id} to {Destination}: this node was ejected while it held it, and its outbox row was released for recovery",
+            envelope.GetMessageTypeName(), envelope.Id, envelope.Destination);
+        return true;
+    }
+
     private async Task sendWithCallbackHandlingAsync(Envelope envelope, CancellationToken token)
     {
+        if (droppedBehindOutboxFence(envelope)) return;
+
         try
         {
             await _sender.SendAsync(envelope);
@@ -553,6 +582,8 @@ public abstract class SendingAgent : ISendingAgent, ISenderCallback, ISenderCirc
 
     private async Task sendWithExplicitHandlingAsync(Envelope envelope, CancellationToken token)
     {
+        if (droppedBehindOutboxFence(envelope)) return;
+
         try
         {
             await _sender.SendAsync(envelope);

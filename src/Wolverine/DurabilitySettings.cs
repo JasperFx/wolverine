@@ -383,6 +383,15 @@ public class DurabilitySettings : IDescribeMyself
     }
 
     /// <summary>
+    /// GH-6863. Raised each time this node finds that it was ejected by its peers while it was still alive (its node row
+    /// was gone when it wrote its heartbeat). A durable sending agent drops every envelope it was handed before the
+    /// latest raise instead of sending it: the ejection released the envelope's outbox row, so another node may already
+    /// have recovered and sent it. The rows of the dropped envelopes that nobody has recovered yet are released by the
+    /// node right after the raise, so they are recovered and sent once.
+    /// </summary>
+    internal int OutboxFence;
+
+    /// <summary>
     /// The owner id stamped onto outgoing envelopes when they are written to the outbox. Under
     /// <see cref="DurabilityMode.ServerlessWithOutbox"/> there is no node record to own them, so they are
     /// written as owned by any node (0) from the start

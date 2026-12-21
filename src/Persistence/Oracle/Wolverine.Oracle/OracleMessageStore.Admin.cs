@@ -283,6 +283,19 @@ internal partial class OracleMessageStore
         await conn.CloseAsync();
     }
 
+    // GH-6863. The outgoing half of ReleaseAllOwnershipAsync(int), for a node that was ejected while it was still alive
+    async Task IReleaseOutgoingOwnership.ReleaseOutgoingOwnershipAsync(int ownerId)
+    {
+        await using var conn = await _dataSource.OpenConnectionAsync(_cancellation);
+
+        await using var outCmd = conn.CreateCommand(
+            $"UPDATE {SchemaName}.{DatabaseConstants.OutgoingTable} SET {DatabaseConstants.OwnerId} = 0 WHERE {DatabaseConstants.OwnerId} = :ownerId AND {DatabaseConstants.OwnerId} <> 0");
+        outCmd.With("ownerId", ownerId);
+        await outCmd.ExecuteNonQueryAsync(_cancellation);
+
+        await conn.CloseAsync();
+    }
+
     public async Task CheckConnectivityAsync(CancellationToken token)
     {
         await using var conn = await _dataSource.OpenConnectionAsync(token);
