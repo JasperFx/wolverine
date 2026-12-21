@@ -16,13 +16,23 @@ using Wolverine;
 
 namespace MultiTenantedTodoService;
 
-// Converted from the top-level Program.cs of the sample in https://github.com/JasperFx/CritterStackSamples
-public class Program
+// Converted from the top-level Program.cs of the sample in https://github.com/JasperFx/CritterStackSamples.
+// A static method, since this assembly's Main() belongs to the test runner
+public static class TodoServiceProgram
 {
-    public static async Task<int> Main(string[] args)
+    public static async Task<int> RunAsync(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
+        Configure(builder);
 
+        var app = builder.Build();
+        MapEndpoints(app);
+
+        return await app.RunJasperFxCommands(args);
+    }
+
+    public static void Configure(WebApplicationBuilder builder)
+    {
         // Wolverine's main database, for its node and other tenant neutral tables
         var connectionString = builder.Configuration.GetConnectionString("postgres")
                                ?? throw new InvalidOperationException("No ConnectionStrings:postgres configured");
@@ -92,17 +102,11 @@ public class Program
 
         #endregion
 
-        builder.Services.AddOpenApi();
-
         builder.Services.AddWolverineHttp();
+    }
 
-        var app = builder.Build();
-
-        if (app.Environment.IsDevelopment())
-        {
-            app.MapOpenApi();
-        }
-
+    public static void MapEndpoints(WebApplication app, Action<WolverineHttpOptions>? configure = null)
+    {
         #region sample_configuring_tenant_id_detection_for_todo_service
         // Let's add in Wolverine HTTP endpoints to the routing tree
         app.MapWolverineEndpoints(opts =>
@@ -116,12 +120,10 @@ public class Program
             opts.TenantId.AssertExists();
 
             opts.WarmUpRoutes = RouteWarmup.Eager;
+
+            configure?.Invoke(opts);
         });
 
         #endregion
-
-        return await app.RunJasperFxCommands(args);
-
-        // So the tests can bootstrap the application with Alba
     }
 }

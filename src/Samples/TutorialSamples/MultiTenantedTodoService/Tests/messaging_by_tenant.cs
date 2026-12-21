@@ -2,13 +2,12 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Shouldly;
-using Xunit;
 using Wolverine;
 using Wolverine.Tracking;
 
 namespace MultiTenantedTodoService.Tests;
 
-public class messaging_by_tenant(AppFixture fixture) : IntegrationContext(fixture)
+public class messaging_by_tenant(AppFixture fixture) : IntegrationContext(fixture), IClassFixture<AppFixture>
 {
     #region sample_invoking_by_tenant
     private static async Task invoking_by_tenant(IMessageBus bus)
