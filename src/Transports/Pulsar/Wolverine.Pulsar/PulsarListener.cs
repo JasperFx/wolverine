@@ -958,8 +958,11 @@ internal class PulsarListener : IListener, ISupportDeadLetterQueue, ISupportNati
                 delayTime.TotalMilliseconds.ToString(CultureInfo.InvariantCulture);
             // A caller-supplied reschedule time (ReScheduleAsync / scheduled-retry policy) wins over the
             // retry-letter tier delay so "retry at T" is actually honored; fall back to the tier schedule.
+            // GH-6821: a reschedule time is on the application's clock, so it is translated to the broker's real clock.
             // wall clock: the broker judges deliver-at on its own real clock, so the tier delay counts from real now
-            messageMetadata.DeliverAtTimeAsDateTimeOffset = scheduledTime ?? DateTimeOffset.UtcNow.Add(delayTime);
+            messageMetadata.DeliverAtTimeAsDateTimeOffset = scheduledTime.HasValue
+                ? PulsarSender.BrokerDeliverAt(scheduledTime.Value, _runtime.DurabilitySettings?.Clock ?? TimeProvider.System)
+                : DateTimeOffset.UtcNow.Add(delayTime); // wall clock: tier delays count from the broker's real now
         }
         else
         {

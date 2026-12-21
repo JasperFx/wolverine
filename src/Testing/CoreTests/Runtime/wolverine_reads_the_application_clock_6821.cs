@@ -23,10 +23,15 @@ public class wolverine_reads_the_application_clock_6821
     private static readonly DateTimeOffset Frozen = new(2031, 3, 4, 5, 6, 7, TimeSpan.Zero);
 
     private static Task<IHost> startAsync(FakeTimeProvider clock, params Type[] handlers)
+        => startAsync(clock, _ => { }, handlers);
+
+    private static Task<IHost> startAsync(FakeTimeProvider clock, Action<WolverineOptions> configure,
+        params Type[] handlers)
     {
         return Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
+                configure(opts);
                 opts.Discovery.DisableConventionalDiscovery();
                 foreach (var handler in handlers) opts.Discovery.IncludeType(handler);
                 opts.Services.AddSingleton<TimeProvider>(clock);
@@ -91,24 +96,25 @@ public class wolverine_reads_the_application_clock_6821
     {
         var clock = new FakeTimeProvider(Frozen);
         using var host = await startAsync(clock, typeof(ClockedSaga6821));
+        var persistor = host.Services.GetRequiredService<InMemorySagaPersistor>();
 
         var id = Guid.NewGuid();
         var session = await host.TrackActivity().InvokeMessageAndWaitAsync(new StartClockedSaga6821(id));
 
         // Generated code stamps Saga.LastModified from the registered TimeProvider, never DateTimeOffset.UtcNow
-        var saga = host.Services.GetRequiredService<InMemorySagaPersistor>().Load<ClockedSaga6821>(id);
-        saga.ShouldNotBeNull().LastModified.ShouldBe(Frozen);
+        persistor.Load<ClockedSaga6821>(id).ShouldNotBeNull().LastModified.ShouldBe(Frozen);
+        session.Scheduled.SingleMessage<ClockedSagaTimeout6821>().ShouldNotBeNull();
 
-        // The saga's timeout is scheduled ten minutes after the application's clock
-        var timeout = session.Scheduled.SingleEnvelope<ClockedSagaTimeout6821>();
-        timeout.ScheduledTime.ShouldBe(Frozen.Add(10.Minutes()));
+        // The ten minute timeout counts from the application's clock: not due a minute early...
+        session = await session.PlayScheduledMessagesAsync(advanceBy: 9.Minutes());
+        session.Executed.MessagesOf<ClockedSagaTimeout6821>().ShouldBeEmpty();
 
-        clock.Advance(1.Hours());
-        await host.InvokeMessageAndWaitAsync(new TouchClockedSaga6821(id));
-        host.Services.GetRequiredService<InMemorySagaPersistor>().Load<ClockedSaga6821>(id)
-            .ShouldNotBeNull().LastModified.ShouldBe(Frozen.AddHours(1));
+        // ...and handled, and stamped, once that clock reaches it
+        session = await session.PlayScheduledMessagesAsync(advanceBy: 1.Minutes());
+        session.Executed.SingleMessage<ClockedSagaTimeout6821>().ShouldNotBeNull();
+        persistor.Load<ClockedSaga6821>(id).ShouldNotBeNull().LastModified.ShouldBe(Frozen.Add(10.Minutes()));
 
-        foreach (var chain in host.GetRuntime().Handlers.Chains.Where(x => x.MessageType.Name.Contains("ClockedSaga6821")))
+        foreach (var chain in host.GetRuntime().Handlers.Chains.Where(x => x.MessageType.Name.Contains("ClockedSaga")))
         {
             chain.SourceCode.ShouldNotBeNull().ShouldNotContain("DateTimeOffset.UtcNow");
         }
@@ -118,7 +124,8 @@ public class wolverine_reads_the_application_clock_6821
     public async Task node_heartbeats_and_stale_node_cutoffs_read_the_application_clock()
     {
         var clock = new FakeTimeProvider(Frozen);
-        using var host = await startAsync(clock);
+        // Solo, so a node needs no control endpoint
+        using var host = await startAsync(clock, opts => opts.Durability.Mode = DurabilityMode.Solo);
         var runtime = host.GetRuntime();
 
         WolverineNode.For(runtime.Options).LastHealthCheck.ShouldBe(Frozen);
@@ -176,8 +183,6 @@ public static class MiddlewareClockHandler6821
 
 public record StartClockedSaga6821(Guid Id);
 
-public record TouchClockedSaga6821(Guid Id);
-
 public record ClockedSagaTimeout6821(Guid Id) : TimeoutMessage(10.Minutes());
 
 public class ClockedSaga6821 : Saga
@@ -187,10 +192,6 @@ public class ClockedSaga6821 : Saga
     public static (ClockedSaga6821, ClockedSagaTimeout6821) Start(StartClockedSaga6821 command)
     {
         return (new ClockedSaga6821 { Id = command.Id }, new ClockedSagaTimeout6821(command.Id));
-    }
-
-    public void Handle(TouchClockedSaga6821 command)
-    {
     }
 
     public void Handle(ClockedSagaTimeout6821 timeout)

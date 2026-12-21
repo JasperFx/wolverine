@@ -17,6 +17,9 @@ public class PulsarSender : ISender, IAsyncDisposable
     private readonly Schemas.IPulsarMessageCodec? _codec;
     private readonly bool _nativeScheduledSendEnabled;
 
+    // GH-6821: the application's clock, which scheduled times are computed from
+    private readonly TimeProvider _clock;
+
     // GH-3185: producer deduplication state.
     private const int SequenceCacheLimit = 100_000;
     private readonly bool _deduplicationEnabled;
@@ -55,6 +58,7 @@ public class PulsarSender : ISender, IAsyncDisposable
         _cancellation = cancellation;
         _codec = endpoint.MessageCodec;
         _nativeScheduledSendEnabled = transport.NativeScheduledSendEnabled;
+        _clock = runtime.DurabilitySettings?.Clock ?? TimeProvider.System;
 
         // GH-3183: when an endpoint schema is configured, create the producer with it so the broker
         // registers the schema for the topic. The schema is a pass-through over Wolverine's bytes, so the
@@ -228,7 +232,7 @@ public class PulsarSender : ISender, IAsyncDisposable
 
         if (_nativeScheduledSendEnabled)
         {
-            ApplyScheduledDelivery(envelope, message);
+            ApplyScheduledDelivery(envelope, message, _clock);
         }
 
         return message;
@@ -323,6 +327,13 @@ public class PulsarSender : ISender, IAsyncDisposable
     ///     the round-tripped scheduled-time header.
     /// </summary>
     internal static void ApplyScheduledDelivery(Envelope envelope, MessageMetadata outgoing)
+        => ApplyScheduledDelivery(envelope, outgoing, envelope.Clock ?? TimeProvider.System);
+
+    /// <summary>
+    ///     GH-6821. As <see cref="ApplyScheduledDelivery(Envelope, MessageMetadata)" />, with the scheduled time read
+    ///     on <paramref name="clock" />, the application's clock it was computed from
+    /// </summary>
+    internal static void ApplyScheduledDelivery(Envelope envelope, MessageMetadata outgoing, TimeProvider clock)
     {
         // Respect deliver-at metadata a custom interop mapper may have stamped itself
         if (outgoing.DeliverAtTime != 0)
@@ -332,7 +343,33 @@ public class PulsarSender : ISender, IAsyncDisposable
 
         if (envelope.ScheduledTime.HasValue)
         {
-            outgoing.DeliverAtTimeAsDateTimeOffset = envelope.ScheduledTime.Value.ToUniversalTime();
+            outgoing.DeliverAtTimeAsDateTimeOffset = BrokerDeliverAt(envelope.ScheduledTime.Value, clock);
         }
     }
+
+    /// <summary>
+    ///     GH-6821. The broker judges deliver-at on its own real clock, but a scheduled time is computed from the
+    ///     application's clock, which a test may hold ahead of or behind real time. So the broker is handed real now
+    ///     plus the delay the application asked for: real now + (scheduled - application now). On the system clock
+    ///     that is the scheduled time itself.
+    /// </summary>
+    internal static DateTimeOffset BrokerDeliverAt(DateTimeOffset scheduledTime, TimeProvider clock)
+    {
+        if (ReferenceEquals(clock, TimeProvider.System)) return scheduledTime.ToUniversalTime();
+
+        // wall clock: the broker's deliver-at is a real time, so the application's delay is laid onto real now
+        return BrokerDeliverAt(scheduledTime, clock.GetUtcNow(), DateTimeOffset.UtcNow);
+    }
+
+    internal static DateTimeOffset BrokerDeliverAt(DateTimeOffset scheduledTime, DateTimeOffset applicationNow,
+        DateTimeOffset realNow)
+    {
+        // A time already past on the application's clock (DateTimeOffset.MinValue included) is due right away
+        if (scheduledTime <= applicationNow) return realNow.ToUniversalTime();
+
+        var delay = scheduledTime - applicationNow;
+        var headroom = DateTimeOffset.MaxValue - realNow;
+        return delay >= headroom ? DateTimeOffset.MaxValue : realNow.ToUniversalTime().Add(delay);
+    }
+
 }

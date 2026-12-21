@@ -31,11 +31,11 @@ Wolverine resolves the clock once, when the runtime is built. No message pays fo
 | Scheduling | Local and durable scheduled sends, the message stores' and database queues' scheduled message pollers, retries Wolverine schedules itself, saga timeouts (`TimeoutMessage`), and recurring schedules |
 | Message stores | `keep_until` on handled envelopes and the sweep that deletes them, dead letter `failed_at` / `expires` / `replayed_at` and the dead letter expiry sweep, and the `keep_until` delete of the database queue transports |
 | Deduplication | Logical deduplication claim windows and their expiry sweeps, deduplicated HTTP responses, and the in-memory idempotency generations |
-| Sagas | `LastModified`, `CompletedAt` for retained sagas, saga history `RecordedAt`, and the completed-saga retention cutoff |
+| Sagas | `LastModified` (also the `last_modified` column of the lightweight saga tables, on all five relational stores), `CompletedAt` for retained sagas, saga history `RecordedAt`, and the completed-saga retention cutoff |
 | Nodes and leadership | Node heartbeats (`health_check`, written as a parameter rather than the database's own clock), stale-node cutoffs, leader and durability lock leases in RavenDb, CosmosDb and SQLite, and the leader's pending-assignment ledger |
 | Actors | Activity, passivation, purge, pause and resume times |
 | Metrics and resilience | Metrics windows and effective time (`now - SentAt`), circuit breaker windows, rate limit windows, fault event times and dead letter `failed-at` headers on the broker transports |
-| Transports | Native delays computed from a scheduled time (SQS, Pulsar, RabbitMQ TTL, Redis), broker dead letter recovery `SentAt`, and transport health check times |
+| Transports | Native delays computed from a scheduled time (SQS, RabbitMQ TTL, Redis), broker dead letter recovery `SentAt`, and transport health check times. Pulsar judges deliver-at on its own real clock, so Wolverine hands it real now plus the delay the application asked for (scheduled time minus the application's now): a test clock ahead of or behind real time still delays by the intended amount |
 
 ::: tip Regenerate pre-generated code
 Code that `codegen write` produced before 7.3 still compiles and runs, but its saga stamps call the older

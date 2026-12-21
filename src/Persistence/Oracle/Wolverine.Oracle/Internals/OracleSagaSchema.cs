@@ -50,9 +50,9 @@ public class OracleSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : Sa
         var tableName = definition.TableName.ToUpperInvariant();
 
         _insertSql =
-            $"INSERT INTO {schemaName}.{tableName} ({DatabaseConstants.Id}, {DatabaseConstants.Body}, {DatabaseConstants.Version}, {SagaTableIndexes.CompletedAtColumn}) VALUES (:id, :body, 1, :completed_at)";
+            $"INSERT INTO {schemaName}.{tableName} ({DatabaseConstants.Id}, {DatabaseConstants.Body}, {DatabaseConstants.Version}, last_modified, {SagaTableIndexes.CompletedAtColumn}) VALUES (:id, :body, 1, :last_modified, :completed_at)";
         _updateSql =
-            $"UPDATE {schemaName}.{tableName} SET {DatabaseConstants.Body} = :body, {DatabaseConstants.Version} = :version + 1, last_modified = SYSTIMESTAMP AT TIME ZONE 'UTC', {SagaTableIndexes.CompletedAtColumn} = :completed_at WHERE {DatabaseConstants.Id} = :id AND {DatabaseConstants.Version} = :version";
+            $"UPDATE {schemaName}.{tableName} SET {DatabaseConstants.Body} = :body, {DatabaseConstants.Version} = :version + 1, last_modified = :last_modified, {SagaTableIndexes.CompletedAtColumn} = :completed_at WHERE {DatabaseConstants.Id} = :id AND {DatabaseConstants.Version} = :version";
         _loadSql =
             $"SELECT body, version FROM {schemaName}.{tableName} WHERE {DatabaseConstants.Id} = :id";
 
@@ -148,6 +148,8 @@ public class OracleSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : Sa
         cmd.Parameters.Add(new OracleParameter("body", OracleDbType.Clob) { Value = JsonSerializer.Serialize(saga, _settings.SagaSerializerOptions) });
         cmd.Parameters.Add(new OracleParameter("completed_at", OracleDbType.TimeStampTZ)
             { Value = (object?)saga.CompletedAt ?? DBNull.Value });
+        // GH-6821: the column holds the application's clock, like the other providers, rather than SYSTIMESTAMP
+        cmd.Parameters.Add(new OracleParameter("last_modified", OracleDbType.TimeStampTZ) { Value = saga.LastModified });
         await cmd.ExecuteNonQueryAsync(cancellationToken);
 
         saga.Version = 1;
@@ -165,6 +167,8 @@ public class OracleSagaSchema<T, TId> : IDatabaseSagaSchema<TId, T> where T : Sa
         cmd.Parameters.Add(new OracleParameter("body", OracleDbType.Clob) { Value = JsonSerializer.Serialize(saga, _settings.SagaSerializerOptions) });
         cmd.Parameters.Add(new OracleParameter("completed_at", OracleDbType.TimeStampTZ)
             { Value = (object?)saga.CompletedAt ?? DBNull.Value });
+        // GH-6821: the column holds the application's clock, like the other providers, rather than SYSTIMESTAMP
+        cmd.Parameters.Add(new OracleParameter("last_modified", OracleDbType.TimeStampTZ) { Value = saga.LastModified });
         addIdParameter(cmd, "id", id);
         cmd.With("version", saga.Version);
         var count = await cmd.ExecuteNonQueryAsync(cancellationToken);
