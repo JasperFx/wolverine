@@ -11,8 +11,16 @@ using Wolverine.Util;
 
 namespace Wolverine.Pubsub;
 
-public class PubsubTransport : BrokerTransport<PubsubEndpoint>, IAsyncDisposable
+public class PubsubTransport : BrokerTransport<PubsubEndpoint>, IAsyncDisposable, IDescribeReplyEndpointSetup
 {
+    /// <summary>
+    ///     GH-6792. What gives this transport a reply endpoint, for the error request/reply throws without one
+    /// </summary>
+    public string DescribeHowToEnableReplies()
+    {
+        return "Google Cloud Pub/Sub gives each node a response topic only with EnableSystemEndpoints() (ScopeResponseTopicToApplication() keeps applications that share a project apart), and never in the serverless modes. Or mark a Pub/Sub listener with UseForReplies()";
+    }
+
     public const string ProtocolName = "pubsub";
     public const string ResponseName = "wlvrn.responses";
     public const string DeadLetterName = "wlvrn.dead-letter";
@@ -77,6 +85,15 @@ public class PubsubTransport : BrokerTransport<PubsubEndpoint>, IAsyncDisposable
     ///     for just this node?
     /// </summary>
     public bool SystemEndpointsEnabled = false;
+
+    /// <summary>
+    ///     GH-6798. Put the service name in the per-node response topic, <c>wlvrn.responses.{service}.{node}</c>, and
+    ///     apply <see cref="BrokerTransport{TEndpoint}.IdentifierPrefix" /> to the topic as well as to its subscription.
+    ///     Off by default, because it renames the topic. Without it, node 1 of every application in a project uses
+    ///     <c>wlvrn.responses.1</c>, topic and subscription alike, and the applications compete for each other's
+    ///     replies. Set by <see cref="PubsubConfiguration.ScopeResponseTopicToApplication" />
+    /// </summary>
+    public bool ResponseTopicIsScopedToApplication { get; set; }
 
     /// <summary>
     /// GH-5810. Refuse to start, rather than only log a warning, when a listener outside NativeAck would requeue by
@@ -220,6 +237,14 @@ public class PubsubTransport : BrokerTransport<PubsubEndpoint>, IAsyncDisposable
         return null;
     }
 
+    /// <summary>
+    ///     GH-6800. Reports whether the API clients are built and whether any Pub/Sub listener gave up
+    /// </summary>
+    public override WolverineTransportHealthCheck BuildHealthCheck(IWolverineRuntime runtime)
+    {
+        return new PubsubHealthCheck(this, runtime);
+    }
+
     public override IEnumerable<PropertyColumn> DiagnosticColumns()
     {
         yield break;
@@ -279,9 +304,31 @@ public class PubsubTransport : BrokerTransport<PubsubEndpoint>, IAsyncDisposable
         return Topics[topicName];
     }
 
+    /// <summary>
+    ///     The name of this node's response topic: <c>wlvrn.responses.{node}</c>, or with
+    ///     <see cref="ResponseTopicIsScopedToApplication" /> <c>{prefix}.wlvrn.responses.{service}.{node}</c> (GH-6798)
+    /// </summary>
+    internal string ResponseTopicNameFor(IWolverineRuntime runtime)
+    {
+        if (!ResponseTopicIsScopedToApplication)
+        {
+            return $"{ResponseName}.{SystemReplyEndpoint.NodeIdentity(runtime, absolute: true)}";
+        }
+
+        return MaybeCorrectName(
+            $"{ResponseName}.{SystemReplyEndpoint.ApplicationNodeIdentity(runtime, ".", absolute: true)}");
+    }
+
     protected override void tryBuildSystemEndpoints(IWolverineRuntime runtime)
     {
         if (!SystemEndpointsEnabled)
+        {
+            return;
+        }
+
+        // GH-6795. The serverless modes listen for nothing, so each cold start created a response topic and
+        // subscription nobody consumed, and stamped a reply-uri that pointed at them
+        if (!SystemReplyEndpoint.ShouldBuild(runtime))
         {
             return;
         }
@@ -291,10 +338,7 @@ public class PubsubTransport : BrokerTransport<PubsubEndpoint>, IAsyncDisposable
         // collide on the same response subscription and cross-deliver each other's replies — use the
         // always unique UniqueNodeId instead. Balanced nodes get a unique AssignedNodeNumber via
         // election, so they keep the existing node-number name. See #3189.
-        var responseNode = runtime.Options.Durability.Mode == DurabilityMode.Solo
-            ? runtime.Options.UniqueNodeId.ToString("N")
-            : Math.Abs(runtime.DurabilitySettings.AssignedNodeNumber).ToString();
-        var responseName = $"{ResponseName}.{responseNode}";
+        var responseName = ResponseTopicNameFor(runtime);
         var responseTopic = new PubsubEndpoint(responseName, this, EndpointRole.System);
 
         responseTopic.IsListener = responseTopic.IsUsedForReplies = true;

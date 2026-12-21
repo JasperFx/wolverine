@@ -13,8 +13,16 @@ using Wolverine.Transports.Sending;
 
 namespace Wolverine.RabbitMQ.Internal;
 
-public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsyncDisposable
+public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsyncDisposable, IDescribeReplyEndpointSetup
 {
+    /// <summary>
+    ///     GH-6792. What gives this transport a reply endpoint, for the error request/reply throws without one
+    /// </summary>
+    public string DescribeHowToEnableReplies()
+    {
+        return "Rabbit MQ declares a reply queue for each node unless DisableSystemRequestReplyQueueDeclaration() turned it off, and never in the serverless modes. Remove that call (SystemQueuePrefix() names the queue to fit a configure permission), or mark a Rabbit MQ queue that only this node consumes with UseForReplies()";
+    }
+
     public const string ProtocolName = "rabbitmq";
     public const string ResponseEndpointName = "RabbitMqResponses";
 
@@ -85,6 +93,43 @@ public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsy
     {
         factory.AutomaticRecoveryEnabled = true;
         factory.ClientProvidedName ??= "Wolverine";
+        excludeSystemQueuesFromClientTopologyRecovery(factory);
+    }
+
+    /// <summary>
+    /// GH-6802. Measured against a real broker: when a recovered connection's topology recovery re-declared the
+    /// system reply queue and the broker refused it (403 ACCESS_REFUSED after the user's configure permission was
+    /// narrowed), the client's recovery of that connection never completed and never reported an error, so every
+    /// listener on the listening connection stayed dead, not only the reply queue's. Wolverine declares its own
+    /// system queues and their consumers itself when it rebuilds each listener after a recovery, so the client is
+    /// told to leave them out; a refusal then fails that one listener's rebuild (on a back-off, reported
+    /// Disconnected) and nothing else. A filter the application set is kept for every other queue and consumer
+    /// </summary>
+    private void excludeSystemQueuesFromClientTopologyRecovery(ConnectionFactory factory)
+    {
+        var existing = factory.TopologyRecoveryFilter ?? new TopologyRecoveryFilter();
+        if (existing is WolverineTopologyRecoveryFilter) return;
+
+        var queueFilter = existing.QueueFilter;
+        var consumerFilter = existing.ConsumerFilter;
+
+        factory.TopologyRecoveryFilter = new WolverineTopologyRecoveryFilter
+        {
+            ExchangeFilter = existing.ExchangeFilter,
+            BindingFilter = existing.BindingFilter,
+            QueueFilter = queue => !IsSystemQueue(queue.Name) && (queueFilter?.Invoke(queue) ?? true),
+            ConsumerFilter = consumer => !IsSystemQueue(consumer.Queue) && (consumerFilter?.Invoke(consumer) ?? true)
+        };
+    }
+
+    private sealed class WolverineTopologyRecoveryFilter : TopologyRecoveryFilter;
+
+    /// <summary>
+    /// GH-6802. A queue Wolverine declares for itself: the per-node reply queue, the control queues
+    /// </summary>
+    internal bool IsSystemQueue(string queueName)
+    {
+        return Queues.TryFind(queueName, out var queue) && queue.Role == EndpointRole.System;
     }
 
     public DeadLetterQueue DeadLetterQueue { get; } = new(DeadLetterQueueName);
@@ -224,6 +269,27 @@ public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsy
     public LightweightCache<string, RabbitMqQueue> Queues { get; }
 
     internal bool DeclareRequestReplySystemQueue { get; set; } = true;
+
+    /// <summary>
+    /// GH-6802. Put in front of the names of the queues Wolverine declares for itself, the per-node reply queue and the
+    /// control queues, as <c>{prefix}.wolverine.response.{guid}</c>, so that a virtual host user whose configure
+    /// permission only allows the application's own names may declare them. Null, the default, keeps the names as
+    /// they were
+    /// </summary>
+    internal string? SystemQueuePrefix { get; set; }
+
+    /// <summary>
+    /// The control queue of EnableWolverineControlQueues(), if any
+    /// </summary>
+    internal RabbitMqQueue? ControlQueue { get; set; }
+
+    /// <summary>
+    /// GH-6802. <paramref name="name"/> under <see cref="SystemQueuePrefix"/>, if there is one
+    /// </summary>
+    internal string PrefixSystemQueueName(string name)
+    {
+        return SystemQueuePrefix.IsEmpty() ? name : $"{SystemQueuePrefix}.{name}";
+    }
     internal bool UseSenderConnectionOnly { get; set; }
     internal bool UseListenerConnectionOnly { get; set; }
 
@@ -386,8 +452,7 @@ public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsy
         // GH-5053. The serverless modes listen for no replies, so a system reply queue would be one more queue
         // per cold start that nobody consumes, and every outgoing envelope's reply-uri would point replies and
         // acks at it. The same as DisableSystemRequestReplyQueueDeclaration(), applied automatically
-        var isServerless = runtime.Options.Durability.Mode is DurabilityMode.Serverless
-            or DurabilityMode.ServerlessWithOutbox;
+        var isServerless = !SystemReplyEndpoint.ShouldBuild(runtime);
 
         // GH-5452. Resource discovery (IHost.ResetResourceState(), the resources commands) runs this again, so the
         // reply queue is built once and kept, as AzureServiceBusTransport keeps its _responseNode. A new one on every
@@ -396,7 +461,7 @@ public partial class RabbitMqTransport : BrokerTransport<RabbitMqEndpoint>, IAsy
         {
             // We switched back to using a Guid to disambiguate Wolverine nodes
             // that might be connecting to the same broker but within different apps
-            var queueName = $"wolverine.response.{Guid.NewGuid()}";
+            var queueName = PrefixSystemQueueName($"wolverine.response.{Guid.NewGuid()}");
 
             var queue = new RabbitMqQueue(queueName, this, EndpointRole.System)
             {

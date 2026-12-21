@@ -59,6 +59,29 @@ public class RedisTransportExpression : BrokerExpression<RedisTransport, RedisSt
         return this;
     }
     
+    /// <summary>
+    /// GH-6797. Put the per-node reply stream under a key prefix of your own, so that a Redis ACL key pattern
+    /// such as <c>~myapp:*</c> covers it: <c>ReplyStreamPrefix("myapp")</c> makes it
+    /// <c>myapp:wolverine.response.{service}.{node}</c>. A ':' goes between the prefix and the key unless the
+    /// prefix already ends with one. This moves the reply stream; to drop it, use <c>SystemQueuesEnabled(false)</c>
+    /// </summary>
+    /// <param name="prefix"></param>
+    /// <returns></returns>
+    public RedisTransportExpression ReplyStreamPrefix(string prefix)
+    {
+        ArgumentNullException.ThrowIfNull(prefix);
+
+        var trimmed = prefix.Trim();
+        if (trimmed.Length == 0 || trimmed.Trim(':').Length == 0 || trimmed.Contains('/'))
+        {
+            throw new ArgumentOutOfRangeException(nameof(prefix),
+                $"'{prefix}' is not a valid Redis reply stream prefix. Use a non-empty key prefix without '/', like 'myapp'");
+        }
+
+        _transport.ReplyStreamPrefix = trimmed;
+        return this;
+    }
+
     public RedisTransportExpression DeleteStreamEntryOnAck(bool deleteStreamEntryOnAck){
         _transport.DeleteStreamEntryOnAck = deleteStreamEntryOnAck;
         return this;

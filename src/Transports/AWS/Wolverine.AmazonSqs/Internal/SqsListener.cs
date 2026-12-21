@@ -170,6 +170,9 @@ internal class SqsListener : IListener, ISupportDeadLetterQueue, IReportReceiveL
             // startup, so the application knows how to declare it; nothing simply re-ran that afterwards.
             IsEntityMissing = e => e is QueueDoesNotExistException,
 
+            // GH-6803: an IAM or queue policy refusal is not a blip worth retrying once a second
+            IsNotAuthorized = SqsAuthorization.IsNotAuthorized,
+
             // Gated on AutoProvision: re-creating a queue the application never created is not Wolverine's
             // call. Without it the loop still reports EntityMissing and backs off, which is the visibility
             // half of the fix.

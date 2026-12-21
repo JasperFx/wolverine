@@ -74,10 +74,28 @@ maps the per-listener status to the overall health-check status:
 | Any `TooBusy` or `GloballyLatched` | `Degraded` |
 | All `Stopped` | `Unhealthy` (uses the registered failure status) |
 | No listeners match the configured filter | `Healthy` (with a note) |
+| Any listener, not stopped, that is not consuming <Badge type="tip" text="7.3" /> | `Degraded` |
+
+A listener's `ListeningStatus` is Wolverine's own orchestration state, and reads `Accepting` for a listener whose broker
+channel was closed, whose queue, subscription or stream is missing, or whose credentials were refused. Since 7.3 the
+listener check also reads each listener's connection state and receive loop status, and reports `Degraded` when a
+listener that is not stopped is `Disconnected` or `Reconnecting`, or its receive loop is `Faulted`, `EntityMissing` or
+`NotAuthorized`. That is how a reply queue or stream the broker refused shows up. The `unreachable` entry in
+`HealthCheckResult.Data` names each such listener and why, and says when it is a reply or system endpoint.
 
 Per-listener status counts and a URI-keyed map are surfaced through
 `HealthCheckResult.Data` so dashboards (CritterWatch, Grafana, etc.) can render
 detail without needing a second probe.
+
+### Refused permissions <Badge type="tip" text="7.3" />
+
+A polling listener whose credentials lack a permission (an IAM or queue policy refusal in Amazon SQS, a Redis ACL
+`NOPERM`, a missing grant in the PostgreSQL or SQL Server queue transports, an Azure Service Bus identity without
+Listen rights) cannot succeed until someone grants it. Before 7.3 such a listener logged an error and retried once a
+second for the life of the process. It now reports its receive loop as `NotAuthorized`, which the listener check above
+reports as `Degraded`, and waits 5 seconds before the next attempt, doubling up to 2 minutes, the same curve Kafka uses
+to rebuild a consumer after an authorization failure. It logs an error on the first refusal and a warning on every
+tenth after it, and goes back to normal as soon as a receive succeeds.
 
 ## Transport connections <Badge type="tip" text="7.0" />
 
@@ -96,6 +114,10 @@ The Amazon SQS check <Badge type="tip" text="7.2" /> calls `sqs:GetQueueAttribut
 preferring a queue the application listens to, so an IAM role scoped to the application's queues is enough. It falls
 back to the account-wide `sqs:ListQueues` only when the transport knows no queues. Before 7.2 it always called
 `ListQueues`, so a role without that permission reported a working transport as `Unhealthy`.
+
+Most transports check only their connection. Since 7.3 <Badge type="tip" text="7.3" />, a transport that reads
+`Healthy` is reported `Degraded` when one of its own listeners is not consuming, by the same rule as the listener check
+above, so a refused or missing reply queue shows up here too. GCP Pub/Sub reports its health since 7.3 as well.
 
 Each transport's status is in `HealthCheckResult.Data`, keyed by `{protocol}:{transport name}`. Since it fails
 before startup, put it on a readiness probe, not a liveness probe:

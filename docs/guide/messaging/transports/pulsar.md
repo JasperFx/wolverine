@@ -162,6 +162,13 @@ yourself. There's a working sample in [AspireWithPulsar](https://github.com/Jasp
 
 See [Aspire Integration](/guide/aspire) for the full picture.
 
+## Request/Reply <Badge type="tip" text="7.3" />
+
+Pulsar has no reply topic of its own. Replies to `InvokeAsync<T>()` go to the Pulsar listener marked
+`UseForReplies()`, or else the first Pulsar listener, and with no Pulsar listener at all `InvokeAsync<T>()` throws at
+once. Every node of the application shares that topic's subscription, so a reply can reach another node than the one waiting for it. With more than one node, listen for replies on a topic that only this node reads. See
+[Request/Reply Needs a Reply Endpoint](/guide/messaging/message-bus#request-reply-needs-a-reply-endpoint).
+
 ## Subscription Initial Position
 
 When a Wolverine listener creates a **brand-new** Pulsar subscription, you can control where that subscription

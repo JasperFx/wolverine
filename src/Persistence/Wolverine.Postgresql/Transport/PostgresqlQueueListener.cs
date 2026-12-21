@@ -746,9 +746,29 @@ WHERE {DatabaseConstants.Id} = ANY(?)
                 _cancellation.Token);
         }
 
-        _loop = new BackgroundReceiveLoop(Address, _logger, pollOnceAsync, _cancellation.Token, _pollingInterval);
+        _loop = new BackgroundReceiveLoop(Address, _logger, pollOnceAsync, _cancellation.Token, _pollingInterval)
+        {
+            // GH-6803: a permission refusal is not a blip worth retrying every polling interval
+            IsNotAuthorized = IsNotAuthorized
+        };
         _loop.Start();
         _scheduledTask = Task.Run(lookForScheduledMessagesAsync, _cancellation.Token);
+    }
+
+    /// <summary>
+    /// GH-6803. 42501 insufficient_privilege, or 28000/28P01 for a login PostgreSQL refused
+    /// </summary>
+    internal static bool IsNotAuthorized(Exception e)
+    {
+        for (var inner = e; inner != null; inner = inner.InnerException)
+        {
+            if (inner is PostgresException { SqlState: "42501" or "28000" or "28P01" })
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private async ValueTask releaseNotificationRegistrationAsync()

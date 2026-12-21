@@ -50,6 +50,12 @@ public class RedisStreamEndpoint : Endpoint<IRedisEnvelopeMapper, RedisEnvelopeM
     public string ScheduledMessagesKey => $"{StreamKey}:scheduled";
 
     /// <summary>
+    /// GH-6797. The per-node reply stream. Wolverine owns it, so it is created whether or not AutoProvision is on,
+    /// carries an expiry its listener refreshes, and is deleted when the node shuts down
+    /// </summary>
+    internal bool IsSystemReplyStream => Role == EndpointRole.System && IsUsedForReplies;
+
+    /// <summary>
     /// Hash of consecutive read failures per scheduled entry, keyed by the entry's own payload. Bounds how
     /// long an unreadable scheduled message can sit in the sorted set before being dead-lettered. See GH-3644.
     /// </summary>

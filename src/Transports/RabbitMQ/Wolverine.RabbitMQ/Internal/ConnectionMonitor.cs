@@ -79,6 +79,7 @@ internal class ConnectionMonitor : IAsyncDisposable, IConnectionMonitor
         connection.ConnectionBlockedAsync += connectionOnConnectionBlockedAsync;
         connection.CallbackExceptionAsync += connectionOnCallbackExceptionAsync;
         connection.RecoverySucceededAsync += connectionOnRecoverySucceededAsync;
+        connection.ConnectionRecoveryErrorAsync += connectionOnRecoveryErrorAsync;
 
         startCredentialRefresh(connection, authenticatedAt);
     }
@@ -158,6 +159,7 @@ internal class ConnectionMonitor : IAsyncDisposable, IConnectionMonitor
             connection.ConnectionBlockedAsync -= connectionOnConnectionBlockedAsync;
             connection.CallbackExceptionAsync -= connectionOnCallbackExceptionAsync;
             connection.RecoverySucceededAsync -= connectionOnRecoverySucceededAsync;
+            connection.ConnectionRecoveryErrorAsync -= connectionOnRecoveryErrorAsync;
 
             await connection.CloseAsync();
         }
@@ -189,8 +191,29 @@ internal class ConnectionMonitor : IAsyncDisposable, IConnectionMonitor
         }
     }
 
+    private int _recoveryErrors;
+
+    /// <summary>
+    /// GH-6802. The client retries a failed recovery on its own every NetworkRecoveryInterval, and said nothing through
+    /// Wolverine when one failed, so a connection that never came back (every listener or sender on it dead) left no
+    /// trace in the application's log. The first failures and every tenth after that are logged
+    /// </summary>
+    private Task connectionOnRecoveryErrorAsync(object sender, ConnectionRecoveryErrorEventArgs e)
+    {
+        var count = Interlocked.Increment(ref _recoveryErrors);
+        if (count <= 2 || count % 10 == 0)
+        {
+            _logger.LogError(e.Exception,
+                "Rabbit MQ could not recover the {Role} connection (failure {Count}); the client retries on its own",
+                Role, count);
+        }
+
+        return Task.CompletedTask;
+    }
+
     private async Task connectionOnRecoverySucceededAsync(object sender, AsyncEventArgs @event)
     {
+        Interlocked.Exchange(ref _recoveryErrors, 0);
         IsConnected = true;
         _transport.RecordReconnection();
 

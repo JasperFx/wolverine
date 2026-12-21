@@ -445,6 +445,9 @@ using var host = await Host.CreateDefaultBuilder()
 
 ::: tip
 Unlike Azure Service Bus and RabbitMQ where system queues are enabled by default, SQS system queues require explicit opt-in via `EnableSystemQueues()`. This is because creating SQS queues requires IAM permissions that your application may not have.
+
+In the `Serverless` and `ServerlessWithOutbox` durability modes, which run no listeners, the response queue is never
+created even with `EnableSystemQueues()`, so a cold start no longer leaves a queue behind for the orphan clean-up. <Badge type="tip" text="7.3" />
 :::
 
 System queues are automatically cleaned up when your application shuts down. Wolverine also tags each system queue with a `wolverine:last-active` timestamp and runs a background keep-alive timer. On startup, Wolverine scans for orphaned system queues (from crashed nodes) with the `wolverine-response-` or `wolverine-control-` prefix and deletes any that have been inactive for more than 5 minutes.
