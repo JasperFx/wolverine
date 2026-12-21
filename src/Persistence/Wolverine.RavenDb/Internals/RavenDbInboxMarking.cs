@@ -3,6 +3,9 @@ using JasperFx.CodeGeneration.Frames;
 using JasperFx.CodeGeneration.Model;
 using JasperFx.Core.Reflection;
 using Raven.Client.Documents.Session;
+using Raven.Client.Exceptions.Documents.Patching;
+using Wolverine.Persistence;
+using Wolverine.Persistence.Durability;
 using Wolverine.Runtime;
 
 namespace Wolverine.RavenDb.Internals;
@@ -13,6 +16,34 @@ namespace Wolverine.RavenDb.Internals;
 /// </summary>
 public static class RavenDbInboxMarking
 {
+    /// <summary>
+    /// GH-6829. What the inbox mark's patch script throws when another execution already marked the envelope Handled
+    /// </summary>
+    public const string HandledElsewhereMarker = "Wolverine.RavenDb:envelope-handled-elsewhere";
+
+    /// <summary>
+    /// GH-6829. The commit of a handler's or saga's session. When the inbox mark it carries finds the envelope already
+    /// Handled by another execution, RavenDB refuses the whole batch, so the handler's work is rolled back, and the
+    /// message is discarded as the duplicate it is: the same as PostgreSQL's handled-elsewhere fence (GH-5423). Code
+    /// generated before 7.3 saves the session directly; the batch is still refused, but the message is retried and
+    /// dead-lettered rather than discarded
+    /// </summary>
+    public static async Task SaveChangesAsync(IAsyncDocumentSession session, MessageContext context,
+        CancellationToken cancellation)
+    {
+        try
+        {
+            await session.SaveChangesAsync(cancellation).ConfigureAwait(false);
+        }
+        catch (JavaScriptException e) when (context.Envelope != null &&
+                                             e.Message.Contains(HandledElsewhereMarker, StringComparison.Ordinal))
+        {
+            throw new DuplicateIncomingEnvelopeException(context.Envelope);
+        }
+
+        AfterCommit(context);
+    }
+
     /// <summary>
     /// Put the mark of the incoming envelope into <paramref name="session" /> when it is the session enlisted in the
     /// message context's outbox. Anything else is left for DurableReceiver to mark after the handler completes
@@ -39,7 +70,7 @@ public static class RavenDbInboxMarking
 }
 
 /// <summary>
-/// GH-6824. Ahead of the chain's <see cref="SaveChangesCall" />, outside the try block an <c>OnCommitFailed</c>
+/// GH-6824. Ahead of the chain's <see cref="SaveChangesFrame" />, outside the try block an <c>OnCommitFailed</c>
 /// method wraps around that call
 /// </summary>
 internal class QueueInboxMarkFrame : SyncFrame
@@ -101,14 +132,51 @@ internal class SagaSaveChangesFrame : AsyncFrame
         }
 
         writer.WriteComment("Commit all pending changes");
-        writer.Write(
-            $"await {_session!.Usage}.{nameof(IAsyncDocumentSession.SaveChangesAsync)}({_cancellation!.Usage}).ConfigureAwait(false);");
-
-        if (_context != null)
-        {
-            writer.Write($"{marking}.{nameof(RavenDbInboxMarking.AfterCommit)}({_context.Usage});");
-        }
+        SaveChangesFrame.WriteSave(writer, _session!, _context, _cancellation!);
 
         Next?.GenerateCode(method, writer);
+    }
+}
+
+/// <summary>
+/// GH-6829. The commit of a handler's session, through <see cref="RavenDbInboxMarking.SaveChangesAsync" /> so a refused
+/// inbox mark discards the message instead of failing it
+/// </summary>
+internal sealed class SaveChangesFrame : AsyncFrame, ICommitFrame
+{
+    private Variable? _cancellation;
+    private Variable? _context;
+    private Variable? _session;
+
+    public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
+    {
+        _session = chain.FindVariable(typeof(IAsyncDocumentSession));
+        yield return _session;
+
+        _cancellation = chain.FindVariable(typeof(CancellationToken));
+        yield return _cancellation;
+
+        _context = chain.TryFindVariable(typeof(MessageContext), VariableSource.NotServices);
+        if (_context != null) yield return _context;
+    }
+
+    public override void GenerateCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment("Commit any outstanding RavenDb changes");
+        WriteSave(writer, _session!, _context, _cancellation!);
+        Next?.GenerateCode(method, writer);
+    }
+
+    internal static void WriteSave(ISourceWriter writer, Variable session, Variable? context, Variable cancellation)
+    {
+        if (context == null)
+        {
+            writer.Write(
+                $"await {session.Usage}.{nameof(IAsyncDocumentSession.SaveChangesAsync)}({cancellation.Usage}).ConfigureAwait(false);");
+            return;
+        }
+
+        writer.Write(
+            $"await {typeof(RavenDbInboxMarking).FullNameInCode()}.{nameof(RavenDbInboxMarking.SaveChangesAsync)}({session.Usage}, {context.Usage}, {cancellation.Usage}).ConfigureAwait(false);");
     }
 }

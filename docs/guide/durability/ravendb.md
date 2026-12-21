@@ -95,14 +95,19 @@ of the handler commits all of this together, or none of it:
 Moving a message to dead letter storage (and its fault messages), replaying a dead letter, and claiming a page of
 envelopes in recovery are one session each, too.
 
+The mark also works as a fence <Badge type="tip" text="7.3" />. If a node stalls in the middle of a handler while its
+message is recovered and handled by another node, the stale node's save finds the message already `Handled`, and
+RavenDB refuses the whole save, so none of that handler's work is committed a second time. Wolverine then discards the
+message as a duplicate, just like it does on PostgreSQL. A handler with `Eager` idempotency isn't fenced off by its
+own `Handled` document. Handler code you generated ahead of time with an earlier version doesn't carry the mark in its
+save at all, so it gets neither the single save nor the fence until you regenerate it with `codegen write`.
+
 Where RavenDB does not match PostgreSQL:
 
 * **Two copies of one message at the same moment, with `Eager` idempotency.** RavenDB has no row lock to hold while
   the handler runs, so both copies can run the handler, but only one of them can commit. The other fails with a
   `ConcurrencyException`, and its retry is discarded as a duplicate. Anything your handler does outside of the session,
   like calling a web service, can happen twice.
-* **A node that stalls in the middle of a handler** while its message is recovered and handled by another node. On
-  PostgreSQL the stale node's commit is refused. On RavenDB it commits, so that handler's work happens twice.
 * **Logical deduplication with `[Deduplicated]`** isn't supported, and a handler that asks for it fails at startup.
 * **Multi-tenancy.** There's one RavenDB message store, not one per tenant.
 * **`[Idempotent]` or `AutoApplyIdempotencyOnNonTransactionalHandlers()` on a handler without the transactional
