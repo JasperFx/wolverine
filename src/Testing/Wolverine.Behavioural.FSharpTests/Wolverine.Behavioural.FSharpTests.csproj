@@ -17,6 +17,7 @@
     <ItemGroup>
         <PackageReference Include="Microsoft.NET.Test.Sdk" />
         <PackageReference Include="Shouldly" />
+        <PackageReference Include="Alba" />
         <PackageReference Include="xunit.v3" />
         <PackageReference Include="xunit.runner.visualstudio">
             <PrivateAssets>all</PrivateAssets>
@@ -27,6 +28,8 @@
 
     <ItemGroup>
         <ProjectReference Include="..\Wolverine.Behavioural.FSharpApp\Wolverine.Behavioural.FSharpApp.fsproj" />
+        <!-- GH-6753: F# endpoints whose middleware stops the request, run under TypeLoadMode.Static -->
+        <ProjectReference Include="..\Wolverine.Behavioural.FSharpHttpApp\Wolverine.Behavioural.FSharpHttpApp.fsproj" />
     </ItemGroup>
 
 </Project>

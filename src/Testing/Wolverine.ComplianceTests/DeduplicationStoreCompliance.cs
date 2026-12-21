@@ -853,4 +853,181 @@ public abstract class DeduplicationStoreCompliance : IAsyncLifetime
         (await store.TryClaimAsync("pre-migration", Guid.NewGuid(), anHourFromNow, TestContext.Current.CancellationToken))
             .ShouldBeFalse();
     }
+
+    // ---------------------------------------------------------------------------------------------
+    // GH-6809 -- a claim held on a lease, taken over once it expires, extended on success
+    // ---------------------------------------------------------------------------------------------
+
+    private static ILeasedDeduplicationStore leasedStoreFor(IHost host)
+        => storeFor(host).ShouldBeAssignableTo<ILeasedDeduplicationStore>()!;
+
+    /// <summary>
+    /// GH-6809. A gRPC call claims its key on a lease. While the lease runs, the call may still be working, so a retry
+    /// with the same key is refused, through the leased claim and the plain one alike.
+    /// </summary>
+    [Theory]
+    [InlineData(MessageDeduplicationMode.CompareByHash)]
+    [InlineData(MessageDeduplicationMode.CompareByString)]
+    public async Task a_claim_is_refused_while_another_claims_lease_runs(MessageDeduplicationMode mode)
+    {
+        var host = await startHostAsync(mode);
+        var store = leasedStoreFor(host);
+        var now = DateTimeOffset.UtcNow;
+
+        (await store.TryClaimWithLeaseAsync("leased", now.AddMinutes(1), now, TestContext.Current.CancellationToken))
+            .ShouldBeTrue();
+
+        (await store.TryClaimWithLeaseAsync("leased", now.AddSeconds(30).AddMinutes(1), now.AddSeconds(30),
+            TestContext.Current.CancellationToken)).ShouldBeFalse("the first call's lease has not run out");
+
+        (await storeFor(host).TryClaimAsync("leased", anHourFromNow, TestContext.Current.CancellationToken))
+            .ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// GH-6809, the defect. A process killed mid-call never releases its claim. With a lease, the next call with the
+    /// same key after the lease runs out takes the stranded claim over, instead of being refused for the whole window.
+    /// </summary>
+    [Theory]
+    [InlineData(MessageDeduplicationMode.CompareByHash)]
+    [InlineData(MessageDeduplicationMode.CompareByString)]
+    public async Task a_claim_whose_lease_ran_out_is_taken_over(MessageDeduplicationMode mode)
+    {
+        var store = leasedStoreFor(await startHostAsync(mode));
+        var killedAt = DateTimeOffset.UtcNow;
+
+        // The call that took this claim died, so nothing ever extends or releases it
+        (await store.TryClaimWithLeaseAsync("stranded", killedAt.AddMinutes(1), killedAt,
+            TestContext.Current.CancellationToken)).ShouldBeTrue();
+
+        var retriedAt = killedAt.AddMinutes(2);
+        (await store.TryClaimWithLeaseAsync("stranded", retriedAt.AddMinutes(1), retriedAt,
+            TestContext.Current.CancellationToken)).ShouldBeTrue("the dead call's lease ran out a minute ago");
+
+        // And the retry now holds the claim on its own lease
+        (await store.TryClaimWithLeaseAsync("stranded", retriedAt.AddMinutes(1), retriedAt.AddSeconds(1),
+            TestContext.Current.CancellationToken)).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// GH-6809. A call that succeeded extends its claim to the whole window, so a retry after the lease would have run
+    /// out is still refused.
+    /// </summary>
+    [Theory]
+    [InlineData(MessageDeduplicationMode.CompareByHash)]
+    [InlineData(MessageDeduplicationMode.CompareByString)]
+    public async Task an_extended_claim_holds_for_the_whole_window(MessageDeduplicationMode mode)
+    {
+        var host = await startHostAsync(mode);
+        var store = leasedStoreFor(host);
+        var now = DateTimeOffset.UtcNow;
+
+        await store.TryClaimWithLeaseAsync("succeeded", now.AddMinutes(1), now, TestContext.Current.CancellationToken);
+
+        (await store.ExtendClaimAsync("succeeded", now.AddHours(1), TestContext.Current.CancellationToken))
+            .ShouldBeTrue();
+
+        var afterTheLease = now.AddMinutes(5);
+        (await store.TryClaimWithLeaseAsync("succeeded", afterTheLease.AddMinutes(1), afterTheLease,
+            TestContext.Current.CancellationToken)).ShouldBeFalse("the claim was extended to the window");
+
+        // Nor does the reaper take it out from under the window
+        (await storeFor(host).DeleteExpiredAsync(afterTheLease, TestContext.Current.CancellationToken)).ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData(MessageDeduplicationMode.CompareByHash)]
+    [InlineData(MessageDeduplicationMode.CompareByString)]
+    public async Task extending_an_id_nobody_claimed_reports_false(MessageDeduplicationMode mode)
+    {
+        var host = await startHostAsync(mode);
+
+        (await leasedStoreFor(host).ExtendClaimAsync("never-claimed", anHourFromNow,
+            TestContext.Current.CancellationToken)).ShouldBeFalse();
+
+        // And extending wrote nothing
+        (await storeFor(host).TryClaimAsync("never-claimed", anHourFromNow, TestContext.Current.CancellationToken))
+            .ShouldBeTrue();
+    }
+
+    /// <summary>
+    /// GH-6809. A claim for the whole window that has not expired is never taken over by a leased claim: only an
+    /// expired claim is.
+    /// </summary>
+    [Theory]
+    [InlineData(MessageDeduplicationMode.CompareByHash)]
+    [InlineData(MessageDeduplicationMode.CompareByString)]
+    public async Task an_unexpired_claim_for_the_window_is_not_taken_over(MessageDeduplicationMode mode)
+    {
+        var host = await startHostAsync(mode);
+        var now = DateTimeOffset.UtcNow;
+
+        (await storeFor(host).TryClaimAsync("windowed", now.AddHours(1), TestContext.Current.CancellationToken))
+            .ShouldBeTrue();
+
+        (await leasedStoreFor(host).TryClaimWithLeaseAsync("windowed", now.AddMinutes(1), now,
+            TestContext.Current.CancellationToken)).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// GH-6809. A call that failed releases its leased claim, as it did its claim for the window, so a retry runs at
+    /// once rather than after the lease.
+    /// </summary>
+    [Theory]
+    [InlineData(MessageDeduplicationMode.CompareByHash)]
+    [InlineData(MessageDeduplicationMode.CompareByString)]
+    public async Task releasing_a_leased_claim_frees_the_id_at_once(MessageDeduplicationMode mode)
+    {
+        var host = await startHostAsync(mode);
+        var store = leasedStoreFor(host);
+        var now = DateTimeOffset.UtcNow;
+
+        await store.TryClaimWithLeaseAsync("failed", now.AddMinutes(1), now, TestContext.Current.CancellationToken);
+        await storeFor(host).ReleaseAsync("failed", TestContext.Current.CancellationToken);
+
+        (await store.TryClaimWithLeaseAsync("failed", now.AddMinutes(1), now, TestContext.Current.CancellationToken))
+            .ShouldBeTrue();
+    }
+
+    /// <summary>
+    /// GH-6809. The race taking over must not open: twenty retries arrive for the same expired claim at once, and
+    /// exactly one of them takes it over. A SELECT-then-UPDATE would let several through.
+    /// </summary>
+    [Theory]
+    [InlineData(MessageDeduplicationMode.CompareByHash)]
+    [InlineData(MessageDeduplicationMode.CompareByString)]
+    public async Task concurrent_take_overs_of_one_expired_claim_produce_exactly_one_winner(
+        MessageDeduplicationMode mode)
+    {
+        var store = leasedStoreFor(await startHostAsync(mode));
+        var killedAt = DateTimeOffset.UtcNow;
+
+        await store.TryClaimWithLeaseAsync("contended-lease", killedAt.AddMinutes(1), killedAt,
+            TestContext.Current.CancellationToken);
+
+        var retriedAt = killedAt.AddMinutes(2);
+        var results = await Task.WhenAll(Enumerable.Range(0, 20)
+            .Select(_ => store.TryClaimWithLeaseAsync("contended-lease", retriedAt.AddMinutes(1), retriedAt,
+                TestContext.Current.CancellationToken)));
+
+        results.Count(x => x).ShouldBe(1);
+    }
+
+    /// <summary>
+    /// GH-6809. Twenty first calls with one fresh key at once: still one winner, as for the plain claim.
+    /// </summary>
+    [Theory]
+    [InlineData(MessageDeduplicationMode.CompareByHash)]
+    [InlineData(MessageDeduplicationMode.CompareByString)]
+    public async Task concurrent_leased_claims_of_a_fresh_id_produce_exactly_one_winner(MessageDeduplicationMode mode)
+    {
+        var store = leasedStoreFor(await startHostAsync(mode));
+        var now = DateTimeOffset.UtcNow;
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 20)
+            .Select(_ => store.TryClaimWithLeaseAsync("fresh-lease", now.AddMinutes(1), now,
+                TestContext.Current.CancellationToken)));
+
+        results.Count(x => x).ShouldBe(1);
+    }
 }

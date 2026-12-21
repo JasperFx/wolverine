@@ -16,6 +16,9 @@ public static class RavenDbOutboxFlushing
     /// </summary>
     public static Task FlushOutgoingMessagesAsync(MessageContext context)
     {
+        // GH-6824: the session that carried the inbox mark was saved, so the envelope is Handled
+        RavenDbInboxMarking.AfterCommit(context);
+
         // GH-5886: the flush after the chain's own commit, so it sends everything enqueued since an earlier flush.
         // Under ServerlessWithOutbox it sends inline
         return context.FlushOutgoingMessagesFromPipelineAsync();

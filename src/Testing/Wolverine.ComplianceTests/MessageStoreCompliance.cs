@@ -46,7 +46,14 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
     /// cannot migrate from (IdAndDestination's wider inbox key, with rows sharing an id) cleans up here.
     /// </summary>
     protected virtual Task afterHostDisposedAsync() => Task.CompletedTask;
-    
+
+    /// <summary>
+    /// GH-6754 / GH-6755. The batched mark-as-handled and claim tests of GH-6780 to GH-6783 only use the store's own
+    /// <see cref="IMessageStore"/> API, so a document store can run them too. On by default for the relational stores
+    /// they were written for; RavenDB and CosmosDB turn them on.
+    /// </summary>
+    protected virtual bool runsInboxBatchCompliance => thePersistence is IMessageDatabase;
+
     [Fact]
     public async Task get_counts()
     {
@@ -623,7 +630,7 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
     [Fact]
     public virtual async Task marking_a_batch_as_handled_marks_each_row_and_nothing_else()
     {
-        if (thePersistence is not IMessageDatabase) return;
+        if (!runsInboxBatchCompliance) return;
 
         var batch = Enumerable.Range(0, 5).Select(_ => ObjectMother.Envelope()).ToList();
         var untouched = ObjectMother.Envelope();
@@ -655,7 +662,7 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
     [Fact]
     public virtual async Task marking_as_handled_always_sets_keep_until()
     {
-        if (thePersistence is not IMessageDatabase) return;
+        if (!runsInboxBatchCompliance) return;
 
         var single = ObjectMother.Envelope();
         var batched1 = ObjectMother.Envelope();
@@ -685,7 +692,7 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
     [Fact]
     public virtual async Task a_batched_mark_leaves_a_row_already_handled_alone()
     {
-        if (thePersistence is not IMessageDatabase) return;
+        if (!runsInboxBatchCompliance) return;
 
         var first = ObjectMother.Envelope();
         var second = ObjectMother.Envelope();
@@ -724,7 +731,7 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
     [Fact]
     public virtual async Task a_batch_with_two_destinations_marks_every_row()
     {
-        if (thePersistence is not IMessageDatabase) return;
+        if (!runsInboxBatchCompliance) return;
 
         var other = new Uri("stub://other-destination");
         var here = Enumerable.Range(0, 3).Select(_ => ObjectMother.Envelope()).ToList();
@@ -761,7 +768,7 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
     [Fact]
     public virtual async Task a_batch_larger_than_one_statement_is_marked_in_full()
     {
-        if (thePersistence is not IMessageDatabase) return;
+        if (!runsInboxBatchCompliance) return;
 
         var batch = Enumerable.Range(0, 1001).Select(_ => ObjectMother.Envelope()).ToList();
         await thePersistence.Inbox.StoreIncomingAsync(batch);
@@ -781,7 +788,7 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
     [Fact]
     public virtual async Task reassigning_one_destinations_copy_leaves_the_other_copy_alone()
     {
-        if (thePersistence is not IMessageDatabase) return;
+        if (!runsInboxBatchCompliance) return;
         if (identityStyle() != MessageIdentity.IdAndDestination) return;
 
         // This host's own node, which the durability agent's orphan sweep leaves alone (GH-5711)
@@ -812,7 +819,7 @@ public abstract class MessageStoreCompliance : IAsyncLifetime
     [Fact]
     public virtual async Task a_claim_returns_only_the_rows_it_won()
     {
-        if (thePersistence is not IMessageDatabase) return;
+        if (!runsInboxBatchCompliance) return;
 
         var destination = UnlistenedInboxDestination();
         var other = new Uri("stub://claim-other");

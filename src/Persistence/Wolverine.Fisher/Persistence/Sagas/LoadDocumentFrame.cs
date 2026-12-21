@@ -26,8 +26,11 @@ internal class LoadDocumentFrame : AsyncFrame, Wolverine.Fisher.Codegen.IBatchab
         // Detect StronglyTypedId but do NOT create MemberAccessVariable here
         // (that would introduce a circular dependency in the variable resolution graph).
         // Instead, record the property name and unwrap at code generation time.
+        // GH-6747: a raw DateOnly id is a scalar too, loaded through LoadAsync<T>(object). It is no single-value
+        // wrapper, so ValueTypeInfo refused it and code generation threw
         if (sagaId.VariableType != typeof(Guid) && sagaId.VariableType != typeof(string) &&
-            sagaId.VariableType != typeof(int) && sagaId.VariableType != typeof(long))
+            sagaId.VariableType != typeof(int) && sagaId.VariableType != typeof(long) &&
+            sagaId.VariableType != typeof(DateOnly))
         {
             var valueType = ValueTypeInfo.ForType(sagaId.VariableType);
             if (valueType != null)
@@ -48,7 +51,8 @@ internal class LoadDocumentFrame : AsyncFrame, Wolverine.Fisher.Codegen.IBatchab
     /// <summary>
     ///     GH-6729. Whether this load can join a batched query: Fisher's batched <c>Load&lt;T&gt;</c> takes a
     ///     <c>Guid</c>, <c>string</c>, <c>int</c> or <c>long</c>, so an id of another type (a nullable one, say) stays a
-    ///     standalone <c>LoadAsync</c>, and so does an actor, whose copy in memory comes first.
+    ///     standalone <c>LoadAsync</c>, and so does an actor, whose copy in memory comes first. GH-6747: a <c>DateOnly</c>
+    ///     id stays standalone as well until the Fisher release with DateOnly identities adds a batched overload for it.
     /// </summary>
     public bool CanBatch => !InMemoryActor && _batchableIdTypes.Contains(rawIdType);
 

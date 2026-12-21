@@ -23,6 +23,12 @@ public class CosmosDbOutbox : MessageContext, ICosmosDbOutbox
     /// <param name="cancellation"></param>
     public async Task SaveChangesAsync(CancellationToken cancellation = default)
     {
+        // GH-6826: the outgoing and scheduled envelopes are written now, not as they were published
+        if (Transaction is CosmosDbEnvelopeTransaction transaction)
+        {
+            await transaction.CommitAsync(cancellation);
+        }
+
         // An explicit flush from user code, so MultiFlushMode governs it (GH-5886)
         await FlushOutgoingMessagesAsync();
     }

@@ -29,7 +29,7 @@ namespace Wolverine.Grpc;
 ///     </list>
 /// </summary>
 public partial class CodeFirstGrpcServiceChain : Chain<CodeFirstGrpcServiceChain, ModifyCodeFirstGrpcServiceChainAttribute>,
-    ICodeFile
+    ICodeFile, IHasEntryPointMethods
 {
     private static readonly PropertyInfo CallContextCancellationTokenProperty =
         typeof(CallContext).GetProperty(nameof(CallContext.CancellationToken))!;
@@ -87,6 +87,10 @@ public partial class CodeFirstGrpcServiceChain : Chain<CodeFirstGrpcServiceChain
 
     private static readonly HashSet<string> HandlerMethodNames =
         new(StringComparer.Ordinal) { "Handle", "HandleAsync", "Consume", "ConsumeAsync" };
+
+    // GH-6776 / GH-6790. The middleware hooks come off the handler classes, so the entry points to keep out are their
+    // message handlers: a [WolverineHandler] method named Validate or Load is a handler, not a before hook
+    bool IHasEntryPointMethods.IsEntryPoint(MethodInfo method) => method.HasAttribute<WolverineHandlerAttribute>();
 
     /// <summary>
     ///     GH-3935: the owning graph, for the <see cref="IServiceContainer"/> and

@@ -27,7 +27,9 @@ public class RavenDbPersistenceFrameProvider : IPersistenceFrameProvider
 
             if (chain is not SagaChain)
             {
-                chain.Postprocessors.Add(new SaveChangesCall());
+                // GH-6824: the incoming envelope is marked Handled in the same save as the handler's work
+                chain.Postprocessors.Add(new QueueInboxMarkFrame());
+                chain.Postprocessors.Add(new SaveChangesFrame());
                 chain.Postprocessors.Add(RavenDbOutboxFlushing.BuildFrame());
             }
         }
@@ -128,9 +130,8 @@ public class RavenDbPersistenceFrameProvider : IPersistenceFrameProvider
 
     public Frame CommitUnitOfWorkFrame(Variable saga, IServiceContainer container)
     {
-        var call = MethodCall.For<IAsyncDocumentSession>(x => x.SaveChangesAsync(default));
-        call.CommentText = "Commit all pending changes";
-        return call;
+        // GH-6824: the incoming envelope is marked Handled in the same save as the saga
+        return new SagaSaveChangesFrame();
     }
 
     public Frame DetermineUpdateFrame(Variable saga, IServiceContainer container)
@@ -171,15 +172,6 @@ public class RavenDbPersistenceFrameProvider : IPersistenceFrameProvider
         call.Arguments[1] = action;
 
         return call;
-    }
-}
-
-internal sealed class SaveChangesCall : MethodCall, ICommitFrame
-{
-    public SaveChangesCall() : base(typeof(IAsyncDocumentSession),
-        ReflectionHelper.GetMethod<IAsyncDocumentSession>(x => x.SaveChangesAsync(default))!)
-    {
-        CommentText = "Commit any outstanding RavenDb changes";
     }
 }
 

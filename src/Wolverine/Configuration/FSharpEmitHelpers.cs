@@ -43,6 +43,41 @@ internal static class FSharpEmitHelpers
     }
 
     /// <summary>
+    ///     GH-6753. The F# form of a C# <c>if (cond) { &lt;abort statements&gt;; return; } &lt;next&gt;</c>, where the
+    ///     abort branch does work first -- writing a ProblemDetails response, logging the problems -- rather than
+    ///     falling through to a no-op. F# has no early <c>return</c>: a <c>return ()</c> inside a <c>task { }</c> does not
+    ///     leave it, and the rest of the chain would still run. So the rest of the chain goes in the <c>else</c>.
+    /// </summary>
+    public static void WriteAbortGuardAfter(ISourceWriter writer, GeneratedMethod method, string conditionExpression,
+        IEnumerable<string> abortStatements, Frame? next)
+    {
+        writer.Write($"BLOCK:if {conditionExpression} then");
+        foreach (var statement in abortStatements)
+        {
+            writer.Write(statement);
+        }
+
+        if (method.AsyncMode == AsyncMode.ReturnFromLastNode)
+        {
+            writer.Write(AbortExpression(method));
+        }
+
+        writer.FinishBlock();
+
+        writer.Write("BLOCK:else");
+        if (next != null)
+        {
+            next.GenerateFSharpCode(method, writer);
+        }
+        else
+        {
+            writer.Write(AbortExpression(method));
+        }
+
+        writer.FinishBlock();
+    }
+
+    /// <summary>
     ///     The expression a branch yields when it does NOT continue the chain (abort / no-op). In a
     ///     <c>task { }</c> body (AsyncMode.AsyncTask) or a synchronous-Task method (AsyncMode.None, where
     ///     the machinery appends a trailing <c>Task.CompletedTask</c>) that's just <c>()</c>. But when the

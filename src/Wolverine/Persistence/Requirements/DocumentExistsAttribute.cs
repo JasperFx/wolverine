@@ -105,6 +105,89 @@ public class DocumentDoesNotExistAttribute<TDoc> : ModifyChainAttribute, IDocume
 }
 
 /// <summary>
+///     GH-6753. The non-generic form of <see cref="DocumentExistsAttribute{TDoc}" />, taking the document type as an
+///     argument: <c>[DocumentExists(typeof(User))]</c>. Behaves exactly like the generic attribute. Use it where a
+///     generic attribute cannot be applied, as in F# (<c>[&lt;DocumentExists(typeof&lt;User&gt;)&gt;]</c>).
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
+public class DocumentExistsAttribute : ModifyChainAttribute, IDocumentExistenceAttribute
+{
+    private readonly string? _argumentName;
+
+    public DocumentExistsAttribute(Type documentType)
+    {
+        DocumentType = DocumentExistence.AssertReferenceType(documentType, nameof(documentType));
+    }
+
+    public DocumentExistsAttribute(Type documentType, string argumentName) : this(documentType)
+    {
+        _argumentName = argumentName;
+    }
+
+    /// <summary>
+    ///     The document type that must exist
+    /// </summary>
+    public Type DocumentType { get; }
+
+    public override void Modify(IChain chain, GenerationRules rules, IServiceContainer container)
+    {
+        var provider = DocumentStoreResolution.Resolve(chain, rules, container, DocumentType, "[DocumentExists]");
+        DocumentExistenceRequirement.Apply(chain, container, provider, provider.SessionTypes, DocumentType,
+            _argumentName, mustExist: true);
+    }
+}
+
+/// <summary>
+///     GH-6753. The non-generic form of <see cref="DocumentDoesNotExistAttribute{TDoc}" />, taking the document type
+///     as an argument: <c>[DocumentDoesNotExist(typeof(User))]</c>. Behaves exactly like the generic attribute. Use it
+///     where a generic attribute cannot be applied, as in F#.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
+public class DocumentDoesNotExistAttribute : ModifyChainAttribute, IDocumentExistenceAttribute
+{
+    private readonly string? _argumentName;
+
+    public DocumentDoesNotExistAttribute(Type documentType)
+    {
+        DocumentType = DocumentExistence.AssertReferenceType(documentType, nameof(documentType));
+    }
+
+    public DocumentDoesNotExistAttribute(Type documentType, string argumentName) : this(documentType)
+    {
+        _argumentName = argumentName;
+    }
+
+    /// <summary>
+    ///     The document type that must not exist
+    /// </summary>
+    public Type DocumentType { get; }
+
+    public override void Modify(IChain chain, GenerationRules rules, IServiceContainer container)
+    {
+        var provider = DocumentStoreResolution.Resolve(chain, rules, container, DocumentType, "[DocumentDoesNotExist]");
+        DocumentExistenceRequirement.Apply(chain, container, provider, provider.SessionTypes, DocumentType,
+            _argumentName, mustExist: false);
+    }
+}
+
+internal static class DocumentExistence
+{
+    // The generic attributes constrain TDoc to a class. The Type-taking forms check the same thing at construction
+    public static Type AssertReferenceType(Type documentType, string parameterName)
+    {
+        ArgumentNullException.ThrowIfNull(documentType, parameterName);
+        if (documentType.IsValueType)
+        {
+            throw new ArgumentException(
+                $"The document type must be a reference type, but {documentType.FullNameInCode()} is a value type",
+                parameterName);
+        }
+
+        return documentType;
+    }
+}
+
+/// <summary>
 ///     GH-5514: finds the document store integration a store-agnostic attribute should act through.
 /// </summary>
 internal static class DocumentStoreResolution

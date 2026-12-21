@@ -3,6 +3,7 @@ using DurabilityChaosRig;
 // driver [chaosSeconds] [workers] [seed]  -- runs a whole chaos round and checks the ledger
 // worker / producer                       -- the child processes the driver starts
 // report                                  -- re-reads the ledger of the last run
+// recover                                 -- GH-6779 / GH-6789: times durable recovery of a seeded backlog, see README.md
 // The scenario comes from the environment; see README.md
 var role = args.Length > 0 ? args[0] : "driver";
 
@@ -15,6 +16,9 @@ switch (role)
     case "producer":
         await Node.RunProducerAsync();
         return 0;
+
+    case "recover":
+        return await RecoveryBench.RunAsync();
 
     case "report":
         Console.WriteLine(await Report.ReadAsync());

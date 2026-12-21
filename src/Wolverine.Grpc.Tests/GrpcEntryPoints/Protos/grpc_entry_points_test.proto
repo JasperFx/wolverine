@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+option csharp_namespace = "Wolverine.Grpc.Tests.GrpcEntryPoints.Generated";
+
+package wolverine.grpc.tests.entry_points;
+
+// Test-only service for GH-6776: RPCs whose names are middleware conventions. They are RPCs,
+// never before/after middleware of the service.
+service EntryPointsTest {
+  rpc Authorize (EntryPointRequest) returns (EntryPointReply);
+  rpc Validate (EntryPointRequest) returns (EntryPointReply);
+  rpc Load (EntryPointRequest) returns (EntryPointReply);
+  rpc After (EntryPointRequest) returns (EntryPointReply);
+}
+
+message EntryPointRequest {
+  string name = 1;
+}
+
+message EntryPointReply {
+  string message = 1;
+}

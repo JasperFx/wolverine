@@ -14,10 +14,6 @@ namespace Wolverine.Middleware;
 /// Catch blocks are ordered by exception type specificity (most derived first).
 /// Finally blocks execute cleanup code regardless of exceptions.
 /// </summary>
-[FSharpEmit(Skip = true,
-    Reason = "Imperatively rewires child frames' Next pointers and renders multiple inheritance-ordered " +
-             "catch blocks; porting to F#'s try/with-as-an-expression model is deferred past Phase A. " +
-             "Unreachable in a minimal in-process F# handler chain.")]
 public class TryCatchFinallyFrame : Frame
 {
     private readonly List<CatchBlock> _catchBlocks = [];
@@ -165,6 +161,94 @@ public class TryCatchFinallyFrame : Frame
             _finallyBlocks[0].GenerateCode(method, writer);
 
             writer.FinishBlock();
+        }
+    }
+
+    /// <summary>
+    ///     GH-6753. Every OnException method reaches this frame, on message handlers and HTTP endpoints alike. In F#
+    ///     the catch clauses are the arms of one try/with, tried in the same order, and a try/finally goes around it.
+    ///     An exception no arm matches is rethrown, just as C# leaves it to propagate.
+    /// </summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        var hasFinally = _finallyBlocks.Count > 0;
+        if (hasFinally)
+        {
+            writer.Write("BLOCK:try");
+        }
+
+        if (_catchBlocks.Count > 0)
+        {
+            writer.Write("BLOCK:try");
+            writeNext(method, writer, Next);
+            writer.FinishBlock();
+
+            writer.Write("BLOCK:with");
+            foreach (var catchBlock in _catchBlocks)
+            {
+                var exceptionVarName = catchBlock.ExceptionVariable.Usage;
+                var whenClause = catchBlock.Filter == null
+                    ? string.Empty
+                    : $" when {catchBlock.Filter.DeclaringType!.FSharpName()}.{catchBlock.Filter.Name}({exceptionVarName})";
+                writer.Write($"BLOCK:| :? {catchBlock.ExceptionType.FSharpName()} as {exceptionVarName}{whenClause} ->");
+
+                if (catchBlock.Frames.Length > 1)
+                {
+                    for (var i = 0; i < catchBlock.Frames.Length - 1; i++)
+                    {
+                        catchBlock.Frames[i].Next = catchBlock.Frames[i + 1];
+                    }
+                }
+
+                if (catchBlock.Frames.Length > 0)
+                {
+                    catchBlock.Frames[^1].Next = null;
+                    catchBlock.Frames[0].GenerateFSharpCode(method, writer);
+                }
+                else
+                {
+                    writer.Write(FSharpEmitHelpers.AbortExpression(method));
+                }
+
+                writer.FinishBlock();
+            }
+
+            writer.FinishBlock();
+        }
+        else
+        {
+            writeNext(method, writer, Next);
+        }
+
+        if (hasFinally)
+        {
+            writer.FinishBlock();
+            writer.Write("BLOCK:finally");
+
+            if (_finallyBlocks.Count > 1)
+            {
+                for (var i = 0; i < _finallyBlocks.Count - 1; i++)
+                {
+                    _finallyBlocks[i].Next = _finallyBlocks[i + 1];
+                }
+            }
+
+            _finallyBlocks[^1].Next = null;
+            _finallyBlocks[0].GenerateFSharpCode(method, writer);
+
+            writer.FinishBlock();
+        }
+    }
+
+    private static void writeNext(GeneratedMethod method, ISourceWriter writer, Frame? next)
+    {
+        if (next != null)
+        {
+            next.GenerateFSharpCode(method, writer);
+        }
+        else
+        {
+            writer.Write(FSharpEmitHelpers.AbortExpression(method));
         }
     }
 

@@ -51,6 +51,20 @@ public sealed class DeduplicationRequirement
     public TimeSpan? Window { get; init; }
 
     /// <summary>
+    /// GH-6809. gRPC only: the lease a call claims its key with, extended to the window once the call succeeds, or
+    /// null for <see cref="DurabilitySettings.DeduplicationLease" />. Set by
+    /// <see cref="Attributes.DeduplicatedAttribute.LeaseInSeconds" />. Message handlers and HTTP endpoints ignore it.
+    /// </summary>
+    public TimeSpan? Lease { get; init; }
+
+    /// <summary>
+    /// GH-6809. gRPC only: claim for the whole window from the start, even when
+    /// <see cref="DurabilitySettings.DeduplicationLease" /> is set. Set by
+    /// <c>[Deduplicated(LeaseInSeconds = DeduplicatedAttribute.NoLease)]</c>.
+    /// </summary>
+    public bool LeaseDisabled { get; init; }
+
+    /// <summary>
     /// HTTP only: the status code returned when the logical id has already been claimed. Default is
     /// 409 Conflict with a <c>ProblemDetails</c> body.
     ///
@@ -108,6 +122,8 @@ public sealed class DeduplicationRequirement
             : $"Deduplicated by {Source} '{Key}' (Required = {Required}";
 
         if (Window.HasValue) description += $", Window = {Window.Value}";
+        if (Lease.HasValue) description += $", Lease = {Lease.Value}";
+        if (LeaseDisabled) description += ", no lease";
 
         return description + ")";
     }

@@ -111,6 +111,9 @@ public class message_store_compliance : MessageStoreCompliance
         _fixture = fixture;
     }
 
+    // GH-6754 / GH-6755: the batched mark and claim compliance runs against the document stores too
+    protected override bool runsInboxBatchCompliance => true;
+
     public override async Task<IHost> BuildCleanHost()
     {
         var store = _fixture.StartRavenStore();
