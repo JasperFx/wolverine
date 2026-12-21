@@ -17,8 +17,7 @@ public static class CloseIncidentEndpoint
     [WolverinePost("/api/incidents/close/{id}")]
     public static (UpdatedAggregate, Events, OutgoingMessages) Handle(
         CloseIncident command,
-        [Aggregate]
-        Incident incident)
+        [WriteAggregate] Incident incident)
     {
         if (incident.Status == IncidentStatus.Closed)
         {

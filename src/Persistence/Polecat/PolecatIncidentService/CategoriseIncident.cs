@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 using Wolverine.Http.Polecat;
+using Wolverine.Polecat;
 
 namespace PolecatIncidentService;
 
@@ -24,7 +25,7 @@ public static class CategoriseIncidentEndpoint
     [WolverinePost("/api/incidents/{incidentId:guid}/category")]
     public static IncidentCategorised Post(
         CategoriseIncident command,
-        [Aggregate("incidentId")] Incident incident)
+        [WriteAggregate("incidentId")] Incident incident)
     {
         return new IncidentCategorised(incident.Id, command.Category, command.CategorisedBy);
     }
