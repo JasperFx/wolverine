@@ -292,23 +292,7 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
     // has yet to deliver to this RavenDB node.
     private async Task acknowledgePendingAsync(HashSet<string> pending, CancellationToken token)
     {
-        var patch = new PatchRequest
-        {
-            Script = """
-                if (this["@metadata"]["@collection"] !== args.collection || this.Status === args.handled) return;
-                this.Status = args.handled;
-                this.OwnerId = args.owner;
-                this.KeepUntil = args.expires;
-                this["@metadata"]["@expires"] = args.expires;
-                """,
-            Values =
-            {
-                ["collection"] = _store.Conventions.GetCollectionName(typeof(IncomingMessage)),
-                ["handled"] = _store.Conventions.SaveEnumsAsIntegers ? (int)EnvelopeStatus.Handled : nameof(EnvelopeStatus.Handled),
-                ["owner"] = TransportConstants.AnyNode,
-                ["expires"] = DateTimeOffset.UtcNow.Add(KeepAfterMessageHandling)
-            }
-        };
+        var patch = buildMarkAsHandledPatch();
 
         var commands = pending.Select(id => new PatchCommandData(id, null, patch)).ToArray();
         var executor = _store.GetRequestExecutor();
@@ -324,6 +308,46 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
                 pending.Remove(id);
             }
         }
+    }
+
+    /// <summary>
+    /// GH-6824. The same mark as <see cref="MarkIncomingEnvelopeAsHandledAsync(Envelope)"/>, as a command for the
+    /// handler's own session to save with its work, so the envelope is Handled exactly when that work is committed
+    /// </summary>
+    internal ICommandData BuildMarkAsHandledCommand(Envelope envelope)
+    {
+        return new PatchCommandData(_identity(envelope), null, buildMarkAsHandledPatch(fenced: true));
+    }
+
+    // A document that is already Handled is left alone, so its KeepUntil still tells one execution's mark from another's.
+    // GH-6829: fenced, the mark that rides a handler's own save refuses instead, which fails the whole batch and rolls the
+    // handler's work back: another execution already finished this message. The handler's own Eager Handled document
+    // never meets the fence, because that execution queues no mark (RavenDbEnvelopeTransaction.QueueInboxMark)
+    private PatchRequest buildMarkAsHandledPatch(bool fenced = false)
+    {
+        var handledAlready = fenced
+            ? $"if (this.Status === args.handled) throw '{RavenDbInboxMarking.HandledElsewhereMarker}';"
+            : "if (this.Status === args.handled) return;";
+
+        return new PatchRequest
+        {
+            Script = """
+                if (this["@metadata"]["@collection"] !== args.collection) return;
+                """ + handledAlready + """
+
+                this.Status = args.handled;
+                this.OwnerId = args.owner;
+                this.KeepUntil = args.expires;
+                this["@metadata"]["@expires"] = args.expires;
+                """,
+            Values =
+            {
+                ["collection"] = _store.Conventions.GetCollectionName(typeof(IncomingMessage)),
+                ["handled"] = _store.Conventions.SaveEnumsAsIntegers ? (int)EnvelopeStatus.Handled : nameof(EnvelopeStatus.Handled),
+                ["owner"] = TransportConstants.AnyNode,
+                ["expires"] = DateTimeOffset.UtcNow.Add(KeepAfterMessageHandling)
+            }
+        };
     }
 
     public async Task ReleaseIncomingAsync(int ownerId, Uri receivedAt)

@@ -26,6 +26,10 @@ middleware methods, whatever its name <Badge type="tip" text="7.3" />. That hold
 `OnException`, and the `Async` form of each. A `[WolverinePost] Authorize(...)` endpoint beside a `GET` is only an
 endpoint: it runs once for its own request, never for the `GET`, and what it returns (its `ProblemDetails`, or the 400 a
 `Validate` method's messages are written as) is not described on the `GET` in the OpenAPI document.
+
+The same goes for an endpoint method with no HTTP method attribute that Wolverine routes for you, through
+`PublishMessage()`, `SendMessage()` or `HttpGraph.Add()` <Badge type="tip" text="7.3" />: its sibling endpoints don't run
+it as middleware.
 :::
 
 ## Before, Validate and Authorize <Badge type="tip" text="7.2" /> {#before-validate-and-authorize}

@@ -146,13 +146,18 @@ internal static class GrpcDeduplication
 
         if (attribute == null) return chain.Deduplication;
 
+        // GH-6809
+        var (lease, leaseDisabled) = attribute.LeaseFor($"{serviceType.FullNameInCode()}.{rpcMethod.Name}");
+
         return new DeduplicationRequirement
         {
             Source = attribute.Source,
             Key = attribute.Key,
             Required = attribute.Required,
             DuplicateStatusCode = attribute.DuplicateStatusCode,
-            Window = attribute.WindowFor($"{serviceType.FullNameInCode()}.{rpcMethod.Name}")
+            Window = attribute.WindowFor($"{serviceType.FullNameInCode()}.{rpcMethod.Name}"),
+            Lease = lease,
+            LeaseDisabled = leaseDisabled
         };
     }
 
@@ -211,14 +216,27 @@ internal static class GrpcDeduplication
             }
         }
 
-        var claim = new ClaimDeduplicationIdFrame(read.Variable, chain.AncillaryStoreType,
-            deduplicatorField.Usage, cancellation, requirement.Window);
-        yield return claim;
+        // GH-6809. On a lease unless this method turned it off; the lease call is the plain claim when no lease applies
+        Variable claimed;
+        if (requirement.LeaseDisabled)
+        {
+            var claim = new ClaimDeduplicationIdFrame(read.Variable, chain.AncillaryStoreType,
+                deduplicatorField.Usage, cancellation, requirement.Window);
+            claimed = claim.Variable;
+            yield return claim;
+        }
+        else
+        {
+            var claim = new ClaimGrpcDeduplicationIdWithLeaseFrame(read.Variable, chain.AncillaryStoreType,
+                deduplicatorField.Usage, cancellation, requirement.Lease, requirement.Window);
+            claimed = claim.Variable;
+            yield return claim;
+        }
 
         // GH-5831. Built here rather than through chain.BuildDeduplicationStopCondition, because the recording needs
         // this RPC method's ServerCallContext and the generated type's injected recorder, which only this method has.
         // The refusal itself is the same one BuildStopCondition gives.
-        yield return duplicateStop(claim.Variable, requirement,
+        yield return duplicateStop(claimed, requirement,
             new RecordGrpcDeduplicationOutcomeFrame(outcomesField.Usage, serverCallContextExpression,
                 DeduplicatedExecutionOutcome.Duplicate));
 
@@ -235,11 +253,20 @@ internal static class GrpcDeduplication
         // It would return false on every gRPC chain and emit exactly this code. Pinned by
         // Wolverine.Grpc.Tests.Deduplication.grpc_chains_are_never_transactional_4566, which fails if
         // that ever stops being true.
+        Frame recordClaimKept = new RecordGrpcDeduplicationOutcomeFrame(outcomesField.Usage,
+            serverCallContextExpression, DeduplicatedExecutionOutcome.Claimed);
+
+        // GH-6809. A call that succeeded holds its key for the whole window from here on
+        if (!requirement.LeaseDisabled)
+        {
+            recordClaimKept = new ExtendGrpcDeduplicationLeaseFrame(read.Variable, chain.AncillaryStoreType,
+                deduplicatorField.Usage, requirement.Lease, requirement.Window, recordClaimKept);
+        }
+
         yield return new ReleaseDeduplicationIdOnFailureFrame(read.Variable, chain.AncillaryStoreType,
             deduplicatorField.Usage, cancellation)
         {
-            RecordClaimKept = new RecordGrpcDeduplicationOutcomeFrame(outcomesField.Usage,
-                serverCallContextExpression, DeduplicatedExecutionOutcome.Claimed)
+            RecordClaimKept = recordClaimKept
         };
     }
 
@@ -250,7 +277,8 @@ internal static class GrpcDeduplication
         => (requirement.Key ?? DeduplicationRequirement.DefaultHeaderName).ToLowerInvariant();
 
     // GH-6762: "claimed", not "handled". The key is claimed before the forward runs, so after a hard kill
-    // a key can be refused although the work behind it never happened (GH-6809 tracks a claim lease).
+    // a key can be refused although the work behind it never happened (until the GH-6809 lease runs out,
+    // when one is configured).
     private static GrpcDeduplicationStopFrame duplicateStop(Variable condition, DeduplicationRequirement requirement,
         Frame? recordDuplicate = null)
         => new(condition, StatusCode.AlreadyExists,

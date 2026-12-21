@@ -151,6 +151,18 @@ internal class ScrapeDomainEvents : AsyncFrame
         Next?.GenerateCode(method, writer);
     }
 
+    /// <summary>GH-6753. [Transactional(Mode = Lightweight)] on an F# handler</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment(
+            "GH-4630 / GH-5262: scrape domain events before saving, so their envelopes ride the same SaveChangesAsync");
+        writer.Write($"BLOCK:for scraper in {_scrapers.FSharpUsage} do");
+        writer.Write($"do! scraper.{nameof(IDomainEventScraper.ScrapeEvents)}({_dbContext.FSharpUsage}, {_context.FSharpUsage})");
+        writer.FinishBlock();
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         _scrapers = chain.FindVariable(typeof(IEnumerable<IDomainEventScraper>));
@@ -196,6 +208,18 @@ internal class CommitTransactionOpenedByTheOutbox : AsyncFrame, Wolverine.Persis
         writer.FinishBlock();
 
         Next?.GenerateCode(method, writer);
+    }
+
+    /// <summary>GH-6753. The F# form of <see cref="GenerateCode" /></summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        writer.WriteComment(
+            "An unmapped DbContext writes envelopes with raw ADO inside a transaction it opens itself");
+        writer.Write($"BLOCK:if not (isNull {_dbContext.FSharpUsage}.Database.CurrentTransaction) then");
+        writer.Write($"do! {_dbContext.FSharpUsage}.Database.CommitTransactionAsync({_cancellation.FSharpUsage})");
+        writer.FinishBlock();
+
+        Next?.GenerateFSharpCode(method, writer);
     }
 
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)

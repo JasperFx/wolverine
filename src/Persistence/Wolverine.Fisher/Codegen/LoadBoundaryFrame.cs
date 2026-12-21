@@ -94,6 +94,24 @@ internal class LoadBoundaryFrame : AsyncFrame, IBatchableFrame, IBatchedReadInpu
 
         Next?.GenerateCode(method, writer);
     }
+
+    /// <summary>GH-6753. [DcbModel] / [BoundaryModel] in an F# handler</summary>
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        if (_batchItem != null)
+        {
+            writer.WriteComment("The DCB boundary model, read with FetchForWritingByTags in the batched query");
+            writer.WriteLine($"let! {Boundary.Usage} = {_batchItem.FSharpUsage}");
+        }
+        else
+        {
+            writer.WriteComment("Loading DCB boundary model via FetchForWritingByTags");
+            writer.WriteLine(
+                $"let! {Boundary.Usage} = {_session!.FSharpUsage}.Events.FetchForWritingByTags<{AggregateType.FSharpName()}>({_query!.FSharpUsage}, {_token!.FSharpUsage})");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
 }
 
 /// <summary>

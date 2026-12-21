@@ -105,7 +105,11 @@ public class serverless_with_outbox_5016 : IAsyncLifetime
         envelope.Data = theHost.GetRuntime().Options.DefaultSerializer.Write(envelope);
 
         var context = new MessageContext(theHost.GetRuntime());
-        await new CosmosDbEnvelopeTransaction(_fixture.Container, context).PersistOutgoingAsync(envelope);
+        var transaction = new CosmosDbEnvelopeTransaction(_fixture.Container, context);
+        await transaction.PersistOutgoingAsync(envelope);
+
+        // GH-6826: held until the unit of work commits
+        await transaction.CommitAsync();
 
         return envelope;
     }

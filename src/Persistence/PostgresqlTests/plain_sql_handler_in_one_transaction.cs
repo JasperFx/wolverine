@@ -177,6 +177,7 @@ public static class PlainSqlTransaction
     public static async Task<(NpgsqlConnection, NpgsqlTransaction)> BeforeAsync(MessageContext context,
         CancellationToken cancellation)
     {
+        // A single message database. With database-per-tenant storage, Storage is not an IMessageDatabase
         var database = (IMessageDatabase)context.Storage;
         var connection = (NpgsqlConnection)await database.DataSource.OpenConnectionAsync(cancellation);
 
@@ -196,9 +197,10 @@ public static class PlainSqlTransaction
         }
     }
 
-    // Only runs if the handler succeeded
+    // Only runs if the handler succeeded. TimeProvider is the application's clock, the one Wolverine reads too
     public static async Task AfterAsync(MessageContext context, NpgsqlConnection connection,
-        NpgsqlTransaction transaction, Envelope envelope, IWolverineRuntime runtime, CancellationToken cancellation)
+        NpgsqlTransaction transaction, Envelope envelope, IWolverineRuntime runtime, TimeProvider time,
+        CancellationToken cancellation)
     {
         // False when the message did not come through the durable inbox
         var inInbox = envelope.WasPersistedInInbox;
@@ -206,7 +208,7 @@ public static class PlainSqlTransaction
         if (inInbox)
         {
             var database = (IMessageDatabase)context.Storage;
-            var keepUntil = DateTimeOffset.UtcNow.Add(runtime.Options.Durability.KeepAfterMessageHandling);
+            var keepUntil = time.GetUtcNow().Add(runtime.Options.Durability.KeepAfterMessageHandling);
 
             await database.MarkIncomingEnvelopeAsHandledInTransactionAsync(connection, transaction, envelope,
                 keepUntil, cancellation);

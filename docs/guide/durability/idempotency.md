@@ -586,7 +586,47 @@ A couple of things you might want to know about this:
   your handler did its work but before the inbox marked the message as handled, the recovered copy will take
   the claim over and run again. That's the usual at-least-once promise of the durable inbox on a plain
   relational store, and the same thing an idempotent handler already has to cope with.
-* HTTP endpoints and gRPC methods have no envelope, so they keep the original behaviour.
+* HTTP endpoints and gRPC methods have no envelope, so they keep the original behaviour. gRPC methods can claim
+  on a lease instead, as the next section describes.
+
+### Claiming on a lease <Badge type="tip" text="7.3" />
+
+A gRPC `[Deduplicated]` method has no envelope for a recovered copy to take its claim over with, so Wolverine gives
+it a different way out of a stranded claim: a **lease**. The call claims its key with a short expiry instead of the
+whole deduplication window. When the call succeeds, Wolverine extends the claim to the window. When it fails, the
+release runs as usual. If the process is killed while the call runs, nothing extends or releases the claim, and the
+next call with the same key after the lease has run out takes it over and runs. A hard kill then costs a retry the
+lease, not the window.
+
+The lease is off unless you turn it on, either for the whole application with
+`Durability.DeduplicationLease` or per method with `[Deduplicated(LeaseInSeconds = ...)]`. How to size it, and what
+a lease that is too short costs, is described in [gRPC deduplication](/guide/grpc/deduplication#claiming-the-key-on-a-lease).
+
+The PostgreSQL, SQL Server, MySQL and SQLite message stores support leased claims, and so do the Marten, Polecat,
+Fisher and EF Core integrations, whose gRPC claims go through those stores. Leased claims use the columns the
+deduplication table already has, so there's no migration.
+
+If you've written your own `IDeduplicationStore`, it keeps working unchanged: a store that doesn't support leases
+is given the ordinary claim for the whole window, as before. To support leases, implement
+`ILeasedDeduplicationStore` alongside it:
+
+```csharp
+public interface ILeasedDeduplicationStore
+{
+    // Claim the id until leaseExpires. True when the caller now holds the claim: nobody held it, or the claim
+    // that held it had expired by utcNow and this call took it over
+    Task<bool> TryClaimWithLeaseAsync(string deduplicationId, DateTimeOffset leaseExpires, DateTimeOffset utcNow,
+        CancellationToken cancellation = default);
+
+    // Move the claim's expiry to expires once the work has succeeded. False when there is no claim on the id
+    Task<bool> ExtendClaimAsync(string deduplicationId, DateTimeOffset expires,
+        CancellationToken cancellation = default);
+}
+```
+
+Taking an expired claim over has to be atomic, for the same reason claiming is: two retries that arrive together
+must not both get through. Wolverine's relational stores do it with one conditional `UPDATE` keyed on the id and on
+the old expiry having passed.
 
 ### Metrics and tracing
 

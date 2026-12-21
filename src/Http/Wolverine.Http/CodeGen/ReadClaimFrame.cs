@@ -67,6 +67,25 @@ internal class ReadClaimFrame : SyncFrame
         writer.FinishBlock();
     }
 
+    public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
+    {
+        // GH-6753. F# has no ?. -- each link that can be null is checked
+        var raw = _rawType == typeof(string) ? Variable.Usage : $"{Variable.Usage}_raw";
+        writer.Write(
+            $"let {raw} = match httpContext.User with | null -> null | user -> (match user.FindFirst({_claimType.ToStringLiteral()}) with | null -> null | claim -> claim.Value)");
+
+        if (_rawType != typeof(string))
+        {
+            var parsed = $"match {ParsingCode.FSharpTryParse(_rawType, raw)} with | true, parsed -> parsed | _ -> Unchecked.defaultof<{_rawType.FSharpName()}>";
+            var value = _isNullable
+                ? $"if isNull {raw} then System.Nullable<{_rawType.FSharpName()}>() else (match {ParsingCode.FSharpTryParse(_rawType, raw)} with | true, parsed -> System.Nullable<{_rawType.FSharpName()}>(parsed) | _ -> System.Nullable<{_rawType.FSharpName()}>())"
+                : $"if isNull {raw} then Unchecked.defaultof<{_rawType.FSharpName()}> else ({parsed})";
+            writer.Write($"let {Variable.Usage} = {value}");
+        }
+
+        Next?.GenerateFSharpCode(method, writer);
+    }
+
     public override IEnumerable<Variable> FindVariables(IMethodVariables chain)
     {
         yield break;

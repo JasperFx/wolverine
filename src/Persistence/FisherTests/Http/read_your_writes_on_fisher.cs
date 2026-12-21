@@ -122,9 +122,49 @@ public class read_your_writes_on_fisher : IAsyncLifetime
                 .ShouldNotBeNull().Total.ShouldBe(6);
         }
     }
+
+    // GH-6753: the non-generic [WaitForProjection(typeof(...))], the form F# can apply
+    [Fact]
+    public async Task a_write_waits_for_the_projection_named_by_type()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            var id = Guid.NewGuid();
+
+            var result = await theHost.Scenario(x =>
+            {
+                x.Post.Json(new FisherRywAddPoints(id, 3)).ToUrl("/fisher-ryw/points-by-type");
+                x.StatusCodeShouldBe(204);
+            });
+
+            EventStorePosition.TryParse(result.Context.Response.Headers[ReadYourWrites.ConsistencyTokenHeader].ToString(),
+                out _).ShouldBeTrue();
+
+            await using var session = theStore.QuerySession();
+            (await session.LoadAsync<FisherRywPointsView>(id, TestContext.Current.CancellationToken))
+                .ShouldNotBeNull().Total.ShouldBe(3);
+        }
+    }
+
+    [Fact]
+    public async Task a_message_handler_waits_for_the_projection_named_by_type()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            var id = Guid.NewGuid();
+            await theHost.MessageBus().InvokeAsync(new FisherRywAddPointsByType(id, 6),
+                TestContext.Current.CancellationToken);
+
+            await using var session = theStore.QuerySession();
+            (await session.LoadAsync<FisherRywPointsView>(id, TestContext.Current.CancellationToken))
+                .ShouldNotBeNull().Total.ShouldBe(6);
+        }
+    }
 }
 
 public record FisherRywAddPoints(Guid Id, int Points);
+
+public record FisherRywAddPointsByType(Guid Id, int Points);
 
 public record FisherRywAddPointsMessage(Guid Id, int Points);
 
@@ -146,6 +186,11 @@ public static class FisherRywEndpoints
     public static void Post(FisherRywAddPoints command, IDocumentSession session)
         => session.Events.Append(command.Id, new FisherRywPointsAdded(command.Points));
 
+    [WolverinePost("/fisher-ryw/points-by-type")]
+    [WaitForProjection(typeof(FisherRywPointsView))]
+    public static void PostByType(FisherRywAddPoints command, IDocumentSession session)
+        => session.Events.Append(command.Id, new FisherRywPointsAdded(command.Points));
+
     [WolverineGet("/fisher-ryw/points/{id}")]
     [WaitForProjection<FisherRywPointsView>]
     public static Task<FisherRywPointsView?> Get(Guid id, IQuerySession session)
@@ -156,5 +201,9 @@ public static class FisherRywHandlers
 {
     [WaitForProjection<FisherRywPointsView>]
     public static void Handle(FisherRywAddPointsMessage command, IDocumentSession session)
+        => session.Events.Append(command.Id, new FisherRywPointsAdded(command.Points));
+
+    [WaitForProjection(typeof(FisherRywPointsView), TimeoutMs = 5000)]
+    public static void Handle(FisherRywAddPointsByType command, IDocumentSession session)
         => session.Events.Append(command.Id, new FisherRywPointsAdded(command.Points));
 }

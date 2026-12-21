@@ -152,12 +152,8 @@ internal class ValidateOnlyCheckFrame : AsyncFrame
 
         writer.WriteComment("GH-6283: refuse a bad validateOnly value, or validate-only on an endpoint that can't take it");
         writer.Write($"let! validateOnlyAccepted = {type}.{nameof(ValidateOnlyRequest.CheckAsync)}({_context!.FSharpUsage}, {refused})");
-        writer.Write("BLOCK:if not validateOnlyAccepted then");
-        writer.Write("return ()");
-        writer.FinishBlock();
-        writer.BlankLine();
-
-        Next?.GenerateFSharpCode(method, writer);
+        // GH-6753. No early return in F#: the rest of the chain goes in the else branch
+        Wolverine.Configuration.FSharpEmitHelpers.WriteAbortGuard(writer, method, "not validateOnlyAccepted", Next);
     }
 }
 
@@ -191,13 +187,9 @@ internal class ValidateOnlyStopFrame : SyncFrame
     public override void GenerateFSharpCode(GeneratedMethod method, ISourceWriter writer)
     {
         writer.WriteComment("GH-6283: a validate-only request stops here, before the endpoint runs");
-        writer.Write(
-            $"BLOCK:if {typeof(ValidateOnlyRequest).FSharpName()}.{nameof(ValidateOnlyRequest.IsRequested)}({_context!.FSharpUsage}) then");
-        writer.Write($"{_context.FSharpUsage}.{nameof(HttpContext.Response)}.{nameof(HttpResponse.StatusCode)} <- 204");
-        writer.Write("return ()");
-        writer.FinishBlock();
-        writer.BlankLine();
-
-        Next?.GenerateFSharpCode(method, writer);
+        // GH-6753. No early return in F#: the rest of the chain goes in the else branch
+        Wolverine.Configuration.FSharpEmitHelpers.WriteAbortGuardAfter(writer, method,
+            $"{typeof(ValidateOnlyRequest).FSharpName()}.{nameof(ValidateOnlyRequest.IsRequested)}({_context!.FSharpUsage})",
+            [$"{_context.FSharpUsage}.{nameof(HttpContext.Response)}.{nameof(HttpResponse.StatusCode)} <- 204"], Next);
     }
 }

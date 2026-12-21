@@ -215,6 +215,52 @@ The [durable inbox and outbox](/guide/durability/) options in Wolverine are comp
 CosmosDB as the persistence mechanism. This includes scheduled execution (and retries), dead letter queue storage,
 and the ability to replay designated messages in the dead letter queue storage.
 
+### What Commits Together <Badge type="tip" text="7.3" />
+
+Nothing, really. A CosmosDB transactional batch only covers one partition key, and your handler's documents, the
+inbox, the outbox and the dead letter queue are in different partitions. So every write is its own operation, and
+Wolverine orders them so that a failure in between causes a duplicate rather than a lost message wherever it can.
+Your handlers on CosmosDB need to be idempotent. Here's what you can count on:
+
+* **The durable inbox.** The incoming envelope is created, not upserted, so a redelivery of the same message is
+  recognized as a duplicate, even two copies at the same moment.
+* **`Eager` idempotency is a claim on a lease.** Before 7.3 the CosmosDB transactional middleware never ran this
+  check at all, so `[Transactional(IdempotencyStyle.Eager)]` and `AutoApplyTransactions(IdempotencyStyle.Eager)` did
+  nothing. Now the check creates a *claim* on the message before your handler runs, held for
+  `DurabilitySettings.IdempotencyLease` (five minutes by default). When the handler commits, the claim becomes the
+  `Handled` record, and when it fails, the claim is given back so the retry runs. A copy of the message that arrives
+  while the claim is held, even at the same moment, isn't run alongside it and isn't thrown away either: it's retried
+  once the lease runs out. By then the first attempt has either committed, and the copy is discarded as the duplicate
+  it is, or its process died, and the copy takes the claim over and runs. So a process that dies in the middle of a
+  handler costs that message one lease of waiting, not the message.
+* **The outbox is written at the commit.** Outgoing and scheduled messages are held in memory while your handler runs
+  and written once its own writes are done, right before they're sent, and before the claim becomes `Handled`. A
+  process that dies before then leaves nothing to send. One that dies between your handler's writes and the outbox
+  writes leaves the message to be delivered again, so your handler runs again and publishes them then.
+* **Marking the message handled** at a durable endpoint happens after your handler finishes. If the process dies in
+  between, recovery runs the handler again.
+* **Changes to an inbox document** (a retry being scheduled, a node's messages being released, the mark as handled)
+  only replace the document as it was read, by its ETag (7.3). Before that, a mark as `Handled` from another node that
+  landed in between was overwritten, and the message ran again.
+* **Dead letters.** Moving a message to dead letter storage writes the dead letter first and deletes the inbox
+  document second, and a replay writes the inbox document first and deletes the dead letter second. A failure in
+  between leaves the message in both places.
+* **Sagas.** The saga document is written with optimistic concurrency, but separately from the outbox and the inbox.
+* **Logical deduplication with `[Deduplicated]`** isn't supported, and a handler that asks for it fails at startup.
+* **Multi-tenancy.** There's one CosmosDB message store, not one per tenant.
+
+The lease is a trade-off. Too short, and a copy of a slow handler that's still running is let through as though the
+first attempt had died, so the work runs twice. Too long, and a message whose process died waits that much longer to be
+handled. Set it comfortably above your slowest handler:
+
+```cs
+opts.Durability.IdempotencyLease = 2.Minutes();
+```
+
+Wolverine turns on time to live for its container (`DefaultTimeToLive = -1`, so nothing else expires) so that CosmosDB
+can remove a claim no copy ever came back for. A container that Wolverine isn't allowed to change keeps those claims,
+which is harmless: a claim's lease is judged by the expiry written on it, not by when CosmosDB removes it.
+
 ## Saga Persistence
 
 The CosmosDB integration can serve as a [Wolverine Saga persistence mechanism](/guide/durability/sagas). The only limitation is that

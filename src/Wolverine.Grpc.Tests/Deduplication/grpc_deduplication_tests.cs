@@ -136,7 +136,8 @@ public class grpc_deduplication_tests
         // Two of the three RPCs are attributed, so exactly two claims are generated. Asserting the
         // COUNT rather than mere presence is what catches a chain-level requirement leaking onto
         // EchoUnguarded, which no behavioural test above would notice if the claim always returned true.
-        (source!.Split("TryClaimAsync").Length - 1).ShouldBe(2);
+        // GH-6809: a gRPC claim goes through the lease-aware call, the plain claim when no lease applies
+        (source!.Split("TryClaimWithLeaseAsync").Length - 1).ShouldBe(2);
 
         // The id comes out of request metadata, lower-cased, because gRPC lower-cases keys on the wire
         source.ShouldContain("RequestHeaders?.GetValue(\"idempotency-key\")");

@@ -753,6 +753,17 @@ public class DurabilitySettings : IDescribeMyself
     public TimeSpan KeepAfterMessageHandling { get; set; } = 5.Minutes();
 
     /// <summary>
+    ///     GH-6826. How long an <c>Eager</c> idempotency check holds its claim on a message while the handler runs, on a
+    ///     store that cannot hold a lock for that long (CosmosDB). The claim becomes the message's Handled record when the
+    ///     handler commits and is given back when it fails. A process that dies in between leaves the claim, which a copy
+    ///     of the message can take over once the lease runs out; a copy that arrives sooner is retried when the lease ends,
+    ///     not discarded. Too short, and a copy of a slow handler that is still running is let through as though the first
+    ///     had died, so the work runs twice; too long, and a message whose handler died waits that much longer. Set it
+    ///     comfortably above your slowest handler. Expiry is judged by <see cref="Clock" />. The default is five minutes.
+    /// </summary>
+    public TimeSpan IdempotencyLease { get; set; } = 5.Minutes();
+
+    /// <summary>
     ///     Polling interval for the background cleanup of expired, successfully handled incoming
     ///     envelopes (the idempotency records). This cleanup runs on its own timer in a dedicated
     ///     transaction, separate from the main recovery loop, so a slow cleanup cannot block inbox
@@ -888,6 +899,43 @@ public class DurabilitySettings : IDescribeMyself
     public TimeSpan DeduplicationWindow { get; set; } = 24.Hours();
 
     /// <summary>
+    ///     GH-6809. When set, every gRPC <c>[Deduplicated]</c> method that does not choose its own
+    ///     <see cref="Attributes.DeduplicatedAttribute.LeaseInSeconds" /> claims its key with a lease of this length
+    ///     instead of for the whole <see cref="DeduplicationWindow" />, and extends the claim to the window once the
+    ///     call succeeds. Null, the default, keeps the claim for the whole window from the start, as before.
+    ///
+    ///     <para>
+    ///     The lease is what a hard kill costs. A process killed mid-call never releases its claim, so without a
+    ///     lease every retry with that key is refused for the whole window although the work was never done; with
+    ///     one, a retry after the lease runs out takes the stranded claim over and runs.
+    ///     </para>
+    ///
+    ///     <para>
+    ///     The length is a trade-off. Too short, and a retry of a slow call that is still running is let through as
+    ///     though the first call had died, so the work runs twice. Too long, and a stranded key is refused for that
+    ///     much longer. Set it comfortably above the slowest call you expect, such as five minutes for calls that
+    ///     take seconds. A lease as long as the window or longer is no lease at all, and the claim is made for the
+    ///     window.
+    ///     </para>
+    /// </summary>
+    public TimeSpan? DeduplicationLease
+    {
+        get => _deduplicationLease;
+        set
+        {
+            if (value.HasValue && value.Value <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), value,
+                    $"{nameof(DeduplicationLease)} must be positive, or null for no lease");
+            }
+
+            _deduplicationLease = value;
+        }
+    }
+
+    private TimeSpan? _deduplicationLease;
+
+    /// <summary>
     ///     GH-4180. Polling interval for the reaper that deletes expired deduplication claims. Runs on
     ///     its own timer in its own transaction, off the recovery loop, for the same reason the
     ///     handled-envelope cleanup does (issue #3116). Default is 5 minutes — the table only needs to
@@ -998,7 +1046,13 @@ public class DurabilitySettings : IDescribeMyself
     public TimeSpan ScheduledJobFirstExecution { get; set; } = Random.Shared.Next(500, 5000).Milliseconds();
 
     /// <summary>
-    ///     Polling interval for executing scheduled messages
+    ///     Polling interval for executing scheduled messages, and for the recovery of persisted incoming and outgoing
+    ///     messages.
+    ///
+    ///     <para>It is also the time budget of each drain (GH-6002, GH-6779): one scheduled job poll, one pass of outbox
+    ///     recovery for a destination and one pass of inbox recovery for a listener each keep taking pages for at most
+    ///     this long, including any time spent waiting for the sending agent or the listener to have room. Raising it
+    ///     lets one pass run longer as well as making the polls less frequent.</para>
     /// </summary>
     public TimeSpan ScheduledJobPollingTime { get; set; } = 5.Seconds();
 
@@ -1020,6 +1074,77 @@ public class DurabilitySettings : IDescribeMyself
     }
 
     private int? _scheduledJobMaxBatchesPerPoll;
+
+    /// <summary>
+    ///     GH-6779. The most pages of <see cref="RecoveryBatchSize" /> outgoing envelopes one pass of outbox recovery
+    ///     claims for a destination. A pass keeps taking pages while each one comes back full, so the messages an
+    ///     interruption left in the outbox go out at the speed of the destination rather than one page every
+    ///     <see cref="ScheduledJobPollingTime" />.
+    ///
+    ///     <para>A pass also stops once it has run for <see cref="ScheduledJobPollingTime" />, when the sending agent
+    ///     latches, and while the sending agent holds <see cref="OutboxRecoveryMaxInFlight" /> envelopes or more it waits
+    ///     for room before it claims another page. Default is 100. 1 is the 6.x behaviour of one page per pass, which
+    ///     <see cref="WolverineOptions.RestoreV6Defaults" /> puts back. A value set explicitly always wins.</para>
+    /// </summary>
+    public int OutboxRecoveryMaxPagesPerPass
+    {
+        get => _outboxRecoveryMaxPagesPerPass ?? (V6DefaultsRestored ? 1 : 100);
+        set => _outboxRecoveryMaxPagesPerPass = value;
+    }
+
+    private int? _outboxRecoveryMaxPagesPerPass;
+
+    /// <summary>
+    ///     GH-6779. The most pages one pass of inbox recovery claims for a listener, or null for no page limit. For a
+    ///     listener that may run on any node, a page is <see cref="RecoveryBatchSize" /> incoming envelopes; for a listener
+    ///     that only runs on one node (<c>ListenerScope.Exclusive</c> or <c>PinnedToLeader</c>), a page is one sweep of as
+    ///     many as the listener has room for. A pass keeps taking pages while each one comes back full and the listener
+    ///     has room, waiting within <see cref="ScheduledJobPollingTime" /> for a full listener to work its queue down to
+    ///     <see cref="Wolverine.Transports.BufferingLimits.Restart" />. The relational stores also stop at the count of
+    ///     waiting envelopes their recovery poll saw.
+    ///
+    ///     <para>Default is 1,000. <see cref="WolverineOptions.RestoreV6Defaults" /> puts back 6.x's behaviour, which
+    ///     differed by store: the relational stores (and Marten, Polecat, Fisher and EF Core) and listeners that only run
+    ///     on one node had no page limit, so this reads null; RavenDB and CosmosDB took one page per pass, and still do
+    ///     under <see cref="WolverineOptions.RestoreV6Defaults" />. A value set explicitly, null included, always wins, for
+    ///     every store.</para>
+    /// </summary>
+    public int? InboxRecoveryMaxPagesPerPass
+    {
+        get => _inboxRecoveryMaxPagesPerPassIsSet
+            ? _inboxRecoveryMaxPagesPerPass
+            : V6DefaultsRestored ? null : 1000;
+        set
+        {
+            _inboxRecoveryMaxPagesPerPass = value;
+            _inboxRecoveryMaxPagesPerPassIsSet = true;
+        }
+    }
+
+    /// <summary>
+    ///     GH-6779. The inbox page cap for RavenDB and CosmosDB, which took one page per pass in 6.x:
+    ///     <see cref="InboxRecoveryMaxPagesPerPass" />, except that <see cref="WolverineOptions.RestoreV6Defaults" /> makes
+    ///     it 1 rather than no limit
+    /// </summary>
+    internal int? DocumentStoreInboxRecoveryMaxPagesPerPass => _inboxRecoveryMaxPagesPerPassIsSet
+        ? _inboxRecoveryMaxPagesPerPass
+        : V6DefaultsRestored ? 1 : 1000;
+
+    private int? _inboxRecoveryMaxPagesPerPass;
+    private bool _inboxRecoveryMaxPagesPerPassIsSet;
+
+    /// <summary>
+    ///     GH-6779. How many envelopes a sending agent may hold in memory (waiting, batching or being sent, see
+    ///     <see cref="Wolverine.Transports.Sending.ISendingQueueDepth" />) before outbox recovery stops claiming more of
+    ///     that destination's outbox and waits for it to send what it has. Recovery claims a page only while the agent
+    ///     holds fewer than this, so it never puts much more than this plus one page of <see cref="RecoveryBatchSize" />
+    ///     into a destination's memory, however far behind the destination is. Messages your own code publishes count
+    ///     against the limit too, so recovery gives way to them. Default is 1,000, the same as a listener's default
+    ///     <see cref="Wolverine.Transports.BufferingLimits" />.
+    ///
+    ///     <para>Only outbox recovery reads this. Sending your own messages is never held back by it.</para>
+    /// </summary>
+    public int OutboxRecoveryMaxInFlight { get; set; } = 1000;
 
     public int AssignedNodeNumber { get; internal set; } = Guid.NewGuid().ToString().GetDeterministicHashCode();
 
@@ -1758,6 +1883,10 @@ public class DurabilitySettings : IDescribeMyself
         desc.AddValue(nameof(MetricsCollectionSamplingInterval), MetricsCollectionSamplingInterval);
         desc.AddValue(nameof(ScheduledJobPollingTime), ScheduledJobPollingTime);
         desc.AddValue(nameof(ScheduledJobMaxBatchesPerPoll), ScheduledJobMaxBatchesPerPoll);
+        desc.AddValue(nameof(OutboxRecoveryMaxPagesPerPass), OutboxRecoveryMaxPagesPerPass);
+        desc.AddValue(nameof(OutboxRecoveryMaxInFlight), OutboxRecoveryMaxInFlight);
+        desc.AddValue(nameof(InboxRecoveryMaxPagesPerPass),
+            InboxRecoveryMaxPagesPerPass?.ToString() ?? "no limit");
         desc.AddValue(nameof(HealthCheckPollingTime), HealthCheckPollingTime);
         desc.AddValue(nameof(TransientFailureRestartMaxBackoff), TransientFailureRestartMaxBackoff);
         desc.AddValue(nameof(StaleNodeTimeout), StaleNodeTimeout);
@@ -1793,6 +1922,7 @@ public class DurabilitySettings : IDescribeMyself
         {
             desc.AddValue(nameof(DeduplicationWindow), DeduplicationWindow);
             desc.AddValue(nameof(DeduplicationCleanupPollingTime), DeduplicationCleanupPollingTime);
+            if (DeduplicationLease.HasValue) desc.AddValue(nameof(DeduplicationLease), DeduplicationLease.Value);
         }
 
         desc.AddValue(nameof(EnableDeduplicatedResponses), EnableDeduplicatedResponses);
