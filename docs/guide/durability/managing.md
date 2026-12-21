@@ -386,6 +386,82 @@ Every message store Wolverine ships supports the check: PostgreSQL, SQL Server, 
 them Marten, Polecat, Fisher and EF Core, plus RavenDB and Cosmos DB. A custom `IMessageStore` that doesn't implement
 `IMessageStoreAdmin.FetchStoredMessageTypesAsync()` is listed as not checked.
 
+## What Waits in the Outbox and Inbox <Badge type="tip" text="7.3" />
+
+`IMessageStoreAdmin.FetchCountsAsync()` tells you how many rows the outbox holds, but not which destination they wait
+for, since when, or which node holds them. Four read-only members of `IMessageStoreAdmin` answer that, for an operator
+or a monitoring tool:
+
+| Member | What it returns |
+|---|---|
+| `SummarizeOutgoingAsync()` | The outbox rows counted by destination and owner, with the oldest and newest stored timestamp of each group |
+| `QueryOutgoingAsync(OutgoingEnvelopeQuery)` | One page of outbox rows, filtered by destination, owner and message type |
+| `SummarizeIncomingAsync()` | The inbox rows that still wait (`Incoming` and `Scheduled`), counted by listener address, owner and status, with the same timestamps |
+| `QueryIncomingAsync(IncomingEnvelopeQuery)` | One page of inbox rows, filtered by listener address, owner, status and message type |
+
+<!-- snippet: sample_what_waits_in_the_outbox_and_inbox -->
+<a id='snippet-sample_what_waits_in_the_outbox_and_inbox'></a>
+```cs
+var store = host.Services.GetRequiredService<IMessageStore>();
+
+// The outbox counted by destination and by the node that holds the rows.
+// Owner 0 means that no node holds them, and any node may recover them
+foreach (var group in await store.Admin.SummarizeOutgoingAsync(token))
+{
+    Console.WriteLine(
+        $"{group.Destination} (owner {group.OwnerId}): {group.Count} rows, the oldest from {group.OldestTimestamp}");
+}
+
+// One page of the rows waiting for one destination, without their message bodies
+var page = await store.Admin.QueryOutgoingAsync(new OutgoingEnvelopeQuery
+{
+    Destination = "rabbitmq://queue/orders",
+    PageNumber = 1,
+    PageSize = 50
+}, token);
+
+foreach (var row in page.Envelopes)
+{
+    Console.WriteLine($"{row.Id} {row.MessageType}: {row.Attempts} attempts, stored at {row.Timestamp}");
+}
+
+// The inbox rows still waiting, counted by listener address, owner and status
+var inbox = await store.Admin.SummarizeIncomingAsync(token);
+
+// The scheduled messages that no node holds
+var unowned = await store.Admin.QueryIncomingAsync(new IncomingEnvelopeQuery
+{
+    Status = EnvelopeStatus.Scheduled,
+    OwnerId = 0
+}, token);
+```
+<sup><a href='https://github.com/JasperFx/wolverine/blob/main/src/Persistence/PersistenceTests/Samples/EnvelopeListingSamples.cs#L13-L47' title='Snippet source file'>snippet source</a> | <a href='#snippet-sample_what_waits_in_the_outbox_and_inbox' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+How they behave:
+
+* **Read-only.** They take no lock, claim no row and change no owner, so any process can call them, not just the node
+  that holds the rows.
+* **No bodies.** A row is read from its columns: id, message type, destination or listener address, owner, attempts,
+  `deliver_by` or `execution_time`, and the stored timestamp. The message itself is never read.
+* **Bounded.** A page holds at most 1,000 rows (`StoredEnvelopeQuery.MaxPageSize`). Rows come oldest stored timestamp
+  first, then by id. The summaries group in the database and return one row per group, but they still read the whole
+  outbox, or the waiting part of the inbox, so poll them at the pace of a dashboard.
+* **Owners.** An owner of `0` means no node holds the row, and any node may recover it. Any other value is the node
+  number that holds it.
+* **Timestamps.** The stored timestamp is when the row was written. The stale-time recovery (`OutboxStaleTime`,
+  `InboxStaleTime`) restarts it when a node claims the row again. It is `null` when the table has no `timestamp`
+  column, which is the case with `AlwaysProvisionOptionalSchemaObjects = false` and the stale time off.
+* **Handled rows.** The inbox keeps `Handled` rows only to catch duplicates, so the summary leaves them out, and so
+  does a listing without a status. Set `Status = EnvelopeStatus.Handled` to list them.
+* **Multi-tenancy.** With a database per tenant, the summaries cover the main database and every tenant database, and
+  each group's `Database` names its store. A page reads the tenant's database when the query has a `TenantId`, and the
+  main database when it doesn't.
+
+PostgreSQL, SQL Server, MySQL, Oracle and SQLite support them, and through those Marten, Polecat, Fisher and EF Core.
+RavenDB and Cosmos DB don't support them yet, and neither does a custom `IMessageStore` that doesn't implement them:
+the call throws `NotSupportedException`.
+
 ## Clearing Node Ownership
 
 ::: warning
