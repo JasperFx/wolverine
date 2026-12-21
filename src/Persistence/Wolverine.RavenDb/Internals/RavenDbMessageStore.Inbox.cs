@@ -292,7 +292,37 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
     // has yet to deliver to this RavenDB node.
     private async Task acknowledgePendingAsync(HashSet<string> pending, CancellationToken token)
     {
-        var patch = new PatchRequest
+        var patch = buildMarkAsHandledPatch();
+
+        var commands = pending.Select(id => new PatchCommandData(id, null, patch)).ToArray();
+        var executor = _store.GetRequestExecutor();
+        using var context = executor.ContextPool.AllocateOperationContext(out var json);
+        using var batch = new SingleNodeBatchCommand(_store.Conventions, commands);
+        await executor.ExecuteAsync(batch, json, token: token);
+
+        foreach (var result in batch.Result.Results.OfType<BlittableJsonReaderObject>())
+        {
+            if (result.TryGet("Id", out string id) && result.TryGet("PatchStatus", out PatchStatus status)
+                && status is PatchStatus.Patched or PatchStatus.NotModified)
+            {
+                pending.Remove(id);
+            }
+        }
+    }
+
+    /// <summary>
+    /// GH-6824. The same mark as <see cref="MarkIncomingEnvelopeAsHandledAsync(Envelope)"/>, as a command for the
+    /// handler's own session to save with its work, so the envelope is Handled exactly when that work is committed
+    /// </summary>
+    internal ICommandData BuildMarkAsHandledCommand(Envelope envelope)
+    {
+        return new PatchCommandData(_identity(envelope), null, buildMarkAsHandledPatch());
+    }
+
+    // A document that is already Handled is left alone, so its KeepUntil still tells one execution's mark from another's
+    private PatchRequest buildMarkAsHandledPatch()
+    {
+        return new PatchRequest
         {
             Script = """
                 if (this["@metadata"]["@collection"] !== args.collection || this.Status === args.handled) return;
@@ -309,21 +339,6 @@ public partial class RavenDbMessageStore : IMessageInbox, IDeadLetterFaultStorag
                 ["expires"] = DateTimeOffset.UtcNow.Add(KeepAfterMessageHandling)
             }
         };
-
-        var commands = pending.Select(id => new PatchCommandData(id, null, patch)).ToArray();
-        var executor = _store.GetRequestExecutor();
-        using var context = executor.ContextPool.AllocateOperationContext(out var json);
-        using var batch = new SingleNodeBatchCommand(_store.Conventions, commands);
-        await executor.ExecuteAsync(batch, json, token: token);
-
-        foreach (var result in batch.Result.Results.OfType<BlittableJsonReaderObject>())
-        {
-            if (result.TryGet("Id", out string id) && result.TryGet("PatchStatus", out PatchStatus status)
-                && status is PatchStatus.Patched or PatchStatus.NotModified)
-            {
-                pending.Remove(id);
-            }
-        }
     }
 
     public async Task ReleaseIncomingAsync(int ownerId, Uri receivedAt)

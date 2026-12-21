@@ -77,22 +77,7 @@ public class AppFixture : IAsyncLifetime
     {
         await EnsureContainerStarted();
 
-        var clientOptions = new CosmosClientOptions
-        {
-            HttpClientFactory = () =>
-            {
-                var handler = new HttpClientHandler();
-                var port = _sharedContainer!.GetMappedPublicPort(8081);
-                return new HttpClient(new FixRequestLocationHandler(port, handler));
-            },
-            ConnectionMode = ConnectionMode.Gateway,
-            SerializerOptions = new CosmosSerializationOptions
-            {
-                PropertyNamingPolicy = CosmosPropertyNamingPolicy.CamelCase
-            }
-        };
-
-        Client = new CosmosClient(ConnectionString, clientOptions);
+        Client = BuildClient();
 
         // Retry database/container creation since the emulator can be slow to initialize
         var maxRetries = 10;
@@ -118,6 +103,32 @@ public class AppFixture : IAsyncLifetime
                 await Task.Delay(TimeSpan.FromSeconds(3));
             }
         }
+    }
+
+    /// <summary>
+    /// A client for the shared emulator. GH-6755: a test that has to act between two of the store's own requests
+    /// passes a <see cref="RequestHandler" /> that sees each of them first
+    /// </summary>
+    public static CosmosClient BuildClient(RequestHandler? interceptor = null)
+    {
+        var clientOptions = new CosmosClientOptions
+        {
+            HttpClientFactory = () =>
+            {
+                var handler = new HttpClientHandler();
+                var port = _sharedContainer!.GetMappedPublicPort(8081);
+                return new HttpClient(new FixRequestLocationHandler(port, handler));
+            },
+            ConnectionMode = ConnectionMode.Gateway,
+            SerializerOptions = new CosmosSerializationOptions
+            {
+                PropertyNamingPolicy = CosmosPropertyNamingPolicy.CamelCase
+            }
+        };
+
+        if (interceptor != null) clientOptions.CustomHandlers.Add(interceptor);
+
+        return new CosmosClient(ConnectionString, clientOptions);
     }
 
     public async ValueTask DisposeAsync()

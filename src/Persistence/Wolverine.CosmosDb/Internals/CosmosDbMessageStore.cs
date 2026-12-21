@@ -180,11 +180,12 @@ public partial class CosmosDbMessageStore : IMessageStoreWithAgentSupport
     {
         foreach (var envelope in incoming)
         {
-            // Envelope was already handled/deleted, skip it
-            if (await readIncomingAsync(envelope) is not var (message, partitionKey)) continue;
-
-            message.OwnerId = ownerId;
-            await replaceIncomingAsync(message, partitionKey);
+            // GH-6828: only the owner changes. A document already handled or deleted is skipped by the update
+            await updateIncomingAsync(envelope, message =>
+            {
+                message.OwnerId = ownerId;
+                return true;
+            });
         }
     }
 

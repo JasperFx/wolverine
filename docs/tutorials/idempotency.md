@@ -73,7 +73,8 @@ this is the sequence of steps:
 4. Assuming the message is correctly stored in the inbox storage, Wolverine "acks" the message with the broker and puts the message into the in memory channel
    for processing
 5. With at least the Marten or EF Core transactional middleware support, Wolverine will try to update the storage for the current message
-   with the status `Handled` as part of the message handling transaction
+   with the status `Handled` as part of the message handling transaction. RavenDB does this too from 7.3 on, in the handler's own
+   `SaveChangesAsync()`. CosmosDB can't, so a handler on CosmosDB that finished just before its process died runs again
 6. If the envelope was not previously marked as `Handled`, the Wolverine listener will try to mark the stored message as `Handled` after the message
    completely succeeds
 
@@ -113,8 +114,24 @@ so `IdempotencyStyle.Optimistic` behaves exactly like `IdempotencyStyle.Eager` a
 that changes; nothing in your code has to change if it does.
 
 ::: warning
-On RavenDB and CosmosDB, this check only detects duplicates on Wolverine 7.0 or later.
+On RavenDB and CosmosDB, this check only runs for handlers using the transactional middleware on Wolverine 7.3 or later.
 :::
+
+### On RavenDB and CosmosDB <Badge type="tip" text="7.3" />
+
+RavenDB saves the `Eager` placeholder in the same `SaveChangesAsync()` as your handler's session, along with the
+outgoing messages and, from 7.3 on, the mark of a durable endpoint's message as `Handled`. Like Polecat and Fisher, it
+can't hold a lock on the placeholder while your handler runs, so two copies landing at exactly the same moment can both
+run the handler, but only one of them can commit.
+
+CosmosDB has no transaction that spans your handler at all, so its `Eager` check is a claim on a lease
+(`DurabilitySettings.IdempotencyLease`, five minutes by default) that becomes the `Handled` record when your handler
+commits. A second copy that shows up while the claim is held is retried once the lease runs out instead of being run or
+thrown away, so a process that dies in the middle of your handler delays that message rather than losing it. Outgoing
+messages are written at the commit, after your handler's own writes, but they and the mark as `Handled` still aren't in
+one transaction with those writes. See
+[what commits together on RavenDB](/guide/durability/ravendb#what-commits-together) and
+[on CosmosDB](/guide/durability/cosmosdb#what-commits-together) for the details.
 
 `Eager` is also the mode you actually want in most cases: if your message handler involves a web service call to an external
 system or really any kind of action that potentially makes state changes outside of the current transaction, the check has to

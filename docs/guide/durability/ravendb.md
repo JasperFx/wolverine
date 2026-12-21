@@ -76,6 +76,38 @@ RavenDb as the persistence mechanism. This includes scheduled execution (and ret
 using the `DeadLetterMessage` collection, and the ability to replay designated messages in the dead letter queue
 storage.
 
+### What Commits Together <Badge type="tip" text="7.3" />
+
+A RavenDB session saves everything it holds in one transaction, so Wolverine puts its own documents into the
+handler's `IAsyncDocumentSession`. When the transactional middleware applies, the one `SaveChangesAsync()` at the end
+of the handler commits all of this together, or none of it:
+
+* The documents your handler stored, changed or deleted
+* The outgoing messages it published or cascaded, and the messages it scheduled
+* The saga document, for a saga
+* The `Handled` document of an `Eager` idempotency check. Before 7.3 the RavenDb transactional middleware never ran
+  that check at all, so `[Transactional(IdempotencyStyle.Eager)]` and `AutoApplyTransactions(IdempotencyStyle.Eager)`
+  did nothing
+* The mark of the incoming envelope as `Handled`, for a message received at a durable endpoint. Before 7.3 the mark
+  was saved on its own right after the handler's session, and a process that died in between left the work committed
+  and the message to be run again by recovery
+
+Moving a message to dead letter storage (and its fault messages), replaying a dead letter, and claiming a page of
+envelopes in recovery are one session each, too.
+
+Where RavenDB does not match PostgreSQL:
+
+* **Two copies of one message at the same moment, with `Eager` idempotency.** RavenDB has no row lock to hold while
+  the handler runs, so both copies can run the handler, but only one of them can commit. The other fails with a
+  `ConcurrencyException`, and its retry is discarded as a duplicate. Anything your handler does outside of the session,
+  like calling a web service, can happen twice.
+* **A node that stalls in the middle of a handler** while its message is recovered and handled by another node. On
+  PostgreSQL the stale node's commit is refused. On RavenDB it commits, so that handler's work happens twice.
+* **Logical deduplication with `[Deduplicated]`** isn't supported, and a handler that asks for it fails at startup.
+* **Multi-tenancy.** There's one RavenDB message store, not one per tenant.
+* **`[Idempotent]` or `AutoApplyIdempotencyOnNonTransactionalHandlers()` on a handler without the transactional
+  middleware** writes the `Handled` document after the handler finishes, on its own. That's the same with every store.
+
 ### Dead letter replay
 
 Wolverine reserves the RavenDB subscription `WolverineDeadLetterReplay` in each database. All replicas
