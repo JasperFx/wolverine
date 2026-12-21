@@ -12,7 +12,7 @@ using Wolverine.Tracking;
 namespace RavenDbTests;
 
 /// <summary>
-/// GH-RAVEN-EAGER. The RavenDB transactional middleware never emitted the Eager idempotency check, so
+/// GH-6825. The RavenDB transactional middleware never emitted the Eager idempotency check, so
 /// <c>AutoApplyTransactions(IdempotencyStyle.Eager)</c> and <c>[Transactional(IdempotencyStyle.Eager)]</c> did nothing
 /// on RavenDB: no Handled document was written, and a redelivery of the same message ran the handler again. GH-6316
 /// fixed the check itself, but nothing called it from a transactional handler.

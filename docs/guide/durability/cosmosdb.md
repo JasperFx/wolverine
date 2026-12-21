@@ -215,6 +215,37 @@ The [durable inbox and outbox](/guide/durability/) options in Wolverine are comp
 CosmosDB as the persistence mechanism. This includes scheduled execution (and retries), dead letter queue storage,
 and the ability to replay designated messages in the dead letter queue storage.
 
+### What Commits Together <Badge type="tip" text="7.3" />
+
+Nothing, really. A CosmosDB transactional batch only covers one partition key, and your handler's documents, the
+inbox, the outbox and the dead letter queue are in different partitions. So every write is its own operation, and
+Wolverine orders them so that a failure in between causes a duplicate rather than a lost message wherever it can.
+Your handlers on CosmosDB need to be idempotent. Here's what you can count on:
+
+* **The durable inbox.** The incoming envelope is created, not upserted, so a redelivery of the same message is
+  recognized as a duplicate, even two copies at the same moment.
+* **`Eager` idempotency.** Before 7.3 the CosmosDB transactional middleware never ran this check at all, so
+  `[Transactional(IdempotencyStyle.Eager)]` and `AutoApplyTransactions(IdempotencyStyle.Eager)` did nothing. Now the
+  `Handled` document is created *before* your handler runs, so a second copy of the
+  message is refused before it runs, even one arriving at the same moment. When the attempt fails, Wolverine deletes
+  that `Handled` document again so the retry isn't refused as a duplicate of itself. Before 7.3 it was left behind and
+  the message was never handled. If the process dies while your handler is running, though, the `Handled` document
+  stays, and a redelivery of that message is refused.
+* **The outbox.** Outgoing and scheduled messages are written as your handler publishes them, before its own writes
+  are done. When the handler fails, Wolverine deletes them again (7.3). Before that, recovery sent them anyway. If the
+  process dies before the handler finishes, they stay, and recovery sends them.
+* **Marking the message handled** happens after your handler finishes. If the process dies in between, recovery runs
+  the handler again.
+* **Changes to an inbox document** (a retry being scheduled, a node's messages being released, the mark as handled)
+  only replace the document as it was read, by its ETag (7.3). Before that, a mark as `Handled` from another node that
+  landed in between was overwritten, and the message ran again.
+* **Dead letters.** Moving a message to dead letter storage writes the dead letter first and deletes the inbox
+  document second, and a replay writes the inbox document first and deletes the dead letter second. A failure in
+  between leaves the message in both places.
+* **Sagas.** The saga document is written with optimistic concurrency, but separately from the outbox and the inbox.
+* **Logical deduplication with `[Deduplicated]`** isn't supported, and a handler that asks for it fails at startup.
+* **Multi-tenancy.** There's one CosmosDB message store, not one per tenant.
+
 ## Saga Persistence
 
 The CosmosDB integration can serve as a [Wolverine Saga persistence mechanism](/guide/durability/sagas). The only limitation is that

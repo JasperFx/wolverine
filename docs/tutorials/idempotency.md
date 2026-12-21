@@ -73,7 +73,8 @@ this is the sequence of steps:
 4. Assuming the message is correctly stored in the inbox storage, Wolverine "acks" the message with the broker and puts the message into the in memory channel
    for processing
 5. With at least the Marten or EF Core transactional middleware support, Wolverine will try to update the storage for the current message
-   with the status `Handled` as part of the message handling transaction
+   with the status `Handled` as part of the message handling transaction. RavenDB does this too from 7.3 on, in the handler's own
+   `SaveChangesAsync()`. CosmosDB can't, so a handler on CosmosDB that finished just before its process died runs again
 6. If the envelope was not previously marked as `Handled`, the Wolverine listener will try to mark the stored message as `Handled` after the message
    completely succeeds
 
@@ -113,8 +114,22 @@ so `IdempotencyStyle.Optimistic` behaves exactly like `IdempotencyStyle.Eager` a
 that changes; nothing in your code has to change if it does.
 
 ::: warning
-On RavenDB and CosmosDB, this check only detects duplicates on Wolverine 7.0 or later.
+On RavenDB and CosmosDB, this check only runs for handlers using the transactional middleware on Wolverine 7.3 or later.
 :::
+
+### On RavenDB and CosmosDB <Badge type="tip" text="7.3" />
+
+RavenDB saves the `Eager` placeholder in the same `SaveChangesAsync()` as your handler's session, along with the
+outgoing messages and, from 7.3 on, the mark of a durable endpoint's message as `Handled`. Like Polecat and Fisher, it
+can't hold a lock on the placeholder while your handler runs, so two copies landing at exactly the same moment can both
+run the handler, but only one of them can commit.
+
+CosmosDB has no transaction that spans your handler at all. It creates the placeholder before your handler runs,
+which refuses a second copy right away, and from 7.3 on deletes it again when the attempt fails so the retry still
+runs. But if the process dies while your handler is running, the placeholder stays, and a redelivery of that message
+is refused. Outgoing messages and the mark as `Handled` aren't in a transaction with your handler's writes either. See
+[what commits together on RavenDB](/guide/durability/ravendb#what-commits-together) and
+[on CosmosDB](/guide/durability/cosmosdb#what-commits-together) for the details.
 
 `Eager` is also the mode you actually want in most cases: if your message handler involves a web service call to an external
 system or really any kind of action that potentially makes state changes outside of the current transaction, the check has to

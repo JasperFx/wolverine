@@ -16,6 +16,9 @@ public static class CosmosDbOutboxFlushing
     /// </summary>
     public static Task FlushOutgoingMessagesAsync(MessageContext context)
     {
+        // GH-6827: the unit of work reached its commit, so a later failure keeps what it wrote
+        if (context.Transaction is CosmosDbEnvelopeTransaction transaction) transaction.Committed();
+
         // GH-5886: the flush after the chain's own commit, so it sends everything enqueued since an earlier flush.
         // Under ServerlessWithOutbox it sends inline
         return context.FlushOutgoingMessagesFromPipelineAsync();

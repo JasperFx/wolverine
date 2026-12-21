@@ -15,7 +15,7 @@ using Wolverine.Tracking;
 namespace RavenDbTests;
 
 /// <summary>
-/// GH-RAVEN-MARK. On PostgreSQL the incoming envelope is marked Handled in the same transaction as the handler's own work.
+/// GH-6824. On PostgreSQL the incoming envelope is marked Handled in the same transaction as the handler's own work.
 /// On RavenDB the handler's session was saved first and the envelope marked in a separate request afterwards, so a
 /// process that died between the two left the work committed and the envelope Incoming, and recovery ran the handler
 /// a second time. The mark now rides the handler's own <c>SaveChangesAsync()</c>.

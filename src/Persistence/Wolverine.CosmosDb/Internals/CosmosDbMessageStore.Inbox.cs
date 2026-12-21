@@ -8,30 +8,25 @@ namespace Wolverine.CosmosDb.Internals;
 
 public partial class CosmosDbMessageStore : IMessageInbox
 {
-    public async Task ScheduleExecutionAsync(Envelope envelope)
+    public Task ScheduleExecutionAsync(Envelope envelope)
     {
-        if (await readIncomingAsync(envelope) is not var (message, partitionKey))
-        {
-            // Already gone
-            return;
-        }
-
-        // GH-4216: a Handled document is never resurrected by a late retry booking. It is the dedup
-        // window's record that the message completed
-        if (message.Status == EnvelopeStatus.Handled)
-        {
-            return;
-        }
-
-        message.ExecutionTime = envelope.ScheduledTime;
-        message.Status = EnvelopeStatus.Scheduled;
-        message.Attempts = envelope.Attempts;
-        message.OwnerId = 0;
-
         // GH-5312: the body is the serialized envelope, headers included. A retry changes the headers -- the
         // failed attempt's activity id (GH-4398) rides in one -- so it is rewritten with the rest
-        message.Body = EnvelopeSerializer.Serialize(envelope);
-        await replaceIncomingAsync(message, partitionKey);
+        var body = EnvelopeSerializer.Serialize(envelope);
+
+        return updateIncomingAsync(envelope, message =>
+        {
+            // GH-4216: a Handled document is never resurrected by a late retry booking. It is the dedup
+            // window's record that the message completed
+            if (message.Status == EnvelopeStatus.Handled) return false;
+
+            message.ExecutionTime = envelope.ScheduledTime;
+            message.Status = EnvelopeStatus.Scheduled;
+            message.Attempts = envelope.Attempts;
+            message.OwnerId = 0;
+            message.Body = body;
+            return true;
+        });
     }
 
     public Task DeleteIncomingEnvelopeAsync(Envelope envelope)
@@ -61,16 +56,13 @@ public partial class CosmosDbMessageStore : IMessageInbox
         await deleteIncomingAsync(envelope);
     }
 
-    public async Task IncrementIncomingEnvelopeAttemptsAsync(Envelope envelope)
+    public Task IncrementIncomingEnvelopeAttemptsAsync(Envelope envelope)
     {
-        if (await readIncomingAsync(envelope) is not var (message, partitionKey))
+        return updateIncomingAsync(envelope, message =>
         {
-            // Already gone
-            return;
-        }
-
-        message.Attempts = envelope.Attempts;
-        await replaceIncomingAsync(message, partitionKey);
+            message.Attempts = envelope.Attempts;
+            return true;
+        });
     }
 
     public async Task StoreIncomingAsync(Envelope envelope)
@@ -157,23 +149,24 @@ public partial class CosmosDbMessageStore : IMessageInbox
         await ScheduleExecutionAsync(envelope);
     }
 
-    public async Task MarkIncomingEnvelopeAsHandledAsync(Envelope envelope)
+    public Task MarkIncomingEnvelopeAsHandledAsync(Envelope envelope)
     {
-        if (await readIncomingAsync(envelope) is not var (message, partitionKey))
+        return updateIncomingAsync(envelope, message =>
         {
-            // Already gone
-            return;
-        }
+            // GH-5423 / GH-6781: a document another execution already marked keeps its KeepUntil and owner, as it
+            // does on the other stores
+            if (message.Status == EnvelopeStatus.Handled) return false;
 
-        message.Status = EnvelopeStatus.Handled;
+            message.Status = EnvelopeStatus.Handled;
 
-        // GH-4784: a Handled document is kept only for idempotency and nothing recovers it, so it has
-        // no owner -- the same as a document inserted already Handled (Envelope.ForPersistedHandled).
-        // Every CosmosDb query that reads ownerId or drives recovery/cleanup is status-filtered, so
-        // releasing the owner here cannot make a retained document look recoverable.
-        message.OwnerId = TransportConstants.AnyNode;
-        message.KeepUntil = DateTimeOffset.UtcNow.Add(_options.Durability.KeepAfterMessageHandling);
-        await replaceIncomingAsync(message, partitionKey);
+            // GH-4784: a Handled document is kept only for idempotency and nothing recovers it, so it has
+            // no owner -- the same as a document inserted already Handled (Envelope.ForPersistedHandled).
+            // Every CosmosDb query that reads ownerId or drives recovery/cleanup is status-filtered, so
+            // releasing the owner here cannot make a retained document look recoverable.
+            message.OwnerId = TransportConstants.AnyNode;
+            message.KeepUntil = DateTimeOffset.UtcNow.Add(_options.Durability.KeepAfterMessageHandling);
+            return true;
+        });
     }
 
     public async Task MarkIncomingEnvelopeAsHandledAsync(IReadOnlyList<Envelope> envelopes)
@@ -207,21 +200,88 @@ public partial class CosmosDbMessageStore : IMessageInbox
             var response = await iterator.ReadNextAsync();
             foreach (var message in response)
             {
-                message.OwnerId = 0;
-                await _container.ReplaceItemAsync(message, message.Id, new PartitionKey(message.PartitionKey));
+                await releaseAsync(message, ownerId);
             }
         }
     }
 
-    private async Task replaceIncomingAsync(IncomingMessage message, string partitionKey)
+    /// <summary>
+    /// GH-6828. Release one document the query found, only as long as it is still this owner's and not Handled.
+    /// A plain replace of the queried copy overwrote a mark as Handled that landed after the query, and recovery then
+    /// ran the message again
+    /// </summary>
+    private async Task releaseAsync(IncomingMessage message, int ownerId)
     {
-        try
+        const int maximumAttempts = 10;
+        var partition = new PartitionKey(message.PartitionKey);
+        for (var attempt = 1; ; attempt++)
         {
-            await _container.ReplaceItemAsync(message, message.Id, new PartitionKey(partitionKey));
+            if (message.OwnerId != ownerId || message.Status == EnvelopeStatus.Handled) return;
+
+            message.OwnerId = TransportConstants.AnyNode;
+            try
+            {
+                await _container.ReplaceItemAsync(message, message.Id, partition,
+                    new ItemRequestOptions { IfMatchEtag = message.ETag });
+                return;
+            }
+            catch (CosmosException e) when (e.StatusCode == HttpStatusCode.NotFound)
+            {
+                return;
+            }
+            catch (CosmosException e) when (e.StatusCode == HttpStatusCode.PreconditionFailed &&
+                                            attempt < maximumAttempts)
+            {
+                try
+                {
+                    var response = await _container.ReadItemAsync<IncomingMessage>(message.Id, partition);
+                    message = response.Resource;
+                    message.ETag = response.ETag;
+                }
+                catch (CosmosException missing) when (missing.StatusCode == HttpStatusCode.NotFound)
+                {
+                    return;
+                }
+            }
         }
-        catch (CosmosException e) when (e.StatusCode == HttpStatusCode.NotFound)
+    }
+
+    /// <summary>
+    /// GH-6828. Read the envelope's inbox document, let <paramref name="apply" /> change it, and replace it only if
+    /// nothing else changed it since it was read. A plain replace overwrote whatever landed in between, such as another
+    /// node's mark as Handled, which put a completed message back to Scheduled or Incoming. When the document did change,
+    /// it is read again and <paramref name="apply" /> decides again from what is there now. Returning false from
+    /// <paramref name="apply" /> leaves the document alone
+    /// </summary>
+    private async Task updateIncomingAsync(Envelope envelope, Func<IncomingMessage, bool> apply)
+    {
+        const int maximumAttempts = 10;
+        for (var attempt = 1; ; attempt++)
         {
-            // Deleted since it was read. Already gone
+            if (await readIncomingAsync(envelope) is not var (message, partitionKey))
+            {
+                // Already gone
+                return;
+            }
+
+            if (!apply(message)) return;
+
+            try
+            {
+                await _container.ReplaceItemAsync(message, message.Id, new PartitionKey(partitionKey),
+                    new ItemRequestOptions { IfMatchEtag = message.ETag });
+                return;
+            }
+            catch (CosmosException e) when (e.StatusCode == HttpStatusCode.NotFound)
+            {
+                // Deleted since it was read. Already gone
+                return;
+            }
+            catch (CosmosException e) when (e.StatusCode == HttpStatusCode.PreconditionFailed &&
+                                            attempt < maximumAttempts)
+            {
+                // Changed since it was read, so read it again
+            }
         }
     }
 }

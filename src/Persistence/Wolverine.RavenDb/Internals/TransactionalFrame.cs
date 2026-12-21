@@ -4,6 +4,7 @@ using JasperFx.CodeGeneration.Model;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Session;
 using Wolverine.Configuration;
+using Wolverine.Persistence;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Runtime;
 
@@ -14,6 +15,7 @@ internal class TransactionalFrame : Frame
     private readonly IChain _chain;
     private Variable? _cancellation;
     private Variable? _context;
+    private Variable? _messageContext;
     private bool _createsSession;
     private Variable? _store;
 
@@ -54,6 +56,13 @@ internal class TransactionalFrame : Frame
             yield return _context;
         }
 
+        // GH-6825: the Eager idempotency check is a MessageContext call
+        if (_chain.Idempotency != IdempotencyStyle.None)
+        {
+            _messageContext = chain.TryFindVariable(typeof(MessageContext), VariableSource.NotServices);
+            if (_messageContext != null) yield return _messageContext;
+        }
+
         if (Session != null)
         {
             yield return Session;
@@ -76,6 +85,16 @@ internal class TransactionalFrame : Frame
                 writer.WriteComment("Use optimistic concurrency for sagas");
                 writer.Write($"{Session!.Usage}.Advanced.UseOptimisticConcurrency = true;");
             }
+        }
+
+        // GH-6825: once the session is enlisted, so the check stores its Handled document in the session that
+        // saves the handler's work. Nothing emitted this, so [Transactional(IdempotencyStyle.Eager)] did nothing
+        if (_chain.Idempotency != IdempotencyStyle.None && _messageContext != null)
+        {
+            writer.BlankLine();
+            writer.WriteComment("This message handler is configured for Eager idempotency checks");
+            writer.Write(
+                $"await {_messageContext.Usage}.{nameof(MessageContext.AssertEagerIdempotencyAsync)}({_cancellation!.Usage});");
         }
 
         Next?.GenerateCode(method, writer);

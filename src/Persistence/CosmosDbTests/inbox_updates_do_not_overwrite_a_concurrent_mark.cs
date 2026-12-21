@@ -8,7 +8,7 @@ using Wolverine.Transports;
 namespace CosmosDbTests;
 
 /// <summary>
-/// GH-COSMOS-ETAG. Every change to an inbox document read it, changed the copy, and replaced the document with the copy
+/// GH-6828. Every change to an inbox document read it, changed the copy, and replaced the document with the copy
 /// unconditionally. A mark as Handled from another node that landed in between was overwritten: a late retry booking
 /// put a message that had already completed back to Scheduled (the GH-4216 guard looks at the copy it read, not at the
 /// document it replaces), and a release of a dead node's documents put it back to Incoming. Either way the message ran

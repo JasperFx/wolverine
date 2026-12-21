@@ -14,7 +14,7 @@ using Wolverine.Tracking;
 namespace CosmosDbTests;
 
 /// <summary>
-/// GH-COSMOS-ROLLBACK. Cosmos DB has no transaction that spans the handler's own writes and Wolverine's documents, so each
+/// GH-6827. Cosmos DB has no transaction that spans the handler's own writes and Wolverine's documents, so each
 /// document is written as soon as Wolverine has it. On PostgreSQL a handler that fails takes everything it wrote back
 /// out with its transaction. On Cosmos DB the documents stayed: the Handled document of an <c>Eager</c> idempotency
 /// check made the retry of the same message a duplicate of itself, and the outbox and scheduled documents of a handler
@@ -68,7 +68,7 @@ public class a_failed_handler_leaves_nothing_behind : IAsyncLifetime
     [Fact]
     public async Task an_eager_transactional_handler_records_the_message_as_handled()
     {
-        // GH-COSMOS-EAGER: the Cosmos DB transactional middleware never emitted the Eager check at all, so
+        // GH-6825: the Cosmos DB transactional middleware never emitted the Eager check at all, so
         // AutoApplyTransactions(IdempotencyStyle.Eager) and [Transactional(IdempotencyStyle.Eager)] did nothing
         await theHost.TrackActivity().DoNotAssertOnExceptionsDetected()
             .SendMessageAndWaitAsync(new CosmosFailsOnce(Guid.NewGuid()));

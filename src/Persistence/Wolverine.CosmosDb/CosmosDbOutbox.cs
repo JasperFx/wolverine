@@ -23,6 +23,9 @@ public class CosmosDbOutbox : MessageContext, ICosmosDbOutbox
     /// <param name="cancellation"></param>
     public async Task SaveChangesAsync(CancellationToken cancellation = default)
     {
+        // GH-6827: committed, so a later failure keeps what was written
+        if (Transaction is CosmosDbEnvelopeTransaction transaction) transaction.Committed();
+
         // An explicit flush from user code, so MultiFlushMode governs it (GH-5886)
         await FlushOutgoingMessagesAsync();
     }
