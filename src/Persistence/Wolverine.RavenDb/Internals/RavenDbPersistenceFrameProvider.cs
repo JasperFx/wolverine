@@ -29,7 +29,7 @@ public class RavenDbPersistenceFrameProvider : IPersistenceFrameProvider
             {
                 // GH-6824: the incoming envelope is marked Handled in the same save as the handler's work
                 chain.Postprocessors.Add(new QueueInboxMarkFrame());
-                chain.Postprocessors.Add(new SaveChangesCall());
+                chain.Postprocessors.Add(new SaveChangesFrame());
                 chain.Postprocessors.Add(RavenDbOutboxFlushing.BuildFrame());
             }
         }
@@ -172,15 +172,6 @@ public class RavenDbPersistenceFrameProvider : IPersistenceFrameProvider
         call.Arguments[1] = action;
 
         return call;
-    }
-}
-
-internal sealed class SaveChangesCall : MethodCall, ICommitFrame
-{
-    public SaveChangesCall() : base(typeof(IAsyncDocumentSession),
-        ReflectionHelper.GetMethod<IAsyncDocumentSession>(x => x.SaveChangesAsync(default))!)
-    {
-        CommentText = "Commit any outstanding RavenDb changes";
     }
 }
 
