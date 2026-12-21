@@ -593,6 +593,20 @@ you set yourself applies to every store. This applies to every message store:
 PostgreSQL, SQL Server, MySQL, Oracle, SQLite, Marten, Polecat, Fisher, EF Core, RavenDB and CosmosDB, and to the inbox
 recovery of listeners that only run on one node (`ListenerScope.Exclusive` and `PinnedToLeader`).
 
+#### Which node handles recovered messages <Badge type="tip" text="7.3" />
+
+<!-- Jeremy to review -->
+Inbox recovery for a message database runs on the node that holds that database's durability agent, and the messages it
+recovers are handed to that node's own listeners. With a single message database, that means one node does all of the
+recovery work, however many nodes are in the cluster: adding nodes does not make a backlog drain any faster. With a
+separate message database per tenant, each database's durability agent can run on a different node, so recovery spreads
+across the cluster that way.
+
+This is deliberate. Every page is claimed before it is handed over, so two nodes never run the same recovered message,
+and the durable inbox's own idempotency checks still apply to every message recovery hands over. If a backlog drains too
+slowly, look at the listener's `BufferingLimits` and the `InboxRecoveryMaxPagesPerPass` setting above before adding nodes
+([#6788](https://github.com/JasperFx/wolverine/issues/6788)).
+
 ## When a Tenant's Database Refuses Writes <Badge type="tip" text="6.42" />
 
 If you're using a separate database per tenant, sooner or later one of them will be unreachable while the
